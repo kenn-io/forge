@@ -192,7 +192,15 @@ func (p *Provider) GetMergeRequest(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
-	return NormalizePullRequest(ref, pr), nil
+	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
+		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
+	})
+	if err != nil {
+		return platform.MergeRequest{}, p.repositoryFeatureError(ctx, ref, platform.RepositoryFeatureMergeRequests, err)
+	}
+	mr := NormalizePullRequest(ref, pr)
+	mr.ReviewDecision = reviewDecision(reviews)
+	return mr, nil
 }
 
 func (p *Provider) ListMergeRequestEvents(

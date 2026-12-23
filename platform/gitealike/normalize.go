@@ -746,3 +746,31 @@ func timePtr(t time.Time) *time.Time {
 	utc := t.UTC()
 	return &utc
 }
+
+// Reviews arrive oldest first. A dismissal or a new request supersedes
+// the reviewer's earlier vote even though it contributes no vote itself.
+func reviewDecision(reviews []ReviewDTO) string {
+	latest := make(map[string]ReviewDTO)
+	for _, review := range reviews {
+		if review.User.UserName == "" {
+			continue
+		}
+		switch review.State {
+		case "APPROVED", "REQUEST_CHANGES", "REQUEST_REVIEW":
+			latest[review.User.UserName] = review
+		}
+	}
+	decision := ""
+	for _, review := range latest {
+		if review.Dismissed {
+			continue
+		}
+		switch review.State {
+		case "REQUEST_CHANGES":
+			return "changes_requested"
+		case "APPROVED":
+			decision = "approved"
+		}
+	}
+	return decision
+}

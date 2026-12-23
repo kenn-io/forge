@@ -663,3 +663,26 @@ func TestProviderRequestChangesSubmitsReviewAndMapsErrors(t *testing.T) {
 	require.Error(err)
 	assert.ErrorIs(err, platform.ErrPermissionDenied)
 }
+
+type pagedReviewTransport struct {
+	fakeTransport
+	pageTwoErr error
+}
+
+func (tr *pagedReviewTransport) ListPullRequestReviews(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]ReviewDTO, Page, error) {
+	if opts.Page == 1 {
+		return []ReviewDTO{{State: "COMMENT"}}, Page{Next: 2}, nil
+	}
+	return []ReviewDTO{{State: "APPROVED", User: UserDTO{UserName: "sam"}}}, Page{}, tr.pageTwoErr
+}
+
+func TestGetMergeRequestReviewPages(t *testing.T) {
+	transport := &pagedReviewTransport{}
+	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
+	mr, err := provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "approved", mr.ReviewDecision)
+	transport.pageTwoErr = context.DeadlineExceeded
+	_, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.Error(t, err)
+}

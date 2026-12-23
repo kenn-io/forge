@@ -257,6 +257,8 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return fmt.Errorf("get stored closed MR #%d: %w", number, err)
 	}
 	CarryMergeRequestDerivedFields(normalized, existing)
+	// A fresh review read can clear a dismissed vote.
+	normalized.ReviewDecision = mr.ReviewDecision
 	mrID, revision, accepted, err := s.CommitMergeRequestParentSnapshot(ctx, repo, normalized)
 	if err != nil {
 		return fmt.Errorf("upsert closed MR #%d: %w", number, err)

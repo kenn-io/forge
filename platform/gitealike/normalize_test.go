@@ -580,3 +580,28 @@ func TestNormalizeRepositoryReportsPublicAsKnown(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, new(false), repo.Private)
 }
+
+func TestReviewDecision(t *testing.T) {
+	approve := ReviewDTO{User: UserDTO{UserName: "sam"}, State: "APPROVED"}
+	changes := ReviewDTO{User: approve.User, State: "REQUEST_CHANGES"}
+	dismissed := changes
+	dismissed.Dismissed = true
+	for _, tt := range []struct {
+		name    string
+		reviews []ReviewDTO
+		want    string
+	}{
+		{"approval", []ReviewDTO{approve}, "approved"},
+		{"other reviewer blocks", []ReviewDTO{changes, {User: UserDTO{UserName: "pat"}, State: "APPROVED"}}, "changes_requested"},
+		{"revoke approval", []ReviewDTO{approve, changes}, "changes_requested"},
+		{"resolve changes", []ReviewDTO{changes, approve}, "approved"},
+		{"comment", []ReviewDTO{approve, {User: approve.User, State: "COMMENT"}}, "approved"},
+		{"dismiss latest", []ReviewDTO{approve, dismissed}, ""},
+		{"request again", []ReviewDTO{changes, {User: approve.User, State: "REQUEST_REVIEW"}}, ""},
+		{"team request", []ReviewDTO{{State: "REQUEST_REVIEW"}}, ""},
+		{"draft", []ReviewDTO{{User: approve.User, State: "PENDING"}}, ""},
+		{"none", nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) { assert.Equal(t, tt.want, reviewDecision(tt.reviews)) })
+	}
+}

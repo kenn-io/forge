@@ -1091,7 +1091,7 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 	a.state.Busy = true
 	a.setErrorLocked(nil)
 	if submissionID != "" {
-		a.state.Sending = &prompt
+		a.state.Sending = new(prompt)
 		if err := a.persistWithLocksHeld(); err != nil {
 			a.state.Sending = nil
 			a.state.Busy = false

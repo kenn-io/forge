@@ -473,3 +473,33 @@ func TestACPUpdatesEncodeWithoutTheChatLock(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, free, "the batch was encoded while holding the chat lock")
 }
+
+type encodingProbe chan struct{}
+
+func (p encodingProbe) MarshalJSON() ([]byte, error) {
+	close(p)
+	return []byte("{}"), nil
+}
+
+// Updates reads Sending after encoding elicitations, while the writer can reset the turn allowance.
+func TestACPUpdatesWhileSendingPrompt(t *testing.T) {
+	agent, peer := newScriptedACP(t)
+	entered := make(encodingProbe)
+	done := make(chan error, 1)
+	agent.mu.Lock()
+	agent.state.Elicitations = []ACPElicitation{{ID: "e", Schema: ACPElicitationSchema{
+		Properties: map[string]any{"probe": entered},
+	}}}
+	agent.mu.Unlock()
+	agent.beforePromptWrite = func() {
+		go func() {
+			_, err := agent.Updates(0)
+			done <- err
+		}()
+		<-entered
+	}
+
+	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", ID: "s", Text: "hi"}))
+	require.NoError(t, <-done)
+	peer.endTurn(acpsdk.StopReasonEndTurn)
+}

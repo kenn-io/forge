@@ -268,7 +268,8 @@ func (d *DB) updateApplied(
 
 // UpdateMergeRequestCISnapshot writes CI status and checks under the parent
 // snapshot revision guard. observedAt is the time Forge captured status and
-// checksJSON from the provider; it is stored alongside the values.
+// checksJSON from the provider; it is stored alongside the values. Without it the
+// write never replaces CI that has one.
 func (d *DB) UpdateMergeRequestCISnapshot(
 	ctx context.Context,
 	mergeRequestID int64,
@@ -280,8 +281,8 @@ func (d *DB) UpdateMergeRequestCISnapshot(
 	return d.updateApplied(ctx, "update merge-request CI", `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?
-		WHERE id = ? AND snapshot_revision = ?`,
-		status, checksJSON, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
+		WHERE id = ? AND snapshot_revision = ? AND (? OR ci_observed_at IS NULL)`,
+		status, checksJSON, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision, observedAt != nil)
 }
 
 // UpdateMergeRequestReviewDecisionSnapshot writes the review decision under the

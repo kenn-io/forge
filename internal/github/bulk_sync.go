@@ -628,7 +628,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
 			}
 			if !direct.Updated && !direct.Refused {
-				return nil
+				return s.storeFailuresWhileRulesUnread(ctx, mrID, revision, normalized, normalizeBulkCI(bulk))
 			}
 		}
 		ciStatus, ciObservedAt := direct.Status, direct.RequestedAt

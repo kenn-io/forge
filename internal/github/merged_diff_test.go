@@ -159,7 +159,7 @@ func TestIntegrationCloneReadersDoNotSettleForFetchOlderThanPush(t *testing.T) {
 			case err := <-reader:
 				close(release)
 				require.FailNow("reader settled for the older fetch", "%v", err)
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(300 * time.Millisecond): //nolint:kennlint // deadlinetest: shows the event does not happen; the held fetch blocks the reader until release
 			}
 			close(release)
 			require.NoError(<-holder)

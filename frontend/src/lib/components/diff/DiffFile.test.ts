@@ -890,6 +890,22 @@ describe("DiffFile", () => {
     expect(selectedPierreLines()).toHaveLength(0);
   });
 
+  it("submits indented code from the inline composer as written", async () => {
+    const createComment = vi.fn(() => Promise.resolve(true));
+    renderDiffFile(makeFile(), { reviewEnabled: true, diffHeadSHA: "diff-head", createComment });
+
+    await clickLineCommentButton(2, "right");
+    const textarea = screen.getByPlaceholderText("Leave a comment");
+    await fireEvent.input(textarea, { target: { value: "    # Enable tracing\n    trace = true" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+    expect(createComment).toHaveBeenCalledWith(
+      "    # Enable tracing\n    trace = true",
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
   it("keeps the final line visible when opening an inline composer", async () => {
     renderDiffFile(makeAddedConfigFile(), {
       reviewEnabled: true,

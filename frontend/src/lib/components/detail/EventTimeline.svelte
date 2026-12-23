@@ -1428,9 +1428,9 @@
     // write credential) while the composer is already open.
     if (!canReplyToThread(entry)) return;
     const targetID = replyTargetID(entry);
-    const body = replyDraft.trim();
+    const body = replyDraft;
     if (!targetID || !provider || !repoOwner || !repoName || !repoPath || number === undefined) return;
-    if (body === "") {
+    if (body.trim() === "") {
       replyError = "Reply body must not be empty";
       return;
     }
@@ -1445,12 +1445,12 @@
   }
 
   function saveEdit(event: PREvent | IssueEvent): void {
-    const nextBody = editDraft.trim();
-    if (nextBody === "") {
+    const nextBody = editDraft;
+    if (nextBody.trim() === "") {
       editError = "Comment body must not be empty";
       return;
     }
-    if (nextBody === event.Body.trim()) {
+    if (nextBody === event.Body) {
       cancelEdit();
       return;
     }

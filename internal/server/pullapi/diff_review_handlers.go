@@ -40,8 +40,7 @@ func (s *Handler) createDiffReviewDraftComment(
 	ctx context.Context,
 	input *createDiffReviewDraftCommentInput,
 ) (*createDiffReviewDraftCommentOutput, error) {
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	if strings.TrimSpace(input.Body.Body) == "" {
 		return nil, huma.Error400BadRequest("comment body must not be empty")
 	}
 	lineRange, err := dbReviewLineRange(input.Body.Range)
@@ -62,7 +61,7 @@ func (s *Handler) createDiffReviewDraftComment(
 		return nil, huma.Error500InternalServerError("create review draft failed")
 	}
 	comment, err := s.db.CreateMRReviewDraftComment(ctx, draft.ID, db.MRReviewDraftCommentInput{
-		Body:  body,
+		Body:  input.Body.Body,
 		Range: lineRange,
 	})
 	if err != nil {
@@ -78,8 +77,7 @@ func (s *Handler) editDiffReviewDraftComment(
 	ctx context.Context,
 	input *editDiffReviewDraftCommentInput,
 ) (*editDiffReviewDraftCommentOutput, error) {
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	if strings.TrimSpace(input.Body.Body) == "" {
 		return nil, huma.Error400BadRequest("comment body must not be empty")
 	}
 	lineRange, err := dbReviewLineRange(input.Body.Range)
@@ -104,7 +102,7 @@ func (s *Handler) editDiffReviewDraftComment(
 		return nil, huma.Error404NotFound("review draft not found")
 	}
 	comment, err := s.db.UpdateMRReviewDraftComment(ctx, draft.ID, commentID, db.MRReviewDraftCommentInput{
-		Body:  body,
+		Body:  input.Body.Body,
 		Range: lineRange,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -577,7 +575,11 @@ func (s *Handler) publishDiffReviewDraft(
 	if draft != nil {
 		draftComments = draft.Comments
 	}
-	if len(draftComments) == 0 && strings.TrimSpace(input.Body.Body) == "" {
+	summary := input.Body.Body
+	if strings.TrimSpace(summary) == "" {
+		summary = ""
+	}
+	if len(draftComments) == 0 && summary == "" {
 		return nil, huma.Error400BadRequest("review draft has no comments")
 	}
 	reviewHeadSHA := mr.DiffHeadSHA
@@ -649,7 +651,7 @@ func (s *Handler) publishDiffReviewDraft(
 		})
 	}
 	if _, err := mutator.PublishDiffReviewDraft(ctx, platformRepoRefFromDB(repo.Repo), input.Number, platform.PublishDiffReviewDraftInput{
-		Body:     strings.TrimSpace(input.Body.Body),
+		Body:     summary,
 		Action:   action,
 		HeadSHA:  reviewHeadSHA,
 		Comments: comments,

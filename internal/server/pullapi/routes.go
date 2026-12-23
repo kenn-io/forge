@@ -1586,8 +1586,8 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 	if !reviewActionSupported(caps, platform.ReviewActionRequestChanges) {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, "review_action_request_changes")
 	}
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	body := input.Body.Body
+	if strings.TrimSpace(body) == "" {
 		return nil, huma.Error400BadRequest("request changes review body is required")
 	}
 

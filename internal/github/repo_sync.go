@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync/atomic"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
 
+	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -70,7 +70,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		*resolved = repo
 	}
 	if repo.Archived {
-		return s.reconcileArchivedItems(ctx, repo, repoID)
+		return s.readArchivedItems(ctx, repo, repoID)
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 
@@ -373,15 +373,6 @@ type archivedItems struct {
 	mrs, issues []int
 }
 
-// Overlapping callers share one read, so a late failure cannot overwrite
-// another read's success.
-func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
-	_, err, _ := s.archivedGroup.Do(strconv.FormatInt(repoID, 10), func() (any, error) {
-		return nil, s.readArchivedItems(ctx, repo, repoID)
-	})
-	return err
-}
-
 // Keep an empty worklist after success: genuinely open items must not
 // become polling targets while another item is failing.
 func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
@@ -417,6 +408,9 @@ func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int
 				}
 			}
 		}
+	}
+	type gitHubIssueLister interface {
+		ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
 	}
 	updateIssue := s.fetchAndUpdateClosedPlatformIssue
 	if len(pending.issues) > 0 {

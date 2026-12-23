@@ -12502,44 +12502,6 @@ func TestRunOnceReadsArchivedItemsAfterLiveRepos(t *testing.T) {
 	require.Equal(t, []string{"live list", "archived read"}, calls)
 }
 
-// A background sync and a manual refresh can reach the same repository at once.
-func TestOverlappingArchivedReadsShareOneResult(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		d := openTestDB(t)
-		repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
-		require.NoError(t, err)
-		issue, err := NormalizeIssue(repoID, buildOpenIssue(2, time.Now().UTC()))
-		require.NoError(t, err)
-		_, err = d.UpsertIssue(ctx, issue)
-		require.NoError(t, err)
-		release := make(chan struct{})
-		var reads atomic.Int32
-		client := &mockClient{
-			getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
-				if reads.Add(1) == 1 {
-					<-release
-					return nil, errors.New("temporary failure")
-				}
-				return buildOpenIssue(number, time.Now().UTC()), nil
-			},
-		}
-		repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
-		syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
-		results := make(chan error, 2)
-		for range 2 {
-			go func() { results <- syncer.reconcileArchivedItems(ctx, repo, repoID) }()
-			synctest.Wait()
-		}
-
-		close(release)
-
-		first, second := <-results, <-results
-		require.Equal(t, int32(1), reads.Load())
-		require.Equal(t, first, second)
-	})
-}
-
 func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

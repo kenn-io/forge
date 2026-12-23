@@ -114,7 +114,7 @@ func (s *Syncer) finishPassRepos(ctx context.Context, archived []archivedRepo, s
 // finishArchivedRepo records a failed read on the repository and on the run.
 func (s *Syncer) finishArchivedRepo(ctx context.Context, repo archivedRepo, state *runState) {
 	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
-	err := s.reconcileArchivedItems(repoCtx, repo.resolved, repo.id)
+	err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
 	s.recordRepoSync(repo.resolved, err)
 	if err != nil && ctx.Err() == nil {
 		s.recordRunError(state, repo.resolved, err, err.Error())

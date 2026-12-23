@@ -517,49 +517,6 @@ func TestAPIEnqueuePRSyncPersistsWorkflowApproval(t *testing.T) {
 	assert.Equal(int64(1), detail.JSON200.WorkflowApproval.Count)
 }
 
-// A repository's pull requests can be opened from a link before Forge has
-// cached them: only the manual refresh reads an archived repository.
-func TestAPIArchivedRepoUncachedPRFetchedOnlyByManualRefresh(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	var reads atomic.Int32
-	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			return &gh.Repository{ID: new(testutil.FixtureRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
-		},
-		GetPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
-			reads.Add(1)
-			now := &gh.Timestamp{Time: time.Now().UTC()}
-			return &gh.PullRequest{
-				ID: new(int64(2001)), Number: &number, State: new("closed"), Title: new("Archived PR"),
-				UpdatedAt: now, CreatedAt: now,
-				Head: &gh.PullRequestBranch{SHA: new("abc123"), Ref: new("feature")},
-				Base: &gh.PullRequestBranch{Ref: new("main")},
-			}, nil
-		},
-	}
-	srv, _, _ := setupTestServerWithRepos(t, mock, []ghclient.RepoRef{
-		{Owner: "acme", Name: "widget", PlatformHost: "github.com", Archived: true},
-	})
-	client := setupTestClient(t, srv)
-
-	queued, err := client.HTTP.EnqueuePrSyncWithResponse(t.Context(), &generated.EnqueuePrSyncRequestOptions{PathParams: &generated.EnqueuePrSyncPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
-	require.NoError(err)
-	require.Equal(http.StatusAccepted, queued.StatusCode)
-	require.Eventually(func() bool {
-		srv.detailSyncMu.Lock()
-		defer srv.detailSyncMu.Unlock()
-		_, inFlight := srv.detailSyncInFlight["pr:github:github.com:acme/widget#1"]
-		return !inFlight
-	}, 10*time.Second, time.Millisecond, "async detail sync should complete")
-	require.Zero(reads.Load())
-
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/1/sync", nil)
-
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	require.Equal(int32(1), reads.Load())
-}
-
 func TestAPIGitLabConfiguredRepoSyncThroughProviderRegistry(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

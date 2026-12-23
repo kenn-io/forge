@@ -305,7 +305,7 @@ func (s *Handlers) SyncPR(ctx context.Context, input *RepoNumberInput) (*SyncPRO
 	sync := (*s.Syncer).SyncMROnProvider
 	if existing == nil {
 		// First-open hydration saves the ETag for the next page poll.
-		sync = (*s.Syncer).SyncMROnProviderFirstOpen
+		sync = (*s.Syncer).SyncMROnProviderIfChanged
 	}
 	// SyncMR distinguishes a non-fatal diff failure from a hard sync failure
 	// via DiffSyncError. The PR row, timeline, and CI status are all current

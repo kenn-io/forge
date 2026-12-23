@@ -113,7 +113,7 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
     recovery. Live sync/notifications skip provider-archived repos (flips apply
     without restart), except that each item still held open is reconciled once
     per Forge run, after live repos, retrying only failed reads. A manual
-    Refresh always fetches its item; automatic detail reads don't.
+    Refresh always fetches a stored item; automatic detail reads don't.
   - Removal pausing (`configuration_removed`) defers completely if any config
     ref is unresolvable. Archive hydration runs canonical item sync bypassing
     parent ETags, fails on superseded races so missing history retries, and

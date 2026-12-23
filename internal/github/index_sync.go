@@ -18,10 +18,6 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-type gitHubIssueLister interface {
-	ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
-}
-
 // indexSyncRepo performs the cheap index scan: list endpoints only,
 // upserting basic data without detail fetches. This runs every cycle.
 func (s *Syncer) indexSyncRepo(
@@ -315,11 +311,15 @@ func (s *Syncer) indexSyncRepo(
 
 		var openIssues []platform.Issue
 		var ghIssues []*gh.Issue
-		rawIssueReader, useGitHubIssuePath := issueReader.(gitHubIssueLister)
+		_, useGitHubIssuePath := issueReader.(interface {
+			ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
+		})
 		var issueListErr error
 		// Same essential-reserve treatment as the open-PR list.
 		issueListCtx := WithEssentialSyncBudget(ctx)
-		if useGitHubIssuePath && hasGitHubClient {
+		if rawIssueReader, ok := issueReader.(interface {
+			ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
+		}); ok && hasGitHubClient {
 			// Keep GitHub's ETag-gated bulk path so index sync retains the
 			// provider-only fields used by per-item detail refreshes. The raw
 			// reader performs the same contract checks before persistence.

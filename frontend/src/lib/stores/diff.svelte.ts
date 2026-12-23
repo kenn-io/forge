@@ -968,7 +968,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
         if (Exit.isFailure(recoveryExit)) {
           return yield* Effect.fail(
             new FilePreviewUnavailable({
-              message: storeError?.message ?? "Workspace file preview could not be refreshed",
+              message: getDiffError() ?? "Workspace file preview could not be refreshed",
             }),
           );
         }

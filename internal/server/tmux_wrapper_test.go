@@ -668,6 +668,12 @@ func TestActivityAuthorsIncludeWorkspaceOnlySubject(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 
+	mr.Author = "{one}"
+	_, err = database.WriteDB().ExecContext(ctx, "UPDATE forge_merge_requests SET author = ? WHERE id = ?", mr.Author, mr.ID)
+	require.NoError(err)
+	_, err = database.WriteDB().ExecContext(ctx, "INSERT INTO forge_bitbucket_names(uuid, name) VALUES (?, ?)", mr.Author, "Cat Ruiz")
+	require.NoError(err)
+
 	createResp, err := client.HTTP.CreateWorkspaceWithResponse(ctx, &generated.CreateWorkspaceRequestOptions{Body: &generated.CreateWorkspaceInputBody{
 		Provider: "github", PlatformHost: "github.com",
 		Owner: "acme", Name: "widget", MrNumber: 1,
@@ -705,6 +711,7 @@ func TestActivityAuthorsIncludeWorkspaceOnlySubject(t *testing.T) {
 	require.NotNil(response.JSON200)
 	require.NotNil(response.JSON200.Authors)
 	assert.Equal([]string{mr.Author}, response.JSON200.Authors)
+	assert.Equal("Cat Ruiz", response.JSON200.DisplayNames[mr.Author])
 
 	missingRepo := "github|github.com/acme/missing"
 	params.Repo = &missingRepo

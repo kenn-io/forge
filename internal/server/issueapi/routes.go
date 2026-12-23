@@ -1,7 +1,6 @@
 package issueapi
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -195,7 +194,7 @@ func (s *Handler) createIssue(ctx context.Context, input *createIssueInput) (*cr
 	if err != nil || saved == nil {
 		return nil, createIssuePersistenceProblem(repo.Repo)
 	}
-	displayCreatedIssuePeople(saved, issue.BitbucketNames)
+	saved.ID = issueID
 	response := IssueResponse{
 		Issue: *saved, Repo: s.resolver.Ref(repo.Repo),
 		PlatformHost: repo.PlatformHost, RepoOwner: repo.Owner, RepoName: repo.Name,
@@ -365,13 +364,4 @@ func appendIssuePeople(fields []*string, issue *db.Issue) []*string {
 		fields = append(fields, &issue.Assignees[i])
 	}
 	return fields
-}
-
-func displayCreatedIssuePeople(issue *db.Issue, names map[string]string) {
-	if len(names) == 0 {
-		return
-	}
-	for _, field := range appendIssuePeople(nil, issue) {
-		*field = cmp.Or(names[*field], *field)
-	}
 }

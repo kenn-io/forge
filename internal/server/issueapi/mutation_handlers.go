@@ -1,7 +1,6 @@
 package issueapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,7 +49,7 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 	// Preserve the established best-effort local write: provider success is
 	// authoritative and the next detail sync can recover a failed cache write.
 	_ = s.db.AddPostedIssueComment(ctx, event)
-	return &postIssueCommentOutput{Status: http.StatusCreated, Body: issueCommentResponse(event)}, nil
+	return &postIssueCommentOutput{Status: http.StatusCreated, Body: event}, nil
 }
 
 func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*reactCommentOutput, error) {
@@ -137,7 +136,7 @@ func (s *Handler) editIssueComment(ctx context.Context, input *editIssueCommentI
 	if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{event}); err != nil {
 		return nil, httpapi.Internal("persist edited comment failed")
 	}
-	return &editIssueCommentOutput{Body: issueCommentResponse(event)}, nil
+	return &editIssueCommentOutput{Body: event}, nil
 }
 
 func (s *Handler) deleteIssueComment(ctx context.Context, input *deleteIssueCommentInput) (*deleteIssueCommentOutput, error) {
@@ -437,9 +436,4 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 	output := &githubStateOutput{}
 	output.Body.State = input.Body.State
 	return output, nil
-}
-
-func issueCommentResponse(event db.IssueEvent) db.IssueEvent {
-	event.Author = cmp.Or(event.BitbucketNames[event.Author], event.Author)
-	return event
 }

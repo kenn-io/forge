@@ -1,7 +1,6 @@
 package pullapi
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -979,7 +978,6 @@ func (s *Handler) ingestDiffReviewThreads(
 				PlatformExternalID: eventExternalID,
 				EventType:          "review_comment",
 				Author:             thread.AuthorLogin,
-				BitbucketNames:     thread.BitbucketNames,
 				Body:               thread.Body,
 				MetadataJSON:       thread.MetadataJSON,
 				CreatedAt:          createdAt,
@@ -1124,7 +1122,7 @@ func mergeRequestEventResponseFromDB(event db.MREvent) mergeRequestEventResponse
 		PlatformID:         event.PlatformID,
 		PlatformExternalID: event.PlatformExternalID,
 		EventType:          event.EventType,
-		Author:             cmp.Or(event.BitbucketNames[event.Author], event.Author),
+		Author:             event.Author,
 		Summary:            event.Summary,
 		Body:               event.Body,
 		MetadataJSON:       event.MetadataJSON,

@@ -947,24 +947,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  const authorName = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
-
-  const sharedAuthorNames = $derived.by(() => {
-    const seen = new Set<string>();
-    const shared = new Set<string>();
-    for (const id of authorCandidates ?? []) {
-      const name = authorName(id);
-      (seen.has(name) ? shared : seen).add(name);
-    }
-    return shared;
-  });
-
-  // Accounts sharing a display name also show the start of their account ID.
-  function authorLabel(id: string): string {
-    const name = authorName(id);
-    if (name === id || !sharedAuthorNames.has(name)) return name;
-    return `${name} (${id.replace(/[{}]/g, "").slice(0, 8)})`;
-  }
+  const authorLabel = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
 
   // The author list is read when a picker or selected author needs it. It gains a name only
   // when someone new authors an item in the scope, so it is then read once per

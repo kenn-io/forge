@@ -4170,30 +4170,6 @@ describe("activity store author candidates", () => {
     await vi.waitFor(() => expect(s.authorLabel("{one}")).toBe("Cat Ruiz"));
   });
 
-  it("adds an account ID only to authors sharing a display name", async () => {
-    const authors = ["{1a2b3c4d-0000}", "{9f8e7d6c-0000}", "{5e5e5e5e-0000}", "constructor"];
-    const get = vi.fn(async () => ({
-      data: {
-        authors,
-        display_names: {
-          "{1a2b3c4d-0000}": "Cat Ruiz",
-          "{9f8e7d6c-0000}": "Cat Ruiz",
-          "{5e5e5e5e-0000}": "Sam Lee",
-        },
-      },
-      error: null,
-    }));
-    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
-    s.loadActivityAuthors();
-    await vi.waitFor(() => expect(s.getActivityAuthors()).toEqual(authors));
-    expect(authors.map(s.authorLabel)).toEqual([
-      "Cat Ruiz (1a2b3c4d)",
-      "Cat Ruiz (9f8e7d6c)",
-      "Sam Lee",
-      "constructor",
-    ]);
-  });
-
   it.each([{ authors: ["Alice"] }, { authors: [] }])(
     "keeps loaded candidates available during same-scope refreshes: $authors",
     async ({ authors }) => {

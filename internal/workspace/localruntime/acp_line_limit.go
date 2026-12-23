@@ -23,6 +23,9 @@ const acpMaxMessage = 10 << 20
 // acpLineReadSize is the read buffer behind acpLineLimitReader.
 const acpLineReadSize = 64 << 10
 
+// acpNotificationLimit matches defaultMaxQueuedNotifications in acp-go-sdk/connection.go.
+const acpNotificationLimit = 1024
+
 // acpOversizedRequestMethod replaces the method of an oversized agent
 // request. The SDK answers a method it does not know with an error, so the
 // agent hears its request refused instead of waiting on it.
@@ -47,12 +50,12 @@ func newACPLineLimitReader(src io.Reader) *acpLineLimitReader {
 	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage}
 }
 
-// The SDK closes the connection if its 1024 notification slots fill.
+// The SDK closes the connection if its notification queue overflows.
 // Reserve the last slot for a local marker. The SDK handles notifications
 // in order, so reaching it frees the whole batch, even for unknown methods
 // or malformed updates that never reach SessionUpdate.
 func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ stdjson.RawMessage) (any, error) {
-	if a.input == nil || method != a.input.marker {
+	if method != a.input.marker {
 		return nil, acpsdk.NewMethodNotFound(method)
 	}
 	a.input.drained <- struct{}{}
@@ -65,10 +68,10 @@ func (r *acpLineLimitReader) Read(p []byte) (int, error) {
 			return 0, r.err
 		}
 		switch {
-		case r.marker != "" && r.lines == 1023:
+		case r.marker != "" && r.lines == acpNotificationLimit-1:
 			r.pending = []byte(`{"jsonrpc":"2.0","method":"` + r.marker + `","params":{}}` + "\n")
 			r.lines++
-		case r.lines == 1024 && r.marker != "":
+		case r.lines == acpNotificationLimit && r.marker != "":
 			select {
 			case <-r.stop:
 				return 0, io.EOF

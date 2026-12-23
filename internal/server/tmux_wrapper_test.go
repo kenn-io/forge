@@ -571,7 +571,8 @@ func TestWorkspaceActivitySearchFindsOlderSubjectsPastSafetyCap(t *testing.T) {
 			assert := assert.New(t)
 			script, record := writeTmuxRecorder(t)
 			setTmuxRecorderPaneOutput(t, record, "baseline output")
-			client, _, database, srv := setupWrapperServerWithScriptAndDBAndServer(t, script)
+			clock := &workspaceRefreshClock{}
+			client, _, database, srv := setupWrapperServerWithOptions(t, script, ServerOptions{WorkspaceNow: clock.now})
 			srv.cfgMu.Lock()
 			srv.cfg.Activity.UseWorkspaceActivityForRecency = true
 			srv.cfgMu.Unlock()
@@ -601,6 +602,7 @@ func TestWorkspaceActivitySearchFindsOlderSubjectsPastSafetyCap(t *testing.T) {
 			})
 
 			setTmuxRecorderPaneOutput(t, record, "changed output")
+			clock.expire()
 			waitForWorkspaceActivity(t, client, ctx, createResp.JSON202.ID, func(activity workspaceActivityResponse) bool {
 				return activity.TmuxLastOutputAt != nil
 			})

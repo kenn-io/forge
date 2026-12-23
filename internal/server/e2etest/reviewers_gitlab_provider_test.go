@@ -283,7 +283,8 @@ func TestGitLabIssueMembershipReportsHostWhenRepositoryLookupFails(t *testing.T)
 	}))
 	t.Cleanup(upstream.Close)
 	client, err := gitlabprovider.NewClient(platform.DefaultGitLabHost, staticTokenSource("token"),
-		gitlabprovider.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlabprovider.WithTransport(http.DefaultTransport))
+		gitlabprovider.WithBaseURLForTesting(upstream.URL+"/api/v4"), gitlabprovider.WithTransport(http.DefaultTransport),
+		gitlabprovider.WithoutRetriesForTesting())
 	require.NoError(err)
 	repoID := seedProviderRepo(t, database, platform.KindGitLab, platform.DefaultGitLabHost)
 	seedProviderPRAndIssue(t, database, repoID)

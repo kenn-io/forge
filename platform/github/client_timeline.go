@@ -138,7 +138,7 @@ func (c *Client) ListPullRequestTimelineEvents(
 
 		if len(decoded.Errors) > 0 {
 			return nil, fmt.Errorf(
-				"list pull request timeline events for %s/%s#%d: graphql errors: %w",
+				"list pull request timeline events for %s/%s#%d: graphql errors: %s",
 				owner, repo, number, joinGraphQLErrorMessages(decoded.Errors),
 			)
 		}
@@ -348,7 +348,7 @@ func (c *Client) ListIssueTimelineEvents(
 
 		if len(decoded.Errors) > 0 {
 			return nil, fmt.Errorf(
-				"list issue timeline events for %s/%s#%d: graphql errors: %w",
+				"list issue timeline events for %s/%s#%d: graphql errors: %s",
 				owner, repo, number, joinGraphQLErrorMessages(decoded.Errors),
 			)
 		}

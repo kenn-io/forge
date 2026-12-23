@@ -442,6 +442,10 @@ func (s *Syncer) fetchProviderMRDetail(
 		)
 	}
 	preserveMergeableStateIfOmitted(normalized, existing)
+	if existing != nil && mr.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	// The detail response carries at most a pipeline-only CI status without
 	// checks. Keep the stored CI state until the CI-check fetch below
 	// replaces it, so a failed or unsupported fetch does not overwrite it.

@@ -131,15 +131,17 @@ type MergeRequest struct {
 	MergeCommitSHA string
 	CommentCount   int
 	ReviewDecision string
-	CIStatus       string
-	MergeableState string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	LastActivityAt time.Time
-	MergedAt       *time.Time
-	MergedBy       string
-	ClosedAt       *time.Time
-	Labels         []Label
+	// ReviewDecisionUnknown is true when the provider couldn't read the reviews.
+	ReviewDecisionUnknown bool
+	CIStatus              string
+	MergeableState        string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	LastActivityAt        time.Time
+	MergedAt              *time.Time
+	MergedBy              string
+	ClosedAt              *time.Time
+	Labels                []Label
 	// Assignees and RequestedReviewers carry usernames. nil means the
 	// provider response did not include the field (unknown), while an
 	// empty non-nil slice means the provider reported none. Persistence

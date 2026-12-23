@@ -575,7 +575,8 @@ func (s *Syncer) syncMRForRepoResolved(
 		// GitHub's REST pull request carries no review decision; the detail
 		// refresh below re-observes it. Any other stored decision came from
 		// this same response, so clear it if reviews are withdrawn or unavailable.
-		if ghPR != nil {
+		// A closed pull request gets no later refresh to restore it.
+		if ghPR != nil || (platformMR.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen) {
 			normalized.ReviewDecision = existing.ReviewDecision
 			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
 		}

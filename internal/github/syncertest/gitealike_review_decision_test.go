@@ -24,13 +24,14 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 			d := openTestDB(t)
 			var reviews atomic.Int32
 			var cycle atomic.Int32
+			var dismissed atomic.Bool
 			start := time.Now().UTC().Add(-time.Minute)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				step := cycle.Load()
 				state := "open"
 				updated := start.Add(time.Duration(step-1) * time.Hour)
-				if step == 4 {
+				if step >= 4 {
 					state = "closed"
 				}
 				pull := fmt.Sprintf(`{"id":1,"number":1,"title":"Change","state":%q,"user":{"login":"author"},"head":{"ref":"topic","sha":"head"},"base":{"ref":"main","sha":"base"},"created_at":"2026-06-01T00:00:00Z","updated_at":%q}`, state, updated.Format(time.RFC3339))
@@ -49,6 +50,10 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 					_, _ = fmt.Fprint(w, pull)
 				case "/pulls/1/reviews":
 					reviews.Add(1)
+					if dismissed.Load() {
+						_, _ = fmt.Fprint(w, `[{"id":31,"state":"APPROVED","dismissed":true,"user":{"login":"cat"}}]`)
+						return
+					}
 					if step == 2 || step == 4 {
 						_, _ = fmt.Fprint(w, `[`)
 						return
@@ -91,6 +96,20 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 			require.Equal(int32(1), reviews.Load(), "do not retry missing reviews for the timeline")
 			syncOnce("approved")
 			syncOnce("approved")
+
+			decision := func() string {
+				mr, err := d.GetMergeRequest(ctx, string(tt.kind), tt.host, "group", "project", 1)
+				require.NoError(err)
+				return mr.ReviewDecision
+			}
+			require.Error(syncer.SyncMROnProvider(ctx, tt.kind, tt.host, "group", "project", 1))
+			require.Equal("approved", decision(), "keep a closed pull request's approval while its reviews can't be read")
+
+			// Reopen the stored row so the next sync sees the pull request close.
+			_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET state = 'open'`)
+			require.NoError(err)
+			dismissed.Store(true)
+			syncOnce("")
 		})
 	}
 }

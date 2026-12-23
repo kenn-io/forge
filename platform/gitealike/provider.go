@@ -203,6 +203,7 @@ func (p *Provider) GetMergeRequestWithEvents(
 	}
 	mr := NormalizePullRequest(ref, pr)
 	reviews, reviewErr := p.pullReviews(ctx, ref, number)
+	mr.ReviewDecisionUnknown = reviewErr != nil
 	if reviewErr == nil {
 		mr.ReviewDecision = reviewDecision(reviews)
 	}

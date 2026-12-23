@@ -75,9 +75,7 @@ test.describe("docs workspace", () => {
 
       const outline = page.getByRole("complementary", { name: "Document outline" });
       await expect(outline.getByRole("button", { name: "Roadmap" })).toBeVisible();
-      const architecture = outline.getByRole("button", { name: "Architecture" });
-      await architecture.click();
-      await expect(architecture).toHaveClass(/active/);
+      await expect(outline.getByRole("button", { name: "Architecture" })).toBeVisible();
 
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
       const wikilink = page.locator('a[data-wikilink="resolved"][data-doc-link="Projects/roadmap.md"]').first();

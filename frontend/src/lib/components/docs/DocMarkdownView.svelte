@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Effect } from "effect";
   import { slug } from "github-slugger";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
@@ -46,7 +45,7 @@
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
-  let anchorScrollTop: number | undefined;
+  let selected: { element: HTMLElement; offset: number } | undefined;
   let ambiguous: { candidates: string[]; anchor?: string } | null = $state(null);
 
   let html = $derived(renderDocsMarkdown(source, options));
@@ -59,21 +58,24 @@
   $effect(() => {
     void html;
     const scroller = container?.parentElement;
-    if (!container || !scroller) return;
-    anchorScrollTop = undefined;
+    if (!container || !scroller || !onState) return;
+    selected = undefined;
     const elements = Array.from(container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6"));
     const highlight = () => {
       // A selected heading near the end stays short of the top, so keep it
-      // highlighted until the document moves again.
-      if (scroller.scrollTop === anchorScrollTop) return;
-      anchorScrollTop = undefined;
+      // highlighted until it moves on screen. Content that grows above it
+      // changes scrollTop without moving it.
+      if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
+      selected = undefined;
+      // Headings inside a closed <details> are not on screen.
+      const visible = elements.filter((el) => el.checkVisibility?.() ?? true);
       // The first heading in the top quarter, else the one whose section fills it.
       const { top } = scroller.getBoundingClientRect();
-      let index = elements.findIndex((el) => el.getBoundingClientRect().bottom >= top);
-      if (index === -1) index = elements.length;
-      const found = elements[index]?.getBoundingClientRect().top;
+      let index = visible.findIndex((el) => el.getBoundingClientRect().bottom >= top);
+      if (index === -1) index = visible.length;
+      const found = visible[index]?.getBoundingClientRect().top;
       if (found === undefined || found >= top + scroller.clientHeight / 4) index -= 1;
-      onState?.({ headings, activeId: elements[Math.max(index, 0)]?.id ?? null });
+      onState?.({ headings, activeId: visible[Math.max(index, 0)]?.id ?? null });
     };
     highlight();
     scroller.addEventListener("scroll", highlight, { passive: true });
@@ -129,10 +131,16 @@
     // there's nothing for the animation to communicate.
     if (!el) return;
     el.scrollIntoView({ behavior: "auto", block: "start" });
-    if (headings.some((heading) => heading.id === el.id)) {
-      anchorScrollTop = container.parentElement?.scrollTop;
+    const scroller = container.parentElement;
+    if (scroller && headings.some((heading) => heading.id === el.id)) {
+      // A hidden heading has no position to hold.
+      selected = el.checkVisibility?.() === false ? undefined : { element: el, offset: offsetIn(scroller, el) };
       onState?.({ headings, activeId: el.id });
     }
+  }
+
+  function offsetIn(scroller: Element, element: Element): number {
+    return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   }
 
   function escapeCssIdent(value: string): string {

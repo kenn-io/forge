@@ -2113,9 +2113,7 @@
   }
 
   /* Collapse the outline column away when the user has hidden the TOC
-     so the body reclaims the width. The DocOutline element is hidden
-     via the :global() rule below — keeping it mounted preserves the
-     intersection observer that tracks the active heading. */
+     so the body reclaims the width. */
   .doc-pane--outline-collapsed {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:

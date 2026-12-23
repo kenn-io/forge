@@ -1839,7 +1839,7 @@ func (s *Handler) readyForReview(ctx context.Context, input *repoNumberInput) (*
 		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-			"the ready for review change",
+			"the change to ready for review",
 		)
 	}
 	if pr.Number == 0 {
@@ -2404,7 +2404,7 @@ func (s *Handler) setPRGitHubState(
 			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
-				"the draft conversion",
+				"the change to draft",
 			)
 		}
 		if err := s.db.UpdateMRDraftState(

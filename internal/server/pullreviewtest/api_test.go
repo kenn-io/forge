@@ -2412,9 +2412,10 @@ func TestAPIReadyForReviewReturnsUnderlyingErrorDetail(t *testing.T) {
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
+	require.Equal("The change to ready for review failed on GitHub.", *resp.Error.Detail)
 	require.Equal(
 		"marking acme/widget#1 ready for review: draft review threads still pending",
-		*resp.Error.Detail,
+		resp.Error.Details["providerError"],
 	)
 }
 

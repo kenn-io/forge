@@ -2899,7 +2899,8 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 	require.Equal("upstreamError", problem.Code)
-	require.Contains(problem.Detail, "422 Unprocessable Entity")
+	require.Equal("The review failed on GitLab.", problem.Detail)
+	require.Contains(problem.Details["providerError"], "422 Unprocessable Entity")
 	require.Equal("gitlab", problem.Details["provider"])
 	require.Equal("gitlab.example.com", problem.Details["platformHost"])
 

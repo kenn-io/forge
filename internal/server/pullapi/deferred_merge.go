@@ -1303,7 +1303,7 @@ func deferredMergeHeadSHA(body mergePRInputBody, queuedHeadSHA string) string {
 }
 
 func deferredMergeProblem(repo db.Repo, err error) error {
-	return httpapi.ProviderActionProblem(err, string(repoProviderKind(repo)), repoProviderHost(repo), "the merge")
+	return httpapi.ProviderActionProblem(err, string(repoProviderKind(repo)), repoProviderHost(repo), "the pull request refresh before merging")
 }
 
 func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSHA string, failure error, handle *deferredMergeHandle) {

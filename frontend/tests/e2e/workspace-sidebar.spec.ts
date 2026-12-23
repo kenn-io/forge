@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
 import type { ResolveRepoOutputBody } from "../../src/lib/api/roborev/generated/models/index.js";
@@ -7593,8 +7593,40 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator(".right-sidebar .job-row")).toBeVisible();
   });
 
-  test("branch picker shows and clears branch filter", async ({ page }) => {
+  async function switchWhileSearching(page: Page, picker: Locator, branch: string) {
+    const search = page.locator(".right-sidebar").getByPlaceholder("Search by ref...");
+    await search.focus();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "switch" })));
+    await expect(picker).toContainText(branch);
+    await expect(search).toBeFocused();
+  }
+
+  test("branch picker follows checkout changes and allows clearing the filter", async ({ page }) => {
     await setupTerminalMocks(page);
+    await page.addInitScript(() => {
+      class WorkspaceEvents extends EventTarget {
+        constructor(url: string) {
+          super();
+          if (new URL(url, location.href).searchParams.get("workspace_id") === "ws-123") {
+            window.addEventListener("checkout", this.changed);
+          }
+        }
+
+        changed = (event: Event) => {
+          const data = JSON.stringify({ workspace_id: "ws-123", version: (event as CustomEvent).detail });
+          this.dispatchEvent(new MessageEvent("workspace_diff_changed", { data }));
+        };
+
+        close() {
+          window.removeEventListener("checkout", this.changed);
+        }
+      }
+      window.EventSource = WorkspaceEvents as unknown as typeof EventSource;
+    });
+    let branch: string | undefined = "local/auth";
+    await page.route("**/api/v1/workspaces/ws-123?changes=true", (route) =>
+      route.fulfill({ json: { ...testWorkspace, changes: { branch } } }),
+    );
     await page.goto("/terminal/ws-123");
 
     // Open Reviews tab
@@ -7603,6 +7635,11 @@ test.describe("sidebar Reviews tab", () => {
 
     // Branch filter should show workspace branch
     const picker = page.locator('.right-sidebar .picker-button[title="Filter by repository"]');
+    await expect(picker).toContainText(branch);
+    branch = "local/next";
+    await switchWhileSearching(page, picker, branch);
+    branch = undefined;
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "detach" })));
     await expect(picker).toContainText("feature/auth");
 
     // Selecting All Repos clears the branch filter

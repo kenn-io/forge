@@ -72230,7 +72230,7 @@ type Capabilities struct {
 }
 
 type ChangeObservation struct {
-	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
+	// Branch Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
 	Branch     *string   `json:"branch,omitempty"`
 	Head       *string   `json:"head,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
@@ -77136,6 +77136,9 @@ type WorkspaceResponse struct {
 	TmuxPaneTitle      *string                          `json:"tmux_pane_title,omitempty"`
 	TmuxSession        string                           `json:"tmux_session"`
 	TmuxWorking        bool                             `json:"tmux_working"`
+
+	// WorkspaceBranch Branch Forge checked out when it created the workspace, when recorded.
+	WorkspaceBranch *string `json:"workspace_branch,omitempty"`
 
 	// WorktreeDirty True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
 	WorktreeDirty *bool  `json:"worktree_dirty,omitempty"`

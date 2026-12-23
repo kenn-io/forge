@@ -1873,7 +1873,7 @@ components:
       additionalProperties: false
       properties:
         branch:
-          description: Current local branch. Omitted for detached HEAD or unavailable observations.
+          description: Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
           type: string
         head:
           type: string
@@ -14268,6 +14268,9 @@ components:
           type: string
         tmux_working:
           type: boolean
+        workspace_branch:
+          description: Branch Forge checked out when it created the workspace, when recorded.
+          type: string
         worktree_dirty:
           description: True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
           type: boolean

@@ -13,7 +13,12 @@ run = "process-compose -f process-compose.yml up"
 
 [tasks.dev-compose]
 description = "Run docker compose with host gh auth token injection"
-run = 'KENN_FORGE_DEV_USER="$(id -u):$(id -g)" KENN_FORGE_GITHUB_TOKEN="$(gh auth token)" docker compose up'
+run = '''
+dev_user="$(id -u):$(id -g)"
+# Rootless Docker maps root in the container to this account.
+if docker info 2>/dev/null | grep -qx ' *rootless'; then dev_user=0:0; fi
+KENN_FORGE_DEV_USER="$dev_user" KENN_FORGE_GITHUB_TOKEN="$(gh auth token)" docker compose up
+'''
 
 [tasks.dev-compose-logs]
 description = "Show docker compose logs"

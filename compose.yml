@@ -1,6 +1,8 @@
 services:
   # Runs as root to take over volumes and checkout files that belong to root,
-  # which this stack wrote when it ran as root.
+  # which this stack wrote when it ran as root. Rootless Docker shows every file
+  # in the checkout as root's, and a chown would take them from the developer,
+  # so a checkout that root appears to own stays as it is.
   volume-owner:
     build:
       context: .
@@ -12,7 +14,8 @@ services:
       - -c
       - |
         chown -R "$$0" /go/pkg/mod /go/cache /data /app/frontend/node_modules
-        find /app -xdev -user root -exec chown -h "$$0" {} +
+        [ "$$(stat -c %u /app)" -eq 0 ] ||
+          find /app -xdev -user root -exec chown -h "$$0" {} +
       - ${KENN_FORGE_DEV_USER:-1000:1000}
     volumes:
       - .:/app
@@ -25,7 +28,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    # The user that owns the mounted checkout.
+    # The user that owns the mounted checkout. Set 0:0 for rootless Docker, where
+    # it is the developer's own account.
     user: ${KENN_FORGE_DEV_USER:-1000:1000}
     ports:
       - "127.0.0.1:18090:18091"

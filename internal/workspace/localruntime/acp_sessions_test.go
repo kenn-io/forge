@@ -134,6 +134,7 @@ func TestACPListSessionsNeedsAnAgentThatListsAndLoads(t *testing.T) {
 		{name: "no load", env: map[string]string{"KENN_FORGE_ACP_LIST": "1", "KENN_FORGE_ACP_NO_LOAD": "1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			manager, dir := newACPSessionsTestManager(t, tc.env)
 			_, err := manager.ListACPSessions(t.Context(), "workspace", dir, "chat", ACPWorkspaceChats{})
 			require.ErrorIs(t, err, ErrACPCannotListSessions)

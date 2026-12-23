@@ -336,8 +336,12 @@ func TestACPAnswersSucceedWhenTheSaveAfterThemFails(t *testing.T) {
 
 func TestACPClaudeQuestionSurvivesDisconnect(t *testing.T) {
 	t.Parallel()
-	t.Run("agent exits", func(t *testing.T) { testClaudeQuestionDisconnect(t, "pid", os.Kill) })
+	t.Run("agent exits", func(t *testing.T) {
+		t.Parallel()
+		testClaudeQuestionDisconnect(t, "pid", os.Kill)
+	})
 	t.Run("owner shuts down", func(t *testing.T) {
+		t.Parallel()
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows does not support sending SIGTERM")
 		}

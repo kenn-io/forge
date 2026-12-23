@@ -356,6 +356,7 @@ func TestExitedMirrorWithoutATranscriptShowsTheAgentsHistory(t *testing.T) {
 		"a transcript with nothing in it":       "claude",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			chat, _ := startRealMirror(t, agent, "")
 			require.Empty(t, dormantState(t, chat).Messages)
 

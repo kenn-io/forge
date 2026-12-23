@@ -261,6 +261,7 @@ func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
 	t.Parallel()
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			dir := t.TempDir()
@@ -357,6 +358,7 @@ func TestACPReloadsSavedSessionOnlyAfterOwnerExit(t *testing.T) {
 		{name: "no load capability", noLoad: "1", sessions: "session/new\nsession/new\n", noticeText: "cannot reload its previous session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			testACPReloadsSavedSession(t, tc.sessions, tc.noticeText, tc.noLoad, tc.park)
 		})
 	}
@@ -370,6 +372,7 @@ func TestACPReloadOfSessionTheAgentNeverStored(t *testing.T) {
 	t.Parallel()
 	for _, prompted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("prompted=%t", prompted), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			executable, err := os.Executable()
 			require.NoError(t, err)
@@ -843,6 +846,7 @@ func TestACPReportsWhetherASavedChatIsSupervised(t *testing.T) {
 	t.Parallel()
 	for _, supervised := range []bool{true, false} {
 		t.Run(fmt.Sprintf("supervised=%t", supervised), func(t *testing.T) {
+			t.Parallel()
 			manager, info, _, _ := exitedACPChat(t, supervised, nil)
 			got, err := manager.SupervisedACP("workspace", info.Key)
 			require.NoError(t, err)
@@ -923,6 +927,7 @@ func TestACPRestoreWaitsForAStartingOwner(t *testing.T) {
 	t.Parallel()
 	for _, useTmux := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tmux=%t", useTmux), func(t *testing.T) {
+			t.Parallel()
 			manager, info, dir, _ := parkedACPChat(t, useTmux)
 			target, err := manager.target("chat")
 			require.NoError(t, err)
@@ -954,6 +959,7 @@ func TestACPRestoreStartsNoSecondOwnerBesideARunningOne(t *testing.T) {
 	t.Parallel()
 	for _, useTmux := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tmux=%t", useTmux), func(t *testing.T) {
+			t.Parallel()
 			manager, info, dir, tmuxCommand := parkedACPChat(t, useTmux)
 			// A process that never listens stands in for the owner. It exits
 			// on its own once the test creates gate.

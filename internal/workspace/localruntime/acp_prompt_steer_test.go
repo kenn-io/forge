@@ -82,6 +82,7 @@ func TestACPAntigravityBeforePromptSteeringQueuesSteers(t *testing.T) {
 	t.Parallel()
 	for _, version := range []string{"1.4.9", "development"} {
 		t.Run(version, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			agent := newInProcessChat(t, map[string]string{"KENN_FORGE_ACP_CONTINUE_DIR": dir, "KENN_FORGE_ACP_ANTIGRAVITY_VERSION": version}).start(nil)
 			snapshot := func() ACPState { return publishedACPState(t, agent) }

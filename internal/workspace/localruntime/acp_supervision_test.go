@@ -253,6 +253,7 @@ func TestACPTakeoverRejectsStaleGenerations(t *testing.T) {
 func TestACPSettingsWhileSupervised(t *testing.T) {
 	t.Parallel()
 	t.Run("person", func(t *testing.T) {
+		t.Parallel()
 		c := newInProcessChat(t, nil)
 		agent := c.start(nil)
 		require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
@@ -262,6 +263,7 @@ func TestACPSettingsWhileSupervised(t *testing.T) {
 		assert.Equal(t, "deep", acpOptionValue(t, other, "model"))
 	})
 	t.Run("coordinator", func(t *testing.T) {
+		t.Parallel()
 		c := newInProcessChat(t, nil)
 		first := c.start(nil)
 		require.NoError(t, first.Command(ACPCommand{Type: "config", ID: "effort", Value: "high"}))

@@ -172,6 +172,7 @@ func TestRestoreIncompatibleACPOwner(t *testing.T) {
 		{name: "keeps newer owner", protocol: ACPOwnerProtocol + 1, saved: idleSession, state: `{"permissions":[{"title":"Edit file"}]}`, wantError: "newer Forge version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			chat := startOldACPOwner(t, tc.protocol, tc.state, tc.saved)
 			err := chat.open(t)
 			if tc.wantError != "" {
@@ -230,6 +231,7 @@ func TestOpeningReplacesAnOwnerWaitingOnAPerson(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			chat := startOldACPOwner(t, 1, tc.state, idleSession)
 
 			require.NoError(t, chat.open(t))
@@ -317,6 +319,7 @@ func TestOpeningFollowsTheQueueTheOldOwnerPublished(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			chat := startOldACPOwner(t, 1, tc.oldState, `{"SessionID":"fixture-session","LoadSession":true,"State":{`+tc.saved+`}}`)
 
 			require.NoError(t, chat.open(t))

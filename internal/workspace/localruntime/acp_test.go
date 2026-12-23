@@ -699,6 +699,7 @@ func TestACPSteerTakeover(t *testing.T) {
 		{name: "no thread status", statusEnv: "KENN_FORGE_ACP_NO_THREAD_STATUS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := map[string]string{tc.statusEnv: "1"}
 			idleGate, promptGate, statusGate := "", "", ""
 			if tc.idleOnly || tc.lateStatus {

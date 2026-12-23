@@ -268,16 +268,16 @@ describe("status bar counts", () => {
   });
 
   it.each([
-    { kind: "issues", state: "open", path: "/issues", expected: ["0 PRs", "50 issues", `1 ${REPOS}`] },
-    { kind: "pulls", state: "open", path: "/pulls", expected: ["50 PRs", "0 issues", `1 ${REPOS}`] },
+    { kind: "issues", state: "open", path: "/issues", expected: ["0 PRs", "50 issues", "1 code-host repo"] },
+    { kind: "pulls", state: "open", path: "/pulls", expected: ["50 PRs", "0 issues", "1 code-host repo"] },
     { kind: "issues", state: "closed", path: "/issues", expected: ["0 PRs", "0 issues", `0 ${REPOS}`] },
     { kind: "pulls", state: "closed", path: "/pulls", expected: ["0 PRs", "0 issues", `0 ${REPOS}`] },
     { kind: "issues", state: "all", path: "/issues", expected: ["0 PRs", "0+ issues", `0+ ${REPOS}`] },
     { kind: "pulls", state: "all", path: "/pulls", expected: ["0+ PRs", "0 issues", `0+ ${REPOS}`] },
-    { kind: "issues", state: "all", path: "/issues", total: 150, expected: ["0 PRs", "50 issues", `1 ${REPOS}`] },
-    { kind: "pulls", state: "all", path: "/pulls", total: 150, expected: ["50 PRs", "0 issues", `1 ${REPOS}`] },
-    { kind: "issues", state: "all", path: "/workspaces", expected: ["0 PRs", "50 issues", `1 ${REPOS}`] },
-    { kind: "pulls", state: "all", path: "/workspaces", expected: ["50 PRs", "0 issues", `1 ${REPOS}`] },
+    { kind: "issues", state: "all", path: "/issues", total: 150, expected: ["0 PRs", "50 issues", "1 code-host repo"] },
+    { kind: "pulls", state: "all", path: "/pulls", total: 150, expected: ["50 PRs", "0 issues", "1 code-host repo"] },
+    { kind: "issues", state: "all", path: "/workspaces", expected: ["0 PRs", "50 issues", "1 code-host repo"] },
+    { kind: "pulls", state: "all", path: "/workspaces", expected: ["50 PRs", "0 issues", "1 code-host repo"] },
   ])("counts $state $kind on $path as $expected", async ({ kind, state, path, total = 250, expected }) => {
     const rows = Array.from({ length: total }, (_, index) =>
       kind === "issues"
@@ -333,12 +333,12 @@ describe("status bar counts", () => {
     await vi.waitFor(() => expect(statusItemTexts()).toEqual(["2 PRs", "2 issues", `2 ${REPOS}`]), WAIT);
 
     stores!.pulls.cycleAttributeFilter("fork", "not_fork");
-    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PRs", "2 issues", `1 ${REPOS}`]), WAIT);
+    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PR", "2 issues", "1 code-host repo"]), WAIT);
     stores!.pulls.cycleAttributeFilter("fork", "not_fork");
-    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PRs", "2 issues", `2 ${REPOS}`]), WAIT);
+    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PR", "2 issues", `2 ${REPOS}`]), WAIT);
 
     stores!.issues.cycleLabelFilter("bug");
-    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PRs", "1 issues", `2 ${REPOS}`]), WAIT);
+    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["1 PR", "1 issue", `2 ${REPOS}`]), WAIT);
   });
 
   it("labels active sync with the shared working status", async () => {
@@ -393,7 +393,7 @@ describe("status bar counts", () => {
     await vi.waitFor(() => expect(document.querySelector(".kit-status-bar")).not.toBeNull(), WAIT);
 
     await vi.waitFor(() => {
-      expect(statusItemTexts()).toEqual(["2 PRs", "1 issues", `1 ${REPOS}`]);
+      expect(statusItemTexts()).toEqual(["2 PRs", "1 issue", "1 code-host repo"]);
     }, WAIT);
   });
 
@@ -427,7 +427,7 @@ describe("status bar counts", () => {
         activity = stores.activity;
       },
     );
-    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["200 PRs", "0 issues", `1 ${REPOS}`]), WAIT);
+    await vi.waitFor(() => expect(statusItemTexts()).toEqual(["200 PRs", "0 issues", "1 code-host repo"]), WAIT);
     activity!.startActivityPolling();
     await vi.waitFor(() => expect(polled).toBe(true), WAIT);
     await vi.waitFor(() => {
@@ -473,7 +473,7 @@ describe("status bar counts", () => {
     emitBrowserEventSource("data_changed", {});
 
     await vi.waitFor(() => {
-      expect(statusItemTexts()).toEqual(["34 PRs", "1 issues", `1 ${REPOS}`]);
+      expect(statusItemTexts()).toEqual(["34 PRs", "1 issue", "1 code-host repo"]);
     }, WAIT);
 
     pulls = [...pulls, pr(36, "open", "acme", "new-repo")];
@@ -507,7 +507,7 @@ describe("status bar counts", () => {
 
     await vi.waitFor(() => {
       expect(filteredReads()).toBeGreaterThan(before);
-      expect(statusItemTexts()).toEqual(["1 PRs", "0 issues", `1 ${REPOS}`]);
+      expect(statusItemTexts()).toEqual(["1 PR", "0 issues", "1 code-host repo"]);
     }, WAIT);
     // The PR page's counts come from its filtered list; the workspace search
     // cache is not read in the background.
@@ -592,7 +592,7 @@ describe("status bar counts", () => {
     await vi.waitFor(() => expect(document.querySelector(".kit-status-bar")).not.toBeNull(), WAIT);
 
     await vi.waitFor(() => {
-      expect(statusItemTexts()).toEqual(["1 PRs", "1 issues", `1 ${REPOS}`]);
+      expect(statusItemTexts()).toEqual(["1 PR", "1 issue", "1 code-host repo"]);
     }, WAIT);
   });
 });

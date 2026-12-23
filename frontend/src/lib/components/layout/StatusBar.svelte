@@ -258,14 +258,14 @@
     <!-- A phone fits the meters, the failing count, and the token link only
          without the counts, the sync time, and the version. -->
     <span class="status-group" class:status-group--yield={tokenOwners.length > 0}>
-      <span class="status-item">{counts.pullRequests} PRs</span>
+      <span class="status-item">{counts.pullRequests} {counts.pullRequests === 1 ? "PR" : "PRs"}</span>
       <span class="status-sep">&middot;</span>
-      <span class="status-item">{counts.issues} issues</span>
+      <span class="status-item">{counts.issues} {counts.issues === 1 ? "issue" : "issues"}</span>
       <span class="status-sep">&middot;</span>
       <span
         class="status-item"
         title={isActivityStatusSurface() ? "Code-host repositories with visible pull requests or issues" : "Code-host repositories with open pull requests or issues"}
-      >{counts.repos} code-host repos</span>
+      >{counts.repos} code-host {counts.repos === 1 ? "repo" : "repos"}</span>
     </span>
   {/snippet}
   {#snippet right()}

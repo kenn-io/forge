@@ -4639,6 +4639,14 @@
     .detail-header {
       flex-wrap: wrap;
     }
+
+    .title-edit {
+      flex-wrap: wrap;
+    }
+
+    .title-edit-input {
+      flex-basis: 100%;
+    }
   }
 
   .primary-actions-wrap {

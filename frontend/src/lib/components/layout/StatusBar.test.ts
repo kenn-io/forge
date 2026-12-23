@@ -168,7 +168,7 @@ describe("StatusBar Activity counts", () => {
 
     expect(screen.getByText("2 PRs")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("counts all visible parent-only subjects from the authoritative snapshot", () => {
@@ -177,8 +177,8 @@ describe("StatusBar Activity counts", () => {
     render(StatusBar);
 
     expect(screen.getByText("2 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it.each(["parents", "events"])("marks activity totals as incomplete when %s are capped", (kind) => {
@@ -200,9 +200,9 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("excludes workspace-only items when workspace recency is disabled", () => {
@@ -212,7 +212,7 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
   });
 
@@ -223,8 +223,8 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("excludes bot-authored parent and workspace-only subjects", () => {
@@ -237,9 +237,9 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("counts only the pull requests From fork keeps and the items Has workspace keeps", () => {
@@ -256,15 +256,15 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("2 issues")).toBeTruthy();
 
     cleanup();
     activityState.pullAttributeFilters = ["has_workspace"];
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
   });
 
   it("shows hub outage separately from the local event stream", () => {

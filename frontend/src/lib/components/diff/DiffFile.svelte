@@ -290,10 +290,31 @@
     );
   }
 
+  // A jump can open unchanged lines outside the hunks; their threads then move inline.
+  let reachedLines = $state.raw<ReadonlySet<string>>(new Set());
+  const filePatch = $derived(file.patch);
+  $effect(() => {
+    // Each of these closes the opened lines again.
+    void [collapsed, showRichPreview, textDiffKey, filePatch];
+    reachedLines = new Set();
+  });
+  $effect(() => {
+    const el = fileEl;
+    if (!el) return;
+    const onReached = (event: Event): void => {
+      const { side, line } = (event as CustomEvent<{ side: ReviewSide; line: number }>).detail;
+      const key = `${side}:${line}`;
+      if (!reachedLines.has(key)) reachedLines = new Set([...reachedLines, key]);
+    };
+    el.addEventListener("diff-line-reached", onReached);
+    return () => el.removeEventListener("diff-line-reached", onReached);
+  });
+
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
     if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
     if (hasRenderedReviewThread(thread)) return "inline";
+    if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";
   }
 

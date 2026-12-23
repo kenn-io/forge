@@ -64,7 +64,7 @@ DEV_CLONE_FRONTEND_PORT ?= 5175
 
 .PHONY: ensure-embed-dir ensure-tmp-dir check-air air-install build build-release install \
         rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
-        docs-build docs-check docs-screenshots docs-branding-check \
+        docs-frontmatter docs-build docs-check docs-screenshots docs-branding-check \
         dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet check-mise lint lint-check lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
         frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check gh-actions-lock-install actions-lock actions-lock-check-local actions-lock-check script-tests guardrail-check race-times tidy svelte-skills svelte-skills-sync clean install-hooks help \
@@ -210,6 +210,11 @@ frontend-check-core-no-deps: check-vite-plus-bin
 frontend-effect-diagnostics: check-vite-plus-bin
 	cd frontend && NODE_PATH=../node_modules node node_modules/@effect/language-service/cli.js diagnostics --project tsconfig.json --format text --severity error
 
+# Check the header of every Markdown page. Forge serves the embedded MCP guidance
+# as it is, so it has none.
+docs-frontmatter:
+	$(KENNLINT) frontmatter -exclude internal/mcpserver/guidance.md
+
 # Build the public documentation from the published screenshot assets.
 docs-build:
 	node scripts/build-docs.mjs
@@ -300,7 +305,7 @@ context-check:
 	./scripts/context-sync --check
 
 guardrail-check: check-vite-plus-bin
-	$(MAKE) frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check script-tests docs-branding-check
+	$(MAKE) frontend-api-client-check font-size-token-check huma-route-check git-test-fixture-check migration-history-check playwright-version-check context-check docs-frontmatter script-tests docs-branding-check
 
 
 # Regenerate the checked-in OpenAPI document and generated clients. Client
@@ -555,6 +560,7 @@ help:
 	@echo "  frontend-dev   - Install deps and run Vite dev server, logging to tmp/logs/frontend-dev.log (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-dev-bun - Install deps with Bun and run Vite+ dev server (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-check - Run Vite+ format, lint, type, and Svelte checks for frontend packages"
+	@echo "  docs-frontmatter - Check the header of every Markdown page"
 	@echo "  docs-build     - Build the public documentation site from published assets"
 	@echo "  docs-check     - Build and verify the rendered documentation site"
 	@echo "  docs-screenshots - Generate the screenshot set for docs-assets"

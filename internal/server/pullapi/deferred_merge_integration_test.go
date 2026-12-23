@@ -2328,7 +2328,7 @@ func TestDeferredWorkerWaitsForImmediateEnqueueInFlight(t *testing.T) {
 // blockedDeferredMergeFixture queues a deferred merge for a GitLab merge
 // request whose checks pass but whose provider state stays blocked.
 func blockedDeferredMergeFixture(
-	t *testing.T, bypassRules bool,
+	t *testing.T, bypassRules bool, mergeErr error,
 ) (*deferredMergeTestProvider, DeferredMergeCompletedPayload) {
 	t.Helper()
 	require := require.New(t)
@@ -2366,7 +2366,8 @@ func blockedDeferredMergeFixture(
 		ciChecks: map[string][]platform.CICheck{
 			"head-sha": {{App: "GitLab", Name: "pipeline", Status: "completed", Conclusion: "success"}},
 		},
-		mergeCh: make(chan deferredMergeTestMergeCall, 1),
+		mergeCh:  make(chan deferredMergeTestMergeCall, 1),
+		mergeErr: mergeErr,
 	}
 	srv, _, _, client := newDeferredMergeRouteServer(
 		t,
@@ -2404,7 +2405,7 @@ func blockedDeferredMergeFixture(
 
 func TestDeferredMergeFailsWhenRulesStillBlockAfterChecksPass(t *testing.T) {
 	require := require.New(t)
-	provider, completed := blockedDeferredMergeFixture(t, false)
+	provider, completed := blockedDeferredMergeFixture(t, false, nil)
 
 	require.Equal("failed", completed.Status)
 	require.Equal("merge needs a bypass of branch protection or repository rules; it was not performed", completed.Error)
@@ -2415,9 +2416,17 @@ func TestDeferredMergeFailsWhenRulesStillBlockAfterChecksPass(t *testing.T) {
 	}
 }
 
+func TestDeferredMergeCopiesProviderFailure(t *testing.T) {
+	const raw = "PUT https://gitlab.example.com/merge: 502 Bad Gateway"
+	_, completed := blockedDeferredMergeFixture(t, true, errors.New(raw))
+	require.Equal(t, "failed", completed.Status)
+	require.Equal(t, "The merge failed on GitLab.", completed.Error)
+	require.Equal(t, completed.Error+"\nError code: 502\n"+raw, completed.FailureDetails)
+}
+
 func TestDeferredMergeBypassesRulesWithConsent(t *testing.T) {
 	require := require.New(t)
-	provider, completed := blockedDeferredMergeFixture(t, true)
+	provider, completed := blockedDeferredMergeFixture(t, true, nil)
 
 	require.Equal("merged", completed.Status)
 	select {

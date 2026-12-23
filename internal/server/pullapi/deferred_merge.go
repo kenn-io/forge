@@ -102,6 +102,7 @@ type DeferredMergeCompletedPayload struct {
 	SHA                     string `json:"sha,omitempty"`
 	Message                 string `json:"message,omitempty"`
 	Error                   string `json:"error,omitempty"`
+	FailureDetails          string `json:"failure_details,omitempty"`
 	CompletedAt             string `json:"completed_at"`
 	Warning                 string `json:"workspace_cleanup_warning,omitempty"`
 	WorkspaceCleanupPending bool   `json:"workspace_cleanup_pending,omitempty"`
@@ -604,7 +605,7 @@ func (s *Handler) runDeferredMerge(
 				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 				return
 			}
-			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err, handle)
 			return
 		}
 		if targetNoCI && ci == "unknown" {
@@ -619,7 +620,7 @@ func (s *Handler) runDeferredMerge(
 				if ctx.Err() != nil {
 					return
 				}
-				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err, handle)
 				return
 			}
 			if ci == "passed" {
@@ -642,7 +643,7 @@ func (s *Handler) runDeferredMerge(
 					s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 					return
 				}
-				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err, handle)
 				return
 			}
 			rules, queue = s.deferredMergeRules(ctx, repo, current)
@@ -680,7 +681,7 @@ func (s *Handler) runDeferredMerge(
 			}
 		}
 		if failure != "" {
-			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), failure, handle)
+			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errors.New(failure), handle)
 			return
 		}
 		select {
@@ -696,7 +697,7 @@ func (s *Handler) runDeferredMerge(
 			if waitingOnRules {
 				message = "timed out because Forge could not confirm the pull request's merge state; merge was not performed"
 			}
-			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), message, handle)
+			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errors.New(message), handle)
 			return
 		case <-ticker.C:
 		}
@@ -822,7 +823,7 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 			ctx, mergeRequestRepoRef(repo), repo.ID, number, mr.PlatformHeadSHA,
 		)
 		if err != nil {
-			return "", false, fmt.Errorf("refreshing CI on #%d: %w", number, err)
+			return "", false, deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, err))
 		}
 		if len(warnings) > 0 {
 			return "", false, fmt.Errorf(
@@ -905,7 +906,7 @@ func (s *Handler) refreshDeferredMergeCI(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return "", false, err
+		return "", false, deferredMergeProblem(repo, err)
 	}
 	if len(warnings) > 0 {
 		return "", false, errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))
@@ -1037,7 +1038,7 @@ func (s *Handler) completeDeferredMerge(
 		if ctx.Err() != nil {
 			return
 		}
-		s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+		s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err, handle)
 		return
 	}
 	if result.Queued {
@@ -1070,7 +1071,7 @@ func (s *Handler) completeDeferredMerge(
 		if message == "" {
 			message = "provider did not merge the pull request"
 		}
-		s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), message, handle)
+		s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errors.New(message), handle)
 		return
 	}
 	// Clear pending before announcing completion: clients refresh detail the
@@ -1187,11 +1188,11 @@ func (s *Handler) ensureDeferredMergeTargetUnchanged(
 	}
 	reader, err := s.syncer.SyncRegistry().MergeRequestReader(repoProviderKind(repo), repoProviderHost(repo))
 	if err != nil {
-		return platform.MergeRequest{}, err
+		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
 	}
 	current, err := reader.GetMergeRequest(ctx, platformRepoRefFromDB(repo), number)
 	if err != nil {
-		return platform.MergeRequest{}, err
+		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
 	}
 	if err := deferredMergeTargetMatchesProvider(current, queuedTarget); err != nil {
 		return platform.MergeRequest{}, err
@@ -1301,7 +1302,11 @@ func deferredMergeHeadSHA(body mergePRInputBody, queuedHeadSHA string) string {
 	return queuedHeadSHA
 }
 
-func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSHA string, message string, handle *deferredMergeHandle) {
+func deferredMergeProblem(repo db.Repo, err error) error {
+	return httpapi.ProviderActionProblem(err, string(repoProviderKind(repo)), repoProviderHost(repo), "the merge")
+}
+
+func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSHA string, failure error, handle *deferredMergeHandle) {
 	// A superseded worker lost its pull request to a successful immediate
 	// merge; reporting a deferred-merge failure for it would be misleading.
 	if handle.isSuperseded() {
@@ -1309,9 +1314,9 @@ func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSH
 	}
 	// Clear pending before announcing the failure, for the same
 	// refresh-on-event ordering reason as the success path.
-	s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, message)
+	s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, failure.Error())
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
-	s.publishDeferredMergeFailure(repo, number, headSHA, message)
+	s.publishDeferredMergeFailure(repo, number, headSHA, failure)
 }
 
 func (s *Handler) recordDeferredMergeFailure(ctx context.Context, repoID int64, number int, id, message string) {
@@ -1320,7 +1325,14 @@ func (s *Handler) recordDeferredMergeFailure(ctx context.Context, repoID int64, 
 	}
 }
 
-func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA string, message string) {
+func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA string, failure error) {
+	message := failure.Error()
+	var details string
+	if problem, ok := errors.AsType[*httpapi.ProblemError](failure); ok {
+		if raw, ok := problem.Details["providerError"].(string); ok {
+			details = fmt.Sprintf("%s\nError code: %d\n%s", message, problem.Status, raw)
+		}
+	}
 	slog.Warn("deferred merge failed",
 		"provider", repoProviderKind(repo),
 		"platform_host", repoProviderHost(repo),
@@ -1331,16 +1343,17 @@ func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA 
 	s.publish(Event{
 		Type: "deferred_merge_completed",
 		Data: DeferredMergeCompletedPayload{
-			Provider:     string(repoProviderKind(repo)),
-			PlatformHost: repoProviderHost(repo),
-			RepoPath:     repo.RepoPath,
-			Owner:        repo.Owner,
-			Name:         repo.Name,
-			Number:       number,
-			HeadSHA:      headSHA,
-			Status:       "failed",
-			Error:        message,
-			CompletedAt:  formatUTCRFC3339(s.now().UTC()),
+			Provider:       string(repoProviderKind(repo)),
+			PlatformHost:   repoProviderHost(repo),
+			RepoPath:       repo.RepoPath,
+			Owner:          repo.Owner,
+			Name:           repo.Name,
+			Number:         number,
+			HeadSHA:        headSHA,
+			Status:         "failed",
+			Error:          message,
+			FailureDetails: details,
+			CompletedAt:    formatUTCRFC3339(s.now().UTC()),
 		},
 	})
 }
@@ -1696,14 +1709,14 @@ func (s *Handler) restoreDeferredMergeRow(ctx context.Context, row db.DeferredMe
 	}
 	if mr.State != db.MergeRequestStateOpen {
 		deleteRow()
-		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errDeferredMergeTargetClosed.Error())
+		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errDeferredMergeTargetClosed)
 		return
 	}
 	remaining := row.ExpiresAt.Sub(s.now().UTC())
 	if remaining <= 0 {
 		message := "timed out waiting for pending CI checks to finish; merge was not performed"
 		s.recordDeferredMergeFailure(context.WithoutCancel(ctx), row.RepoID, row.Number, row.ID, message)
-		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), message)
+		s.publishDeferredMergeFailure(*repo, row.Number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), errors.New(message))
 		return
 	}
 	pendingKeys, below, err := decodeDeferredMergeWaits(row.PendingKeysJSON, row.BelowJSON)
@@ -1781,5 +1794,5 @@ func (s *Handler) StopDeferredMergeForTerminalPull(ctx context.Context, repoID i
 	if !s.supersedeDeferredMerge(deferredMergeKey(*repo, number)) || mr.State == db.MergeRequestStateMerged {
 		return
 	}
-	s.publishDeferredMergeFailure(*repo, number, strings.TrimSpace(mr.PlatformHeadSHA), errDeferredMergeTargetClosed.Error())
+	s.publishDeferredMergeFailure(*repo, number, strings.TrimSpace(mr.PlatformHeadSHA), errDeferredMergeTargetClosed)
 }

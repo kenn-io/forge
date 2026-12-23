@@ -180,7 +180,8 @@
   const appComposition = createAppStores({
     runtime: appRuntime,
     roborevBaseUrl: "/api/roborev",
-    onError: (message, pullRequest) =>
+    onError: (message, pullRequest, details) => {
+      if (details) return showFailure(message, details);
       showFlash(message, {
         tone: "danger",
         ...(pullRequest && {
@@ -189,7 +190,8 @@
             onclick: () => navigate(buildItemRoute({ ...pullRequest, itemType: "pr" })),
           },
         }),
-      }),
+      });
+    },
     onWarning: (message) => showFlash(message, { tone: "warning" }),
     onNotification: showFlash,
     hostState: {

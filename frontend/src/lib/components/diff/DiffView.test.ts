@@ -900,6 +900,7 @@ describe("DiffView", () => {
         getError: () => null,
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,
+        isFromOlderCommit: () => false,
         setCommentEditState: vi.fn(),
         setContext: vi.fn(),
         clear: vi.fn(),

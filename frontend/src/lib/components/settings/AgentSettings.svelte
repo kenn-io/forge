@@ -10,6 +10,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import LaunchTargetName from "../terminal/LaunchTargetName.svelte";
+  import { untrack } from "svelte";
   import { slide } from "svelte/transition";
 
   interface Props {
@@ -69,7 +70,13 @@
   // svelte-ignore state_referenced_locally
   let drafts = $state<AgentDraft[]>(initialDrafts(agents));
   let filter = $state("");
-  const visibleDrafts = $derived(drafts.filter((draft) => matchesFilter(draft, filter)));
+  // Matched only when the filter changes, so a row stays while its command or
+  // label is edited past the match.
+  const filteredOut = $derived.by(() => {
+    const query = filter;
+    return untrack(() => new Set(drafts.filter((draft) => !matchesFilter(draft, query)).map((draft) => draft.id)));
+  });
+  const visibleDrafts = $derived(drafts.filter((draft) => !filteredOut.has(draft.id)));
 
   const savedAgents = $derived(normalizeAgents(agents));
   const preservedDefaultBuiltinKeys = $derived(defaultBuiltinKeys(savedAgents));
@@ -347,6 +354,8 @@
   function save(): void {
     if (!canSave) return;
     const agentsToSave = serializedAgents;
+    // Rows keep their ids across the rebuild, so the filter keeps its rows.
+    const rowIDs = new Map(drafts.map((draft) => [draft.key.trim().toLowerCase(), draft.id]));
     saving = true;
     runtime.runCommand(
       Effect.gen(function* () {
@@ -372,7 +381,7 @@
               const nextLaunchTargets = settings.launch_targets ?? [];
               agents = nextAgents;
               launchTargets = nextLaunchTargets;
-              drafts = initialDrafts(nextAgents);
+              drafts = initialDrafts(nextAgents).map((draft) => ({ ...draft, id: rowIDs.get(draft.key) ?? draft.id }));
               onUpdate(nextAgents, nextLaunchTargets);
             }),
         }),

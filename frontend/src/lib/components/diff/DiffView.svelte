@@ -361,20 +361,18 @@
     const shell = el.querySelector(".kit-pierre-diff__shell");
     if (shell?.getAttribute("aria-busy") === "true") return false;
     const host = el.querySelector<HTMLElement>(".kit-pierre-diff__container");
-    return !host || host.shadowRoot?.querySelector("pre[data-diff]") != null;
+    return host ? host.shadowRoot?.querySelector("pre[data-diff]") != null : !el.querySelector(".text-diff");
   }
 
+  // A line the file can't draw ends the jump at the file.
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
-    if (!diffArea) return;
-    const el = draftCommentElement(comment.id);
-    if (!el) {
-      const side = comment.side.toLowerCase() === "left" ? "left" : "right";
-      diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
-      return;
-    }
-    scrollWithinDiffArea(el, 72);
-    el.focus({ preventScroll: true });
-    finishProgrammaticScroll();
+    const side = comment.side.toLowerCase() === "left" ? "left" : "right";
+    const drawable = draftCommentElement(comment.id) !== null || (
+      !diffStore.isFileCollapsed(owner, name, number, comment.path) &&
+      visibleFiles.some((file) => file.path === comment.path && file.hunks?.some((hunk) =>
+        hunk.lines.some((line) => line[side === "left" ? "old_num" : "new_num"] === comment.line))));
+    if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
+    else diffStore.requestScrollToFile(comment.path);
   }
 
   function wakeDiffVirtualizer(): void {

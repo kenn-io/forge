@@ -821,6 +821,115 @@ describe("DiffView", () => {
     }
   });
 
+  describe("jumps over a draw that is not there yet", () => {
+    const originalFocus = HTMLElement.prototype.focus;
+    const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+    let focused: HTMLElement[] = [];
+
+    beforeEach(() => {
+      focused = [];
+      HTMLElement.prototype.focus = function () {
+        focused.push(this);
+      };
+      Element.prototype.getBoundingClientRect = function () {
+        return new DOMRect(0, 100, 500, 400);
+      };
+    });
+
+    afterEach(() => {
+      HTMLElement.prototype.focus = originalFocus;
+      Element.prototype.getBoundingClientRect = originalGetBoundingClientRect;
+    });
+
+    function renderDraftJump(line: number, collapsed = false) {
+      const files = [makeFile("a.ts"), makeFileWithLine("b.ts", 2)];
+      const result: DiffResult = { stale: false, whitespace_only_count: 0, files };
+      runtime = makeAppRuntime();
+      const store = createDiffStore({ runtime });
+      const diff = makeDiffStore({
+        getDiff: () => result,
+        getVisibleDiffFiles: () => files,
+        getScrollTarget: store.getScrollTarget,
+        requestScrollToFile: store.requestScrollToFile,
+        requestScrollToLine: store.requestScrollToLine,
+        consumeScrollTarget: store.consumeScrollTarget,
+        clearScrolling: store.clearScrolling,
+        isScrolling: store.isScrolling,
+        isFileCollapsed: () => collapsed,
+      });
+      const comment = { id: "draft-1", body: "Draft note", path: "b.ts", side: "right", line, line_type: "context" };
+      const diffReviewDraft = {
+        getComments: () => [comment],
+        getDraft: () => null,
+        getWarning: () => null,
+        getError: () => null,
+        isSubmitting: () => false,
+        hasPendingCommentEdits: () => false,
+        setCommentEditState: vi.fn(),
+        setContext: vi.fn(),
+        clear: vi.fn(),
+      };
+      const { container } = renderDiffView(
+        diff,
+        { reviewDraftMutation: true, supportedReviewActions: ["comment"], diffHeadSHA: "head" },
+        { diffReviewDraft },
+      );
+      const file = container.querySelector<HTMLElement>('[data-file-path="b.ts"]')!;
+      const jump = () => fireEvent.click(screen.getByRole("button", { name: `b.ts:${line}` }));
+      return { store, file, jump };
+    }
+
+    async function frames(count: number): Promise<void> {
+      for (let i = 0; i < count; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    }
+
+    it("replaces an older pending jump with a drawn draft comment", async () => {
+      const { store, file, jump } = renderDraftJump(2);
+      const commentEl = document.createElement("div");
+      commentEl.dataset.draftCommentId = "draft-1";
+      commentEl.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+      file.append(commentEl);
+      store.requestScrollToLine("a.ts", 99);
+
+      await jump();
+
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+      expect(focused.at(-1)).toBe(commentEl);
+    });
+
+    it("keeps a file jump pending until the file's viewer is built", async () => {
+      const { store, file } = renderDraftJump(2);
+      const box = document.createElement("div");
+      box.className = "text-diff";
+      file.append(box);
+
+      store.requestScrollToFile("b.ts");
+      await frames(40);
+      expect(store.getScrollTarget()).not.toBeNull();
+
+      const host = document.createElement("div");
+      host.className = "kit-pierre-diff__container";
+      host.attachShadow({ mode: "open" }).innerHTML = "<pre data-diff></pre>";
+      box.append(host);
+
+      await waitFor(() => expect(store.getScrollTarget()).toBeNull());
+    });
+
+    it.each([
+      ["a line outside the file's hunks", 99, false],
+      ["a collapsed file", 2, true],
+    ])("ends a draft jump to %s once the file is in place", async (_name, line, collapsed) => {
+      const { store, jump } = renderDraftJump(line, collapsed);
+
+      await jump();
+      await frames(40);
+
+      expect(store.getScrollTarget()).toBeNull();
+    });
+  });
+
   it("finds line targets rendered inside Pierre shadow roots", async () => {
     const consumeScrollTarget = vi.fn();
     const focus = vi.fn();

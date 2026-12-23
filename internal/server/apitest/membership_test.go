@@ -37,7 +37,7 @@ func TestAPIUpdatePullLabelsAppliesToProviderLabels(t *testing.T) {
 	providerClient.PRs["acme/widget"][0].Labels = []*gh.Label{{Name: "bug"}, {Name: "triage"}}
 	path := "/api/v1/pulls/github/acme/widget/1/labels"
 
-	rr := doLabelAPIRequest(t, srv, http.MethodPatch, path, membershipChange{Add: []string{}, Remove: []string{"bug"}})
+	rr := doLabelAPIRequest(t, srv, http.MethodPatch, path, membershipChange{Add: []string{}, Remove: []string{" bug "}})
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 	var body labelAPIResponse
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
@@ -161,7 +161,7 @@ func TestAPIUpdatePullAssigneesKeepsAssigneesTheRequestDoesNotMention(t *testing
 	assert.Equal([]string{"alice", "bob"}, body.Assignees)
 
 	// Usernames match without case, as the providers treat them.
-	rr = doLabelAPIRequest(t, srv, http.MethodPatch, path, membershipChange{Add: []string{"BOB"}, Remove: []string{"ALICE"}})
+	rr = doLabelAPIRequest(t, srv, http.MethodPatch, path, membershipChange{Add: []string{"BOB"}, Remove: []string{" ALICE "}})
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &body))
 	assert.Equal([]string{"bob"}, body.Assignees)

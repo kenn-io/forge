@@ -11,8 +11,8 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 )
 
-// LabelNames trims label names and drops blanks.
-func LabelNames(names []string) []string {
+// TrimNames trims names and drops blanks.
+func TrimNames(names []string) []string {
 	var out []string
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
@@ -42,7 +42,7 @@ func ResolveLabelNames(ctx context.Context, database *db.DB, syncer *ghclient.Sy
 		resolved = append(resolved, label)
 	}
 
-	requested := LabelNames(checkCatalog)
+	requested := TrimNames(checkCatalog)
 	if len(requested) == 0 {
 		return resolved, nil
 	}

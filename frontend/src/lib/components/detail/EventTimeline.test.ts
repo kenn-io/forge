@@ -3347,6 +3347,39 @@ describe("EventTimeline", () => {
     expect(document.querySelectorAll(".system-event-link").length).toBe(0);
   });
 
+  it.each(["compact", "normal"] as const)(
+    "links a transferred item to its destination in %s mode",
+    (activityViewMode) => {
+      renderTimeline({
+        props: {
+          activityViewMode,
+          events: [
+            makeEvent({
+              EventType: "transferred",
+              Author: "",
+              Summary: "acme/other#3",
+              MetadataJSON: JSON.stringify({
+                source_type: "Issue",
+                source_owner: "acme",
+                source_repo: "other",
+                source_number: 3,
+                source_url: "https://github.com/acme/other/issues/3",
+              }),
+            }),
+          ],
+          provider: "github",
+          platformHost: "github.com",
+        },
+      });
+
+      expect(screen.getByText("Transferred to")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "acme/other#3" }).getAttribute("href")).toBe(
+        "/issues/github/acme/other/3",
+      );
+      expect(screen.queryByText("Unknown")).toBeNull();
+    },
+  );
+
   it("shows filtered empty copy when filters hide all events", () => {
     renderTimeline({
       props: {

@@ -896,7 +896,7 @@
       eventType === "commit" ||
       eventType === "comment_deleted" ||
       eventType === "force_push" ||
-      eventType === "cross_referenced" ||
+      isReferenceEvent(eventType) ||
       eventType === "renamed_title" ||
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
@@ -907,6 +907,11 @@
       eventType === "closed" ||
       eventType === "reopened"
     );
+  }
+
+  // Events whose summary is a link to another item.
+  function isReferenceEvent(eventType: string): boolean {
+    return eventType === "cross_referenced" || eventType === "transferred";
   }
 
   function isLifecycleTransitionEvent(eventType: string): boolean {
@@ -934,6 +939,8 @@
     switch (eventType) {
       case "cross_referenced":
         return "Referenced";
+      case "transferred":
+        return "Transferred to";
       case "comment_deleted":
         return "Comment deleted";
       case "renamed_title":
@@ -1056,7 +1063,7 @@
     if (event.EventType === "commit") {
       return commitTitle(event.Body) || event.Summary;
     }
-    if (event.EventType === "cross_referenced") {
+    if (isReferenceEvent(event.EventType)) {
       return crossReferenceLabel(parseMetadata(event), event.Summary);
     }
     if (isLifecycleTransitionEvent(event.EventType)) {
@@ -2128,7 +2135,7 @@
         {#if activityViewMode === "compact"}
           {@const compactContext = compactEventContext(event, entry.reviewThread)}
           {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
-          {@const compactMetadata = event.EventType === "cross_referenced" ? parseMetadata(event) : null}
+          {@const compactMetadata = isReferenceEvent(event.EventType) ? parseMetadata(event) : null}
           {@const compactSourceUrl = compactMetadata ? metadataString(compactMetadata, "source_url") : null}
           {@const compactSourceLink = compactMetadata ? crossReferenceLink(compactMetadata, compactSourceUrl) : null}
           {@const canExpandCompact = compactEntryCanExpand(entry)}
@@ -2179,7 +2186,9 @@
                   <span class="event-type compact-event-type">
                     {compactEventLabel(event.EventType)}
                   </span>
-                  {@render eventAuthorByline(event, true)}
+                  {#if event.EventType !== "transferred"}
+                    {@render eventAuthorByline(event, true)}
+                  {/if}
                   <span class="compact-event-context" title={compactContext}>
                     {compactContext}
                   </span>
@@ -2256,14 +2265,14 @@
                 {@render commitBody(commitDetails, true)}
               {/if}
             </Card>
-          {:else if event.EventType === "cross_referenced"}
+          {:else if isReferenceEvent(event.EventType)}
             {@const sourceUrl = metadataString(metadata, "source_url")}
             {@const sourceLabel = crossReferenceLabel(metadata, event.Summary)}
             {@const sourceLink = crossReferenceLink(metadata, sourceUrl)}
             <CommentCard
               class="event-card--compact"
               layout="inline"
-              typeLabel="Referenced"
+              typeLabel={systemEventLabel(event.EventType)}
               tone={eventTimelineTone(event.EventType)}
               author={eventAuthor(event) || undefined}
               time={formatRelativeTime(event.CreatedAt)}

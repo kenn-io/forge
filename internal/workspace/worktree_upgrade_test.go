@@ -344,7 +344,7 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 			if tt.duringKill {
 				stopRuntimes = nil
 				script := filepath.Join(t.TempDir(), "fake-tmux")
-				require.NoError(os.WriteFile(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n"), 0o755))
+				require.NoError(writeExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
 				manager.SetTmuxCommand([]string{script})
 			}
 

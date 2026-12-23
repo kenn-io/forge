@@ -129,7 +129,7 @@ func TestDiffAttributesDoesNotRunFsmonitor(t *testing.T) {
 	hookDir := t.TempDir()
 	marker := filepath.Join(hookDir, "ran")
 	hook := filepath.Join(hookDir, "fsmonitor")
-	require.NoError(os.WriteFile(hook, []byte("#!/bin/sh\necho ran > \""+marker+"\"\nexit 1\n"), 0o755))
+	require.NoError(writeExecutable(hook, []byte("#!/bin/sh\necho ran > \""+marker+"\"\nexit 1\n")))
 	gitfixture.Run(t, repo.Dir, "config", "core.fsmonitor", hook)
 
 	attributes, err := diffAttributes(t.Context(), repo.Dir, []string{"added.dat"})

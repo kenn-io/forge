@@ -101,10 +101,9 @@ func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 	marker := filepath.Join(filepath.Dir(work), "pre-push-ran")
 	hook := filepath.Join(work, ".git", "hooks", "pre-push")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		hook,
 		[]byte("#!/bin/sh\nprintf ran > "+marker+"\n"),
-		0o755,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("ahead\n"), 0o644,
@@ -137,13 +136,13 @@ func TestPushWorktreeBranchCreatesMissingRemoteBranch(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	require.NoError(err)
 	fakeDir := t.TempDir()
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 if [ "${1:-}" = "ls-remote" ]; then
 	echo "remote: informational diagnostic" >&2
 fi
 exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -426,12 +425,12 @@ func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
 		realGit, err := exec.LookPath("git")
 		require.NoError(err)
 		fakeDir := t.TempDir()
-		require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+		require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 "${KENN_FORGE_TEST_REAL_GIT:?}" "$@" || exit
 if [ "${1:-}" = "-C" ] && [ "${3:-}" = "status" ]; then
 	"$KENN_FORGE_TEST_REAL_GIT" -C "$2" checkout --quiet backup
 fi
-`), 0o755))
+`)))
 		t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 		t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -717,7 +716,7 @@ func TestPushWorktreeBranchUsesAuthenticatedRunnerAndMutationAuth(t *testing.T) 
 	require.NoError(err)
 	fakeDir := t.TempDir()
 	capturePath := filepath.Join(fakeDir, "credentials.txt")
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 `+gitfake.CredentialHelperRunner+`
 real="${KENN_FORGE_TEST_REAL_GIT:?}"
@@ -752,7 +751,7 @@ push|fetch|ls-remote)
 	;;
 esac
 exec "$real" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("KENN_FORGE_TEST_GIT_CAPTURE", capturePath)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))

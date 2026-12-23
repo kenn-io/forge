@@ -220,7 +220,7 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 	runWorkspaceTestGit(t, ws.WorktreePath, "add", "staged.txt")
 	require.NoError(os.RemoveAll(ws.WorktreePath))
 	tmux := filepath.Join(t.TempDir(), "tmux")
-	require.NoError(os.WriteFile(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n"), 0o755))
+	require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 	mgr.SetTmuxCommand([]string{tmux})
 	require.Error(mgr.Setup(ctx, ws))
 	assert.Equal(before, runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))
@@ -257,7 +257,7 @@ func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
 			ws.WorkspaceBranch = ""
 			require.NoError(database.UpdateWorkspaceBranch(ctx, ws.ID, ""))
 			tmux := filepath.Join(t.TempDir(), "tmux")
-			require.NoError(os.WriteFile(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n"), 0o755))
+			require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 			mgr.SetTmuxCommand([]string{tmux})
 			require.ErrorContains(mgr.Setup(ctx, ws), "tmux new-session")
 			assert.NoDirExists(ws.WorktreePath)

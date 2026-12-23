@@ -84,7 +84,6 @@ func (s *Handler) writePullAssignees(
 	return &setAssigneesOutput{Body: httpapi.ItemAssigneesResponse{Assignees: emptyIfNil(assignees)}}, nil
 }
 
-// setIssueAssignees replaces the full assignee set on an issue.
 func (s *Handler) setPullReviewers(
 	ctx context.Context,
 	input *setPullReviewersInput,
@@ -98,7 +97,33 @@ func (s *Handler) setPullReviewers(
 		return nil, err
 	}
 
-	mr, err := s.visibleMergeRequest(ctx, repo.ID, input.Number)
+	return s.writePullReviewers(ctx, repo, input.Number, func([]string) []string { return names })
+}
+
+func (s *Handler) updatePullReviewersOnHost(ctx context.Context, input *updatePullMembershipHostInput) (*setReviewersOutput, error) {
+	return s.updatePullReviewers(ctx, input.route())
+}
+
+func (s *Handler) updatePullReviewers(ctx context.Context, input *updatePullMembershipInput) (*setReviewersOutput, error) {
+	repo, names, err := s.resolveUserMutationRequest(
+		ctx,
+		input.Provider, input.PlatformHost, input.Owner, input.Name,
+		capabilityReviewerMutation, "body.add", &input.Body.Add,
+	)
+	if err != nil {
+		return nil, err
+	}
+	change := httpapi.UpdateMembershipRequest{Add: names, Remove: input.Body.Remove}
+	return s.writePullReviewers(ctx, repo, input.Number, func(current []string) []string {
+		return httpapi.ApplyMembership(current, change, strings.EqualFold)
+	})
+}
+
+func (s *Handler) writePullReviewers(
+	ctx context.Context, repo *db.Repo, number int, desired func([]string) []string,
+) (*setReviewersOutput, error) {
+	defer httpapi.LockItemMembership("pull", repo.ID, number, "reviewers")()
+	mr, err := s.visibleMergeRequest(ctx, repo.ID, number)
 	if err != nil {
 		return nil, httpapi.Internal("get pull failed")
 	}
@@ -117,7 +142,7 @@ func (s *Handler) setPullReviewers(
 	// never reported), and either would make the diff below silently
 	// skip removals. An empty request is the providers' read primitive.
 	ref := platformRepoRefFromDB(*repo)
-	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, input.Number, nil)
+	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, number, nil)
 	if err != nil {
 		return nil, httpapi.ProviderCallProblemWithDetail(
 			err,
@@ -126,11 +151,12 @@ func (s *Handler) setPullReviewers(
 		)
 	}
 
+	names := desired(current)
 	toAdd := diffUserNames(names, current)
 	toRemove := diffUserNames(current, names)
 	reviewers := current
 	if len(toAdd) > 0 {
-		reviewers, err = mutator.RequestMergeRequestReviewers(ctx, ref, input.Number, toAdd)
+		reviewers, err = mutator.RequestMergeRequestReviewers(ctx, ref, number, toAdd)
 		// Persist any successful provider change immediately so a
 		// failure in the later removal step cannot leave the DB
 		// describing pre-mutation state while the provider moved on.
@@ -148,7 +174,7 @@ func (s *Handler) setPullReviewers(
 		}
 	}
 	if len(toRemove) > 0 {
-		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, input.Number, toRemove)
+		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, number, toRemove)
 		if err != nil {
 			return nil, httpapi.ProviderCallProblemWithDetail(
 				err,

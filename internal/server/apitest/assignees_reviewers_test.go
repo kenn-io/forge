@@ -176,6 +176,26 @@ func TestAPISetIssueAssigneesUpdatesProviderAndPersists(t *testing.T) {
 	assert.Equal([]string{"dana"}, resynced.Assignees)
 }
 
+func TestAPIUpdatePullReviewersKeepsUnseenRequests(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, client, _ := setupAssigneeTestServer(t)
+	repoID := seedPR(t, database, "acme", "widget", 1)
+	pull := client.PRs["acme/widget"][0]
+	pull.RequestedReviewers = append(pull.RequestedReviewers, &gh.User{Login: new("alice")})
+
+	rr := doLabelAPIRequest(t, srv, http.MethodPatch, "/api/v1/pulls/github/acme/widget/1/reviewers", map[string][]string{
+		"add": {"dave"}, "remove": {"Alice"},
+	})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var body reviewersAPIResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.ElementsMatch(t, []string{"carol", "dave"}, body.Reviewers)
+	pr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	assert.ElementsMatch(t, body.Reviewers, pr.RequestedReviewers)
+}
+
 func TestAPISetPullReviewersRequestsAndRemoves(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

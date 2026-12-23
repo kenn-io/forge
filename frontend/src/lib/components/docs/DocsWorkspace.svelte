@@ -1,5 +1,6 @@
 <script lang="ts">
   import { sharedStoredText } from "../../utils/stored-text.js";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Download from "@lucide/svelte/icons/download";
   import FileText from "@lucide/svelte/icons/file-text";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
@@ -410,14 +411,26 @@
     loadGitStatus(folderID);
   });
 
+  // The width the styles below switch at. An unmeasured workspace (0) isn't
+  // narrow.
+  function isNarrow(): boolean {
+    const width = workspaceRoot?.getBoundingClientRect().width ?? 0;
+    return width > 0 && width < 640;
+  }
+
   // When the tree finishes loading and no doc is selected, look for a
   // root-level landing page (README.md / index.md / either casing) and
   // auto-open it with replaceState so the URL doesn't accumulate dead
-  // history entries from folder visits.
+  // history entries from folder visits. A narrow workspace shows the file
+  // list instead, and widening it later doesn't open the page.
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
+    // Left before the files loaded: opening a page would pull the reader back,
+    // and a hidden workspace has no width. Decide once Docs is shown again.
+    if (workspaceRoot?.closest("[hidden]")) return;
     autoOpenedFor = route.folder;
+    if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
     onRouteChange(
@@ -762,6 +775,12 @@
     if (relPath !== route.doc) onRouteChange(next);
     // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
     else if (anchor) onRouteChange(next, { replace: true });
+  }
+
+  // A narrow workspace shows the note or the file list, never both. This is the
+  // note's way back to the list.
+  function showFileList(): void {
+    onRouteChange({ mode: "docs", folder: route.folder, doc: null });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -1485,7 +1504,7 @@
 
 <svelte:window onpopstate={() => (pendingAnchor = readInitialAnchor())} />
 
-<div class="docs-workspace" bind:this={workspaceRoot}>
+<div class="docs-workspace" class:docs-workspace--doc={Boolean(shownDoc)} bind:this={workspaceRoot}>
   <div class="docs-list">
     <div class="list-header">
       {#if folders.length > 0}
@@ -1600,6 +1619,14 @@
   </div>
 
   <section class="docs-detail" aria-label="Document">
+    {#if shownDoc}
+      <div class="doc-back">
+        <button type="button" class="doc-back__button" aria-label="Back to files" onclick={showFileList}>
+          <ArrowLeft size={20} strokeWidth={2} aria-hidden="true" />
+          <strong>Files</strong>
+        </button>
+      </div>
+    {/if}
     {#if !shownFolder}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
@@ -1958,6 +1985,7 @@
 
 <style>
   .docs-workspace {
+    container-type: inline-size;
     flex: 1;
     min-height: 0;
     display: grid;
@@ -2339,6 +2367,62 @@
     }
     .list-header :global(.folder-select) {
       min-width: 0;
+    }
+  }
+
+  .doc-back {
+    display: none;
+  }
+
+  /* Too narrow to read a note beside the list: show one of them at full width.
+     The other is only made invisible, so the file tree keeps its scroll. */
+  @container (width < 640px) {
+    .docs-list,
+    .docs-detail {
+      grid-area: 1 / 1 / -1 / -1;
+      min-height: 0;
+    }
+    .docs-list {
+      border-right: 0;
+    }
+    .docs-workspace--doc .docs-list,
+    .docs-workspace:not(.docs-workspace--doc) .docs-detail {
+      visibility: hidden;
+    }
+    .docs-detail {
+      flex-direction: column;
+    }
+    /* Matches the back bar on the phone PR and issue pages. */
+    .doc-back {
+      flex: 0 0 auto;
+      min-height: 3.5rem;
+      display: flex;
+      align-items: center;
+      padding: 0.375rem 0.625rem;
+      border-bottom: thin solid var(--border-default);
+      background: var(--bg-surface);
+    }
+    .doc-back__button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 2.75rem;
+      /* Puts the arrow's tip on the left edge of the file name below. */
+      padding: 0 0.1875rem;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      cursor: pointer;
+    }
+    .doc-back__button:focus-visible {
+      outline: 2px solid var(--accent-blue);
+      outline-offset: 2px;
+    }
+    .doc-back__button strong {
+      color: var(--text-primary);
+      font-size: var(--font-size-md);
     }
   }
 

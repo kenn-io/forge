@@ -93,7 +93,7 @@ func TestGiteaLikeReviewDecisionSync(t *testing.T) {
 					require.Equal("changes_requested", rows[0].ReviewDecision)
 				}
 			}
-			for _, want := range []string{"", "approved", "", "approved", ""} {
+			for _, want := range []string{"", "approved", "", "approved", "approved"} {
 				syncOnce()
 				mr, err := d.GetMergeRequest(ctx, string(tt.kind), tt.host, "group", "project", 1)
 				require.NoError(err)

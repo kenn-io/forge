@@ -23,6 +23,7 @@
   import type { Label, QuickAction } from "../../api/types.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { providerHostRouteParams, providerRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
+  import { createRepoLabelFormatter, type RepoLabelIdentity } from "../../utils/repo-label.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -497,12 +498,23 @@
     searchUsers("");
   }
 
+  function labelIdentity({ item: { repo } }: ListItemTarget): RepoLabelIdentity {
+    return {
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+    };
+  }
+
   // Candidates come from each repository's mention autocomplete, the same
   // source the detail assignee editor uses.
   function searchUsers(query: string): void {
     const edit = membership;
     if (edit?.field !== "assignees") return;
     userSearch?.interrupt();
+    const repoLabels = createRepoLabelFormatter(distinctRepos(edit.targets).map(labelIdentity), { showOrgNames: true });
     userSearch = runtime.runCommand(
       Effect.sleep(query === "" ? "0 millis" : "250 millis").pipe(
         Effect.andThen(
@@ -515,7 +527,14 @@
                 route.onHost
                   ? client.RepositoriesService.getCommentAutocompleteOnHost(route.params, params, { signal })
                   : client.RepositoriesService.getCommentAutocomplete(route.params, params, { signal }),
-              ).pipe(Effect.map((response) => response.users ?? []));
+              ).pipe(
+                Effect.map((response) => ({ users: response.users ?? [], failedRepo: null as string | null })),
+                // One repository failing keeps the people the others returned.
+                Effect.orElseSucceed(() => ({
+                  users: [],
+                  failedRepo: repoLabels.format(labelIdentity(target)),
+                })),
+              );
             },
             { concurrency: 4 },
           ),
@@ -523,7 +542,19 @@
         Effect.flatMap((results) =>
           Effect.sync(() => {
             if (membership?.field !== "assignees") return;
-            membership = { ...membership, options: assigneeOptions(membership.targets, results.flat()) };
+            const failed = results.flatMap(({ failedRepo }) => failedRepo ?? []);
+            membership = {
+              ...membership,
+              // A search only adds people, so nobody the user saw or checked disappears.
+              options: assigneeOptions(membership.targets, [
+                ...membership.options.map((option) => option.key),
+                ...results.flatMap(({ users }) => users),
+              ]),
+              error:
+                failed.length > 0
+                  ? `Could not search for people in ${failed.join(", ")}, so some may be missing from this list.`
+                  : "",
+            };
           }),
         ),
       ),

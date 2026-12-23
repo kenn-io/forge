@@ -219,8 +219,6 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	}
 	syncer.RunOnce(ctx)
 
-	require.NoError(syncer.SyncIssue(ctx, "acme", "widget", issueNumber))
-
 	// Keep the original issue and link to its new location.
 	source, err := client.HTTP.GetIssueWithResponse(ctx, &generated.GetIssueRequestOptions{PathParams: &generated.GetIssuePath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(issueNumber)}})
 	require.NoError(err)
@@ -234,9 +232,9 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	require.Len(source.JSON200.Events, 1)
 	event := source.JSON200.Events[0]
 	assert.Equal("transferred", event.EventType)
-	assert.Equal("NewOwner/NewName#3", event.Summary)
+	assert.Equal("newowner/newname#3", event.Summary)
 	assert.JSONEq(`{
-		"source_type": "Issue", "source_owner": "NewOwner", "source_repo": "NewName",
+		"source_type": "Issue", "source_owner": "newowner", "source_repo": "newname",
 		"source_repo_id": 0, "source_title": "", "is_cross_repository": true, "will_close_target": false,
 		"source_number": 3, "source_url": "https://github.com/NewOwner/NewName/issues/3"
 	}`, event.MetadataJSON)

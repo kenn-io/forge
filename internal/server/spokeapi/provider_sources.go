@@ -764,6 +764,7 @@ type workspaceProviderState struct {
 	ID                     string              `json:"id"`
 	RepoPrivate            *bool               `json:"repo_private,omitempty"`
 	ItemAuthor             *string             `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string             `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string             `json:"item_last_activity_at,omitempty"`
 	MRTitle                *string             `json:"mr_title,omitempty"`
 	MRState                *string             `json:"mr_state,omitempty"`
@@ -833,7 +834,7 @@ func (s *HubProviderSource) WorkspaceProviderState(
 		if state.RepoPrivate != nil {
 			workspace.RepoPrivate = state.RepoPrivate
 		}
-		workspace.ItemAuthor = state.ItemAuthor
+		workspace.ItemAuthor, workspace.ItemAuthorDisplayName = state.ItemAuthor, state.ItemAuthorDisplayName
 		workspace.ItemLastActivityAt = state.ItemLastActivityAt
 		workspace.MRTitle, workspace.MRState = state.MRTitle, state.MRState
 		workspace.MRIsDraft, workspace.MRCIStatus = state.MRIsDraft, state.MRCIStatus

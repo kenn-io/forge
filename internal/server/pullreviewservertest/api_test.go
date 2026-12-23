@@ -2175,7 +2175,7 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	const (
-		user  = `"user":{"uuid":"{22222222-2222-4222-8222-222222222222}"}`
+		user  = `"user":{"display_name":"Cat Ruiz","uuid":"{22222222-2222-4222-8222-222222222222}"}`
 		root  = `{"id":10,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"please rename this"},"inline":{"path":"main.go","to":2},` + user + `}`
 		reply = `{"id":11,"created_on":"2026-09-01T02:00:00Z","content":{"raw":"done"},"parent":{"id":10},` + user + `}`
 	)
@@ -2232,9 +2232,35 @@ func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
 
 	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
 	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
+	var detail struct {
+		Events []struct{ Author, AuthorDisplayName string } `json:"events"`
+	}
+	require.NoError(json.Unmarshal(syncRR.Body.Bytes(), &detail))
+	require.Len(detail.Events, 2)
+	assert.Equal(sent[0].Author, detail.Events[0].Author)
+	assert.Equal("Cat Ruiz", detail.Events[0].AuthorDisplayName)
+	assert.Equal("{22222222-2222-4222-8222-222222222222}", sent[0].Author)
 	synced, err := database.ListMREvents(ctx, mr.ID)
 	require.NoError(err)
 	assert.Equal(sent, synced, "sync must recognize the stored reply")
+
+	mr.Author = sent[0].Author
+	mr.AuthorDisplayName = "Old name"
+	_, err = database.UpsertMergeRequest(ctx, mr)
+	require.NoError(err)
+	listRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls", nil)
+	require.Equal(http.StatusOK, listRR.Code, listRR.Body.String())
+	assert.Contains(listRR.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
+	assert.Contains(listRR.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
+
+	detailRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, detailRR.Code, detailRR.Body.String())
+	var pull struct {
+		MergeRequest struct{ Author, AuthorDisplayName string } `json:"merge_request"`
+	}
+	require.NoError(json.Unmarshal(detailRR.Body.Bytes(), &pull))
+	assert.Equal("Cat Ruiz", pull.MergeRequest.AuthorDisplayName)
+	assert.Equal(sent[0].Author, pull.MergeRequest.Author)
 }
 
 func setupActualGitLabReviewServer(

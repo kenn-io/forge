@@ -26,6 +26,17 @@ describe("ReviewDecisionChip", () => {
     cleanup();
   });
 
+  it("counts Bitbucket accounts separately when their names match", async () => {
+    renderWithAppRuntime(ReviewDecisionChip, {
+      decision: "APPROVED",
+      repo: { provider: "bitbucket", platform_host: "bitbucket.org" },
+      events: ["{one}", "{two}"].map((id) => ({ ...reviewEvent(id), AuthorDisplayName: "Alex" })),
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Approved (2)" }));
+    expect(screen.getAllByText("Alex")).toHaveLength(2);
+  });
+
   it("shows approval count and expands approver names", async () => {
     renderWithAppRuntime(ReviewDecisionChip, {
       decision: "APPROVED",

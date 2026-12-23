@@ -9699,3 +9699,19 @@ func TestAPIPullFiltersCombineSectionsBeforePagination(t *testing.T) {
 		assert.Equal(t, 1, rows[0].Number, state)
 	}
 }
+
+func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 1}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+		key: {Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "bitbucket", PlatformHost: "bitbucket.org", AuthorID: "{one}", Author: "Jane Talbot"}, ActivityAt: &now},
+	}}
+	srv := wiredServer(&Server{repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}), cfg: &config.Config{}})
+	got := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{HideBots: true}, snapshot, nil, nil, nil, true, nil)
+	require.Len(t, got, 1)
+	for term, count := range map[string]int{"{one}": 1, "!{one}": 0} {
+		rows := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{Search: term}, snapshot, nil, nil, nil, true, nil)
+		assert.Len(t, rows, count, term)
+	}
+}

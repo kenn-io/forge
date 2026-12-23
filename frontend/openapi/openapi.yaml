@@ -470,6 +470,10 @@ components:
           items:
             type: string
           type: array
+        display_names:
+          additionalProperties:
+            type: string
+          type: object
         use_workspace_activity_for_recency:
           type: boolean
       required:
@@ -3890,6 +3894,8 @@ components:
           type: string
         item_author:
           type: string
+        item_author_display_name:
+          type: string
         item_last_activity_at:
           type: string
         mr_additions:
@@ -4986,6 +4992,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorAccountID:
           type: string
         Body:
           type: string
@@ -6634,6 +6642,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorDisplayName:
           type: string
         Body:
           type: string

@@ -71730,9 +71730,10 @@ type Activity struct {
 
 type ActivityAuthorsResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                         *string  `json:"$schema,omitempty"`
-	Authors                        []string `json:"authors"`
-	UseWorkspaceActivityForRecency bool     `json:"use_workspace_activity_for_recency"`
+	Schema                         *string           `json:"$schema,omitempty"`
+	Authors                        []string          `json:"authors"`
+	DisplayNames                   map[string]string `json:"display_names,omitempty"`
+	UseWorkspaceActivityForRecency bool              `json:"use_workspace_activity_for_recency"`
 }
 
 type ActivityItemResponse struct {
@@ -73043,6 +73044,7 @@ type FederationWorklistPutItem struct {
 type FederationWorkspaceProviderState struct {
 	ID                     string        `json:"id"`
 	ItemAuthor             *string       `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string       `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string       `json:"item_last_activity_at,omitempty"`
 	MrAdditions            *int64        `json:"mr_additions,omitempty"`
 	MrAutoMergeEnabled     *bool         `json:"mr_auto_merge_enabled,omitempty"`
@@ -73649,6 +73651,7 @@ type IssueResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema                  *string         `json:"$schema,omitempty"`
 	Author                  string          `json:"Author"`
+	AuthorAccountID         *string         `json:"AuthorAccountID,omitempty"`
 	Body                    string          `json:"Body"`
 	ClosedAt                *time.Time      `json:"ClosedAt"`
 	CommentCount            int64           `json:"CommentCount"`
@@ -74271,6 +74274,7 @@ type MergeRequestEventResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema             *string                   `json:"$schema,omitempty"`
 	Author             string                    `json:"Author"`
+	AuthorDisplayName  *string                   `json:"AuthorDisplayName,omitempty"`
 	Body               string                    `json:"Body"`
 	CreatedAt          time.Time                 `json:"CreatedAt"`
 	DedupeKey          string                    `json:"DedupeKey"`

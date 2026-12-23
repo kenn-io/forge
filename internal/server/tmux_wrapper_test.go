@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -671,6 +672,12 @@ func TestActivityAuthorsIncludeWorkspaceOnlySubject(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 
+	mr.Author = "{one}"
+	_, err = database.WriteDB().ExecContext(ctx, "UPDATE forge_merge_requests SET author = ? WHERE id = ?", mr.Author, mr.ID)
+	require.NoError(err)
+	_, err = database.WriteDB().ExecContext(ctx, "INSERT INTO forge_bitbucket_names(uuid, name) VALUES (?, ?)", mr.Author, "Cat Ruiz")
+	require.NoError(err)
+
 	createResp, err := client.HTTP.CreateWorkspaceWithResponse(ctx, &generated.CreateWorkspaceRequestOptions{Body: &generated.CreateWorkspaceInputBody{
 		Provider: "github", PlatformHost: "github.com",
 		Owner: "acme", Name: "widget", MrNumber: 1,
@@ -708,6 +715,7 @@ func TestActivityAuthorsIncludeWorkspaceOnlySubject(t *testing.T) {
 	require.NotNil(response.JSON200)
 	require.NotNil(response.JSON200.Authors)
 	assert.Equal([]string{mr.Author}, response.JSON200.Authors)
+	assert.Equal("Cat Ruiz", response.JSON200.DisplayNames[mr.Author])
 
 	missingRepo := "github|github.com/acme/missing"
 	params.Repo = &missingRepo
@@ -784,6 +792,9 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 			require.NoError(json.NewDecoder(request.Body).Decode(&query))
 			require.Len(query.Workspaces, 1)
 			body = `{"workspaces":[{"id":"` + query.Workspaces[0].ID + `","item_author":"` + author + `"}]}`
+			if author == "{one}" {
+				body = `{"workspaces":[{"id":"` + query.Workspaces[0].ID + `","item_author":"{one}","item_author_display_name":"Lee Chen"}]}`
+			}
 		default:
 			require.Equal("/api/v1/activity", request.URL.Path)
 		}
@@ -818,9 +829,11 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 		name      string
 		hubAuthor string
 		expected  string
+		names     map[string]string
 	}{
-		{"the hub's author replaces an outdated local copy", "lee", "lee"},
-		{"a hub that cannot say keeps the local author", "", mr.Author},
+		{"the hub's author replaces an outdated local copy", "lee", "lee", nil},
+		{"the hub supplies a display name for an account ID", "{one}", "{one}", map[string]string{"{one}": "Lee Chen"}},
+		{"a hub that cannot say keeps the local author", "", mr.Author, nil},
 	} {
 		hubAuthor.Store(&test.hubAuthor)
 		authors, err := client.HTTP.ListActivityAuthorsWithResponse(t.Context(), &generated.ListActivityAuthorsRequestOptions{Query: &generated.ListActivityAuthorsQuery{Since: &since}})
@@ -828,6 +841,16 @@ func TestFederatedActivityIncludesNodeWorkspaceOnlySubject(t *testing.T) {
 		require.Equal(http.StatusOK, authors.StatusCode, test.name)
 		require.NotNil(authors.JSON200)
 		require.Equal([]string{"hub author", test.expected}, authors.JSON200.Authors, test.name)
+		require.Equal(test.names, authors.JSON200.DisplayNames, test.name)
+		if test.hubAuthor == "" {
+			continue // Activity rows need the hub.
+		}
+		// The row shows the name while the author filter still matches the ID.
+		rows, err := client.HTTP.ListActivityWithResponse(t.Context(), &generated.ListActivityRequestOptions{Query: &generated.ListActivityQuery{Since: &since, Author: &test.expected}})
+		require.NoError(err)
+		require.NotNil(rows.JSON200, test.name)
+		require.Len(rows.JSON200.WorkspaceActivity, 1, test.name)
+		require.Equal(new(cmp.Or(test.names[test.expected], test.expected)), rows.JSON200.WorkspaceActivity[0].ItemAuthor, test.name)
 	}
 }
 

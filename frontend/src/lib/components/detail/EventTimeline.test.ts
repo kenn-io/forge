@@ -3628,6 +3628,35 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Edit comment" })).toBeNull();
   });
 
+  it.each([
+    { platformHost: undefined, shown: "Cat Ruiz" },
+    { platformHost: "bitbucket.example.com", shown: "cruiz" },
+  ])(
+    "shows the Bitbucket comment author for host $platformHost in the timeline and delete dialog",
+    async ({ platformHost, shown }) => {
+      renderTimeline({
+        props: {
+          provider: "bitbucket",
+          platformHost,
+          events: [
+            makeEvent({
+              Author: "cruiz",
+              AuthorDisplayName: "Cat Ruiz",
+              Body: "Looks good",
+              EventType: "issue_comment",
+              PlatformID: 44,
+            }),
+          ],
+          onDeleteComment: vi.fn(),
+        },
+      });
+
+      expect(screen.getByText(shown)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+      expect(screen.getByRole("dialog", { name: "Delete comment?" }).textContent).toContain(shown);
+    },
+  );
+
   it("confirms comment deletion with author and excerpt before calling the provider", async () => {
     const onDeleteComment = vi.fn().mockResolvedValue(null);
     renderTimeline({

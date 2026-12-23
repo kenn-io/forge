@@ -586,6 +586,9 @@ func actionFailure(err error, label, action string) string {
 	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
 		return subject + " wasn't sent: Forge has no " + label + " token."
 	}
+	if errors.Is(err, platform.ErrRateLimited) || githubRateLimited(err) {
+		return subject + " failed because " + label + "'s rate limit was reached. Wait before trying again."
+	}
 	if action == "the merge" {
 		return label + " didn't confirm the merge."
 	}
@@ -599,7 +602,7 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, tokenauth.ErrMissingToken) {
+	if errors.Is(err, tokenauth.ErrMissingToken) || githubRateLimited(err) {
 		return ProviderActionProblem(err, provider, host, action)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok {

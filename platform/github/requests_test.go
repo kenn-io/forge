@@ -2168,22 +2168,3 @@ func TestGraphQLWriteHTTPRefusal(t *testing.T) {
 		}
 	}
 }
-
-func TestGitHubWriteAfterRateLimit(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-RateLimit-Remaining", "0")
-		w.Header().Set("X-RateLimit-Limit", "60")
-		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
-		_, _ = io.WriteString(w, "{}")
-	}))
-	t.Cleanup(server.Close)
-	c, err := NewClient(ClientConfig{
-		Host: "ghe.example.com", APIBase: server.URL + "/api/v3/",
-		Read: server.Client(), Write: server.Client(), Notifications: server.Client(), Clock: time.Now,
-	})
-	require.NoError(t, err)
-	for range 2 {
-		_, _, err := c.ghWrite.Issues.CreateComment(t.Context(), "a", "b", 1, gh.IssueCommentRequest{Body: "hello"})
-		require.NoError(t, err)
-	}
-}

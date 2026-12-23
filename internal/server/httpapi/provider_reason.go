@@ -31,10 +31,10 @@ func ProviderReason(err error) string {
 		return githubReason(e)
 	}
 	if e, ok := errors.AsType[*gh.RateLimitError](err); ok {
-		return cleanReason(responseStatus(e.Response), e.Message)
+		return githubRateLimitReason(e.Response, e.Message)
 	}
 	if e, ok := errors.AsType[*gh.AbuseRateLimitError](err); ok {
-		return cleanReason(responseStatus(e.Response), e.Message)
+		return githubRateLimitReason(e.Response, e.Message)
 	}
 	if e, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
 		var body struct {
@@ -84,6 +84,21 @@ func ProviderReason(err error) string {
 		}
 	}
 	return ""
+}
+
+func githubRateLimited(err error) bool {
+	if _, ok := errors.AsType[*gh.RateLimitError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*gh.AbuseRateLimitError](err)
+	return ok
+}
+
+func githubRateLimitReason(resp *http.Response, message string) string {
+	if strings.HasSuffix(message, ", not making remote request.") {
+		return ""
+	}
+	return cleanReason(responseStatus(resp), message)
 }
 
 func responseStatus(resp *http.Response) int {

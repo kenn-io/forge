@@ -79,3 +79,22 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Contains(t, p.Detail, "refresh and retry")
 	assert.Equal(t, stale.Error(), p.Details["providerError"])
 }
+
+func TestProviderRateLimitRefusals(t *testing.T) {
+	limited := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindBitbucket, Err: &bitbucket.UnexpectedResponseStatusError{StatusCode: http.StatusTooManyRequests, Body: []byte("not JSON")}}
+	p := ProviderActionProblem(limited, "bitbucket", "bitbucket.org", "the approval").(*ProblemError)
+	assert.Equal(t, "The approval failed because Bitbucket's rate limit was reached. Wait before trying again.", p.Detail)
+
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
+	resp := &http.Response{Request: req, StatusCode: http.StatusForbidden}
+	for _, err := range []error{
+		&gh.RateLimitError{Response: resp, Message: "API rate limit of 60 still exceeded until noon, not making remote request."},
+		&gh.AbuseRateLimitError{Response: resp, Message: "API secondary rate limit exceeded until noon, not making remote request."},
+	} {
+		assert.Empty(t, ProviderReason(err))
+		p := ProviderMutationProblem(err, "github", "github.com", "the merge").(*ProblemError)
+		assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
+		assert.Equal(t, "The merge failed because GitHub's rate limit was reached. Wait before trying again.", p.Detail)
+		assert.Equal(t, err.Error(), p.Details["providerError"])
+	}
+}

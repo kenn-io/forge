@@ -382,6 +382,14 @@ func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
 			require.NoError(t, agent.cmd.Process.Kill())
 			<-agent.Done()
 		}},
+		{"exit during a background command", func(t *testing.T, agent *ACP) {
+			t.Helper()
+			acpTerminalCall(t, agent, "bg")
+			acpBackgrounded(t, agent, "bg")
+			assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
+			require.NoError(t, agent.cmd.Process.Kill())
+			<-agent.Done()
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := newInProcessChat(t, nil).start(nil)

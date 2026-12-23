@@ -18,8 +18,8 @@ import (
 )
 
 func TestDaemonStartOffersRestartOnlyAtTerminalE2E(t *testing.T) {
-	oldBin := buildForgeVersion(t, "v0.1.0")
-	newBin := buildForgeVersion(t, "v0.2.0")
+	oldBin := forgeProgram(t, programSettings{Version: "v0.1.0"})
+	newBin := forgeProgram(t, programSettings{Version: "v0.2.0"})
 	fixture := newDaemonLifecycleFixture(t, oldBin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)

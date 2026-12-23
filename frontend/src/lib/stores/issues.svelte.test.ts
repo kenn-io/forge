@@ -90,7 +90,7 @@ function issue(id: number, author: string, provider = "github"): Issue {
     platform_host: "github.com",
     repo: {
       provider,
-      platform_host: "github.com",
+      platform_host: provider === "bitbucket" ? "bitbucket.org" : "github.com",
       owner: "acme",
       name: "widgets",
       repo_path: "acme/widgets",
@@ -223,6 +223,7 @@ describe("issues store bot visibility", () => {
           issue(7, "Talbot", "github"),
           issue(8, "Abbot", "gitea"),
           issue(9, "project_alpha_bot_build", "gitlab"),
+          issue(10, "jo-bot", "bitbucket"),
         ],
         error: undefined,
       })),
@@ -239,6 +240,7 @@ describe("issues store bot visibility", () => {
       "Talbot",
       "Abbot",
       "project_alpha_bot_build",
+      "jo-bot",
     ]);
   });
 

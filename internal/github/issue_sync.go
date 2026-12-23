@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -518,14 +519,53 @@ func (s *Syncer) fetchAndUpdateClosedPlatformIssue(
 		return fmt.Errorf("get closed issue #%d: %w", number, err)
 	}
 	normalized := platformdb.DBIssue(repoID, issue)
-	_, _, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
+	issueID, _, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
 	if err != nil {
 		return fmt.Errorf("upsert closed issue #%d: %w", number, err)
 	}
 	if !accepted {
 		return nil
 	}
+	return s.RecordIssueCloser(ctx, issueID, issue)
+}
+
+// RecordIssueCloser stores who made the issue's current closure. It does
+// nothing when the provider's answer lacks the closer or the close time.
+func (s *Syncer) RecordIssueCloser(ctx context.Context, issueID int64, issue platform.Issue) error {
+	for _, event := range withCurrentIssueCloser(issue, nil) {
+		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{platformdb.DBIssueEvent(issueID, event)}); err != nil {
+			return fmt.Errorf("record who closed issue #%d: %w", issue.Number, err)
+		}
+	}
 	return nil
+}
+
+// withCurrentIssueCloser returns events with the issue's current closure
+// credited to ClosedBy at ClosedAt, where archive reports look for it. GitLab
+// clears closed_by on reopen, so it outranks a close note. Since 13.5 it writes
+// no close notes, and earlier ones can be stamped just after the close.
+func withCurrentIssueCloser(issue platform.Issue, events []platform.IssueEvent) []platform.IssueEvent {
+	if issue.ClosedAt == nil || issue.ClosedBy == "" {
+		return events
+	}
+	events = slices.Clone(events)
+	current := -1
+	for i, event := range events {
+		if event.EventType == "closed" && !event.CreatedAt.Before(*issue.ClosedAt) &&
+			(current < 0 || event.CreatedAt.Before(events[current].CreatedAt)) {
+			current = i
+		}
+	}
+	if current < 0 {
+		current = len(events)
+		events = append(events, platform.IssueEvent{
+			Repo: issue.Repo, IssueNumber: issue.Number, EventType: "closed", Summary: "closed this",
+			DedupeKey: "closed:" + issue.ClosedAt.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	events[current].Author = issue.ClosedBy
+	events[current].CreatedAt = *issue.ClosedAt
+	return events
 }
 
 // SyncIssue fetches fresh data for a single issue from GitHub and updates the DB.

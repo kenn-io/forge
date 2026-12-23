@@ -238,6 +238,8 @@ type IssueReferenceDTO struct {
 }
 
 type ReviewDTO struct {
+	Dismissed bool
+	Official  bool
 	ID        int64
 	User      UserDTO
 	State     string

@@ -156,6 +156,12 @@ func TestACPKeepsToolCallDetails(t *testing.T) {
 	assert.JSONEq(t, `{"ok":true}`, tool.RawOutput)
 }
 
+func commandOutputDelta(data string) acpsdk.SessionUpdate {
+	return acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "cmd", Meta: map[string]any{"terminal_output_delta": map[string]any{"terminal_id": "cmd", "data": data}},
+	}}
+}
+
 // Codex streams command output in tool call metadata under the Zed terminal
 // conventions; a later content update must not drop what already streamed.
 func TestACPCollectsStreamedCommandOutput(t *testing.T) {
@@ -165,9 +171,7 @@ func TestACPCollectsStreamedCommandOutput(t *testing.T) {
 		Content: []acpsdk.ToolCallContent{{Terminal: &acpsdk.ToolCallContentTerminal{TerminalId: "cmd"}}},
 	}})
 	for _, data := range []string{"ok  pkg/a\n", "ok  pkg/b\n"} {
-		acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-			ToolCallId: "cmd", Meta: map[string]any{"terminal_output_delta": map[string]any{"terminal_id": "cmd", "data": data}},
-		}})
+		acpUpdate(t, agent, commandOutputDelta(data))
 	}
 	completed := acpsdk.ToolCallStatusCompleted
 	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{

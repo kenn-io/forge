@@ -7435,6 +7435,27 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator('.right-sidebar .daemon-status [title="Daemon version"]')).toHaveText("v0.52.0");
   });
 
+  for (const status of ["running", "done"]) {
+    test(`shows the job prompt when a ${status} job has no review prompt`, async ({ page }) => {
+      const prompt = "Review the new middleware for missing authentication checks.";
+      const job = { ...roborevJobs.jobs[0]!, status, verdict: status === "running" ? "" : "pass", prompt };
+      await setupTerminalMocks(page, { roborevJobs: { ...roborevJobs, jobs: [job] } });
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/review",
+        (route) =>
+          status === "running"
+            ? route.fulfill({ status: 404, json: { error: "Review not found" } })
+            : route.fulfill({ json: { ...roborevReview, prompt: "" } }),
+      );
+      await page.goto("/terminal/ws-123");
+      await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+      await page.locator(".right-sidebar .job-row").click();
+      const drawer = page.locator(".review-drawer");
+      await drawer.getByRole("button", { name: "Prompt", exact: true }).click();
+      await expect(drawer.getByText(prompt)).toBeVisible();
+    });
+  }
+
   test("closing a local review refreshes the visible filtered job list", async ({ page }) => {
     await setupTerminalMocks(page);
     let closed = false;

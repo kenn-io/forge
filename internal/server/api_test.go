@@ -82,7 +82,13 @@ var (
 	rootWorkspaceGitSemaphore = semaphore.NewWeighted(2)
 )
 
+// relayProcessEnv makes this test executable run the relay command.
+const relayProcessEnv = "KENN_FORGE_TEST_RELAY_PROCESS"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(relayProcessEnv) == "1" {
+		os.Exit(runRelayProcess())
+	}
 	os.Exit(serverfake.RunMain(m, func() int { return gitsafe.RunIsolatedMain(m) }))
 }
 
@@ -9691,5 +9697,21 @@ func TestAPIPullFiltersCombineSectionsBeforePagination(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &rows))
 		require.Len(t, rows, 1)
 		assert.Equal(t, 1, rows[0].Number, state)
+	}
+}
+
+func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 1}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+		key: {Subject: db.WorkspaceSubjectMetadata{Key: key, Platform: "bitbucket", PlatformHost: "bitbucket.org", AuthorID: "{one}", Author: "Jane Talbot"}, ActivityAt: &now},
+	}}
+	srv := wiredServer(&Server{repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}), cfg: &config.Config{}})
+	got := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{HideBots: true}, snapshot, nil, nil, nil, true, nil)
+	require.Len(t, got, 1)
+	for term, count := range map[string]int{"{one}": 1, "!{one}": 0} {
+		rows := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{Search: term}, snapshot, nil, nil, nil, true, nil)
+		assert.Len(t, rows, count, term)
 	}
 }

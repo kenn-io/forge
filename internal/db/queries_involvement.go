@@ -84,6 +84,40 @@ func workspaceSubjectCandidateCondition(
 	return "(" + strings.Join(groups, " OR ") + ")"
 }
 
+// viewersByLogin groups repositories that share a login, so that an involvement condition has one
+// term per login. SQLite limits the depth of an expression, which one term per repository exceeds.
+func viewersByLogin(viewers []RepoViewerLogin) [][]RepoViewerLogin {
+	groups := [][]RepoViewerLogin{}
+	indexes := make(map[string]int)
+	for _, viewer := range viewers {
+		viewer.Login = strings.TrimSpace(viewer.Login)
+		if viewer.RepoID <= 0 || viewer.Login == "" {
+			continue
+		}
+		i, ok := indexes[viewer.Login]
+		if !ok {
+			indexes[viewer.Login] = len(groups)
+			groups = append(groups, []RepoViewerLogin{viewer})
+			continue
+		}
+		groups[i] = append(groups[i], viewer)
+	}
+	return groups
+}
+
+func viewerRepoCondition(column string, viewers []RepoViewerLogin, args *[]any) string {
+	if len(viewers) == 1 {
+		// SQLite plans the activity feed of a single repository better around an equality.
+		*args = append(*args, viewers[0].RepoID)
+		return column + " = ?"
+	}
+	repoIDs := make([]int64, 0, len(viewers))
+	for _, viewer := range viewers {
+		repoIDs = append(repoIDs, viewer.RepoID)
+	}
+	return repoIDCondition(column, repoIDs, args)
+}
+
 func mergeRequestInvolvementCondition(
 	alias string, viewers []RepoViewerLogin, args *[]any,
 ) string {
@@ -91,12 +125,9 @@ func mergeRequestInvolvementCondition(
 		return "0 = 1"
 	}
 	groups := make([]string, 0, len(viewers))
-	for _, viewer := range viewers {
-		login := strings.TrimSpace(viewer.Login)
-		if viewer.RepoID <= 0 || login == "" {
-			continue
-		}
-		groups = append(groups, fmt.Sprintf(`(%[1]s.repo_id = ? AND (
+	for _, group := range viewersByLogin(viewers) {
+		login := group[0].Login
+		groups = append(groups, "("+viewerRepoCondition(alias+".repo_id", group, args)+fmt.Sprintf(` AND (
 			LOWER(%[1]s.author) = LOWER(?)
 			OR EXISTS (
 				SELECT 1 FROM json_each(COALESCE(NULLIF(%[1]s.assignees_json, ''), '[]'))
@@ -126,7 +157,7 @@ func mergeRequestInvolvementCondition(
 				  )
 			)
 		))`, alias))
-		*args = append(*args, viewer.RepoID, login, login, login, login)
+		*args = append(*args, login, login, login, login)
 	}
 	if len(groups) == 0 {
 		return "0 = 1"
@@ -141,12 +172,9 @@ func issueInvolvementCondition(
 		return "0 = 1"
 	}
 	groups := make([]string, 0, len(viewers))
-	for _, viewer := range viewers {
-		login := strings.TrimSpace(viewer.Login)
-		if viewer.RepoID <= 0 || login == "" {
-			continue
-		}
-		groups = append(groups, fmt.Sprintf(`(%[1]s.repo_id = ? AND (
+	for _, group := range viewersByLogin(viewers) {
+		login := group[0].Login
+		groups = append(groups, "("+viewerRepoCondition(alias+".repo_id", group, args)+fmt.Sprintf(` AND (
 			LOWER(%[1]s.author) = LOWER(?)
 			OR EXISTS (
 				SELECT 1 FROM json_each(COALESCE(NULLIF(%[1]s.assignees_json, ''), '[]'))
@@ -172,7 +200,7 @@ func issueInvolvementCondition(
 				  )
 			)
 		))`, alias))
-		*args = append(*args, viewer.RepoID, login, login, login)
+		*args = append(*args, login, login, login)
 	}
 	if len(groups) == 0 {
 		return "0 = 1"
@@ -185,21 +213,16 @@ func activityInvolvementCondition(viewers []RepoViewerLogin, args *[]any) string
 		return "0 = 1"
 	}
 	groups := make([]string, 0, len(viewers))
-	for _, viewer := range viewers {
-		login := strings.TrimSpace(viewer.Login)
-		if viewer.RepoID <= 0 || login == "" {
-			continue
-		}
-
+	for _, group := range viewersByLogin(viewers) {
 		var prArgs []any
 		prCondition := mergeRequestInvolvementCondition(
-			"involved_pr", []RepoViewerLogin{viewer}, &prArgs,
+			"involved_pr", group, &prArgs,
 		)
 		var issueArgs []any
 		issueCondition := issueInvolvementCondition(
-			"involved_issue", []RepoViewerLogin{viewer}, &issueArgs,
+			"involved_issue", group, &issueArgs,
 		)
-		groups = append(groups, `(unified.repo_id = ? AND (
+		groups = append(groups, "("+viewerRepoCondition("unified.repo_id", group, args)+` AND (
 			(unified.item_type = 'pr' AND EXISTS (
 				SELECT 1 FROM forge_merge_requests involved_pr
 				WHERE involved_pr.repo_id = unified.repo_id
@@ -213,7 +236,6 @@ func activityInvolvementCondition(viewers []RepoViewerLogin, args *[]any) string
 				  AND `+issueCondition+`
 			))
 		))`)
-		*args = append(*args, viewer.RepoID)
 		*args = append(*args, prArgs...)
 		*args = append(*args, issueArgs...)
 	}

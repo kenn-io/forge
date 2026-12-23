@@ -13,8 +13,10 @@ import (
 )
 
 func TestFromRootIncludesFirstCommitAndResumes(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"merge", "squash"} {
 		t.Run(method, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, method == "squash")
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -65,8 +67,10 @@ func TestFromRootIncludesFirstCommitAndResumes(t *testing.T) {
 }
 
 func TestFromRootNeedsCompleteHistory(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"inventory", "shallow", "missing root", "nodes"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
@@ -115,6 +119,7 @@ func TestFromRootNeedsCompleteHistory(t *testing.T) {
 }
 
 func TestFromRootMustBeExplicit(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

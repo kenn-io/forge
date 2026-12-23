@@ -84,6 +84,7 @@ func seedLaunchSpecRepository(
 }
 
 func TestWorkspaceLaunchSpecVisibilityLeaseBoundary(t *testing.T) {
+	t.Parallel()
 	spec := launchSpecForTest()
 	require.NoError(t, spec.Validate())
 	assert.NoError(t, spec.RequireVisible(spec.SourceVisibleUntil.Add(-time.Nanosecond)))
@@ -120,6 +121,7 @@ func TestWorkspaceLaunchSpecValidatesHeadRepositorySemantics(t *testing.T) {
 }
 
 func TestLaunchSpecLeaseExpiredHubUnavailableIsRetryable(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	database := openTestDB(t)
@@ -160,6 +162,7 @@ func TestLaunchSpecLeaseExpiredHubUnavailableIsRetryable(t *testing.T) {
 }
 
 func TestMissingWorkspaceLaunchSpecIsResolvedAndPersisted(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	spec := launchSpecForTest()
@@ -221,6 +224,7 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 }
 
 func TestRefreshWorkspaceLaunchSpecRenewsFreshProjection(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	current := launchSpecForTest()
@@ -257,6 +261,7 @@ func TestRefreshWorkspaceLaunchSpecRenewsFreshProjection(t *testing.T) {
 }
 
 func TestRefreshWorkspaceLaunchSpecAdoptsVerifiedRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -391,6 +396,7 @@ func TestRequireWorkspaceLaunchSpecRefreshesVerifiedRepositoryRename(t *testing.
 }
 
 func TestCreateFromLaunchSpecDedupesRenamedRepositoryByStableIdentity(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -439,11 +445,13 @@ func TestCreateFromLaunchSpecDedupesRenamedRepositoryByStableIdentity(t *testing
 }
 
 func TestProviderWorkspaceCreationKeepsDisplacedRouteOwner(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{
 		db.WorkspaceItemTypePullRequest,
 		db.WorkspaceItemTypeIssue,
 	} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			database := openTestDB(t)
 			original := launchSpecForTest()
@@ -529,6 +537,7 @@ func TestProviderWorkspaceCreationKeepsDisplacedRouteOwner(t *testing.T) {
 }
 
 func TestRequireWorkspaceLaunchSpecRefreshesCurrentRouteAfterRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	original := launchSpecForTest()
@@ -578,11 +587,13 @@ func TestRequireWorkspaceLaunchSpecRefreshesCurrentRouteAfterRepositoryRename(t 
 }
 
 func TestProviderWorkspaceCreationAllowsCurrentRepositoryOnReusedRoute(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{
 		db.WorkspaceItemTypePullRequest,
 		db.WorkspaceItemTypeIssue,
 	} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			database := openTestDB(t)
 			spec := launchSpecForTest()
@@ -636,6 +647,7 @@ func TestProviderWorkspaceCreationAllowsCurrentRepositoryOnReusedRoute(t *testin
 }
 
 func TestRefreshWorkspaceLaunchSpecAcceptsVerifiedIdentityAtReusedRoute(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -710,6 +722,7 @@ func TestRefreshWorkspaceLaunchSpecAcceptsVerifiedIdentityAtReusedRoute(t *testi
 }
 
 func TestLaunchSpecSummaryPreservesSourceIdentity(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	title := "Fix widget refresh"

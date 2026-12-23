@@ -9,6 +9,7 @@ import (
 )
 
 func TestEditHunkBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		body           string
 		mark           int32
@@ -25,6 +26,7 @@ func TestEditHunkBytes(t *testing.T) {
 }
 
 func TestEditMetadataRejectsTruncation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ raw, reason string }{
 		{":100644 100644\x00name\x00", "diff_metadata_invalid"},
 		{":100644 100644 a b M\x00name", "diff_metadata_invalid"},

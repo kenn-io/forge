@@ -76,7 +76,7 @@ func TestACPAgentMCPHelper(t *testing.T) {
 }
 
 func TestAgentMCPLoopbackWithPublicListenerE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	addresses, err := net.InterfaceAddrs()

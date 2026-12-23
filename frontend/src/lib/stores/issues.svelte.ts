@@ -238,7 +238,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // rows again only so rows from an earlier query never show while a refresh
   // for new filters fails.
   const visibleIssues = $derived(
-    hideBots ? issues.filter((issue) => !isBotAuthor(issue.Author, issue.repo.provider)) : issues,
+    hideBots
+      ? issues.filter((issue) => !isBotAuthor(issue.Author, issue.repo.provider, issue.repo.platform_host))
+      : issues,
   );
 
   function getIssues(): Issue[] {

@@ -7,6 +7,7 @@ export interface MergeRequestEventResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   Author: string;
+  AuthorDisplayName?: string;
   Body: string;
   CreatedAt: string;
   DedupeKey: string;

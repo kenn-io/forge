@@ -98,11 +98,11 @@
   }
 
   function submit(): void {
-    const nextBody = body.trim();
-    if (!nextBody) return;
+    const sent = body;
+    if (sent.trim() === "") return;
     // The store reports a failed save; settling without success keeps the text.
     void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
-      diffReviewDraft.createComment(nextBody, range, {
+      diffReviewDraft.createComment(sent, range, {
         onSuccess: () => {
           resolve();
           body = "";

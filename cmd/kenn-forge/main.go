@@ -422,6 +422,20 @@ func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error
 	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
 }
 
+// startupStopResult makes a stop during startup exit like a stop afterwards. A
+// startup step that the stop interrupted returns context.Canceled, which is not
+// a failure. Other errors still count, even if a stop arrives at the same time.
+func startupStopResult(ctx context.Context, result error) error {
+	if ctx.Err() == nil || !errors.Is(result, context.Canceled) {
+		return result
+	}
+	slog.Info("shutting down", "interrupted", result)
+	if errors.Is(context.Cause(ctx), errRestartRequested) {
+		return errRestartRequested
+	}
+	return nil
+}
+
 func run(opts serve.Options) error {
 	browserSessions := browserlogin.NewSessionStore(time.Now)
 	for {
@@ -700,6 +714,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	var backgroundLoops *backgroundLoopHandle
 	var semanticIndexer *semantic.Indexer
 	defer func() {
+		// Decide before the shutdown below cancels ctx itself.
+		runErr = startupStopResult(ctx, runErr)
 		if err := waitForRuntimeShutdownDelay(); err != nil {
 			slog.Warn("test shutdown delay", "err", err)
 		}
@@ -876,10 +892,6 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		identityResolver, opts.DisableSync,
 	)
 	if err != nil {
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			slog.Info("shutting down")
-			return nil
-		}
 		return err
 	}
 	if ctx.Err() != nil {

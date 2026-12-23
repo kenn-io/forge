@@ -14,9 +14,9 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// archivedRepo is a tracked repository the provider still reports archived.
+// repoObservation pairs a tracked repository with its provider route and catalog ID.
 // Its open items are read under tracked's refresh intent.
-type archivedRepo struct {
+type repoObservation struct {
 	tracked, resolved RepoRef
 	id                int64
 }
@@ -39,7 +39,7 @@ func (s *Syncer) reconcileArchivedRepos(
 	eligibility map[string]bool,
 	bypassRepos []RepoRef,
 	bypassEligibility map[string]bool,
-) (live []RepoRef, archived []archivedRepo) {
+) (live []RepoRef, archived []repoObservation) {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	live = make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)
@@ -82,7 +82,7 @@ func (s *Syncer) reconcileArchivedRepos(
 					)
 				}
 			}
-			archived = append(archived, archivedRepo{tracked: repo, resolved: resolved, id: repoID})
+			archived = append(archived, repoObservation{tracked: repo, resolved: resolved, id: repoID})
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -97,27 +97,38 @@ func (s *Syncer) reconcileArchivedRepos(
 	return live, archived
 }
 
-// finishPassRepos reads archived repositories' open items once live syncing is
-// done, so they cannot delay it, then records the pass's late outcomes.
-func (s *Syncer) finishPassRepos(ctx context.Context, archived []archivedRepo, state *runState, pass *syncPass) {
+func (s *Syncer) finishPassRepos(ctx context.Context, archived []repoObservation, state *runState, overdue []OverdueDetail) *SyncStatus {
+	if len(archived) == 0 || ctx.Err() != nil {
+		return state.completedStatus(overdue)
+	}
+	s.publishStatus(state.completedStatus(overdue))
 	for _, repo := range archived {
 		s.finishArchivedRepo(ctx, repo, state)
 	}
-	if ctx.Err() != nil {
-		state.canceled.Store(true)
-		return
-	}
-	s.recordDrainTimeouts(ctx, state, state.results)
-	s.finishSyncPass(pass)
+	return state.completedStatus(overdue)
 }
 
-// finishArchivedRepo records a failed read on the repository and on the run.
-func (s *Syncer) finishArchivedRepo(ctx context.Context, repo archivedRepo, state *runState) {
+func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, state *runState) {
+	if ctx.Err() != nil || s.backgroundReserveExhausted(repo.resolved, QuotaResourceREST, false) {
+		return
+	}
 	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
-	err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
-	s.recordRepoSync(repo.resolved, err)
-	if err != nil && ctx.Err() == nil {
-		s.recordRunError(state, repo.resolved, err, err.Error())
+	readPRs, err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
+	s.recordArchivedResult(ctx, state, repo.resolved, readPRs, err)
+}
+
+func (s *Syncer) recordArchivedResult(ctx context.Context, state *runState, repo RepoRef, readPRs bool, err error) {
+	s.recordRepoSync(repo, err)
+	if ctx.Err() != nil {
+		return
+	}
+	result := repoResult(repo)
+	if err != nil {
+		s.recordRunError(state, repo, err, err.Error())
+		result.setError(err)
+	}
+	if readPRs {
+		s.startRepoSyncedHook(state, result)
 	}
 }
 

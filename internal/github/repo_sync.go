@@ -44,33 +44,30 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 // stale closures. Manual and relay refreshes record the outcome like a pass
 // does, so a direct success clears a failure warning while sync is paused.
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
-	resolved := repo
+	observedRepo := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(ctx)
-	err := s.syncRepoResolving(repoCtx, repo, &resolved)
+	err := s.syncRepoResolving(repoCtx, repo, &observedRepo)
 	if ctx.Err() == nil {
-		s.recordRepoSync(resolved, err)
+		s.recordRepoSync(observedRepo.resolved, err)
 		if err == nil {
-			s.saveListETags(ctx, resolved, observed)
+			s.saveListETags(ctx, observedRepo.resolved, observed)
 		}
 	}
 	return err
 }
 
-// syncRepoResolving is syncRepo that also stores the provider-resolved ref in
-// resolved once identity resolution succeeds. The pass snapshot can name a
-// route the provider has since renamed.
-func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef) error {
+// Keep the catalog ID with the resolved route for a final read if the repo was archived.
+func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, observation *repoObservation) error {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
 		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
 	}
+	*observation = repoObservation{tracked: repo, resolved: resolvedRef, id: repoID}
 	repo = resolvedRef
-	if resolved != nil {
-		*resolved = repo
-	}
 	if repo.Archived {
-		return s.readArchivedItems(ctx, repo, repoID)
+		slog.Info("repo archived upstream; skipping live sync", "repo", repo.Owner+"/"+repo.Name)
+		return nil
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 
@@ -375,24 +372,21 @@ type archivedItems struct {
 
 // Keep an empty worklist after success: genuinely open items must not
 // become polling targets while another item is failing.
-func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
+func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) (bool, error) {
 	cached, ok := s.archivedItems.Load(repoID)
 	pending, _ := cached.(archivedItems)
 	if !ok {
 		var err error
 		pending.mrs, err = s.db.GetPreviouslyOpenMRNumbers(ctx, repoID, nil)
 		if err != nil {
-			return err
+			return false, err
 		}
 		pending.issues, err = s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	ctx = WithSyncSpendKind(ctx, SyncSpendDetail)
-	if ok && len(pending.mrs)+len(pending.issues) == 0 {
-		return nil
-	}
 	var retry archivedItems
 	var firstErr error
 	if len(pending.mrs) > 0 {
@@ -427,14 +421,8 @@ func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int
 		}
 	}
 	s.archivedItems.Store(repoID, retry)
-	return archivedItemsError(retry, firstErr)
-}
-
-// archivedItemsError names the item kinds still owed a read, so a caller that
-// depends only on the other kind can proceed.
-func archivedItemsError(retry archivedItems, cause error) error {
-	if cause == nil {
-		return nil
+	if firstErr != nil {
+		firstErr = &PartialSyncError{MergeRequests: len(retry.mrs) > 0, Issues: len(retry.issues) > 0, Cause: firstErr}
 	}
-	return &PartialSyncError{MergeRequests: len(retry.mrs) > 0, Issues: len(retry.issues) > 0, Cause: cause}
+	return len(pending.mrs) > 0, firstErr
 }

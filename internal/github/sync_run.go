@@ -164,6 +164,7 @@ func (s *Syncer) launchClaimedRun(
 // worker pool. Extracted into a struct so runWorker can be a
 // directly testable method instead of an inline closure.
 type runState struct {
+	archived                []repoObservation // protected by errMu until workers finish
 	completed               *atomic.Int32
 	maxShown                *atomic.Int32
 	errMu                   *sync.Mutex
@@ -320,9 +321,10 @@ func (s *Syncer) runWorker(
 		slog.Info("syncing repo", "repo", repoName)
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
-		resolved := repo
+		observation := repoObservation{resolved: repo}
 		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
-		err := s.syncRepoResolving(repoCtx, repo, &resolved)
+		err := s.syncRepoResolving(repoCtx, repo, &observation)
+		resolved := observation.resolved
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
 		}
@@ -348,13 +350,11 @@ func (s *Syncer) runWorker(
 			}
 			s.recordRunError(state, repo, err, errStr)
 			recordWorkerTimeout(repoCtx, err)
-			// Each index is written by exactly one worker. The partial
-			// typing requires the whole error to be the partial failure:
-			// a partial joined with any other failure is hard.
-			state.results[item.index].Error = errStr
-			if partial, ok := ExclusivePartialSyncFailure(err); ok {
-				state.results[item.index].PartialFailure = partial
-			}
+			state.results[item.index].setError(err)
+		} else if resolved.Archived {
+			state.errMu.Lock()
+			state.archived = append(state.archived, observation)
+			state.errMu.Unlock()
 		}
 		// Latch the canceled flag if ctx was canceled during
 		// syncRepo. A misbehaving Client implementation can
@@ -370,7 +370,7 @@ func (s *Syncer) runWorker(
 		if err == nil {
 			s.saveListETags(ctx, resolved, observed)
 		}
-		s.startRepoSyncedHook(state, item.index)
+		s.startRepoSyncedHook(state, state.results[item.index])
 		done := state.completed.Add(1)
 		s.publishMonotonicProgress(state, done)
 	}
@@ -381,17 +381,22 @@ func (s *Syncer) runWorker(
 // repository's sync wrote, so holding it behind every other repository and the
 // detail and comment drains delayed new stacks by minutes. The hook gets a copy
 // of the result so it never shares a slot with the end-of-pass hook.
-func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
+func (s *Syncer) startRepoSyncedHook(state *runState, synced RepoSyncResult) {
 	if s.onRepoSynced == nil || state.repoHooks == nil {
 		return
 	}
-	result := []RepoSyncResult{state.results[index]}
+	result := []RepoSyncResult{synced}
 	state.repoHooks.Go(func() {
 		s.RunUnderStackProjection(func() {
 			s.dropStaleNativeStackResults(result)
 			s.onRepoSynced(result)
 		})
 	})
+}
+
+func (result *RepoSyncResult) setError(err error) {
+	result.Error = err.Error()
+	result.PartialFailure, _ = ExclusivePartialSyncFailure(err)
 }
 
 func syncErrorCodeFor(err error) SyncErrorCode {
@@ -844,7 +849,7 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.finishPassRepos(ctx, archived, state, pass)
+		s.recordDrainTimeouts(ctx, state, state.results)
 	}
 
 	// Use a latched flag (set by the dispatch loop and workers at
@@ -901,14 +906,21 @@ dispatch:
 		})
 	}
 
-	overdue := s.overdueDetails(ctx, failedDetails)
-	terminalStatus = &SyncStatus{
-		Running:                 false,
+	terminalStatus = s.finishPassRepos(ctx, append(archived, state.archived...), state, s.overdueDetails(ctx, failedDetails))
+	if ctx.Err() == nil {
+		s.finishSyncPass(pass)
+	} else if len(archived)+len(state.archived) > 0 {
+		terminalStatus.LastError = ctx.Err().Error()
+	}
+}
+
+func (state *runState) completedStatus(overdue []OverdueDetail) *SyncStatus {
+	return &SyncStatus{
 		LastRunAt:               time.Now().UTC(),
-		LastError:               lastErr,
-		LastErrorCode:           lastErrorCode,
-		LastErrorCeilingKey:     lastErrorCeilingKey,
-		LastErrorCeilingResetAt: lastErrorCeilingResetAt,
+		LastError:               *state.lastErr,
+		LastErrorCode:           *state.lastErrorCode,
+		LastErrorCeilingKey:     *state.lastErrorCeilingKey,
+		LastErrorCeilingResetAt: *state.lastErrorCeilingResetAt,
 		DetailRefreshOverdue:    len(overdue),
 		overdueSnapshot:         overdue,
 	}

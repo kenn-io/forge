@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -409,13 +410,8 @@ func (s *Syncer) fetchAndUpdateClosedIssue(
 	// lookup classification so removed, inaccessible, and moved items
 	// surface typed outcomes instead of generic upstream failures.
 	if outcomeErr := s.issueOnlyFetchOutcomeError(ctx, repo, number, ghIssue, err); outcomeErr != nil {
-		// A not_found without a destination is a true removal and gets a
-		// terminal local state. A transfer carries the destination and
-		// keeps failing the cycle so the maintainer sees the moved item
-		// in repo sync health instead of it silently closing here.
-		if errors.Is(outcomeErr, platform.ErrNotFound) &&
-			lookupDestination(outcomeErr) == nil {
-			return s.tombstoneRemovedIssue(ctx, repo, repoID, number)
+		if errors.Is(outcomeErr, platform.ErrNotFound) {
+			return s.tombstoneRemovedIssue(ctx, repo, repoID, number, lookupDestination(outcomeErr), ghIssue)
 		}
 		return fmt.Errorf("get closed issue #%d: %w", number, outcomeErr)
 	}
@@ -454,14 +450,10 @@ func lookupDestination(err error) *platform.RepoRef {
 	return nil
 }
 
-// tombstoneRemovedIssue closes the local copy of a previously-open issue
-// whose provider lookup is explicitly classified as not present (deleted or
-// transferred upstream). Without a terminal state the number stays
-// "previously open" forever: every cycle re-fetches it, fails the repo's
-// issue sync, and spends a lookup plus repository probe on an item that can
-// never resolve.
+// Close deleted and transferred issues so later syncs stop fetching the old number.
 func (s *Syncer) tombstoneRemovedIssue(
 	ctx context.Context, repo RepoRef, repoID int64, number int,
+	destination *platform.RepoRef, issue *gh.Issue,
 ) error {
 	existing, err := s.db.GetIssueByRepoIDAndNumber(ctx, repoID, number)
 	if err != nil {
@@ -471,6 +463,25 @@ func (s *Syncer) tombstoneRemovedIssue(
 		return nil
 	}
 	now := time.Now().UTC()
+	log := slog.With("repo", repo.Owner+"/"+repo.Name, "number", number)
+	if destination != nil {
+		summary := fmt.Sprintf("%s/%s#%d", destination.Owner, destination.Name, issue.GetNumber())
+		metadata, err := json.Marshal(map[string]any{
+			"source_type": "Issue", "source_owner": destination.Owner, "source_repo": destination.Name,
+			"source_number": issue.GetNumber(), "source_url": issue.GetHTMLURL(),
+		})
+		if err != nil {
+			return fmt.Errorf("encode transfer destination for issue #%d: %w", number, err)
+		}
+		// Write the link first so a failed write leaves the issue open for retry.
+		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{{
+			IssueID: existing.ID, EventType: "transferred", Summary: summary,
+			MetadataJSON: string(metadata), CreatedAt: now, DedupeKey: "transferred:" + issue.GetHTMLURL(),
+		}}); err != nil {
+			return fmt.Errorf("record transfer of issue #%d: %w", number, err)
+		}
+		log = log.With("destination", summary)
+	}
 	tombstone := *existing
 	tombstone.State = "closed"
 	if tombstone.ClosedAt == nil {
@@ -484,10 +495,7 @@ func (s *Syncer) tombstoneRemovedIssue(
 	if _, _, _, err := s.commitIssueParentSnapshot(ctx, &tombstone); err != nil {
 		return fmt.Errorf("tombstone removed issue #%d: %w", number, err)
 	}
-	slog.Info("issue removed upstream; closed local copy",
-		"repo", repo.Owner+"/"+repo.Name,
-		"number", number,
-	)
+	log.Info("issue removed upstream; closed local copy")
 	return nil
 }
 

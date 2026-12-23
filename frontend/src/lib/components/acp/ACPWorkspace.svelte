@@ -669,6 +669,13 @@
   <div class="kit-sr-only" role="status" aria-atomic="true">{refusalAnnouncement}</div>
   <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
   {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
+  {#if chatState?.agentExit && !chatState.starting}
+    <div class="error" role="alert">
+      <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}This supervised chat can't be restarted: its agent can't reload the conversation.{/if}</p>
+      {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
+      {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "start" })}>Restart agent</Button>{/if}
+    </div>
+  {/if}
   {#if chatState?.error}
     <div class="error" role="alert">
       <p>{chatState.error}{#if chatState.errorCode != null}{" "}<span class="error-code">ACP {chatState.errorCode}</span>{/if}</p>

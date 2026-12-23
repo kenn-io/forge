@@ -1482,6 +1482,34 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.getByRole("alert").textContent).toContain("Another tool call failed");
   });
 
+  it("offers to restart an agent that died, and hides the reason while it starts", async () => {
+    const crash = {
+      connected: false,
+      dormant: true,
+      agentExit: "The agent exited unexpectedly (exit status 134).",
+      agentExitOutput: "fatal: out of memory",
+    };
+    await openChat(crash);
+    expect(screen.getByRole("alert").textContent).toContain("exit status 134");
+    expect(screen.getByRole("alert").textContent).toContain("fatal: out of memory");
+    expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
+    expect(sentCommands()).toEqual([{ type: "start" }]);
+    await push({ ...crash, starting: true });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers no restart for a supervised chat that cannot reload", async () => {
+    await openChat({
+      connected: false,
+      dormant: true,
+      agentExit: "The agent exited unexpectedly.",
+      agentNoRestart: true,
+    });
+    expect(screen.getByRole("alert").textContent).toContain("can't be restarted");
+    expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
+  });
+
   it("shows JSON-RPC error codes and data", async () => {
     await openChat({ error: "Internal error", errorCode: -32603, errorData: '{\n  "detail": "boom"\n}' });
 

@@ -161,7 +161,8 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 		if workspace.MRState != nil {
 			activity.Subject.State = *workspace.MRState
 		}
-		if workspace.ItemAuthor != nil {
+		if workspace.ItemAuthor != nil && *workspace.ItemAuthor != activity.Subject.AuthorID {
+			activity.Subject.AuthorID = *workspace.ItemAuthor
 			activity.Subject.Author = *workspace.ItemAuthor
 		}
 		if keys[index].ItemType == db.WorkspaceItemTypePullRequest && workspace.MRIsDraft != nil {

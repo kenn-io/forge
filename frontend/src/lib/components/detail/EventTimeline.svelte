@@ -1463,7 +1463,7 @@
   // Names who wrote the comment and where, and fences its text as untrusted
   // data: anyone who can comment wrote it, and the agent may act on it.
   function chatQuote(event: PREvent | IssueEvent): string {
-    const author = event.Author ? ` from @${event.Author}` : "";
+    const author = event.Author ? ` from ${untrustedSourceText(event.Author)}` : "";
     const where = event.DirectURL ? ` (${event.DirectURL})` : "";
     return `Comment${author}${where}:\n\n${untrustedSourceText(event.Body)}`;
   }

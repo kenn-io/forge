@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -185,7 +184,7 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	}
 	client, err := factory(ctx, input)
 	if err != nil {
-		return "", accountLookupError(err)
+		return "", accountLookupError(kind, host, err)
 	}
 	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
 	if !ok {
@@ -193,24 +192,19 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	}
 	login, err := resolver.AuthenticatedUser(ctx, platform.RepoRef{})
 	if err != nil {
-		return "", accountLookupError(err)
+		return "", accountLookupError(kind, host, err)
 	}
 	return login, nil
 }
 
 // Never include provider text in the response or log. Both can outlive the token.
-func accountLookupError(err error) error {
-	message := "Forge could not verify the token. Check the host and token, then try again."
+func accountLookupError(kind, host string, err error) error {
+	message := "Forge could not verify the token. Check the host, its certificate, and the token, then try again."
 	switch classifyProviderStartFailure(err, time.Now()).reason {
 	case providerUnauthorized:
 		message = "The provider rejected the token (401). Check that it is correct and has not expired."
 	case providerForbidden:
 		message = "The provider denied access (403). Check the token's permissions."
-		if response, ok := errors.AsType[*gh.ErrorResponse](err); ok && response.Response != nil &&
-			(strings.HasPrefix(response.Response.Header.Get("X-GitHub-SSO"), "required") ||
-				strings.Contains(response.Message, "SAML enforcement")) {
-			message = "Your organization requires SAML single sign-on (403). Authorize this token for the organization on GitHub."
-		}
 	case providerRateLimited:
 		message = "The provider's rate limit was exceeded. Try again later."
 	case providerServerError:
@@ -218,7 +212,7 @@ func accountLookupError(err error) error {
 	case providerUnreachable:
 		message = "Forge could not reach the provider. Check the host and your network connection."
 	}
-	slog.Warn("account validation failed", "reason", message)
+	slog.Warn("account validation failed", "platform", kind, "host", host, "reason", message)
 	return httpapi.BadRequest(httpapi.CodeBadRequest, message, nil)
 }
 
@@ -229,7 +223,7 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 	}
 	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
 	if err != nil {
-		return "", accountLookupError(err)
+		return "", accountLookupError("github", host, err)
 	}
 	// An organization token may belong to another GitHub user, as one in
 	// config.toml may.

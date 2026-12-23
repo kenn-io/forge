@@ -526,7 +526,7 @@ func TestAccountLookupProviderErrors(t *testing.T) {
 		{403, "permissions"},
 		{502, "server error"},
 	} {
-		err := accountLookupError(&platform.Error{Provider: platform.KindGitLab, Err: &gitlab.ErrorResponse{StatusCode: tc.status, Message: "private-token"}})
+		err := accountLookupError("gitlab", "gitlab.com", &platform.Error{Provider: platform.KindGitLab, Err: &gitlab.ErrorResponse{StatusCode: tc.status, Message: "private-token"}})
 		require.ErrorContains(t, err, tc.want)
 		assert.NotContains(t, err.Error(), "private-token")
 	}
@@ -545,25 +545,21 @@ func TestAccountLookupProviderErrors(t *testing.T) {
 
 func TestValidateAccountExplainsLookupFailure(t *testing.T) {
 	t.Parallel()
-	refused := func(status int, message, sso string) error {
-		header := http.Header{}
-		header.Set("X-GitHub-SSO", sso)
-		return &gh.ErrorResponse{Response: &http.Response{StatusCode: status, Header: header}, Message: message + " private-token"}
+	refused := func(status int) error {
+		return &gh.ErrorResponse{Response: &http.Response{StatusCode: status}, Message: "private-token"}
 	}
 	for _, tc := range []struct {
 		name string
 		err  error
 		want string
 	}{
-		{"invalid token", refused(401, "", ""), "401"},
-		{"permissions", refused(403, "", ""), "permissions"},
-		{"single sign-on header", refused(403, "", "required; url=private-token"), "SAML"},
-		{"single sign-on message", refused(403, "Resource protected by organization SAML enforcement.", ""), "SAML"},
+		{"invalid token", refused(401), "401"},
+		{"permissions", refused(403), "permissions"},
 		{"rate limit", &gh.RateLimitError{Message: "private-token"}, "rate limit"},
-		{"too many requests", refused(429, "", ""), "rate limit"},
-		{"server error", refused(502, "", ""), "server error"},
+		{"too many requests", refused(429), "rate limit"},
+		{"server error", refused(502), "server error"},
 		{"timeout", context.DeadlineExceeded, "network connection"},
-		{"unknown", errors.New("private-token"), "verify the token"},
+		{"unknown", errors.New("private-token"), "its certificate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

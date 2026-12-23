@@ -712,6 +712,42 @@ it.layer(ProviderEventsTest)("provider data_changed hints during the wait", (it)
   );
 });
 
+it.layer(ProviderEventsTest)("provider immediate data_changed", (it) => {
+  it.effect("refreshes at once for a changed item and keeps later plain hints waiting", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const refreshes = yield* Queue.unbounded<ProviderEvent>();
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          onEvent: (event) => Queue.offer(refreshes, event).pipe(Effect.asVoid),
+        }),
+      );
+      const source = yield* probe.awaitSource;
+      emitOpen(source);
+      // Nothing is waiting yet, so this hint must not shorten a later wait.
+      emitFrame(source, "data_changed", { immediate: true }, "1");
+      yield* Queue.take(refreshes);
+
+      emitFrame(source, "data_changed", {}, "2");
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* Queue.size(refreshes), 0);
+
+      emitFrame(source, "data_changed", { immediate: true }, "3");
+      yield* TestClock.adjust(0);
+      assert.strictEqual(yield* Queue.size(refreshes), 1);
+      yield* Queue.take(refreshes);
+
+      emitFrame(source, "data_changed", {}, "4");
+      yield* TestClock.adjust("4900 millis");
+      assert.strictEqual(yield* Queue.size(refreshes), 0);
+      yield* TestClock.adjust("100 millis");
+      assert.strictEqual(yield* Queue.size(refreshes), 1);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+});
+
 it.layer(ProviderEventsTest)("provider data_changed checkpoint hold", (it) => {
   it.effect("keeps the resume position before a data_changed whose refresh has not finished", () =>
     Effect.gen(function* () {

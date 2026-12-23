@@ -25,7 +25,11 @@ func (s *Handlers) BroadcastRelayRefresh(ctx context.Context, repoID int64, targ
 		}{repo.Platform, repo.PlatformHost, wireID, repositoryUUID}})
 		return
 	}
-	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: struct{}{}})
+	var change any = struct{}{}
+	if number > 0 {
+		change = ItemChange{Immediate: true}
+	}
+	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: change})
 	if target == activityrelay.PullRequest || target == activityrelay.PullRequestChecks {
 		s.BroadcastPRDetailRefresh(ctx, repoID, number)
 	}

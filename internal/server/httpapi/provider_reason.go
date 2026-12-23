@@ -17,7 +17,27 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform/bitbucketdc"
 	"go.kenn.io/forge/platform/gitealike"
+	"go.kenn.io/forge/platform/github"
 )
+
+func providerStatus(err error) int {
+	if e, ok := errors.AsType[*gitealike.HTTPError](err); ok {
+		return e.StatusCode
+	}
+	if e, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
+		if e.StatusCode != 0 {
+			return e.StatusCode
+		}
+		return responseStatus(e.Response)
+	}
+	if e, ok := errors.AsType[*bitbucket.UnexpectedResponseStatusError](err); ok {
+		return e.StatusCode
+	}
+	if e, ok := errors.AsType[*bitbucketdc.HTTPError](err); ok {
+		return e.StatusCode
+	}
+	return github.StatusCode(err)
+}
 
 // ProviderReason returns only messages supplied by the provider, never transport errors.
 func ProviderReason(err error) string {
@@ -44,11 +64,7 @@ func ProviderReason(err error) string {
 		if json.Unmarshal(e.Body, &body) != nil {
 			return ""
 		}
-		status := e.StatusCode
-		if status == 0 {
-			status = responseStatus(e.Response)
-		}
-		return cleanReason(status, gitLabMessage(body.Message), body.Error)
+		return cleanReason(providerStatus(e), gitLabMessage(body.Message), body.Error)
 	}
 	if e, ok := errors.AsType[*gitealike.HTTPError](err); ok {
 		message := strings.TrimSpace(e.Message)

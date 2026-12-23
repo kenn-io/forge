@@ -76,6 +76,22 @@ func TestGitLabApprovalAfterComment(t *testing.T) {
 	}
 }
 
+func TestIssueTitleRefusal(t *testing.T) {
+	for _, provider := range []string{"gitea", "forgejo"} {
+		err := &gitealike.HTTPError{StatusCode: 422, Message: "Title is too long"}
+		p := ProviderMutationProblem(err, provider, "git.test", "the new issue").(*ProblemError)
+		assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
+		assert.Contains(t, p.Detail, "refused the new issue: Title is too long")
+	}
+}
+
+func TestSuggestionOverlap(t *testing.T) {
+	err := &platform.Error{Provider: platform.KindGitHub, Code: platform.ErrCodeInvalidArgument, Err: errors.New("suggestions contain overlapping line ranges")}
+	p := ProviderActionProblem(err, "github", "github.com", "the suggestion").(*ProblemError)
+	assert.Equal(t, CodeBadRequest, p.Code)
+	assert.Equal(t, "Suggestions contain overlapping line ranges.", p.Detail)
+}
+
 func TestProviderActionProblem(t *testing.T) {
 	pending := &platform.Error{Code: platform.ErrCodeConflict, Provider: platform.KindBitbucket, Hint: "Refresh before retrying."}
 	assert.Equal(t, "Bitbucket didn't confirm the merge. Refresh before retrying.", ProviderActionProblem(pending, "bitbucket", "bitbucket.org", "the merge").(*ProblemError).Detail)

@@ -33,7 +33,6 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
-	"go.kenn.io/forge/platform/github"
 )
 
 // ProblemCode is the machine-readable error code carried on the wire.
@@ -612,10 +611,21 @@ func actionFailure(err error, label, action string) string {
 	if errors.Is(err, platform.ErrRateLimited) || githubRateLimited(err) {
 		return subject + " failed because " + label + "'s rate limit was reached. Wait before trying again."
 	}
-	if action == "the merge" {
+	return actionFailureMessage(err, label, action)
+}
+
+func actionFailureMessage(err error, label, action string) string {
+	switch action {
+	case "the merge":
 		return label + " didn't confirm the merge."
+	case "the suggestion":
+		if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Code == platform.ErrCodeInvalidArgument && pe.Err != nil {
+			if message := cleanReason(0, pe.Err.Error()); message != "" {
+				return strings.ToUpper(message[:1]) + strings.TrimSuffix(message[1:], ".") + "."
+			}
+		}
 	}
-	return subject + " failed on " + label + "."
+	return strings.ToUpper(action[:1]) + action[1:] + " failed on " + label + "."
 }
 
 // ProviderMutationProblem preserves provider responses that prove a mutation
@@ -648,7 +658,7 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
 			// Contract, page-limit, and transient failures are ambiguous after dispatch.
 		}
-	} else if status := github.StatusCode(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+	} else if status := providerStatus(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return ProviderActionProblem(err, provider, host, action)
 	}
 	return WithProviderDetails(MutationOutcomeUnknown(

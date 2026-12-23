@@ -1334,7 +1334,7 @@ async function emitDetailRefresh(page: Page): Promise<void> {
 
 // Serves a pull request whose head the test can move, and counts diff loads.
 async function mockMovingHead(page: Page, state = "open") {
-  const heads = { platform: "diff-head", diff: "diff-head" };
+  const heads = { platform: "diff-head", diff: "diff-head", state };
   const loads = { detail: 0, diff: 0 };
   const lines = Array.from({ length: 120 }, (_, index) => ({
     type: "add",
@@ -1370,7 +1370,7 @@ async function mockMovingHead(page: Page, state = "open") {
     const fetchedAt = `2026-03-30T14:${String(loads.detail).padStart(2, "0")}:00Z`;
     return {
       ...current,
-      merge_request: { ...current.merge_request, State: state },
+      merge_request: { ...current.merge_request, State: heads.state },
       repo: { ...current.repo, platform_repo_id: 1001, capabilities: { ...baseCapabilities, thread_reply: true } },
       platform_head_sha: heads.platform,
       reviewed_head_sha: heads.diff,
@@ -1522,6 +1522,50 @@ test("holds the reload while a thread reply has text", async ({ page }) => {
 });
 
 for (const state of ["closed", "merged"]) {
+  test(`publishes after a reload when a pushed pull request is ${state}`, async ({ page }) => {
+    const { heads, loads, path } = await mockMovingHead(page);
+    const published: unknown[] = [];
+    await page.route(`${path}/review-draft/publish`, async (route) => {
+      const review = route.request().postDataJSON() as { expected_head_sha?: string };
+      if (review.expected_head_sha !== heads.diff) {
+        await fulfillJson(route, { code: "conflict", details: { reason: "stale_state" } }, 409);
+        return;
+      }
+      published.push(review);
+      await fulfillJson(route, { status: "published" });
+    });
+    await page.goto("/pulls/github/acme/widgets/42/files");
+    const summary = page.getByPlaceholder("Review summary");
+    const publish = page.getByRole("button", { name: "Publish review" });
+    const reload = page.getByRole("button", { name: "Reload", exact: true });
+    await summary.fill("Unsent review summary");
+    await page.locator(".draft-tray").getByRole("button", { name: "Delete draft comment" }).click();
+    await expect(page.getByText("Unsent review summary", { exact: true }).first()).toBeVisible();
+
+    heads.platform = "pushed-head";
+    heads.diff = "pushed-head";
+    await emitDetailRefresh(page);
+    await expect(reload).toBeVisible();
+    heads.state = state;
+    // The second refresh starts only after the page has applied the first one.
+    for (const refresh of [1, 2]) {
+      const detailLoads = loads.detail;
+      await emitDetailRefresh(page);
+      await expect.poll(() => loads.detail, `refresh ${refresh}`).toBeGreaterThan(detailLoads);
+    }
+    await expect(publish).toBeDisabled();
+    await expect(summary).toHaveValue("Unsent review summary");
+
+    await reload.click();
+    await expect(page.locator('[data-file-path="src/pushed.ts"]').first()).toBeVisible();
+    await expect(reload).toHaveCount(0);
+    await publish.click();
+    await expect
+      .poll(() => published)
+      .toEqual([{ action: "comment", body: "Unsent review summary", expected_head_sha: "pushed-head" }]);
+    await expect(summary).toHaveCount(0);
+  });
+
   test(`keeps the review draft of a ${state} pull request when its head moves`, async ({ page }) => {
     const { heads, loads } = await mockMovingHead(page, state);
     await page.goto("/pulls/github/acme/widgets/42/files");

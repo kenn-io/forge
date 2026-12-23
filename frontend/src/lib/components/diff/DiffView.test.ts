@@ -168,7 +168,9 @@ describe("DiffView", () => {
     ["only the provider head is newer", "head-a", "head-a", "head-b", "head-a", true],
     ["both heads are newer", "head-a", "head-b", "head-b", "head-a", true],
     ["the diff names no head", undefined, "head-b", "head-b", "head-b", false],
-    ["the pull request is closed", "head-a", "head-b", undefined, "head-a", false],
+    ["a closed pull request has the shown diff", "head-a", "head-a", undefined, "head-a", false],
+    ["a closed pull request has a newer diff", "head-a", "head-b", undefined, "head-a", true],
+    ["a closed pull request's detail lags behind the shown diff", "head-b", "head-a", undefined, "head-b", true],
   ] as const)(
     "keeps the review on the shown head when %s",
     async (_name, shownHead, diffHeadSHA, currentHeadSHA, reviewHead, behind) => {

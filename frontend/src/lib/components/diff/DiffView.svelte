@@ -139,11 +139,14 @@
   // bound to the shown head, so that unsent text and the scroll position
   // survive, and publishing names the code that the reviewer saw.
   const reviewHeadSHA = $derived(diff?.diff_head_sha || diffHeadSHA);
+  // Once a pull request is closed, only a newer stored diff counts. Forge may
+  // never load a diff for a head that only the provider has moved.
+  const loadableHeadSHA = $derived(currentHeadSHA || diffHeadSHA);
   const behindHead = $derived(
     scopeKind === "head" &&
-      !!currentHeadSHA &&
+      !!loadableHeadSHA &&
       !!diff?.diff_head_sha &&
-      diff.diff_head_sha !== currentHeadSHA,
+      diff.diff_head_sha !== loadableHeadSHA,
   );
   const reloadBlockedReason = $derived.by(() => {
     if (diffReviewDraft?.hasPendingCommentEdits()) return "Save or cancel draft comment edits before reloading";

@@ -584,6 +584,9 @@ func TestNormalizeRepositoryReportsPublicAsKnown(t *testing.T) {
 func TestReviewDecision(t *testing.T) {
 	approve := ReviewDTO{User: UserDTO{UserName: "sam"}, State: "APPROVED"}
 	changes := ReviewDTO{User: approve.User, State: "REQUEST_CHANGES"}
+	request := ReviewDTO{User: approve.User, State: "REQUEST_REVIEW"}
+	official := changes
+	official.Official = true
 	dismissed := changes
 	dismissed.Dismissed = true
 	for _, tt := range []struct {
@@ -598,6 +601,8 @@ func TestReviewDecision(t *testing.T) {
 		{"comment", []ReviewDTO{approve, {User: approve.User, State: "COMMENT"}}, "approved"},
 		{"dismiss latest", []ReviewDTO{approve, dismissed}, ""},
 		{"request again", []ReviewDTO{changes, {User: approve.User, State: "REQUEST_REVIEW"}}, ""},
+		{"request after approval", []ReviewDTO{approve, request}, ""},
+		{"official rejection still blocks", []ReviewDTO{official, request, {User: UserDTO{UserName: "pat"}, State: "APPROVED"}}, "changes_requested"},
 		{"team request", []ReviewDTO{{State: "REQUEST_REVIEW"}}, ""},
 		{"draft", []ReviewDTO{{User: approve.User, State: "PENDING"}}, ""},
 		{"none", nil, ""},

@@ -564,15 +564,14 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	}
 	label := providerLabel(provider)
 	subject := "The " + strings.TrimPrefix(action, "the ")
-	switch {
-	case errors.Is(err, tokenauth.ErrMissingToken), errors.Is(err, platform.ErrMissingToken):
+	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
 		problem.Detail = subject + " wasn't sent: Forge has no " + label + " token."
-	default:
-		if reason := ProviderReason(err); reason != "" {
-			problem.Detail = label + " refused " + action + ": " + reason
-		} else {
-			problem.Detail = subject + " failed on " + label + "."
-		}
+	} else if reason := ProviderReason(err); reason != "" {
+		problem.Detail = label + " refused " + action + ": " + reason
+	} else if action == "the merge" {
+		problem.Detail = label + " didn't confirm the merge."
+	} else {
+		problem.Detail = subject + " failed on " + label + "."
 	}
 	if problem.Details == nil {
 		problem.Details = map[string]any{}

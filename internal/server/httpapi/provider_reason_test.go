@@ -26,6 +26,7 @@ func TestProviderReason(t *testing.T) {
 		want string
 	}{
 		{"own approval", &gh.ErrorResponse{Message: "Validation Failed", Errors: []gh.Error{{Message: "Can not approve your own pull request"}}}, "Validation Failed; Can not approve your own pull request"},
+		{"request URL", &gh.ErrorResponse{Message: "Access denied https://api.github.com/repos/o/r/comments?x=1: conversation locked"}, "Access denied: conversation locked"},
 		{"primary limit", &gh.RateLimitError{Message: "API rate limit exceeded"}, "API rate limit exceeded"},
 		{"secondary limit", &gh.AbuseRateLimitError{Message: "Please wait"}, "Please wait"},
 		{"gitlab", &gitlab.ErrorResponse{StatusCode: 400, Body: []byte(`{"message":{"title":["can't be blank"],"labels":["is invalid"]}}`)}, "labels is invalid; title can't be blank"},
@@ -44,6 +45,8 @@ func TestProviderReason(t *testing.T) {
 }
 
 func TestProviderActionProblem(t *testing.T) {
+	pending := &platform.Error{Code: platform.ErrCodeConflict, Provider: platform.KindBitbucket, Hint: "Refresh before retrying."}
+	assert.Equal(t, "Bitbucket didn't confirm the merge.", ProviderActionProblem(pending, "bitbucket", "bitbucket.org", "the merge").(*ProblemError).Detail)
 	unknown := ProviderMutationProblem(errors.New("timeout"), "github", "github.com", "the comment").(*ProblemError)
 	assert.Equal(t, "GitHub didn't confirm whether it applied the comment.", unknown.Detail)
 

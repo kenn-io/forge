@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,13 +93,15 @@ func responseStatus(resp *http.Response) int {
 	return resp.StatusCode
 }
 
+var reasonURL = regexp.MustCompile(`(?i)\s*https?://\S*[^\s:.,;!?]`)
+
 func cleanReason(status int, messages ...string) string {
 	if status >= 500 {
 		return ""
 	}
 	var parts []string
 	for _, message := range messages {
-		message = strings.TrimSpace(message)
+		message = strings.TrimSpace(reasonURL.ReplaceAllString(message, ""))
 		if status != 0 {
 			code := strconv.Itoa(status)
 			if message == code {

@@ -2420,7 +2420,7 @@ func TestDeferredMergeCopiesProviderFailure(t *testing.T) {
 	const raw = "PUT https://gitlab.example.com/merge: 502 Bad Gateway"
 	_, completed := blockedDeferredMergeFixture(t, true, errors.New(raw))
 	require.Equal(t, "failed", completed.Status)
-	require.Equal(t, "The merge failed on GitLab.", completed.Error)
+	require.Equal(t, "GitLab didn't confirm the merge.", completed.Error)
 	require.Equal(t, completed.Error+"\nError code: 502\n"+raw, completed.FailureDetails)
 }
 

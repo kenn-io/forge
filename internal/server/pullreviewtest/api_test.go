@@ -404,7 +404,7 @@ func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
 	var body generated.ProblemError
 	require.NoError(json.Unmarshal(resp.Body, &body))
 	require.NotNil(body.Detail)
-	assert.Equal("The merge failed on GitHub.", *body.Detail)
+	assert.Equal("GitHub didn't confirm the merge.", *body.Detail)
 	assert.Contains(body.Details["providerError"], "Required status check")
 
 	logText := logBuf.String()

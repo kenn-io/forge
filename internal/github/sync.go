@@ -126,6 +126,7 @@ type Syncer struct {
 	// handles profile-name changes without an explicit flush.
 	displayNames     *displayNameCache
 	displayNameGroup singleflight.Group // dedups concurrent GetUser calls
+	archivedGroup    singleflight.Group // one archived-item read per repository
 	onMRSynced       func(owner, name string, mr *db.MergeRequest)
 	onRelayRefresh   func(context.Context, int64, string, int)
 	onSyncCompleted  func(results []RepoSyncResult)

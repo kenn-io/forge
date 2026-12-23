@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -372,9 +373,18 @@ type archivedItems struct {
 	mrs, issues []int
 }
 
+// Overlapping callers share one read, so a late failure cannot overwrite
+// another read's success.
+func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
+	_, err, _ := s.archivedGroup.Do(strconv.FormatInt(repoID, 10), func() (any, error) {
+		return nil, s.readArchivedItems(ctx, repo, repoID)
+	})
+	return err
+}
+
 // Keep an empty worklist after success: genuinely open items must not
 // become polling targets while another item is failing.
-func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
+func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) error {
 	cached, ok := s.archivedItems.Load(repoID)
 	pending, _ := cached.(archivedItems)
 	if !ok {
@@ -423,5 +433,14 @@ func (s *Syncer) reconcileArchivedItems(ctx context.Context, repo RepoRef, repoI
 		}
 	}
 	s.archivedItems.Store(repoID, retry)
-	return firstErr
+	return archivedItemsError(retry, firstErr)
+}
+
+// archivedItemsError names the item kinds still owed a read, so a caller that
+// depends only on the other kind can proceed.
+func archivedItemsError(retry archivedItems, cause error) error {
+	if cause == nil {
+		return nil
+	}
+	return &PartialSyncError{MergeRequests: len(retry.mrs) > 0, Issues: len(retry.issues) > 0, Cause: cause}
 }

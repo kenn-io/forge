@@ -666,7 +666,7 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
-	repos = s.reconcileArchivedRepos(
+	repos, archived := s.reconcileArchivedRepos(
 		ctx,
 		repos,
 		archivedEligibility,
@@ -844,8 +844,7 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		s.recordDrainTimeouts(ctx, state, results)
-		s.finishSyncPass(pass)
+		s.finishPassRepos(ctx, archived, state, pass)
 	}
 
 	// Use a latched flag (set by the dispatch loop and workers at

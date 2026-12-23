@@ -17,11 +17,19 @@ import (
 // excludeArchivedRepos drops provider-archived repositories from a live sync
 // pass. Archived repos stay tracked in s.repos for archive collection and
 // API surfaces; only live polling skips them.
+// archivedRepo is a tracked repository the provider still reports archived.
+// Its open items are read under tracked's refresh intent.
+type archivedRepo struct {
+	tracked, resolved RepoRef
+	id                int64
+}
+
 // reconcileArchivedRepos refreshes provider metadata for archived
 // tracked refs so an upstream unarchive is observed during normal
 // sync passes. Refs the provider still reports archived (or whose
 // metadata refresh fails) stay excluded from the pass; refs that
-// resolved unarchived rejoin it with fresh metadata. Refs in
+// resolved unarchived rejoin it with fresh metadata. Refs still
+// archived are also returned, for a last read of their open items. Refs in
 // credential buckets the pass would not dispatch — throttled,
 // reserve-exhausted, or deferred by next-sync-after — are deferred
 // without a provider call: the refresh must not spend sync budget a
@@ -34,9 +42,9 @@ func (s *Syncer) reconcileArchivedRepos(
 	eligibility map[string]bool,
 	bypassRepos []RepoRef,
 	bypassEligibility map[string]bool,
-) []RepoRef {
+) (live []RepoRef, archived []archivedRepo) {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
-	live := make([]RepoRef, 0, len(repos))
+	live = make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)
 	for _, repo := range repos {
 		if !repo.Archived {
@@ -77,7 +85,7 @@ func (s *Syncer) reconcileArchivedRepos(
 					)
 				}
 			}
-			s.recordRepoSync(resolved, s.reconcileArchivedItems(withDrainRepoTimeout(repoCtx, resolved), resolved, repoID))
+			archived = append(archived, archivedRepo{tracked: repo, resolved: resolved, id: repoID})
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -89,7 +97,22 @@ func (s *Syncer) reconcileArchivedRepos(
 	if len(skipped) > 0 {
 		slog.Debug("skipping archived repos in live sync", "repos", skipped)
 	}
-	return live
+	return live, archived
+}
+
+// finishPassRepos reads archived repositories' open items once live syncing is
+// done, so they cannot delay it, then records the pass's late outcomes.
+func (s *Syncer) finishPassRepos(ctx context.Context, archived []archivedRepo, state *runState, pass *syncPass) {
+	for _, repo := range archived {
+		repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
+		s.recordRepoSync(repo.resolved, s.reconcileArchivedItems(repoCtx, repo.resolved, repo.id))
+	}
+	if ctx.Err() != nil {
+		state.canceled.Store(true)
+		return
+	}
+	s.recordDrainTimeouts(ctx, state, state.results)
+	s.finishSyncPass(pass)
 }
 
 func (s *Syncer) syncRepoIdentity(

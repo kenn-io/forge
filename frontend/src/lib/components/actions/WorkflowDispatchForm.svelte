@@ -136,7 +136,8 @@
     if (workflow.available === false) return workflow.unavailable_reason?.trim() || "This workflow is unavailable.";
     return unavailableInputReason;
   });
-  const errors = $derived(submitted ? validationErrors() : {});
+  const refError = $derived(submitted && draft.ref.trim() === "" ? "Git ref is required." : undefined);
+  const errors = $derived(submitted ? inputErrors() : {});
 
   function inputControlId(name: string, index: number): string {
     return `workflow-input-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "input"}-${index}`;
@@ -204,9 +205,8 @@
     };
   }
 
-  function validationErrors(): Record<string, string> {
+  function inputErrors(): Record<string, string> {
     const next: Record<string, string> = {};
-    if (draft.ref.trim() === "") next.ref = "Git ref is required.";
     for (const input of workflow.inputs ?? []) {
       const value = draft.values[input.name];
       const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
@@ -224,8 +224,7 @@
   function submit(): void {
     if (pending || admitted || explicitlyUnavailable || presentation.kind !== "idle") return;
     submittedKeys[draftKey] = true;
-    const currentErrors = validationErrors();
-    if (Object.keys(currentErrors).length > 0) return;
+    if (refError || Object.keys(errors).length > 0) return;
     const normalized: Record<string, unknown> = {};
     for (const input of workflow.inputs ?? []) {
       const value = draft.values[input.name];
@@ -295,11 +294,11 @@
           disabled={controlsDisabled}
           required
           aria-required="true"
-          aria-invalid={errors.ref ? "true" : undefined}
-          aria-describedby={errors.ref ? "workflow-ref-error" : undefined}
+          aria-invalid={refError ? "true" : undefined}
+          aria-describedby={refError ? "workflow-ref-error" : undefined}
         />
       </label>
-      {#if errors.ref}<p id="workflow-ref-error" class="field-error" role="alert">{errors.ref}</p>{/if}
+      {#if refError}<p id="workflow-ref-error" class="field-error" role="alert">{refError}</p>{/if}
 
       {#each workflow.inputs ?? [] as input, index (input.name)}
         <div class="field">

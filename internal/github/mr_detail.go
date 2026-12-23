@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/telemetry"
@@ -732,7 +731,6 @@ func (s *Syncer) refreshTimeline(
 	// No read here needs another's answer, so they share one round trip.
 	// Failures are then handled in a fixed order, whichever came first.
 	var (
-		reads              sync.WaitGroup
 		comments           []*gh.IssueComment
 		reviews            []*gh.PullRequestReview
 		commits            []*gh.RepositoryCommit
@@ -745,25 +743,19 @@ func (s *Syncer) refreshTimeline(
 		commentsErr, reviewsErr, commitsErr, timelineErr error
 	)
 	requestedAt := s.nowUTC()
-	reads.Go(func() {
+	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
 		comments, commentsErr = client.ListIssueComments(ctx, repo.Owner, repo.Name, number)
-	})
-	reads.Go(func() {
+	}, func(ctx context.Context) {
 		reviews, reviewsErr = client.ListReviews(ctx, repo.Owner, repo.Name, number)
-	})
-	reads.Go(func() {
+	}, func(ctx context.Context) {
 		commits, commitsErr = client.ListCommits(ctx, repo.Owner, repo.Name, number)
-	})
-	reads.Go(func() {
+	}, func(ctx context.Context) {
 		timelineEvents, timelineErr = client.ListPullRequestTimelineEvents(ctx, repo.Owner, repo.Name, number)
-	})
-	reads.Go(func() {
+	}, func(ctx context.Context) {
 		observedVisibility, providerDecision, providerObserved = s.currentPRCommentVisibility(ctx, repo, number)
-	})
-	reads.Go(func() {
+	}, func(ctx context.Context) {
 		threads = s.readProviderMRReviewThreads(ctx, repo, number)
 	})
-	reads.Wait()
 	if commentsErr != nil {
 		return fmt.Errorf("list comments for MR #%d: %w", number, commentsErr)
 	}

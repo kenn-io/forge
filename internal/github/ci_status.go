@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -252,31 +251,26 @@ func (s *Syncer) fetchGitHubCIStatus(
 		return ciStatusFetchResult{}, fmt.Errorf("resolve client for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	var (
-		reads        sync.WaitGroup
 		checkRuns    []*gh.CheckRun
 		combined     *gh.CombinedStatus
 		required     platformgithub.RequiredChecks
 		workflowRuns []*gh.WorkflowRun
 
-		combinedErr, requiredErr, workflowRunsErr error
+		checkRunsErr, combinedErr, requiredErr, workflowRunsErr error
 	)
 	requestedAt := s.nowUTC()
-	reads.Go(func() {
-		checkRuns, err = client.ListCheckRunsForRef(ctx, repo.Owner, repo.Name, headSHA)
-	})
-	reads.Go(func() {
+	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
+		checkRuns, checkRunsErr = client.ListCheckRunsForRef(ctx, repo.Owner, repo.Name, headSHA)
+	}, func(ctx context.Context) {
 		combined, combinedErr = client.GetCombinedStatus(ctx, repo.Owner, repo.Name, headSHA)
-	})
-	if baseBranch != "" {
-		reads.Go(func() {
+	}, func(ctx context.Context) {
+		if baseBranch != "" {
 			required, requiredErr = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
-		})
-	}
-	reads.Go(func() {
+		}
+	}, func(ctx context.Context) {
 		workflowRuns, workflowRunsErr = client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
 	})
-	reads.Wait()
-	if err != nil {
+	if err := checkRunsErr; err != nil {
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
 		logSyncFailure(ctx, slog.LevelWarn, "list check runs failed", err,
 			"repo", repo.Owner+"/"+repo.Name,
@@ -460,8 +454,26 @@ func (s *Syncer) refreshWorkflowApproval(
 	ghPR *gh.PullRequest,
 	normalized *db.MergeRequest,
 ) (bool, int) {
+	store, calls := s.readWorkflowApproval(ctx, repo, repoID, number, headSHA, ghPR, normalized)
+	store()
+	return true, calls
+}
+
+// readWorkflowApproval returns the write for what it read, so a caller that
+// reads beside other requests can store the answer only once the parent it
+// describes is known to be current.
+func (s *Syncer) readWorkflowApproval(
+	ctx context.Context,
+	repo RepoRef,
+	repoID int64,
+	number int,
+	headSHA string,
+	ghPR *gh.PullRequest,
+	normalized *db.MergeRequest,
+) (func(), int) {
+	skip := func() {}
 	if headSHA == "" {
-		return true, 0
+		return skip, 0
 	}
 	state := ""
 	switch {
@@ -471,12 +483,12 @@ func (s *Syncer) refreshWorkflowApproval(
 		state = string(normalized.State)
 	}
 	if state != "open" {
-		return true, 0
+		return skip, 0
 	}
 
 	client, err := s.clientFor(repo)
 	if err != nil {
-		return true, 0
+		return skip, 0
 	}
 	headRepoFullName := ""
 	headRef := ""
@@ -502,8 +514,9 @@ func (s *Syncer) refreshWorkflowApproval(
 			"repo", repo.Owner+"/"+repo.Name,
 			"number", number,
 		)
-		return true, 1
+		return skip, 1
 	}
+	checkedAt := time.Now().UTC()
 	approval := WorkflowApprovalStateFromRuns(
 		FilterWorkflowRunsAwaitingApproval(runs, PRSource{
 			Number:           number,
@@ -512,17 +525,18 @@ func (s *Syncer) refreshWorkflowApproval(
 			HeadRef:          headRef,
 		}),
 	)
-	if err := s.db.UpdateMRWorkflowApproval(
-		ctx, repoID, number, time.Now().UTC(), headSHA,
-		approval.Required, approval.Count,
-	); err != nil {
-		slog.Warn("persist workflow approval state failed",
-			"repo", repo.Owner+"/"+repo.Name,
-			"number", number,
-			"err", err,
-		)
-	}
-	return true, 1
+	return func() {
+		if err := s.db.UpdateMRWorkflowApproval(
+			ctx, repoID, number, checkedAt, headSHA,
+			approval.Required, approval.Count,
+		); err != nil {
+			slog.Warn("persist workflow approval state failed",
+				"repo", repo.Owner+"/"+repo.Name,
+				"number", number,
+				"err", err,
+			)
+		}
+	}, 1
 }
 
 // ciHasPending parses the CI checks JSON and returns true if any

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -265,30 +264,21 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	// The timeline, checks, and workflow approvals answer separate questions
 	// about the stored parent, so ask at once and write in a fixed order.
 	var (
-		reads           sync.WaitGroup
-		ci              ciStatusFetchResult
-		ciErr           error
-		approvalApplied bool
+		timelineErr   error
+		ci            ciStatusFetchResult
+		ciErr         error
+		storeApproval func()
 	)
-	reads.Go(func() {
-		ci, ciErr = s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(normalized), syncMRHeadSHA)
-	})
-	// Refresh workflow approval state for the current head SHA.
-	// Persisting it here (instead of computing live on every GET)
-	// means the DB-only detail path the frontend uses by default
-	// can show the Approve Workflows button without a foreground
-	// sync round-trip. The result is tied to syncMRHeadSHA so a
-	// later read can detect a stale snapshot after force-push.
-	reads.Go(func() {
-		approvalApplied, _ = s.refreshWorkflowApproval(
-			ctx, repo, repoID, number, syncMRHeadSHA, ghPR, normalized,
+	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
+		timelineErr = s.refreshTimeline(
+			ctx, repo, mrID, revision, number,
+			livenessHeadForRound(normalized, existing),
 		)
+	}, func(ctx context.Context) {
+		ci, ciErr = s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(normalized), syncMRHeadSHA)
+	}, func(ctx context.Context) {
+		storeApproval, _ = s.readWorkflowApproval(ctx, repo, repoID, number, syncMRHeadSHA, ghPR, normalized)
 	})
-	timelineErr := s.refreshTimeline(
-		ctx, repo, mrID, revision, number,
-		livenessHeadForRound(normalized, existing),
-	)
-	reads.Wait()
 	if errors.Is(timelineErr, errParentSnapshotAdvanced) {
 		return false, timelineErr
 	}
@@ -311,7 +301,15 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	if !ciApplied {
 		return false, timelineErr
 	}
-	if !approvalApplied || timelineErr != nil {
+
+	// Refresh workflow approval state for the current head SHA.
+	// Persisting it here (instead of computing live on every GET)
+	// means the DB-only detail path the frontend uses by default
+	// can show the Approve Workflows button without a foreground
+	// sync round-trip. The result is tied to syncMRHeadSHA so a
+	// later read can detect a stale snapshot after force-push.
+	storeApproval()
+	if timelineErr != nil {
 		return false, timelineErr
 	}
 

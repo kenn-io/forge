@@ -1,6 +1,8 @@
 package github
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // countingRoundTripper records wire attempts and returns a fixed status so a
@@ -634,4 +637,71 @@ func TestArchiveProviderAttemptsSurviveResetJitterWithinOneWindow(t *testing.T) 
 	assert.Equal(1, pool.AttemptCost)
 	assert.Equal(3980, pool.Remaining)
 	assert.Equal(0, pool.Reserved)
+}
+
+// Requests sent together each see the quota their siblings spent. Charging that
+// to every one of them would refuse archive work that has quota left.
+func TestReadsSentTogetherDoNotInflateArchiveCost(t *testing.T) {
+	registry, identity, resources, transport := newFallingQuota(t)
+	send := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := transport.RoundTrip(req)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+		return err
+	}
+	sendTogether := func(ctx context.Context) error {
+		errs := make([]error, 8)
+		reads := make([]func(context.Context), len(errs))
+		for i := range reads {
+			reads[i] = func(ctx context.Context) { errs[i] = send(ctx) }
+		}
+		platformgithub.ReadTogether(ctx, reads...)
+		return errors.Join(errs...)
+	}
+
+	require.NoError(t, sendTogether(t.Context()))
+	pool, ok := registry.Get(identity, QuotaResourceREST)
+	require.True(t, ok)
+	assert.LessOrEqual(t, pool.AttemptCost, 1, "a live burst does not raise the cost of one attempt")
+
+	archive := WithArchiveProviderAttemptAllowance(WithArchiveSyncBudget(t.Context()), 8, identity, resources)
+	require.NoError(t, sendTogether(archive), "eight attempts fit an allowance of eight")
+}
+
+// newFallingQuota serves replies whose remaining quota falls by one per request
+// and holds live requests until all eight are sent, answering the last first.
+func newFallingQuota(t *testing.T) (*QuotaRegistry, IdentityKey, []QuotaResource, *quotaTransport) {
+	t.Helper()
+	registry := NewQuotaRegistry()
+	now := time.Now().UTC()
+	reset := now.Add(time.Hour).Truncate(time.Second)
+	identity := IdentityKey{Host: "github.com", Principal: "installation:7"}
+	resources := []QuotaResource{QuotaResourceREST, QuotaResourceGraphQL}
+	for _, resource := range resources {
+		registry.UpdateSnapshot(identity, resource, Rate{Limit: 5000, Remaining: 4000, Reset: reset})
+	}
+	var sent atomic.Int32
+	allSent := make(chan struct{})
+	base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		n := int(sent.Add(1))
+		if n == 8 {
+			close(allSent)
+		}
+		if n < 8 {
+			<-allSent
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}")),
+			Header: quotaTestHeaders(5000, 4000-n, reset), Request: req,
+		}, nil
+	})
+	return registry, identity, resources, &quotaTransport{
+		base: WrapSyncBudgetTransport(base, NewSyncBudget(1000)), registry: registry,
+		identity: identity, resource: QuotaResourceREST,
+	}
 }

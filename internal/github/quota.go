@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 type QuotaResource string
@@ -170,6 +171,18 @@ func (r *QuotaRegistry) ObserveHeaders(
 	resource QuotaResource,
 	header http.Header,
 ) {
+	r.observeHeaders(identity, resource, header, false)
+}
+
+// observeHeaders records one response. A response to an overlapping request
+// shows what the requests beside it spent too, so it does not teach the pool
+// what one attempt costs.
+func (r *QuotaRegistry) observeHeaders(
+	identity IdentityKey,
+	resource QuotaResource,
+	header http.Header,
+	overlapping bool,
+) {
 	if r == nil || identity.Principal == "" {
 		return
 	}
@@ -191,7 +204,9 @@ func (r *QuotaRegistry) ObserveHeaders(
 		switch placeQuotaReading(pool, rate, now) {
 		case quotaReadingSameWindow:
 			if rate.Remaining < pool.Remaining {
-				pool.AttemptCost = max(pool.AttemptCost, pool.Remaining-rate.Remaining)
+				if !overlapping {
+					pool.AttemptCost = max(pool.AttemptCost, pool.Remaining-rate.Remaining)
+				}
 				pool.Remaining = rate.Remaining
 			}
 			pool.Limit = rate.Limit
@@ -710,10 +725,11 @@ func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
 		t.registry.observeGraphQLWait(t.identity, header, resp.StatusCode)
 	}
-	t.registry.ObserveHeaders(
+	t.registry.observeHeaders(
 		t.identity,
 		resource,
 		header,
+		platformgithub.OverlappingReads(req.Context()),
 	)
 	reconcileArchiveProviderAttempt(reservation, t.registry, header)
 	return resp, err

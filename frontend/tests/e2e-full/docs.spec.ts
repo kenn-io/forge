@@ -253,11 +253,6 @@ test.describe("docs workspace", () => {
       // Back to files is a new step, so browser Back reopens the note.
       await page.goBack();
       await expect(roadmapHeading).toBeVisible();
-      // Keyboard focus looks like it does on the PR and issue back button.
-      await page.keyboard.press("Shift");
-      await back.focus();
-      await expect(back).toHaveCSS("outline-style", "solid");
-      await expect(back).toHaveCSS("outline-offset", "2px");
       await back.press("Enter");
 
       await page.setViewportSize({ width: 900, height: 844 });

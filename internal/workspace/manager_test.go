@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +29,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/testtmux"
 
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
@@ -7418,6 +7420,47 @@ func TestManagerForgetRuntimeSessionCreatedAtPreservesRecreatedRow(
 	require.NoError(err)
 	require.Len(stored, 1)
 	assert.Equal(newCreatedAt, stored[0].CreatedAt)
+}
+
+// A tmux server exits with its last session and drops a check it has not
+// answered yet. The agent's session is gone, so its row must not stay.
+func TestManagerForgetsRuntimeSessionWhenTheTmuxServerExitsMidCheck(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	if !testtmux.Supported() {
+		t.Skip("requires Unix tmux")
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	dir, err := os.MkdirTemp("/tmp", "forge-tmux-")
+	require.NoError(err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	server, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(err)
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		if client, err := server.Accept(); err == nil {
+			_ = client.Close()
+		}
+	}()
+
+	d := openTestDB(t)
+	require.NoError(d.InsertWorkspace(t.Context(), &Workspace{
+		ID: "ws-1", Status: "ready", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
+		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 1, GitHeadRef: "feature/done",
+		WorktreePath: filepath.Join(t.TempDir(), "done"),
+	}))
+	createdAt := time.Date(2026, 4, 29, 1, 0, 0, 0, time.UTC)
+	recordRuntimeTmuxSessionForTest(t, d, "ws-1", "ws-1_agent", "agent", "agent-session", createdAt)
+	mgr := newTestManager(t, d, t.TempDir())
+	mgr.SetTmuxCommand([]string{tmux, "-S", socket})
+
+	forgotten, err := mgr.ForgetRuntimeSessionAfterExit(t.Context(), "ws-1", "ws-1_agent", createdAt, "agent-session")
+	require.NoError(err)
+	require.True(forgotten)
 }
 
 func TestManagerForgetRuntimeSessionAfterExitKeepsLiveTmuxSession(

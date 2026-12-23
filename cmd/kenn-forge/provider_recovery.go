@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
@@ -92,6 +93,9 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 			failure.resetAt = *platformErr.ResetAt
 		}
 		return failure
+	}
+	if status := gitlab.StatusCode(err); status != 0 {
+		return classifyProviderStatus(status)
 	}
 	if platform.Unreachable(err) {
 		return providerStartFailure{transient: true, reason: providerUnreachable}
@@ -181,7 +185,7 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	}
 	client, err := factory(ctx, input)
 	if err != nil {
-		return "", err
+		return "", accountLookupError(err)
 	}
 	resolver, ok := client.provider.(platform.AuthenticatedUserResolver)
 	if !ok {

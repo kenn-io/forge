@@ -15,6 +15,7 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
@@ -24,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 // scriptedIdentityResolver fails its first calls with errs, in order, and
@@ -512,6 +514,33 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	require.Equal(t, "other-token", other)
 	_, err = routes.FallbackSource(host).Token(t.Context())
 	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
+}
+
+func TestAccountLookupProviderErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{401, "401"},
+		{403, "permissions"},
+		{502, "server error"},
+	} {
+		err := accountLookupError(&platform.Error{Provider: platform.KindGitLab, Err: &gitlab.ErrorResponse{StatusCode: tc.status, Message: "private-token"}})
+		require.ErrorContains(t, err, tc.want)
+		assert.NotContains(t, err.Error(), "private-token")
+	}
+	// Gitea and Forgejo can reject the token during the initial version request.
+	for _, kind := range []string{"gitea", "forgejo"} {
+		recovery := &providerHostRecovery{factories: map[string]providerFactory{
+			kind: func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
+				return providerFactoryOutput{}, &gitealike.HTTPError{StatusCode: 401, Message: "private-token"}
+			},
+		}}
+		_, err := recovery.validateAccount(t.Context(), &config.Config{}, kind, "code.example.org", "", "private-token")
+		require.ErrorContains(t, err, "401")
+		assert.NotContains(t, err.Error(), "private-token")
+	}
 }
 
 func TestValidateAccountExplainsLookupFailure(t *testing.T) {

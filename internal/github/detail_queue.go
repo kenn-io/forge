@@ -474,7 +474,7 @@ func (s *Syncer) buildDetailQueueItems(
 			// Counting it re-read every conflicted pull request on every pass.
 			ciHadPending = cistate.HasReportedPending(pr.CIChecksJSON)
 		}
-		if repo.Platform == "github" && cistate.RulesUnread(&pr) {
+		if repo.Platform == "github" && cistate.Unread(&pr) {
 			ciHadPending = true
 		}
 		mergeabilityPending := repo.Platform == "github" &&

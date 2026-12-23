@@ -301,6 +301,14 @@
     min-width: 0;
   }
 
+  /* Keep the xs size where the phone detail view enlarges chips. */
+  .draft-location :global(.kit-chip.kit-chip--xs) {
+    min-height: 16px;
+    padding: 1px 6px;
+    font-size: var(--font-size-2xs);
+    line-height: 1.15;
+  }
+
   .draft-jump {
     display: block;
     min-width: 0;

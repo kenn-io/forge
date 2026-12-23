@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Chip } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, tick } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -109,7 +108,7 @@
     <span class="draft-comment-state">Draft</span>
     <span class="draft-comment-location">{lineLabel(comment)}</span>
     {#if diffReviewDraft.isFromOlderCommit(comment)}
-      <Chip size="xs" tone="warning" uppercase={false}>older commit</Chip>
+      <span class="draft-comment-state draft-comment-state--warning">older commit</span>
     {/if}
     <div class="draft-comment-actions">
       {#if editing}
@@ -215,6 +214,12 @@
     font-size: var(--font-size-2xs);
     font-weight: 700;
     text-transform: var(--label-transform, uppercase);
+  }
+
+  .draft-comment-state--warning {
+    background: color-mix(in srgb, var(--accent-amber) 16%, var(--bg-inset));
+    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
+    text-transform: none;
   }
 
   .draft-comment-location {

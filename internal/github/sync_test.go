@@ -12437,6 +12437,7 @@ func TestRunOnceReadsArchivedItemsAfterLiveRepos(t *testing.T) {
 }
 
 func checkArchivedReadOrder(t *testing.T, mode string) {
+	t.Helper()
 	ctx := t.Context()
 	var syncer *Syncer
 	d := openTestDB(t)
@@ -12486,7 +12487,7 @@ func checkArchivedReadOrder(t *testing.T, mode string) {
 	syncer.SetOnRepoSynced(func(results []RepoSyncResult) {
 		if results[0].Name == "frozen" {
 			stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 			if stored != nil && stored.State == "closed" {
 				record("closed projection")
 			}

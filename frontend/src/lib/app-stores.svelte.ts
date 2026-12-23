@@ -468,11 +468,10 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             notificationCb?.(
               `${event.owner}/${event.name}#${event.number} was added to the merge queue after CI passed.`,
             );
-          } else if (event.failure_details && event.error) {
-            errorCb?.(`${event.owner}/${event.name}#${event.number}: ${event.error}`, undefined, event.failure_details);
           } else {
+            const target = `${event.owner}/${event.name}#${event.number}`;
             errorCb?.(
-              `Deferred merge for ${event.owner}/${event.name}#${event.number} failed: ${event.error ?? "checks did not pass"}`,
+              event.failure_details && event.error ? `${target}: ${event.error}` : `Deferred merge for ${target} failed: ${event.error ?? "checks did not pass"}`,
               {
                 provider: event.provider,
                 platformHost: event.platform_host,
@@ -481,6 +480,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
                 name: event.name,
                 number: event.number,
               },
+              event.failure_details,
             );
           }
         });

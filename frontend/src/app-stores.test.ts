@@ -690,7 +690,7 @@ describe("app store event wiring", () => {
     expect(captured.store?.options.getBasePath).toBeUndefined();
   });
 
-  it("routes deferred merge failures only through the error callback, naming the failed pull request", async () => {
+  it.each([undefined, "403 forbidden"])("routes deferred merge failures with details %s", async (details) => {
     const onError = vi.fn();
     const onNotification = vi.fn();
     compose({ onError, onNotification });
@@ -706,18 +706,19 @@ describe("app store event wiring", () => {
         head_sha: "2222222",
         status: "failed",
         error: "checks did not pass",
+        failure_details: details,
         completed_at: "2026-07-10T15:00:00Z",
       }),
     );
 
-    expect(onError).toHaveBeenCalledWith("Deferred merge for acme/widget#42 failed: checks did not pass", {
+    expect(onError).toHaveBeenCalledWith(details ? "acme/widget#42: checks did not pass" : "Deferred merge for acme/widget#42 failed: checks did not pass", {
       provider: "forgejo",
       platformHost: "code.example.test",
       repoPath: "acme/widget",
       owner: "acme",
       name: "widget",
       number: 42,
-    });
+    }, details);
     expect(onNotification).not.toHaveBeenCalled();
   });
 

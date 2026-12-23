@@ -181,15 +181,14 @@
     runtime: appRuntime,
     roborevBaseUrl: "/api/roborev",
     onError: (message, pullRequest, details) => {
-      if (details) return showFailure(message, details);
-      showFlash(message, {
+      if (!pullRequest) return showFailure(message, details);
+      if (details) showFailure(message, details);
+      showFlash(details ? `Merge after CI failed for ${pullRequest.owner}/${pullRequest.name}#${pullRequest.number}.` : message, {
         tone: "danger",
-        ...(pullRequest && {
-          action: {
-            label: "Open pull request",
-            onclick: () => navigate(buildItemRoute({ ...pullRequest, itemType: "pr" })),
-          },
-        }),
+        action: {
+          label: "Open pull request",
+          onclick: () => navigate(buildItemRoute({ ...pullRequest, itemType: "pr" })),
+        },
       });
     },
     onWarning: (message) => showFlash(message, { tone: "warning" }),

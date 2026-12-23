@@ -50,6 +50,32 @@ func TestApplyWorktreeDivergenceReportsMissingConfiguredUpstream(t *testing.T) {
 	assert.Nil(resp.CommitsVsPRHead)
 }
 
+func TestApplyWorktreeDivergenceWithMainOnlyFetchMapping(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	gitfixture.Run(t, work, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local change")
+	summary := &db.WorkspaceSummary{WorktreePath: work}
+
+	stored := workspaceResponse{ID: "ws-stored"}
+	require.NoError(applyWorktreeDivergence(t.Context(), &stored, summary))
+	require.NotNil(stored.CommitsAhead)
+	require.NotNil(stored.CommitsBehind)
+	assert.Equal(1, *stored.CommitsAhead)
+	assert.Zero(*stored.CommitsBehind)
+	assert.Nil(stored.BranchUpstreamMissing)
+
+	gitfixture.Run(t, work, "update-ref", "-d", "refs/remotes/origin/feature")
+	missing := workspaceResponse{ID: "ws-missing"}
+	require.NoError(applyWorktreeDivergence(t.Context(), &missing, summary))
+	require.NotNil(missing.BranchUpstreamMissing)
+	assert.True(*missing.BranchUpstreamMissing)
+	assert.Nil(missing.CommitsAhead)
+	assert.Nil(missing.CommitsBehind)
+}
+
 func newEnrichmentTestHandler(t *testing.T, tmuxScript string) *Handler {
 	t.Helper()
 	database := dbtest.Open(t)

@@ -37,7 +37,7 @@ func openDBWithMigrations(t *testing.T) *DB {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(path)
+	d, err := OpenEphemeral(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
 	return d
@@ -2889,7 +2889,7 @@ func openMigratorForTest(t *testing.T, dbPath string) (*sql.DB, *migrate.Migrate
 }
 
 func openTestMigrator(dbPath string) (database *sql.DB, migrator *migrate.Migrate, err error) {
-	raw, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	raw, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=synchronous(OFF)")
 	if err != nil {
 		return nil, nil, err
 	}

@@ -108,7 +108,7 @@ func TestMigration115RenamesStoredBitbucketComments(t *testing.T) {
 
 	items, err := database.ListActivity(ctx, ListActivityOpts{Types: []string{"comment"}, Limit: 50})
 	require.NoError(err)
-	assert.Len(items, 11)
+	assert.Len(items, 14)
 
 	counts := map[string]int{}
 	rows, err := database.ReadDB().QueryContext(ctx, `

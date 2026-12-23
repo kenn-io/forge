@@ -61,6 +61,30 @@ func TestArchiveReportActivityUsesHalfOpenAttributionAndProviderIdentity(t *test
 		"equal logins on different providers remain distinct report inputs")
 }
 
+func TestArchiveReportIgnoresGitLabApprovalReset(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	repoID := insertArchiveReportRepo(t, database, RepoIdentity{Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "widgets"})
+	mrID := insertArchiveReportMR(t, database, repoID, 7, "7", "To main", "sam", start.Add(-time.Hour))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []MREvent{{
+		MergeRequestID: mrID, EventType: "approval_reset", Author: "cat", CreatedAt: start,
+		PlatformExternalID: "405:cat", DedupeKey: "gitlab:gitlab.com:group/widgets:mr:7:system_note:405:cat",
+	}}))
+	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := LoadArchiveReportActivity(t.Context(), tx, []int64{repoID}, start, start.Add(time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	items, err := database.ListActivity(t.Context(), ListActivityOpts{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, items, 1, "a reset is nobody's review")
+	require.Equal(t, "new_pr", items[0].ActivityType)
+	require.NotNil(t, items[0].ItemLastActivityAt)
+	require.True(t, items[0].ItemLastActivityAt.Equal(start.Add(-time.Hour)), "a reset doesn't count as recent activity")
+}
+
 func TestArchiveReportCountsApprovalOfEachPullRequest(t *testing.T) {
 	t.Parallel()
 
@@ -455,4 +479,96 @@ func archiveReportKinds(rows []ArchiveReportActivityRow) []ArchiveReportActivity
 		kinds[i] = rows[i].Kind
 	}
 	return kinds
+}
+
+func TestArchiveReportNamesTheMergeCommitOnlyAfterTheMerge(t *testing.T) {
+	t.Parallel()
+
+	created := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	snapshot := func(state MergeRequestState, minute int, head, mergeSHA string) MergeRequest {
+		at := created.Add(time.Duration(minute) * time.Minute)
+		mr := MergeRequest{
+			PlatformID: 7, Number: 7, Title: "Add widget", Author: "author", State: state,
+			PlatformHeadSHA: head, MergeCommitSHA: mergeSHA,
+			CreatedAt: created, UpdatedAt: at, LastActivityAt: at,
+		}
+		if state != MergeRequestStateOpen {
+			mr.ClosedAt = &at
+		}
+		if state == MergeRequestStateMerged {
+			mr.MergedAt = &at
+		}
+		return mr
+	}
+	for _, tt := range []struct {
+		name      string
+		snapshots []MergeRequest
+		want      []string
+	}{
+		{
+			name:      "open with a test merge",
+			snapshots: []MergeRequest{snapshot(MergeRequestStateOpen, 1, "first", "test-merge")},
+			want:      []string{""},
+		},
+		{
+			name: "closed without merging",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateClosed, 2, "first", "test-merge"),
+			},
+			want: []string{""},
+		},
+		{
+			name: "merged response names the merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", "real-merge"),
+			},
+			want: []string{"real-merge", "real-merge"},
+		},
+		{
+			name: "merged response omits the merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateOpen, 1, "first", "test-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", ""),
+			},
+			want: []string{"", ""},
+		},
+		{
+			name: "later sparse response keeps the known merge commit",
+			snapshots: []MergeRequest{
+				snapshot(MergeRequestStateMerged, 1, "final", "real-merge"),
+				snapshot(MergeRequestStateMerged, 2, "final", ""),
+			},
+			want: []string{"real-merge", "real-merge"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			database := openTestDB(t)
+			repoID := insertArchiveReportRepo(t, database, RepoIdentity{
+				Platform: "github", PlatformHost: "github.example", Owner: "acme", Name: "widget",
+			})
+			for _, mr := range tt.snapshots {
+				mr.RepoID = repoID
+				_, accepted, err := database.UpsertMergeRequestSnapshot(t.Context(), &mr)
+				require.NoError(err)
+				require.True(accepted)
+			}
+
+			tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+			require.NoError(err)
+			t.Cleanup(func() { _ = tx.Rollback() })
+			rows, err := LoadArchiveReportActivity(
+				t.Context(), tx, []int64{repoID}, created, created.Add(time.Hour),
+			)
+			require.NoError(err)
+			got := make([]string, len(rows))
+			for i, row := range rows {
+				got[i] = row.MergeCommitSHA
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

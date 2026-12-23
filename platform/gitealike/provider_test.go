@@ -187,6 +187,19 @@ func TestProviderPaginatesAndNormalizesReadMethods(t *testing.T) {
 	assert.Equal("success", checks[0].Conclusion)
 }
 
+func TestListTagsReadsOnePage(t *testing.T) {
+	require := require.New(t)
+	transport := &fakeTransport{tags: [][]TagDTO{{{Name: "v3"}}, {{Name: "v2"}}, {{Name: "v1"}}}}
+	provider := NewProvider(platform.KindGitea, "gitea.example.com", transport)
+
+	tags, err := provider.ListTags(t.Context(), platform.RepoRef{Owner: "team", Name: "widgets"})
+
+	require.NoError(err)
+	require.Len(tags, 1)
+	assert.Equal(t, "v3", tags[0].Name)
+	assert.Equal(t, []int{1}, transport.tagPages)
+}
+
 func TestProviderMergesActionRunsWithStatusesWithoutDuplicates(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -425,6 +438,7 @@ type fakeTransport struct {
 	pullPages        []int
 	actionPages      []int
 	mutationCalls    []string
+	tagPages         []int
 }
 
 func (t *fakeTransport) GetRepository(_ context.Context, owner, repo string) (RepositoryDTO, error) {
@@ -500,6 +514,7 @@ func (t *fakeTransport) ListReleases(_ context.Context, _ platform.RepoRef, opts
 }
 
 func (t *fakeTransport) ListTags(_ context.Context, _ platform.RepoRef, opts PageOptions) ([]TagDTO, Page, error) {
+	t.tagPages = append(t.tagPages, opts.Page)
 	return pageFor(t.tags, opts.Page)
 }
 

@@ -54,7 +54,7 @@ func prActivityAtExpr(pr string) string {
 	return fmt.Sprintf(
 		"MAX(%[1]s.created_at, COALESCE((SELECT e.created_at FROM forge_mr_events e "+
 			"WHERE e.merge_request_id = %[1]s.id "+
-			"AND e.event_type IN ('issue_comment', 'review', 'commit', 'force_push', 'reopened') "+
+			"AND e.event_type IN ('issue_comment', 'review_comment', 'review', 'commit', 'force_push', 'reopened') "+
 			"ORDER BY e.created_at DESC LIMIT 1), %[1]s.created_at), "+
 			"COALESCE(%[1]s.merged_at, %[1]s.created_at), COALESCE(%[1]s.closed_at, %[1]s.created_at))",
 		pr)
@@ -75,7 +75,7 @@ func issueActivityAtExpr(issue string) string {
 // activityWindowCondition seeks a raise-only superset; callers retain exact recency.
 func activityWindowCondition(alias string, since time.Time, args *[]any) string {
 	*args = append(*args, since.UTC())
-	return alias + ".activity_signal_at >= ?"
+	return alias + ".activity_signal_at >= substr(?, 1, 19)"
 }
 
 func activitySubjectFrom(table, alias, index string, windowed, useSignalIndex bool) string {
@@ -139,6 +139,23 @@ func (d *DB) ListActivity(
 ) ([]ActivityItem, error) {
 	return listActivityWithQueryer(ctx, d.roStmts, opts)
 }
+
+// activityInstantSQL returns a stored UTC timestamp as the driver writes it,
+// "2006-01-02 15:04:05.9 +0000 UTC", which sorts by time as text. A row can
+// also hold RFC 3339 or SQLite's datetime() text (see dbTimeLayouts), which
+// sorts apart from the same instant in the driver's text.
+func activityInstantSQL(column string) string {
+	return fmt.Sprintf("CASE WHEN substr(%[1]s, -1) = 'C' THEN %[1]s ELSE "+
+		"substr(%[1]s, 1, 10) || ' ' || substr(%[1]s, 12, 8) || rtrim(substr(%[1]s, 20), '.0Z') || ' +0000 UTC' END", column)
+}
+
+// These bounds keep a seek on the raw created_at index. They admit every stored
+// form of the instants on their side of the bound, plus some other rows from the
+// same day, so callers also compare activityInstantSQL.
+const (
+	activityFromSQL  = "created_at >= substr(?, 1, 19)"
+	activityUntilSQL = "created_at < substr(?, 1, 10) || 'U'"
+)
 
 // activityEventsFrom builds the filtered event union shared by feed and subject reads.
 func activityEventsFrom(opts ListActivityOpts) (string, []any) {
@@ -288,41 +305,28 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 	// Time window filter.
 	if opts.Since != nil {
-		whereClauses = append(whereClauses, "created_at >= ?")
-		args = append(args, opts.Since.UTC())
+		whereClauses = append(whereClauses, activityFromSQL, activityInstantSQL("created_at")+" >= ?")
+		args = append(args, opts.Since.UTC(), opts.Since.UTC())
 	}
 	if opts.createdBefore != nil {
-		whereClauses = append(whereClauses, "created_at < ?")
-		args = append(args, *opts.createdBefore)
+		whereClauses = append(whereClauses, activityUntilSQL, activityInstantSQL("created_at")+" < ?")
+		args = append(args, opts.createdBefore.UTC(), opts.createdBefore.UTC())
 	}
 
+	cursorCondition := func(op string) string {
+		return "(" + activityInstantSQL("created_at") + ", source, source_id) " + op + " (?, ?, ?)"
+	}
 	if opts.BeforeTime != nil {
-		whereClauses = append(whereClauses,
-			"(created_at < ? OR (created_at = ? AND "+
-				"(source < ? OR (source = ? AND source_id < ?))))")
-		args = append(args,
-			*opts.BeforeTime, *opts.BeforeTime,
-			opts.BeforeSource, opts.BeforeSource,
-			opts.BeforeSourceID)
+		whereClauses = append(whereClauses, activityUntilSQL, cursorCondition("<"))
+		args = append(args, opts.BeforeTime.UTC(), opts.BeforeTime.UTC(), opts.BeforeSource, opts.BeforeSourceID)
 	}
-
 	if opts.AfterTime != nil {
-		whereClauses = append(whereClauses,
-			"(created_at > ? OR (created_at = ? AND "+
-				"(source > ? OR (source = ? AND source_id > ?))))")
-		args = append(args,
-			*opts.AfterTime, *opts.AfterTime,
-			opts.AfterSource, opts.AfterSource,
-			opts.AfterSourceID)
+		whereClauses = append(whereClauses, activityFromSQL, cursorCondition(">"))
+		args = append(args, opts.AfterTime.UTC(), opts.AfterTime.UTC(), opts.AfterSource, opts.AfterSourceID)
 	}
 	if opts.AtOrBeforeTime != nil {
-		whereClauses = append(whereClauses,
-			"(created_at < ? OR (created_at = ? AND "+
-				"(source < ? OR (source = ? AND source_id <= ?))))")
-		args = append(args,
-			*opts.AtOrBeforeTime, *opts.AtOrBeforeTime,
-			opts.AtOrBeforeSource, opts.AtOrBeforeSource,
-			opts.AtOrBeforeSourceID)
+		whereClauses = append(whereClauses, activityUntilSQL, cursorCondition("<="))
+		args = append(args, opts.AtOrBeforeTime.UTC(), opts.AtOrBeforeTime.UTC(), opts.AtOrBeforeSource, opts.AtOrBeforeSourceID)
 	}
 
 	where := ""
@@ -444,6 +448,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		arms = append(arms, `
 			SELECT CASE e.event_type
 			           WHEN 'issue_comment' THEN 'comment'
+			           WHEN 'review_comment' THEN 'comment'
 			           ELSE e.event_type
 			       END,
 			       'pre', e.id, r.id,
@@ -459,7 +464,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       NULL, NULL,
 			       '',
 			       ''`+searchPRColumn+fromClause+`
-			WHERE `+preFilter+`e.event_type IN ('issue_comment', 'review', 'commit', 'force_push')
+			WHERE `+preFilter+`e.event_type IN ('issue_comment', 'review_comment', 'review', 'commit', 'force_push')
 			  AND NOT EXISTS (
 			      SELECT 1 FROM forge_archive_items ai
 			      WHERE ai.repo_id = p.repo_id
@@ -741,7 +746,7 @@ func aliasActivitySelect(arm string, includeSearchCommitAuthor bool) string {
 
 func activityEventsQuery(opts ListActivityOpts) (string, []any) {
 	from, args := activityEventsFrom(opts)
-	return from + " ORDER BY created_at DESC, source DESC, source_id DESC LIMIT ?", append(args, activityLimit(opts.Limit))
+	return from + " ORDER BY " + activityInstantSQL("created_at") + " DESC, source DESC, source_id DESC LIMIT ?", append(args, activityLimit(opts.Limit))
 }
 
 // activityEventCursorWithQueryer returns the cursor of the newest event the
@@ -865,10 +870,11 @@ func queryActivityWithQueryer(
 		           ), '')
 		           WHEN page.source = 'bc' AND page.platform = 'github' THEN %[5]s ELSE '' END AS commit_author
 		FROM page
-		ORDER BY created_at DESC, source DESC, source_id DESC`,
+		ORDER BY %[6]s DESC, source DESC, source_id DESC`,
 		fromSQL, prActivityAtExpr("p"), issueActivityAtExpr("i"),
 		activityPRCommitIdentitySQL(),
-		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"))
+		activityBranchCommitIdentitySQL("page.repo_id", "page.commit_sha", "CASE WHEN page.author_name != '' THEN NULLIF(ce.author, '') END", "''"),
+		activityInstantSQL("created_at"))
 
 	rows, err := queryer.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
@@ -1230,13 +1236,13 @@ func queryActivitySubjects(
 // activityPREventRawTypes returns the forge_mr_events event_type values allowed
 // by the caller's activity-type filter.
 func activityPREventRawTypes(types []string) []string {
-	all := []string{"issue_comment", "review", "commit", "force_push"}
+	all := []string{"issue_comment", "review_comment", "review", "commit", "force_push"}
 	if len(types) == 0 {
 		return all
 	}
 	out := make([]string, 0, len(all))
 	if slices.Contains(types, "comment") {
-		out = append(out, "issue_comment")
+		out = append(out, "issue_comment", "review_comment")
 	}
 	for _, raw := range []string{"review", "commit", "force_push"} {
 		if slices.Contains(types, raw) {

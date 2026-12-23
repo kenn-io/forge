@@ -54,7 +54,7 @@ type listReposOutput struct {
 
 type listActivityInput struct {
 	Since  string          `json:"since,omitempty" jsonschema:"RFC3339 or duration; default 24h"`
-	Repo   repoFilterInput `json:"repo,omitzero"`
+	Repo   repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	Types  []string        `json:"types,omitempty"`
 	Search string          `json:"search,omitempty"`
 	Limit  int             `json:"limit,omitempty"`
@@ -84,7 +84,7 @@ type listActivityOutput struct {
 type searchItemsInput struct {
 	Query     string          `json:"query"`
 	ItemTypes []string        `json:"item_types,omitempty" jsonschema:"pr, issue"`
-	Repo      repoFilterInput `json:"repo,omitzero"`
+	Repo      repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	State     string          `json:"state,omitempty" jsonschema:"open, closed, merged or all; default open"`
 	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; turn on search by meaning in Forge Settings"`
 	Limit     int             `json:"limit,omitempty"`
@@ -173,7 +173,7 @@ func wrapTool[In, Out any](
 }
 
 func (s *Server) listRepos(ctx context.Context, in listReposInput) (listReposOutput, error) {
-	rows, err := s.backend.ListRepositories(ctx)
+	rows, err := s.backend.ListRepositories(ctx, RepositoryListOptions{IncludeSummaries: true})
 	if err != nil {
 		return listReposOutput{}, err
 	}

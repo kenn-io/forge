@@ -184,6 +184,170 @@ test.describe("docs workspace", () => {
     }
   });
 
+  test("jumping to a section on a phone leaves the layout in place", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md#architecture`);
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      await expect(page.getByRole("heading", { name: "Architecture" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Back to files" })).toBeInViewport({ ratio: 1 });
+      await new DocsPane(page).fileActionsTrigger().focus();
+      await expect(new DocsPane(page).fileActionsTrigger()).toBeInViewport({ ratio: 1 });
+      expect(await page.locator(".docs-workspace").evaluate((el) => el.scrollLeft)).toBe(0);
+      await page.setViewportSize({ width: 641, height: 844 });
+      await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows one of the file list and the note at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const back = page.getByRole("button", { name: "Back to files" });
+      const folderButton = page.getByRole("combobox", { name: /^Switch folder:/ });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const inboxHeading = page.getByRole("heading", { name: "Inbox" });
+      const roadmapHeading = page.getByRole("heading", { name: "Roadmap", level: 1 });
+
+      // Opened by its address: the note alone, and Back leads to the list, not the landing page.
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/roadmap.md`);
+      await expect(roadmapHeading).toBeVisible();
+      await expect(folderButton).toBeHidden();
+      expect((await page.locator(".docs-detail").boundingBox())?.width).toBe(390);
+      await back.click();
+      await expect(folderButton).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+      await expect(roadmapHeading).toBeHidden();
+
+      // Picked from the list: both Backs reach it, and the same file opens again.
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeHidden();
+      await back.click();
+      await expect(page).not.toHaveURL(/doc=/);
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await page.goBack();
+      await expect(inbox).toBeVisible();
+
+      // A link inside a note: browser Back steps through notes, Back to files skips to the list.
+      await page.getByRole("treeitem", { name: "README.md" }).click();
+      await page.locator('a[data-wikilink="resolved"]').first().click();
+      await expect(roadmapHeading).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await page.goForward();
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      // Back to files is a new step, so browser Back reopens the note.
+      await page.goBack();
+      await expect(roadmapHeading).toBeVisible();
+      await back.press("Enter");
+
+      await page.setViewportSize({ width: 900, height: 844 });
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeVisible();
+      await expect(back).toBeHidden();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows the file list, not a landing page, on entering or switching folders at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "beta", name: "Beta", path: await createTallAnchorDocsFixture("Beta Home") },
+      });
+      expect(res.status()).toBe(201);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const readme = page.getByRole("treeitem", { name: "README.md" });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const back = page.getByRole("button", { name: "Back to files" });
+
+      await page.goto(`${server.info.base_url}/docs`);
+      await expect(inbox).toBeVisible();
+      await expect(readme).toBeVisible();
+      await expect(back).toHaveCount(0);
+
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Beta/ }).click();
+      await expect(page).toHaveURL(/folder=beta/);
+      await expect(readme).toBeVisible();
+      await expect(inbox).toHaveCount(0);
+      await expect(back).toHaveCount(0);
+
+      // Widening doesn't open the landing page after the fact.
+      await page.setViewportSize({ width: 900, height: 844 });
+      await expect(page.getByText("Select a document")).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await readme.click();
+      await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeVisible();
+
+      // A folder switched in a wide window is the one Back to files lists.
+      await page.setViewportSize({ width: 900, height: 844 });
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Notes/ }).click();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).toHaveURL(/folder=notes/);
+      await expect(page).not.toHaveURL(/doc=/);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("keeps the file list when Docs is left before the files load at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/v1/docs/folders/notes/tree*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const show = (path: string) =>
+        page.evaluate((next) => {
+          history.pushState(null, "", next);
+          dispatchEvent(new PopStateEvent("popstate"));
+        }, path);
+
+      await page.goto(`${server.info.base_url}/settings`);
+      const requested = page.waitForRequest("**/api/v1/docs/folders/notes/tree*");
+      await show("/docs");
+      await requested;
+      await show("/settings");
+      const loaded = page.waitForResponse("**/api/v1/docs/folders/notes/tree*");
+      release();
+      await (await loaded).finished();
+      await expect(page.locator(".docs-shell [role=treeitem]").first()).toBeAttached();
+      await expect(page).toHaveURL(/\/settings$/);
+
+      await show("/docs?folder=notes");
+      await expect(page.getByRole("treeitem", { name: "inbox.md" })).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("creates, rejects duplicate, renames, and deletes markdown files", async ({ page }) => {
     const server = await startDocsServer(page);
     try {

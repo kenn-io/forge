@@ -815,3 +815,30 @@ func TestNormalizeProjectReportsPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeMergeRequestApprovalNotes(t *testing.T) {
+	t.Parallel()
+	repo := testGitLabRepoRef()
+	author := gitlab.NoteAuthor{Username: "cat"}
+	events := NormalizeMergeRequestDiscussions(repo, 7, "", []*gitlab.Discussion{{Notes: []*gitlab.Note{
+		{ID: 1, System: true, Author: author, Body: "approved this merge request"},
+		{ID: 2, System: true, Author: author, Body: "unapproved this merge request"},
+		{ID: 3, System: true, Author: author, Body: "reset approvals from @alice, @bob, and @dana by pushing to the branch"},
+	}}})
+	require.Len(t, events, 5)
+	assert.Equal(t, "approved", events[0].Summary)
+	assert.Equal(t, noteDedupeKey(repo, "mr", 7, "system_note", "1"), events[0].DedupeKey)
+	for i, name := range []string{"cat", "alice", "bob", "dana"} {
+		event := events[i+1]
+		assert.Equal(t, name, event.Author)
+		assert.NotEqual(t, events[i].DedupeKey, event.DedupeKey)
+		if i == 0 {
+			assert.Equal(t, "review", event.EventType)
+			assert.Equal(t, "DISMISSED", event.Summary)
+		} else {
+			assert.Equal(t, "approval_reset", event.EventType)
+			assert.Equal(t, "3:"+name, event.PlatformExternalID)
+			assert.Zero(t, event.PlatformID)
+		}
+	}
+}

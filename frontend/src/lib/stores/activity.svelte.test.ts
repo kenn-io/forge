@@ -3335,11 +3335,11 @@ describe("activity store collapse state", () => {
     expect(eventQueries[0]).toEqual(
       expect.objectContaining({
         projection: "events",
-        limit: 500,
+        limit: 5000,
         at_or_before: "snapshot",
       }),
     );
-    expect(eventQueries[1]).toEqual(expect.objectContaining({ before: "page-2" }));
+    expect(eventQueries[1]).toEqual(expect.objectContaining({ before: "page-2", limit: 5000 }));
     expect(store.getActivityItems().map((item) => item.id)).toEqual(["ntf:71", "ntf:70"]);
     pendingReconciliation.resolve({
       data: {

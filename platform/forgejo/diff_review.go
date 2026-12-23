@@ -88,6 +88,10 @@ func (t *transport) ListMergeRequestReviewThreads(
 	}
 	threads := make([]platform.MergeRequestReviewThread, 0)
 	for _, review := range reviews {
+		// An unsent draft is visible to its author and to administrators only.
+		if review.State == forgejosdk.ReviewStatePending {
+			continue
+		}
 		comments, err := t.listPullReviewComments(ctx, ref, number, review.ID)
 		if err != nil {
 			return nil, err
@@ -126,11 +130,12 @@ func (t *transport) listAllPullReviews(
 		if err != nil {
 			return platform.Page[*forgejosdk.PullReview]{}, forgejoHTTPError(resp, err)
 		}
-		if resp == nil || resp.NextPage == 0 {
+		next := forgejoReviewPage(resp, page, len(reviews)).Next
+		if next == 0 {
 			return platform.Page[*forgejosdk.PullReview]{Items: reviews, Exhausted: true}, nil
 		}
 		return platform.Page[*forgejosdk.PullReview]{
-			Items: reviews, NextCursor: strconv.Itoa(resp.NextPage),
+			Items: reviews, NextCursor: strconv.Itoa(next),
 		}, nil
 	})
 }
@@ -224,13 +229,15 @@ func forgejoReviewThread(
 		AuthorLogin:       convertUser(comment.Reviewer).UserName,
 		DirectURL:         comment.HTMLURL,
 		Range: platform.DiffReviewLineRange{
-			Path:        comment.Path,
-			Side:        side,
-			Line:        line,
-			OldLine:     oldLine,
-			NewLine:     newLine,
-			LineType:    lineType,
-			DiffHeadSHA: comment.CommitID,
+			Path:     comment.Path,
+			Side:     side,
+			Line:     line,
+			OldLine:  oldLine,
+			NewLine:  newLine,
+			LineType: lineType,
+			// The comment's own commit is often the one that last changed the
+			// line, found by blame. The review names the head it was made on.
+			DiffHeadSHA: review.CommitID,
 			CommitSHA:   comment.CommitID,
 		},
 		Resolved:   resolved,

@@ -14,6 +14,7 @@
   import type { CICheck } from "../../api/types.js";
   import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import CITokenCluster from "../shared/CITokenCluster.svelte";
+  import { ciStatusIsPending } from "./merge-policy.js";
   import {
     parseCIChecks,
     bucketCIChecks,
@@ -46,7 +47,7 @@
   }
 
   let {
-    status: _status,
+    status,
     checksJSON,
     detailLoaded,
     detailSyncing,
@@ -65,8 +66,8 @@
 
   const parsed = $derived(parseCIChecks(checksJSON));
   const parseError = $derived(parsed.error);
-  const bucketed = $derived(bucketCIChecks(parsed.checks));
-  const hasCheckBucket = $derived(parseError === null && bucketed.all.length > 0);
+  const bucketed = $derived(bucketCIChecks(parsed.checks, ciStatusIsPending(status)));
+  const hasCheckBucket = $derived(parseError === null && (bucketed.all.length > 0 || bucketed.pendingOverall));
   const isUnavailable = $derived(parseError !== null);
   const shouldRender = $derived(hasCheckBucket || isUnavailable);
 
@@ -154,7 +155,7 @@
   {#if check.origin === "required_rule"}
     <span class="ci-note">Not reported</span>
   {:else if check.origin === "workflow_run" && check.status === "completed"}
-    <span class="ci-note">No jobs ran</span>
+    <span class="ci-note">Workflow run</span>
   {/if}
   {#if check.required}
     <span class="ci-note">Required</span>
@@ -282,7 +283,7 @@
           {:else}
             <div class="loading-placeholder">Detail not yet loaded</div>
           {/if}
-        {:else if bucketed.all.length > 0}
+        {:else}
           <div class="ci-checks" {@attach overlayScrollbars({ axis: "both" })}>
             <div class="ci-summary">
               {bucketed.all.length} checks{#if bucketed.longestCompletedDurationSeconds !== undefined}

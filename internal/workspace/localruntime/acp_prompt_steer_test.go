@@ -32,10 +32,9 @@ func acpFixtureResponses(t *testing.T, dir string) string {
 // each earlier prompt end_turn at once, so only the newest steer's response
 // ends the turn, and queued work waits for it.
 func TestACPAntigravitySteersWithAPrompt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
-	t.Setenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION", "1.5.20")
-	agent := newInProcessChat(t).start(nil)
+	agent := newInProcessChat(t, map[string]string{"KENN_FORGE_ACP_CONTINUE_DIR": dir, "KENN_FORGE_ACP_ANTIGRAVITY_VERSION": "1.5.20"}).start(nil)
 	snapshot := func() ACPState { return publishedACPState(t, agent) }
 	require.True(t, snapshot().SteeringSupported)
 
@@ -80,12 +79,12 @@ func TestACPAntigravitySteersWithAPrompt(t *testing.T) {
 // Older or unrecognized Antigravity versions queue a prompt behind the running
 // turn, so Forge queues the steer instead of sending it.
 func TestACPAntigravityBeforePromptSteeringQueuesSteers(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"1.4.9", "development"} {
 		t.Run(version, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
-			t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
-			t.Setenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION", version)
-			agent := newInProcessChat(t).start(nil)
+			agent := newInProcessChat(t, map[string]string{"KENN_FORGE_ACP_CONTINUE_DIR": dir, "KENN_FORGE_ACP_ANTIGRAVITY_VERSION": version}).start(nil)
 			snapshot := func() ACPState { return publishedACPState(t, agent) }
 			require.False(t, snapshot().SteeringSupported)
 
@@ -112,10 +111,9 @@ func TestACPAntigravityBeforePromptSteeringQueuesSteers(t *testing.T) {
 // An agent that advertises the steering extension keeps it, even when it is
 // an Antigravity release that would take a steer as a prompt.
 func TestACPSteeringExtensionWinsOverPromptSteering(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
-	t.Setenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION", "1.5.20")
-	agent, snapshot := setupACPSteerTakeover(t)
+	agent, snapshot := setupACPSteerTakeover(t, map[string]string{"KENN_FORGE_ACP_CONTINUE_DIR": dir, "KENN_FORGE_ACP_ANTIGRAVITY_VERSION": "1.5.20"})
 	require.True(t, snapshot().SteeringSupported)
 
 	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))

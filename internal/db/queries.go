@@ -1673,7 +1673,14 @@ func upsertMergeRequestSnapshot(
 		                                THEN excluded.deletions
 		                                ELSE forge_merge_requests.deletions END,
 		    files_changed        = COALESCE(excluded.files_changed, forge_merge_requests.files_changed),
-		    merge_commit_sha     = COALESCE(NULLIF(excluded.merge_commit_sha, ''), forge_merge_requests.merge_commit_sha),
+		    -- Before a merge this can hold GitHub's test merge, so only a stored
+		    -- merge keeps its SHA when the response omits it.
+		    merge_commit_sha     = CASE
+		                               WHEN excluded.merge_commit_sha = ''
+		                                    AND (forge_merge_requests.state = 'merged' OR forge_merge_requests.merged_at IS NOT NULL)
+		                               THEN forge_merge_requests.merge_commit_sha
+		                               ELSE excluded.merge_commit_sha
+		                           END,
 		    comment_count        = excluded.comment_count,
 		    review_decision      = excluded.review_decision,
 		    review_decision_observed_at = excluded.review_decision_observed_at,
@@ -2384,6 +2391,49 @@ func (d *DB) UpsertMREvents(ctx context.Context, events []MREvent) error {
 		}
 		return advanceEventParentRevisionsTx(ctx, tx, "forge_merge_requests", parentIDs)
 	})
+}
+
+// AddPostedMRComment stores a comment that Forge just posted and counts it on
+// its merge request, whose comment_count otherwise changes only with a sync.
+func (d *DB) AddPostedMRComment(ctx context.Context, event MREvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_merge_requests", "forge_mr_events", "merge_request_id",
+			event.MergeRequestID, event.DedupeKey,
+			func() error { return upsertMREventsTx(ctx, tx, []MREvent{event}) })
+	})
+}
+
+// AddPostedIssueComment is AddPostedMRComment for an issue.
+func (d *DB) AddPostedIssueComment(ctx context.Context, event IssueEvent) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		return addPostedCommentTx(ctx, tx, "forge_issues", "forge_issue_events", "issue_id",
+			event.IssueID, event.DedupeKey,
+			func() error { return upsertIssueEventsTx(ctx, tx, []IssueEvent{event}) })
+	})
+}
+
+// addPostedCommentTx adds to the stored count instead of recounting the events,
+// because the item's earlier comments may not have been fetched yet. A sync can
+// store and count the comment first, and then it is not counted again.
+func addPostedCommentTx(
+	ctx context.Context, tx *sql.Tx,
+	parentTable, eventTable, parentColumn string, parentID int64, dedupeKey string,
+	store func() error,
+) error {
+	var added int
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT NOT EXISTS (SELECT 1 FROM %s WHERE %s = ? AND dedupe_key = ?)`, eventTable, parentColumn),
+		parentID, dedupeKey).Scan(&added); err != nil {
+		return fmt.Errorf("find posted comment: %w", err)
+	}
+	if err := store(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE %s SET comment_count = comment_count + ? WHERE id = ?`, parentTable), added, parentID); err != nil {
+		return fmt.Errorf("count posted comment: %w", err)
+	}
+	return advanceEventParentRevisionsTx(ctx, tx, parentTable, map[int64]struct{}{parentID: {}})
 }
 
 func advanceEventParentRevisionsTx(ctx context.Context, tx *sql.Tx, table string, parentIDs map[int64]struct{}) error {
@@ -3099,7 +3149,8 @@ func (d *DB) UpdateIssueActivity(
 	return nil
 }
 
-// UpdateMRCIStatus writes CI status and check runs JSON for a merge request.
+// UpdateMRCIStatus writes CI status and check runs JSON for a merge request,
+// observed now.
 func (d *DB) UpdateMRCIStatus(
 	ctx context.Context,
 	repoID int64,
@@ -3109,7 +3160,7 @@ func (d *DB) UpdateMRCIStatus(
 ) error {
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?
+		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = datetime('now')
 		WHERE repo_id = ? AND number = ?`,
 		ciStatus, ciChecksJSON,
 		repoID, number,
@@ -3123,7 +3174,9 @@ func (d *DB) UpdateMRCIStatus(
 // UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
 // merge request still points at the head SHA that was refreshed. observedAt
 // is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending.
+// stored alongside the values, not derived from ci_had_pending. When the result
+// depends on the branch rules that applied to readAs, the merge request as the
+// read began, the write also needs its base and whether it is open unchanged.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
@@ -3133,13 +3186,19 @@ func (d *DB) UpdateMRCIStatusForHead(
 	ciChecksJSON string,
 	ciHadPending bool,
 	observedAt *time.Time,
+	readAs *MergeRequest,
 ) error {
+	anyRules, open, baseBranch := readAs == nil, false, ""
+	if readAs != nil {
+		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
+	}
 	_, err := d.execContext(ctx, `
 		UPDATE forge_merge_requests
 		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?`,
+		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
+		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
 		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
-		repoID, number, headSHA,
+		repoID, number, headSHA, anyRules, open, baseBranch,
 	)
 	if err != nil {
 		return fmt.Errorf("update mr ci status for head: %w", err)
@@ -4455,6 +4514,11 @@ type CommentAutocompleteItem struct {
 	Number int64
 }
 
+// A commit's author can be the free-text name from the Git commit, which nobody
+// can mention. Only a provider account has an account type.
+const mentionableMREventSQL = `(e.event_type <> 'commit' OR CASE WHEN json_valid(e.metadata_json)
+							THEN json_extract(e.metadata_json, '$.actor_account_type') END IS NOT NULL)`
+
 // Candidate lookup cost is proportional to distinct users in the repository,
 // rather than the number of pull requests, issues, or events.
 const commentAutocompleteUsersSQL = `
@@ -4484,6 +4548,7 @@ const commentAutocompleteUsersSQL = `
 			UNION
 			SELECT e.author, e.created_at FROM forge_mr_events e
 			WHERE e.merge_request_id = (SELECT id FROM current_mr)
+			  AND ` + mentionableMREventSQL + `
 			UNION
 			SELECT author AS login, last_activity_at AS last_seen FROM current_issue
 			UNION
@@ -4525,6 +4590,7 @@ const commentAutocompleteUsersSQL = `
 					SELECT (SELECT e.created_at FROM forge_mr_events e CROSS JOIN forge_merge_requests mr ON mr.id = e.merge_request_id
 						WHERE e.repo_id = (SELECT id FROM repo) AND e.author = l.login
 						  AND mr.repo_id = e.repo_id
+						  AND ` + mentionableMREventSQL + `
 						  AND NOT EXISTS (SELECT 1 FROM forge_archive_items a WHERE a.repo_id = mr.repo_id AND a.item_type = 'merge_request' AND a.item_number = mr.number AND a.lifecycle_state = 'removed_upstream')
 						ORDER BY e.created_at DESC LIMIT 1)
 					UNION ALL

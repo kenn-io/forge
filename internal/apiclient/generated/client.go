@@ -65570,6 +65570,7 @@ type GetSnapshotAggregateQuery struct {
 }
 
 type ListStacksQuery struct {
+	// Repo Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
 	Repo *string `json:"repo,omitempty"`
 }
 
@@ -74814,16 +74815,18 @@ type PublishChange struct {
 
 type PublishDiffReviewDraftHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishDiffReviewDraftInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishResponse struct {
@@ -76171,6 +76174,7 @@ type StackResponse struct {
 	ID        int64                 `json:"id"`
 	Members   []StackMemberResponse `json:"members"`
 	Name      string                `json:"name"`
+	Repo      RepoRefResponse       `json:"repo"`
 	RepoName  string                `json:"repo_name"`
 	RepoOwner string                `json:"repo_owner"`
 }

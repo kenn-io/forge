@@ -189,7 +189,7 @@ func (m *Manager) ListBranchCommitsSince(
 		return nil, err
 	}
 
-	args := []string{"log", "--first-parent", "--format=" + commitLogFormat}
+	args := []string{"log", "--first-parent", "--format=" + CommitLogFormat}
 	if maxCount > 0 {
 		args = append(args, "--max-count="+strconv.Itoa(maxCount))
 	}
@@ -202,7 +202,7 @@ func (m *Manager) ListBranchCommitsSince(
 	if err != nil {
 		return nil, fmt.Errorf("list branch commits %s: %w", ref, err)
 	}
-	return parseCommitLog(out)
+	return ParseCommitLog(out)
 }
 
 func (m *Manager) resolveBranchActivityRef(

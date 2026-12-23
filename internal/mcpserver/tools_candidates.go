@@ -15,7 +15,7 @@ import (
 
 type findCandidatesInput struct {
 	Since         string          `json:"since,omitempty"`
-	Repo          repoFilterInput `json:"repo,omitzero"`
+	Repo          repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	ItemTypes     []string        `json:"item_types,omitempty"`
 	IncludeDrafts bool            `json:"include_drafts,omitempty"`
 	IncludeClosed bool            `json:"include_closed,omitempty"`

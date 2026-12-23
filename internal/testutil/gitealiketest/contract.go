@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
 	ghsync "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/ratelimit"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/platform"
@@ -35,6 +37,7 @@ type Client interface {
 	platform.LabelReader
 	platform.LabelMutator
 	platform.CIReader
+	platform.MergeRequestReviewThreadReader
 }
 
 type TestClient struct {
@@ -404,6 +407,52 @@ func Run(t *testing.T, adapter Adapter) {
 		assert.Len(t, issues, 1)
 	})
 
+	t.Run("reviews without a Link header", func(t *testing.T) {
+		// The server pages two rows at a time, hides a draft on the first page,
+		// and counts it in the total.
+		pages := []string{
+			`[{"id":1,"state":"COMMENT","user":{"login":"robin"}}]`,
+			`[{"id":3,"state":"APPROVED","user":{"login":"jules"}}]`,
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/repos/owner/repo/pulls/3/reviews":
+				w.Header().Set("X-Total-Count", "3")
+				page, err := strconv.Atoi(r.URL.Query().Get("page"))
+				assert.NoError(t, err)
+				body := "[]"
+				if page <= len(pages) {
+					body = pages[page-1]
+				}
+				_, _ = w.Write([]byte(body))
+			case "/api/v1/repos/owner/repo/pulls/3/reviews/1/comments":
+				_, _ = w.Write([]byte(`[{"id":10,"path":"a.go","position":1}]`))
+			case "/api/v1/repos/owner/repo/pulls/3/reviews/3/comments":
+				_, _ = w.Write([]byte(`[{"id":30,"path":"a.go","position":2}]`))
+			case "/api/v1/repos/owner/repo/issues/3/comments",
+				"/api/v1/repos/owner/repo/issues/3/timeline",
+				"/api/v1/repos/owner/repo/pulls/3/commits":
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
+		ref := repoRef(adapter, "owner", "repo")
+
+		events, err := client.ListMergeRequestEvents(t.Context(), ref, 3)
+		require.NoError(t, err)
+		require.Len(t, events, 2)
+		assert.Equal(t, "jules", events[1].Author)
+
+		threads, err := client.ListMergeRequestReviewThreads(t.Context(), ref, 3)
+		require.NoError(t, err)
+		require.Len(t, threads, 2)
+		assert.Equal(t, "3", threads[1].ProviderReviewID)
+	})
+
 	t.Run("current commit statuses", func(t *testing.T) {
 		tests := []struct {
 			name string
@@ -479,6 +528,57 @@ func Run(t *testing.T, adapter Adapter) {
 				assert.Equal(t, tt.want, got)
 			})
 		}
+	})
+
+	t.Run("commit authors", func(t *testing.T) {
+		require := require.New(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/repos/owner/repo/pulls/7/commits":
+				_, _ = w.Write([]byte(`[
+					{"sha":"aaa111","created":"2026-05-01T10:00:00Z","author":{"login":"robin-dev"},
+					 "commit":{"message":"Repair rendering","author":{"name":"Robin Gray"}}},
+					{"sha":"bbb222","created":"2026-05-01T10:01:00Z","author":null,
+					 "commit":{"message":"Add tests","author":{"name":"Rowan Gray"}}}
+				]`))
+			case "/api/v1/repos/owner/repo/issues/7/comments", "/api/v1/repos/owner/repo/pulls/7/reviews",
+				"/api/v1/repos/owner/repo/issues/7/timeline":
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		client := adapter.NewClient(t, server.URL, adapter.Token, ClientOptions{})
+		ref := repoRef(adapter, "owner", "repo")
+		ref.Key = platform.RepositoryIDKey(7)
+
+		events, err := client.ListMergeRequestEvents(t.Context(), ref, 7)
+		require.NoError(err)
+
+		database := dbtest.Open(t)
+		repo, err := database.ObserveRepository(t.Context(), platformdb.DBRepoIdentity(ref))
+		require.NoError(err)
+		now := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+		mrID, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+			RepoID: repo.Repository.ID, PlatformID: 7, Number: 7, Author: "alice", State: db.MergeRequestStateOpen,
+			CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		})
+		require.NoError(err)
+		var authors []string
+		stored := make([]db.MREvent, 0, len(events))
+		for _, event := range events {
+			authors = append(authors, event.Author)
+			stored = append(stored, platformdb.DBMREvent(mrID, event))
+		}
+		assert.Equal(t, []string{"robin-dev", "Rowan Gray"}, authors)
+		require.NoError(database.UpsertMREvents(t.Context(), stored))
+
+		users, err := database.ListCommentAutocompleteUsers(
+			t.Context(), string(adapter.Kind), adapter.Host, "owner", "repo", "ro", nil, 10)
+		require.NoError(err)
+		assert.Equal(t, []string{"robin-dev"}, users)
 	})
 
 	t.Run("mutations", func(t *testing.T) {

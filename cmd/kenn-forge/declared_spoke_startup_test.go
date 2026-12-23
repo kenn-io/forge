@@ -370,6 +370,7 @@ func liveEnrollmentsAt(store *federation.Store, origin string) []federation.Enro
 }
 
 func TestDeclaredSpokeJoinsHubAndLosesAccessWhenUndeclared(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -423,6 +424,7 @@ func TestDeclaredSpokeJoinsHubAndLosesAccessWhenUndeclared(t *testing.T) {
 }
 
 func TestDeclaredSpokeSecretAdmitsOneEnrollment(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -461,6 +463,7 @@ func TestDeclaredSpokeSecretAdmitsOneEnrollment(t *testing.T) {
 }
 
 func TestDeclaredSpokeRejectsSecretFromAnotherOrigin(t *testing.T) {
+	t.Parallel()
 	spokeListener, spokeHandler := startTLSListener(t)
 	otherListener, _ := startTLSListener(t)
 	secretPath := newDeclaredSecretFile(t, declaredSecret)
@@ -477,6 +480,7 @@ func TestDeclaredSpokeRejectsSecretFromAnotherOrigin(t *testing.T) {
 }
 
 func TestDeclaredSpokeStartupFailsWhileHubIsUnreachable(t *testing.T) {
+	t.Parallel()
 	spokeListener, spokeHandler := startTLSListener(t)
 	secretPath := newDeclaredSecretFile(t, declaredSecret)
 	hub := startDeclaredHub(t, []config.FleetDeclaredSpoke{{
@@ -499,6 +503,7 @@ func closedListenerAddr(t *testing.T) string {
 }
 
 func TestHubAdoptsCLIEnrolledSpokeAtDeclaredOrigin(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	declaredOrigin := "https://declared-spoke.example"
@@ -550,6 +555,7 @@ func (d dropResponses) RoundTrip(request *http.Request) (*http.Response, error) 
 }
 
 func TestDeclaredSpokeRecoversLostJoinReplyWithRotatedSecret(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -583,6 +589,7 @@ func TestDeclaredSpokeRecoversLostJoinReplyWithRotatedSecret(t *testing.T) {
 }
 
 func TestDeclaredFleetSurvivesConfigRewritesWithoutLearnedState(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -618,6 +625,7 @@ func TestDeclaredFleetSurvivesConfigRewritesWithoutLearnedState(t *testing.T) {
 }
 
 func TestDeclaredJoinWithAnotherSpokesNodeIDRevokesNothing(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	firstListener, firstHandler := startTLSListener(t)
@@ -650,6 +658,7 @@ func TestDeclaredJoinWithAnotherSpokesNodeIDRevokesNothing(t *testing.T) {
 }
 
 func TestDeclaredJoinWithHubsNodeIDRevokesNothing(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -722,6 +731,7 @@ func removeOfflineDeclaredSpoke(t *testing.T) (*declaredHub, *declaredSpokeNode,
 }
 
 func TestRemovedOfflineSpokeLearnsAtRenewalAndCanLeave(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub, spoke, _ := removeOfflineDeclaredSpoke(t)
@@ -761,6 +771,7 @@ func TestRemovedOfflineSpokeLearnsAtRenewalAndCanLeave(t *testing.T) {
 }
 
 func TestRemovedOfflineSpokeLearnsAtStartAndRejoinsWithRotatedSecret(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub, spoke, spokeSecretPath := removeOfflineDeclaredSpoke(t)
@@ -802,6 +813,7 @@ func TestRemovedOfflineSpokeLearnsAtStartAndRejoinsWithRotatedSecret(t *testing.
 }
 
 func TestDeclaredSpokeRetriesUntilHubPublishesItsSecret(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -824,6 +836,7 @@ func TestDeclaredSpokeRetriesUntilHubPublishesItsSecret(t *testing.T) {
 }
 
 func TestDeclaredSpokeRetriesWhenHubFailsDuringPreparation(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -844,6 +857,7 @@ func TestDeclaredSpokeRetriesWhenHubFailsDuringPreparation(t *testing.T) {
 }
 
 func TestDeclaredSpokeKeepsSecretUnusedWhileConfigIsReadOnly(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -871,9 +885,11 @@ func TestDeclaredSpokeKeepsSecretUnusedWhileConfigIsReadOnly(t *testing.T) {
 }
 
 func TestDeclaredSpokeRetriesHubTimeoutsAndRateLimits(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{"/federation/enrollments", "/preparation/seal", "/activate"} {
 		for _, status := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests} {
 			t.Run(fmt.Sprintf("%s %d", suffix, status), func(t *testing.T) {
+				t.Parallel()
 				require := require.New(t)
 				spokeListener, spokeHandler := startTLSListener(t)
 				secretPath := newDeclaredSecretFile(t, declaredSecret)
@@ -896,6 +912,7 @@ func TestDeclaredSpokeRetriesHubTimeoutsAndRateLimits(t *testing.T) {
 }
 
 func TestDeclaredSpokeStartsLocalOnlyWhenProxyRefusesJoin(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -930,6 +947,7 @@ func (d revokeBeforeSeal) RoundTrip(request *http.Request) (*http.Response, erro
 }
 
 func TestSpokeRevokedBeforeItsSealRecordsTheRevocation(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -958,6 +976,7 @@ func TestSpokeRevokedBeforeItsSealRecordsTheRevocation(t *testing.T) {
 }
 
 func TestDeclaredSpokeRetriesWhenHubFailsBeforeFirstActivation(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -999,6 +1018,7 @@ func (d truncateResponses) RoundTrip(request *http.Request) (*http.Response, err
 }
 
 func TestDeclaredSpokeRetriesWhenSealReplyIsCutOff(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1019,6 +1039,7 @@ func TestDeclaredSpokeRetriesWhenSealReplyIsCutOff(t *testing.T) {
 }
 
 func TestDeclaredSpokeRestoresHubNodeIDWhileFederationIsDisabled(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1046,6 +1067,7 @@ func TestDeclaredSpokeRestoresHubNodeIDWhileFederationIsDisabled(t *testing.T) {
 }
 
 func TestHubFinishesRevokingDeclaredSpokeAfterMemberCleanupFailed(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	removedOrigin := "https://removed-spoke.example"
@@ -1085,6 +1107,7 @@ func TestHubFinishesRevokingDeclaredSpokeAfterMemberCleanupFailed(t *testing.T) 
 }
 
 func TestRemovedDeclaredSpokeKeepsItsRevocationAcrossRestartsAndCanLeave(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1118,6 +1141,7 @@ func TestRemovedDeclaredSpokeKeepsItsRevocationAcrossRestartsAndCanLeave(t *test
 }
 
 func TestDeclaredSpokeRemovedBeforeSealLearnsAtPreparationAndRejoins(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1173,6 +1197,7 @@ func TestDeclaredSpokeRemovedBeforeSealLearnsAtPreparationAndRejoins(t *testing.
 }
 
 func TestRemovedDeclaredSpokeKeepsItsRevocationWhenItsSecretIsRefusedOrGone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1214,6 +1239,7 @@ func TestRemovedDeclaredSpokeKeepsItsRevocationWhenItsSecretIsRefusedOrGone(t *t
 }
 
 func TestDeclaredSpokeRejoinsAfterTheHubDropsItsUnpreparedEnrollment(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
 	hubSecretPath := newDeclaredSecretFile(t, declaredSecret)
@@ -1246,6 +1272,7 @@ func TestDeclaredSpokeRejoinsAfterTheHubDropsItsUnpreparedEnrollment(t *testing.
 }
 
 func TestDeclaredSpokeRejoinsAfterTheHubRevokesAJoinWhoseReplyItLost(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1274,6 +1301,7 @@ func TestDeclaredSpokeRejoinsAfterTheHubRevokesAJoinWhoseReplyItLost(t *testing.
 }
 
 func TestOfflineSpokeUsesItsNewSecretInTheStartThatLearnsOfItsRemoval(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)
@@ -1305,6 +1333,7 @@ func TestOfflineSpokeUsesItsNewSecretInTheStartThatLearnsOfItsRemoval(t *testing
 }
 
 func TestDeclaredSpokeWithPersistedDeferredMergeBlocksActivation(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	spokeListener, spokeHandler := startTLSListener(t)

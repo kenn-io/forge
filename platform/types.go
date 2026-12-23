@@ -174,8 +174,11 @@ type Issue struct {
 	UpdatedAt          time.Time
 	LastActivityAt     time.Time
 	ClosedAt           *time.Time
-	Labels             []Label
-	Assignees          []string
+	// ClosedBy is who made the closure at ClosedAt, when the provider names them
+	// on the issue itself.
+	ClosedBy  string
+	Labels    []Label
+	Assignees []string
 }
 
 type Label struct {

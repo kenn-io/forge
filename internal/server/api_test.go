@@ -82,7 +82,13 @@ var (
 	rootWorkspaceGitSemaphore = semaphore.NewWeighted(2)
 )
 
+// relayProcessEnv makes this test executable run the relay command.
+const relayProcessEnv = "KENN_FORGE_TEST_RELAY_PROCESS"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(relayProcessEnv) == "1" {
+		os.Exit(runRelayProcess())
+	}
 	os.Exit(serverfake.RunMain(m, func() int { return gitsafe.RunIsolatedMain(m) }))
 }
 
@@ -2264,6 +2270,7 @@ func TestAPIPublishReviewDraftRejectsStoredCommentWithoutDiffHeadSHA(t *testing.
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2378,6 +2385,7 @@ func TestAPIPublishReviewDraftMapsStaleProviderErrorToConflict(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2462,6 +2470,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
 	draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
 	line := 42
@@ -2529,6 +2538,7 @@ func TestAPIPublishReviewDraftRejectsMultilineRangeWithoutCapability(t *testing.
 	require.NoError(err)
 	require.NotNil(repo)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2585,6 +2595,7 @@ func TestAPIGitLabPublishReviewDraftApprovesWithDiffPositionSHAs(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(repo)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	getRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
@@ -2671,6 +2682,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2742,6 +2754,7 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(mr)
 			require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+			require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 			basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 			createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2847,6 +2860,7 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base", "gitlab-merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "gitlab-base"))
 
 	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
 	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
@@ -2922,6 +2936,7 @@ func TestAPIPublishReviewDraftPersistsProviderReviewThreads(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	staleLine := 41
 	require.NoError(database.UpsertMRReviewThreads(ctx, mr.ID, []db.MRReviewThread{{
 		ProviderThreadID:  "stale-thread",
@@ -3326,6 +3341,7 @@ func TestAPIPublishReviewDraftReconcilesAfterTransientThreadIngestFailure(t *tes
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "current-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "current-head", "base"))
 	now := time.Now().UTC().Truncate(time.Second)
 	line := 42
 	hiddenMetadata := `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -434,6 +435,19 @@ func inclusiveWatermark(since time.Time) time.Time {
 func parseCursorTime(value string) time.Time {
 	parsed, _ := time.Parse(time.RFC3339Nano, value)
 	return parsed
+}
+
+// NextReviewPage returns the page after a review list response, or 0. Gitea and
+// Forgejo send a total but no Link header for reviews, so the SDKs report no next
+// page. They hide other people's drafts after paging, so a page can be short and
+// the reviews need not add up to the total. That can cost one extra request; an
+// empty page always ends the list.
+func NextReviewPage(header http.Header, page, count int) int {
+	total, err := strconv.Atoi(header.Get("X-Total-Count"))
+	if err != nil || header.Get("Link") != "" || count == 0 || page*count >= total {
+		return 0
+	}
+	return page + 1
 }
 
 // collectTransportPages drains a numeric-page transport list through the

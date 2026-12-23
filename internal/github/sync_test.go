@@ -981,7 +981,7 @@ type mockClient struct {
 	listReposByOwnerFn              func(context.Context, string) ([]*gh.Repository, error)
 	listReleases                    []*gh.RepositoryRelease
 	listReleasesErr                 error
-	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	listTags                        []*gh.RepositoryTag
 	listTagsErr                     error
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
@@ -1471,15 +1471,15 @@ func (m *mockClient) ListRepositoriesByOwner(
 
 func (m *mockClient) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	m.trackCall()
 	if m.listReleasesFn != nil {
 		return m.listReleasesFn(ctx, owner, repo, perPage)
 	}
 	if m.listReleasesErr != nil {
-		return nil, m.listReleasesErr
+		return nil, false, m.listReleasesErr
 	}
-	return m.listReleases, nil
+	return m.listReleases, false, nil
 }
 
 func (m *mockClient) ListTags(
@@ -5267,7 +5267,7 @@ func TestSyncRepoOverviewUsesTagsWhenRepoHasNoReleases(t *testing.T) {
 	assert.False(overview.LatestRelease.Prerelease)
 }
 
-func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
+func TestSyncRepoOverviewKeepsVersionsWhenTagReadFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -5326,10 +5326,13 @@ func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
 	require.Len(summaries, 1)
 	overview := summaries[0].Overview
 
-	assert.Nil(overview.LatestRelease)
-	assert.Empty(overview.Releases)
-	assert.Nil(overview.CommitsSinceRelease)
-	assert.Empty(overview.CommitTimeline)
+	require.NotNil(overview.LatestRelease)
+	require.NotNil(overview.CommitsSinceRelease)
+	require.Len(overview.CommitTimeline, 1)
+	assert.Equal("v1.0.0", overview.LatestRelease.TagName)
+	assert.Equal([]string{"v1.0.0"}, overviewVersions(overview))
+	assert.Equal(commitsSince, *overview.CommitsSinceRelease)
+	assert.Equal("abc123", overview.CommitTimeline[0].SHA)
 }
 
 func TestSyncStoresForcePushEvent(t *testing.T) {

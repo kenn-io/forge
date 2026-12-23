@@ -213,11 +213,16 @@ func (p *Provider) GetMergeRequestWithEvents(
 	if reviewErr == nil {
 		mr.ReviewDecision = reviewDecision(reviews)
 	}
-	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, error) {
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, []string, error) {
 		if reviewErr != nil {
-			return nil, reviewErr
+			return nil, nil, reviewErr
 		}
-		return p.mergeRequestEvents(ctx, ref, number, reviews)
+		events, reviewers, err := p.mergeRequestEvents(ctx, ref, number, reviews)
+		if p.kind != platform.KindForgejo {
+			// Gitea supplies requested reviewers on the pull request itself.
+			reviewers = nil
+		}
+		return events, reviewers, err
 	}, nil
 }
 
@@ -238,21 +243,32 @@ func (p *Provider) ListMergeRequestEvents(
 	ref platform.RepoRef,
 	number int,
 ) ([]platform.MergeRequestEvent, error) {
+	events, _, err := p.MergeRequestEventsAndReviewers(ctx, ref, number)
+	return events, err
+}
+
+// MergeRequestEventsAndReviewers also returns the requested reviewers found in
+// the review rows it reads.
+func (p *Provider) MergeRequestEventsAndReviewers(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, []string, error) {
 	reviews, err := p.pullReviews(ctx, ref, number)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return p.mergeRequestEvents(ctx, ref, number, reviews)
 }
 
 func (p *Provider) mergeRequestEvents(
 	ctx context.Context, ref platform.RepoRef, number int, reviews []ReviewDTO,
-) ([]platform.MergeRequestEvent, error) {
+) ([]platform.MergeRequestEvent, []string, error) {
 	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
 		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -260,7 +276,7 @@ func (p *Provider) mergeRequestEvents(
 		return p.transport.ListPullRequestCommits(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -269,10 +285,10 @@ func (p *Provider) mergeRequestEvents(
 		ctx, ref, number, platform.RepositoryFeatureMergeRequests,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	events = append(events, NormalizeMergeRequestTimelineEvents(p.kind, ref, number, timeline)...)
-	return events, nil
+	return events, requestedReviewerNames(reviews), nil
 }
 
 func (p *Provider) ListOpenIssues(
@@ -369,15 +385,17 @@ func (p *Provider) ListReleases(
 	}
 	out := make([]platform.Release, 0, len(items))
 	for _, item := range items {
+		if item.Draft {
+			continue
+		}
 		out = append(out, NormalizeRelease(ref, item))
 	}
 	return out, nil
 }
 
+// ListTags returns the first page of tags, which the server lists newest first.
 func (p *Provider) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
-	items, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]TagDTO, Page, error) {
-		return p.transport.ListTags(ctx, ref, opts)
-	})
+	items, _, err := p.transport.ListTags(ctx, ref, PageOptions{Page: 1, PageSize: defaultPageSize})
 	if err != nil {
 		return nil, p.mapError(err)
 	}
@@ -484,8 +502,10 @@ func (p *Provider) SetIssueLabels(
 
 // setIssueLikeLabels assigns labels by name on a pull request or issue.
 // Forgejo and Gitea assign labels by numeric ID and use the issues
-// endpoint for both, so names are resolved against the repository label
-// catalog first.
+// endpoint for both, so names are resolved to IDs first. A name keeps every
+// label with that name on the item: an organization label can share its name
+// with a repository label, and the repository catalog leaves it out. Other
+// names come from that catalog.
 func (p *Provider) setIssueLikeLabels(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -506,8 +526,20 @@ func (p *Provider) setIssueLikeLabels(
 	for _, label := range catalog {
 		idsByName[label.Name] = label.ID
 	}
+	item, err := p.transport.GetIssue(ctx, ref, number)
+	if err != nil {
+		return nil, p.mapError(err)
+	}
+	assignedIDs := make(map[string][]int64, len(item.Labels))
+	for _, label := range item.Labels {
+		assignedIDs[label.Name] = append(assignedIDs[label.Name], label.ID)
+	}
 	labelIDs := make([]int64, 0, len(names))
 	for _, name := range names {
+		if ids := assignedIDs[name]; len(ids) > 0 {
+			labelIDs = append(labelIDs, ids...)
+			continue
+		}
 		id, ok := idsByName[name]
 		if !ok {
 			return nil, &platform.Error{
@@ -949,6 +981,12 @@ func (p *Provider) currentRequestedReviewers(
 	if err != nil {
 		return nil, p.mapError(err)
 	}
+	return requestedReviewerNames(reviews), nil
+}
+
+// requestedReviewerNames never returns nil: the review rows cover every request.
+// Team requests carry no user and are left out, as Gitea's user list does.
+func requestedReviewerNames(reviews []ReviewDTO) []string {
 	seen := make(map[string]bool)
 	requested := make([]string, 0, len(reviews))
 	for _, review := range reviews {
@@ -961,7 +999,7 @@ func (p *Provider) currentRequestedReviewers(
 		seen[review.User.UserName] = true
 		requested = append(requested, review.User.UserName)
 	}
-	return requested, nil
+	return requested
 }
 
 func (p *Provider) reviewRequestTransport() (ReviewRequestTransport, error) {

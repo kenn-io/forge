@@ -721,7 +721,7 @@
 
       {#if visibleLabels.shown.length > 0}
         <div class="item-ref-popover__labels">
-          {#each visibleLabels.shown as label (label.name)}
+          {#each visibleLabels.shown as label}
             <ColorLabel size="sm" name={label.name} color={label.color} />
           {/each}
           {#if visibleLabels.overflow > 0}

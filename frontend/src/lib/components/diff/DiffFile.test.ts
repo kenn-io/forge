@@ -315,6 +315,7 @@ function renderDiffFile(
     deleteComment: () => Promise.resolve(true),
     editComment: () => Promise.resolve(true),
     setCommentEditState: vi.fn(),
+    holdUnsentText: () => () => {},
   };
   const owner = options.owner ?? uniqueOwner();
   const result = render(DiffFile, {

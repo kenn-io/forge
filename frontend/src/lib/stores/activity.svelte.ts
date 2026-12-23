@@ -2121,8 +2121,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     for (const [name, hidden, only] of [
       ["hide_closed", hideClosedMergedOverride, onlyClosedMerged],
       ["hide_merge_queued", hideMergeQueuedOverride, onlyMergeQueued],
-      ["hide_bots", hideBotsOverride, onlyBots],
-      ["hide_drafts", hideDraftsOverride, onlyDrafts],
+      ["hide_bots", hideBotsOverride || undefined, onlyBots],
+      ["hide_drafts", hideDraftsOverride || undefined, onlyDrafts],
     ] as const) {
       if (only) sp.set(name, "only");
       else if (hidden !== undefined) sp.set(name, hidden ? "1" : "0");

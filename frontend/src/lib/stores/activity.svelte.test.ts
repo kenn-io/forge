@@ -1939,6 +1939,20 @@ describe("activity store workspace activity", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it("omits cleared Bots and Drafts from shared links", () => {
+    const store = makeStore();
+    store.setBots("require");
+    store.setDraft("exclude");
+    store.syncToURL();
+    store.setBots(undefined);
+    store.setDraft(undefined);
+    store.syncToURL();
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has("hide_bots")).toBe(false);
+    expect(params.has("hide_drafts")).toBe(false);
+  });
+
   it("restores required and excluded filters over late defaults and clears labels in the link", async () => {
     const first = makeStore();
     first.setBots("require");

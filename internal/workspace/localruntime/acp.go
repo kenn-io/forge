@@ -62,6 +62,7 @@ type ACP struct {
 	cmd             *exec.Cmd
 	stdin           io.WriteCloser
 	stdout          io.ReadCloser
+	input           *acpLineLimitReader
 	stderr          *acpStderrTail
 	done            chan struct{}
 	client          *acpsdk.ClientSideConnection
@@ -548,7 +549,16 @@ func acpInitializeRequest() acpsdk.InitializeRequest {
 // open starts the protocol connection over the agent's pipes and the waiter
 // that notices its exit.
 func (a *ACP) open() {
-	a.client = acpsdk.NewClientSideConnection(a, a, newACPLineLimitReader(a.stdout))
+	a.openWithQueueLimit(acpNotificationLimit)
+}
+
+func (a *ACP) openWithQueueLimit(limit int) {
+	a.input = newACPLineLimitReader(a.stdout)
+	a.input.queueLimit = limit
+	a.input.marker = "_forge/drain/" + rand.Text()
+	a.input.drained = make(chan struct{}, 1)
+	a.input.stop = make(chan struct{})
+	a.client = acpsdk.NewClientSideConnection(a, a, a.input)
 	go a.wait()
 }
 
@@ -824,6 +834,9 @@ func (a *ACP) waitBackground(ctx context.Context) error {
 
 func (a *ACP) Stop(ctx context.Context) error {
 	a.mu.Lock()
+	if !a.closing && a.input != nil {
+		close(a.input.stop)
+	}
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {

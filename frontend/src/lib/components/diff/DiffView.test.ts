@@ -97,6 +97,7 @@ function makeDiffStore(overrides: Partial<DiffStore> = {}): DiffStore {
     getVisibleFileList: () => fileList,
     isDiffLoading: () => false,
     getDiffError: () => null,
+    isDiffDownloading: () => false,
     getTabWidth: () => 4,
     getWordWrap: () => false,
     getRichPreview: () => false,
@@ -165,7 +166,11 @@ describe("DiffView", () => {
   });
 
   it("shows a repository download as loading, without Retry", () => {
-    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => repositoryDownloadingMessage });
+    const diff = makeDiffStore({
+      getDiff: () => null,
+      getDiffError: () => repositoryDownloadingMessage,
+      isDiffDownloading: () => true,
+    });
 
     renderDiffView(diff);
 

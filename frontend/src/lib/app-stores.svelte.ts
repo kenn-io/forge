@@ -63,6 +63,12 @@ export interface AppStoreComposition {
 }
 
 // Each read keeps its own cadence, so one that stays pending cannot hold back the others.
+// A diff or commit list that failed, say mid-clone, has no poll of its own.
+function retryFailedDiffReads(diffStore: ReturnType<typeof createDiffStore>): void {
+  if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+  else if (diffStore.getCommitsError() !== null) diffStore.loadCommits({ force: true });
+}
+
 function pollEachWhileVisible<R>(polls: ReadonlyArray<Effect.Effect<void, never, R>>) {
   return Effect.all(
     polls.map((poll) => pollWhileVisible(poll, "5 seconds", { immediate: true })),
@@ -358,10 +364,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),
             refreshWorklistSummaries(),
-            // A diff that failed, say mid-clone, has no poll of its own.
-            Effect.sync(() => {
-              if (diffStore.getDiffError() !== null) diffStore.retryDiff();
-            }),
+            Effect.sync(() => retryFailedDiffReads(diffStore)),
           ],
           {
             concurrency: "unbounded",

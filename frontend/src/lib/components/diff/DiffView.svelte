@@ -131,7 +131,7 @@
   );
   const loading = $derived(diffStore.isDiffLoading());
   const error = $derived(diffStore.getDiffError());
-  const downloading = $derived(error === repositoryDownloadingMessage);
+  const downloading = $derived(diffStore.isDiffDownloading());
   const reviewWarning = $derived(diffReviewDraft?.getWarning() ?? null);
   const tabWidth = $derived(diffStore.getTabWidth());
   const wordWrap = $derived(diffStore.getWordWrap());

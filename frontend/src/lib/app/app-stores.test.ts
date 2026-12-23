@@ -324,6 +324,43 @@ describe("app store composition", () => {
     expect(stores.diff.getDiffError()).toBeNull();
   });
 
+  it("reloads a failed commit list on the next data_changed when the diff loaded", async () => {
+    let cloning = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET") return undefined;
+        if (/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+        if (!url.pathname.endsWith("/pulls/github/acme/widgets/42/commits")) return undefined;
+        return cloning
+          ? Response.json({ code: "notFound", detail: "commits not available" }, { status: 404 })
+          : Response.json({ commits: [] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    stores.diff.loadCommits();
+    await vi.waitFor(() => expect(stores.diff.getCommitsError()).toBe("commits not available"));
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test commit retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    cloning = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getCommits()).toEqual([]));
+    expect(stores.diff.getCommitsError()).toBeNull();
+  });
+
   it.each(["issues", "activity", "focus", "workspaces"])(
     "refreshes an open issue after data_changed on %s without waiting for the detail poll",
     async (page) => {

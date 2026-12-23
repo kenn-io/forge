@@ -168,6 +168,7 @@ vi.mock("./lib/stores/diff.svelte.js", () => ({
     loadDiff: vi.fn(),
     getDiff: () => null,
     getDiffError: () => null,
+    getCommitsError: () => null,
   }),
 }));
 

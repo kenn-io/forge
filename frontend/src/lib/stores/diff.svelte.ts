@@ -94,6 +94,16 @@ interface ProviderDiffReadOptions {
 // Shown in place of the error while a new repository's first download runs.
 export const repositoryDownloadingMessage = "Repository is still downloading";
 
+// A failed read; downloading marks the server's "repositoryDownloading" reason.
+interface ReadError {
+  readonly message: string;
+  readonly downloading?: boolean;
+}
+
+function isRepositoryDownloading(error: ApiProblemError | TransientTransportError): boolean {
+  return error._tag === "ApiProblemError" && error.problem.details?.["reason"] === "repositoryDownloading";
+}
+
 function apiErrorMessage(
   error: { detail?: string; title?: string; details?: Record<string, unknown> } | undefined,
   fallback: string,
@@ -313,7 +323,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
 
   let diff = $state<DiffResult | null>(null);
   let loading = $state(false);
-  let storeError = $state<string | null>(null);
+  let storeError = $state<ReadError | null>(null);
   let activeCommitLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
   let activeWorkspaceLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
 
@@ -333,7 +343,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   let fileCategoryFilter = $state<DiffFileCategoryFilter>("all");
   let commits = $state<CommitInfo[] | null>(null);
   let commitsLoading = $state(false);
-  let commitsError = $state<string | null>(null);
+  let commitsError = $state<ReadError | null>(null);
   let commitsGeneration = 0;
   let activeCommitsLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
   let workspaceLoadGeneration = 0;
@@ -384,7 +394,10 @@ export function createDiffStore(opts: DiffStoreOptions) {
     return loading;
   }
   function getDiffError(): string | null {
-    return storeError;
+    return storeError?.message ?? null;
+  }
+  function isDiffDownloading(): boolean {
+    return storeError?.downloading === true;
   }
   function getFileList(): FilesResult | null {
     if (currentWorkspaceID && fileList) {
@@ -643,7 +656,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     const request = providerDiffRequest(ref, number, generation, options.loadFiles);
     const program = Effect.gen(function* () {
       const workflow = yield* DiffWorkflow;
-      if (options.invalidate) yield* workflow.invalidate(key);
+      if (options.invalidate) yield* workflow.clear;
       const result = yield* workflow.read(key, request);
       if (generation !== workspaceLoadGeneration) return;
       yield* Effect.sync(() => {
@@ -670,7 +683,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       },
       onFailure: (failure) => {
         if (generation !== workspaceLoadGeneration) return;
-        storeError = diffReadErrorMessage(failure);
+        storeError = { message: diffReadErrorMessage(failure), downloading: isRepositoryDownloading(failure) };
         diff = null;
         fileList = null;
       },
@@ -684,7 +697,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     loading = true;
     fileListLoading = includeFiles;
     // A retry keeps saying the repository is downloading until it has a result.
-    if (storeError !== repositoryDownloadingMessage) storeError = null;
+    if (!storeError?.downloading) storeError = null;
   }
 
   function reloadDiffOnly(): void {
@@ -954,7 +967,9 @@ export function createDiffStore(opts: DiffStoreOptions) {
         }
         if (Exit.isFailure(recoveryExit)) {
           return yield* Effect.fail(
-            new FilePreviewUnavailable({ message: storeError ?? "Workspace file preview could not be refreshed" }),
+            new FilePreviewUnavailable({
+              message: storeError?.message ?? "Workspace file preview could not be refreshed",
+            }),
           );
         }
         if (!getVisibleFileList()?.files.some((file) => file.path === path)) {
@@ -1099,6 +1114,8 @@ export function createDiffStore(opts: DiffStoreOptions) {
     setActiveIfNeeded(getVisibleDiffFiles());
   }
 
+  // Reloading while a repository downloads never joins a read sent earlier,
+  // which may answer from before the download ended.
   function loadDiff(owner: string, name: string, number: number, identity: ProviderRouteRef): void {
     const generation = ++workspaceLoadGeneration;
     activeWorkspaceLoad?.interrupt();
@@ -1136,7 +1153,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       storeError = null;
     }
 
-    startProviderDiffRead(currentRouteRef(), number, generation, { invalidate: false, loadFiles: true });
+    startProviderDiffRead(currentRouteRef(), number, generation, { invalidate: isDiffDownloading(), loadFiles: true });
   }
 
   function startWorkspaceDiff(
@@ -1183,7 +1200,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
           ) {
             return yield* Effect.fail(commitsResult.failure);
           }
-          commitsError = requestErrorMessage(commitsResult.failure, "failed to load commits");
+          commitsError = { message: requestErrorMessage(commitsResult.failure, "failed to load commits") };
         } else {
           resetScopeIfMissingFromLoadedCommits();
         }
@@ -1340,7 +1357,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
         if (!isCurrent()) return;
         recentWorkspaceDiffs.delete(JSON.stringify([workspaceHostKey, workspaceID, stacked, workspaceDiffQuery(base)]));
         const message = requestErrorMessage(failure, "failed to load workspace diff");
-        storeError = message;
+        storeError = { message };
         diff = null;
         fileList = null;
         invokeLoadFailure(callbacks.onFailure, message);
@@ -1440,7 +1457,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       onFailure: (failure) => {
         if (!isCurrent()) return;
         const message = requestErrorMessage(failure, "failed to load commit diff");
-        storeError = message;
+        storeError = { message };
         diff = null;
         fileList = null;
         invokeLoadFailure(callbacks.onFailure, message);
@@ -1523,7 +1540,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       }
 
       commitsLoading = true;
-      if (commitsError !== repositoryDownloadingMessage) commitsError = null;
+      if (!commitsError?.downloading) commitsError = null;
       const generation = commitsGeneration;
       const owner = currentOwner;
       const name = currentName;
@@ -1620,7 +1637,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       onFailure: (failure) => {
         if (!isCurrent()) return;
         const message = requestErrorMessage(failure, "failed to load commits");
-        commitsError = message;
+        commitsError = { message, downloading: isRepositoryDownloading(failure) };
         invokeLoadFailure(callbacks.onFailure, message);
       },
     });
@@ -1635,11 +1652,15 @@ export function createDiffStore(opts: DiffStoreOptions) {
   }
 
   function isCommitsLoading(): boolean {
-    return commitsLoading && commitsError !== repositoryDownloadingMessage;
+    return commitsLoading && !commitsError?.downloading;
   }
 
   function getCommitsError(): string | null {
-    return commitsError;
+    return commitsError?.message ?? null;
+  }
+
+  function isCommitsDownloading(): boolean {
+    return commitsError?.downloading === true;
   }
 
   function selectCommit(sha: string): void {
@@ -1720,6 +1741,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     getCurrentPR,
     isDiffLoading,
     getDiffError,
+    isDiffDownloading,
     getFileList,
     getVisibleFileList,
     getVisibleDiffFiles,
@@ -1763,6 +1785,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     getCommits,
     isCommitsLoading,
     getCommitsError,
+    isCommitsDownloading,
     loadCommits,
     selectCommit,
     selectRange,

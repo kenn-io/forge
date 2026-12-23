@@ -3,7 +3,6 @@
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import { getStores } from "../../context.js";
-  import { repositoryDownloadingMessage } from "../../stores/diff.svelte.js";
   import CommitListItem from "./CommitListItem.svelte";
   import DiffScopeLabel from "./DiffScopeLabel.svelte";
   import { formatDiffScopeLabel } from "./scope-label.js";
@@ -144,7 +143,7 @@
       {:else if commitsError}
         <div
           class="diff-scope-picker__state"
-          class:diff-scope-picker__state--error={commitsError !== repositoryDownloadingMessage}
+          class:diff-scope-picker__state--error={!diffStore.isCommitsDownloading()}
         >
           {commitsError}
         </div>

@@ -5,6 +5,7 @@ import type { OwnedAppRuntime } from "../app/runtime.js";
 import { makeTestAppRuntime } from "../testing/effect-layers.js";
 import {
   createDiffStore as createRuntimeDiffStore,
+  repositoryDownloadingMessage,
   type DiffStore,
   type DiffStoreOptions,
   type LoadWorkspaceDiffOptions,
@@ -266,6 +267,22 @@ describe("createDiffStore loadDiff", () => {
 
     await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
     expect(store.getCommitsError()).toBeNull();
+  });
+
+  it("reports a repository download in place of the diff and commit errors", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json(
+        { code: "notFound", detail: "not available", details: { reason: "repositoryDownloading" } },
+        { status: 404 },
+      ),
+    );
+    const store = createDiffStore({ client: testClient() });
+
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    await loadCommits(store);
+
+    expect(store.getDiffError()).toBe(repositoryDownloadingMessage);
+    expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
   });
 
   it("shares individual and bulk collapse state within each repository commit", async () => {

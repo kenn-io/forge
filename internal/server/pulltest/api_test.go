@@ -3013,6 +3013,31 @@ func TestAPIGetCommits_NotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
+func TestAPIGetDiffReportsRepositoryDownloadDuringFirstSync(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	client, database, _, _, _ := setupTestServerWithClones(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 2)
+	pr, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 2)
+	require.NoError(err)
+	reason := func() any {
+		resp, err := client.HTTP.GetPullDiffWithResponse(t.Context(), &generated.GetPullDiffRequestOptions{PathParams: &generated.GetPullDiffPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(2)}, Query: &generated.GetPullDiffQuery{}})
+		require.Error(err)
+		require.Equal(http.StatusNotFound, resp.StatusCode)
+		var problem struct {
+			Details map[string]any `json:"details"`
+		}
+		require.NoError(json.Unmarshal(resp.Body, &problem))
+		return problem.Details["reason"]
+	}
+
+	require.NoError(database.UpdateRepoSyncStarted(t.Context(), pr.RepoID, time.Now().UTC()))
+	require.Equal("repositoryDownloading", reason())
+
+	require.NoError(database.UpdateRepoSyncCompleted(t.Context(), pr.RepoID, time.Now().UTC(), "clone failed"))
+	require.Nil(reason())
+}
+
 func TestAPIGetDiff_SingleCommit(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

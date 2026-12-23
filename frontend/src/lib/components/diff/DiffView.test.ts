@@ -8,6 +8,7 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import {
   createDiffStore,
+  repositoryDownloadingMessage,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -161,6 +162,15 @@ describe("DiffView", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(retryDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a repository download as loading, without Retry", () => {
+    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => repositoryDownloadingMessage });
+
+    renderDiffView(diff);
+
+    expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it.each([

@@ -41,12 +41,16 @@
 
   let host: HTMLDivElement | null = $state(null);
   let view: EditorView | null = null;
+  let lineBreak = "\n";
 
   $effect(() => {
     if (!host) return;
     // Read once: the parent passes its live draft, and following it would
     // rebuild the editor on every keystroke.
     const startingValue = untrack(() => initialValue);
+    // Keep CodeMirror's default parsing so pasted LF and CRLF both split into lines.
+    const separators = new Set(startingValue.match(/\r\n?|\n/g));
+    lineBreak = separators.size === 1 ? [...separators][0]! : "\n";
     const baseExtensions: Extension[] = [
       lineNumbers(),
       history(),
@@ -84,7 +88,7 @@
       ]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
-        onChange?.(update.state.doc.toString());
+        onChange?.(currentValue());
       }),
       EditorView.theme(
         {
@@ -157,7 +161,7 @@
 
   function triggerSave() {
     if (!view) return;
-    onSave?.(view.state.doc.toString());
+    onSave?.(currentValue());
   }
 
   export function focus(): void {
@@ -165,7 +169,7 @@
   }
 
   export function currentValue(): string {
-    return view?.state.doc.toString() ?? initialValue;
+    return view?.state.doc.sliceString(0, undefined, lineBreak) ?? initialValue;
   }
 </script>
 

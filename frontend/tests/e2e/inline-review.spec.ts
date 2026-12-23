@@ -1262,6 +1262,368 @@ test("restores an unsent review summary after reload", async ({ page }) => {
   await expect(summary).toHaveValue("Unsent review summary");
 });
 
+async function installDetailRefreshEvents(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    type Listener = (event: MessageEvent) => void;
+    class FakeEventSource {
+      static instances: FakeEventSource[] = [];
+      listeners = new Map<string, Listener[]>();
+      url: string;
+
+      constructor(url: string | URL) {
+        this.url = String(url);
+        FakeEventSource.instances.push(this);
+      }
+
+      addEventListener(type: string, listener: Listener): void {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+      }
+
+      removeEventListener(type: string, listener: Listener): void {
+        this.listeners.set(
+          type,
+          (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener),
+        );
+      }
+
+      close(): void {}
+
+      emit(type: string, payload: unknown): void {
+        const event = new MessageEvent(type, {
+          data: JSON.stringify(payload),
+        });
+        for (const listener of this.listeners.get(type) ?? []) {
+          listener(event);
+        }
+      }
+    }
+
+    (
+      window as typeof window & {
+        EventSource: typeof EventSource;
+        __emitPRDetailRefresh: () => void;
+      }
+    ).EventSource = FakeEventSource as unknown as typeof EventSource;
+    (
+      window as typeof window & {
+        __emitPRDetailRefresh: () => void;
+      }
+    ).__emitPRDetailRefresh = () => {
+      for (const source of FakeEventSource.instances) {
+        source.emit("pr_detail_refreshed", {
+          provider: "github",
+          platform_host: "github.com",
+          repo_path: "acme/widgets",
+          owner: "acme",
+          name: "widgets",
+          number: 42,
+          head_sha: "diff-head",
+          synced_at: "2026-03-30T14:05:00Z",
+          warnings: [],
+        });
+      }
+    };
+  });
+}
+
+async function emitDetailRefresh(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (
+      window as typeof window & {
+        __emitPRDetailRefresh: () => void;
+      }
+    ).__emitPRDetailRefresh();
+  });
+}
+
+// Serves a pull request whose head the test can move, and counts diff loads.
+async function mockMovingHead(page: Page, state = "open") {
+  const heads = { platform: "diff-head", diff: "diff-head", state };
+  const loads = { detail: 0, diff: 0 };
+  const lines = Array.from({ length: 120 }, (_, index) => ({
+    type: "add",
+    old_num: null,
+    new_num: index + 1,
+    content: `const value${index} = ${index};`,
+  }));
+  const [template] = diffResponse.files;
+  const file = {
+    ...template!,
+    hunks: [{ old_start: 1, old_count: 0, new_start: 1, new_count: lines.length, section: "", lines }],
+  };
+  await installDetailRefreshEvents(page);
+  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", diffResponse, undefined, {
+    initialDraftComments: [
+      {
+        id: "1",
+        body: "Saved comment",
+        path: file.path,
+        side: "right",
+        line: 5,
+        new_line: 5,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+  const path = "**/api/v1/pulls/github/acme/widgets/42";
+  const detail = () => {
+    const current = pullDetail(false);
+    const fetchedAt = `2026-03-30T14:${String(loads.detail).padStart(2, "0")}:00Z`;
+    return {
+      ...current,
+      merge_request: { ...current.merge_request, State: heads.state },
+      repo: { ...current.repo, platform_repo_id: 1001, capabilities: { ...baseCapabilities, thread_reply: true } },
+      platform_head_sha: heads.platform,
+      reviewed_head_sha: heads.diff,
+      diff_head_sha: heads.diff,
+      detail_fetched_at: fetchedAt,
+    };
+  };
+  await page.route(path, async (route) => {
+    loads.detail += 1;
+    await fulfillJson(route, detail());
+  });
+  await page.route(`${path}/sync`, (route) => fulfillJson(route, detail()));
+  await page.route(`${path}/diff`, async (route) => {
+    loads.diff += 1;
+    await fulfillJson(route, {
+      ...diffResponse,
+      stale: heads.platform !== heads.diff,
+      diff_head_sha: heads.diff,
+      files: [{ ...file, path: heads.diff === "diff-head" ? file.path : "src/pushed.ts" }],
+    });
+  });
+  return { heads, loads, path };
+}
+
+for (const moved of ["the provider head", "both heads"]) {
+  test(`keeps unsent review text when a push moves ${moved}`, async ({ page }) => {
+    const { heads, loads } = await mockMovingHead(page);
+    await page.goto("/pulls/github/acme/widgets/42/files");
+    const tray = page.locator(".draft-tray");
+    const publish = tray.getByRole("button", { name: "Publish review" });
+    await tray.getByRole("button", { name: "Edit draft comment" }).click();
+    const edit = tray.getByLabel("Draft comment body");
+    await edit.fill("Unsaved edit");
+    await openReviewComposer(page, 8);
+    await fillReviewComposer(page, "Unsent comment");
+    const diffArea = page.getByRole("region", { name: "Changed file diffs" });
+    await diffArea.evaluate((element) => {
+      element.scrollTop = 150;
+    });
+    const diffLoads = loads.diff;
+
+    heads.platform = "pushed-head";
+    if (moved === "both heads") heads.diff = "pushed-head";
+    await emitDetailRefresh(page);
+
+    const reload = page.getByRole("button", { name: "Reload", exact: true });
+    await expect(page.getByText(/^Diff may be outdated/)).toBeVisible();
+    await expect(page.getByPlaceholder("Leave a comment")).toHaveValue("Unsent comment");
+    await expect(edit).toHaveValue("Unsaved edit");
+    expect(await diffArea.evaluate((element) => element.scrollTop)).toBe(150);
+    expect(loads.diff).toBe(diffLoads);
+    await expect(publish).toBeDisabled();
+    await expect(reload).toBeDisabled();
+
+    await tray.getByRole("button", { name: "Cancel editing draft comment" }).click();
+    await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+    await page.locator(".inline-composer").getByRole("button", { name: "Cancel" }).click();
+    await expect(reload).toBeEnabled();
+    await expect(publish).toBeDisabled();
+    if (moved === "both heads") {
+      await reload.click();
+      await expect(page.locator('[data-file-path="src/pushed.ts"]').first()).toBeVisible();
+      await expect(reload).toHaveCount(0);
+      await expect(publish).toBeEnabled();
+      expect(loads.diff).toBe(diffLoads + 1);
+    }
+  });
+}
+
+test("holds the reload while a new comment has text", async ({ page }) => {
+  const { heads } = await mockMovingHead(page);
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  await openReviewComposer(page, 8);
+  heads.platform = "pushed-head";
+  await emitDetailRefresh(page);
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  const composer = page.getByPlaceholder("Leave a comment");
+  await expect(reload).toBeEnabled();
+
+  await fillReviewComposer(page, "Unsent comment");
+  await expect(reload).toBeDisabled();
+  await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+  await composer.fill("  ");
+  await expect(reload).toBeEnabled();
+
+  await composer.fill("Unsent comment");
+  await expect(reload).toBeDisabled();
+  await page.locator(".inline-composer").getByRole("button", { name: "Cancel" }).click();
+  await expect(reload).toBeEnabled();
+
+  await openReviewComposer(page, 8);
+  await fillReviewComposer(page, "Added comment");
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Add comment", exact: true }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+
+  // A collapsed file keeps the text, so the reload stays off until the file is gone.
+  await openReviewComposer(page, 10);
+  await fillReviewComposer(page, "Kept comment");
+  await page.getByRole("button", { name: "Collapse file", exact: true }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Expand file", exact: true }).click();
+  await expect(composer).toHaveValue("Kept comment");
+  await page.getByRole("button", { name: /^Plans\/docs/ }).click();
+  await expect(composer).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+});
+
+test("holds the reload while a thread reply has text", async ({ page }) => {
+  const { heads, path } = await mockMovingHead(page);
+  await page.route(`${path}/discussions/1/reply`, (route) => fulfillJson(route, {}, 201));
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const thread = page.locator('.diff-area [data-review-thread-id="1"]');
+  const open = thread.getByRole("button", { name: "Reply" });
+  const reply = thread.getByPlaceholder("Reply to thread");
+  await expect(open).toBeVisible();
+  heads.platform = "pushed-head";
+  await emitDetailRefresh(page);
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await expect(reload).toHaveAttribute("title", "Submit or cancel unsent comments before reloading");
+  await reply.fill("  ");
+  await expect(reload).toBeEnabled();
+
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await thread.getByRole("button", { name: "Cancel" }).click();
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Sent reply");
+  await expect(reload).toBeDisabled();
+  await thread.getByRole("button", { name: "Reply" }).click();
+  await expect(reply).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+
+  await open.click();
+  await reply.fill("Unsent reply");
+  await expect(reload).toBeDisabled();
+  await page.getByRole("button", { name: "Collapse file", exact: true }).click();
+  await expect(reply).toHaveCount(0);
+  await expect(reload).toBeEnabled();
+});
+
+for (const state of ["closed", "merged"]) {
+  test(`publishes after a reload when a pushed pull request is ${state}`, async ({ page }) => {
+    const { heads, loads, path } = await mockMovingHead(page);
+    const published: unknown[] = [];
+    await page.route(`${path}/review-draft/publish`, async (route) => {
+      const review = route.request().postDataJSON() as { expected_head_sha?: string };
+      if (review.expected_head_sha !== heads.diff) {
+        await fulfillJson(route, { code: "conflict", details: { reason: "stale_state" } }, 409);
+        return;
+      }
+      published.push(review);
+      await fulfillJson(route, { status: "published" });
+    });
+    await page.goto("/pulls/github/acme/widgets/42/files");
+    const summary = page.getByPlaceholder("Review summary");
+    const publish = page.getByRole("button", { name: "Publish review" });
+    const reload = page.getByRole("button", { name: "Reload", exact: true });
+    await summary.fill("Unsent review summary");
+    await page.locator(".draft-tray").getByRole("button", { name: "Delete draft comment" }).click();
+    await expect(page.getByText("Unsent review summary", { exact: true }).first()).toBeVisible();
+
+    heads.platform = "pushed-head";
+    heads.diff = "pushed-head";
+    await emitDetailRefresh(page);
+    await expect(reload).toBeVisible();
+    heads.state = state;
+    // The second refresh starts only after the page has applied the first one.
+    for (const refresh of [1, 2]) {
+      const detailLoads = loads.detail;
+      await emitDetailRefresh(page);
+      await expect.poll(() => loads.detail, `refresh ${refresh}`).toBeGreaterThan(detailLoads);
+    }
+    await expect(publish).toBeDisabled();
+    await expect(summary).toHaveValue("Unsent review summary");
+
+    await reload.click();
+    await expect(page.locator('[data-file-path="src/pushed.ts"]').first()).toBeVisible();
+    await expect(reload).toHaveCount(0);
+    await publish.click();
+    await expect
+      .poll(() => published)
+      .toEqual([{ action: "comment", body: "Unsent review summary", expected_head_sha: "pushed-head" }]);
+    await expect(summary).toHaveCount(0);
+  });
+
+  test(`keeps the review draft of a ${state} pull request when its head moves`, async ({ page }) => {
+    const { heads, loads } = await mockMovingHead(page, state);
+    await page.goto("/pulls/github/acme/widgets/42/files");
+    const publish = page.locator(".draft-tray").getByRole("button", { name: "Publish review" });
+    await expect(publish).toBeEnabled();
+    const diffLoads = loads.diff;
+
+    heads.platform = "pushed-head";
+    // The second refresh starts only after the page has applied the first one.
+    for (const refresh of [1, 2]) {
+      const detailLoads = loads.detail;
+      await emitDetailRefresh(page);
+      await expect.poll(() => loads.detail, `refresh ${refresh}`).toBeGreaterThan(detailLoads);
+    }
+
+    await expect(publish).toBeEnabled();
+    await expect(page.locator(".draft-tray")).toContainText("Saved comment");
+    await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
+    expect(loads.diff).toBe(diffLoads);
+  });
+}
+
+test("keeps the refusal of an outdated review visible until the diff is reloaded", async ({ page }) => {
+  const { heads, path } = await mockMovingHead(page);
+  const refusal = "reviewed diff data is out of date for this pull request; refresh and re-review it";
+  const displayedHeads: unknown[] = [];
+  await page.route(`${path}/review-draft/publish`, async (route) => {
+    displayedHeads.push((route.request().postDataJSON() as { expected_head_sha?: string }).expected_head_sha);
+    heads.platform = "pushed-head";
+    heads.diff = "pushed-head";
+    await fulfillJson(route, { code: "conflict", detail: refusal, details: { reason: "stale_state" } }, 409);
+  });
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const tray = page.locator(".draft-tray");
+  const summary = page.getByPlaceholder("Review summary");
+  const publish = page.getByRole("button", { name: "Publish review" });
+  await summary.fill("Unsent review summary");
+  await publish.click();
+
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await expect(reload).toBeEnabled();
+  await expect(tray.getByText(refusal)).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await expect(summary).toHaveValue("Unsent review summary");
+
+  await reload.click();
+  await expect(page.locator('[data-file-path="src/pushed.ts"]').first()).toBeVisible();
+  await expect(publish).toBeEnabled();
+  await expect(summary).toHaveValue("Unsent review summary");
+  await expect(tray).toContainText("Saved comment");
+  await publish.click();
+  await expect.poll(() => displayedHeads).toEqual(["diff-head", "pushed-head"]);
+});
+
 test("keeps remaining GitLab draft state visible after a partial publish", async ({ page }) => {
   await mockInlineReviewAPI(page, baseCapabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
     publishStatus: "partially_published",
@@ -1377,67 +1739,7 @@ test("preserves PR detail scroll positions while switching tabs", async ({ page 
 });
 
 test("preserves PR detail scroll position after pushed refresh events", async ({ page }) => {
-  await page.addInitScript(() => {
-    type Listener = (event: MessageEvent) => void;
-    class FakeEventSource {
-      static instances: FakeEventSource[] = [];
-      listeners = new Map<string, Listener[]>();
-      url: string;
-
-      constructor(url: string | URL) {
-        this.url = String(url);
-        FakeEventSource.instances.push(this);
-      }
-
-      addEventListener(type: string, listener: Listener): void {
-        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-      }
-
-      removeEventListener(type: string, listener: Listener): void {
-        this.listeners.set(
-          type,
-          (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener),
-        );
-      }
-
-      close(): void {}
-
-      emit(type: string, payload: unknown): void {
-        const event = new MessageEvent(type, {
-          data: JSON.stringify(payload),
-        });
-        for (const listener of this.listeners.get(type) ?? []) {
-          listener(event);
-        }
-      }
-    }
-
-    (
-      window as typeof window & {
-        EventSource: typeof EventSource;
-        __emitPRDetailRefresh: () => void;
-      }
-    ).EventSource = FakeEventSource as unknown as typeof EventSource;
-    (
-      window as typeof window & {
-        __emitPRDetailRefresh: () => void;
-      }
-    ).__emitPRDetailRefresh = () => {
-      for (const source of FakeEventSource.instances) {
-        source.emit("pr_detail_refreshed", {
-          provider: "github",
-          platform_host: "github.com",
-          repo_path: "acme/widgets",
-          owner: "acme",
-          name: "widgets",
-          number: 42,
-          head_sha: "diff-head",
-          synced_at: "2026-03-30T14:05:00Z",
-          warnings: [],
-        });
-      }
-    };
-  });
+  await installDetailRefreshEvents(page);
   await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", scrollingDiffResponse(), undefined, {
     detailBody: Array.from({ length: 120 }, (_, index) => `Conversation filler line ${index}`).join("\n\n"),
     detailFetchedAtSequence: ["2026-03-30T14:00:00Z", "2026-03-30T14:05:00Z"],
@@ -1459,13 +1761,7 @@ test("preserves PR detail scroll position after pushed refresh events", async ({
     (response) =>
       response.url().endsWith("/api/v1/pulls/github/acme/widgets/42") && response.request().method() === "GET",
   );
-  await page.evaluate(() => {
-    (
-      window as typeof window & {
-        __emitPRDetailRefresh: () => void;
-      }
-    ).__emitPRDetailRefresh();
-  });
+  await emitDetailRefresh(page);
   await refreshResponse;
 
   await expect.poll(async () => conversationScroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(350);

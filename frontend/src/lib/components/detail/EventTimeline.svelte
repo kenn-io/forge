@@ -210,7 +210,8 @@
       current.repoPath === repoPath &&
       current.number === number
     ) {
-      if (diffStore.getDiff() !== null && !diffContextStale) return;
+      // An open review keeps the diff it was written on until the reviewer reloads.
+      if (diffStore.getDiff() !== null && (!diffContextStale || diffReviewDraft?.isEnabled())) return;
       if (lastDiffLoadKey === loadKey) return;
     }
     // Attempt once per route/head while the store still owns that route.

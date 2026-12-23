@@ -8218,6 +8218,8 @@ components:
           type: string
         body:
           type: string
+        expected_head_sha:
+          type: string
       required:
         - action
       type: object
@@ -8234,6 +8236,8 @@ components:
         action:
           type: string
         body:
+          type: string
+        expected_head_sha:
           type: string
       required:
         - action

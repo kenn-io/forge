@@ -42,6 +42,8 @@
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
+    /** Newest known head of an open pull request; unset once it is closed. */
+    currentHeadSHA?: string | undefined;
     reviewDraftMutation?: boolean;
     canReplyToThreads?: boolean;
     /** Why review authoring is unavailable despite the provider
@@ -71,6 +73,7 @@
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
+    currentHeadSHA = undefined,
     reviewDraftMutation = false,
     canReplyToThreads = false,
     reviewUnavailableReason = undefined,
@@ -135,16 +138,34 @@
   const scopeKind = $derived(
     "getScope" in diffStore ? diffStore.getScope().kind : "head",
   );
+  // A pull request can move on while its diff is on screen. The review stays
+  // bound to the shown head, so that unsent text and the scroll position
+  // survive, and publishing names the code that the reviewer saw.
+  const reviewHeadSHA = $derived(diff?.diff_head_sha || diffHeadSHA);
+  // Once a pull request is closed, only a newer stored diff counts. Forge may
+  // never load a diff for a head that only the provider has moved.
+  const loadableHeadSHA = $derived(currentHeadSHA || diffHeadSHA);
+  const behindHead = $derived(
+    scopeKind === "head" &&
+      !!loadableHeadSHA &&
+      !!diff?.diff_head_sha &&
+      diff.diff_head_sha !== loadableHeadSHA,
+  );
+  const reloadBlockedReason = $derived.by(() => {
+    if (diffReviewDraft?.hasPendingCommentEdits()) return "Save or cancel draft comment edits before reloading";
+    if (diffReviewDraft?.hasUnsentText()) return "Submit or cancel unsent comments before reloading";
+    return undefined;
+  });
   const reviewEnabled = $derived(
     reviewMode === "enabled" &&
       reviewDraftMutation &&
       supportedReviewActions.length > 0 &&
       scopeKind === "head" &&
-      !!diffHeadSHA &&
+      !!reviewHeadSHA &&
       !diff?.stale,
   );
   const diffScrollScopeKey = $derived(
-    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${diffHeadSHA ?? ""}`,
+    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${reviewHeadSHA ?? ""}`,
   );
   const nextContextPrefetchIdentity = $derived(
     `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${filePreviewGeneration}`,
@@ -170,7 +191,7 @@
     const nextRef = { provider, platformHost, owner, name, repoPath };
     const nextNumber = number;
     const nextReviewEnabled = reviewEnabled;
-    const nextDiffHeadSHA = diffHeadSHA;
+    const nextDiffHeadSHA = reviewHeadSHA;
     untrack(() => {
       diffReviewDraft?.setContext(
         nextRef,
@@ -707,9 +728,17 @@
 </script>
 
 <div class="diff-view">
-  {#if diff?.stale}
+  {#if diff?.stale || behindHead}
     <div class="stale-banner" role="status">
       Diff may be outdated -- showing changes as of an earlier version of this PR.
+      {#if behindHead}
+        <Button
+          size="sm"
+          title={reloadBlockedReason}
+          disabled={reloadBlockedReason !== undefined}
+          onclick={() => diffStore.retryDiff()}
+        >Reload</Button>
+      {/if}
     </div>
   {/if}
 
@@ -757,7 +786,7 @@
                 {contextExpansionEnabled}
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
-                {diffHeadSHA}
+                diffHeadSHA={reviewHeadSHA}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}
@@ -767,7 +796,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} publishBlocked={behindHead} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}
@@ -788,6 +817,9 @@
   }
 
   .stale-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     flex-shrink: 0;
     padding: 6px 16px;
     background: var(--diff-stale-bg);

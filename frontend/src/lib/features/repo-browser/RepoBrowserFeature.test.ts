@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
 import type { RouteMethod, RouteRequest } from "../../testing/test/route-mock-client.js";
@@ -115,6 +115,51 @@ describe("RepoBrowserFeature", () => {
         undefined,
       );
     });
+  });
+
+  // An HTML parser replaces NUL in an attribute, so such a path in a rendered
+  // link could name another file.
+  it("keeps names that are not UTF-8 out of rendered note links", async () => {
+    const unavailable = "d\u0000\\xE9/";
+    const entries = [
+      { path: "README.md", type: "blob", size: 60 },
+      { path: `${unavailable}gone.md`, type: "unavailable", size: 4 },
+      { path: `${unavailable}one.md`, type: "unavailable", size: 4 },
+      { path: `${unavailable}two.md`, type: "unavailable", size: 4 },
+      { path: "a/one.md", type: "blob", size: 4 },
+      { path: "a/two.md", type: "blob", size: 4 },
+      { path: "b/two.md", type: "blob", size: 4 },
+    ];
+    const base = testClient({
+      readmeBlobResponse: Promise.resolve(blobResponse("README.md", "[[gone]] and [[one]] and [[two]]\n")),
+    });
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        if (path.endsWith("/browser/last-changed")) return Promise.resolve(lastChangedResponse("main-sha"));
+        if (!path.endsWith("/browser/tree")) return base.GET(path, options);
+        return Promise.resolve({
+          data: {
+            repo,
+            ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+            entries,
+            truncated: false,
+          },
+          response: new Response(null, { status: 200 }),
+        });
+      }),
+    };
+    render(RepoBrowserFeature, { props: { client, route, onRouteChange: vi.fn() } });
+
+    const one = await screen.findByRole("link", { name: "one" });
+    expect(one.getAttribute("data-doc-link")).toBe("a/one.md");
+    expect(screen.queryByRole("link", { name: "gone" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("link", { name: "two" }));
+    const picker = await screen.findByRole("dialog", { name: "Pick a note" });
+    const choices = within(picker)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent?.trim());
+    expect(choices).toEqual(["a/two.md", "b/two.md"]);
   });
 
   it.each([

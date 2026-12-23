@@ -12,7 +12,8 @@ env:
   # Module-relative source paths let builds and tests share Go cache entries.
   GOFLAGS: -trimpath
   GOTRACEBACK: all
-  KENN_FORGE_CI_WORKERS: "2"
+  # ubuntu-latest has 4 vCPUs for public repositories.
+  KENN_FORGE_CI_WORKERS: "4"
 
 permissions:
   actions: read
@@ -422,9 +423,55 @@ jobs:
         env:
           MISE_ENV: ci
 
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - name: Restore Go module cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.lint-start.outputs.date }}
+          restore-keys: |
+            go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Restore custom Go linter
+        id: custom-gcl-cache
+        if: matrix.lane != 'frontend'
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: custom-gcl
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'mise.toml', 'go.mod') }}
+
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
-        run: make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
+        # Make rebuilds a binary older than .custom-gcl.yml, which checkout just wrote.
+        run: |
+          if [ -x custom-gcl ]; then touch custom-gcl; fi
+          make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
+
+      - name: Save custom Go linter
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: custom-gcl
+          key: ${{ steps.custom-gcl-cache.outputs.cache-primary-key }}
 
       # golangci-lint caches each package's lint and NilAway results here, so
       # packages that did not change since main's last save are not re-analyzed.
@@ -480,6 +527,15 @@ jobs:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && matrix.lane != 'frontend' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
   test_go:
     name: Go tests (${{ matrix.shard }})
     strategy:
@@ -489,9 +545,10 @@ jobs:
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
     timeout-minutes: 29
     env:
-      GOFLAGS: -p=2 -trimpath
+      GOFLAGS: -p=4 -trimpath
     needs: detect_changes
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true') }}
+    # Pull requests run the same tests in the race jobs.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true') }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -501,6 +558,31 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-test-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Stub frontend embed dir
         run: |
@@ -524,6 +606,7 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # The integration tag adds the tests that run real Git commands.
       - name: Run tests
         env:
           GO_SHARD: ${{ matrix.shard }}
@@ -541,7 +624,7 @@ jobs:
               packages+=("$package")
             fi
           done <<< "$package_list"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/unit-${GO_SHARD}.json" --rerun-fails=2 --rerun-fails-report "gotestsum/unit-${GO_SHARD}-reruns.txt" --packages "${packages[*]}" -- -shuffle=on -parallel=4 -timeout 20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/unit-${GO_SHARD}.json" --rerun-fails=2 --rerun-fails-report "gotestsum/unit-${GO_SHARD}-reruns.txt" --packages "${packages[*]}" -- -tags integration -shuffle=on -parallel=4 -timeout 20m
 
       - name: Upload gotestsum results
         if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/unit-{0}-reruns.txt', matrix.shard)) != ''
@@ -587,28 +670,14 @@ jobs:
           reporter: golang-json
           fail-on-error: false
 
-      - name: Run integration tests (git-dependent)
-        if: matrix.shard == 'core'
-        run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/integration.json --rerun-fails=2 --rerun-fails-report gotestsum/integration-reruns.txt --packages "./..." -- -tags integration -run '^TestIntegration' -shuffle=on -parallel=4
-
-      - name: Upload gotestsum results
-        if: matrix.shard == 'core' && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/integration-reruns.txt') != '')
-        uses: actions/upload-artifact@v7.0.2
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
         with:
-          name: gotestsum-integration-attempt-${{ github.run_attempt }}
-          path: gotestsum/integration.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Publish integration test report
-        if: ${{ !cancelled() && hashFiles('gotestsum/integration.json') != '' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) }}
-        uses: dorny/test-reporter@v3.2.0
-        with:
-          name: Go integration tests
-          path: gotestsum/integration.json
-          reporter: golang-json
-          fail-on-error: false
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   test_frontend:
     name: Frontend unit tests
@@ -1010,6 +1079,24 @@ jobs:
           mkdir -p internal/web/dist
           echo ok > internal/web/dist/stub.html
 
+      # glab and fj back the provider CLI credential tests, which skip when
+      # the binary is absent and would otherwise never run in CI.
+      - uses: jdx/mise-action@v5.2.7
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+        env:
+          MISE_ENV: ci
+
+      # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
+      # the daemon PID-namespace tests need; they skip without them. The
+      # Namespace kernel has no such restriction, so the setting is absent there.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The integration tag adds the tests that run real Git commands.
       - name: Run tests (race detector)
         env:
           RACE_SHARD: ${{ matrix.shard }}
@@ -1032,7 +1119,7 @@ jobs:
               package_index=$((package_index + 1))
             fi
           done <<< "$package_list"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/race-${RACE_SHARD}-${RACE_PART}.json" --jsonfile-timing-events=tmp/test-race-timing-events.json --rerun-fails=2 --rerun-fails-report "gotestsum/race-${RACE_SHARD}-${RACE_PART}-reruns.txt" --packages "${packages[*]}" -- -race -shuffle=on -parallel=4 -timeout 20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/race-${RACE_SHARD}-${RACE_PART}.json" --jsonfile-timing-events=tmp/test-race-timing-events.json --rerun-fails=2 --rerun-fails-report "gotestsum/race-${RACE_SHARD}-${RACE_PART}-reruns.txt" --packages "${packages[*]}" -- -race -tags integration -shuffle=on -parallel=4 -timeout 20m
 
       - name: Upload gotestsum results
         if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/race-{0}-{1}-reruns.txt', matrix.shard, matrix.part)) != ''
@@ -1127,6 +1214,32 @@ jobs:
             | map(select(.Elapsed > 60 and (.previous == null or .previous <= 60)))[]
             | "::warning title=Slow race test::\(.Package) \(.Test): \(.Elapsed)s; main max: \(if .previous == null then "absent" else "\(.previous)s" end)"
           ' tmp/test-race-timing-events.json
+
+      - name: Run live GraphQL validation
+        if: matrix.shard == 'core' && matrix.part == 1 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KENN_FORGE_LIVE_GITHUB_TESTS: "1"
+        run: |
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/graphql-live.json --rerun-fails=2 --rerun-fails-report gotestsum/graphql-live-reruns.txt --packages "./internal/github ./platform/github" -- -run 'TestLive.*GraphQLQueriesValidateAgainstGitHub' -shuffle=on
+
+      - name: Upload gotestsum results
+        if: matrix.shard == 'core' && matrix.part == 1 && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/graphql-live-reruns.txt') != '')
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gotestsum-graphql-live-attempt-${{ github.run_attempt }}
+          path: gotestsum/graphql-live.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish live GraphQL test report
+        if: ${{ !cancelled() && hashFiles('gotestsum/graphql-live.json') != '' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: dorny/test-reporter@v3.2.0
+        with:
+          name: Go live GraphQL tests
+          path: gotestsum/graphql-live.json
+          reporter: golang-json
+          fail-on-error: false
 
       - name: Check race cache time budget
         id: cache-budget
@@ -1224,6 +1337,31 @@ jobs:
           rm -rf internal/web/dist
           cp -r frontend/dist internal/web/dist
 
+      # Only main saves these caches, once a day per key. The module cache is the
+      # one the race jobs save.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build E2E server
         if: github.event_name == 'merge_group' || needs.detect_changes.outputs.backend == 'true' || needs.detect_changes.outputs.frontend == 'true' || needs.detect_changes.outputs.e2e == 'true'
         env:
@@ -1233,7 +1371,20 @@ jobs:
 
       - name: Build production binary for the merge queue
         if: github.event_name == 'merge_group'
+        env:
+          # Release builds use the same setting, and it shares the packages
+          # compiled for the E2E server.
+          CGO_ENABLED: "0"
         run: go build -o kenn-forge ./cmd/kenn-forge
+
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
       - name: Upload frontend
         uses: actions/upload-artifact@v7.0.2
@@ -1278,7 +1429,32 @@ jobs:
           rm -rf internal/web/dist
           cp -r frontend/dist internal/web/dist
 
+      # build-e2e saves this cache on main.
+      - id: go-cache-date
+        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go module cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/go/pkg/mod
+          key: go-race-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Restore Go build cache
+        uses: actions/cache/restore@v6.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: ~/.cache/go-build
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.go-cache-date.outputs.date }}
+          restore-keys: |
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build binary
+        env:
+          CGO_ENABLED: "0"
         run: go build -o kenn-forge ./cmd/kenn-forge
 
   e2e-mock:

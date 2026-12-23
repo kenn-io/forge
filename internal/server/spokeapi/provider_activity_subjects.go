@@ -114,8 +114,9 @@ func FilterActivitySubjectsByIdentity(
 	}
 }
 
-// ApplyHubActivitySubjectState applies the hub's repository privacy to every
-// subject and its draft and merge queue state to pull request subjects. A spoke can hold a
+// ApplyHubActivitySubjectState applies the hub's repository privacy, title, state, and
+// author to every subject and its draft and merge queue state to pull request subjects.
+// A field the hub does not report keeps its local value. A spoke can hold a
 // workspace for an item it has no current local row for, so only the hub
 // knows those facts.
 func (s *HubProviderSource) ApplyHubActivitySubjectState(
@@ -153,7 +154,10 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 		if workspace.RepoPrivate != nil {
 			activity.Subject.RepoPrivate = workspace.RepoPrivate
 		}
-		// State and author decide the State and Bots filters; the hub owns both.
+		// These decide the search and the State, Bots, and author filters; the hub owns them.
+		if workspace.MRTitle != nil {
+			activity.Subject.Title = *workspace.MRTitle
+		}
 		if workspace.MRState != nil {
 			activity.Subject.State = *workspace.MRState
 		}

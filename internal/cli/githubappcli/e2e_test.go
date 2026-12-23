@@ -518,7 +518,7 @@ func TestInstallRejectsRecordedInstallWithoutRepositorySelection(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `repository_selection = "all"`+"\n", "", 1)
+	broken := strings.Replace(string(raw), "repository_selection = 'all'\n", "", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 
@@ -684,7 +684,7 @@ func TestDeleteOpensSettingsForRepairInvalidConfig(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `installation_account = "kenn-io"`, `installation_account = "other-org"`, 1)
+	broken := strings.Replace(string(raw), "installation_account = 'kenn-io'", "installation_account = 'other-org'", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 
@@ -1303,7 +1303,7 @@ func TestOpenOpensSettingsForRepairInvalidConfig(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `installation_account = "kenn-io"`, `installation_account = "other-org"`, 1)
+	broken := strings.Replace(string(raw), "installation_account = 'kenn-io'", "installation_account = 'other-org'", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 

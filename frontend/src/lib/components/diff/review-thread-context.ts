@@ -67,8 +67,12 @@ export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): R
   return threads;
 }
 
+export function reviewSideFromValue(side: string): "left" | "right" {
+  return side.toLowerCase() === "left" ? "left" : "right";
+}
+
 export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
-  return thread.side.toLowerCase() === "left" ? "left" : "right";
+  return reviewSideFromValue(thread.side);
 }
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
@@ -95,12 +99,8 @@ function lineNumberForSide(line: DiffLine, side: "left" | "right"): number | und
   return side === "left" ? line.old_num : line.new_num;
 }
 
-function pathMatches(thread: ReviewThread, filePath: string, oldPath: string): boolean {
-  return (
-    thread.path === filePath ||
-    thread.path === oldPath ||
-    (!!thread.old_path && !!oldPath && thread.old_path === oldPath)
-  );
+function oldPathMatches(thread: ReviewThread, oldPath: string): boolean {
+  return thread.path === oldPath || (!!thread.old_path && !!oldPath && thread.old_path === oldPath);
 }
 
 export function reviewThreadContext(diff: DiffResult | null | undefined, thread: ReviewThread): ReviewThreadContext {
@@ -111,8 +111,13 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
     outdated: true,
   };
   if (!diff) return fallback;
+  if (reviewThreadSnapshotState(thread, diff.diff_head_sha) === "stale") return fallback;
 
-  const file = diff.files.find((item) => pathMatches(thread, item.path, item.old_path));
+  // Git reports the source of a copy as its old path, so an old path can also
+  // match the copy.
+  const file =
+    diff.files.find((item) => item.path === thread.path) ??
+    diff.files.find((item) => oldPathMatches(thread, item.old_path));
   if (!file || file.is_binary) return fallback;
 
   const side = reviewThreadTargetSide(thread);

@@ -42,7 +42,7 @@ func TestLoadOrCreateUpgradesTextRepositoryIDs(t *testing.T) {
 	t.Setenv("KENN_FORGE_HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(os.WriteFile(path, []byte(`
-[[repos]]
+[[repos]] # pinned widgets
 owner = "acme"
 name = "widgets"
 platform_repo_id = "R_kgDOR00v_A"
@@ -90,6 +90,7 @@ repo_path = "acme/tools"
 
 	saved, err := os.ReadFile(path)
 	require.NoError(err)
+	assert.Contains(string(saved), "# pinned widgets")
 	assert.NotContains(string(saved), `platform_repo_id = "`)
 	reloaded, err := Load(path)
 	require.NoError(err)

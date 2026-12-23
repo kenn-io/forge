@@ -48,7 +48,7 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 	event := platformdb.DBIssueEvent(issueID, providerEvent)
 	// Preserve the established best-effort local write: provider success is
 	// authoritative and the next detail sync can recover a failed cache write.
-	_ = s.db.UpsertIssueEvents(ctx, []db.IssueEvent{event})
+	_ = s.db.AddPostedIssueComment(ctx, event)
 	return &postIssueCommentOutput{Status: http.StatusCreated, Body: event}, nil
 }
 

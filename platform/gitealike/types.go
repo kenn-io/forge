@@ -246,11 +246,13 @@ type ReviewDTO struct {
 }
 
 type CommitDTO struct {
-	SHA        string
-	AuthorName string
-	Message    string
-	URL        string
-	Created    time.Time
+	SHA string
+	// AuthorLogin is empty when the server matched no account to the author.
+	AuthorLogin string
+	AuthorName  string
+	Message     string
+	URL         string
+	Created     time.Time
 }
 
 type ReleaseDTO struct {
@@ -259,6 +261,7 @@ type ReleaseDTO struct {
 	Title       string
 	HTMLURL     string
 	Target      string
+	Draft       bool
 	Prerelease  bool
 	PublishedAt *time.Time
 	CreatedAt   time.Time

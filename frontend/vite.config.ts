@@ -1,7 +1,8 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { brotliCompressSync, constants } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { svelteTesting } from "@testing-library/svelte/vite";
 import { defaultClientConditions, searchForWorkspaceRoot, type Plugin, type ProxyOptions, type UserConfig } from "vite";
@@ -56,18 +57,21 @@ function precompressAssets(): Plugin {
     name: "kenn-forge-precompress-assets",
     apply: "build",
     enforce: "post",
-    writeBundle(options, bundle) {
-      if (!options.dir) this.error("Asset precompression requires an output directory");
-      for (const fileName of Object.keys(bundle)) {
-        if (!/^assets\/.*\.(?:css|html|js|json|mjs|svg|txt|xml)$/.test(fileName)) continue;
-        // Vite's generateBundle hooks still rewrite preload URLs. Compress the final files.
-        const assetPath = path.join(options.dir, fileName);
-        const body = readFileSync(assetPath);
-        writeFileSync(
-          `${assetPath}.br`,
-          brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }),
-        );
-      }
+    async writeBundle(options, bundle) {
+      const dir = options.dir ?? this.error("Asset precompression requires an output directory");
+      const compress = promisify(brotliCompress);
+      const compressible = Object.keys(bundle).filter((fileName) =>
+        /^assets\/.*\.(?:css|html|js|json|mjs|svg|txt|xml)$/.test(fileName),
+      );
+      // zlib's thread pool compresses these in parallel; it is most of the build's time.
+      await Promise.all(
+        compressible.map(async (fileName) => {
+          // Vite's generateBundle hooks still rewrite preload URLs. Compress the final files.
+          const assetPath = path.join(dir, fileName);
+          const body = readFileSync(assetPath);
+          writeFileSync(`${assetPath}.br`, await compress(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+        }),
+      );
     },
   };
 }
@@ -173,7 +177,7 @@ export function webSocketDebugEnabled(env: Record<string, string | undefined> = 
 }
 
 export function resolveBrowserTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {
-  return env.CI ? 2 : undefined;
+  return env.CI ? 4 : undefined;
 }
 
 export function resolveUnitTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {

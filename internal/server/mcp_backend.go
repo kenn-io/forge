@@ -53,7 +53,31 @@ func (b mcpBackend) localIssues() (*issueapi.Handler, error) {
 	return b.server.issueAPI, nil
 }
 
-func (b mcpBackend) ListRepositories(ctx context.Context) ([]mcpserver.RepositorySummary, error) {
+func (b mcpBackend) ListRepositories(
+	ctx context.Context, opts mcpserver.RepositoryListOptions,
+) ([]mcpserver.RepositorySummary, error) {
+	if b.server.providerSource == nil && b.server.syncer == nil {
+		return nil, mcpapi.McpBackendError(httpapi.ServiceUnavailable(
+			"repositories are not available on this server",
+		))
+	}
+	if !opts.IncludeSummaries {
+		var repos []db.Repo
+		var err error
+		if b.server.providerSource != nil {
+			repos, err = b.server.providerSource.ListVisibleRepos(ctx)
+		} else {
+			repos, err = b.server.activityapi.ListVisibleRepos(ctx)
+		}
+		if err != nil {
+			return nil, mcpapi.McpBackendError(err)
+		}
+		out := make([]mcpserver.RepositorySummary, len(repos))
+		for i := range repos {
+			out[i].Repository = mcpapi.RepositoryIdentityFromRepo(repos[i])
+		}
+		return out, nil
+	}
 	var (
 		rows []itemapi.RepoSummaryResponse
 		err  error
@@ -61,11 +85,6 @@ func (b mcpBackend) ListRepositories(ctx context.Context) ([]mcpserver.Repositor
 	if b.server.providerSource != nil {
 		rows, err = b.server.providerSource.ListRepositorySummaries(ctx)
 	} else {
-		if b.server.syncer == nil {
-			return nil, mcpapi.McpBackendError(httpapi.ServiceUnavailable(
-				"repositories are not available on this server",
-			))
-		}
 		rows, err = b.server.activityapi.ListRepoSummariesService(ctx)
 	}
 	if err != nil {

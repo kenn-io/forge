@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -110,6 +110,11 @@ async function switchToEngineering(): Promise<void> {
   await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
   await page.getByRole("option", { name: "Engineering" }).click();
 }
+
+// These drive the file list and the open note together, which needs a wide workspace.
+beforeEach(async () => {
+  await page.viewport(1280, 900);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();

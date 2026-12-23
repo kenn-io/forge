@@ -164,6 +164,38 @@ func TestUpsertRepoOverviewClearsTimelineWhenReleaseChangesWithoutCloneData(t *t
 	assert.Nil(overview.TimelineUpdatedAt)
 }
 
+func TestUpsertRepoOverviewClearsTimelineWhenTagMovesWithoutCloneData(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+
+	d := openTestDB(t)
+	ctx := t.Context()
+	repoID := insertTestRepo(t, d, "acme", "widgets")
+	timelineUpdatedAt := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	require.NoError(d.UpsertRepoOverview(ctx, repoID, RepoOverview{
+		LatestRelease:       &RepoRelease{TagName: "nightly", TargetCommitish: "aaa"},
+		CommitsSinceRelease: new(1),
+		CommitTimeline:      []RepoCommitTimelinePoint{{SHA: "bbb", CommittedAt: timelineUpdatedAt}},
+		TimelineUpdatedAt:   &timelineUpdatedAt,
+	}))
+
+	require.NoError(d.UpsertRepoOverview(ctx, repoID, RepoOverview{
+		LatestRelease: &RepoRelease{TagName: "nightly", TargetCommitish: "bbb"},
+	}))
+
+	summaries, err := d.ListRepoSummaries(ctx)
+	require.NoError(err)
+	require.Len(summaries, 1)
+	overview := summaries[0].Overview
+	require.NotNil(overview.LatestRelease)
+	assert.Equal("bbb", overview.LatestRelease.TargetCommitish)
+	assert.Nil(overview.CommitsSinceRelease)
+	assert.Empty(overview.CommitTimeline)
+	assert.Nil(overview.TimelineUpdatedAt)
+}
+
 func TestListRepoSummariesHidesRemovedUpstreamItems(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

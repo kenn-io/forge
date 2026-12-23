@@ -241,6 +241,55 @@ func TestNotificationsListFiltersSearchAndPriority(t *testing.T) {
 	assert.Equal("mention", items[0].PlatformNotificationID)
 }
 
+func TestNotificationSearchMatchesPunctuationLiterally(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	seedNotificationRepo(t, d)
+	// Oldest first, so the default order lists them in reverse.
+	threads := []struct{ id, title string }{
+		{"10", "Reduce build_time by 50%"},
+		{"11", "Reduce build-time by 500 ms"},
+		{"12", "Update docs"},
+		{"13", `Escape C:\tmp paths`},
+	}
+	for i, thread := range threads {
+		n := notificationFixture(thread.id, "mention", baseTime().Add(time.Duration(i)*time.Minute))
+		n.SubjectTitle = thread.title
+		require.NoError(t, d.UpsertNotifications(t.Context(), []Notification{n}))
+	}
+
+	for _, tc := range []struct {
+		search string
+		want   []string
+	}{
+		{"build_time", []string{"10"}},
+		{"BUILD_TIME", []string{"10"}},
+		{"50%", []string{"10"}},
+		{"%", []string{"10"}},
+		{"_", []string{"10"}},
+		{`\`, []string{"13"}},
+		{"500 ms", []string{"11"}},
+		{"reduce", []string{"11", "10"}},
+	} {
+		t.Run(tc.search, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for offset := range threads {
+				page, err := d.ListNotifications(t.Context(), ListNotificationsOpts{Search: tc.search, Limit: 1, Offset: offset})
+				require.NoError(t, err)
+				for _, n := range page {
+					got = append(got, n.PlatformNotificationID)
+				}
+			}
+			assert.Equal(t, tc.want, got)
+
+			summary, err := d.NotificationSummary(t.Context(), ListNotificationsOpts{Search: tc.search})
+			require.NoError(t, err)
+			assert.Equal(t, len(tc.want), summary.Unread)
+		})
+	}
+}
+
 func TestNotificationSummaryIgnoresListState(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

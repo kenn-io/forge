@@ -1,5 +1,6 @@
 <script lang="ts">
   import { sharedStoredText } from "../../utils/stored-text.js";
+  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Download from "@lucide/svelte/icons/download";
   import FileText from "@lucide/svelte/icons/file-text";
   import MoreHorizontal from "@lucide/svelte/icons/more-horizontal";
@@ -30,6 +31,7 @@
   } from "../../api/docs/types";
   import PublishDocsDialog from "./PublishDocsDialog.svelte";
   import { buildFolderIndex, type FolderIndex } from "../../api/docs/folderLinks";
+  import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
   import { docsHref } from "../../api/docs/route.js";
   import { withBasePath } from "../../stores/router.svelte.js";
   import { onDestroy, untrack } from "svelte";
@@ -147,8 +149,8 @@
   let loadingDoc = $state(false);
   // On direct navigation, refresh, or open-in-new-tab the target heading
   // arrives only in window.location.hash — in-app clicks route it through
-  // selectDoc instead, and the router rebuilds the URL without a fragment,
-  // so this seed only fires for the initial load. The anchor is one-shot:
+  // selectDoc instead, so the hash is only read on the initial load and on
+  // Back/Forward. The anchor is one-shot:
   // DocMarkdownView fires onAnchorConsumed once it scrolls, clearing this
   // so a later folder switch / landing auto-open can't reuse the stale
   // anchor on an unrelated doc with a matching heading id.
@@ -158,12 +160,7 @@
     if (typeof window === "undefined") return null;
     const hash = window.location.hash;
     if (!hash || hash === "#") return null;
-    const raw = hash.slice(1);
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
+    return decodeURIComponentSafe(hash.slice(1));
   }
   let headings: HeadingEntry[] = $state([]);
   let activeHeadingID: string | null = $state(null);
@@ -206,6 +203,9 @@
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
   // An open edit stays on screen under its own file wherever the route goes.
   let shown = $derived(editing && editTarget ? editTarget : route);
+  // A section change replaces the route; these keep the document from rendering again.
+  let shownFolder = $derived(shown.folder);
+  let shownDoc = $derived(shown.doc);
 
   // Names a file, with its folder when the sidebar shows another one.
   function fileLabel(file: { folder: string | null; doc: string | null }): string | null {
@@ -411,14 +411,26 @@
     loadGitStatus(folderID);
   });
 
+  // The width the styles below switch at. An unmeasured workspace (0) isn't
+  // narrow.
+  function isNarrow(): boolean {
+    const width = workspaceRoot?.getBoundingClientRect().width ?? 0;
+    return width > 0 && width < 640;
+  }
+
   // When the tree finishes loading and no doc is selected, look for a
   // root-level landing page (README.md / index.md / either casing) and
   // auto-open it with replaceState so the URL doesn't accumulate dead
-  // history entries from folder visits.
+  // history entries from folder visits. A narrow workspace shows the file
+  // list instead, and widening it later doesn't open the page.
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
+    // Left before the files loaded: opening a page would pull the reader back,
+    // and a hidden workspace has no width. Decide once Docs is shown again.
+    if (workspaceRoot?.closest("[hidden]")) return;
     autoOpenedFor = route.folder;
+    if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
     onRouteChange(
@@ -715,6 +727,7 @@
               docContent = null;
               docContentKey = null;
               docError = failure.message || "Failed to load document";
+              pendingAnchor = null;
             }),
           onSuccess: (content) =>
             Effect.sync(() => {
@@ -758,15 +771,16 @@
 
   function selectDoc(relPath: string, anchor?: string) {
     pendingAnchor = anchor ?? null;
-    if (relPath === route.doc) {
-      // Already viewing this doc — just scroll to the anchor if requested.
-      return;
-    }
-    onRouteChange({ mode: "docs", folder: route.folder, doc: relPath });
+    const next: DocsRoute = { mode: "docs", folder: route.folder, doc: relPath, anchor };
+    if (relPath !== route.doc) onRouteChange(next);
+    // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
+    else if (anchor) onRouteChange(next, { replace: true });
   }
 
-  function selectHeading(id: string) {
-    pendingAnchor = id;
+  // A narrow workspace shows the note or the file list, never both. This is the
+  // note's way back to the list.
+  function showFileList(): void {
+    onRouteChange({ mode: "docs", folder: route.folder, doc: null });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -1488,7 +1502,9 @@
   }
 </script>
 
-<div class="docs-workspace" bind:this={workspaceRoot}>
+<svelte:window onpopstate={() => (pendingAnchor = readInitialAnchor())} />
+
+<div class="docs-workspace" class:docs-workspace--doc={Boolean(shownDoc)} bind:this={workspaceRoot}>
   <div class="docs-list">
     <div class="list-header">
       {#if folders.length > 0}
@@ -1603,7 +1619,15 @@
   </div>
 
   <section class="docs-detail" aria-label="Document">
-    {#if !shown.folder}
+    {#if shownDoc}
+      <div class="doc-back">
+        <button type="button" class="doc-back__button" aria-label="Back to files" onclick={showFileList}>
+          <ArrowLeft size={20} strokeWidth={2} aria-hidden="true" />
+          <strong>Files</strong>
+        </button>
+      </div>
+    {/if}
+    {#if !shownFolder}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         {#if foldersError}
@@ -1614,7 +1638,7 @@
           <p>Pick a folder to get started.</p>
         {/if}
       </div>
-    {:else if !shown.doc}
+    {:else if !shownDoc}
       <div class="empty">
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
@@ -1739,8 +1763,8 @@
             <DocMarkdownView
               source={docContent}
               options={{
-                folderID: shown.folder,
-                currentDocPath: shown.doc,
+                folderID: shownFolder,
+                currentDocPath: shownDoc,
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
@@ -1752,7 +1776,7 @@
               onAnchorConsumed={() => (pendingAnchor = null)}
             />
           </div>
-          <DocOutline {headings} activeId={activeHeadingID} onSelect={selectHeading} />
+          <DocOutline {headings} activeId={activeHeadingID} onSelect={(id) => route.doc && selectDoc(route.doc, id)} />
         {/if}
       </article>
     {/if}
@@ -1961,10 +1985,11 @@
 
 <style>
   .docs-workspace {
+    container-type: inline-size;
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 280px minmax(360px, 1fr);
+    grid-template-columns: min(280px, 40%) minmax(0, 1fr);
     overflow: hidden;
   }
 
@@ -2329,6 +2354,76 @@
     gap: var(--space-4);
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  /* The narrowed phone column wraps the folder buttons instead of clipping them. */
+  @media (max-width: 760px) {
+    .list-header,
+    .folder-actions {
+      flex-wrap: wrap;
+    }
+    .folder-actions {
+      flex-shrink: 1;
+    }
+    .list-header :global(.folder-select) {
+      min-width: 0;
+    }
+  }
+
+  .doc-back {
+    display: none;
+  }
+
+  /* Too narrow to read a note beside the list: show one of them at full width.
+     The other is only made invisible, so the file tree keeps its scroll. */
+  @container (width < 640px) {
+    .docs-list,
+    .docs-detail {
+      grid-area: 1 / 1 / -1 / -1;
+      min-height: 0;
+    }
+    .docs-list {
+      border-right: 0;
+    }
+    .docs-workspace--doc .docs-list,
+    .docs-workspace:not(.docs-workspace--doc) .docs-detail {
+      visibility: hidden;
+    }
+    .docs-detail {
+      flex-direction: column;
+    }
+    /* Matches the back bar on the phone PR and issue pages. */
+    .doc-back {
+      flex: 0 0 auto;
+      min-height: 3.5rem;
+      display: flex;
+      align-items: center;
+      padding: 0.375rem 0.625rem;
+      border-bottom: thin solid var(--border-default);
+      background: var(--bg-surface);
+    }
+    .doc-back__button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 2.75rem;
+      /* Puts the arrow's tip on the left edge of the file name below. */
+      padding: 0 0.1875rem;
+      border: 0;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      cursor: pointer;
+    }
+    .doc-back__button:focus-visible {
+      outline: 2px solid var(--accent-blue);
+      outline-offset: 2px;
+    }
+    .doc-back__button strong {
+      color: var(--text-primary);
+      font-size: var(--font-size-md);
+    }
   }
 
   @media (max-width: 900px) {

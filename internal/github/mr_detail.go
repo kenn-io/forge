@@ -205,7 +205,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 		ciHeadSHA = fullPR.GetHead().GetSHA()
 	}
 	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, number, ciRulesBranch(normalized), ciHeadSHA,
+		ctx, repo, mrID, revision, normalized,
 	)
 	calls += ciRefreshCalls
 	if err != nil {
@@ -372,10 +372,10 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 	}
 	pending := existing.CIHadPending
-	if (existing.CIHadPending || ciHasWorkflowRunEntry(existing.CIChecksJSON)) && existing.PlatformHeadSHA != "" {
+	if (existing.CIHadPending || ciRulesUnread(existing) || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
+		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
-			ctx, repo, existing.ID, existing.SnapshotRevision,
-			number, ciRulesBranch(existing), existing.PlatformHeadSHA,
+			ctx, repo, existing.ID, existing.SnapshotRevision, existing,
 		)
 		calls += ciRefreshCalls
 		if err != nil {
@@ -527,7 +527,16 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	livenessHeadSHA string,
 ) (int, bool, error) {
 	calls := 0
-	events, err := reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	var events []platform.MergeRequestEvent
+	var requestedReviewers []string
+	var err error
+	if reviewerReader, ok := reader.(platform.MergeRequestReviewerEventReader); ok {
+		events, requestedReviewers, err = reviewerReader.ListMergeRequestEventsWithReviewers(
+			ctx, platformRepoRef(repo), number,
+		)
+	} else {
+		events, err = reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	}
 	calls++
 	if err != nil && !errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, false, fmt.Errorf("list MR events for #%d: %w", number, err)
@@ -569,6 +578,12 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		)
 		if commitErr != nil {
 			return calls, false, fmt.Errorf("replace provider MR events for #%d: %w", number, commitErr)
+		}
+		if applied && requestedReviewers != nil {
+			applied, err = s.db.UpdateMergeRequestReviewersSnapshot(ctx, mrID, expectedRevision, requestedReviewers)
+			if err != nil {
+				return calls, false, fmt.Errorf("store requested reviewers for MR #%d: %w", number, err)
+			}
 		}
 		if !applied {
 			return calls, false, errParentSnapshotAdvanced

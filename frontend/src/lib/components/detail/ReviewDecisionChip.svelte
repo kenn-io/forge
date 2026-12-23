@@ -53,8 +53,9 @@
       { state: string; createdMs: number }
     >();
     for (const event of reviewEvents) {
-      if (event.EventType !== "review" || !event.Author) continue;
-      const state = event.Summary.toUpperCase();
+      const reset = event.EventType === "approval_reset";
+      if ((event.EventType !== "review" && !reset) || !event.Author) continue;
+      const state = reset ? "DISMISSED" : event.Summary.toUpperCase();
       if (
         state !== "APPROVED" &&
         state !== "CHANGES_REQUESTED" &&

@@ -59,11 +59,12 @@ func OpenPreparedAt(tb testing.TB, path string) *db.DB {
 }
 
 // OpenWithMigrationsAt opens path through the production migration path for
-// tests that specifically exercise migration or startup repair behavior.
+// tests that specifically exercise migration or startup repair behavior. Only
+// syncing commits to disk is off.
 func OpenWithMigrationsAt(tb testing.TB, path string) *db.DB {
 	tb.Helper()
 
-	database, err := db.Open(path)
+	database, err := db.OpenEphemeral(path)
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = database.Close() })
 	return database
@@ -75,7 +76,7 @@ func templateBytes(tb testing.TB) []byte {
 	templateCache.once.Do(func() {
 		templateCache.buildCount.Add(1)
 		path := filepath.Join(tb.TempDir(), "template.db")
-		database, err := db.Open(path)
+		database, err := db.OpenEphemeral(path)
 		if err != nil {
 			templateCache.initErr = err
 			return

@@ -190,7 +190,7 @@ func (s *Syncer) persistMergedTransitionEvent(
 	if mergedBy == nil {
 		return false, nil
 	}
-	return s.persistMergedActorEvent(ctx, mrID, expectedRevision, mergedBy.GetLogin(), mergedAt)
+	return s.persistMergedActorEvent(ctx, mrID, expectedRevision, platformgithub.ActorLogin(mergedBy), mergedAt)
 }
 
 func (s *Syncer) persistMergedActorEvent(
@@ -257,6 +257,10 @@ func (s *Syncer) fetchAndUpdateClosedMergeRequest(
 		return fmt.Errorf("get stored closed MR #%d: %w", number, err)
 	}
 	CarryMergeRequestDerivedFields(normalized, existing)
+	if repoPlatform(repo) == platform.KindGitLab {
+		normalized.ReviewDecision = mr.ReviewDecision
+		normalized.ReviewDecisionObservedAt = &requestedAt
+	}
 	mrID, revision, accepted, err := s.CommitMergeRequestParentSnapshot(ctx, repo, normalized)
 	if err != nil {
 		return fmt.Errorf("upsert closed MR #%d: %w", number, err)

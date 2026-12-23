@@ -1892,11 +1892,7 @@ describe("activity store workspace activity", () => {
 
   it("keeps filters omitted from a partial Activity link", () => {
     const store = makeStore();
-    window.history.replaceState(
-      null,
-      "",
-      "/?hide_bots=only&labels=docs&attributes=approved&starred=1",
-    );
+    window.history.replaceState(null, "", "/?hide_bots=only&labels=docs&attributes=approved&starred=1");
     store.syncFromURL();
     window.history.replaceState(null, "", "/?hide_drafts=1");
     store.syncFromURL();

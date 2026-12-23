@@ -1620,3 +1620,31 @@ test("jumps from a draft comment to a line that is not drawn", async ({ page }) 
   await expect(diffLine(page, 400)).toBeInViewport();
   await expect(page.locator(".inline-draft-comment")).toBeInViewport();
 });
+
+test("expands a collapsed file when jumping to one of its lines", async ({ page }) => {
+  await mockInlineReviewAPI(page, baseCapabilities, "github", "github.com", longFileDiffResponse, undefined, {
+    detailEvents: [],
+    initialDraftComments: [
+      {
+        id: "draft-1",
+        body: "Please cover this line.",
+        path: "src/main.ts",
+        side: "right",
+        line: 400,
+        new_line: 400,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const fileToggle = page.locator(".diff-area .file-header [aria-expanded]");
+  await fileToggle.click();
+  await expect(fileToggle).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("region", { name: "Draft review comments" }).locator(".draft-jump").click();
+
+  await expect(diffLine(page, 400)).toBeInViewport();
+});

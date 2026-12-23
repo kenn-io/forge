@@ -82,7 +82,7 @@
 
   let diffArea: HTMLDivElement | undefined = $state();
   let diffContent: HTMLDivElement | undefined = $state();
-  let diffVirtualizer: DiffLineVirtualizer | undefined = $state.raw();
+  let diffVirtualizer: DiffLineVirtualizer | undefined = $state();
   let scrollClearExecution: AppExecution<void, never> | undefined;
   let scrollRestoreExecution: AppExecution<void, never> | undefined;
   let scrollTargetExecution: AppExecution<void, never> | undefined;
@@ -431,6 +431,11 @@
       scrollTargetRun !== run ||
       !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
     ) return;
+
+    // A collapsed file has no lines to jump to.
+    if (target.line != null && diffStore.isFileCollapsed(owner, name, number, target.path)) {
+      diffStore.toggleFileCollapsed(owner, name, number, target.path);
+    }
 
     const requiredVisibleFrames = target.line == null
       ? requiredFileTargetVisibleFrames

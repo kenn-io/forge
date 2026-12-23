@@ -545,7 +545,7 @@ func newApproval401Server(t *testing.T, approved, allowNote, lookupFails bool) *
 			}
 			writeJSON(w, fmt.Sprintf(`{"user_has_approved":%t}`, approved))
 		default:
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			assert.Failf(t, "unexpected request", "%s %s", r.Method, r.URL)
 			http.NotFound(w, r)
 		}
 	}))

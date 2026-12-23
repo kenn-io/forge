@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,12 @@ import (
 )
 
 const (
+	providerRateLimited  = "rate limit exceeded"
+	providerUnreachable  = "the provider could not be reached"
+	providerServerError  = "the provider returned a server error"
+	providerUnauthorized = "the provider rejected the credential"
+	providerForbidden    = "the provider denied access"
+
 	// providerStartRetryInitial is the first wait after a transient start
 	// failure that names no retry time; each later failure doubles it.
 	providerStartRetryInitial = 30 * time.Second
@@ -55,12 +62,12 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 	}
 	if rateErr, ok := errors.AsType[*gh.RateLimitError](err); ok {
 		return providerStartFailure{
-			transient: true, reason: "rate limit exceeded",
+			transient: true, reason: providerRateLimited,
 			resetAt: rateErr.Rate.Reset.UTC(),
 		}
 	}
 	if abuseErr, ok := errors.AsType[*gh.AbuseRateLimitError](err); ok {
-		failure := providerStartFailure{transient: true, reason: "rate limit exceeded"}
+		failure := providerStartFailure{transient: true, reason: providerRateLimited}
 		if abuseErr.RetryAfter != nil {
 			failure.resetAt = now.Add(*abuseErr.RetryAfter)
 		}
@@ -68,7 +75,7 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 	}
 	if statusErr, ok := errors.AsType[*githubapp.StatusError](err); ok {
 		if resetAt := statusErr.RetryDeadline(now); !resetAt.IsZero() {
-			return providerStartFailure{transient: true, reason: "rate limit exceeded", resetAt: resetAt}
+			return providerStartFailure{transient: true, reason: providerRateLimited, resetAt: resetAt}
 		}
 		return classifyProviderStatus(statusErr.StatusCode)
 	}
@@ -80,14 +87,14 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 	}
 	if platformErr, ok := errors.AsType[*platform.Error](err); ok &&
 		platformErr.Code == platform.ErrCodeRateLimited {
-		failure := providerStartFailure{transient: true, reason: "rate limit exceeded"}
+		failure := providerStartFailure{transient: true, reason: providerRateLimited}
 		if platformErr.ResetAt != nil {
 			failure.resetAt = *platformErr.ResetAt
 		}
 		return failure
 	}
 	if platform.Unreachable(err) {
-		return providerStartFailure{transient: true, reason: "the provider could not be reached"}
+		return providerStartFailure{transient: true, reason: providerUnreachable}
 	}
 	return providerStartFailure{reason: "it failed to start"}
 }
@@ -95,13 +102,13 @@ func classifyProviderStartFailure(err error, now time.Time) providerStartFailure
 func classifyProviderStatus(status int) providerStartFailure {
 	switch {
 	case status == http.StatusTooManyRequests:
-		return providerStartFailure{transient: true, reason: "rate limit exceeded"}
+		return providerStartFailure{transient: true, reason: providerRateLimited}
 	case status >= http.StatusInternalServerError:
-		return providerStartFailure{transient: true, reason: "the provider returned a server error"}
+		return providerStartFailure{transient: true, reason: providerServerError}
 	case status == http.StatusUnauthorized:
-		return providerStartFailure{reason: "the provider rejected the credential"}
+		return providerStartFailure{reason: providerUnauthorized}
 	case status == http.StatusForbidden:
-		return providerStartFailure{reason: "the provider denied access"}
+		return providerStartFailure{reason: providerForbidden}
 	default:
 		return providerStartFailure{reason: "it failed to start"}
 	}
@@ -180,7 +187,35 @@ func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.
 	if !ok {
 		return "", errors.New("provider does not support account lookup")
 	}
-	return resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+	login, err := resolver.AuthenticatedUser(ctx, platform.RepoRef{})
+	if err != nil {
+		return "", accountLookupError(err)
+	}
+	return login, nil
+}
+
+// Never include provider text in the response or log. Both can outlive the token.
+func accountLookupError(err error) error {
+	message := "Forge couldn’t verify the token. Check the host and token, then try again."
+	switch classifyProviderStartFailure(err, time.Now()).reason {
+	case providerUnauthorized:
+		message = "Bad credentials (401). Check that the token is correct and hasn’t expired."
+	case providerForbidden:
+		message = "Access denied (403). Check the token’s permissions."
+		if response, ok := errors.AsType[*gh.ErrorResponse](err); ok && response.Response != nil &&
+			(strings.HasPrefix(response.Response.Header.Get("X-GitHub-SSO"), "required") ||
+				strings.Contains(response.Message, "SAML enforcement")) {
+			message = "Your organization requires SAML single sign-on (403). Authorize this token for the organization on GitHub."
+		}
+	case providerRateLimited:
+		message = "Rate limit exceeded. Try again later."
+	case providerServerError:
+		message = "The provider returned a server error. Try again later."
+	case providerUnreachable:
+		message = "Forge couldn’t reach the provider. Check the host and your network connection."
+	}
+	slog.Warn("account validation failed", "reason", message)
+	return httpapi.BadRequest(httpapi.CodeBadRequest, message, nil)
 }
 
 func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, owner, token string) (string, error) {
@@ -189,9 +224,12 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 		resolver = github.HTTPIdentityResolver{}
 	}
 	identity, _, err := resolver.ResolvePAT(ctx, host, github.StaticTokenSource(token))
+	if err != nil {
+		return "", accountLookupError(err)
+	}
 	// An organization token may belong to another GitHub user, as one in
 	// config.toml may.
-	if err == nil && owner == "" && r.git != nil {
+	if owner == "" && r.git != nil {
 		r.git.routesMu.RLock()
 		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
 		r.git.routesMu.RUnlock()
@@ -199,7 +237,7 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account, so Forge did not save it. To switch accounts, update the GitHub credential Forge uses at startup before restarting.", nil)
 		}
 	}
-	return identity.Login, err
+	return identity.Login, nil
 }
 
 // begin records host's start failure on the syncer. When the failure can

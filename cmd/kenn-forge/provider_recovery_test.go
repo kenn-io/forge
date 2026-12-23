@@ -513,3 +513,35 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	_, err = routes.FallbackSource(host).Token(t.Context())
 	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
 }
+
+func TestValidateAccountExplainsLookupFailure(t *testing.T) {
+	t.Parallel()
+	refused := func(status int, message, sso string) error {
+		header := http.Header{}
+		header.Set("X-GitHub-SSO", sso)
+		return &gh.ErrorResponse{Response: &http.Response{StatusCode: status, Header: header}, Message: message + " private-token"}
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"invalid token", refused(401, "", ""), "401"},
+		{"permissions", refused(403, "", ""), "permissions"},
+		{"single sign-on header", refused(403, "", "required; url=private-token"), "SAML"},
+		{"single sign-on message", refused(403, "Resource protected by organization SAML enforcement.", ""), "SAML"},
+		{"rate limit", &gh.RateLimitError{Message: "private-token"}, "Rate limit"},
+		{"too many requests", refused(429, "", ""), "Rate limit"},
+		{"server error", refused(502, "", ""), "server error"},
+		{"timeout", context.DeadlineExceeded, "network connection"},
+		{"unknown", errors.New("private-token"), "verify the token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}, errs: []error{tc.err}}}
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "", "private-token")
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "private-token")
+		})
+	}
+}

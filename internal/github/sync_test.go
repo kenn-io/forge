@@ -791,12 +791,12 @@ func TestSyncRepoListsDuringInitialClone(t *testing.T) {
 	select {
 	case <-routes.started:
 	case <-time.After(5 * time.Second):
-		t.Fatal("clone did not start")
+		require.FailNow(t, "clone did not start")
 	}
 	select {
 	case <-refresh:
 	case <-time.After(5 * time.Second):
-		t.Fatal("list was not published during clone")
+		require.FailNow(t, "list was not published during clone")
 	}
 	id := requireSyncActivityRepoRow(t, f.DB).ID
 	get := func() *db.MergeRequest {

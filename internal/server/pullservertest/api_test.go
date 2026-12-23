@@ -281,6 +281,7 @@ func TestE2ELargeRepoSkipsGraphQLAndUsesConditionalPRDetail(t *testing.T) {
 			CreatedAt:       unchangedAt,
 			UpdatedAt:       unchangedAt,
 			LastActivityAt:  unchangedAt,
+			CIObservedAt:    &detailFetchedAt,
 			DetailFetchedAt: &detailFetchedAt,
 		})
 		require.NoError(err)
@@ -431,7 +432,7 @@ func TestE2EConditionalPRDetailRefreshesInlineModerationThroughAPI(t *testing.T)
 			HeadBranch: fmt.Sprintf("feature-%d", number), BaseBranch: "main",
 			PlatformHeadSHA: fmt.Sprintf("head-%d", number), CreatedAt: now, UpdatedAt: now,
 			PlatformBaseSHA: "base123", MergeableState: "clean",
-			LastActivityAt: now, DetailFetchedAt: detailFetchedAt,
+			LastActivityAt: now, CIObservedAt: detailFetchedAt, DetailFetchedAt: detailFetchedAt,
 		})
 		require.NoError(err)
 		if number == 1 {

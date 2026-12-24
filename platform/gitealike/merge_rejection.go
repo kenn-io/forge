@@ -18,6 +18,7 @@ const mergeRejectionMaxMessageBytes = 512
 // rejected merge (head out of date, merge conflict, permissions) from
 // a successful one, let alone classify it.
 type MergeRejection struct {
+	request    string
 	StatusCode int
 	Message    string
 }
@@ -48,7 +49,7 @@ func (c *MergeRejectionCapture) Take() *MergeRejection {
 	return last
 }
 
-func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
+func (c *MergeRejectionCapture) record(req *http.Request, statusCode int, body []byte) {
 	if c == nil {
 		return
 	}
@@ -59,15 +60,12 @@ func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
 	if json.Unmarshal(bytes.TrimSpace(body), &payload) == nil {
 		message = strings.TrimSpace(payload.Message)
 	}
-	if message == "" {
-		message = strings.TrimSpace(string(body))
-	}
 	if len(message) > mergeRejectionMaxMessageBytes {
 		message = message[:mergeRejectionMaxMessageBytes]
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.last = &MergeRejection{StatusCode: statusCode, Message: message}
+	c.last = &MergeRejection{request: req.Method + " " + req.URL.String(), StatusCode: statusCode, Message: message}
 }
 
 // MergeRejectionError converts a captured rejection (or, absent one,
@@ -75,7 +73,7 @@ func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
 // must surface.
 func MergeRejectionError(rejection *MergeRejection, fallbackStatusCode int) error {
 	if rejection != nil {
-		return &HTTPError{StatusCode: rejection.StatusCode, Message: rejection.Message}
+		return &HTTPError{request: rejection.request, StatusCode: rejection.StatusCode, Message: rejection.Message}
 	}
 	return &HTTPError{StatusCode: fallbackStatusCode, Message: "provider did not perform the merge"}
 }
@@ -108,9 +106,9 @@ func (t *MergeRejectionCaptureTransport) RoundTrip(req *http.Request) (*http.Res
 		return resp, closeErr
 	}
 	if len(data) <= mergeableCaptureMaxBodyBytes {
-		t.Capture.record(resp.StatusCode, data)
+		t.Capture.record(req, resp.StatusCode, data)
 	} else {
-		t.Capture.record(resp.StatusCode, nil)
+		t.Capture.record(req, resp.StatusCode, nil)
 	}
 	return resp, nil
 }

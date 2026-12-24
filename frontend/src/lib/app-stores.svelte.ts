@@ -318,20 +318,12 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
   });
 
-  // The open PR and issue are reread here on every page, so the visible view skips its own detail read.
-  function refreshOpenDetails() {
-    return Effect.all(
-      [observeHubFailure(detailStore.refreshActiveDetailEffect()), issuesStore.refreshActiveIssueDetailEffect()],
-      { concurrency: "unbounded", discard: true },
-    );
-  }
-
   function reconcileProviderState() {
     return Effect.all(
       [
-        refreshVisibleData(false),
+        refreshVisibleData(),
         refreshRetainedActivity(),
-        refreshOpenDetails(),
+        issuesStore.refreshActiveIssueDetailEffect(),
         syncStore.reconcileSyncStatusEffect,
         retryFailedDiff,
         refreshWorkspaceItemSearch(),

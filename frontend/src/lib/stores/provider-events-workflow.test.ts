@@ -295,6 +295,26 @@ it.layer(ProviderEventsTest)("provider event acknowledgement", (it) => {
     }),
   );
 
+  it.effect("handles a full replay of 256 missed events without reconnecting", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const events = yield* Queue.unbounded<ProviderEvent>();
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          onEvent: (event) => Queue.offer(events, event).pipe(Effect.asVoid),
+        }),
+      );
+      const source = yield* probe.awaitSource;
+      emitOpen(source);
+      for (let id = 1; id <= 256; id++) emitFrame(source, "worklists_changed", { worklist_id: id }, String(id));
+      for (let i = 0; i < 256 && !source.closed && (yield* Queue.size(events)) < 256; i++) yield* Effect.yieldNow;
+      assert.strictEqual((yield* Queue.takeAll(events)).length, 256);
+      assert.isFalse(source.closed);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+
   it.effect("reconnects from the last buffered checkpoint when callback pressure overflows", () =>
     Effect.gen(function* () {
       const probe = yield* ProviderEventsProbe;
@@ -316,15 +336,15 @@ it.layer(ProviderEventsTest)("provider event acknowledgement", (it) => {
       emitOpen(first);
       emitFrame(first, "worklists_changed", { worklist_id: 1 }, "1");
       yield* Deferred.await(firstHandling);
-      for (let id = 2; id <= 66; id++) emitFrame(first, "worklists_changed", { worklist_id: 1 }, String(id));
+      for (let id = 2; id <= 514; id++) emitFrame(first, "worklists_changed", { worklist_id: 1 }, String(id));
 
       yield* Deferred.succeed(releaseFirst, undefined);
-      yield* Effect.yieldNow;
+      for (let i = 0; i < 514 && !first.closed; i++) yield* Effect.yieldNow;
       yield* TestClock.adjust("1 second");
       const second = yield* probe.awaitSource;
 
-      assert.strictEqual(handled, 65);
-      assert.strictEqual(second.url, "/api/v1/events?since=65");
+      assert.strictEqual(handled, 513);
+      assert.strictEqual(second.url, "/api/v1/events?since=513");
       yield* Fiber.interrupt(fiber);
     }),
   );

@@ -291,22 +291,23 @@ describe("app store composition", () => {
     },
   );
 
-  it.each(["pulls", "activity"])("rereads the open PR once after a stale reconnect on %s", async (page) => {
-    const initialResponse = await createMockApiFetch().fetch("/api/v1/pulls/github/acme/widgets/42");
-    let updatedDetail: PullDetail = await initialResponse.json();
-    const api = createMockApiFetch([
-      ({ method, url }) =>
-        method === "GET" && url.pathname.endsWith("/pulls/github/acme/widgets/42")
-          ? Response.json(updatedDetail)
-          : undefined,
-    ]);
-    vi.stubGlobal("fetch", api.fetch);
-    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
-    const { stores } = createAppStores({
-      runtime,
-      getPage: () => page,
-      getActivitySelection: () => ({ ...ref, itemType: "pr", owner: "acme", name: "widgets", number: 42 }),
+  it("finishes the list refresh when the open pull disappears during catch-up", async () => {
+    const api = createMockApiFetch();
+    let missing = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      if (missing && url.pathname.endsWith("/pulls/github/acme/widgets/42")) {
+        const headers = { "content-type": "application/problem+json" };
+        return Response.json({ code: "notFound", title: "Not Found", status: 404 }, { status: 404, headers });
+      }
+      if (missing && url.pathname === "/api/v1/pulls") {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return Response.json([]);
+      }
+      return api.fetch(input, init);
     });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
     stores.settings.setAirplaneMode(true);
     stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
     await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
@@ -317,14 +318,11 @@ describe("app store composition", () => {
       onFailure: () => {},
     });
     await vi.waitFor(() => expect(eventSources).toHaveLength(1));
-    updatedDetail = {
-      ...updatedDetail,
-      merge_request: { ...updatedDetail.merge_request, Body: "Updated after reconnect" },
-    };
-    api.requests.length = 0;
+    stores.pulls.loadPulls();
+    await vi.waitFor(() => expect(stores.pulls.getPulls().length).toBeGreaterThan(0));
+    missing = true;
     emit(eventSources[0]!, "reconnect.stale", {});
-    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Body).toBe("Updated after reconnect"));
-    expect(api.requests.filter(({ url }) => url.pathname.endsWith("/pulls/github/acme/widgets/42"))).toHaveLength(1);
+    await vi.waitFor(() => expect(stores.pulls.getPulls()).toEqual([]));
     stores.detail.stopDetailPolling();
   });
 

@@ -90,7 +90,6 @@ const refreshDetailOnly = vi.fn(async () => undefined);
 const refreshDetailOnlyEffect = vi.fn((...args: Parameters<typeof refreshDetailOnly>) =>
   Effect.promise(() => refreshDetailOnly(...args)),
 );
-const refreshActiveDetail = vi.fn();
 let currentDetail: unknown = null;
 let configuredRepos: ConfigRepo[] = [];
 
@@ -157,7 +156,7 @@ vi.mock("./lib/stores/detail.svelte.js", () => ({
       loadDetail: vi.fn(),
       refreshDetailOnly,
       refreshDetailOnlyEffect,
-      refreshActiveDetailEffect: () => Effect.sync(refreshActiveDetail),
+      refreshActiveDetailEffect: () => Effect.void,
       isDetailFromCache: () => false,
       isDetailLoading: () => false,
       getDetail: () => currentDetail,
@@ -281,7 +280,6 @@ beforeEach(() => {
   refreshDetailOnly.mockClear();
   refreshDetailOnlyEffect.mockClear();
   notifyWorkspaceDeleted.mockClear();
-  refreshActiveDetail.mockClear();
   currentDetail = null;
   configuredRepos = [];
 });
@@ -486,16 +484,31 @@ describe("app store event wiring", () => {
     });
   });
 
-  it("rereads the open PR, not the Activity selection again, after a stale reconnect", async () => {
-    compose({ getPage: () => "activity" });
+  it("refreshes the selected Activity PR after a stale reconnect", async () => {
+    compose({
+      getPage: () => "activity",
+      getActivitySelection: () => ({
+        itemType: "pr",
+        provider: "github",
+        platformHost: "github.com",
+        repoPath: "acme/widget",
+        owner: "acme",
+        name: "widget",
+        number: 42,
+      }),
+    });
 
     await acceptEvent(captured.store?.options.onReconnectStale?.({}));
 
     expect(loadPulls).not.toHaveBeenCalled();
     expect(loadIssues).not.toHaveBeenCalled();
     expect(loadActivity).toHaveBeenCalledTimes(1);
-    expect(refreshActiveDetail).toHaveBeenCalledOnce();
-    expect(refreshDetailOnly).not.toHaveBeenCalled();
+    expect(refreshDetailOnly).toHaveBeenCalledTimes(1);
+    expect(refreshDetailOnly).toHaveBeenCalledWith("acme", "widget", 42, {
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widget",
+    });
     expect(setProviderAvailable).not.toHaveBeenCalledWith(false);
     expect(setProviderAvailable).toHaveBeenLastCalledWith(true);
   });

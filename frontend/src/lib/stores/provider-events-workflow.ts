@@ -609,7 +609,7 @@ const providerEventSourceStream = (url: string) =>
           }),
         );
       }),
-    { bufferSize: 64, strategy: "dropping" },
+    { bufferSize: 512, strategy: "dropping" },
   );
 
 // The server sends data_changed whenever any synced projection may have moved,

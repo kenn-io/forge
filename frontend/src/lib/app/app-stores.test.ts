@@ -680,6 +680,34 @@ describe("app store composition", () => {
         headers: { "content-type": "application/problem+json" },
       });
 
+    it("marks provider data unavailable when a workspace PR loses the hub during reconnect", async () => {
+      let offline = false;
+      let statusReads = 0;
+      const api = createMockApiFetch([
+        ({ url }) => {
+          if (offline && url.pathname === "/api/v1/sync/status" && ++statusReads > 1) return hubUnavailable();
+          if (offline && url.pathname.endsWith("/pulls/github/acme/widgets/42")) return hubUnavailable();
+          return undefined;
+        },
+      ]);
+      vi.stubGlobal("fetch", api.fetch);
+      const { stores } = createAppStores({ runtime, getPage: () => "terminal" });
+      stores.settings.setAirplaneMode(true);
+      const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+      stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+      await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+      stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+      runtime.runCommand(stores.events.streamEffect, {
+        operation: "test workspace reconnect",
+        safeContext: {},
+        onFailure: () => {},
+      });
+      await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+      offline = true;
+      emit(eventSources[0]!, "hub_connection_changed", { connected: true });
+      await vi.waitFor(() => expect(stores.sync.getProviderAvailable()).toBe(false));
+    });
+
     function stubHub(hubAnswers: () => boolean) {
       const reads: string[] = [];
       const api = createMockApiFetch();

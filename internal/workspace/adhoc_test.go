@@ -837,6 +837,7 @@ func TestCreateAdHocReusePushedBranch(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{"checked out", "blocked", "ahead"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			const branch = "topic/work"
 			d := openTestDB(t)
 			repo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)

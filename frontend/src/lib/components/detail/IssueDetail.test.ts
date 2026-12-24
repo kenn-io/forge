@@ -1032,7 +1032,9 @@ describe("IssueDetail inline workspace handoff", () => {
       GET: vi.fn(),
       POST: vi
         .fn()
-        .mockResolvedValueOnce({ error: { ...workspaceBranchConflict(), details: { remote: true } } })
+        .mockResolvedValueOnce({
+          error: { ...workspaceBranchConflict(), details: { ...workspaceBranchConflict().details, remote: true } },
+        })
         .mockResolvedValueOnce({ data: { id: "ws-pushed", status: "provisioning" } }),
     };
     renderIssueDetail(issueDetail(), undefined, { inlineWorkspace: controller }, apiClient);

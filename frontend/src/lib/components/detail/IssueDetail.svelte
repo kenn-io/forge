@@ -2452,6 +2452,11 @@
       padding: var(--detail-mobile-space-sm) var(--detail-mobile-space-md);
     }
 
+    /* Beside its copy, the option's button truncates its label. */
+    .branch-conflict-option {
+      flex-direction: column;
+    }
+
     :global(.markdown-body pre),
     :global(.markdown-body code) {
       max-width: 100%;

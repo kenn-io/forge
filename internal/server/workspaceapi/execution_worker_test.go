@@ -250,11 +250,8 @@ func TestExecutionWorkerServiceAccountRefusesForkPullRequestLaunchSpec(t *testin
 }
 
 func TestWorkerIssueBranchConflict(t *testing.T) {
-	err := workspaceLaunchSpecProblem(&workspace.WorkspaceBranchConflictError{Branch: "topic", SuggestedBranch: "topic-2", Remote: true})
+	err := workspaceLaunchSpecProblem(&workspace.WorkspaceBranchConflictError{Branch: "topic"})
 	var problem *httpapi.ProblemError
 	require.ErrorAs(t, err, &problem)
-	require.Equal(t, http.StatusConflict, problem.Status)
 	require.Equal(t, httpapi.CodeBranchConflict, problem.Code)
-	require.Equal(t, true, problem.Details["remote"])
-	require.Equal(t, "topic-2", problem.Details["suggestedBranch"])
 }

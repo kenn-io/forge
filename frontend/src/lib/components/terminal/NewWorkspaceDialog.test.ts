@@ -1452,14 +1452,17 @@ describe("NewWorkspaceDialog", () => {
   });
 
   it("creates on the pushed branch with the chosen agent", async () => {
+    const conflict = (remote: boolean) => ({
+      error: {
+        code: "branchConflict",
+        detail: `A ${remote ? "pushed" : "local"} branch with the requested name already exists.`,
+        details: { remote, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
+      },
+    });
     mockPost
-      .mockResolvedValueOnce({
-        error: {
-          code: "branchConflict",
-          detail: "A pushed branch with the requested name already exists.",
-          details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
-        },
-      })
+      .mockResolvedValueOnce(conflict(true))
+      .mockResolvedValueOnce(conflict(false))
+      .mockResolvedValueOnce(conflict(true))
       .mockResolvedValueOnce({ data: { id: "ws-pushed" } });
     await renderDialog();
     await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
@@ -1471,38 +1474,26 @@ describe("NewWorkspaceDialog", () => {
     expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Use pushed branch" }));
 
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
-    const [, options] = mockPost.mock.calls[1] as [string, { body: Record<string, unknown> }];
-    expect(options.body).toEqual({ branch: "spike/thing", reuse_existing_branch: true, platform_repo_id: 1001 });
-    await waitFor(() => expect(discardWorkspaceLaunch("ws-pushed", undefined)).toBe("codex"));
-  });
-
-  it("offers only another name when the pushed branch cannot be used", async () => {
-    const conflict = {
-      code: "branchConflict",
-      detail: "A pushed branch with the requested name already exists.",
-      details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
-    };
-    mockPost.mockResolvedValue({ error: conflict });
-    await renderDialog();
-    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
-    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/thing" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Use pushed branch" }));
-
     expect(
       await screen.findByText("This branch is checked out in another worktree or clashes with a local branch name."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
     expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
 
-    await pickRepo("acme/gadget");
-    expect(screen.queryByRole("alert")).toBeNull();
+    // Once the branch is free, asking again offers it and creates on it.
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Use pushed branch" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(4));
+    const [, options] = mockPost.mock.calls[3] as [string, { body: Record<string, unknown> }];
+    expect(options.body).toEqual({ branch: "spike/thing", reuse_existing_branch: true, platform_repo_id: 1001 });
+    await waitFor(() => expect(discardWorkspaceLaunch("ws-pushed", undefined)).toBe("codex"));
   });
 
-  it("withdraws the pushed-branch offer when the branch name or machine changes", async () => {
+  it("withdraws the pushed-branch offer when the branch name, repository, or machine changes", async () => {
     mockGet.mockImplementation((path: string) => {
-      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/repos")
+        return Promise.resolve({ data: [repoFixture("acme", "widget", 1001), repoFixture("acme", "gadget", 1002)] });
       if (path === "/snapshot") {
         return Promise.resolve({
           data: {
@@ -1544,6 +1535,11 @@ describe("NewWorkspaceDialog", () => {
 
     await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/other" } });
     expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+    await pickRepo("acme/gadget");
+    expect(screen.queryByRole("alert")).toBeNull();
 
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await screen.findByRole("button", { name: "Use pushed branch" });

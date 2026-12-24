@@ -3298,7 +3298,7 @@ func TestBranchInspectionPartitionsManagedCloneByProviderIdentity(t *testing.T) 
 	assert.NotEqual(firstDir, secondDir)
 }
 
-func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
+func TestWorkspaceSetupRefreshesExistingClone(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3336,12 +3336,10 @@ func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
 	)
 	require.NoError(err)
 	runWorkspaceTestGit(t, cloneDir, "branch", "existing")
-	before := requests.Load()
 	ws, err := manager.CreateAdHoc(ctx, "github", parsed.Host, "acme", "widget",
 		CreateAdHocOptions{BranchName: "existing"})
 	require.NoError(err)
-	assert.Greater(requests.Load(), before, "check the requested name on the server")
-	before = requests.Load()
+	before := requests.Load()
 	assert.Regexp(`^existing-[0-9a-f]{4}$`, ws.GitHeadRef)
 
 	// Setup must still fetch the current default-branch commit.

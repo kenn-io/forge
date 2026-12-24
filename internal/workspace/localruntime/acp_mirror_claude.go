@@ -118,7 +118,7 @@ func claudeUserText(text string) string {
 		return ""
 	}
 	if command, ok := strings.CutPrefix(text, "<bash-input>"); ok {
-		if command, ok = strings.CutSuffix(command, "</bash-input>"); ok {
+		if command, ok = strings.CutSuffix(command, "</bash-input>"); ok && !strings.Contains(command, "</bash-input>") {
 			return "!" + command
 		}
 	}

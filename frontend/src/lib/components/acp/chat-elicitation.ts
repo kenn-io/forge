@@ -179,6 +179,17 @@ function isEmpty(field: ElicitationField, values: ElicitationValues): boolean {
   return textValue(values, field.key).trim() === "";
 }
 
+// The index of the first field of each question with no answer yet. Claude pairs
+// a choice with an "Other" box keyed `<key>_custom`; either one answers it.
+export function unansweredFields(fields: readonly ElicitationField[], values: ElicitationValues): number[] {
+  return fields.flatMap((field, index) => {
+    const base = field.key.replace(/_custom$/, "");
+    if (base !== field.key && fields.some((other) => other.key === base)) return [];
+    const other = fields.find((candidate) => candidate.key === `${field.key}_custom`);
+    return isEmpty(field, values) && (!other || isEmpty(other, values)) ? [index] : [];
+  });
+}
+
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const dateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i;

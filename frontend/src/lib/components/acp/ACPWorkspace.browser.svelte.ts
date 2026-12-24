@@ -1747,3 +1747,68 @@ describe("ACPWorkspace prompt recall (browser)", () => {
     await expect.poll(() => composer.value).toBe("");
   });
 });
+
+describe("ACPWorkspace agent questions (browser)", () => {
+  // The shape claude-agent-acp sends: each question is a choice list paired
+  // with an "Other" box, and none is required.
+  const question = (title: string) =>
+    [
+      { type: "string", title, oneOf: [{ const: `${title} A`, title: `${title} A` }] },
+      { type: "string", title: "Other" },
+    ] as const;
+  const [cache, cacheOther] = question("Cache");
+  const [queue, queueOther] = question("Queue");
+
+  it("holds the form on Enter until every question has an answer", async () => {
+    await renderChat(900);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: gutterMessages,
+        messageOffset: 0,
+        messageCount: gutterMessages.length,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [],
+        elicitations: [
+          {
+            id: "ask",
+            message: "Please answer the following questions.",
+            schema: {
+              properties: {
+                question_0: cache,
+                question_0_custom: cacheOther,
+                question_1: queue,
+                question_1_custom: queueOther,
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const others = () => page.getByRole("textbox", { name: "Other" }).elements() as HTMLInputElement[];
+    await expect.poll(() => others().length).toBe(2);
+    socket.sent.length = 0;
+
+    await userEvent.fill(others()[0]!, "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    const queueChoice = page.getByRole("radio", { name: "Queue A" }).element();
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(queueChoice);
+
+    await userEvent.fill(others()[1]!, "Kafka");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        {
+          type: "elicitation",
+          id: "ask",
+          action: "accept",
+          content: { question_0_custom: "DuckDB", question_1_custom: "Kafka" },
+        },
+      ]);
+  });
+});

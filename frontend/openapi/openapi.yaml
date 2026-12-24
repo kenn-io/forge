@@ -13618,6 +13618,12 @@ components:
           format: uri
           readOnly: true
           type: string
+        agentExit:
+          type: string
+        agentExitOutput:
+          type: string
+        agentNoRestart:
+          type: boolean
         background:
           type: boolean
         blocked:

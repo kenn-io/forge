@@ -77185,19 +77185,22 @@ type WorkspaceAgentSessionResponse struct {
 
 type WorkspaceChat struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema        *string           `json:"$schema,omitempty"`
-	Background    *bool             `json:"background,omitempty"`
-	Blocked       *bool             `json:"blocked,omitempty"`
-	Busy          *bool             `json:"busy,omitempty"`
-	Commands      []ACPCommandInfo  `json:"commands,omitempty"`
-	ConfigOptions []ACPConfigOption `json:"configOptions,omitempty"`
-	Configuring   *bool             `json:"configuring,omitempty"`
-	Connected     *bool             `json:"connected,omitempty"`
-	Dormant       *bool             `json:"dormant,omitempty"`
-	Elicitations  []ACPElicitation  `json:"elicitations,omitempty"`
-	ErrorData     *string           `json:"error,omitempty"`
-	ErrorCode     *int64            `json:"errorCode,omitempty"`
-	ErrorData1    *string           `json:"errorData,omitempty"`
+	Schema          *string           `json:"$schema,omitempty"`
+	AgentExit       *string           `json:"agentExit,omitempty"`
+	AgentExitOutput *string           `json:"agentExitOutput,omitempty"`
+	AgentNoRestart  *bool             `json:"agentNoRestart,omitempty"`
+	Background      *bool             `json:"background,omitempty"`
+	Blocked         *bool             `json:"blocked,omitempty"`
+	Busy            *bool             `json:"busy,omitempty"`
+	Commands        []ACPCommandInfo  `json:"commands,omitempty"`
+	ConfigOptions   []ACPConfigOption `json:"configOptions,omitempty"`
+	Configuring     *bool             `json:"configuring,omitempty"`
+	Connected       *bool             `json:"connected,omitempty"`
+	Dormant         *bool             `json:"dormant,omitempty"`
+	Elicitations    []ACPElicitation  `json:"elicitations,omitempty"`
+	ErrorData       *string           `json:"error,omitempty"`
+	ErrorCode       *int64            `json:"errorCode,omitempty"`
+	ErrorData1      *string           `json:"errorData,omitempty"`
 
 	// Exited The chat's agent has exited; no other field is present.
 	Exited                bool                   `json:"exited"`

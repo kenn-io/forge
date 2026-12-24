@@ -2,6 +2,7 @@ package localruntime
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,6 +11,33 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
+
+const acpAgentExited = "_forge/agent_exited"
+
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsontext.Value) (any, error) {
+	// The SDK closes the connection if its notification queue overflows.
+	// Reserve the last slot for a local marker. The SDK handles notifications
+	// in order, so reaching it frees the whole batch, even for unknown methods
+	// or malformed updates that never reach SessionUpdate.
+	if a.input != nil && a.input.marker != "" && method == a.input.marker {
+		a.input.drained <- struct{}{}
+		return nil, nil
+	}
+	if method != acpAgentExited || a.hostExit == nil {
+		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	var exit struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(params, &exit); err != nil {
+		return nil, err
+	}
+	select {
+	case a.hostExit <- exit.Status:
+	default:
+	}
+	return nil, nil
+}
 
 var _ acpsdk.Client = (*ACP)(nil)
 

@@ -1482,6 +1482,63 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.getByRole("alert").textContent).toContain("Another tool call failed");
   });
 
+  it("offers to restart an agent that died, and hides the reason while it starts", async () => {
+    const crash = {
+      connected: false,
+      dormant: true,
+      agentExit: "The agent exited unexpectedly (exit status 134).",
+      agentExitOutput: "fatal: out of memory",
+    };
+    await openChat(crash);
+    expect(screen.getByRole("alert").textContent).toContain("exit status 134");
+    expect(screen.getByRole("alert").textContent).toContain("fatal: out of memory");
+    expect(screen.queryByRole("button", { name: "Dismiss error" })).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
+    expect(sentCommands()).toEqual([{ type: "start" }]);
+    socket.options!.onMessage(JSON.stringify({ commandError: "agent binary not found", command: "start", id: "" }));
+    await waitFor(() => expect(screen.queryByText("agent binary not found")).not.toBeNull());
+
+    await fireEvent.click(screen.getByRole("button", { name: "Restart agent" }));
+    expect(screen.queryByText("agent binary not found")).toBeNull();
+
+    await push({ ...crash, starting: true });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("disables queue and retry actions on a chat that cannot restart", async () => {
+    await openChat({ busy: true });
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Never delivered" } });
+    await fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    const { id } = sentCommands()[0] as { id: string };
+    socket.options!.onMessage(
+      JSON.stringify({ commandError: "The agent is not accepting prompts.", command: "prompt", id }),
+    );
+    await push({
+      connected: false,
+      dormant: true,
+      agentExit: "The agent exited unexpectedly.",
+      agentNoRestart: true,
+      supervision: { supervisor: "coordinator", generation: 1, takenOver: false, changedAt: "2026-10-09T12:00:00Z" },
+      queuePaused: true,
+      queue: [
+        { id: "q1", text: "Describe this image", refused: "this agent does not accept image prompts" },
+        { id: "q2", text: "Run the full suite" },
+      ],
+    });
+    const disabled = (button: HTMLElement) => (button as HTMLButtonElement).disabled;
+
+    expect(screen.getByRole("alert").textContent).toContain("can't be restarted");
+    expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "End supervision" }).disabled).toBe(true);
+    expect(screen.getAllByRole("button", { name: "Retry" }).map(disabled)).toEqual([true, true]);
+    // The unsent prompt's Edit stays, so its text can still be copied out.
+    expect(screen.getAllByRole("button", { name: "Edit" }).map(disabled)).toEqual([true, false]);
+    expect(disabled(screen.getByRole("button", { name: "Resume queue" }))).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: /1 queued/ }));
+    expect(disabled(screen.getByRole("button", { name: "Remove queued message" }))).toBe(true);
+  });
+
   it("shows JSON-RPC error codes and data", async () => {
     await openChat({ error: "Internal error", errorCode: -32603, errorData: '{\n  "detail": "boom"\n}' });
 

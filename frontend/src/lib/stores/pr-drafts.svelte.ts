@@ -9,9 +9,13 @@ const drafts = new Drafts("forge-pull-request", {
     parse: (text) => text,
     format: (text) => text,
     isEmpty: (text) => text === "",
-    merge: (failed, newer) => JSON.stringify(`${JSON.parse(failed)}\n${JSON.parse(newer)}`),
+    merge: (failed, newer) => JSON.stringify(mergePRDraft(JSON.parse(failed) as string, JSON.parse(newer) as string)),
   },
 });
+
+function mergePRDraft(failed: string, newer: string): string {
+  return newer ? `${failed}\n${newer}` : failed;
+}
 
 export function prDraftKey(ref: ProviderRouteRef, number: number, field: string): string | undefined {
   if (!ref.repositoryKey) return undefined;
@@ -88,7 +92,7 @@ export function takePRDraft(key: string | undefined): string | undefined {
 export function restorePRDraft(key: string | undefined, text: string | undefined): void {
   if (!key || text === undefined) return;
   const typed = readPRDraft(key);
-  writePRDraft(key, typed ? `${text}\n${typed}` : text);
+  writePRDraft(key, mergePRDraft(text, typed ?? ""));
 }
 
 export function isSendingPRDraft(key: string | undefined): boolean {

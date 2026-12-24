@@ -283,6 +283,9 @@ func (p *ApiTestGitLabProvider) PublishDiffReviewDraft(
 	input platform.PublishDiffReviewDraftInput,
 ) (*platform.PublishedDiffReview, error) {
 	p.PublishedReviews = append(p.PublishedReviews, input)
+	if p.OnPublishReview != nil {
+		p.OnPublishReview()
+	}
 	return &platform.PublishedDiffReview{SubmittedAt: time.Now().UTC()}, p.PublishReviewErr
 }
 
@@ -323,6 +326,7 @@ type ApiTestGitLabProvider struct {
 	ReviewThreadsErr                 error
 	ReviewThreadsFn                  func(context.Context, platform.RepoRef, int) ([]platform.MergeRequestReviewThread, error)
 	PublishedReviews                 []platform.PublishDiffReviewDraftInput
+	OnPublishReview                  func()
 	PublishReviewErr                 error
 	AppliedSuggestions               []platform.ApplyReviewSuggestionsInput
 	ApplySuggestionsErr              error

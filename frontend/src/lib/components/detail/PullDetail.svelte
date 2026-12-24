@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -888,7 +888,7 @@
   $effect(() => {
     const titleKey = prDraftKey(mutationRef, number, "title");
     const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readPRDraft(titleKey);
+    const storedTitle = readTitleDraft(titleKey);
     const storedBody = readPRDraft(bodyKey);
     untrack(() => {
       if (!editingTitle && storedTitle !== undefined) {
@@ -945,6 +945,17 @@
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
+  // Joined title drafts hold a line break, which the one-line title box would drop.
+  function readTitleDraft(key: string | undefined): string | undefined {
+    return readPRDraft(key)?.replace(/\n/g, " ");
+  }
+
+  // Another tab may have written the shared draft since this one did, so keep its text too.
+  function holdDraft(key: string | undefined, text: string, stored: string | undefined): void {
+    if (stored === text) writePRDraft(key, text);
+    else restorePRDraft(key, text);
+  }
+
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
@@ -954,7 +965,7 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
@@ -984,6 +995,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
+    holdDraft(key, titleDraft, readTitleDraft(key));
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
@@ -998,7 +1010,10 @@
           savingTitle = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "title") === key) titleDraft = readTitleDraft(key) ?? titleDraft;
+    });
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -1041,6 +1056,7 @@
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
+    holdDraft(key, bodyDraft, readPRDraft(key));
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
         onSuccess: () => {
@@ -1055,7 +1071,10 @@
           savingBody = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "body") === key) bodyDraft = readPRDraft(key) ?? bodyDraft;
+    });
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {

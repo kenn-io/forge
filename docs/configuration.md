@@ -1025,7 +1025,8 @@ A workspace counts as in use while its page is open in a visible browser tab
 and whenever someone types into one of its terminals or chats from any client.
 An agent stops once it has finished its turn or is waiting on an approval or an
 answer, provided it can resume its conversation and has no pending background
-work or scheduled wakeups. Any pending approval or question is lost; ask again
+work or scheduled wakeups. Background commands from a Claude turn you interrupted
+with Esc don't count and may be stopped. Any pending approval or question is lost; ask again
 after it resumes. A working agent, a terminal agent that was never prompted, and chat agents started before you upgraded Forge keep running, as do
 command sessions and terminals in project worktrees. Shell tabs stop as well,
 along with anything running in them. The workspace terminal stops unless a

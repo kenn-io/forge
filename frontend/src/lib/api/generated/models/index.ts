@@ -1038,6 +1038,7 @@ export * from "./triggerSyncResponse.ts";
 export * from "./turnOnSearchByMeaningInputBody.ts";
 export * from "./undismissWorklistPathParameters.ts";
 export * from "./unpreparedWorkspace.ts";
+export * from "./unpushedCommit.ts";
 export * from "./unresolvePrReviewThreadOnHostPathParameters.ts";
 export * from "./unresolvePrReviewThreadPathParameters.ts";
 export * from "./unsetStarredItemType.ts";

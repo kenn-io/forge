@@ -1,6 +1,7 @@
 <script lang="ts">
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
+  import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
   import { DocsRequestError, executeDocsRequest, type DocsAPI } from "../../api/docs/api";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -77,6 +78,7 @@
             message = state.request.message;
             publishing = false;
             publishError = translateError(state.error);
+            if (state.error.code === "unreviewed_commits") untrack(() => reloadPreview(sessionID));
             return;
           case "succeeded":
             retainedPublishMessage = undefined;
@@ -85,6 +87,22 @@
             onClose();
         }
       });
+
+  function showPreviewError(sessionID: string, error: unknown): void {
+    if (activePublisherSessionID !== sessionID) return;
+    status = { kind: "load_error", message: translateError(error).message };
+  }
+
+  function reloadPreview(sessionID: string): void {
+    // A dialog that just opened is already loading its first preview.
+    if (status.kind === "loading") return;
+    status = { kind: "loading" };
+    runtime.runCommand(loadPreviewEffect(folderID, sessionID, api), {
+      operation: "reload Docs publish preview",
+      safeContext: { owner: sessionID },
+      onFailure: (error) => showPreviewError(sessionID, error),
+    });
+  }
 
   // Each open is a fresh session. The owner-keyed workflow physically
   // interrupts an older preview before accepting its replacement.
@@ -118,10 +136,7 @@
       {
       operation: "load Docs publish preview",
       safeContext: { owner: sessionID },
-      onFailure: (error) => {
-        if (activePublisherSessionID !== sessionID) return;
-        status = { kind: "load_error", message: translateError(error).message };
-      },
+      onFailure: (error) => showPreviewError(sessionID, error),
       },
     );
     return () => {
@@ -143,6 +158,7 @@
     if (status.kind !== "ready" || publishing || submittedSessionID === undefined) return;
     const submittedFolderID = folderID;
     const submittedMessage = message;
+    const reviewedCommits = status.preview.unpushed_commits.map((entry) => entry.commit);
     const submittedAPI = api;
     publishing = true;
     publishError = null;
@@ -154,7 +170,7 @@
           sessionID: submittedSessionID,
           message: submittedMessage,
           request: executeDocsRequest("publish Docs", (signal) =>
-            submittedAPI.gitPublish(submittedFolderID, submittedMessage, signal),
+            submittedAPI.gitPublish(submittedFolderID, submittedMessage, reviewedCommits, signal),
           ),
         });
       }),
@@ -219,6 +235,8 @@
             message:
               `${e.message}\n\nFinish or reset the partial/unrelated staged changes in your terminal first.`,
           };
+        case "unreviewed_commits":
+          return { message: "The branch has new commits. Review them, then publish again." };
         case "no_upstream":
           return { message: e.message };
         case "unsafe_git_config":
@@ -269,6 +287,19 @@
         <p class="note">
           Only Markdown files will be committed. Referenced images and other assets are not included.
         </p>
+      </section>
+    {/if}
+    {#if status.preview.unpushed_commits.length > 0}
+      <section class="commits">
+        <h3 class="section-title">Unpushed commits</h3>
+        <ul class="file-list" {@attach overlayScrollbars({ axis: "both" })}>
+          {#each status.preview.unpushed_commits as entry (entry.commit)}
+            <li class="file-row">
+              <span class="commit-sha">{entry.commit.slice(0, 7)}</span>
+              <span class="file-path">{entry.subject}</span>
+            </li>
+          {/each}
+        </ul>
       </section>
     {/if}
     <label class="field">
@@ -338,6 +369,11 @@
     background: var(--bg-surface);
     color: var(--text-muted);
     text-transform: var(--label-transform, uppercase);
+  }
+  .commits { margin-top: 12px; }
+  .commit-sha {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
   }
   .file-path { color: var(--text-primary); }
   .file-old { color: var(--text-muted); font-style: italic; }

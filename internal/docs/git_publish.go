@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -209,13 +210,20 @@ func classifyPublish(x, y byte) GitChangeStatus {
 	}
 }
 
+// UnpushedCommit is a commit the branch has and its upstream lacks.
+type UnpushedCommit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
+}
+
 type GitChangesResponse struct {
-	IsRepo                  bool            `json:"is_repo"`
-	Branch                  string          `json:"branch,omitempty"`
-	Upstream                string          `json:"upstream,omitempty"`
-	Changes                 []PublishChange `json:"changes"`
-	IgnoredNonMarkdownCount int             `json:"ignored_non_markdown_count"`
-	SuggestedMessage        string          `json:"suggested_message,omitempty"`
+	IsRepo                  bool             `json:"is_repo"`
+	Branch                  string           `json:"branch,omitempty"`
+	Upstream                string           `json:"upstream,omitempty"`
+	Changes                 []PublishChange  `json:"changes"`
+	UnpushedCommits         []UnpushedCommit `json:"unpushed_commits"`
+	IgnoredNonMarkdownCount int              `json:"ignored_non_markdown_count"`
+	SuggestedMessage        string           `json:"suggested_message,omitempty"`
 }
 
 func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesResponse, error) {
@@ -224,7 +232,7 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 		return GitChangesResponse{}, err
 	}
 	if !isGitRepo(v.Path) {
-		return GitChangesResponse{IsRepo: false, Changes: []PublishChange{}}, nil
+		return GitChangesResponse{IsRepo: false, Changes: []PublishChange{}, UnpushedCommits: []UnpushedCommit{}}, nil
 	}
 	// The preview is the UI's publishability signal, so it must apply the
 	// same command-bearing-config gate publish does — otherwise a repo
@@ -239,7 +247,13 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 	if err != nil {
 		return GitChangesResponse{}, err
 	}
+	unpushed := []UnpushedCommit{}
 	upstream, _ := r.currentUpstream(ctx, v.Path, branch)
+	if upstream != "" {
+		if unpushed, err = r.unpushedCommits(ctx, v.Path, branch, "HEAD"); err != nil {
+			return GitChangesResponse{}, err
+		}
+	}
 	if err := r.assertWorktreeAttributesSafe(ctx, v.Path); err != nil {
 		return GitChangesResponse{}, err
 	}
@@ -257,6 +271,7 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 		Branch:                  branch,
 		Upstream:                upstream,
 		Changes:                 changes,
+		UnpushedCommits:         unpushed,
 		IgnoredNonMarkdownCount: set.IgnoredNonMarkdownCount,
 		SuggestedMessage:        suggestedCommitMessage(set.Changes),
 	}, nil
@@ -276,6 +291,39 @@ func (r *Registry) currentUpstream(ctx context.Context, root, branch string) (st
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// unpushedCommits lists the commits in rev that the last known state of
+// branch's upstream lacks, newest first.
+func (r *Registry) unpushedCommits(ctx context.Context, root, branch, rev string) ([]UnpushedCommit, error) {
+	out, err := r.runGit(ctx, root, nil,
+		"log", "-z", "--no-show-signature", "--encoding=UTF-8", "--format=%H %s",
+		branch+"@{upstream}.."+rev, "--")
+	if err != nil {
+		return nil, fmt.Errorf("git log: %w", err)
+	}
+	commits := []UnpushedCommit{}
+	for entry := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if commit, subject, ok := strings.Cut(entry, " "); ok {
+			commits = append(commits, UnpushedCommit{Commit: commit, Subject: strings.ToValidUTF8(subject, "\uFFFD")})
+		}
+	}
+	return commits, nil
+}
+
+// assertCommitsReviewed refuses rev when pushing it would also send a commit
+// missing from reviewed.
+func (r *Registry) assertCommitsReviewed(ctx context.Context, root, branch, rev string, reviewed []string) error {
+	commits, err := r.unpushedCommits(ctx, root, branch, rev)
+	if err != nil {
+		return err
+	}
+	for _, c := range commits {
+		if !slices.Contains(reviewed, c.Commit) {
+			return fmt.Errorf("%w: %s %s", ErrUnreviewedCommits, c.Commit[:7], c.Subject)
+		}
+	}
+	return nil
 }
 
 func (r *Registry) currentUpstreamPushTarget(ctx context.Context, root, branch string) (remote, mergeRef string, err error) {
@@ -310,6 +358,7 @@ var (
 	ErrNoMarkdownChanges = errors.New("no markdown changes to publish")
 	ErrIndexNotClean     = errors.New("index contains changes outside the publish set or partial stages")
 	ErrConflict          = errors.New("markdown publish set contains unmerged entries")
+	ErrUnreviewedCommits = errors.New("publish would push a commit that is not in the preview")
 )
 
 type CommitFailedError struct {
@@ -347,7 +396,9 @@ type PublishResponse struct {
 	Files       []PublishChange `json:"files"`
 }
 
-func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (PublishResponse, error) {
+// GitPublish commits the folder's Markdown changes and pushes them. reviewed
+// names the earlier unpushed commits the caller agreed to push with them.
+func (r *Registry) GitPublish(ctx context.Context, folderID, message string, reviewed []string) (PublishResponse, error) {
 	v, err := r.Lookup(folderID)
 	if err != nil {
 		return PublishResponse{}, err
@@ -407,6 +458,9 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 	if err != nil {
 		return PublishResponse{}, err
 	}
+	if err := r.assertCommitsReviewed(ctx, v.Path, branch, "HEAD", reviewed); err != nil {
+		return PublishResponse{}, err
+	}
 	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
 		return PublishResponse{}, fmt.Errorf("staging changes: %w", err)
 	}
@@ -414,7 +468,12 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	if stderr, err := r.runPush(ctx, v.Path, upstreamRemote, upstreamMergeRef, pushTarget); err != nil {
+	// Another program may have committed since the first check. Checking and
+	// pushing the same object ID leaves no later commit a way in.
+	if err := r.assertCommitsReviewed(ctx, v.Path, branch, commitSHA, append(slices.Clone(reviewed), commitSHA)); err != nil {
+		return PublishResponse{}, &PushFailedAfterCommitError{Commit: commitSHA, Stderr: err.Error()}
+	}
+	if stderr, err := r.runPush(ctx, v.Path, upstreamRemote, commitSHA+":"+upstreamMergeRef, pushTarget); err != nil {
 		return PublishResponse{}, &PushFailedAfterCommitError{
 			Commit: commitSHA,
 			Stderr: stderr,
@@ -539,7 +598,7 @@ func (r *Registry) runCommit(ctx context.Context, root, message string) (string,
 	return strings.TrimSpace(string(headOut)), nil
 }
 
-func (r *Registry) runPush(ctx context.Context, root, remote, mergeRef string, target pushTargetClass) (string, error) {
+func (r *Registry) runPush(ctx context.Context, root, remote, refspec string, target pushTargetClass) (string, error) {
 	args := []string{"push"}
 	if target == pushTargetLocal {
 		receivePack, err := localReceivePack()
@@ -548,7 +607,7 @@ func (r *Registry) runPush(ctx context.Context, root, remote, mergeRef string, t
 		}
 		args = append(args, "--receive-pack="+receivePack)
 	}
-	args = append(args, remote, "HEAD:"+mergeRef)
+	args = append(args, remote, refspec)
 	if _, err := r.runGit(ctx, root, nil, args...); err != nil {
 		return gitStderr(err), err
 	}

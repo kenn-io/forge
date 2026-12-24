@@ -236,10 +236,10 @@ test("gitPublish POSTs message to /git/publish and returns the parsed response",
     );
   };
   const api = createDocsAPI({ fetch: fakeFetchFn });
-  const res = await api.gitPublish("notes", "docs: x");
+  const res = await api.gitPublish("notes", "docs: x", ["1234567"]);
   expect(calls[0]!.url).toContain("/api/v1/docs/folders/notes/git/publish");
   expect(calls[0]!.method).toBe("POST");
-  expect(calls[0]!.body).toBe(JSON.stringify({ message: "docs: x" }));
+  expect(calls[0]!.body).toBe(JSON.stringify({ message: "docs: x", reviewed_commits: ["1234567"] }));
   expect(res.commit.length).toBe(40);
   expect(res.pushed).toBe(true);
 });
@@ -256,7 +256,7 @@ test("gitPublish maps server publish reasons onto frontend error codes", async (
   ]);
   const api = createDocsAPI({ fetch: fn });
 
-  await expect(api.gitPublish("notes", "docs: x")).rejects.toMatchObject({
+  await expect(api.gitPublish("notes", "docs: x", [])).rejects.toMatchObject({
     status: 409,
     code: "push_failed_after_commit",
     commit: "abcdef1234567890abcdef1234567890abcdef12",
@@ -273,7 +273,7 @@ test("gitPublish maps an unsafe git config rejection onto its frontend code", as
   ]);
   const api = createDocsAPI({ fetch: fn });
 
-  await expect(api.gitPublish("notes", "docs: x")).rejects.toMatchObject({
+  await expect(api.gitPublish("notes", "docs: x", [])).rejects.toMatchObject({
     status: 400,
     code: "unsafe_git_config",
   });

@@ -6,4 +6,6 @@ export interface DocsGitPublishInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   message?: string;
+  /** Unpushed commits from the preview that may be pushed too */
+  reviewed_commits?: string[];
 }

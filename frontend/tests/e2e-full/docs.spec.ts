@@ -472,6 +472,10 @@ test.describe("docs workspace", () => {
   test("publishes markdown changes from the docs UI", async ({ page }) => {
     const fixture = await startDocsPublishServer(page);
     try {
+      execFileSync("git", ["commit", "--quiet", "--allow-empty", "-m", "made outside Docs"], {
+        cwd: fixture.workDir,
+        env: fixture.gitEnv,
+      });
       await page.goto(`${fixture.server.info.base_url}/docs?folder=publish&doc=README.md`);
       await expect(page.getByRole("heading", { name: "Publish Fixture", level: 1 })).toBeVisible();
 
@@ -484,6 +488,7 @@ test.describe("docs workspace", () => {
       const changeRow = dialog.locator(".file-row").filter({ hasText: "new.md" });
       await expect(changeRow).toBeVisible();
       await expect(changeRow).toContainText("untracked");
+      await expect(dialog.getByText("made outside Docs")).toBeVisible();
       await expect(dialog.getByRole("textbox", { name: "Commit message" })).toHaveValue(
         /docs: update new\.md[\s\S]*- new\.md/,
       );
@@ -509,6 +514,7 @@ test.describe("docs workspace", () => {
         }),
       ).toBeVisible();
       expect(docsPublishRemoteHead(fixture)).toBe(body.commit);
+      expect(docsPublishCommitMessage(fixture, "origin/main^")).toBe("made outside Docs");
 
       await publishButton.click();
       const cleanDialog = page.getByRole("dialog", { name: "Commit & Push Docs" });

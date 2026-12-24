@@ -238,7 +238,8 @@ type docsBrowseOutput struct {
 type docsGitPublishInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Message string `json:"message" required:"false"`
+		Message         string   `json:"message" required:"false"`
+		ReviewedCommits []string `json:"reviewed_commits,omitempty" doc:"Unpushed commits from the preview that may be pushed too"`
 	}
 }
 
@@ -566,7 +567,7 @@ func (s *Handler) publishDocsGit(ctx context.Context, in *docsGitPublishInput) (
 	}
 	defer s.docsPublishLocks.Release(folder.Path)
 
-	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message)
+	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message, in.Body.ReviewedCommits)
 	if err != nil {
 		return nil, docsGitPublishProblem(err)
 	}
@@ -800,6 +801,8 @@ func docsGitPublishProblem(err error) huma.StatusError {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "notGitRepo"})
 	case errors.Is(err, docs.ErrIndexNotClean):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "indexNotClean"})
+	case errors.Is(err, docs.ErrUnreviewedCommits):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "unreviewedCommits"})
 	case errors.Is(err, docs.ErrConflict):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	default:

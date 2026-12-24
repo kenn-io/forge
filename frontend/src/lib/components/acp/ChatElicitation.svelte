@@ -83,11 +83,12 @@
     onrespond(response);
   }
   // Enter in an input submits a form. While a question is unanswered it moves
-  // on instead, so only Submit sends a partial form.
+  // on instead, so only Submit sends a partial form. An invalid form still
+  // submits, which sends nothing and shows what's wrong.
   function holdOnEnter(event: KeyboardEvent) {
     if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
     const unanswered = unansweredFields(fields, values);
-    if (unanswered.length === 0) return;
+    if (unanswered.length === 0 || !canSubmit(fields, values)) return;
     event.preventDefault();
     const rows = [...(event.currentTarget as HTMLFormElement).querySelectorAll(".field")];
     const current = rows.findIndex((row) => row.contains(event.target as Node));

@@ -180,12 +180,15 @@ function isEmpty(field: ElicitationField, values: ElicitationValues): boolean {
 }
 
 // The index of the first field of each question with no answer yet. Claude pairs
-// a choice with an "Other" box keyed `<key>_custom`; either one answers it.
+// a choice keyed `question_<n>` with an "Other" box keyed `question_<n>_custom`;
+// either one answers it. Every other field is its own question.
 export function unansweredFields(fields: readonly ElicitationField[], values: ElicitationValues): number[] {
   return fields.flatMap((field, index) => {
-    const base = field.key.replace(/_custom$/, "");
-    if (base !== field.key && fields.some((other) => other.key === base)) return [];
-    const other = fields.find((candidate) => candidate.key === `${field.key}_custom`);
+    const choiceKey = /^(question_\d+)_custom$/.exec(field.key)?.[1];
+    if (choiceKey && fields.some((candidate) => candidate.key === choiceKey)) return [];
+    const other = /^question_\d+$/.test(field.key)
+      ? fields.find((candidate) => candidate.key === `${field.key}_custom`)
+      : undefined;
     return isEmpty(field, values) && (!other || isEmpty(other, values)) ? [index] : [];
   });
 }

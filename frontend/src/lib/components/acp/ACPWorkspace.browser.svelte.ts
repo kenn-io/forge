@@ -1759,7 +1759,7 @@ describe("ACPWorkspace agent questions (browser)", () => {
   const [cache, cacheOther] = question("Cache");
   const [queue, queueOther] = question("Queue");
 
-  it("holds the form on Enter until every question has an answer", async () => {
+  async function ask(schema: object) {
     await renderChat(900);
     socket.options!.onMessage(
       encodeFixture({
@@ -1772,25 +1772,25 @@ describe("ACPWorkspace agent questions (browser)", () => {
         busy: false,
         error: "",
         permissions: [],
-        elicitations: [
-          {
-            id: "ask",
-            message: "Please answer the following questions.",
-            schema: {
-              properties: {
-                question_0: cache,
-                question_0_custom: cacheOther,
-                question_1: queue,
-                question_1_custom: queueOther,
-              },
-            },
-          },
-        ],
+        elicitations: [{ id: "ask", message: "Please answer the following questions.", schema }],
       }),
     );
+    await expect.element(page.getByRole("button", { name: "Submit" })).toBeVisible();
+    socket.sent.length = 0;
+  }
+  const questions = {
+    properties: {
+      question_0: cache,
+      question_0_custom: cacheOther,
+      question_1: queue,
+      question_1_custom: queueOther,
+    },
+  };
+
+  it("holds the form on Enter until every question has an answer", async () => {
+    await ask(questions);
     const others = () => page.getByRole("textbox", { name: "Other" }).elements() as HTMLInputElement[];
     await expect.poll(() => others().length).toBe(2);
-    socket.sent.length = 0;
 
     await userEvent.fill(others()[0]!, "DuckDB");
     await userEvent.keyboard("{Enter}");
@@ -1810,5 +1810,34 @@ describe("ACPWorkspace agent questions (browser)", () => {
           content: { question_0_custom: "DuckDB", question_1_custom: "Kafka" },
         },
       ]);
+  });
+
+  it("wraps back to a skipped question on Enter in a choice", async () => {
+    await ask(questions);
+    await userEvent.click(page.getByRole("radio", { name: "Queue A" }));
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
+  it("counts fields that only share a `_custom` suffix as separate questions", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, name_custom: { type: "string", title: "Nickname" } },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  it("says a required field is empty on Enter", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, note: { type: "string", title: "Note" } },
+      required: ["name"],
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Note" }), "Later");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Enter a value.")).toBeVisible();
+    expect(socket.sent).toEqual([]);
   });
 });

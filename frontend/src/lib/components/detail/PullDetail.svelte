@@ -1021,6 +1021,9 @@
   let bodyBase = $state<string | undefined>();
   // Whether bodyBase is printed above the text box, after "Show latest".
   let bodyLatestShown = $state(false);
+  // The cached description a refused save left behind when the re-read failed.
+  // It stays stale until a later read brings a different one.
+  let bodyUnread = $state<string | undefined>();
 
   function startEditBody(): void {
     if (stalePR || contentGate.unavailable || bodySending) return;
@@ -1042,10 +1045,10 @@
   }
 
   // The editor's notice explains a refused save, if its text box is on screen.
-  function bodyNoticeShowing(key: string | undefined): boolean {
-    const onScreen = [...document.querySelectorAll<HTMLElement>("[data-body-draft]")]
+  function bodyNoticeShowing(key: string | undefined, refreshFailed: boolean): boolean {
+    if (refreshFailed && key === prDraftKey(mutationRef, number, "body")) bodyUnread = currentPR()?.Body;
+    return currentPR()?.Body !== bodyBase && [...document.querySelectorAll<HTMLElement>("[data-body-draft]")]
       .some((el) => el.dataset.bodyDraft === key);
-    return onScreen && currentPR()?.Body !== bodyBase;
   }
 
   // Starts the draft over from the current description, keeping the typed text.
@@ -1085,7 +1088,7 @@
         },
         onFailure: () => reject(new Error("body save failed")),
         // The notice is about a changed description, which cannot be why an overwrite failed.
-        ...(!overwrite && { explainsRefusal: () => bodyNoticeShowing(key) }),
+        ...(!overwrite && { explainsRefusal: (failed: boolean) => bodyNoticeShowing(key, failed) }),
         onSettled: () => {
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           savingBody = false;
@@ -2496,7 +2499,7 @@
       target.number,
       target.body,
       target.base,
-      () => bodyNoticeShowing(target.draftKey),
+      (refreshFailed) => bodyNoticeShowing(target.draftKey, refreshFailed),
     );
   }
 
@@ -4146,11 +4149,12 @@
       <div class="section body-section">
         {#if editingBody}
           {@const bodyOutdated = !savingBody && bodyBase !== pr.Body}
+          {@const bodyStale = bodyUnread === pr.Body}
           <div class="section-header">
             <span class="section-title-inline">Description</span>
           </div>
           <div class="body-edit">
-            {#if bodyLatestShown && !bodyOutdated && bodyBase !== undefined}
+            {#if bodyLatestShown && !bodyOutdated && !bodyStale && bodyBase !== undefined}
               <section class="body-latest" aria-label="Latest description">
                 <span class="body-latest__label">Latest description</span>
                 {#if bodyBase}
@@ -4177,11 +4181,15 @@
             {#if bodyOutdated}
               <div class="body-edit-notice">
                 <span class="action-error" role="status">
-                  {bodyBase === undefined
-                    ? "This unsent draft is from an earlier version of Forge."
-                    : "The description changed since you started editing."}
+                  {bodyStale
+                    ? "The description changed, but the latest version could not be loaded."
+                    : bodyBase === undefined
+                      ? "This unsent draft is from an earlier version of Forge."
+                      : "The description changed since you started editing."}
                 </span>
-                <button class="body-edit-choice" onclick={showLatestBody}>Show latest</button>
+                {#if !bodyStale}
+                  <button class="body-edit-choice" onclick={showLatestBody}>Show latest</button>
+                {/if}
                 <button
                   class="body-edit-choice"
                   onclick={() => saveBody(true)}

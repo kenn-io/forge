@@ -1571,6 +1571,41 @@ describe("PullDetail pending mutations across selections", () => {
     expect(view.mutation.mock.calls.filter(([path]) => !path.endsWith("/sync"))).toHaveLength(1);
   });
 
+  it("reports a failed reload after a refused tick and offers no stale text as latest", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    const showLatest = () => screen.queryByRole("button", { name: "Show latest" });
+    const failed = "The description changed, but the latest version could not be loaded.";
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    view.reloads.set(1, Promise.resolve({ error: { code: "badRequest", title: "Unavailable" } }));
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    expect(await screen.findByText(failed)).toBeTruthy();
+    expect(screen.queryByText("The description changed since you started editing.")).toBeNull();
+    expect(showLatest()).toBeNull();
+    expect(screen.getByRole("button", { name: "Save mine anyway" })).toBeTruthy();
+    expect(getFlashes()).toEqual([]);
+
+    view.reloads.delete(1);
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(showLatest()).toBeTruthy());
+    expect(screen.queryByText(failed)).toBeNull();
+    await fireEvent.click(showLatest()!);
+    expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit");
+  });
+
   function renderPendingMutations(configure?: (detail: PullDetail) => void, initialNumber = 1) {
     const pulls: [PullDetail, PullDetail] = [pullDetail(), pullDetail()];
     const pullNumbered = (number: number): PullDetail => {
@@ -1596,7 +1631,7 @@ describe("PullDetail pending mutations across selections", () => {
       if (response === undefined) throw new Error(`no mutation response for pull request ${number}`);
       return response;
     };
-    const reloads = new Map<number, Promise<{ data: PullDetail }>>();
+    const reloads = new Map<number, Promise<{ data?: PullDetail; error?: ProblemBody }>>();
     const mutation = vi.fn((path: string, options?: Record<string, unknown>) => {
       if (path === "/pulls/{provider}/{owner}/{name}/{number}/sync") {
         const { number } = (options?.params as { path: { number: number } }).path;
@@ -1679,7 +1714,7 @@ describe("PullDetail pending mutations across selections", () => {
       mutation.mockClear();
       commands.mockClear();
     };
-    return { ...view, pulls, mutation, nextMutation, finishMutation, selectCachedPull };
+    return { ...view, pulls, reloads, mutation, nextMutation, finishMutation, selectCachedPull };
   }
 
   it.each([

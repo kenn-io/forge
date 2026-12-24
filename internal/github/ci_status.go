@@ -259,7 +259,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 		checkRunsErr, combinedErr, requiredErr, workflowRunsErr error
 	)
 	requestedAt := s.nowUTC()
-	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
+	s.readTogether(ctx, func(ctx context.Context) {
 		checkRuns, checkRunsErr = client.ListCheckRunsForRef(ctx, repo.Owner, repo.Name, headSHA)
 	}, func(ctx context.Context) {
 		combined, combinedErr = client.GetCombinedStatus(ctx, repo.Owner, repo.Name, headSHA)

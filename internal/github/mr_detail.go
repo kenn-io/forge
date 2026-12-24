@@ -743,7 +743,7 @@ func (s *Syncer) refreshTimeline(
 		commentsErr, reviewsErr, commitsErr, timelineErr error
 	)
 	requestedAt := s.nowUTC()
-	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
+	s.readTogether(ctx, func(ctx context.Context) {
 		comments, commentsErr = client.ListIssueComments(ctx, repo.Owner, repo.Name, number)
 	}, func(ctx context.Context) {
 		reviews, reviewsErr = client.ListReviews(ctx, repo.Owner, repo.Name, number)

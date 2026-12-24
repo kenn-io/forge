@@ -269,7 +269,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 		ciErr         error
 		storeApproval func()
 	)
-	platformgithub.ReadTogether(ctx, func(ctx context.Context) {
+	s.readTogether(ctx, func(ctx context.Context) {
 		timelineErr = s.refreshTimeline(
 			ctx, repo, mrID, revision, number,
 			livenessHeadForRound(normalized, existing),

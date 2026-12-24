@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,12 +16,30 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// roundTripClient answers each read after one second of bubble time.
+// roundTripClient answers each read after one second of bubble time and records
+// the most reads it had unanswered at once.
 type roundTripClient struct {
 	*mockClient
+	reads *readCount
 }
 
-func (roundTripClient) wait() { <-time.After(time.Second) }
+type readCount struct {
+	mu           sync.Mutex
+	total        int
+	pending, max int
+}
+
+func (c roundTripClient) wait() {
+	c.reads.mu.Lock()
+	c.reads.total++
+	c.reads.pending++
+	c.reads.max = max(c.reads.max, c.reads.pending)
+	c.reads.mu.Unlock()
+	<-time.After(time.Second)
+	c.reads.mu.Lock()
+	c.reads.pending--
+	c.reads.mu.Unlock()
+}
 
 func (c roundTripClient) ListIssueComments(ctx context.Context, owner, repo string, number int) ([]*gh.IssueComment, error) {
 	c.wait()
@@ -88,7 +107,7 @@ func TestPullRequestRefreshReadsDetailInOneRoundTrip(t *testing.T) {
 			checkRuns: passingBuildRun(),
 		}
 		repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
-		syncer := NewSyncer(map[string]Client{"github.com": roundTripClient{mock}}, openTestDB(t), nil,
+		syncer := NewSyncer(map[string]Client{"github.com": roundTripClient{mock, &readCount{}}}, openTestDB(t), nil,
 			[]RepoRef{repo}, time.Minute, nil, nil)
 		defer syncer.Stop()
 
@@ -103,6 +122,60 @@ func TestPullRequestRefreshReadsDetailInOneRoundTrip(t *testing.T) {
 		assert.Equal(1, stored.CommentCount)
 		assert.NotNil(stored.DetailFetchedAt)
 	})
+}
+
+// GitHub refuses requests past 100 in flight, so pull requests that change
+// together must not multiply one refresh's overlapping reads.
+func TestSimultaneousRefreshesShareALimitOnOverlappingReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mock := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			return buildOpenPR(number, time.Now().UTC()), nil
+		}}
+		reads := &readCount{}
+		repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+		syncer := NewSyncer(map[string]Client{"github.com": roundTripClient{mock, reads}}, openTestDB(t), nil,
+			[]RepoRef{repo}, time.Minute, nil, nil)
+		defer syncer.Stop()
+		require.NoError(t, syncer.SyncMR(t.Context(), "owner", "repo", 1))
+		alone := reads.max
+		require.Greater(t, alone, 1)
+
+		var refreshes sync.WaitGroup
+		for number := 2; number <= 13; number++ {
+			refreshes.Go(func() { assert.NoError(t, syncer.SyncMR(t.Context(), "owner", "repo", number)) })
+		}
+		refreshes.Wait()
+
+		assert.LessOrEqual(t, reads.max, 3*alone+9, "three refreshes overlap their reads and nine send one at a time")
+	})
+}
+
+// A scheduled pass can hold hundreds of pull requests that nobody is waiting
+// for, so overlapping its reads would only use up GitHub's per-minute limit.
+func TestScheduledRefreshesReadInTurn(t *testing.T) {
+	for name, run := range map[string]func(context.Context, *Syncer){
+		"detail pass": func(ctx context.Context, s *Syncer) { s.RunOnce(ctx) },
+		"watched pass": func(ctx context.Context, s *Syncer) {
+			s.SetWatchedMRs([]WatchedMR{{Owner: "owner", Name: "repo", Number: 7, PlatformHost: "github.com"}})
+			s.syncWatchedMRs(ctx)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pr := buildOpenPR(7, time.Now().UTC())
+				reads := &readCount{}
+				repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+				syncer := NewSyncer(map[string]Client{"github.com": roundTripClient{&mockClient{singlePR: pr, openPRs: []*gh.PullRequest{pr}}, reads}},
+					openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
+				defer syncer.Stop()
+
+				run(t.Context(), syncer)
+
+				assert.GreaterOrEqual(t, reads.total, 9, "the pass read the pull request's detail")
+				assert.Equal(t, 1, reads.max)
+			})
+		})
+	}
 }
 
 // The approval answer can arrive after a newer refresh has stored a new head.

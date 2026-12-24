@@ -116,6 +116,17 @@
   function setActivityOpen(messages: readonly ChatMessage[], open: boolean) {
     for (const message of messages) activityOpen[message.id] = open;
   }
+  // Set from a reader opening or closing something until the chat next
+  // changes or they ask for the end. What grows in between is theirs, so the
+  // view does not follow it.
+  let readerToggled = false;
+  function followAgain() {
+    readerToggled = false;
+    follow = true;
+  }
+  function noteToggle(event: MouseEvent) {
+    readerToggled ||= !!(event.target as Element).closest("summary, [aria-expanded]");
+  }
   // Nothing in flight blocks the composer: prompts sent while busy steer the
   // turn or queue behind it on the host, and a prompt sent while the socket is
   // away waits in the outbox until it reconnects.
@@ -210,6 +221,8 @@
             }
           }
           rows = chatRows(next.messages, next.messageOffset, rows);
+          // Details loading or arriving for an opened tool call are part of what was opened.
+          readerToggled &&= detailsRequested.size > 0;
           const exited = !next.connected && !next.dormant && (!chatState || chatState.connected || !!chatState.dormant);
           chatState = next;
           settingPending = false;
@@ -283,8 +296,27 @@
     // Pending prompts render after the transcript, so they move it too.
     void outbox;
     if (!chatState) return;
-    if (scroll && active && follow) scroll.scrollTop = scroll.scrollHeight;
+    followEnd();
   });
+  // Where the conversation last was, to tell a reader scrolling up from growth.
+  let lastTop = 0;
+  function followEnd() {
+    if (!scroll || !active || !follow) return;
+    if (readerToggled) {
+      follow = atEnd(scroll);
+      return;
+    }
+    scroll.scrollTop = scroll.scrollHeight;
+    lastTop = scroll.scrollTop;
+  }
+  // Markdown, highlighted code, tables, and images grow the conversation after
+  // the state that added them.
+  function followGrowth(messages: HTMLElement) {
+    const observer = new ResizeObserver(followEnd);
+    observer.observe(messages);
+    return () => observer.disconnect();
+  }
+  const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   const answerDrafts = new SvelteSet<string>();
   function holdAnswer(id: string) {
     answerDrafts.add(id);
@@ -351,7 +383,10 @@
   }
   function onConversationScroll() {
     if (!scroll) return;
-    follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    // The conversation can grow before a scroll event arrives, so only a move
+    // up stops following.
+    follow = atEnd(scroll) || (follow && scroll.scrollTop >= lastTop);
+    lastTop = scroll.scrollTop;
     if (scroll.scrollTop < 200) loadEarlier();
   }
   function promptCommand({ id, text, mode, images }: Outgoing): ChatCommand {
@@ -374,7 +409,7 @@
     const prompt: Outgoing = { id, ...outgoing };
     outbox = [...outbox, prompt];
     error = "";
-    follow = true;
+    followAgain();
     // After a reconnect, the first snapshot resends the outbox oldest first;
     // sending before it could overtake an older prompt.
     if (!resyncPending) connection?.send(promptCommand(prompt));
@@ -611,7 +646,7 @@
   <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div class="messages" {@attach followGrowth} onclickcapture={noteToggle} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
           <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>
@@ -675,7 +710,7 @@
   </div>
   <div class="kit-sr-only" role="status" aria-atomic="true">{refusalAnnouncement}</div>
   <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
-  {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
+  {#if !follow}<button class="latest" type="button" onclick={followAgain}>Latest messages</button>{/if}
   {#if chatState?.agentExit && !chatState.starting}
     <div class="error agent-exit" role="alert">
       <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}It can't be restarted.{/if}</p>

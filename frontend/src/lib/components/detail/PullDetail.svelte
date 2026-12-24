@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -883,25 +883,30 @@
     labelCatalog = [];
   });
 
-  // Reopen the editors for unsent title and body edits when a PR is selected
-  // or its repository key resolves after load.
+  // Reopen each editor for its unsent edit when a PR is selected, its repository
+  // key resolves after load, or its stored draft changes.
+  const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
+  const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
+  const storedTitle = $derived(readTitleDraft(titleDraftKey));
+  const storedBody = $derived(readPRDraft(bodyDraftKey));
+
   $effect(() => {
-    const titleKey = prDraftKey(mutationRef, number, "title");
-    const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readTitleDraft(titleKey);
-    const storedBody = readPRDraft(bodyKey);
-    untrack(() => {
-      if (!editingTitle && storedTitle !== undefined) {
-        titleDraft = storedTitle;
-        editingTitle = true;
-      }
-      if (!editingBody && storedBody !== undefined) {
-        bodyDraft = storedBody;
-        editingBody = true;
-      }
-    });
+    const key = titleDraftKey;
+    const stored = storedTitle;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    titleDraft = stored;
+    editingTitle = true;
   });
 
+  $effect(() => {
+    const key = bodyDraftKey;
+    const stored = storedBody;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    bodyDraft = stored;
+    editingBody = true;
+  });
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;
@@ -950,10 +955,14 @@
     return readPRDraft(key)?.replace(/\n/g, " ");
   }
 
-  // Another tab may have written the shared draft since this one did, so keep its text too.
-  function holdDraft(key: string | undefined, text: string, stored: string | undefined): void {
-    if (stored === text) writePRDraft(key, text);
-    else restorePRDraft(key, text);
+  function saveEdit(key: string | undefined, text: string, stored: string | undefined, save: () => Promise<void>) {
+    const other = stored === text ? undefined : readPRDraft(key);
+    writePRDraft(key, text);
+    return sendPRDraft(key, () => {
+      // Sending takes this tab's text. Put the other tab's edit back immediately.
+      if (other !== undefined) writePRDraft(key, other);
+      return save();
+    });
   }
 
   function currentPR() {
@@ -988,15 +997,16 @@
     const mr = currentPR();
     const trimmed = titleDraft.trim();
     if (!trimmed) return;
+    const key = prDraftKey(mutationRef, number, "title");
     if (trimmed === mr?.Title) {
-      cancelEditTitle();
+      if (readTitleDraft(key) === titleDraft) takePRDraft(key);
+      editingTitle = false;
+      titleDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    holdDraft(key, titleDraft, readTitleDraft(key));
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, titleDraft, readTitleDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
           resolve();
@@ -1049,15 +1059,16 @@
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
+    const key = prDraftKey(mutationRef, number, "body");
     if (bodyDraft === mr?.Body) {
-      cancelEditBody();
+      if (readPRDraft(key) === bodyDraft) takePRDraft(key);
+      editingBody = false;
+      bodyDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "body");
     savingBody = true;
-    holdDraft(key, bodyDraft, readPRDraft(key));
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, bodyDraft, readPRDraft(key), () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
         onSuccess: () => {
           resolve();

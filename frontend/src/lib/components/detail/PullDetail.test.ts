@@ -6724,7 +6724,7 @@ describe("PullDetail adding an untracked repository", () => {
   );
 });
 
-describe("PullDetail failed saves with a draft from another tab", () => {
+describe("PullDetail saves with a draft from another tab", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
@@ -6746,7 +6746,7 @@ describe("PullDetail failed saves with a draft from another tab", () => {
       1,
       field,
     );
-    const { container } = renderPullDetail(pullDetail(), undefined, undefined, {
+    const { container, unmount } = renderPullDetail(pullDetail(), undefined, undefined, {
       detailProps: { repositoryKey: { kind: "id", id: 1001 } },
       storeOverrides: {
         updatePRContent: vi.fn<UpdatePRContent>((_ref, _number, content, next) => {
@@ -6763,8 +6763,36 @@ describe("PullDetail failed saves with a draft from another tab", () => {
       callbacks!.onSettled?.();
     };
     const save = () => fireEvent.click(container.querySelector(".title-edit-save")!);
-    return { container, key, editor, sent, save, fail };
+    const succeed = () => {
+      callbacks!.onSuccess?.();
+      callbacks!.onSettled?.();
+    };
+    return { container, unmount, key, editor, sent, save, fail, succeed };
   }
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when saving without changes", async (field) => {
+    const { container, key, editor, sent, save } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    writePRDraft(key, "Theirs");
+    await save();
+
+    expect(editor()).toBeNull();
+    expect(sent).toEqual([]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {
+    const { container, key, editor, sent, save, succeed } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    writePRDraft(key, "Theirs");
+    await save();
+    succeed();
+
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(sent).toEqual([{ [field]: "Mine" }]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
 
   it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save fails", async (field) => {
     const { container, key, editor, sent, save, fail } = editPR(field);
@@ -6788,6 +6816,64 @@ describe("PullDetail failed saves with a draft from another tab", () => {
     expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
   });
 
+  it.each([
+    ["title", "body", ".title-edit-input", ".body-edit-textarea"],
+    ["body", "title", ".body-edit-textarea", ".title-edit-input"],
+  ] as const)(
+    "keeps the %s editor closed after success while typing in the %s",
+    async (field, other, closed, typed) => {
+      const { container, key, editor, save, succeed } = editPR(field);
+      await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(editor(), { target: { value: "Mine" } });
+      writePRDraft(key, "Theirs");
+      await save();
+      succeed();
+      await waitFor(() => expect(editor()).toBeNull());
+
+      await fireEvent.click(container.querySelector(`.edit-${other}-btn`)!);
+      await fireEvent.input(container.querySelector(typed)!, { target: { value: "Unrelated" } });
+
+      expect(container.querySelector(closed)).toBeNull();
+    },
+  );
+
+  it.each(["title", "body"] as const)(
+    "waits for a pending %s save before reopening both edits on failure",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      writePRDraft(first.key, "Theirs");
+      await first.save();
+      first.unmount();
+
+      const next = editPR(field);
+      const pendingEditor = next.editor();
+      first.fail();
+      expect(pendingEditor).toBeNull();
+      const expected = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
+      await waitFor(() => expect(next.editor().value).toBe(expected));
+    },
+  );
+
+  it.each(["title", "body"] as const)(
+    "reopens the other tab's %s after returning to a pending save that succeeds",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      writePRDraft(first.key, "Theirs");
+      await first.save();
+      first.unmount();
+
+      const next = editPR(field);
+      expect(next.editor()).toBeNull();
+      first.succeed();
+
+      await waitFor(() => expect(next.editor()?.value).toBe("Theirs"));
+    },
+  );
+
   it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
     const { container, key, editor, save, fail } = editPR(field);
 
@@ -6800,7 +6886,7 @@ describe("PullDetail failed saves with a draft from another tab", () => {
     fail();
 
     // The one-line title box joins the edits with a space.
-    const expected = field === "title" ? "Mine Theirs Theirs, extended" : "Mine\nTheirs\nTheirs, extended";
+    const expected = field === "title" ? "Mine Theirs, extended" : "Mine\nTheirs, extended";
     await waitFor(() => expect(editor().value).toBe(expected));
   });
 });

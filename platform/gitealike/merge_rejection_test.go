@@ -23,7 +23,8 @@ func TestMergeRejectionDetails(t *testing.T) {
 		resp, err := transport.RoundTrip(req)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
-		failure := MergeRejectionError(transport.Capture.Take(), 0).(*HTTPError)
+		var failure *HTTPError
+		require.ErrorAs(t, MergeRejectionError(transport.Capture.Take(), 0), &failure)
 		assert.Equal(t, reason, failure.Message)
 		assert.EqualError(t, failure.ErrorWithBody(), "POST "+url+": 403")
 	}

@@ -127,7 +127,7 @@ func responseStatus(resp *http.Response) int {
 var reasonURL = regexp.MustCompile(`(?i)\s*https?://\S*[^\s:.,;!?]`)
 
 func cleanReason(status int, messages ...string) string {
-	if status >= 500 {
+	if status >= 500 || status/100 == 2 {
 		return ""
 	}
 	var parts []string

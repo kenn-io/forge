@@ -617,7 +617,9 @@ func actionFailure(err error, label, action string) string {
 func actionFailureMessage(err error, label, action string) string {
 	switch action {
 	case "the merge":
-		return label + " didn't confirm the merge."
+		if status := providerStatus(err); status < 400 || status >= 500 || status == http.StatusRequestTimeout {
+			return label + " didn't confirm the merge."
+		}
 	case "the suggestion":
 		if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Code == platform.ErrCodeInvalidArgument && pe.Err != nil {
 			if message := cleanReason(0, pe.Err.Error()); message != "" {

@@ -42,6 +42,7 @@ func TestProviderReason(t *testing.T) {
 		{"cloud", &bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Denied"}}`)}, "Denied"},
 		{"data center", &bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Locked"}]}`)}, "Locked"},
 		{"html", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("<html>oops</html>")}, ""},
+		{"success status", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusOK}, Message: "unexpected body"}, ""},
 		{"server error", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusBadGateway}, Message: "proxy failed"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, ProviderReason(tc.err)) })
@@ -140,6 +141,18 @@ func TestBitbucketCopyDetails(t *testing.T) {
 		assert.Contains(t, p.Detail, "Sign in (link in Copy details)")
 		assert.NotContains(t, p.Detail, "https://example.org/login")
 		assert.Contains(t, p.Details["providerError"], "https://example.org/login")
+	}
+}
+
+func TestMergeFailureWithoutReason(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusForbidden:      "The merge failed on Gitea.",
+		http.StatusRequestTimeout: "Gitea didn't confirm the merge.",
+		http.StatusBadGateway:     "Gitea didn't confirm the merge.",
+		0:                         "Gitea didn't confirm the merge.",
+	} {
+		p := ProviderActionProblem(&gitealike.HTTPError{StatusCode: status}, "gitea", "gitea.test", "the merge").(*ProblemError)
+		assert.Equal(t, want, p.Detail, status)
 	}
 }
 

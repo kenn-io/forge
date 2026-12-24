@@ -6509,6 +6509,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6866,6 +6870,10 @@ components:
         repo_owner:
           type: string
         requested_reviewers:
+          items:
+            type: string
+          type: array
+        requested_teams:
           items:
             type: string
           type: array

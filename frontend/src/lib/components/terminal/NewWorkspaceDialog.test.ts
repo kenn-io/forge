@@ -1500,6 +1500,58 @@ describe("NewWorkspaceDialog", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("withdraws the pushed-branch offer when the branch name or machine changes", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos") return Promise.resolve({ data: [repoFixture("acme", "widget", 1001)] });
+      if (path === "/snapshot") {
+        return Promise.resolve({
+          data: {
+            hosts: [
+              {
+                configKey: "hub-node",
+                federationRole: "hub",
+                kind: "self",
+                name: "Studio hub",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+              {
+                configKey: "build-node",
+                federationRole: "spoke",
+                kind: "remote",
+                name: "Build spoke",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    mockPost.mockResolvedValue({
+      error: {
+        code: "branchConflict",
+        detail: "A pushed branch with the requested name already exists.",
+        details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
+      },
+    });
+    await renderDialog();
+    const machine = await screen.findByRole("combobox", {
+      name: "Workspace machine: Studio hub (this machine)",
+    });
+    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/thing" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+
+    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/other" } });
+    expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+    await fireEvent.click(machine);
+    await fireEvent.click(screen.getByRole("option", { name: "Build spoke" }));
+    expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+  });
+
   it("keeps the dialog open and reports the failure when the create fails", async () => {
     const onClose = vi.fn();
     mockPost.mockResolvedValue({ error: { detail: "repository not tracked" } });

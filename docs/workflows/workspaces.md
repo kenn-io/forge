@@ -39,7 +39,9 @@ repositories stay on this computer and do not offer provider **Push** actions.
 
 If a branch with the name of your issue or ad-hoc branch has already been pushed,
 Forge asks whether to continue on the pushed branch, with its commits, or use
-another name.
+another name. If your local branch of that name has diverged from the pushed one,
+the workspace opens on your local commits and tracks the pushed branch; rebase or
+merge before pushing.
 
 In a workspace for a same-repository pull request, `git push` over HTTP(S) can
 use Forge's token when your own Git sign-ins give none. This fallback needs Git

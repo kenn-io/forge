@@ -144,6 +144,7 @@
 
   function clearPendingLaunch(): void {
     pendingLaunchTargetKey = null;
+    clearError();
   }
 
   function loadWorkspaceHosts(session: object): void {
@@ -375,7 +376,6 @@
     resetKataSelection();
     source = nextSource;
     branch = "";
-    clearError();
     repos = [];
     selectedKey = "";
     reposError = null;
@@ -515,7 +515,6 @@
     const generation = ++kataSearchGeneration;
     kataReferences = [];
     selectedKataReference = null;
-    error = null;
     if (!selectedDaemonUsable || kataQuery.trim() === "") {
       kataSearching = false;
       return;
@@ -798,7 +797,6 @@
           disabled={submitting}
           onselect={(value) => {
             clearPendingLaunch();
-            clearError();
             selectedKey = value;
             reposError = null;
           }}

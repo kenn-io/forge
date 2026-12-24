@@ -1231,8 +1231,11 @@ Build a local image from the repository root:
 docker build -t kenn-forge:local .
 ```
 
-The image runs `kenn-forge serve` directly as uid and gid 1000, with git, tmux,
-OpenSSH client, curl, and CA certificates.
+The image runs `kenn-forge serve` directly as uid and gid 1000. It is built on
+[distroless](https://github.com/GoogleContainerTools/distroless) Debian 13 and
+has no package manager. For workspace terminals it includes Git, tmux, the
+OpenSSH client, Bash, and basic text and file tools such as `ls`, `grep`,
+`sed`, and `less`.
 
 Run `docker buildx bake --print oci` to inspect the release targets without
 building an image. The `oci-amd64` and `oci-arm64` targets inherit the same
@@ -1311,11 +1314,52 @@ file reloads and stay outside the saved TOML, so changing settings does not
 write deployment values into the file. Startup logs report the effective
 settings and where each one came from.
 
-The image probes `/healthz` on IPv4 loopback using `KENN_FORGE_PORT` and a
-matching forwarded `Host`, including in trusted-proxy mode. If you choose a
-specific host or an IPv6-only bind, or override the port with a flag or TOML,
-supply a matching Docker healthcheck. `/livez` reports process liveness, and
-`/healthz` reports application readiness.
+The image's health check runs `kenn-forge healthcheck`, which probes `/healthz`
+on IPv4 loopback using `KENN_FORGE_PORT` and a matching forwarded `Host`,
+including in trusted-proxy mode. If you choose a specific host or an IPv6-only
+bind, or override the port with a flag or TOML, pass the same address in your
+own Docker health check. The image has no `curl`:
 
-Run Roborev as a separate service and set its endpoint above. Install agent CLIs
-into the persistent `/home/forge/.local/bin`, or build a derived image with them.
+```yaml
+healthcheck:
+  test: ["CMD", "kenn-forge", "healthcheck", "--host", "::1", "--port", "9000"]
+```
+
+`/livez` reports process liveness, and `/healthz` reports application readiness.
+
+Run Roborev as a separate service and set its endpoint above.
+
+### Add agent CLIs to the container
+
+The image runs agent CLIs that are Linux binaries for glibc. It has no `curl`,
+`tar`, Node.js, or Python, so install them from another container or in a
+derived image.
+
+To install a CLI that ships as a single binary, run its installer in a Debian
+container that shares Forge's home volume. For example, for Claude Code:
+
+```sh
+docker run --rm -v forge-home:/home/forge -w /home/forge debian:trixie-slim sh -ec '
+  apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+  useradd --uid 1000 --home-dir /home/forge forge
+  su forge -c "curl -fsSL https://claude.ai/install.sh | bash"
+'
+```
+
+Forge finds it in `/home/forge/.local/bin` and keeps it when you replace the
+container.
+
+For a CLI that needs Node.js, build a derived image and copy both from a Node.js
+image based on Debian 13:
+
+```dockerfile
+FROM node:26-trixie-slim AS agents
+RUN npm install --global @openai/codex
+
+FROM kenn-forge:local
+COPY --from=agents /usr/local/ /usr/local/
+```
+
+To add Debian packages, install them in a Debian 13 image and copy
+`/usr/local/bin/kenn-forge` into it from the Forge image. Install `git`,
+`openssh-client`, and `tmux` there too.

@@ -63,6 +63,10 @@ kenn-forge serve --config /path/to/config.toml
 
 Foreground starts reject a second process using the same data directory.
 
+Container health checks can run `kenn-forge healthcheck`, which exits 0 when the
+server at `127.0.0.1` on port `KENN_FORGE_PORT` (default `8091`) is ready. Pass
+`--host` and `--port` to check another address.
+
 ## Check build information
 
 Print the version and build metadata for the binary:

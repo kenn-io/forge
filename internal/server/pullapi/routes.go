@@ -1060,15 +1060,7 @@ func (s *Handler) editPRContent(
 		}
 		defer release()
 		if live.Body != *input.Body.ExpectedBody {
-			// Stored so the editor can show it without another provider request.
-			updatedAt := mr.UpdatedAt
-			if !live.UpdatedAt.IsZero() {
-				updatedAt = live.UpdatedAt.UTC()
-			}
-			if err := s.db.UpdateMRTitleBody(ctx, mr.ID, cmp.Or(live.Title, mr.Title), live.Body, updatedAt); err != nil {
-				return nil, httpapi.Internal("update title/body failed")
-			}
-			return nil, httpapi.DescriptionChangedConflict()
+			return nil, s.refuseChangedDescription(ctx, mr, live)
 		}
 	}
 
@@ -1077,6 +1069,9 @@ func (s *Handler) editPRContent(
 	)
 	if err != nil {
 		if input.Body.ExpectedBody != nil && errors.Is(err, platform.ErrStaleState) {
+			if updatedMR.Number != 0 { // the provider refused after reading newer text
+				return nil, s.refuseChangedDescription(ctx, mr, updatedMR)
+			}
 			return nil, httpapi.DescriptionChangedConflict()
 		}
 		return nil, httpapi.ProviderCallProblemWithDetail(
@@ -1129,6 +1124,19 @@ func (s *Handler) editPRContent(
 	}
 
 	return &editPRContentOutput{Body: body}, nil
+}
+
+// refuseChangedDescription stores the description read from the provider, so the
+// editor can show it without another provider request, and refuses the edit.
+func (s *Handler) refuseChangedDescription(ctx context.Context, mr *db.MergeRequest, live platform.MergeRequest) error {
+	updatedAt := mr.UpdatedAt
+	if !live.UpdatedAt.IsZero() {
+		updatedAt = live.UpdatedAt.UTC()
+	}
+	if err := s.db.UpdateMRTitleBody(ctx, mr.ID, cmp.Or(live.Title, mr.Title), live.Body, updatedAt); err != nil {
+		return httpapi.Internal("update title/body failed")
+	}
+	return httpapi.DescriptionChangedConflict()
 }
 
 func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*postCommentOutput, error) {

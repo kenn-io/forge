@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,8 +44,10 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfake"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucketdc"
 	"go.kenn.io/forge/platform/gitealike"
 
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -3935,6 +3938,61 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 			require.Equal(tt.provider, mr.Body)
 		})
 	}
+}
+
+// Bitbucket Data Center reads again before writing. Text added between the two
+// reads must be stored, so the editor can offer it after the refusal.
+func TestAPIEditPRBodyStoresDescriptionChangedBeforeTheWrite(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	var reads, writes atomic.Int32
+	transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		description := "teammate added a line"
+		if r.Method != http.MethodGet {
+			writes.Add(1)
+		} else if reads.Add(1) == 1 {
+			description = "test body"
+		}
+		body := `{"id":1,"version":4,"state":"OPEN","title":"Test PR #1","updatedDate":1893456000000,"description":"` + description + `"}`
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	client, err := bitbucketdc.NewClient("bitbucket.example.com", tokenauthtest.Source("user:token"), transport, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	ref := platform.RepoRef{
+		Platform: platform.KindBitbucket, Host: "bitbucket.example.com",
+		Owner: "PROJECT", Name: "widgets", RepoPath: "PROJECT/widgets",
+		Key: platform.RepositoryIDKey(42),
+	}
+	repoID, err := reposeed.Seed(ctx, database, platformdb.DBRepoIdentity(ref))
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name,
+		RepoPath: ref.RepoPath, Key: ref.Key,
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	now := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Test PR #1", Body: "test body",
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch,
+		"/api/v1/host/bitbucket.example.com/pulls/bitbucket/PROJECT/widgets/1",
+		map[string]string{"body": "new body", "expected_body": "test body"})
+
+	require.Equal(http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal("stale_state", serverfake.DecodeProblem(t, rr.Result()).Details["reason"])
+	require.Zero(writes.Load())
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal("teammate added a line", mr.Body)
 }
 
 // A queued edit starts from the response, so the response must not carry text

@@ -271,8 +271,9 @@ func TestEditMergeRequestContentRefusesAChangedDescription(t *testing.T) {
 		return 200, `{"id":7,"version":4,"state":"OPEN","title":"First","description":"theirs"}`
 	})
 	body, expected := "mine", "old"
-	_, err := c.EditMergeRequestContent(t.Context(), ref, 7, nil, &body, &expected)
+	read, err := c.EditMergeRequestContent(t.Context(), ref, 7, nil, &body, &expected)
 	require.ErrorIs(t, err, platform.ErrStaleState)
+	assert.Equal("theirs", read.Body)
 	assert.Zero(writes)
 	expected = "theirs"
 	_, err = c.EditMergeRequestContent(t.Context(), ref, 7, nil, &body, &expected)

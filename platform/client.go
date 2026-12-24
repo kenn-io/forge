@@ -463,7 +463,7 @@ type MergeRequestContentMutator interface {
 		body *string,
 		// expectedBody is the description body was edited from. A provider whose
 		// write carries a version it reads first returns stale_state when the
-		// description it read differs.
+		// description it read differs, along with the merge request it read.
 		expectedBody *string,
 	) (MergeRequest, error)
 }

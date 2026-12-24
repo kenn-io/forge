@@ -1047,21 +1047,12 @@ func (s *Handler) editPRContent(
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
 
-	if input.Body.Body != nil && input.Body.ExpectedBody != nil {
-		live, release, err := s.livePull(ctx, &updatePullMembershipInput{
-			Provider:     input.Provider,
-			PlatformHost: input.PlatformHost,
-			Owner:        input.Owner,
-			Name:         input.Name,
-			Number:       input.Number,
-		}, capabilityStateMutation, "body")
+	if input.Body.Body != nil {
+		release, err := s.lockDescription(ctx, input, mr)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
-		if live.Body != *input.Body.ExpectedBody {
-			return nil, s.refuseChangedDescription(ctx, mr, live)
-		}
 	}
 
 	updatedMR, err := mutator.EditMergeRequestContent(
@@ -1124,6 +1115,32 @@ func (s *Handler) editPRContent(
 	}
 
 	return &editPRContentOutput{Body: body}, nil
+}
+
+// lockDescription holds the description lock for one write, so it cannot land
+// between another edit's read and write. An edit that sends expected_body is
+// refused when the provider's description differs from it.
+func (s *Handler) lockDescription(
+	ctx context.Context, input *editPRContentInput, mr *db.MergeRequest,
+) (func(), error) {
+	if input.Body.ExpectedBody == nil { // nothing to compare, so nothing to read
+		return httpapi.LockItemMembership("pull", mr.RepoID, mr.Number, "body"), nil
+	}
+	live, release, err := s.livePull(ctx, &updatePullMembershipInput{
+		Provider:     input.Provider,
+		PlatformHost: input.PlatformHost,
+		Owner:        input.Owner,
+		Name:         input.Name,
+		Number:       input.Number,
+	}, capabilityStateMutation, "body")
+	if err != nil {
+		return nil, err
+	}
+	if live.Body != *input.Body.ExpectedBody {
+		defer release()
+		return nil, s.refuseChangedDescription(ctx, mr, live)
+	}
+	return release, nil
 }
 
 // refuseChangedDescription stores the description read from the provider, so the

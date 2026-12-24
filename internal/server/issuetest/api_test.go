@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1858,6 +1859,46 @@ func TestAPIEditIssueBodyExpectedBody(t *testing.T) {
 			require.Equal(tt.provider, issue.Body)
 		})
 	}
+}
+
+// A save that names no starting description must still wait for a tick in
+// progress, or the tick's write erases what was saved.
+func TestAPIEditIssueBodyWithoutExpectedBodyWaitsForTick(t *testing.T) {
+	require := require.New(t)
+	var srv *server.Server
+	var mu sync.Mutex
+	provider := "- [ ] task"
+	saved := make(chan int, 1)
+	save := func(body string, extra map[string]string) int {
+		fields := map[string]string{"body": body}
+		maps.Copy(fields, extra)
+		return testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/issues/gh/acme/widget/5", fields).Code
+	}
+	mock := &serverfake.MockGH{
+		GetIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return &gh.Issue{ID: new(int64(5000)), Number: new(number), Body: new(provider)}, nil
+		},
+		EditIssueContentFn: func(_ context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+			if *body == "- [x] task" { // the tick, between its read and its write
+				go func() { saved <- save("saved text", nil) }()
+				assert.Never(t, func() bool { return len(saved) != 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			provider = *body
+			return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+	require.Equal(http.StatusOK, save("- [x] task", map[string]string{"expected_body": "- [ ] task"}))
+	require.Equal(http.StatusOK, <-saved)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal("saved text", provider)
 }
 
 // A queued edit starts from the response, so the response must not carry text

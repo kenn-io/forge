@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -3938,6 +3939,48 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 			require.Equal(tt.provider, mr.Body)
 		})
 	}
+}
+
+// A save that names no starting description must still wait for a tick in
+// progress, or the tick's write erases what was saved.
+func TestAPIEditPRBodyWithoutExpectedBodyWaitsForTick(t *testing.T) {
+	require := require.New(t)
+	var srv *server.Server
+	var mu sync.Mutex
+	provider := "- [ ] task"
+	saved := make(chan int, 1)
+	save := func(body string, extra map[string]string) int {
+		fields := map[string]string{"body": body}
+		maps.Copy(fields, extra)
+		return testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/pulls/gh/acme/widget/1", fields).Code
+	}
+	mock := &serverfake.MockGH{
+		GetPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return &gh.PullRequest{ID: new(int64(1000)), Number: new(number), Body: new(provider)}, nil
+		},
+		EditPullRequestFn: func(
+			_ context.Context, _, _ string, _ int, opts platformgithub.EditPullRequestOpts,
+		) (*gh.PullRequest, error) {
+			if *opts.Body == "- [x] task" { // the tick, between its read and its write
+				go func() { saved <- save("saved text", nil) }()
+				assert.Never(t, func() bool { return len(saved) != 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			provider = *opts.Body
+			return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+	require.Equal(http.StatusOK, save("- [x] task", map[string]string{"expected_body": "- [ ] task"}))
+	require.Equal(http.StatusOK, <-saved)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal("saved text", provider)
 }
 
 // Bitbucket Data Center reads again before writing. Text added between the two

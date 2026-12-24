@@ -303,29 +303,12 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	if err != nil {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, capabilityStateMutation)
 	}
-	if input.Body.Body != nil && input.Body.ExpectedBody != nil {
-		live, release, err := s.liveIssue(ctx, &updateIssueMembershipInput{
-			Provider:     input.Provider,
-			PlatformHost: input.PlatformHost,
-			Owner:        input.Owner,
-			Name:         input.Name,
-			Number:       input.Number,
-		}, capabilityStateMutation, "body")
+	if input.Body.Body != nil {
+		release, err := s.lockDescription(ctx, input, issue)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
-		if live.Body != *input.Body.ExpectedBody {
-			// Stored so the editor can show it without another provider request.
-			updatedAt := issue.UpdatedAt
-			if !live.UpdatedAt.IsZero() {
-				updatedAt = live.UpdatedAt.UTC()
-			}
-			if err := s.db.UpdateIssueTitleBody(ctx, issue.ID, cmp.Or(live.Title, issue.Title), live.Body, updatedAt); err != nil {
-				return nil, httpapi.Internal("update title/body failed")
-			}
-			return nil, httpapi.DescriptionChangedConflict()
-		}
 	}
 	updated, err := mutator.EditIssueContent(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.Title, input.Body.Body)
 	if err != nil {
@@ -362,4 +345,38 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 		return nil, err
 	}
 	return &editIssueContentOutput{Body: response}, nil
+}
+
+// lockDescription holds the description lock for one write, so it cannot land
+// between another edit's read and write. An edit that sends expected_body is
+// refused when the provider's description differs from it.
+func (s *Handler) lockDescription(
+	ctx context.Context, input *editIssueContentInput, issue *db.Issue,
+) (func(), error) {
+	if input.Body.ExpectedBody == nil { // nothing to compare, so nothing to read
+		return httpapi.LockItemMembership("issue", issue.RepoID, issue.Number, "body"), nil
+	}
+	live, release, err := s.liveIssue(ctx, &updateIssueMembershipInput{
+		Provider:     input.Provider,
+		PlatformHost: input.PlatformHost,
+		Owner:        input.Owner,
+		Name:         input.Name,
+		Number:       input.Number,
+	}, capabilityStateMutation, "body")
+	if err != nil {
+		return nil, err
+	}
+	if live.Body == *input.Body.ExpectedBody {
+		return release, nil
+	}
+	defer release()
+	// Stored so the editor can show it without another provider request.
+	updatedAt := issue.UpdatedAt
+	if !live.UpdatedAt.IsZero() {
+		updatedAt = live.UpdatedAt.UTC()
+	}
+	if err := s.db.UpdateIssueTitleBody(ctx, issue.ID, cmp.Or(live.Title, issue.Title), live.Body, updatedAt); err != nil {
+		return nil, httpapi.Internal("update title/body failed")
+	}
+	return nil, httpapi.DescriptionChangedConflict()
 }

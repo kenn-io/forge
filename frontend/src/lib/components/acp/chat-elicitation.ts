@@ -9,7 +9,14 @@ import type { Elicitation } from "./chat-types.js";
 // AskUserQuestion bridge.
 export type ElicitationChoice = { value: string; label: string; description: string; preview: string };
 export type ElicitationTextFormat = "email" | "uri" | "date" | "date-time";
-type FieldBase = { key: string; label: string; description: string; required: boolean };
+type FieldBase = {
+  key: string;
+  label: string;
+  description: string;
+  required: boolean;
+  // Set on a Codex note box: the key of the question it adds to or answers.
+  noteFor: string | undefined;
+};
 export type ElicitationField =
   | (FieldBase & {
       kind: "text";
@@ -91,6 +98,12 @@ function choicesOf(schema: Json): ElicitationChoice[] | undefined {
   });
 }
 
+// codex-acp marks the optional note box beside a question in its `_meta`.
+function noteFor(property: Json): string | undefined {
+  const codex = record(record(property._meta)?.codex);
+  return codex?.role === "user_note" ? text(codex.questionId) : undefined;
+}
+
 function textFormat(value: unknown): ElicitationTextFormat | undefined {
   return value === "email" || value === "uri" || value === "date" || value === "date-time" ? value : undefined;
 }
@@ -109,6 +122,7 @@ export function elicitationFields(schema: Elicitation["schema"]): ElicitationFie
       label: text(property.title) || key,
       description: text(property.description) ?? "",
       required: required.has(key),
+      noteFor: noteFor(property),
     };
     const fallback = property.default;
     if (property.type === "boolean") {
@@ -179,17 +193,25 @@ function isEmpty(field: ElicitationField, values: ElicitationValues): boolean {
   return textValue(values, field.key).trim() === "";
 }
 
-// The index of the first field of each question with no answer yet. Claude pairs
-// a choice keyed `question_<n>` with an "Other" box keyed `question_<n>_custom`;
-// either one answers it. Every other field is its own question.
+// The question an extra box belongs to. Codex names it on its note box. Claude
+// pairs a choice keyed `question_<n>` with an "Other" box keyed
+// `question_<n>_custom`.
+function questionOf(field: ElicitationField, fields: readonly ElicitationField[]): ElicitationField | undefined {
+  if (field.noteFor !== undefined) return fields.find((candidate) => candidate.key === field.noteFor);
+  const choiceKey = /^(question_\d+)_custom$/.exec(field.key)?.[1];
+  return fields.find(
+    (candidate) => candidate.key === choiceKey && (candidate.kind === "select" || candidate.kind === "multi"),
+  );
+}
+
+// The index of each question with no answer yet. An answer in either the
+// question or its extra box counts.
 export function unansweredFields(fields: readonly ElicitationField[], values: ElicitationValues): number[] {
+  const questions = fields.map((field) => questionOf(field, fields) ?? field);
   return fields.flatMap((field, index) => {
-    const choiceKey = /^(question_\d+)_custom$/.exec(field.key)?.[1];
-    if (choiceKey && fields.some((candidate) => candidate.key === choiceKey)) return [];
-    const other = /^question_\d+$/.test(field.key)
-      ? fields.find((candidate) => candidate.key === `${field.key}_custom`)
-      : undefined;
-    return isEmpty(field, values) && (!other || isEmpty(other, values)) ? [index] : [];
+    if (questions[index] !== field) return [];
+    const answered = fields.some((box, other) => questions[other] === field && !isEmpty(box, values));
+    return answered ? [] : [index];
   });
 }
 

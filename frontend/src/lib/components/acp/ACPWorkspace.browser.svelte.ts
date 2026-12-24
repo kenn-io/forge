@@ -1830,6 +1830,53 @@ describe("ACPWorkspace agent questions (browser)", () => {
     expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
   });
 
+  it("does not pair a `question_<n>_custom` box with a text question", async () => {
+    await ask({
+      properties: {
+        question_0: { type: "string", title: "Name" },
+        question_0_custom: { type: "string", title: "Nickname" },
+      },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  // The shape codex-acp sends: a question with an optional note box beside it.
+  const codexQuestion = (id: string) => ({
+    [id]: { type: "string", title: id, oneOf: [{ const: `${id} A`, title: `${id} A` }] },
+    [`${id}_note`]: {
+      type: "string",
+      title: `${id} note`,
+      _meta: { codex: { questionId: id, role: "user_note", isSecret: false } },
+    },
+  });
+
+  it("sends a Codex form on Enter once each question or its note is answered", async () => {
+    await ask({ properties: { ...codexQuestion("cache"), ...codexQuestion("queue") } });
+    await userEvent.fill(page.getByRole("textbox", { name: "cache note" }), "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "queue A" }).element());
+
+    await userEvent.click(page.getByRole("radio", { name: "queue A" }));
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        { type: "elicitation", id: "ask", action: "accept", content: { cache_note: "DuckDB", queue: "queue A" } },
+      ]);
+  });
+
+  it("leaves the form alone on the Enter that confirms IME input in Safari", async () => {
+    await ask(questions);
+    const other = page.getByRole("textbox", { name: "Other" }).first().element() as HTMLInputElement;
+    other.focus();
+    other.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+    expect(document.activeElement).toBe(other);
+  });
+
   it("says a required field is empty on Enter", async () => {
     await ask({
       properties: { name: { type: "string", title: "Name" }, note: { type: "string", title: "Note" } },

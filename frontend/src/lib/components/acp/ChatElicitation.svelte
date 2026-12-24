@@ -86,7 +86,9 @@
   // on instead, so only Submit sends a partial form. An invalid form still
   // submits, which sends nothing and shows what's wrong.
   function holdOnEnter(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
+    // Safari reports the Enter that confirms IME input only as keyCode 229.
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    if (!(event.target instanceof HTMLInputElement)) return;
     const unanswered = unansweredFields(fields, values);
     if (unanswered.length === 0 || !canSubmit(fields, values)) return;
     event.preventDefault();

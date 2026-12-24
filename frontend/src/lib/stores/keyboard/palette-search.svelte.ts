@@ -1,5 +1,6 @@
 import { caseFold } from "unicode-case-folding";
 
+import { authorName } from "../../utils/author-name.js";
 import type { Action } from "./types.js";
 import type { ActivityItem, ActivitySubject, Issue, PullRequest, WorkspaceActivitySubject } from "../../api/types.js";
 import type { RepositoryKey } from "../../api/repository-key.js";
@@ -314,7 +315,7 @@ function matchItem(item: PullRequest | Issue, query: string, parsedNum: ParsedIt
   const numberTag = `#${item.Number}`;
   const titleFolded = caseFold(item.Title ?? "");
   const repoText = itemRepoSearchText(item);
-  const authorLower = (item.Author ?? "").toLowerCase();
+  const authorLower = [item.Author, authorName(item, item.repo)].join(" ").toLowerCase();
 
   return tokens.every((token) => {
     const lower = token.toLowerCase();

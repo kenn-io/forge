@@ -782,6 +782,7 @@ func TestNormalizeIssueRelatedMergeRequestsKeepsProviderHostBoundary(t *testing.
 	assert.Equal("cross_referenced", events[0].EventType)
 	assert.Contains(events[0].MetadataJSON, `"source_owner":"acme"`)
 	assert.Contains(events[0].MetadataJSON, `"source_number":11`)
+	assert.Equal("Referenced from acme/tools!11", events[0].Summary)
 }
 
 func testGitLabRepoRef() platform.RepoRef {

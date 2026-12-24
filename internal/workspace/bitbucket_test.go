@@ -9,8 +9,10 @@ import (
 )
 
 func TestBitbucketFetchesSourceBranch(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same_repo", "fork"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			var baseArgs, forkArgs []string
 			runBase := func(_ context.Context, _ string, args ...string) error { baseArgs = args; return nil }
 			runFork := func(_ context.Context, _ string, args ...string) error { forkArgs = args; return nil }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -77,6 +78,25 @@ func (s *Syncer) dropStaleNativeStackResults(results []RepoSyncResult) {
 			results[i].GitHubNativeStacks = nil
 		}
 	}
+}
+
+// cachedNativeStacks confirms every cached stack of an archived repo, whose
+// membership can no longer change, so stack detection keeps them.
+func (s *Syncer) cachedNativeStacks(ctx context.Context, repo repoObservation) *GitHubNativeStackSyncResult {
+	if !s.preferGitHubNativeStacks.Load() || repoPlatform(repo.resolved) != platform.KindGitHub {
+		return nil
+	}
+	result := &GitHubNativeStackSyncResult{generation: s.nativeStackGeneration.Load()}
+	cached, err := s.db.ListGitHubNativeStacks(ctx, repo.id)
+	if err != nil {
+		slog.Warn("load github native stack cache failed",
+			"repo", repo.resolved.Owner+"/"+repo.resolved.Name, "err", err)
+		return result
+	}
+	for _, stack := range cached {
+		result.ConfirmedNumbers = append(result.ConfirmedNumbers, stack.Number)
+	}
+	return result
 }
 
 func (s *Syncer) refreshGitHubNativeStackCache(

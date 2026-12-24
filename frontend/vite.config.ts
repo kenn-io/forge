@@ -76,6 +76,22 @@ function precompressAssets(): Plugin {
   };
 }
 
+// The mocked browser suite loads the whole app for every test. Vite's preview
+// server would gzip it again each time and never serves the .br files.
+const uncompressedPreview = process.env.KENN_FORGE_UNCOMPRESSED_PREVIEW === "1";
+
+function servePreviewUncompressed(): Plugin {
+  return {
+    name: "kenn-forge-serve-preview-uncompressed",
+    configurePreviewServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        delete request.headers["accept-encoding"];
+        next();
+      });
+    },
+  };
+}
+
 function devApiUrlPlugin(url: string): Plugin {
   return {
     name: "kenn-forge-dev-api-url",
@@ -337,7 +353,7 @@ const config = {
   plugins: [
     frontendApiClient(),
     holdFirstPaint(),
-    precompressAssets(),
+    uncompressedPreview ? servePreviewUncompressed() : precompressAssets(),
     healthcheckPlugin(),
     devApiUrlPlugin(apiUrl),
     svelte(),

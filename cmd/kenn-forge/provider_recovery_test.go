@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,7 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/internal/config"
@@ -24,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 // scriptedIdentityResolver fails its first calls with errs, in order, and
@@ -512,4 +517,103 @@ func TestLateProviderCredentialRoute(t *testing.T) {
 	require.Equal(t, "other-token", other)
 	_, err = routes.FallbackSource(host).Token(t.Context())
 	require.ErrorIs(t, err, tokenauth.ErrMissingToken)
+}
+
+func TestAccountLookupProviderErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{401, "401"},
+		{403, "permissions"},
+		{502, "server error"},
+	} {
+		err := accountLookupError("gitlab", "gitlab.com", &platform.Error{Provider: platform.KindGitLab, Err: &gitlab.ErrorResponse{StatusCode: tc.status, Message: "private-token"}})
+		require.ErrorContains(t, err, tc.want)
+		assert.NotContains(t, err.Error(), "private-token")
+	}
+	// Gitea and Forgejo can reject the token during the initial version request.
+	for _, kind := range []string{"gitea", "forgejo"} {
+		recovery := &providerHostRecovery{factories: map[string]providerFactory{
+			kind: func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
+				return providerFactoryOutput{}, &gitealike.HTTPError{StatusCode: 401, Message: "private-token"}
+			},
+		}}
+		_, err := recovery.validateAccount(t.Context(), &config.Config{}, kind, "code.example.org", "", "private-token")
+		require.ErrorContains(t, err, "401")
+		assert.NotContains(t, err.Error(), "private-token")
+	}
+}
+
+func TestValidateAccountLogsLookupFailure(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	var lookedUp atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = io.WriteString(w, `{"version":"1.26.0"}`)
+		case "/api/v1/user":
+			lookedUp.Store(true)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"provider detail: private-token"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	cfg := &config.Config{Platforms: []config.PlatformConfig{{
+		Type: "gitea", Host: "gitea.test", BaseURL: upstream.URL, AllowInsecure: true,
+	}}}
+	recovery := &providerHostRecovery{factories: defaultProviderFactories()}
+	_, err := recovery.validateAccount(t.Context(), cfg, "gitea", "gitea.test", "", "private-token")
+	require.True(t, lookedUp.Load())
+	require.ErrorContains(t, err, "401")
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), `reason="The provider rejected the token`)
+	assert.Contains(t, logs.String(), "status=401")
+	assert.Contains(t, logs.String(), "certificate_error=false")
+	assert.NotContains(t, logs.String(), "provider detail")
+	assert.NotContains(t, logs.String(), "private-token")
+
+	logs.Reset()
+	_ = accountLookupError("github", "github.com", &url.Error{Err: &tls.CertificateVerificationError{Err: errors.New("provider detail")}})
+	assert.Contains(t, logs.String(), "certificate_error=true")
+	assert.NotContains(t, logs.String(), "status=")
+	assert.NotContains(t, logs.String(), "provider detail")
+}
+
+func TestValidateAccountExplainsLookupFailure(t *testing.T) {
+	t.Parallel()
+	refused := func(status int) error {
+		return &gh.ErrorResponse{
+			Response: identityLookupResponse(status), //nolint:bodyclose // identityLookupResponse constructs metadata with a nil body.
+			Message:  "private-token",
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"invalid token", refused(401), "401"},
+		{"permissions", refused(403), "permissions"},
+		{"rate limit", &gh.RateLimitError{Message: "private-token"}, "rate limit"},
+		{"too many requests", refused(429), "rate limit"},
+		{"server error", refused(502), "server error"},
+		{"timeout", context.DeadlineExceeded, "network connection"},
+		{"unknown", errors.New("private-token"), "its certificate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}, errs: []error{tc.err}}}
+			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "", "private-token")
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "private-token")
+		})
+	}
 }

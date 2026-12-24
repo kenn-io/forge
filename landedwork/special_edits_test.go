@@ -10,6 +10,7 @@ import (
 )
 
 func TestAutomaticSpecialObjects(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"120000", "160000"} {
 		for _, match := range []bool{false, true} {
 			f := buildFixture(t, true)

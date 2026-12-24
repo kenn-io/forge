@@ -221,7 +221,7 @@ jobs:
           path: /usr/local/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -270,7 +270,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -310,11 +310,11 @@ jobs:
   lint:
     name: lint (${{ matrix.lane }})
     runs-on: ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ matrix.lane == 'frontend' && 10 || matrix.lane == 'go-linux' && 21 || 19 }}
+    timeout-minutes: ${{ matrix.lane == 'frontend' && 10 || 21 }}
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'merge_group' && '["frontend", "go-linux"]' || '["frontend", "go-linux", "go-windows"]') }}
+        lane: [frontend, go]
     env:
       # The Makefile's default, set here so ./custom-gcl run outside make uses it too.
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
@@ -328,7 +328,7 @@ jobs:
           persist-credentials: false
 
       - name: Check release Bake targets
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         shell: bash
         env:
           VERSION: v1.2.3
@@ -386,7 +386,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -455,17 +455,17 @@ jobs:
         timeout-minutes: 2
         with:
           path: custom-gcl
-          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'mise.toml', 'go.mod') }}
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'go.mod') }}
 
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
-        # Make rebuilds a binary older than .custom-gcl.yml, which checkout just wrote.
+        # Make rebuilds a binary older than .custom-gcl.yml or Makefile, which checkout just wrote.
         run: |
           if [ -x custom-gcl ]; then touch custom-gcl; fi
           make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
 
       - name: Save custom Go linter
-        if: github.ref == 'refs/heads/main' && matrix.lane == 'go-linux' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.lane == 'go' && steps.custom-gcl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         continue-on-error: true
         timeout-minutes: 3
@@ -488,34 +488,30 @@ jobs:
             golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-
 
       - name: Fetch Go checkers
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         # Go's -n preparation fetches tool modules without running the checkers.
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-config-check lint-workflow-retries huma-check
 
       - name: Check Go formatters
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make fmt-check
 
-      - name: Run Go linters
-        if: matrix.lane == 'go-linux'
-        run: make lint-check
+      - name: Run Go linters for Linux and Windows
+        if: matrix.lane == 'go'
+        run: make lint-ci
 
       - name: Run guardrail checks
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make guardrail-check
         env:
           KENN_FORGE_MIGRATION_PR_BASE_REF: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
 
-      - name: Run Go linters for Windows
-        if: matrix.lane == 'go-windows'
-        run: GOOS=windows ./custom-gcl run ./...
-
       - name: Check shared Huma API contract
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: kit-retry 3 5 make huma-check
 
       - name: Run NilAway
-        if: matrix.lane == 'go-linux'
+        if: matrix.lane == 'go'
         run: make nilaway
 
       - name: Save golangci-lint cache
@@ -697,7 +693,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -821,8 +817,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Run agent context replacement test
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/pty-windows-agent-context.json --rerun-fails=2 --rerun-fails-report gotestsum/pty-windows-agent-context-reruns.txt --packages "./internal/workspace" -- -run '^TestWriteGeneratedFileAtomicReplacesFileHeldOpenByReader$' -shuffle=on
+      - name: Run workspace filesystem tests
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/pty-windows-agent-context.json --rerun-fails=2 --rerun-fails-report gotestsum/pty-windows-agent-context-reruns.txt --packages "./internal/workspace" -- -run '^(TestWriteGeneratedFileAtomicReplacesFileHeldOpenByReader|TestProviderPortDirectories)$' -shuffle=on
 
       - name: Upload gotestsum results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/pty-windows-agent-context-reruns.txt') != ''
@@ -869,7 +865,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install the pinned Rust toolchain
         shell: bash
@@ -901,7 +897,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install the pinned Rust toolchain
         run: kit-retry 3 5 rustup toolchain install
@@ -968,7 +964,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       # The removed-shell test skips without tmux, and the macOS images do not
       # all ship it. Fail here so a green test step proves the test ran.
@@ -1251,7 +1247,7 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
         id: cache-retry-setup
         continue-on-error: true
         timeout-minutes: 1
@@ -1344,7 +1340,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -1522,7 +1518,7 @@ jobs:
           path: /usr/local/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -1611,7 +1607,7 @@ jobs:
           path: /usr/local/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install frontend dependencies
         # Restore only Bun's package cache; materialize node_modules from the
@@ -1736,7 +1732,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -1859,7 +1855,7 @@ jobs:
           path: /usr/local/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.71.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile

@@ -19,7 +19,8 @@ import (
 )
 
 func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	started := make(chan struct{})
 	var attempts atomic.Int32
@@ -30,7 +31,8 @@ func TestStartupRetriesPausedGitLabGlobE2E(t *testing.T) {
 			if attempt == 1 {
 				close(started)
 			}
-			if attempt <= 6 {
+			// Two rounds show that startup keeps retrying. Each waits a real second.
+			if attempt <= 2 {
 				w.Header().Set("Retry-After", "1")
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
@@ -84,7 +86,10 @@ token_env = "TEST_GITLAB_DISCOVERY_TOKEN"
 	process := procutil.CommandContext(t.Context(), bin, "serve", "--config", cfgPath)
 	process.Stdout = os.Stderr
 	process.Stderr = os.Stderr
-	process.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn", "TEST_GITLAB_DISCOVERY_TOKEN=token", "SSL_CERT_FILE="+certPath)
+	process.Env = programEnv(
+		t, filepath.Join(root, "home"),
+		"TEST_GITLAB_DISCOVERY_TOKEN=token", "SSL_CERT_FILE="+certPath,
+	)
 	require.NoError(t, process.Start())
 	t.Cleanup(func() { _ = process.Process.Signal(syscall.SIGTERM); _ = process.Wait() })
 	select {

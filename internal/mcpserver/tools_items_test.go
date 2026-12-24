@@ -17,6 +17,7 @@ import (
 )
 
 func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ItemIdentity
@@ -74,6 +75,7 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 }
 
 func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{getIssueFn: func(context.Context, ItemIdentity) (IssueDetail, error) {
@@ -105,6 +107,7 @@ func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) 
 }
 
 func TestTruncateBytesPreservesUTF8(t *testing.T) {
+	t.Parallel()
 	got := truncateBytes(strings.Repeat("a", 499)+"é", 500)
 	assert.True(t, utf8.ValidString(got))
 	assert.LessOrEqual(t, len(got), 500)
@@ -112,6 +115,7 @@ func TestTruncateBytesPreservesUTF8(t *testing.T) {
 }
 
 func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	repositoryUUID := uuid.MustParse("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f")

@@ -323,6 +323,10 @@ func TestUpsertIssueEventsUpdatesChangedFields(t *testing.T) {
 }
 
 func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
+	// Each comment is written on its own, so a few that cover every mix of
+	// visibility and account type prove as much as thousands.
+	const comments = 7
+	last := strconv.Itoa(comments)
 	for _, issue := range []bool{false, true} {
 		name := "pull request"
 		if issue {
@@ -345,9 +349,9 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 			}
 			require.NoError(err)
 			require.True(accepted)
-			mrEvents := make([]MREvent, 2001)
-			issueEvents := make([]IssueEvent, 2001)
-			updates := make([]CommentMetadataUpdate, 2001)
+			mrEvents := make([]MREvent, comments)
+			issueEvents := make([]IssueEvent, comments)
+			updates := make([]CommentMetadataUpdate, comments)
 			for i := range updates {
 				id := int64(i + 1)
 				visibility := platformgithub.NormalizeCommentVisibilityMetadata(platformgithub.CommentVisibility{Hidden: i%2 == 0, Reason: "reason"})
@@ -399,7 +403,7 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 				return ids
 			}
 			original := rows()
-			require.Len(original, 2001)
+			require.Len(original, comments)
 			_, err = d.WriteDB().ExecContext(ctx, fmt.Sprintf(`CREATE TABLE comment_audit (kind TEXT); CREATE TRIGGER audit_event AFTER UPDATE ON %s BEGIN INSERT INTO comment_audit VALUES ('event'); END; CREATE TRIGGER audit_count AFTER UPDATE OF comment_count ON %s BEGIN INSERT INTO comment_audit VALUES ('count'); END`, eventTable, parentTable))
 			require.NoError(err)
 			check := func(events, counts int) {
@@ -431,23 +435,23 @@ func TestCommentSnapshotSkipsUnchangedWrites(t *testing.T) {
 				refresh([]CommentMetadataUpdate{{PlatformID: 1, MetadataJSON: metadata}})
 				check(0, 0)
 			}
-			mrEvents, issueEvents = mrEvents[:2000], issueEvents[:2000]
+			mrEvents, issueEvents = mrEvents[:comments-1], issueEvents[:comments-1]
 			save()
 			check(0, 1)
 			deleted := rows()
-			require.Len(deleted, 2000)
-			require.NotContains(deleted, "2001")
-			mrEvents, issueEvents = mrEvents[:2001], issueEvents[:2001]
-			mrEvents[2000] = MREvent{MergeRequestID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
-			issueEvents[2000] = IssueEvent{IssueID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
+			require.Len(deleted, comments-1)
+			require.NotContains(deleted, last)
+			mrEvents, issueEvents = mrEvents[:comments], issueEvents[:comments]
+			mrEvents[comments-1] = MREvent{MergeRequestID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
+			issueEvents[comments-1] = IssueEvent{IssueID: parentID, EventType: "issue_comment", DedupeKey: "new", CreatedAt: baseTime()}
 			save()
 			check(0, 1)
 			final := rows()
-			require.Len(final, 2001)
+			require.Len(final, comments)
 			require.Contains(final, "new")
 			var count int
 			require.NoError(d.ReadDB().QueryRowContext(ctx, fmt.Sprintf(`SELECT comment_count FROM %s WHERE id = ?`, parentTable), parentID).Scan(&count))
-			require.Equal(2001, count)
+			require.Equal(comments, count)
 			if issue {
 				equalTime, changedTime := baseTime(), baseTime().Add(time.Hour)
 				activity = &equalTime

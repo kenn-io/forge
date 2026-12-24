@@ -514,11 +514,24 @@ func TestSyncItemBudgetExhaustionIdentifiesLocalCeilingE2E(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[]`))
 	})
-	githubAPI := httptest.NewServer(mux)
+	// Keep one provider window throughout the test. Without a reset header,
+	// the rate tracker clears the local budget when the clock hour changes.
+	providerReset := time.Now().Add(time.Hour)
+	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", "4990")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(providerReset.Unix(), 10))
+		mux.ServeHTTP(w, r)
+	}))
 	defer githubAPI.Close()
 
 	database := dbtest.Open(t)
 	restTracker := ghclient.NewRateTracker(database, "github.com", "host", "rest")
+	// Seed before the first response: request accounting runs before its
+	// headers are applied and can otherwise roll the clock-hour window.
+	restTracker.UpdateFromSnapshot(ghclient.Rate{
+		Limit: 5000, Remaining: 4990, Reset: providerReset,
+	})
 	budget := ghclient.NewSyncBudget(2)
 	client, err := ghclient.NewClient(
 		staticTokenSource("token"),

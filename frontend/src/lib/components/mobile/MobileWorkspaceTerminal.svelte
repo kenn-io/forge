@@ -1054,11 +1054,14 @@
     const stopExitListener = onSessionExited((exitedHostKey) => {
       const current = runtime;
       if (!current || !ownedHostKeys.includes(exitedHostKey)) return;
-      const nextSessions = current.sessions.filter(
-        (session) => sessionHostKey(workspaceId, hostKey, session.key, session.created_at) !== exitedHostKey,
+      const exited = current.sessions.find(
+        (session) => sessionHostKey(workspaceId, hostKey, session.key, session.created_at) === exitedHostKey,
       );
-      if (nextSessions.length === current.sessions.length) return;
-      applyRuntime({ ...current, sessions: nextSessions });
+      if (!exited) return;
+      // A chat whose agent died stays parked; the runtime read mounts it again.
+      if (exited.kind !== "acp") {
+        applyRuntime({ ...current, sessions: current.sessions.filter((session) => session !== exited) });
+      }
       requestRuntimeRefresh();
     });
     return () => {

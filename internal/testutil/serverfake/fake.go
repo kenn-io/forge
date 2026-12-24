@@ -1295,7 +1295,7 @@ type mockGHRoute struct {
 // GetRepositoryByID answers by-ID lookups for repositories this mock has
 // served by route or that the fixture registered.
 func (m *MockGH) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.GetRepositoryByIDFn != nil {
 		return m.GetRepositoryByIDFn(ctx, owner, id)
@@ -1449,6 +1449,10 @@ func (m *MockGH) ListPullRequestsPage(
 		return m.ListPullRequestsPageFn(ctx, owner, repo, state, page)
 	}
 	return nil, false, nil
+}
+
+func (m *MockGH) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
 }
 
 func (m *MockGH) ListReleases(

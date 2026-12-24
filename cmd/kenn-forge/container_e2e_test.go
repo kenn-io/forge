@@ -16,7 +16,7 @@ import (
 )
 
 func TestVanillaContainerStartupE2E(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("KENN_FORGE_HOME", filepath.Join(home, ".kenn", "forge"))
@@ -84,7 +84,7 @@ func TestVanillaContainerStartupE2E(t *testing.T) {
 			return procutil.Command(bin, "healthcheck", "--port", strconv.Itoa(port)).Run()
 		}
 		require.NoError(t, healthcheck())
-		out, stderr, err := runDaemonLifecycle(bin, "status", "--json")
+		out, stderr, err := runDaemonLifecycle(os.Environ(), bin, "status", "--json")
 		require.NoError(t, err, stderr)
 		assert.Contains(t, out, authority)
 		require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))

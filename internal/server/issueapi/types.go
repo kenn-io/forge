@@ -10,6 +10,7 @@ import (
 
 type IssueResponse struct {
 	db.Issue
+	AuthorAccountID         string                     `json:"AuthorAccountID,omitempty"`
 	Repo                    httpapi.RepoRefResponse    `json:"repo"`
 	PlatformHost            string                     `json:"platform_host"`
 	RepoOwner               string                     `json:"repo_owner"`

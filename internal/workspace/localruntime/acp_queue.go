@@ -415,7 +415,7 @@ func (a *ACP) endTurnLocked(stopReason string, err error) {
 	}
 	a.state.Busy = false
 	a.state.Stopping = false
-	a.turnCompleted = true
+	a.turnCompleted = err == nil
 	a.clearPendingLocked()
 	a.releaseHeldTextLocked()
 	a.changedLocked()

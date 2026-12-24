@@ -53,6 +53,8 @@ func TestListMergeRequestReviewThreadsReadsEveryReviewPageAndComment(t *testing.
 			case "1":
 				w.Header().Set("Link", fmt.Sprintf(`<%s/api/v1/repos/acme/widgets/pulls/42/reviews?page=2&limit=100>; rel="next"`, server.URL))
 				assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+					"id": 98, "state": "PENDING",
+				}, {
 					"id": 99, "state": "COMMENT", "submitted_at": created.Format(time.RFC3339),
 					"commit_id": "reviewed-head", "user": map[string]any{"login": "reviewer-one"},
 				}}))

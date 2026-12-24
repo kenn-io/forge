@@ -198,7 +198,7 @@ function isEmpty(field: ElicitationField, values: ElicitationValues): boolean {
 // `question_<n>_custom`.
 function questionOf(field: ElicitationField, fields: readonly ElicitationField[]): ElicitationField | undefined {
   if (field.noteFor !== undefined) return fields.find((candidate) => candidate.key === field.noteFor);
-  const choiceKey = /^(question_\d+)_custom$/.exec(field.key)?.[1];
+  const choiceKey = field.kind === "text" ? /^(question_\d+)_custom$/.exec(field.key)?.[1] : undefined;
   return fields.find(
     (candidate) => candidate.key === choiceKey && (candidate.kind === "select" || candidate.kind === "multi"),
   );

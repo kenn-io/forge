@@ -1843,6 +1843,14 @@ describe("ACPWorkspace agent questions (browser)", () => {
     expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
   });
 
+  it("does not pair a number named `question_<n>_custom` with a choice", async () => {
+    await ask({ properties: { question_0: cache, question_0_custom: { type: "integer", title: "Retries" } } });
+    await userEvent.fill(page.getByLabelText("Retries"), "3");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
   // The shape codex-acp sends: a question with an optional note box beside it.
   const codexQuestion = (id: string) => ({
     [id]: { type: "string", title: id, oneOf: [{ const: `${id} A`, title: `${id} A` }] },

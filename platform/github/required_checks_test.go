@@ -403,6 +403,16 @@ func TestWithBlockingChecks(t *testing.T) {
 			},
 		},
 		{
+			name:     "a run on another server satisfies the rule, because its workflow URL proves nothing",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{func() *gh.WorkflowRun {
+				run := workflowRun(23, 23, 2300, "pull_request", "Gate", ".github/workflows/gate.yml", "success")
+				run.WorkflowURL = new("https://ghe.example.com/api/v3/repos/acme/widgets/actions/workflows/23")
+				return run
+			}()},
+			want: []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+		},
+		{
 			name:     "required workflow whose file name contains .yml@ adds nothing once it passed",
 			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml@v2.yml"}},
 			runs: []*gh.WorkflowRun{workflowRun(

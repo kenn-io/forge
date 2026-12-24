@@ -213,13 +213,14 @@ func WithBlockingChecks(
 }
 
 // runsOwnWorkflow reports a run of one of the repository's own workflow files,
-// which meets no rule even when its path is the one a rule names. GitHub gives a
-// run that a ruleset enforces another workflow URL, under
+// which meets no rule even when its path is the one a rule names. github.com
+// gives a run that a ruleset enforces another workflow URL, under
 // "/actions/required_workflows/", also in the repository that defines the file.
-// GitHub does not document this; it was read from live runs. A run without a URL
-// counts as enforced.
+// GitHub does not document this; it was read from live runs. Other servers may
+// not do it, so their runs count as enforced, as does a run without a URL.
 func runsOwnWorkflow(run *gh.WorkflowRun) bool {
-	return strings.Contains(run.GetWorkflowURL(), "/actions/workflows/")
+	url := run.GetWorkflowURL()
+	return strings.HasPrefix(url, "https://api.github.com/") && strings.Contains(url, "/actions/workflows/")
 }
 
 // workflowFilePath reduces a run's full workflow path, such as

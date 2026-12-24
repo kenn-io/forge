@@ -67,9 +67,9 @@
   );
   const release = $derived(summary.latest_release);
   const releases = $derived(
-    summary.releases.length > 0
-      ? summary.releases
-      : release ? [release] : [],
+    release && !summary.releases.some((item) => item.tag_name === release.tag_name)
+      ? [...summary.releases, release]
+      : summary.releases,
   );
   const oldestRelease = $derived(
     releases.length > 0 ? releases[releases.length - 1] : undefined,

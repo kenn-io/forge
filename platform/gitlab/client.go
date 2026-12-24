@@ -696,38 +696,24 @@ func (c *Client) listIssueDiscussions(
 	})
 }
 
-// ListReleases returns up to the newest three published releases for the repo
-// overview. GitLab lists scheduled releases first. When they leave too few in
-// the first three entries, it reads the first hundred once and returns what
-// those hold.
+// ListReleases returns published releases from the first page, newest first.
 func (c *Client) ListReleases(ctx context.Context, ref platform.RepoRef) ([]platform.Release, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	const limit = 3
+	opt := &gitlab.ListReleasesOptions{Page: 1, PerPage: defaultPageSize}
+	releases, resp, err := c.api.Releases.ListReleases(pid, opt, gitlab.WithContext(ctx))
+	if err != nil {
+		return nil, mapGitLabError("list_releases", err)
+	}
 	var out []platform.Release
-	for _, perPage := range []int64{limit, defaultPageSize} {
-		opt := &gitlab.ListReleasesOptions{Page: 1, PerPage: perPage}
-		releases, resp, err := c.api.Releases.ListReleases(pid, opt, gitlab.WithContext(ctx))
-		if err != nil {
-			return nil, mapGitLabError("list_releases", err)
-		}
-		out = nil
-		for _, release := range releases {
-			if release == nil || release.UpcomingRelease {
-				continue
-			}
+	for _, release := range releases {
+		if release != nil && !release.UpcomingRelease {
 			out = append(out, NormalizeRelease(normalizedRef, release))
-			if len(out) == limit {
-				return out, nil
-			}
-		}
-		if resp.NextPage == 0 {
-			return out, nil
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && resp.NextPage != 0 {
 		return nil, &platform.Error{Code: platform.ErrCodePageLimit, Provider: platform.KindGitLab, PlatformHost: c.host}
 	}
 	return out, nil

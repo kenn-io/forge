@@ -1163,7 +1163,7 @@ func TestReadClientFetchesMergeRequestsIssuesEventsReleasesTagsAndPipelines(t *t
 		case "/api/v4/projects/42/issues/5/related_merge_requests":
 			writeJSON(w, `[{"id":3001,"iid":11,"project_id":77,"title":"Fix issue one","web_url":"https://gitlab.example.com/acme/tools/-/merge_requests/11","references":{"full":"acme/tools!11"},"updated_at":"2026-04-02T11:00:00Z"}]`)
 		case "/api/v4/projects/42/releases":
-			assert.Equal("3", r.URL.Query().Get("per_page"))
+			assert.Equal("100", r.URL.Query().Get("per_page"))
 			releaseRequests.Add(1)
 			w.Header().Set("X-Next-Page", "2")
 			writeJSON(w, `[{"tag_name": "v1.2.0"}, {"tag_name": "v1.1.0"}, {"tag_name": "v1.0.0", "name": "One", "released_at": "2026-04-03T10:00:00Z", "created_at": "2026-04-03T09:00:00Z", "commit": {"id": "abc"}}]`)
@@ -1273,12 +1273,11 @@ func TestListReleasesLooksPastScheduledReleases(t *testing.T) {
 		scheduled int
 		want      []string
 		wantErr   error
-		wantSizes []string
 	}{
-		{name: "scheduled release hides one", scheduled: 1, want: []string{"v3", "v2", "v1"}, wantSizes: []string{"3", "100"}},
-		{name: "scheduled releases fill the first page", scheduled: 3, want: []string{"v3", "v2", "v1"}, wantSizes: []string{"3", "100"}},
-		{name: "some releases at the limit", scheduled: 99, want: []string{"v3"}, wantSizes: []string{"3", "100"}},
-		{name: "no release within the limit", scheduled: 100, wantErr: platform.ErrPageLimit, wantSizes: []string{"3", "100"}},
+		{name: "scheduled release hides one", scheduled: 1, want: []string{"v3", "v2", "v1", "v4"}},
+		{name: "three scheduled releases", scheduled: 3, want: []string{"v3", "v2", "v1", "v4"}},
+		{name: "some releases at the limit", scheduled: 99, want: []string{"v3"}},
+		{name: "no release within the limit", scheduled: 100, wantErr: platform.ErrPageLimit},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1287,7 +1286,7 @@ func TestListReleasesLooksPastScheduledReleases(t *testing.T) {
 			for range tt.scheduled {
 				rows = append(rows, `{"tag_name":"later","upcoming_release":true}`)
 			}
-			rows = append(rows, `{"tag_name":"v3"}`, `{"tag_name":"v2"}`, `{"tag_name":"v1"}`)
+			rows = append(rows, `{"tag_name":"v3"}`, `{"tag_name":"v2"}`, `{"tag_name":"v1"}`, `{"tag_name":"v4"}`)
 			var sizes []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				sizes = append(sizes, r.URL.Query().Get("per_page"))
@@ -1310,7 +1309,7 @@ func TestListReleasesLooksPastScheduledReleases(t *testing.T) {
 				tags = append(tags, release.TagName)
 			}
 			assert.Equal(t, tt.want, tags)
-			assert.Equal(t, tt.wantSizes, sizes)
+			assert.Equal(t, []string{"100"}, sizes)
 		})
 	}
 }

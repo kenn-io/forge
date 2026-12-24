@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/bitbucketdc"
@@ -47,13 +49,33 @@ func TestSyncRepoOverviewKeepsBackportFirstInHistory(t *testing.T) {
 		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.9.1"}, {TagName: "v2.0.0"}},
 		latestRelease: &gh.RepositoryRelease{TagName: "v2.0.0"},
 	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
-	syncer.syncRepoOverview(t.Context(), client, RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}, repoID, false)
+	work := gitfixture.NewRepository(t, true)
+	gitfixture.Run(t, work.Dir, "tag", "v1.9.1")
+	gitfixture.Run(t, work.Dir, "commit", "--allow-empty", "-m", "major release")
+	gitfixture.Run(t, work.Dir, "tag", "v2.0.0")
+	gitfixture.Run(t, work.Dir, "push", "--tags", "origin", "main")
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	require.NoError(t, clones.EnsureClone(t.Context(), "github", "github.com", "owner", "repo", work.Remote))
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, clones, nil, time.Minute, nil, nil)
+	repo := RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}
+	check := func(tag string, count int) {
+		t.Helper()
+		syncer.syncRepoOverview(t.Context(), client, repo, repoID, true)
+		overview := storedOverview(t, database)
+		require.NotNil(t, overview.LatestRelease)
+		assert.Equal(t, tag, overview.LatestRelease.TagName)
+		assert.Equal(t, []string{"v1.9.1", "v2.0.0"}, overviewVersions(overview))
+		require.NotNil(t, overview.CommitsSinceRelease)
+		assert.Equal(t, count, *overview.CommitsSinceRelease)
+	}
+	check("v2.0.0", 0)
 
-	overview := storedOverview(t, database)
-	require.NotNil(t, overview.LatestRelease)
-	assert.Equal(t, "v2.0.0", overview.LatestRelease.TagName)
-	assert.Equal(t, []string{"v1.9.1", "v2.0.0"}, overviewVersions(overview))
+	client.latestRelease = nil
+	client.latestReleaseErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusInternalServerError}}
+	check("v2.0.0", 0)
+	client.latestReleaseErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}}
+	check("v1.9.1", 1)
 }
 
 func TestSyncRepoOverviewLooksPastGitHubDrafts(t *testing.T) {
@@ -142,6 +164,26 @@ func TestSyncRepoOverviewDropsUnsafeGitHubLink(t *testing.T) {
 	assert.Equal(t, "https://github.com/owner/repo/releases/tag/v1", overview.Releases[1].URL)
 }
 
+func TestDisplayPlatformReleasesStableFallback(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		tags []string
+		want string
+	}{
+		{[]string{"v3.0.0-rc1", "v2.9.1"}, "v2.9.1"},
+		{[]string{"v2.0.0-rc1", "v3.0.0-rc1"}, "v2.0.0-rc1"},
+		{[]string{"2027.01.05", "2026.12.1"}, "2027.01.05"},
+		{[]string{"v1", "spring", "v2"}, "v1"},
+	} {
+		var releases []platform.Release
+		for _, tag := range tt.tags {
+			releases = append(releases, platform.Release{TagName: tag})
+		}
+		_, latest := displayPlatformReleases(releases, 3)
+		assert.Equal(t, tt.want, latest.TagName, tt.tags)
+	}
+}
+
 func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 	t.Parallel()
 	giteaReleases := map[string]string{"/api/v1/repos/team/widgets/releases": `[
@@ -166,8 +208,8 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
  {"id":2,"tag_name":"v1.9.1"},
  {"id":1,"tag_name":"1.10.0"}]`},
 		},
-		{name: "gitea draft", kind: platform.KindGitea, responses: giteaReleases, want: []string{"v2", "v1"}},
-		{name: "forgejo draft", kind: platform.KindForgejo, responses: giteaReleases, want: []string{"v2", "v1"}},
+		{name: "gitea draft", kind: platform.KindGitea, responses: giteaReleases, want: []string{"v2", "v1"}, wantLatest: "v1"},
+		{name: "forgejo draft", kind: platform.KindForgejo, responses: giteaReleases, want: []string{"v2", "v1"}, wantLatest: "v1"},
 		{
 			name: "gitea tags fail", kind: platform.KindGitea, want: known,
 			responses: map[string]string{"/api/v1/repos/team/widgets/releases": `[]`},

@@ -59,7 +59,7 @@ func (s *Syncer) syncRepoOverview(
 			logSyncFailure(ctx, slog.LevelWarn, "get latest repo release failed", err, "repo", repo.Owner+"/"+repo.Name)
 			return
 		}
-		if latest != nil && latest.GetTagName() != "" {
+		if latest.GetTagName() != "" {
 			release := repoReleaseFromGitHub(latest)
 			overview.LatestRelease = &release
 		}
@@ -296,25 +296,39 @@ func displayTags(
 }
 
 // Keep recent releases in publication order, but compare every listed version.
-// If no tag is a semantic version, keep the first published release.
+// Fall back to publication order if stable tags cannot all be compared.
 func displayPlatformReleases(releases []platform.Release, limit int) ([]platform.Release, platform.Release) {
 	if limit < 1 {
 		limit = 1
 	}
 	out := make([]platform.Release, 0, limit)
-	var latest platform.Release
+	var newestStable, latest platform.Release
 	var highest string
+	var unversioned bool
 	for _, release := range releases {
 		if release.TagName == "" {
 			continue
 		}
 		version := "v" + strings.TrimPrefix(release.TagName, "v")
-		if latest.TagName == "" || semver.Compare(version, highest) > 0 {
-			latest, highest = release, version
-		}
 		if len(out) < limit {
 			out = append(out, release)
 		}
+		if release.Prerelease || semver.Prerelease(version) != "" {
+			continue
+		}
+		if newestStable.TagName == "" {
+			newestStable = release
+		}
+		if !semver.IsValid(version) {
+			unversioned = true
+		} else if semver.Compare(version, highest) > 0 {
+			latest, highest = release, version
+		}
+	}
+	if unversioned {
+		latest = newestStable
+	} else if latest.TagName == "" && len(out) > 0 {
+		latest = out[0]
 	}
 	return out, latest
 }

@@ -268,7 +268,7 @@ export function sendSessionPrompt(key: SessionHostKey, prompt: string): boolean 
 }
 
 function trimReleasedSessions(protectedPrefix?: string): void {
-  // A chat holding unsent prompts neither counts toward the limit nor is evicted.
+  // A chat with drafts, unsent prompts, or edited answers neither counts toward the limit nor is evicted.
   while (releasedKeys.filter((key) => !holding.has(key)).length > retainedSessionLimit) {
     const oldest = releasedKeys.find(
       (key) => !holding.has(key) && (protectedPrefix === undefined || !key.startsWith(protectedPrefix)),

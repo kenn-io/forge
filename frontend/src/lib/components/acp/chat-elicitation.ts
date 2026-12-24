@@ -127,14 +127,14 @@ export function elicitationFields(schema: Elicitation["schema"]): ElicitationFie
     }
     if (property.type === "array") {
       const choices = choicesOf(record(property.items) ?? {}) ?? [];
-      const defaults = new Set(stringList(fallback));
+      const allowed = new Set(choices.map((choice) => choice.value));
       return {
         ...base,
         kind: "multi",
         choices,
         minItems: finite(property.minItems),
         maxItems: finite(property.maxItems),
-        initial: choices.map((choice) => choice.value).filter((value) => defaults.has(value)),
+        initial: stringList(fallback).filter((value) => allowed.has(value)),
       };
     }
     const choices = property.type === "string" ? choicesOf(property) : undefined;

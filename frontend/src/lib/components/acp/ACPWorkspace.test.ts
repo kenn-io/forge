@@ -367,6 +367,15 @@ describe("ACPWorkspace elicitations", () => {
     expect(onHoldingChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("submits untouched picks in the agent's default order", async () => {
+    const tags = { ...deployForm.schema.properties.tags, default: ["beta", "alpha"] };
+    await openChat({ elicitations: [{ ...deployForm, schema: { properties: { tags } } }] });
+    await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(sentCommands()).toEqual([
+      { type: "elicitation", id: deployForm.id, action: "accept", content: { tags: ["beta", "alpha"] } },
+    ]);
+  });
+
   it("releases the chat when restored picks match defaults listed in a different order", async () => {
     const onHoldingChange = vi.fn();
     const tags = { ...deployForm.schema.properties.tags, default: ["beta", "alpha"] };

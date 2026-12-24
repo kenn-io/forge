@@ -29,7 +29,7 @@
   const edited = $derived(fields.some(({ key, initial }) => {
     const value = values[key];
     if (!Array.isArray(initial)) return value !== initial;
-    return !Array.isArray(value) || value.length !== initial.length || initial.some((item, i) => item !== value[i]);
+    return !Array.isArray(value) || value.length !== initial.length || initial.some((item) => !value.includes(item));
   }));
   $effect(() => {
     if (edited) return onDraft(elicitation.id);

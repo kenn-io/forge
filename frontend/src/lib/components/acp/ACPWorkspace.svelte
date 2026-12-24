@@ -37,7 +37,7 @@
     sessionKey?: string;
     label?: string; status?: string; active?: boolean; disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
-    /** Whether the chat holds a draft or prompt that would be lost on unmount. */
+    /** Whether the chat holds a draft, an unsent prompt, or an edited answer that would be lost on unmount. */
     onHoldingChange?: (holding: boolean) => void;
     onExit?: (code: number) => void;
   } = $props();

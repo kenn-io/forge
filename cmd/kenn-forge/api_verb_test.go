@@ -48,7 +48,7 @@ func TestAPIVerbScopesPaths(t *testing.T) {
 
 func TestSyncRejectsSlashOnlyServer(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected local request: %s", r.URL.Path)
+		assert.Failf(t, "unexpected local request", "%s", r.URL.Path)
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(daemon.Close)

@@ -760,14 +760,8 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }

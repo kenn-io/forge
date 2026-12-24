@@ -46,16 +46,17 @@ async function renderTray(
   discardResult = true,
   publishWait?: Promise<void>,
   discardWait?: Promise<void>,
+  comments = [draftComment()],
 ) {
   const publish = vi.fn((_action?: string, _body?: string) => Promise.resolve(publishResult));
   const discard = vi.fn(() => Promise.resolve(true));
   const editComment = vi.fn((_comment: unknown, _body?: string) => Promise.resolve(true));
-  const comment = draftComment();
+  const comment = comments[0]!;
   const client = {
     GET: vi.fn(() =>
       Promise.resolve({
         data: {
-          comments: [comment],
+          comments,
           supported_actions: ["comment"],
           native_multiline_ranges: true,
         },
@@ -88,7 +89,7 @@ async function renderTray(
   const diffReviewDraft = createDiffReviewDraftStore({ runtime });
   diffReviewDraft.setContext(providerRef(), 12, true, "head-sha");
   await waitFor(() => {
-    expect(diffReviewDraft.getComments()).toHaveLength(1);
+    expect(diffReviewDraft.getComments()).toHaveLength(comments.length);
   });
   const context = new Map([[STORES_KEY, { diffReviewDraft }]]);
   const rendered = render(DiffReviewDraftTray, {
@@ -352,7 +353,11 @@ describe("DiffReviewDraftTray", () => {
     await fireEvent.input(screen.getByPlaceholderText("Review summary"), { target: { value: "Replacement summary" } });
     await fireEvent.click(screen.getByRole("button", { name: "Publish review" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls[1]?.[1].body).toEqual({ action: "comment", body: "Replacement summary" });
+    expect(post.mock.calls[1]?.[1].body).toEqual({
+      action: "comment",
+      body: "Replacement summary",
+      expected_head_sha: "head-sha",
+    });
     await waitFor(() => expect(readPRDraft(key)).toBeUndefined());
     await waitFor(() => expect(screen.queryByPlaceholderText("Review summary")).toBeNull());
   });
@@ -378,14 +383,14 @@ describe("DiffReviewDraftTray", () => {
     expect(editor.value).toBe("Draft note");
 
     await fireEvent.input(editor, {
-      target: { value: "Updated draft note" },
+      target: { value: "    # Enable tracing\n    trace = true" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Save draft comment" }));
 
     await waitFor(() =>
       expect(editComment).toHaveBeenCalledWith(
         expect.objectContaining({ id: "1", body: "Draft note" }),
-        "Updated draft note",
+        "    # Enable tracing\n    trace = true",
       ),
     );
     await waitFor(() => {
@@ -419,6 +424,25 @@ describe("DiffReviewDraftTray", () => {
     expect(discardButton.disabled).toBe(false);
   });
 
+  it("keeps indented code when an inline draft comment is edited", async () => {
+    const { context, diffReviewDraft, editComment } = await renderTray(true);
+    render(DiffReviewDraftInlineComment, {
+      props: { comment: itemAt(diffReviewDraft.getComments(), 0) },
+      context,
+    });
+    const inlineComment = within(document.querySelector<HTMLElement>("[data-draft-comment-id='1']")!);
+
+    await fireEvent.click(inlineComment.getByRole("button", { name: "Edit draft comment" }));
+    await fireEvent.input(inlineComment.getByLabelText("Draft comment body"), {
+      target: { value: "    # Enable tracing\n    trace = true" },
+    });
+    await fireEvent.click(inlineComment.getByRole("button", { name: "Save draft comment" }));
+
+    await waitFor(() =>
+      expect(editComment).toHaveBeenCalledWith(expect.anything(), "    # Enable tracing\n    trace = true"),
+    );
+  });
+
   it("keeps publish and discard unavailable while an inline draft comment edit is open", async () => {
     const { context, diffReviewDraft, discard, publish } = await renderTray(true);
     render(DiffReviewDraftInlineComment, {
@@ -444,6 +468,34 @@ describe("DiffReviewDraftTray", () => {
 
     expect(publish).not.toHaveBeenCalled();
     expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("marks only comments written on an older commit", async () => {
+    const comments = [
+      { ...draftComment(), id: "old", diff_head_sha: "old-sha" },
+      { ...draftComment(), id: "unknown", diff_head_sha: "" },
+      { ...draftComment(), id: "current" },
+    ];
+    const { context, diffReviewDraft, container } = await renderTray(
+      true,
+      undefined,
+      true,
+      undefined,
+      undefined,
+      comments,
+    );
+
+    const trayMarks = Array.from(
+      container.querySelectorAll(".draft-item"),
+      (item) => within(item as HTMLElement).queryByText("older commit") !== null,
+    );
+    expect(trayMarks).toEqual([true, true, false]);
+
+    for (const comment of diffReviewDraft.getComments()) {
+      const inline = render(DiffReviewDraftInlineComment, { props: { comment }, context });
+      expect(within(inline.container).queryByText("older commit") !== null).toBe(comment.id !== "current");
+      inline.unmount();
+    }
   });
 
   it("interrupts pending measurement and editor focus when the tray unmounts", async () => {

@@ -148,6 +148,9 @@ func (c *Client) EnqueuePullRequest(
 // a direct merge that GitHub queued instead did not merge. immediate reports
 // that the submission itself was terminal: GitHub answers 200 instead of 202
 // when the pull request is already merged or already in the merge queue.
+// GitHub allows one pending request per pull request and refuses another with
+// that request's details. An enqueue follows the pending request when it asks
+// for the same thing.
 func (c *Client) runMergeAsync(
 	ctx context.Context, owner, repo string, number int,
 	body mergeAsyncRequest, enqueueAccepted bool,
@@ -159,16 +162,19 @@ func (c *Client) runMergeAsync(
 		ctx, http.MethodPut, requestPath, body,
 	)
 	if err != nil {
-		return result, false, err
-	}
-	if terminal, err := mergeAsyncTerminalResult(resp, result, enqueueAccepted); terminal {
-		return result, true, err
-	}
-	if resp == nil || resp.StatusCode != http.StatusAccepted {
-		return result, false, errors.New("GitHub returned pending without accepting an asynchronous merge")
-	}
-	if result.Details.UUID == "" {
-		return result, false, errors.New("GitHub accepted an asynchronous merge without an operation UUID")
+		if !result.isPendingEnqueue(body) {
+			return result, false, err
+		}
+	} else {
+		if terminal, err := mergeAsyncTerminalResult(resp, result, enqueueAccepted); terminal {
+			return result, true, err
+		}
+		if resp == nil || resp.StatusCode != http.StatusAccepted {
+			return result, false, errors.New("GitHub returned pending without accepting an asynchronous merge")
+		}
+		if result.Details.UUID == "" {
+			return result, false, errors.New("GitHub accepted an asynchronous merge without an operation UUID")
+		}
 	}
 
 	pollPath := requestPath + "/" + result.Details.UUID
@@ -189,7 +195,7 @@ func (c *Client) runMergeAsync(
 	}
 
 	return result, false, fmt.Errorf(
-		"GitHub asynchronous merge did not complete within %s",
+		"GitHub did not finish the request within %s; it may still finish, so check the pull request on GitHub",
 		mergeAsyncPollTimeout,
 	)
 }
@@ -222,7 +228,10 @@ func (c *Client) doMergeAsyncRequest(
 		if githubError, ok := errors.AsType[*gh.ErrorResponse](requestErr); ok &&
 			resp.StatusCode == http.StatusConflict &&
 			githubError.Message == "" {
-			githubError.Message = "an asynchronous merge request is already in progress"
+			githubError.Message = "GitHub is still working on an earlier request to merge or queue this pull request; check the pull request on GitHub"
+			if err := json.UnmarshalRead(githubError.Response.Body, &result); err != nil {
+				return mergeAsyncResponse{}, resp, requestErr
+			}
 		}
 		return result, resp, requestErr
 	}
@@ -232,6 +241,16 @@ func (c *Client) doMergeAsyncRequest(
 		return result, resp, decodeErr
 	}
 	return result, resp, nil
+}
+
+// isPendingEnqueue reports whether r describes a pending request that adds the
+// same commit to the merge queue as body does. Direct merges never match: the
+// pending request can carry another commit message, which GitHub does not return.
+func (r mergeAsyncResponse) isPendingEnqueue(body mergeAsyncRequest) bool {
+	return r.Status == "pending" && r.Details.UUID != "" &&
+		body.MergeAction == "merge_queue" &&
+		r.Details.MergeAction == body.MergeAction &&
+		r.Details.ExpectedHeadSHA == body.SHA
 }
 
 func mergeAsyncTerminalResult(

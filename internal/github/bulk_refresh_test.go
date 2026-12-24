@@ -446,7 +446,8 @@ func TestManualSyncGraphQLDuringWait(t *testing.T) {
 			var calls atomic.Int32
 			var otherCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				// Let the handler finish reading before test cleanup can cancel the request.
+				defer calls.Add(1)
 				var request struct {
 					Variables map[string]any `json:"variables"`
 				}

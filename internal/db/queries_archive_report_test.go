@@ -61,6 +61,30 @@ func TestArchiveReportActivityUsesHalfOpenAttributionAndProviderIdentity(t *test
 		"equal logins on different providers remain distinct report inputs")
 }
 
+func TestArchiveReportIgnoresGitLabApprovalReset(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	repoID := insertArchiveReportRepo(t, database, RepoIdentity{Platform: "gitlab", PlatformHost: "gitlab.com", Owner: "group", Name: "widgets"})
+	mrID := insertArchiveReportMR(t, database, repoID, 7, "7", "To main", "sam", start.Add(-time.Hour))
+	require.NoError(t, database.UpsertMREvents(t.Context(), []MREvent{{
+		MergeRequestID: mrID, EventType: "approval_reset", Author: "cat", CreatedAt: start,
+		PlatformExternalID: "405:cat", DedupeKey: "gitlab:gitlab.com:group/widgets:mr:7:system_note:405:cat",
+	}}))
+	tx, err := database.ReadDB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	defer tx.Rollback()
+	rows, err := LoadArchiveReportActivity(t.Context(), tx, []int64{repoID}, start, start.Add(time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	items, err := database.ListActivity(t.Context(), ListActivityOpts{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, items, 1, "a reset is nobody's review")
+	require.Equal(t, "new_pr", items[0].ActivityType)
+	require.NotNil(t, items[0].ItemLastActivityAt)
+	require.True(t, items[0].ItemLastActivityAt.Equal(start.Add(-time.Hour)), "a reset doesn't count as recent activity")
+}
+
 func TestArchiveReportCountsApprovalOfEachPullRequest(t *testing.T) {
 	t.Parallel()
 

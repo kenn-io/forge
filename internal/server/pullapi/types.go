@@ -112,6 +112,7 @@ type mergeRequestEventResponse struct {
 	PlatformExternalID string
 	EventType          string
 	Author             string
+	AuthorDisplayName  string `json:"AuthorDisplayName,omitempty"`
 	Summary            string
 	Body               string
 	MetadataJSON       string
@@ -159,7 +160,8 @@ type MergeRequestDetailResponse struct {
 	// worker in this server process, or the provider's own auto-merge, is
 	// waiting on this pull request, so the UI can show the queued state
 	// instead of a merge action.
-	DeferredMergePending bool `json:"deferred_merge_pending"`
+	DeferredMergePending bool                     `json:"deferred_merge_pending"`
+	DeferredMergeFailure *db.DeferredMergeFailure `json:"deferred_merge_failure,omitempty"`
 	// AutoMergeEnabled reports that the provider's own auto-merge (such as
 	// GitHub auto-merge) is enabled on this open pull request, as distinct from
 	// Forge's in-process CI-wait worker.
@@ -285,12 +287,13 @@ type stackMemberResponse struct {
 }
 
 type stackResponse struct {
-	ID        int64                 `json:"id"`
-	Name      string                `json:"name"`
-	RepoOwner string                `json:"repo_owner"`
-	RepoName  string                `json:"repo_name"`
-	Health    string                `json:"health"`
-	Members   []stackMemberResponse `json:"members"`
+	ID        int64                   `json:"id"`
+	Name      string                  `json:"name"`
+	Repo      httpapi.RepoRefResponse `json:"repo"`
+	RepoOwner string                  `json:"repo_owner"`
+	RepoName  string                  `json:"repo_name"`
+	Health    string                  `json:"health"`
+	Members   []stackMemberResponse   `json:"members"`
 }
 
 type stackContextResponse struct {

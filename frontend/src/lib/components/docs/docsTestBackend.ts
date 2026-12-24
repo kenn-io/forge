@@ -98,6 +98,10 @@ export interface MockDocsBackendOptions {
 }
 
 export function createMockDocsBackend(options: MockDocsBackendOptions = {}): DocsAPI {
+  function mockDigest(content: string): string {
+    return `digest:${content}`;
+  }
+
   const sourceFolders = options.folders ?? fixtures;
   const state = sourceFolders.map((folder) => ({
     meta: { ...folder.meta },
@@ -180,12 +184,17 @@ export function createMockDocsBackend(options: MockDocsBackendOptions = {}): Doc
       if (typeof content !== "string") {
         throw makeError(415, "unsupported_extension", `not text: ${relPath}`);
       }
-      return content;
+      return { content, digest: mockDigest(content), valid_utf8: true };
     },
-    async writeFile(folderID, relPath, content) {
+    async writeFile(folderID, relPath, content, baseDigest) {
       const folder = findFolder(folderID);
       assertWritablePath(folder, relPath);
+      const current = folder.files[relPath];
+      if (typeof current !== "string" || mockDigest(current) !== baseDigest) {
+        throw makeError(409, "conflict", "file changed on disk");
+      }
       folder.files[relPath] = content;
+      return mockDigest(content);
     },
     async createFile(folderID, relPath, content = "") {
       const folder = findFolder(folderID);

@@ -11,6 +11,7 @@ import (
 )
 
 func TestFindReviewCandidatesGroupsActivityAndEnrichesItems(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var activityQuery ActivityQuery
@@ -84,6 +85,7 @@ func TestFindReviewCandidatesGroupsActivityAndEnrichesItems(t *testing.T) {
 }
 
 func TestFindReviewCandidatesDefaultsTo25AndCapsAt100(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{
@@ -123,6 +125,7 @@ func TestFindReviewCandidatesDefaultsTo25AndCapsAt100(t *testing.T) {
 }
 
 func TestFindReviewCandidatesPropagatesStackFailure(t *testing.T) {
+	t.Parallel()
 	backend := candidateBackendForPull(42)
 	backend.getPullStackFn = func(context.Context, ItemIdentity) (Stack, error) {
 		return Stack{}, &Error{Kind: "internal_error", Message: "stack cache unavailable"}
@@ -151,6 +154,7 @@ func candidateBackendForPull(number int) *fakeBackend {
 }
 
 func TestFindReviewCandidatesChunksNumbersDespiteMissingItems(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var pullQueries, issueQueries []ItemListQuery

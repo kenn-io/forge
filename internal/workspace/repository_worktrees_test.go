@@ -68,6 +68,7 @@ func TestExecutionWorkerConfigurationSharesRepositoryLock(t *testing.T) {
 // Another workspace's setup can hold the repository lock across a fetch, and
 // choosing a name must not wait for it.
 func TestBranchNameSelectionDoesNotWaitForRepositoryLock(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	manager := newWorkspaceTestManager(t, nil, t.TempDir())

@@ -74,18 +74,12 @@ func (c *Client) PublishDiffReviewDraft(
 		if sha == "" {
 			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, errors.New("approve_merge_request: missing review head sha"))
 		}
-		_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
-			pid,
-			int64(number),
-			&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(sha)},
-			gitlab.WithContext(ctx),
-		)
-		if err != nil {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, mapGitLabMutationError(c.host, "approve_merge_request", sha, err))
+		if err := c.approve(ctx, pid, number, sha); err != nil {
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, err)
 		}
 		publishedAny = true
 	}
-	if body := strings.TrimSpace(input.Body); body != "" {
+	if body := input.Body; strings.TrimSpace(body) != "" {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
 			int64(number),

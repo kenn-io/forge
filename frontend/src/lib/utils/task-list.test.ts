@@ -258,6 +258,42 @@ describe("toggleTaskListItem", () => {
 });
 
 describe("moveTaskListItem", () => {
+  it("refuses equal indentation at different list depths", () => {
+    const source = "  - [ ] A\n\n## Next\n- [ ] B\n  - [ ] C";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe(source);
+  });
+
+  it("allows a drop immediately before a commented item", () => {
+    const source = "- [ ] A\n- [ ] B\n- [ ] C <!-- note -->";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe("- [ ] B\n- [ ] A\n- [ ] C <!-- note -->");
+  });
+
+  it("preserves blank lines when dropping in the current gap", () => {
+    const source = "- [ ] A\n\n- [ ] B";
+    expect(moveTaskListItem(source, 1, 0, "after")).toBe(source);
+    expect(moveTaskListItem(source, 0, 1, "before")).toBe(source);
+  });
+
+  it("drops before the first subtask of the next parent", () => {
+    const source = "- [ ] A\n  - [ ] One\n- [ ] B\n  - [ ] Two";
+    expect(moveTaskListItem(source, 1, 3, "before")).toBe("- [ ] A\n- [ ] B\n  - [ ] One\n  - [ ] Two");
+  });
+
+  it("drops after the last subtask of the previous parent", () => {
+    const source = "- [ ] A\n  - [ ] One\n- [ ] B\n  - [ ] Two";
+    expect(moveTaskListItem(source, 3, 1, "after")).toBe("- [ ] A\n  - [ ] One\n  - [ ] Two\n- [ ] B");
+  });
+
+  it("drops after a whole task block when dragging upward", () => {
+    const source = "- [ ] Verify\n  - [ ] Linux\n- [ ] Publish\n- [ ] Prepare";
+    expect(moveTaskListItem(source, 3, 0, "after")).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");
+  });
+
+  it("refuses a drop above a subtask even when its parent is at the dragged task's level", () => {
+    const source = "- [ ] Prepare\n- [ ] Verify\n  - [ ] Linux";
+    expect(moveTaskListItem(source, 0, 2, "before")).toBe(source);
+  });
+
   it("moves an item downward to a later position", () => {
     const src = "- [ ] A\n- [ ] B\n- [ ] C";
     expect(moveTaskListItem(src, 0, 2)).toBe("- [ ] B\n- [ ] C\n- [ ] A");

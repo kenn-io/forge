@@ -143,6 +143,8 @@ import type {
   UpdatePrAssigneesPathParameters,
   UpdatePrLabelsOnHostPathParameters,
   UpdatePrLabelsPathParameters,
+  UpdatePrReviewersOnHostPathParameters,
+  UpdatePrReviewersPathParameters,
   UpdatePullBranchOnHostPathParameters,
   UpdatePullBranchPathParameters,
 } from "../models";
@@ -1471,6 +1473,49 @@ export const getPrReviewerAccountsOnHost = async (
   );
 };
 
+export const getUpdatePrReviewersOnHostUrl = ({
+  platformHost,
+  provider,
+  owner,
+  name,
+  number,
+}: UpdatePrReviewersOnHostPathParameters) => {
+  return `/host/${encodeURIComponent(String(platformHost))}/pulls/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(owner))}/${encodeURIComponent(String(name))}/${encodeURIComponent(String(number))}/reviewers`;
+};
+
+/**
+ * @summary Add and remove pull request reviewers
+ */
+export const updatePrReviewersOnHost = async (
+  { platformHost, provider, owner, name, number }: UpdatePrReviewersOnHostPathParameters,
+  updateMembershipRequest: NonReadonly<UpdateMembershipRequest>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ItemReviewersResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ItemReviewersResponse>(
+    getUpdatePrReviewersOnHostUrl({ platformHost, provider, owner, name, number }),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+      body: JSON.stringify(updateMembershipRequest),
+    },
+  );
+};
+
 export const getSetPrReviewersOnHostUrl = ({
   platformHost,
   provider,
@@ -2730,6 +2775,40 @@ export const getPrReviewerAccounts = async (
   return orvalFetch<ReviewerAccounts>(getGetPrReviewerAccountsUrl({ provider, owner, name, number }), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getUpdatePrReviewersUrl = ({ provider, owner, name, number }: UpdatePrReviewersPathParameters) => {
+  return `/pulls/${encodeURIComponent(String(provider))}/${encodeURIComponent(String(owner))}/${encodeURIComponent(String(name))}/${encodeURIComponent(String(number))}/reviewers`;
+};
+
+/**
+ * @summary Add and remove pull request reviewers
+ */
+export const updatePrReviewers = async (
+  { provider, owner, name, number }: UpdatePrReviewersPathParameters,
+  updateMembershipRequest: NonReadonly<UpdateMembershipRequest>,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ItemReviewersResponse> => {
+  const getHeaders = (h?: NonNullable<RequestInit["headers"]>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return orvalFetch<ItemReviewersResponse>(getUpdatePrReviewersUrl({ provider, owner, name, number }), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
+    body: JSON.stringify(updateMembershipRequest),
   });
 };
 

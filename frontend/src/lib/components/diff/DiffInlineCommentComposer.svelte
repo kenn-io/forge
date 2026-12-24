@@ -8,23 +8,48 @@
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
+  import { reviewThreadSnapshotState } from "./review-thread-context.js";
+  import { isSendingPRDraft, readPRDraft, readPRLineHead, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
     range: DiffReviewLineRange;
     body?: string;
+    draftKey?: string | undefined;
+    takeFocus?: boolean;
     onbodychange?: ((body: string) => void) | undefined;
     onclose?: (() => void) | undefined;
+    onsaved?: (() => void) | undefined;
   }
 
-  let { runtime, range, body = $bindable(""), onbodychange, onclose }: Props = $props();
+  let {
+    runtime,
+    range,
+    body = $bindable(""),
+    draftKey,
+    takeFocus = false,
+    onbodychange,
+    onclose,
+    onsaved,
+  }: Props = $props();
   const { diffReviewDraft } = getStores();
+  const noteId = $props.id();
 
   let textareaEl: HTMLTextAreaElement | undefined = $state();
   let focusExecution: AppExecution<void, never> | undefined;
   let autosizeExecution: AppExecution<void, never> | undefined;
   const submitting = $derived(diffReviewDraft.isSubmitting());
   const error = $derived(diffReviewDraft.getError());
+  const sending = $derived(isSendingPRDraft(draftKey));
+  const writtenBeforePush = $derived(
+    body !== "" &&
+      reviewThreadSnapshotState({ diff_head_sha: readPRLineHead(draftKey) ?? "" }, range.diff_head_sha) === "stale",
+  );
+
+  // Outside a send, show the stored text, including what a failed save put back.
+  $effect(() => {
+    if (draftKey && !sending) body = readPRDraft(draftKey) ?? "";
+  });
 
   function setupTextarea(node: HTMLTextAreaElement) {
     textareaEl = node;
@@ -33,7 +58,7 @@
         Effect.andThen(Effect.sync(() => {
           // Focus exactly once. Retrying focus across frames/timers makes any
           // visible focus treatment flicker as the indicator blinks per retry.
-          if (node.isConnected && !node.disabled) node.focus({ preventScroll: true });
+          if (takeFocus && node.isConnected && !node.disabled) node.focus({ preventScroll: true });
           scheduleAutosizeTextarea();
         })),
       ),
@@ -73,15 +98,19 @@
   }
 
   function submit(): void {
-    const nextBody = body.trim();
-    if (!nextBody) return;
-    diffReviewDraft.createComment(nextBody, range, {
-      onSuccess: () => {
-        body = "";
-        onbodychange?.("");
-        onclose?.();
-      },
-    });
+    const sent = body;
+    if (sent.trim() === "") return;
+    // The store reports a failed save; settling without success keeps the text.
+    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
+      diffReviewDraft.createComment(sent, range, {
+        onSuccess: () => {
+          resolve();
+          body = "";
+          onsaved?.();
+        },
+        onSettled: () => reject(new Error("line comment save failed")),
+      });
+    }));
   }
 
 </script>
@@ -92,10 +121,14 @@
     bind:this={textareaEl}
     bind:value={body}
     placeholder="Leave a comment"
-    disabled={submitting}
+    aria-describedby={writtenBeforePush ? noteId : undefined}
+    disabled={submitting || sending}
     rows="3"
     oninput={handleInput}
   ></textarea>
+  {#if writtenBeforePush}
+    <p id={noteId} class="composer-note">Written before the latest push.</p>
+  {/if}
   {#if error}
     <p class="composer-error">{error}</p>
   {/if}
@@ -115,7 +148,7 @@
       surface="solid"
       size="sm"
       onclick={submit}
-      disabled={submitting || body.trim() === ""}
+      disabled={submitting || sending || body.trim() === ""}
     >
       <SendIcon size={14} />
       {submitting ? "Saving..." : "Add comment"}
@@ -171,6 +204,12 @@
     border-color: var(--accent-blue);
     outline: none;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 42%, transparent);
+  }
+
+  .composer-note {
+    margin-top: 6px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .composer-error {

@@ -187,6 +187,19 @@ func TestProviderPaginatesAndNormalizesReadMethods(t *testing.T) {
 	assert.Equal("success", checks[0].Conclusion)
 }
 
+func TestListTagsReadsOnePage(t *testing.T) {
+	require := require.New(t)
+	transport := &fakeTransport{tags: [][]TagDTO{{{Name: "v3"}}, {{Name: "v2"}}, {{Name: "v1"}}}}
+	provider := NewProvider(platform.KindGitea, "gitea.example.com", transport)
+
+	tags, err := provider.ListTags(t.Context(), platform.RepoRef{Owner: "team", Name: "widgets"})
+
+	require.NoError(err)
+	require.Len(tags, 1)
+	assert.Equal(t, "v3", tags[0].Name)
+	assert.Equal(t, []int{1}, transport.tagPages)
+}
+
 func TestProviderMergesActionRunsWithStatusesWithoutDuplicates(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -425,6 +438,7 @@ type fakeTransport struct {
 	pullPages        []int
 	actionPages      []int
 	mutationCalls    []string
+	tagPages         []int
 }
 
 func (t *fakeTransport) GetRepository(_ context.Context, owner, repo string) (RepositoryDTO, error) {
@@ -500,6 +514,7 @@ func (t *fakeTransport) ListReleases(_ context.Context, _ platform.RepoRef, opts
 }
 
 func (t *fakeTransport) ListTags(_ context.Context, _ platform.RepoRef, opts PageOptions) ([]TagDTO, Page, error) {
+	t.tagPages = append(t.tagPages, opts.Page)
 	return pageFor(t.tags, opts.Page)
 }
 
@@ -662,4 +677,27 @@ func TestProviderRequestChangesSubmitsReviewAndMapsErrors(t *testing.T) {
 	err = provider.RequestChanges(t.Context(), ref, 7, "needs work", "reviewed-head")
 	require.Error(err)
 	assert.ErrorIs(err, platform.ErrPermissionDenied)
+}
+
+func TestGetMergeRequestReviewPages(t *testing.T) {
+	transport := &reviewRequestFakeTransport{
+		fakeTransport: &fakeTransport{},
+		currentPR:     PullRequestDTO{Index: 1},
+		reviews: [][]ReviewDTO{
+			{{State: "REQUEST_CHANGES", User: UserDTO{UserName: "sam"}}},
+			{{State: "APPROVED", User: UserDTO{UserName: "sam"}}},
+		},
+	}
+	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
+	mr, _, err := provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "approved", mr.ReviewDecision)
+	mr, err = provider.GetMergeRequest(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.True(t, mr.ReviewDecisionUnknown, "a plain read doesn't fetch reviews")
+	transport.reviewErrors = map[int]error{2: context.DeadlineExceeded}
+	mr, _, err = provider.GetMergeRequestWithEvents(t.Context(), platform.RepoRef{}, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, mr.Number)
+	assert.Empty(t, mr.ReviewDecision)
 }

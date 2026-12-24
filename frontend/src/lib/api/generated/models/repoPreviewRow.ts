@@ -8,6 +8,7 @@ export interface RepoPreviewRow {
   description: string | null;
   fork: boolean;
   name: string;
+  never_pushed: boolean;
   owner: string;
   platform_host: string;
   private: boolean;

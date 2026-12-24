@@ -197,6 +197,7 @@ func TestRebaseOfOmittedCommitIsNotContentSquash(t *testing.T) {
 // A stacked branch merges a sibling into its reported base. Both branches
 // land by squash before the child edits the same file again.
 func TestSquashAfterStackUpdate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		skipSibling, extra bool
@@ -206,6 +207,7 @@ func TestSquashAfterStackUpdate(t *testing.T) {
 		{name: "unrelated landing edit", extra: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			r := gittest.NewRepo(t, gittest.Options{Dir: gitfixture.ScratchDir(t), InitArgs: []string{"init", "-b", "main"}, ConfigureUser: true})
 			r.Runner = gitsafe.Runner()
 			r.CommitFile("shared.txt", "start\n", "base")

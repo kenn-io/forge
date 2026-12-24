@@ -438,9 +438,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
-		// Live detail syncing stops on an archived repo; only archive
-		// hydration, which runs under the archive budget, proceeds.
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) {
 		slog.Debug("skipping MR detail sync for archived repo",
 			"repo", owner+"/"+name, "number", number,
 		)

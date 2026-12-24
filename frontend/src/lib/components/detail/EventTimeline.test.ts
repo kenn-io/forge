@@ -3620,6 +3620,7 @@ describe("EventTimeline", () => {
 
   describe.each(["Edit comment", "Reply"] as const)("unsent text from %s", (action) => {
     let sends: MutationCallbacks[];
+    let props: EventTimelineTestProps;
     let view: ReturnType<typeof renderTimeline>;
 
     beforeEach(() => {
@@ -3630,27 +3631,29 @@ describe("EventTimeline", () => {
     });
     afterEach(() => localStorage.clear());
 
-    function mount(): void {
+    function mount(shown?: PREvent[]): void {
       const send = (...args: unknown[]) => void sends.push(args.at(-1) as MutationCallbacks);
       const thread = makeReviewThreadEvent({ ID: 1, Body: "Root comment" });
       const events =
-        action === "Reply"
+        shown ??
+        (action === "Reply"
           ? [thread, makeReviewThreadEvent({ ID: 2, diff_thread: { ...thread.diff_thread!, id: "thread-2" } })]
-          : [44, 45].map((id) => makeEvent({ ID: id, Body: "Old text", EventType: "issue_comment", PlatformID: id }));
+          : [44, 45].map((id) => makeEvent({ ID: id, Body: "Old text", EventType: "issue_comment", PlatformID: id })));
+      props = {
+        events,
+        provider: "github",
+        platformHost: "github.com",
+        repositoryKey: { kind: "id", id: 2864 },
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        itemType: "pull",
+        canReplyToThreads: true,
+        onEditComment: send,
+      };
       view = renderTimeline({
-        props: {
-          events,
-          provider: "github",
-          platformHost: "github.com",
-          repositoryKey: { kind: "id", id: 2864 },
-          repoOwner: "acme",
-          repoName: "widget",
-          repoPath: "acme/widget",
-          number: 7,
-          itemType: "pull",
-          canReplyToThreads: true,
-          onEditComment: send,
-        },
+        props,
         context: new Map([
           [
             STORES_KEY,
@@ -3706,6 +3709,65 @@ describe("EventTimeline", () => {
       remount();
       expect(editors()).toEqual([]);
     });
+
+    it.each(["sent", "cancelled"])("closes in a second pane once it is %s in the first", async (outcome) => {
+      const first = view;
+      await fireEvent.click(openers()[0]!);
+      mount();
+      await fireEvent.click(openers()[0]!);
+      await typeComment(first.container, "half a thought");
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+
+      const [send, cancel] = first.container.querySelectorAll<HTMLButtonElement>(".edit-action");
+      await fireEvent.click(outcome === "sent" ? send! : cancel!);
+      sends[0]?.onSuccess?.();
+      sends[0]?.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+    });
+
+    it("does not come back when it was sent elsewhere while the filter hid it", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+      const filtered = view;
+      const allProps = props;
+      mount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      await filtered.rerender({ ...allProps, events: [], orderingEvents: allProps.events });
+
+      await submit();
+      sends[0]!.onSuccess?.();
+      sends[0]!.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+      await filtered.rerender(allProps);
+      expect(filtered.container.querySelectorAll(".event-body").length).toBeGreaterThan(0);
+      expect(filtered.container.querySelector(".comment-editor-input")).toBeNull();
+    });
+
+    if (action === "Edit comment") {
+      it("reopens on the comment, not on a review with the same provider ID", async () => {
+        await fireEvent.click(openers()[0]!);
+        await typeComment(view.container, "half a thought");
+        view.unmount();
+        mount([
+          makeEvent({ ID: 90, Body: "Review text", EventType: "review", PlatformID: 44 }),
+          makeEvent({ ID: 44, Body: "Old text", EventType: "issue_comment", PlatformID: 44 }),
+        ]);
+        await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+        expect(view.container.textContent).toContain("Review text");
+      });
+
+      it("reopens only when comments can be edited", async () => {
+        await fireEvent.click(openers()[0]!);
+        await typeComment(view.container, "half a thought");
+        view.unmount();
+        const { onEditComment, ...readOnly } = props;
+        view = renderTimeline({ props: readOnly });
+        await waitFor(() => expect(view.container.textContent).toContain("Old text"));
+        expect(view.container.querySelector(".edit-panel")).toBeNull();
+        await view.rerender({ ...readOnly, onEditComment });
+        await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      });
+    }
   });
 
   it.each([

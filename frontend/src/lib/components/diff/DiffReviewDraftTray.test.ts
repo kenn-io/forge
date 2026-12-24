@@ -506,6 +506,40 @@ describe("DiffReviewDraftTray", () => {
     expect(readPRDraft(prDraftKey(ref, 12, pendingEditField(next)))).toBeUndefined();
   });
 
+  it("closes an open editor when another comment takes over the edited comment's ID", async () => {
+    const comments = [draftComment()];
+    const { diffReviewDraft } = await renderTray(true, undefined, true, undefined, undefined, comments);
+    await fireEvent.click(screen.getByRole("button", { name: "Edit draft comment" }));
+    await fireEvent.input(screen.getByLabelText("Draft comment body"), { target: { value: "about foo" } });
+
+    comments[0] = {
+      ...draftComment(),
+      body: "A different comment",
+      path: "src/bar.ts",
+      created_at: "2026-03-30T15:00:00Z",
+    };
+    // Any change to the review reads its comments again.
+    diffReviewDraft.createComment("unrelated", { path: "src/baz.ts", side: "right", line: 1, line_type: "add" });
+
+    await waitFor(() => expect(screen.getByText("A different comment")).toBeTruthy());
+    expect(screen.queryByLabelText("Draft comment body")).toBeNull();
+  });
+
+  it.each(["tray", "file"])("drops a comment's unsaved edit once the %s deletes it", async (place) => {
+    const { context, diffReviewDraft, discard, rerender } = await renderTray(true);
+    const ref = { ...providerRef(), repositoryKey: { kind: "id" as const, id: place === "tray" ? 2931 : 2932 } };
+    const comment = itemAt(diffReviewDraft.getComments(), 0);
+    const key = prDraftKey(ref, 12, pendingEditField(comment));
+    let editor = document.querySelector<HTMLElement>(".draft-tray")!;
+    if (place === "tray") await rerender({ editDraftKey: () => key });
+    else editor = render(DiffReviewDraftInlineComment, { props: { comment, draftKey: key }, context }).container;
+    writePRDraft(key, "unsaved edit");
+
+    await fireEvent.click(within(editor).getByRole("button", { name: "Delete draft comment" }));
+    await waitFor(() => expect(discard).toHaveBeenCalled());
+    await waitFor(() => expect(readPRDraft(key)).toBeUndefined());
+  });
+
   it("marks only comments written on an older commit", async () => {
     const comments = [
       { ...draftComment(), id: "old", diff_head_sha: "old-sha" },

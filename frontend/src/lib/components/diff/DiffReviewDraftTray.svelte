@@ -7,7 +7,7 @@
     import { SelectDropdown } from "@kenn-io/kit-ui";
   import DiffReviewDraftTrayItem from "./DiffReviewDraftTrayItem.svelte";
 
-  import { readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { pendingEditField, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     draftKey?: string | undefined;
@@ -118,7 +118,7 @@
       </IconButton>
     </div>
     <div class="draft-list" {@attach overlayScrollbars({ axis: "y" })}>
-      {#each comments as comment (comment.id)}
+      {#each comments as comment (pendingEditField(comment))}
         <DiffReviewDraftTrayItem
           {comment}
           draftKey={editDraftKey?.(comment)}
@@ -126,7 +126,10 @@
           olderCommit={diffReviewDraft.isFromOlderCommit(comment)}
           disabled={submitting}
           {onjump}
-          ondelete={(id) => diffReviewDraft.deleteComment(id)}
+          ondelete={(id) => {
+            const key = editDraftKey?.(comment);
+            diffReviewDraft.deleteComment(id, { onSuccess: () => takePRDraft(key) });
+          }}
           onsave={(draftComment, draftBody, callbacks) =>
             diffReviewDraft.editComment(draftComment, draftBody, callbacks)}
           oneditstatechange={(id, state) => diffReviewDraft.setCommentEditState(id, state)}

@@ -104,6 +104,11 @@
     }));
   }
 
+  function deleteComment(): void {
+    const key = draftKey;
+    diffReviewDraft.deleteComment(comment.id, { onSuccess: () => takePRDraft(key) });
+  }
+
   followPRDraft(
     () => (editing ? draftKey : undefined),
     (body) => {
@@ -168,7 +173,7 @@
           type="button"
           title="Delete draft comment"
           aria-label="Delete draft comment"
-          onclick={() => diffReviewDraft.deleteComment(comment.id)}
+          onclick={deleteComment}
           disabled={submitting}
         >
           <XIcon size={13} />

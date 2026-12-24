@@ -1169,7 +1169,9 @@
   }
 
   function editDraftKey(event: PREvent | IssueEvent): string | undefined {
-    return event.PlatformID == null ? undefined : draftKeyFor(`comment:${event.PlatformID}`);
+    // A review can have the same provider ID as a comment.
+    if (event.EventType !== "issue_comment" || event.PlatformID == null) return undefined;
+    return draftKeyFor(`comment:${event.PlatformID}`);
   }
 
   function replyDraftKey(entry: TimelineEntry): string | undefined {
@@ -1177,11 +1179,12 @@
   }
 
   // Opening Files changed removes this timeline, so it opens again with the text kept from before.
-  const keptEdit = untrack(() => displayEvents.find((event) => readPRDraft(editDraftKey(event)) !== undefined));
   const keptReply = untrack(() => renderedTimelineEntries.find((entry) => readPRDraft(replyDraftKey(entry))));
 
-  let editingId = $state<number | null>(keptEdit?.ID ?? null);
-  let editDraft = $state(untrack(() => (keptEdit && readPRDraft(editDraftKey(keptEdit))) ?? ""));
+  let editingId = $state<number | null>(null);
+  // Set when the editor opens, because a filter can hide its comment or thread later.
+  let openEditKey = $state<string | undefined>();
+  let editDraft = $state("");
   // Only an editor the user opened takes focus, not a restored one.
   let editTakesFocus = $state(false);
   let savingEditId = $state<number | null>(null);
@@ -1196,6 +1199,7 @@
   let expandedObsoleteGroups = $state<string[]>([]);
   let replyingThreadID = $state<string | null>(keptReply?.reviewThread?.thread.id ?? null);
   let replyingEntryKey = $state<string | null>(keptReply?.key ?? null);
+  let openReplyKey = $state(untrack(() => keptReply && replyDraftKey(keptReply)));
   let replyDraft = $state(untrack(() => (keptReply && readPRDraft(replyDraftKey(keptReply))) ?? ""));
   let savingReplyThreadID = $state<string | null>(null);
   let replyError = $state<string | null>(null);
@@ -1290,7 +1294,12 @@
       expandedProviderHiddenComments = [...expandedProviderHiddenComments, event.ID];
     }
     editTakesFocus = true;
+    openEdit(event);
+  }
+
+  function openEdit(event: PREvent | IssueEvent): void {
     editingId = event.ID;
+    openEditKey = editDraftKey(event);
     editDraft = readPRDraft(editDraftKey(event)) ?? event.Body;
     editError = null;
   }
@@ -1313,6 +1322,7 @@
 
   function closeEdit(): void {
     editingId = null;
+    openEditKey = undefined;
     editDraft = "";
     editError = null;
   }
@@ -1404,6 +1414,7 @@
     if (!targetID) return;
     replyingThreadID = targetID;
     replyingEntryKey = entry.key;
+    openReplyKey = replyDraftKey(entry);
     replyDraft = readPRDraft(replyDraftKey(entry)) ?? "";
     replyError = null;
   }
@@ -1420,6 +1431,7 @@
   function closeReply(): void {
     replyingThreadID = null;
     replyingEntryKey = null;
+    openReplyKey = undefined;
     replyDraft = "";
     replyError = null;
   }
@@ -1451,14 +1463,19 @@
     }));
   }
 
-  followPRDraft(
-    () => {
-      const entry = renderedTimelineEntries.find((item) => replyTargetID(item) === replyingThreadID);
-      return replyingThreadID === null || !entry ? undefined : replyDraftKey(entry);
-    },
-    (text) => (replyDraft = text),
-    closeReply,
-  );
+  followPRDraft(() => openReplyKey, (text) => (replyDraft = text), closeReply);
+  followPRDraft(() => openEditKey, (text) => (editDraft = text), closeEdit);
+
+  // A cached pull request starts read-only, so a kept edit waits until it can be saved.
+  let keptEditOpened = false;
+  $effect(() => {
+    if (keptEditOpened || onEditComment === undefined) return;
+    keptEditOpened = true;
+    untrack(() => {
+      const kept = displayEvents.find((event) => readPRDraft(editDraftKey(event)) !== undefined);
+      if (kept && editingId === null) openEdit(kept);
+    });
+  });
 
   function saveEdit(event: PREvent | IssueEvent): void {
     const nextBody = editDraft;

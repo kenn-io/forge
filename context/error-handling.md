@@ -56,6 +56,8 @@ server errors. Retry and scheduling policy lives in
   enabled: `conflict` with reason `mid_stack_merge_disallowed`
   (`internal/server/pullapi/routes.go::Handler.requireMidStackMergeAllowed`).
 
+When a provider action fails, build the response with `ProviderActionProblem`. Show one sentence naming the action and provider, followed by the provider's reason if it gave one. Keep internal wording, request method, URL, and status code out of it.
+
 ### Non-idempotent provider writes
 
 - After dispatching a non-idempotent provider write, keep only typed errors that

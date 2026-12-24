@@ -200,7 +200,7 @@ func (h *Handler) dispatch(ctx context.Context, input *workflowDispatchInput) (*
 	validateLiveWorkflow := func() error {
 		workflows, err := catalogReader.ListManualWorkflows(ctx, ref)
 		if err != nil {
-			return httpapi.ProviderCallProblem(err, string(ref.Platform), ref.Host)
+			return httpapi.ProviderActionProblem(err, string(ref.Platform), ref.Host, "the workflow run")
 		}
 		definition, found := findWorkflow(workflows, workflowID)
 		if !found {
@@ -218,7 +218,7 @@ func (h *Handler) dispatch(ctx context.Context, input *workflowDispatchInput) (*
 		if workflowInputsNeedEnvironments(definition.Inputs) {
 			environments, err = catalogReader.ListWorkflowEnvironments(ctx, ref)
 			if err != nil {
-				return httpapi.ProviderCallProblem(err, string(ref.Platform), ref.Host)
+				return httpapi.ProviderActionProblem(err, string(ref.Platform), ref.Host, "the workflow run")
 			}
 		}
 		return validateWorkflowInputs(definition.Inputs, environments, input.Body.Inputs)
@@ -243,7 +243,7 @@ func (h *Handler) dispatch(ctx context.Context, input *workflowDispatchInput) (*
 		var dispatchErr error
 		result, dispatchErr = dispatcher.DispatchWorkflow(ctx, ref, request)
 		if dispatchErr != nil {
-			problem := httpapi.ProviderMutationProblem(dispatchErr, string(ref.Platform), ref.Host)
+			problem := httpapi.ProviderMutationProblem(dispatchErr, string(ref.Platform), ref.Host, "the workflow run")
 			if result.Actor != "" {
 				if mutationProblem, ok := problem.(*httpapi.ProblemError); ok && mutationProblem.Code == httpapi.CodeMutationOutcomeUnknown {
 					if mutationProblem.Details == nil {

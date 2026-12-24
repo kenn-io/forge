@@ -161,7 +161,7 @@ func (c *Client) MergeMergeRequest(ctx context.Context, ref platform.RepoRef, nu
 	// Bitbucket can return 202 with a merge task. Do not report success or
 	// resubmit an uncertain write; the next sync will observe its outcome.
 	if row.State != "MERGED" {
-		return platform.MergeResult{}, &platform.Error{Code: platform.ErrCodeConflict, Provider: c.Platform(), Hint: "Bitbucket has not confirmed the merge. Refresh before retrying."}
+		return platform.MergeResult{}, &platform.Error{Code: platform.ErrCodeConflict, Provider: c.Platform(), Hint: "Refresh before retrying."}
 	}
 	return platform.MergeResult{Merged: true, SHA: row.MergeCommit.Hash}, nil
 }

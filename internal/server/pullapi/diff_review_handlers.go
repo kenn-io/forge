@@ -275,11 +275,11 @@ func (s *Handler) applyReviewSuggestions(
 	)
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "review_suggestion_apply", nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)),
 			repoProviderHost(repo.Repo),
-			"apply review suggestions on provider failed",
+			"the suggestion",
 		)
 	}
 	response := ApplyReviewSuggestionResponse{Status: "applied"}
@@ -683,7 +683,11 @@ func (s *Handler) publishDiffReviewDraft(
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
-			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
+			body := ActionStatusBody{Status: "partially_published"}
+			if partialErr.Err != nil {
+				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
+			}
+			return &actionStatusOutput{Body: body}, nil
 		}
 		unknown := isOutcomeUnknown(err)
 		if errors.Is(err, platform.ErrStaleState) || unknown {
@@ -696,11 +700,11 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			provider,
 			host,
-			"publish review draft on provider failed",
+			"the review",
 		)
 	}
 	if draft != nil {
@@ -772,7 +776,7 @@ func diffReviewPartialPublishProblem(
 	if platformErr.Code != platform.ErrCodeStaleState {
 		return nil
 	}
-	mapped := httpapi.ProviderCallProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo))
+	mapped := httpapi.ProviderActionProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo), "the review")
 	if problem, ok := mapped.(*httpapi.ProblemError); ok {
 		if problem.Details == nil {
 			problem.Details = map[string]any{}
@@ -847,7 +851,10 @@ func (s *Handler) setDiffReviewThreadResolved(
 		)
 	}
 	if err != nil {
-		return nil, huma.Error502BadGateway("update review thread on provider failed")
+		return nil, httpapi.ProviderActionProblem(
+			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+			"the review thread update",
+		)
 	}
 	var resolvedAt *time.Time
 	if resolved {

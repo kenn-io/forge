@@ -354,7 +354,7 @@
     issueSubmittingByRepo[key] = false;
     const message = repoSummaryFailureMessage(state.error, "failed to create issue");
     if (state.kind === "uncertain") {
-      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. Details: ${message}`;
+      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. ${message}`;
       issueOutcomeUnknownByRepo[key] = true;
       issueErrorByRepo[key] = warning;
       return false;

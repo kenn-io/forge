@@ -35,6 +35,7 @@ import (
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
@@ -2536,6 +2537,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 			PlatformHost: "gitlab.example.com",
 			Capability:   "approve_merge_request",
 			Hint:         "summary note already posted before stale approval",
+			Err:          &gitlab.ErrorResponse{StatusCode: 409, Message: "Head SHA changed", Body: []byte(`{"message":"Head SHA changed"}`)},
 		},
 	}
 	provider.MergeRequests[0].HeadSHA = "fresh-head"
@@ -2587,6 +2589,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	assert.Equal(true, details["partialPublish"])
 	assert.EqualValues(0, details["publishedCommentCount"])
 	assert.Equal("summary note already posted before stale approval", details["context"])
+	assert.Contains(problem.Detail, "GitLab refused the review: Head SHA changed")
 	select {
 	case <-provider.MrFetchStarted:
 	case <-time.After(10 * time.Second):
@@ -2794,6 +2797,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
+	require.Equal("Part of the review failed on GitLab.", publishStatus.Reason)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
@@ -2980,7 +2984,7 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 	require.Equal("upstreamError", problem.Code)
-	require.Contains(problem.Detail, "422 Unprocessable Entity")
+	require.Equal("The review failed on GitLab.", problem.Detail)
 	require.Equal("gitlab", problem.Details["provider"])
 	require.Equal("gitlab.example.com", problem.Details["platformHost"])
 
@@ -3596,6 +3600,13 @@ func TestAPIResolveReviewThreadPersistsProviderState(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(thread)
 	assert.False(thread.Resolved)
+
+	provider.ResolveThreadErr = errors.New("discussion is locked")
+	refused := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-threads/"+threadID+"/resolve", nil)
+	require.Equal(http.StatusBadGateway, refused.Code)
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(refused.Body).Decode(&problem))
+	assert.Equal("The review thread update failed on GitLab.", problem.Detail)
 }
 
 func TestAPIResolveReviewThreadReturnsServerErrorForCorruptStoredThread(t *testing.T) {
@@ -9797,4 +9808,18 @@ func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
 		rows := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{Search: term}, snapshot, nil, nil, nil, true, nil)
 		assert.Len(t, rows, count, term)
 	}
+}
+
+func TestAPICommentShowsGitHubRefusal(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const message = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."
+	mock := &serverfake.MockGH{CreateIssueCommentFn: func(context.Context, string, string, int, string) (*gh.IssueComment, error) {
+		return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: message}
+	}}
+	srv, database, _ := setupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 42)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/42/comments", map[string]string{"body": "hello"})
+	var problem serverfake.RawProblemDetail
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&problem))
+	assert.Equal(t, "GitHub refused the comment: "+message, problem.Detail)
 }

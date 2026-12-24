@@ -39,6 +39,15 @@ func client(t *testing.T, handler func(*http.Request) (int, string)) *bitbucketd
 	return c
 }
 
+func TestRepositoryReadError(t *testing.T) {
+	c := client(t, func(*http.Request) (int, string) { return http.StatusForbidden, "denied" })
+	_, err := c.GetRepository(t.Context(), ref)
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
+	var response *bitbucketdc.HTTPError
+	require.ErrorAs(t, err, &response)
+}
+
 func TestRepositoryIdentityAndDefaultBranch(t *testing.T) {
 	assert := assert.New(t)
 	c := client(t, func(r *http.Request) (int, string) {

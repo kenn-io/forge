@@ -673,6 +673,36 @@ describe("RepoBrowserFeature", () => {
     expect(screen.queryByRole("option", { name: "branch: release/v1 release-" })).toBeNull();
   });
 
+  it("opens files at the web address the server reports for the repository", async () => {
+    const host = "gitea.example.test:3000";
+    const base = testClient();
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        if (path.endsWith("/browser/tree")) {
+          return Promise.resolve({
+            data: {
+              repo,
+              web_url: `http://${host}/git/acme/widgets`,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              entries: [{ path: "README.md", type: "blob", size: 31 }],
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        return base.GET(path.replace("/host/{platform_host}", ""), {
+          params: { ...options?.params, path: { provider: "github", owner: "acme", name: "widgets" } },
+        });
+      }),
+    };
+    render(RepoBrowserFeature, {
+      props: { client, route: { ...route, provider: "gitea", platformHost: host }, onRouteChange: vi.fn() },
+    });
+
+    const link = await screen.findByTitle("Open on forge");
+    expect(link.getAttribute("href")).toBe(`http://${host}/git/acme/widgets/src/branch/main/README.md`);
+  });
+
   it("matches repository refs by the complete SHA", async () => {
     render(RepoBrowserFeature, {
       props: {

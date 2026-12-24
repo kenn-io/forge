@@ -9381,8 +9381,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated

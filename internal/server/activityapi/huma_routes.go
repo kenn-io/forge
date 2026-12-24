@@ -1894,7 +1894,7 @@ func branchActivityURL(it db.ActivityItem) string {
 	if !ok {
 		return ""
 	}
-	repoURL := activityRepoURL(meta.Kind, it)
+	repoURL := httpapi.RepositoryWebURL(meta.Kind, it.PlatformHost, it.RepoOwner, it.RepoName, it.RepoWebURL)
 	if repoURL == "" {
 		return ""
 	}
@@ -1914,39 +1914,6 @@ func branchActivityURL(it db.ActivityItem) string {
 	default:
 		return ""
 	}
-}
-
-// activityRepoURL is the repository page that commit links extend: the stored
-// web URL, or an HTTPS address on the host. A rename can leave the stored URL
-// at the old path, so it must still name the repository's current one.
-func activityRepoURL(kind platform.Kind, it db.ActivityItem) string {
-	host, ok := platform.HostOrDefault(kind, it.PlatformHost)
-	if !ok || host == "" {
-		return ""
-	}
-	repoPath, browse := "/"+escapedRepoPath(it.RepoOwner, it.RepoName), ""
-	if kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost {
-		// Data Center reports the repository's file browser.
-		repoPath, browse = "/projects/"+url.PathEscape(it.RepoOwner)+"/repos/"+url.PathEscape(it.RepoName), "/browse"
-	}
-	if web, err := url.Parse(it.RepoWebURL); err == nil && (web.Scheme == "http" || web.Scheme == "https") && web.Host != "" {
-		path := strings.TrimSuffix(strings.TrimRight(web.EscapedPath(), "/"), browse)
-		if strings.HasSuffix(strings.ToLower(path), strings.ToLower(repoPath)) {
-			return web.Scheme + "://" + web.Host + path
-		}
-	}
-	return "https://" + host + repoPath
-}
-
-func escapedRepoPath(owner, name string) string {
-	parts := strings.Split(strings.Trim(owner+"/"+name, "/"), "/")
-	escaped := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part != "" {
-			escaped = append(escaped, url.PathEscape(part))
-		}
-	}
-	return strings.Join(escaped, "/")
 }
 
 func (s *Handlers) lookupStarredRepoID(ctx context.Context, body itemapi.StarredRequest) (int64, error) {

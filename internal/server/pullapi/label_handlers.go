@@ -2,9 +2,6 @@ package pullapi
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -29,6 +26,7 @@ type setPullLabelsInput struct {
 func (s *Handler) writePullLabels(
 	ctx context.Context,
 	input *setPullLabelsInput,
+	checkCatalog []string,
 ) (*setLabelsOutput, error) {
 	repo, mr, names, err := s.resolveRequestedLabelNames(
 		ctx,
@@ -37,7 +35,7 @@ func (s *Handler) writePullLabels(
 		input.Owner,
 		input.Name,
 		input.Number,
-		input.Body.LabelNames(),
+		input.Body.LabelNames(), checkCatalog,
 	)
 	if err != nil {
 		return nil, err
@@ -81,7 +79,7 @@ func (s *Handler) resolveRequestedLabelNames(
 	owner string,
 	name string,
 	number int,
-	names []string,
+	names, checkCatalog []string,
 ) (*db.Repo, *db.MergeRequest, []string, error) {
 	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
 	if err != nil {
@@ -98,55 +96,9 @@ func (s *Handler) resolveRequestedLabelNames(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if names == nil {
-		return nil, nil, nil, httpapi.Validation("body.labels", "labels must be an array")
-	}
-
-	catalog, freshness, err := s.db.ListRepoLabelCatalog(ctx, repo.ID)
+	resolved, err := httpapi.ResolveLabelNames(ctx, s.db, s.syncer, repo.Repo, names, checkCatalog)
 	if err != nil {
-		return nil, nil, nil, httpapi.Internal("list repo labels failed")
-	}
-	if labelCatalogStale(freshness, time.Now().UTC()) && s.syncer != nil {
-		_ = s.syncer.RefreshRepoLabelCatalog(ctx, repo.Repo)
-		catalog, _, err = s.db.ListRepoLabelCatalog(ctx, repo.ID)
-		if err != nil {
-			return nil, nil, nil, httpapi.Internal("list repo labels failed")
-		}
-	}
-	catalogByName := make(map[string]struct{}, len(catalog))
-	for _, label := range catalog {
-		catalogByName[label.Name] = struct{}{}
-	}
-
-	seen := make(map[string]struct{}, len(names))
-	resolved := make([]string, 0, len(names))
-	for _, raw := range names {
-		labelName := strings.TrimSpace(raw)
-		if labelName == "" {
-			return nil, nil, nil, httpapi.Validation("body.labels", "label names must not be empty")
-		}
-		if _, ok := seen[labelName]; ok {
-			return nil, nil, nil, httpapi.Validation(
-				"body.labels", fmt.Sprintf("duplicate label %q", labelName),
-			)
-		}
-		if _, ok := catalogByName[labelName]; !ok {
-			return nil, nil, nil, httpapi.NewProblem(
-				http.StatusBadRequest,
-				httpapi.CodeValidationError,
-				fmt.Sprintf("label %q is not in the repository label catalog", labelName),
-				map[string]any{"field": "body.labels", "label": labelName},
-			)
-		}
-		seen[labelName] = struct{}{}
-		resolved = append(resolved, labelName)
+		return nil, nil, nil, err
 	}
 	return repo.Row(), mr, resolved, nil
-}
-
-func labelCatalogStale(freshness db.LabelCatalogFreshness, now time.Time) bool {
-	if freshness.CheckedAt == nil {
-		return true
-	}
-	return freshness.CheckedAt.Before(now.Add(-10 * time.Minute))
 }

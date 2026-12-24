@@ -1848,7 +1848,7 @@ const longFileDiffResponse = {
       path: "src/main.ts",
       old_path: "src/main.ts",
       status: "added",
-      additions: 1000,
+      additions: 4000,
       deletions: 0,
       is_binary: false,
       hunks: [
@@ -1856,9 +1856,9 @@ const longFileDiffResponse = {
           old_start: 0,
           old_count: 0,
           new_start: 1,
-          new_count: 1000,
+          new_count: 4000,
           section: "",
-          lines: Array.from({ length: 1000 }, (_, index) => ({
+          lines: Array.from({ length: 4000 }, (_, index) => ({
             type: "add",
             old_num: null,
             new_num: index + 1,
@@ -1886,44 +1886,51 @@ test("jumps from a timeline comment to a line deep in a long file", async ({ pag
   await expect(page.locator(".diff-area").getByText("Existing inline comment")).toBeInViewport();
 });
 
-const draftOnLine400: MockInlineReviewOptions = {
-  detailEvents: [],
-  initialDraftComments: [
-    {
-      id: "draft-1",
-      body: "Please cover this line.",
-      path: "src/main.ts",
-      side: "right",
-      line: 400,
-      new_line: 400,
-      line_type: "add",
-      diff_head_sha: "diff-head",
-      created_at: "2026-03-30T14:01:00Z",
-      updated_at: "2026-03-30T14:01:00Z",
-    },
-  ],
-};
+function draftOnLine(line: number): MockInlineReviewOptions {
+  return {
+    detailEvents: [],
+    initialDraftComments: [
+      {
+        id: "draft-1",
+        body: "Please cover this line.",
+        path: "src/main.ts",
+        side: "right",
+        line,
+        new_line: line,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  };
+}
 
-test("jumps from a draft comment to a line that is not drawn", async ({ page }) => {
-  await mockInlineReviewAPI(
-    page,
-    baseCapabilities,
-    "github",
-    "github.com",
-    longFileDiffResponse,
-    undefined,
-    draftOnLine400,
-  );
+for (const line of [300, 3006]) {
+  test(`focuses a saved draft on undrawn line ${line} after reload`, async ({ page }) => {
+    await mockInlineReviewAPI(
+      page,
+      baseCapabilities,
+      "github",
+      "github.com",
+      longFileDiffResponse,
+      undefined,
+      draftOnLine(line),
+    );
 
-  await page.goto("/pulls/github/acme/widgets/42/files");
-  const tray = page.getByRole("region", { name: "Draft review comments" });
-  await tray.scrollIntoViewIfNeeded();
-  await expect(diffLine(page, 400)).toHaveCount(0);
-  await tray.locator(".draft-jump").click();
+    await page.goto("/pulls/github/acme/widgets/42/files");
+    const tray = page.getByRole("region", { name: "Draft review comments" });
+    await expect(tray).toBeVisible();
+    await page.reload();
+    await tray.scrollIntoViewIfNeeded();
+    await expect(diffLine(page, line)).toHaveCount(0);
+    await tray.locator(".draft-jump").click();
 
-  await expect(diffLine(page, 400)).toBeInViewport();
-  await expect(page.locator(".inline-draft-comment")).toBeInViewport();
-});
+    await expect(diffLine(page, line)).toBeInViewport();
+    await expect(page.locator(".inline-draft-comment")).toBeInViewport();
+    await expect(page.locator(".inline-draft-comment")).toBeFocused();
+  });
+}
 
 test("expands a collapsed file when jumping to one of its lines", async ({ page }) => {
   await mockInlineReviewAPI(
@@ -1933,7 +1940,7 @@ test("expands a collapsed file when jumping to one of its lines", async ({ page 
     "github.com",
     longFileDiffResponse,
     undefined,
-    draftOnLine400,
+    draftOnLine(400),
   );
 
   await page.goto("/pulls/github/acme/widgets/42/files");
@@ -2043,7 +2050,7 @@ test("opens hidden lines below the last change when jumping to a comment there",
 });
 
 test("opens hidden lines when jumping to a draft comment on one", async ({ page }) => {
-  const [draft] = draftOnLine400.initialDraftComments!;
+  const [draft] = draftOnLine(400).initialDraftComments!;
   await mockGappedFile(page, {
     detailEvents: [],
     initialDraftComments: [{ ...draft!, line: 1550, new_line: 1550, old_line: 1550, line_type: "context" }],
@@ -2056,8 +2063,34 @@ test("opens hidden lines when jumping to a draft comment on one", async ({ page 
   await expect(page.locator(".inline-draft-comment")).toBeInViewport();
 });
 
+test("opens hidden lines in a file that is not drawn yet for a draft comment", async ({ page }) => {
+  const longFile = { ...longFileDiffResponse.files[0]!, path: "src/long.ts", old_path: "src/long.ts" };
+  const diff = { ...gappedDiffResponse, files: [longFile, gappedDiffResponse.files[0]!] };
+  const [draft] = draftOnLine(400).initialDraftComments!;
+  await mockGappedFile(
+    page,
+    {
+      detailEvents: [],
+      initialDraftComments: [{ ...draft!, line: 1550, new_line: 1550, old_line: 1550, line_type: "context" }],
+    },
+    diff as unknown as typeof gappedDiffResponse,
+  );
+
+  await page.goto("/pulls/github/acme/widgets/42/files");
+  const tray = page.getByRole("region", { name: "Draft review comments" });
+  await tray.scrollIntoViewIfNeeded();
+  const farFile = page.locator('.diff-area [data-file-path="src/main.ts"]');
+  await expect(farFile.locator(".text-diff")).toBeAttached();
+  await expect(farFile.locator(".kit-pierre-diff")).toHaveCount(0);
+  await tray.locator(".draft-jump").click();
+
+  await expect(diffLine(page, 1550)).toBeInViewport();
+  await expect(page.locator(".inline-draft-comment")).toBeInViewport();
+  await expect(page.locator(".inline-draft-comment")).toBeFocused();
+});
+
 test("keeps other hidden lines closed when jumping again below the last change", async ({ page }) => {
-  const [draft] = draftOnLine400.initialDraftComments!;
+  const [draft] = draftOnLine(400).initialDraftComments!;
   await mockGappedFile(page, {
     detailEvents: [],
     initialDraftComments: [{ ...draft!, line: 1900, new_line: 1900, old_line: 1900, line_type: "context" }],

@@ -496,8 +496,8 @@ func (s *Handler) listPullsRouteCore(
 		Search:            input.Q,
 		TitleContains:     input.TitleContains,
 		Label:             input.Label,
-		Labels:            httpapi.LabelNames(input.Labels),
-		ExcludeLabels:     httpapi.LabelNames(input.ExcludeLabels),
+		Labels:            httpapi.TrimNames(input.Labels),
+		ExcludeLabels:     httpapi.TrimNames(input.ExcludeLabels),
 		Limit:             input.Limit,
 		Offset:            input.Offset,
 		RepoFilters:       parseRepoFilters(input.Repo),
@@ -620,6 +620,16 @@ func (s *Handler) listPullsRouteCore(
 		out = append(out, resp)
 	}
 
+	var cloudPulls []*db.MergeRequest
+	for i := range out {
+		repo := repoByID[out[i].RepoID]
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			cloudPulls = append(cloudPulls, &out[i].MergeRequest)
+		}
+	}
+	if err := s.resolvePullAuthors(ctx, cloudPulls...); err != nil {
+		return nil, err
+	}
 	return &listPullsOutput{Body: out}, nil
 }
 
@@ -680,8 +690,12 @@ func (s *Handler) buildPullDetailResponse(
 	if events == nil {
 		events = []db.MREvent{}
 	}
+	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
+	if err != nil || repo == nil {
+		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
+	}
 	events = withSyntheticMRLifecycleEvents(*mr, events)
-	eventResponses, err := s.mergeRequestEventResponses(ctx, mr.ID, events)
+	eventResponses, err := s.mergeRequestEventResponses(ctx, *repo, mr.ID, events)
 	if err != nil {
 		return MergeRequestDetailResponse{}, huma.Error500InternalServerError(
 			"attach review thread metadata failed",
@@ -693,10 +707,6 @@ func (s *Handler) buildPullDetailResponse(
 		return MergeRequestDetailResponse{}, httpapi.Internal("load worktree links failed")
 	}
 
-	repo, err := s.db.GetRepoByID(ctx, mr.RepoID)
-	if err != nil || repo == nil {
-		return MergeRequestDetailResponse{}, httpapi.Internal("load repo failed")
-	}
 	// Viewer-specific operations can trigger a provider refresh on a cache miss.
 	var ref httpapi.RepoRefResponse
 	if cacheOnly {
@@ -743,6 +753,12 @@ func (s *Handler) buildPullDetailResponse(
 	if mergeQueueState != nil {
 		resp.MergeQueue, resp.MergeQueueRemoval = mergeQueueStateResponses(*mergeQueueState)
 	}
+	if !resp.DeferredMergePending && resp.MergeQueue == nil {
+		resp.DeferredMergeFailure, err = s.db.GetDeferredMergeFailure(ctx, mr.RepoID, mr.Number)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load deferred merge failure failed")
+		}
+	}
 	queueTarget, err := s.mergeQueueTarget(ctx, *repo, mr, stack, members)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
@@ -754,6 +770,11 @@ func (s *Handler) buildPullDetailResponse(
 		}
 	}
 	responseMR := *mr
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {
+			return MergeRequestDetailResponse{}, err
+		}
+	}
 	if stack != nil {
 		blockedBy := computeConflictBlockedBy(members)
 		if _, ok := blockedBy[mr.Number]; ok && mr.State == db.MergeRequestStateOpen {
@@ -790,6 +811,21 @@ func (s *Handler) buildPullDetailResponse(
 	}
 
 	return resp, nil
+}
+
+func (s *Handler) resolvePullAuthors(ctx context.Context, pulls ...*db.MergeRequest) error {
+	accounts := make([]string, len(pulls))
+	for i, mr := range pulls {
+		accounts[i] = mr.Author
+	}
+	names, err := s.db.BitbucketDisplayNames(ctx, accounts)
+	if err != nil {
+		return httpapi.Internal("load pull names failed")
+	}
+	for _, mr := range pulls {
+		mr.AuthorDisplayName = cmp.Or(names[mr.Author], mr.AuthorDisplayName)
+	}
+	return nil
 }
 
 func classifyHeadRepoKind(repo db.Repo, mr db.MergeRequest) HeadRepoKind {
@@ -1613,8 +1649,8 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 	if !reviewActionSupported(caps, platform.ReviewActionRequestChanges) {
 		return nil, httpapi.UnsupportedCapability(repo.Repo, "review_action_request_changes")
 	}
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	body := input.Body.Body
+	if strings.TrimSpace(body) == "" {
 		return nil, huma.Error400BadRequest("request changes review body is required")
 	}
 
@@ -2670,6 +2706,18 @@ func pullClonePreparationProblem(
 	)
 }
 
+// pullDiffUnavailable explains why a pull request has no diff yet. A
+// repository's first sync lists its pull requests before its clone finishes.
+func pullDiffUnavailable(repo *db.Repo, detail string) error {
+	if repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil {
+		return httpapi.NotFound(
+			httpapi.CodeNotFound, detail,
+			map[string]any{"reason": "repositoryDownloading"},
+		)
+	}
+	return httpapi.NotFound(httpapi.CodeNotFound, detail, nil)
+}
+
 func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getCommitsOutput, error) {
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
@@ -2680,7 +2728,7 @@ func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getC
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "commits not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "commits not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -2757,7 +2805,7 @@ func (s *Handler) resolveDiffRange(
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, httpapi.NotFound(httpapi.CodeNotFound, "diff not available for this pull request", nil)
+		return nil, pullDiffUnavailable(repo, "diff not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)

@@ -5,9 +5,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"go.kenn.io/forge/internal/platformdb"
+	"go.kenn.io/forge/platform"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
@@ -91,8 +93,8 @@ func (s *Handler) listIssuesRouteCore(
 		WorkspaceActivity: overrides,
 		ReferencedByPR:    input.ReferencedByPR && !input.NotReferencedByPR,
 		NotReferencedByPR: input.NotReferencedByPR && !input.ReferencedByPR,
-		Labels:            httpapi.LabelNames(input.Labels),
-		ExcludeLabels:     httpapi.LabelNames(input.ExcludeLabels),
+		Labels:            httpapi.TrimNames(input.Labels),
+		ExcludeLabels:     httpapi.TrimNames(input.ExcludeLabels),
 		HideBots:          input.HideBots,
 		HasWorkspace:      input.HasWorkspace && !input.NoWorkspace,
 		NoWorkspace:       input.NoWorkspace && !input.HasWorkspace,
@@ -120,8 +122,9 @@ func (s *Handler) listIssuesRouteCore(
 	if err != nil {
 		return nil, httpapi.Internal("list issues failed")
 	}
+	var fields []*string
 	out := make([]IssueResponse, 0, len(issues))
-	for _, issue := range issues {
+	for i, issue := range issues {
 		repo := repos[issue.RepoID]
 		key := db.WorkspaceSubjectKey{RepoID: issue.RepoID, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: issue.Number}
 		var workspaceRef *workspaceapi.WorkspaceRef
@@ -145,6 +148,13 @@ func (s *Handler) listIssuesRouteCore(
 			response.DetailFetchedAt = formatUTCRFC3339(*issue.DetailFetchedAt)
 		}
 		out = append(out, response)
+		if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+			out[i].AuthorAccountID = issue.Author
+			fields = appendIssuePeople(fields, &out[i].Issue)
+		}
+	}
+	if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+		return nil, httpapi.Internal("load issue names failed")
 	}
 	return &listIssuesOutput{Body: out}, nil
 }
@@ -249,6 +259,16 @@ func (s *Handler) BuildDetail(ctx context.Context, repo *db.Repo, issue *db.Issu
 		events = []db.IssueEvent{}
 	}
 	model := *issue
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		model.Assignees = slices.Clone(issue.Assignees)
+		fields := appendIssuePeople(nil, &model)
+		for i := range events {
+			fields = append(fields, &events[i].Author)
+		}
+		if err := s.db.ResolveBitbucketNames(ctx, fields...); err != nil {
+			return IssueDetailResponse{}, httpapi.Internal("load issue names failed")
+		}
+	}
 	ref := s.resolver.Ref(*repo)
 	operations := s.operations(*repo)
 	ref.Operations = &operations
@@ -379,4 +399,12 @@ func (s *Handler) lockDescription(
 		return nil, httpapi.Internal("update title/body failed")
 	}
 	return nil, httpapi.DescriptionChangedConflict()
+}
+
+func appendIssuePeople(fields []*string, issue *db.Issue) []*string {
+	fields = append(fields, &issue.Author)
+	for i := range issue.Assignees {
+		fields = append(fields, &issue.Assignees[i])
+	}
+	return fields
 }

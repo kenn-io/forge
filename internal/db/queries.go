@@ -74,12 +74,21 @@ func listSearchCondition(alias, search string) (string, []any) {
 	case "i":
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	argsPerTerm := 5
+	argsPerTerm := 7
+	events, parent := "forge_mr_events", "merge_request_id"
+	if alias == "i" {
+		events, parent = "forge_issue_events", "issue_id"
+		argsPerTerm++
+	}
 	if itemLabels != "" {
 		argsPerTerm++
 	}
 	termCondition := func(contains textContains) string {
 		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+		if alias == "i" {
+			cond += " OR " + issueAssigneeMatch(contains)
+		}
+		cond += " OR " + contains(displayAccount("r", alias+".author")) + " OR (" + cloudRepo + " AND EXISTS (SELECT 1 FROM " + events + " e JOIN forge_bitbucket_names n ON n.uuid=e.author WHERE e." + parent + "=" + alias + ".id AND " + contains("n.name") + "))"
 		if itemLabels != "" {
 			cond += " OR EXISTS (SELECT 1 FROM " + itemLabels + " = " + alias + ".id AND " + contains("l.name") + ")"
 		}
@@ -1821,6 +1830,9 @@ func upsertMergeRequestSnapshot(
 		return 0, 0, false, fmt.Errorf("get mr id after upsert: %w", err)
 	}
 	if rowsAffected > 0 {
+		if err := saveBitbucketNames(ctx, executor, mr.BitbucketNames); err != nil {
+			return 0, 0, false, err
+		}
 		if err := recordPRDiffSize(ctx, executor, id, mr); err != nil {
 			return 0, 0, false, err
 		}
@@ -2633,6 +2645,9 @@ func upsertMREventsTx(ctx context.Context, tx *sql.Tx, events []MREvent) error {
 	defer stmt.Close()
 
 	for i := range events {
+		if err := saveBitbucketNames(ctx, tx, events[i].BitbucketNames); err != nil {
+			return err
+		}
 		e := &events[i]
 		canonicalizeMREventTimestamps(e)
 		authoredMerge := e.EventType == "merged" && strings.TrimSpace(e.Author) != ""
@@ -3577,6 +3592,9 @@ func upsertIssueParentTx(
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("upsert issue parent: %w", err)
 	}
+	if err := saveBitbucketNames(ctx, tx, issue.BitbucketNames); err != nil {
+		return 0, 0, false, err
+	}
 	return issueID, revision, true, nil
 }
 
@@ -4449,6 +4467,9 @@ func upsertIssueEventsTx(ctx context.Context, tx *sql.Tx, events []IssueEvent) e
 	defer refKeyStmt.Close()
 
 	for i := range events {
+		if err := saveBitbucketNames(ctx, tx, events[i].BitbucketNames); err != nil {
+			return err
+		}
 		e := &events[i]
 		canonicalizeIssueEventTimestamps(e)
 		ref, isRef := issuePRReferenceFromEvent(*e)
@@ -6477,7 +6498,7 @@ func (d *DB) DeleteWorkspace(
 
 // workspaceSummaryColumns is the SELECT list shared by
 // ListWorkspaceSummaries and GetWorkspaceSummary.
-const workspaceSummaryColumns = `
+var workspaceSummaryColumns = `
 	w.id,
 	COALESCE(r.platform, w.platform),
 	COALESCE(r.platform_host, w.platform_host),
@@ -6540,8 +6561,8 @@ const workspaceSummaryColumns = `
 	    ELSE m.last_activity_at
 	END,
 	CASE
-	    WHEN w.item_type = 'issue' THEN i.author
-	    ELSE m.author
+	    WHEN w.item_type = 'issue' THEN ` + displayAccount("r", "i.author") + `
+	    ELSE ` + displayAccount("r", "m.author") + `
 	END`
 
 // workspaceSummaryJoins is the FROM/JOIN clause shared by

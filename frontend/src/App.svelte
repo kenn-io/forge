@@ -70,11 +70,11 @@
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
   import { listProjects } from "./lib/api/project-intake.js";
-  import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
+  import { Button, FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
-  import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
+  import { initItemRefHandler, settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
   import AddRepositoryDialog, { offerAddRepository } from "./lib/components/detail/AddRepositoryDialog.svelte";
   import { initMarkdownVideoFallback } from "./lib/utils/markdown-video-fallback.js";
@@ -608,7 +608,7 @@
     if (shouldUseDesktopOnPhone()) return false;
     if (!isCompactViewport() && !shouldForceMobileRoutes()) return false;
     if (route.page === "pulls") return route.view === "list";
-    return route.page === "issues";
+    return route.page === "issues" || route.page === "item-lookup";
   }
 
   function shouldUseFocusPresentation(): boolean {
@@ -968,6 +968,17 @@
         stores.issues.clearIssueSelection();
       }
     }
+  });
+
+  let itemLookupError = $state<string | null>(null);
+  $effect(() => {
+    const route = getRoute();
+    if (route.page !== "item-lookup") return;
+    itemLookupError = null;
+    const execution = settleUntypedItemRoute(appRuntime, route, (message) => {
+      itemLookupError = message;
+    });
+    return () => execution.interrupt();
   });
 
   // Keep the repo dropdown and sidebar list aligned with the item in
@@ -1417,6 +1428,17 @@
       onDismiss={dismissOnboarding}
       onComplete={completeOnboarding}
     />
+  {:else if getPage() === "item-lookup"}
+    <main class="app-main">
+      {#if itemLookupError}
+        <div class="loading-state" role="alert">
+          <span>{itemLookupError}</span>
+          <Button size="sm" onclick={() => window.location.reload()}>Reload</Button>
+        </div>
+      {:else}
+        <div class="loading-state"><Spinner label="Loading" /></div>
+      {/if}
+    </main>
   {:else if shouldUseFocusPresentation() && useFocusLayoutClass()}
     {@const detailItem = phoneDetailItem()}
     <section class="mobile-shell" aria-label="Phone view">
@@ -2142,6 +2164,11 @@
     color: var(--text-muted);
     font-size: var(--font-size-sm);
     animation: fade-in 0.3s ease;
+  }
+
+  /* A long repository name must not push the button beside it off a phone. */
+  .loading-state > span {
+    overflow-wrap: anywhere;
   }
 
   .provider-unavailable-state {

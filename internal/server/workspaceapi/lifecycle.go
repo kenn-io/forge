@@ -491,6 +491,9 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 		// which reloads the saved session.
 		h.setRuntimeRecoveryPending(info.Key, true)
 		h.invalidateWorkspaceEnrichment(info.WorkspaceID)
+		// The owner records its own activity, which can change as it parks,
+		// such as from Done to idle when its agent dies.
+		h.broadcastWorkspaceStatus(info.WorkspaceID)
 		return
 	}
 	h.runtimeRecoveryMu.Lock()

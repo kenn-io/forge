@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 type SubjectActivity struct {
@@ -18,6 +19,7 @@ type SubjectActivity struct {
 }
 
 type WorkspaceSubjectSnapshot struct {
+	Repositories  map[int64]platform.RepositoryIdentity
 	OwnReferences map[db.WorkspaceSubjectKey]WorkspaceRef
 	Subjects      map[db.WorkspaceSubjectKey]SubjectActivity
 }
@@ -92,14 +94,14 @@ func (s *Handler) WorkspaceSubjectSnapshot(
 	if err != nil {
 		return WorkspaceSubjectSnapshot{}, err
 	}
-	for key, summary := range own {
-		if _, ok := metadata[key]; !ok {
-			continue
+	for key, subject := range metadata {
+		snapshot.Repositories[key.RepoID] = platform.RepositoryIdentity{
+			Provider: subject.Platform, PlatformHost: subject.PlatformHost, Key: subject.RepoKey,
+		}.Canonical()
+		if summary, ok := own[key]; ok {
+			snapshot.OwnReferences[key] = s.workspaceReference(ctx, &summary)
 		}
-		snapshot.OwnReferences[key] = s.workspaceReference(ctx, &summary)
-	}
-	for key, candidate := range resolved {
-		subject, ok := metadata[key]
+		candidate, ok := resolved[key]
 		if !ok {
 			continue
 		}
@@ -115,6 +117,7 @@ func (s *Handler) WorkspaceSubjectSnapshot(
 
 func emptyWorkspaceSubjectSnapshot() WorkspaceSubjectSnapshot {
 	return WorkspaceSubjectSnapshot{
+		Repositories:  make(map[int64]platform.RepositoryIdentity),
 		OwnReferences: make(map[db.WorkspaceSubjectKey]WorkspaceRef),
 		Subjects:      make(map[db.WorkspaceSubjectKey]SubjectActivity),
 	}

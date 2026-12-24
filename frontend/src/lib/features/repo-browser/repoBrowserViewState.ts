@@ -73,7 +73,7 @@ export function buildForgeHref(
   ref: RepoBrowserRef | null,
   path: string | null,
 ): string | null {
-  if (!ref || !path) return null;
+  if (!ref || !path || path.includes("\0")) return null;
   const host = value.platformHost ?? providerDefaultHost(value.provider);
   if (!host) return null;
   const encodedRepo = value.repoPath.split("/").map(encodeURIComponent).join("/");

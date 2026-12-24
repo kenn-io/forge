@@ -60,7 +60,11 @@ type Repository struct {
 	Ref         RepoRef
 	Description string
 	// Private is nil when the provider did not report privacy.
-	Private        *bool
+	Private *bool
+	// Both GitHub repository converters leave Fork and Empty unset.
+	// The import list reads these fields directly from the GitHub response.
+	Fork           bool
+	Empty          bool
 	Archived       bool
 	Features       RepositoryFeatures
 	MergeSettings  *RepositoryMergeSettings
@@ -95,6 +99,7 @@ type RepositoryMergeSettings struct {
 }
 
 type MergeRequest struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -159,6 +164,7 @@ type MergeRequest struct {
 }
 
 type Issue struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -192,6 +198,7 @@ type Label struct {
 }
 
 type MergeRequestEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -214,6 +221,7 @@ type MergeRequestEvent struct {
 }
 
 type IssueEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -389,6 +397,7 @@ func (e *DiffReviewPublishPartialError) Unwrap() error {
 }
 
 type MergeRequestReviewThread struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	MergeRequestNumber int
 	ProviderThreadID   string

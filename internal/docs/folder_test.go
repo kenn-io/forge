@@ -134,6 +134,19 @@ func TestWriteFileAtomic(t *testing.T) {
 	assert.Equal(t, "new body", string(body))
 }
 
+func TestWriteFilePreservesInvalidUTF8(t *testing.T) {
+	r, root := newTestRegistry(t)
+	target := filepath.Join(root, "notes/ideas.md")
+	original := []byte("Caf\xe9")
+	require.NoError(t, os.WriteFile(target, original, 0o644))
+
+	err := r.WriteFile("notes", "notes/ideas.md", []byte("Caf� draft"), FileDigest(original))
+	require.ErrorIs(t, err, ErrInvalidUTF8)
+	body, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, original, body)
+}
+
 func TestWriteFileConcurrentSavesFromOneVersion(t *testing.T) {
 	r, root := newTestRegistry(t)
 	base := FileDigest([]byte("# Ideas"))

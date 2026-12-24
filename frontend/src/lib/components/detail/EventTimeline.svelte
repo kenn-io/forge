@@ -72,7 +72,8 @@
     reviewThreadLineLabel,
     type ReviewThread,
   } from "../diff/review-thread-context.js";
-  import { canonicalProvider } from "../../api/provider-routes.js";
+  import { authorName } from "../../utils/author-name.js";
+  import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
   interface Props {
@@ -359,7 +360,7 @@
     coalescedCloseEvent: PREvent | IssueEvent | null,
   ): PREvent | IssueEvent {
     if (mergedEvent.Author || !coalescedCloseEvent?.Author) return mergedEvent;
-    return { ...mergedEvent, Author: coalescedCloseEvent.Author };
+    return { ...mergedEvent, Author: coalescedCloseEvent.Author, ...("AuthorDisplayName" in coalescedCloseEvent && { AuthorDisplayName: coalescedCloseEvent.AuthorDisplayName }) };
   }
 
   function collapseLifecycleTransitions(
@@ -895,7 +896,7 @@
       eventType === "commit" ||
       eventType === "comment_deleted" ||
       eventType === "force_push" ||
-      eventType === "cross_referenced" ||
+      isReferenceEvent(eventType) ||
       eventType === "renamed_title" ||
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
@@ -906,6 +907,11 @@
       eventType === "closed" ||
       eventType === "reopened"
     );
+  }
+
+  // Events whose summary is a link to another item.
+  function isReferenceEvent(eventType: string): boolean {
+    return eventType === "cross_referenced" || eventType === "transferred";
   }
 
   function isLifecycleTransitionEvent(eventType: string): boolean {
@@ -933,6 +939,8 @@
     switch (eventType) {
       case "cross_referenced":
         return "Referenced";
+      case "transferred":
+        return "Transferred to";
       case "comment_deleted":
         return "Comment deleted";
       case "renamed_title":
@@ -1055,7 +1063,7 @@
     if (event.EventType === "commit") {
       return commitTitle(event.Body) || event.Summary;
     }
-    if (event.EventType === "cross_referenced") {
+    if (isReferenceEvent(event.EventType)) {
       return crossReferenceLabel(parseMetadata(event), event.Summary);
     }
     if (isLifecycleTransitionEvent(event.EventType)) {
@@ -1080,12 +1088,17 @@
     return typeof value === "string" && value.length > 0 ? value : null;
   }
 
+  function eventAuthor(event: PREvent | IssueEvent): string {
+    return authorName(event, provider ? { provider, platform_host: resolvedPlatformHost(provider, platformHost) } : undefined);
+  }
+
   function eventAttribution(event: PREvent | IssueEvent): string {
     const author = event.EventType === "commit"
       ? metadataString(parseMetadata(event), "commit_author")
       : null;
-    if (!author || author === event.Author) return event.Author;
-    return event.Author ? `${author} committed by ${event.Author}` : author;
+    const committer = eventAuthor(event);
+    if (!author || author === committer || author === event.Author) return committer;
+    return committer ? `${author} committed by ${committer}` : author;
   }
 
   function metadataNumber(metadata: Record<string, unknown>, key: string): number | null {
@@ -1422,9 +1435,9 @@
     // write credential) while the composer is already open.
     if (!canReplyToThread(entry)) return;
     const targetID = replyTargetID(entry);
-    const body = replyDraft.trim();
+    const body = replyDraft;
     if (!targetID || !provider || !repoOwner || !repoName || !repoPath || number === undefined) return;
-    if (body === "") {
+    if (body.trim() === "") {
       replyError = "Reply body must not be empty";
       return;
     }
@@ -1439,12 +1452,12 @@
   }
 
   function saveEdit(event: PREvent | IssueEvent): void {
-    const nextBody = editDraft.trim();
-    if (nextBody === "") {
+    const nextBody = editDraft;
+    if (nextBody.trim() === "") {
       editError = "Comment body must not be empty";
       return;
     }
-    if (nextBody === event.Body.trim()) {
+    if (nextBody === event.Body) {
       cancelEdit();
       return;
     }
@@ -1463,7 +1476,7 @@
   // Names who wrote the comment and where, and fences its text as untrusted
   // data: anyone who can comment wrote it, and the agent may act on it.
   function chatQuote(event: PREvent | IssueEvent): string {
-    const author = event.Author ? ` from @${event.Author}` : "";
+    const author = event.Author ? ` from ${untrustedSourceText(eventAuthor(event))}` : "";
     const where = event.DirectURL ? ` (${event.DirectURL})` : "";
     return `Comment${author}${where}:\n\n${untrustedSourceText(event.Body)}`;
   }
@@ -1737,7 +1750,7 @@
       <Tooltip text="Add to the chat's message box without sending">
         <IconButton
           size="sm"
-          onclick={() => addToChat(chatQuote(event), { id: event.ID, author: event.Author, itemType, number })}
+          onclick={() => addToChat(chatQuote(event), { id: event.ID, author: eventAuthor(event), itemType, number })}
           ariaLabel="Add to chat"
           title=""
         >
@@ -1992,7 +2005,7 @@
   <span class={["event-author", compact && "compact-event-author", isLifecycleTransitionEvent(event.EventType) && event.Author && "event-author--lifecycle"]}>
     {#if event.EventType === "commit"}{@render commitAgentIcons(event.Body)}{/if}
     {#if isLifecycleTransitionEvent(event.EventType) && event.Author}
-      <span class="event-author-prefix">by</span> {event.Author}
+      <span class="event-author-prefix">by</span> {eventAuthor(event)}
     {:else}
       {eventAttribution(event) || "Unknown"}
     {/if}
@@ -2122,7 +2135,7 @@
         {#if activityViewMode === "compact"}
           {@const compactContext = compactEventContext(event, entry.reviewThread)}
           {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
-          {@const compactMetadata = event.EventType === "cross_referenced" ? parseMetadata(event) : null}
+          {@const compactMetadata = isReferenceEvent(event.EventType) ? parseMetadata(event) : null}
           {@const compactSourceUrl = compactMetadata ? metadataString(compactMetadata, "source_url") : null}
           {@const compactSourceLink = compactMetadata ? crossReferenceLink(compactMetadata, compactSourceUrl) : null}
           {@const canExpandCompact = compactEntryCanExpand(entry)}
@@ -2173,7 +2186,11 @@
                   <span class="event-type compact-event-type">
                     {compactEventLabel(event.EventType)}
                   </span>
-                  {@render eventAuthorByline(event, true)}
+                  {#if event.EventType !== "transferred"}
+                    {@render eventAuthorByline(event, true)}
+                  {:else}
+                    <span aria-hidden="true"></span>
+                  {/if}
                   <span class="compact-event-context" title={compactContext}>
                     {compactContext}
                   </span>
@@ -2221,7 +2238,7 @@
               layout="inline"
               typeLabel={systemEventLabel(event.EventType)}
               tone={eventTimelineTone(event.EventType)}
-              author={event.Author ? `by ${event.Author}` : undefined}
+              author={event.Author ? `by ${eventAuthor(event)}` : undefined}
               time={formatRelativeTime(event.CreatedAt)}
             />
           {:else if event.EventType === "commit"}
@@ -2250,16 +2267,16 @@
                 {@render commitBody(commitDetails, true)}
               {/if}
             </Card>
-          {:else if event.EventType === "cross_referenced"}
+          {:else if isReferenceEvent(event.EventType)}
             {@const sourceUrl = metadataString(metadata, "source_url")}
             {@const sourceLabel = crossReferenceLabel(metadata, event.Summary)}
             {@const sourceLink = crossReferenceLink(metadata, sourceUrl)}
             <CommentCard
               class="event-card--compact"
               layout="inline"
-              typeLabel="Referenced"
+              typeLabel={systemEventLabel(event.EventType)}
               tone={eventTimelineTone(event.EventType)}
-              author={event.Author || undefined}
+              author={eventAuthor(event) || undefined}
               time={formatRelativeTime(event.CreatedAt)}
             >
               {#if sourceLink}
@@ -2284,7 +2301,7 @@
                 ? undefined
                 : systemEventLabel(event.EventType)}
               tone={eventTimelineTone(event.EventType)}
-              author={event.Author || undefined}
+              author={eventAuthor(event) || undefined}
               time={formatRelativeTime(event.CreatedAt)}
             >
               <span class="system-event-summary system-event-summary--sentence">{event.Summary}</span>
@@ -2298,7 +2315,7 @@
             ].filter(Boolean).join(" ")}
             typeLabel={typeLabels[event.EventType] ?? event.EventType}
             tone={eventTimelineTone(event.EventType)}
-            author={event.Author || undefined}
+            author={eventAuthor(event) || undefined}
             time={formatRelativeTime(event.CreatedAt)}
             bodyGap="none"
           >
@@ -2366,7 +2383,7 @@
                         <div class="event-header thread-reply-header">
                           <span class="event-type">Reply</span>
                           {#if reply.Author}
-                            <span class="event-author">{reply.Author}</span>
+                            <span class="event-author">{eventAuthor(reply)}</span>
                           {/if}
                           <span class="event-time">{formatRelativeTime(reply.CreatedAt)}</span>
                           <span class="thread-reply-actions">
@@ -2415,7 +2432,7 @@
   <Modal title="Delete comment?" width="min(440px, calc(100vw - 40px))" onclose={cancelDelete}>
     <div class="delete-confirmation">
       <p class="delete-confirmation__message">
-        Delete {deleteTarget.Author || "Unknown"}'s comment?
+        Delete {eventAuthor(deleteTarget) || "Unknown"}'s comment?
       </p>
       <blockquote {@attach overlayScrollbars({ axis: "both" })}>{commentExcerpt(deleteTarget.Body)}</blockquote>
       <p class="delete-confirmation__hint">This cannot be undone.</p>

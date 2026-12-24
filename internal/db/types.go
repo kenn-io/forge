@@ -683,6 +683,7 @@ type RepoIssueHeadline struct {
 }
 
 type MergeRequest struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	SnapshotRevision   int64 `json:"-"`
 	RepoID             int64
@@ -810,6 +811,7 @@ func (c CICheck) Compare(other CICheck) int {
 }
 
 type MREvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	MergeRequestID     int64
 	PlatformID         *int64
@@ -971,6 +973,7 @@ type WorkspaceSubjectMetadata struct {
 	Title        string
 	State        string
 	URL          string
+	AuthorID     string
 	Author       string
 	IsDraft      bool
 	// IsMergeQueued: open and in a merge queue, or with provider auto-merge on.
@@ -994,6 +997,7 @@ type RepoFilter struct {
 }
 
 type Issue struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	SnapshotRevision   int64 `json:"-"`
 	RepoID             int64
@@ -1020,6 +1024,7 @@ type Issue struct {
 }
 
 type IssueEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	IssueID            int64
 	PlatformID         *int64

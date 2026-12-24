@@ -44,6 +44,7 @@
   import { summarizeMarkdownBody } from "../../utils/markdown-excerpt.js";
   import { deferredMergeIndicatorLabel } from "../../utils/auto-merge.js";
   import { localDateTimeLabel } from "../../utils/time.js";
+  import { authorName } from "../../utils/author-name.js";
   import { hasMergeQueuePosition, mergeQueueIndicatorLabel } from "../detail/merge-queue.js";
   import ItemStateChip from "./ItemStateChip.svelte";
   import PullStatusTokens from "./PullStatusTokens.svelte";
@@ -754,7 +755,7 @@
             <ItemStateChip state={loadedIssue.State} size="xs" />
           {/if}
           {#if item.Author}
-            <span class="item-ref-popover__author">{item.Author}</span>
+            <span class="item-ref-popover__author">{authorName(item, item.repo)}</span>
           {/if}
         </span>
 

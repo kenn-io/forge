@@ -127,6 +127,28 @@ afterEach(() => {
 });
 
 describe("docs drafts (browser)", () => {
+  it("warns before leaving only while edits are unsaved or saving", async () => {
+    const { api, pending } = holdWrites(createBackend());
+    const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    await editNotesReadme(api);
+    expect(canLeave()).toBe(true);
+
+    await type("A");
+    expect(canLeave()).toBe(false);
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    // Returning to the original text still leaves a write in flight.
+    await type("{Backspace}");
+    expect(canLeave()).toBe(false);
+    pending[0]!.resolve();
+    await expect.element(button("Save")).toBeEnabled();
+    expect(canLeave()).toBe(false);
+
+    await type("A");
+    await expect.element(button("Save")).toBeDisabled();
+    expect(canLeave()).toBe(true);
+  });
+
   it("keeps text typed during a save and writes it with the next save", async () => {
     const backend = createBackend();
     const { api, pending } = holdWrites(backend);
@@ -288,6 +310,28 @@ describe("docs drafts (browser)", () => {
     await expect.element(page.getByText("First. Notes body.")).toBeVisible();
   });
 
+  it.each(["\n", "\r"])("saves mixed Windows line endings and %j as LF", async (separator) => {
+    const backend = createBackend("Notes\r\n body." + separator.repeat(2));
+    await editNotesReadme(backend);
+
+    await type("First. ");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("First. Notes\n body.\n\n");
+  });
+
+  it("keeps Windows line endings after edits and recognizes a reverted draft", async () => {
+    const backend = createBackend("Notes body.\r\n");
+    await editNotesReadme(backend);
+
+    await type("x{Backspace}");
+    await expect.element(button("Save")).toBeDisabled();
+    await type("First.{Enter}");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("First.\r\nNotes body.\r\n");
+  });
+
   it("closes the editor after saving an untouched file with Windows line endings", async () => {
     const backend = createBackend("Notes body.\r\n");
     await editNotesReadme(backend);
@@ -295,6 +339,7 @@ describe("docs drafts (browser)", () => {
     await type("{ControlOrMeta>}s{/ControlOrMeta}");
 
     await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("Notes body.\r\n");
   });
 
   it("holds a draft through a folder switch and saves it to its own file", async () => {

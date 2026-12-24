@@ -52,6 +52,8 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 		CloneURL:      "https://codeberg.org/forgejo/forgejo.git",
 		DefaultBranch: "main",
 		Private:       true,
+		Fork:          true,
+		Empty:         true,
 		Archived:      true,
 		Description:   "forge",
 		AllowSquash:   true,
@@ -67,6 +69,8 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 	assert.Equal("forgejo/forgejo", repo.FullName)
 	assert.Equal("main", repo.DefaultBranch)
 	assert.True(repo.Private)
+	assert.True(repo.Fork)
+	assert.True(repo.Empty)
 	assert.True(repo.Archived)
 	assert.True(repo.AllowSquash)
 	assert.True(repo.AllowMerge)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +53,8 @@ type federationHandlerBox struct {
 type switchableFederationHandler struct {
 	current atomic.Pointer[federationHandlerBox]
 	offline atomic.Bool
+	// siblingTicketRequests counts requests for a sibling's login ticket.
+	siblingTicketRequests atomic.Int32
 }
 
 func newSwitchableFederationHandler() *switchableFederationHandler {
@@ -67,6 +70,10 @@ func (h *switchableFederationHandler) Set(handler http.Handler) {
 }
 
 func (h *switchableFederationHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/fleet/hosts/") &&
+		strings.HasSuffix(r.URL.Path, "/federation/browser-login-tickets") {
+		h.siblingTicketRequests.Add(1)
+	}
 	if h.offline.Load() {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusServiceUnavailable)

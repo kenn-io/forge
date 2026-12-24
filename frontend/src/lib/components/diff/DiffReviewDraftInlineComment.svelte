@@ -58,7 +58,7 @@
   }
 
   function draftDirty(body: string): boolean {
-    return body.trim() !== comment.body;
+    return body !== comment.body;
   }
 
   function reportEditState(active: boolean, body = draftBody): void {
@@ -74,15 +74,14 @@
   }
 
   function saveEdit(): void {
-    const nextBody = draftBody.trim();
-    if (!nextBody || saveDisabled) return;
-    if (nextBody === comment.body) {
+    if (saveDisabled) return;
+    if (draftBody === comment.body) {
       editing = false;
       reportEditState(false);
       return;
     }
     saving = true;
-    diffReviewDraft.editComment(comment, nextBody, {
+    diffReviewDraft.editComment(comment, draftBody, {
       onSuccess: () => {
         editing = false;
         reportEditState(false);
@@ -107,6 +106,9 @@
   <div class="draft-comment-header">
     <span class="draft-comment-state">Draft</span>
     <span class="draft-comment-location">{lineLabel(comment)}</span>
+    {#if diffReviewDraft.isFromOlderCommit(comment)}
+      <span class="draft-comment-state draft-comment-state--warning">older commit</span>
+    {/if}
     <div class="draft-comment-actions">
       {#if editing}
         <button
@@ -211,6 +213,12 @@
     font-size: var(--font-size-2xs);
     font-weight: 700;
     text-transform: var(--label-transform, uppercase);
+  }
+
+  .draft-comment-state--warning {
+    background: color-mix(in srgb, var(--accent-amber) 16%, var(--bg-inset));
+    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
+    text-transform: none;
   }
 
   .draft-comment-location {

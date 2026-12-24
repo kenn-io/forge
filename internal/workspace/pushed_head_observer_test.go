@@ -137,6 +137,7 @@ func newPushedHeadObserverForTest(
 }
 
 func TestPushedHeadObserverSkipsWorkspaceForInactiveRepository(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	seedRepo(t, d, "github.com", "acme", "widget")
@@ -162,6 +163,7 @@ func TestPushedHeadObserverSkipsWorkspaceForInactiveRepository(t *testing.T) {
 }
 
 func TestPushedHeadObserverFirstObservationSkipsWhenProviderHeadMatches(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -251,6 +253,7 @@ func TestLaunchSpecPushedHeadObserverUsesHubCandidatesWithoutProviderItemRows(
 }
 
 func TestPushedHeadObserverFirstObservationEnqueuesWhenProviderHeadDiffers(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -288,6 +291,7 @@ func TestPushedHeadObserverFirstObservationEnqueuesWhenProviderHeadDiffers(t *te
 }
 
 func TestPushedHeadObserverRetriesObservedSHAUntilProviderHeadMatches(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -324,6 +328,7 @@ func TestPushedHeadObserverRetriesObservedSHAUntilProviderHeadMatches(t *testing
 }
 
 func TestPushedHeadObserverDoesNotRetryAfterRefreshSucceeds(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -352,6 +357,7 @@ func TestPushedHeadObserverDoesNotRetryAfterRefreshSucceeds(t *testing.T) {
 }
 
 func TestPushedHeadObserverStopsRetryingAfterSuccessfulRefreshStillDiffers(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -399,6 +405,7 @@ func TestPushedHeadObserverStopsRetryingAfterSuccessfulRefreshStillDiffers(t *te
 }
 
 func TestPushedHeadObserverRetriesNewSHAWhenEnqueueWasDropped(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -443,6 +450,7 @@ func TestPushedHeadObserverRetriesNewSHAWhenEnqueueWasDropped(t *testing.T) {
 }
 
 func TestPushedHeadObserverLateSuccessForOldSHADoesNotDisturbNewCycle(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -487,6 +495,7 @@ func TestPushedHeadObserverLateSuccessForOldSHADoesNotDisturbNewCycle(t *testing
 }
 
 func TestPushedHeadObserverDetectsSubsequentTrackingRefMove(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -518,8 +527,10 @@ func TestPushedHeadObserverDetectsSubsequentTrackingRefMove(t *testing.T) {
 }
 
 func TestWaitingWorkspacePRDiscoveryUsesMonitor(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{db.WorkspaceItemTypeIssue, db.WorkspaceItemTypeAdHoc} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			d := openTestDB(t)
@@ -572,6 +583,7 @@ func TestWaitingWorkspacePRDiscoveryUsesMonitor(t *testing.T) {
 }
 
 func TestPushedHeadObserverRunOnceHealsAssociatedKataWorkspace(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -626,6 +638,7 @@ func TestPushedHeadObserverRunOnceHealsAssociatedKataWorkspace(t *testing.T) {
 }
 
 func TestPushedHeadObserverMissingRefAndTransientErrorKeepObservationState(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -790,6 +803,7 @@ func TestPushedHeadObserverUpstreamHeal(t *testing.T) {
 }
 
 func TestConfigureMissingUpstreamForRefreshMappedWorkspaces(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		platform     string
@@ -830,6 +844,7 @@ func TestConfigureMissingUpstreamForRefreshMappedWorkspaces(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			reader := &fakeRemoteHeadReader{
@@ -1025,6 +1040,7 @@ func TestPushedHeadObserverRefreshesStaleMergeRequestHeadRef(t *testing.T) {
 // Forge did not create an external worktree, so it changes nothing in its Git
 // configuration or refs.
 func TestPushedHeadObserverLeavesAnExternalWorktreeUnchanged(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -1057,6 +1073,7 @@ func TestPushedHeadObserverLeavesAnExternalWorktreeUnchanged(t *testing.T) {
 }
 
 func TestPushedHeadObserverSkipsHeadRefFetchWithUpstream(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	repoID := seedRepo(t, d, "github.com", "acme", "widget")
@@ -1085,6 +1102,7 @@ func TestPushedHeadObserverSkipsHeadRefFetchWithUpstream(t *testing.T) {
 }
 
 func TestPushedHeadObserverKnownPullFollowsOpenListFilter(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	d := openTestDB(t)

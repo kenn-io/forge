@@ -2046,7 +2046,6 @@ func TestHandlePreviewReposFiltersAndMarksAlreadyConfigured(t *testing.T) {
 	pushedNewer := gh.Timestamp{Time: time.Date(2026, 4, 22, 10, 0, 0, 0, time.UTC)}
 	pushedOlder := gh.Timestamp{Time: time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC)}
 	privateRepo := true
-	publicRepo := false
 	regularRepo := false
 	forkRepo := true
 	mock := &serverfake.MockGH{
@@ -2065,10 +2064,10 @@ func TestHandlePreviewReposFiltersAndMarksAlreadyConfigured(t *testing.T) {
 					Name:        new("widget-api"),
 					Owner:       &gh.User{Login: new(owner)},
 					Description: new("api service"),
-					Private:     &publicRepo,
+					Private:     &privateRepo,
+					Visibility:  new("internal"),
 					Fork:        &forkRepo,
 					Archived:    new(false),
-					PushedAt:    &pushedNewer,
 				},
 				{
 					Name:     new("widget-archive"),
@@ -2123,6 +2122,7 @@ name = "widget-*"
 	assert.Equal("widget-api", resp.Repos[1].Name)
 	assert.False(resp.Repos[1].Private)
 	assert.True(resp.Repos[1].Fork)
+	assert.True(resp.Repos[1].NeverPushed)
 	assert.False(resp.Repos[1].AlreadyConfigured)
 	assert.NotContains(rr.Body.String(), "widget-archive")
 	assert.NotContains(rr.Body.String(), "other")
@@ -2400,8 +2400,7 @@ name = "Project"
 	assert.Equal("gitlab project", *resp.Repos[0].Description)
 	assert.True(resp.Repos[0].Private)
 	assert.True(resp.Repos[0].AlreadyConfigured)
-	require.NotNil(resp.Repos[0].PushedAt)
-	assert.Equal(updatedAt.Format(time.RFC3339), *resp.Repos[0].PushedAt)
+	assert.Nil(resp.Repos[0].PushedAt)
 	assert.NotContains(rr.Body.String(), "Project-Archived")
 	assert.NotContains(rr.Body.String(), "Other")
 }
@@ -2415,12 +2414,12 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"path_with_namespace":"group/other/team"}]`)
 		case "/api/v4/groups/group/team/projects":
 			fmt.Fprint(w, `[
-				{"id":2,"path_with_namespace":"group/team/alpha"},
-				{"id":3,"path_with_namespace":"group/team/beta"},
+				{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}},
+				{"id":3,"path_with_namespace":"group/team/beta","empty_repo":true},
 				{"id":4,"path_with_namespace":"group/team/sub/gamma"}
 			]`)
 		case "/api/v4/projects/group/team/alpha":
-			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha"}`)
+			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2451,6 +2450,8 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 		var paths []string
 		for _, repo := range resp.JSON200.Repos {
 			paths = append(paths, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/alpha", repo.Fork, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/beta", repo.NeverPushed, repo.RepoPath)
 		}
 		assert.ElementsMatch(t, tc.want, paths, "%s/%s", tc.owner, tc.pattern)
 	}
@@ -2574,8 +2575,6 @@ repo_path = "ForgeOrg/Widget"
 	assert.Equal("forgejo widget", *resp.Repos[0].Description)
 	assert.True(resp.Repos[0].Private)
 	assert.True(resp.Repos[0].AlreadyConfigured)
-	require.NotNil(resp.Repos[0].PushedAt)
-	assert.Equal(updatedAt.Format(time.RFC3339), *resp.Repos[0].PushedAt)
 	assert.NotContains(body, "Widget-Archived")
 	assert.NotContains(body, "Other")
 }

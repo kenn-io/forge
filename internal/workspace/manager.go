@@ -1120,11 +1120,10 @@ func (m *Manager) newWorkspacePath(
 func (m *Manager) workspaceRepoDir(
 	ctx context.Context, repo workspaceRepoRef,
 ) (string, error) {
-	ownerDir := filepath.Join(
-		m.worktreeDir, repo.Platform, repo.PlatformHost, repo.Owner,
-	)
+	hostDir := gitclone.HostDir(repo.PlatformHost)
+	ownerDir := filepath.Join(m.worktreeDir, repo.Platform, hostDir, repo.Owner)
 	if root := m.executionWorker.WorktreeDir; m.executionWorker.Enabled && root != "" {
-		ownerDir = filepath.Join(root, repo.Platform, repo.PlatformHost, repo.Owner)
+		ownerDir = filepath.Join(root, repo.Platform, hostDir, repo.Owner)
 		if repo.Platform == "github" && repo.PlatformHost == "github.com" {
 			ownerDir = filepath.Join(root, repo.Owner)
 		}
@@ -3558,6 +3557,15 @@ func workspaceFallbackStartRef(
 
 func workspaceMergeRequestHeadRef(ws *Workspace) string {
 	return platform.MergeRequestHeadRef(platform.Kind(ws.Platform), ws.ItemNumber)
+}
+
+// RecordedBranch returns a stored workspace branch, or "" when it holds one of
+// the placeholders used before the branch is known.
+func RecordedBranch(branch string) string {
+	if branch == workspaceBranchUnknown || branch == workspaceBranchRecoveryPending {
+		return ""
+	}
+	return branch
 }
 
 func syntheticPRWorktreeBranch(mrNumber int) string {

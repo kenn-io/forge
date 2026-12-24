@@ -43,6 +43,7 @@ import { DetailWorkflow, type DetailReadError } from "./detail-workflow.js";
 import { showFlash } from "./flash.svelte.js";
 import type { CommentReactionRequestContent as CommentReactionContent } from "../api/generated/models/commentReactionRequestContent.js";
 import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js";
+import { membershipChange } from "./membership.js";
 import { providerItemKey, providerMutationKey } from "./provider-key.js";
 import {
   invokeMutationCallback,
@@ -1857,6 +1858,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
     labels: Label[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(
+      (detail?.merge_request.labels ?? []).map((label) => label.name),
+      labels.map((label) => label.name),
+    );
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentDetailRef(owner, name, number),
@@ -1871,18 +1876,16 @@ export function createDetailStore(opts: DetailStoreOptions) {
       })}\u0000labels`;
       const previousLabels = detail?.merge_request.labels ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT pull request labels", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH pull request labels", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.PullRequestsService.setPrLabelsOnHost(
+          ? client.PullRequestsService.updatePrLabelsOnHost(
               { ...providerHostRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
+              change,
               { signal },
             )
-          : client.PullRequestsService.setPrLabels(
-              { ...providerRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
-              { signal },
-            ),
+          : client.PullRequestsService.updatePrLabels({ ...providerRouteParams(ref), number: number }, change, {
+              signal,
+            }),
       ).pipe(Effect.map((response) => response.labels ?? []));
       const refreshOnStale = executeGeneratedApiRequest(
         "sync pull request after stale label mutation",
@@ -1933,6 +1936,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     assignees: string[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(detail?.merge_request.assignees ?? [], assignees);
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentDetailRef(owner, name, number),
@@ -1947,18 +1951,16 @@ export function createDetailStore(opts: DetailStoreOptions) {
       })}\u0000assignees`;
       const previousAssignees = detail?.merge_request.assignees ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT pull request assignees", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH pull request assignees", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.PullRequestsService.setPrAssigneesOnHost(
+          ? client.PullRequestsService.updatePrAssigneesOnHost(
               { ...providerHostRouteParams(ref), number: number },
-              { assignees },
+              change,
               { signal },
             )
-          : client.PullRequestsService.setPrAssignees(
-              { ...providerRouteParams(ref), number: number },
-              { assignees },
-              { signal },
-            ),
+          : client.PullRequestsService.updatePrAssignees({ ...providerRouteParams(ref), number: number }, change, {
+              signal,
+            }),
       ).pipe(Effect.map((response) => response.assignees ?? []));
       const refreshOnStale = executeGeneratedApiRequest(
         "sync pull request after stale assignee mutation",
@@ -2012,6 +2014,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     reviewers: string[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(detail?.merge_request.requested_reviewers ?? [], reviewers);
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentDetailRef(owner, name, number),
@@ -2026,18 +2029,16 @@ export function createDetailStore(opts: DetailStoreOptions) {
       })}\u0000reviewers`;
       const previousReviewers = detail?.merge_request.requested_reviewers ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT pull request reviewers", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH pull request reviewers", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.PullRequestsService.setPrReviewersOnHost(
+          ? client.PullRequestsService.updatePrReviewersOnHost(
               { ...providerHostRouteParams(ref), number: number },
-              { reviewers },
+              change,
               { signal },
             )
-          : client.PullRequestsService.setPrReviewers(
-              { ...providerRouteParams(ref), number: number },
-              { reviewers },
-              { signal },
-            ),
+          : client.PullRequestsService.updatePrReviewers({ ...providerRouteParams(ref), number: number }, change, {
+              signal,
+            }),
       ).pipe(Effect.map((response) => response.reviewers ?? []));
       const refreshOnStale = executeGeneratedApiRequest(
         "sync pull request after stale reviewer mutation",

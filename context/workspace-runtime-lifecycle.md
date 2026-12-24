@@ -111,9 +111,10 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
     without blocking. Active-time allowances exclude time blocked on
     permissions/elicitations. Steers never transfer turn ownership.
   - Chats that supported `loadSession` fail (`ErrACPCannotReload`) rather than
-    silently losing context (except never-prompted sessions). Supervised exited
-    chats stay recovery-pending until restored or stopped; taken-over chats
-    behave as user chats.
+    silently losing context (except never-prompted sessions).
+  - When an agent exits unexpectedly, keep
+    its chat parked with the exit reason, even under supervision. Restart a
+    supervised chat only if the agent can reload its session.
 
 ## Delete Ordering And Shutdown
 

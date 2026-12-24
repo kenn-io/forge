@@ -18,6 +18,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -202,7 +203,7 @@ func (p *ProblemError) MarshalJSON() ([]byte, error) {
 	safe.Instance = tokenauth.RedactKnownSecrets(safe.Instance)
 	safe.Errors = sanitizeProblemErrors(safe.Errors)
 	safe.Details = sanitizeProblemDetails(safe.Details)
-	return json.Marshal(problemErrorJSON(safe))
+	return json.Marshal(problemErrorJSON(safe), jsontext.AllowInvalidUTF8(true))
 }
 
 // GetStatus satisfies huma.StatusError.
@@ -778,7 +779,8 @@ func init() {
 	huma.DefaultArrayNullable = false
 	huma.DefaultJSONFormat = huma.Format{
 		Marshal: func(w io.Writer, value any) error {
-			return json.MarshalWrite(w, value)
+			// Diffs and notes can contain bytes from legacy encodings.
+			return json.MarshalWrite(w, value, jsontext.AllowInvalidUTF8(true))
 		},
 		Unmarshal: func(data []byte, value any) error {
 			return json.Unmarshal(data, value)

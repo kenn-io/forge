@@ -157,6 +157,31 @@ describe("ApproveButton", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it("sends indented code in a change request as written", async () => {
+    const post = vi.fn<PostAction>().mockResolvedValue({});
+    render(ApproveButton, {
+      props: {
+        owner: "acme",
+        name: "widget",
+        number: 90,
+        provider: "github",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: 990 },
+        supportedReviewActions: ["comment", "request_changes"],
+      },
+      context: new Map<symbol, unknown>([[STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }]]),
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "    # Enable tracing\n    trace = true" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/request-changes", {
+        body: { body: "    # Enable tracing\n    trace = true" },
+      }),
+    );
+  });
+
   it("restores a review across PR switches and remounts, then clears it after submission", async () => {
     const post = vi.fn<PostAction>().mockResolvedValue({});
     const props = {

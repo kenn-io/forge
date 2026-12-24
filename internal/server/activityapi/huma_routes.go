@@ -920,17 +920,13 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			return nil, httpapi.Internal("list workspace activity failed")
 		}
 	}
-	repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, snapshot)
-	if err != nil {
-		return nil, httpapi.Internal("list workspace activity failed")
-	}
-	overlays := activityWorkspaceOverlays(snapshot, repositories)
+	overlays := activityWorkspaceOverlays(snapshot)
 	listWorkspaceActivity := input.Projection != "events"
 	var opts db.ListActivityOpts
 	var identitiesByKey map[db.WorkspaceSubjectKey]providerplane.ItemIdentity
 	if listWorkspaceActivity {
 		if (*s.ProviderSource) != nil {
-			identitiesByKey, _ = spokeapi.WorkspaceActivitySubjectIdentities(snapshot, repositories)
+			identitiesByKey, _ = spokeapi.WorkspaceActivitySubjectIdentities(snapshot)
 			if err := (*s.ProviderSource).ApplyHubActivitySubjectState(ctx, &snapshot, identitiesByKey); err != nil {
 				slog.Error("apply hub state to workspace subjects failed", "err", err)
 				return nil, httpapi.Internal("list workspace activity failed")
@@ -943,6 +939,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				return nil, httpapi.Internal("list workspace activity failed")
 			}
 		}
+		var err error
 		opts, err = localWorkspaceActivityOptions(input, (*s.Now)())
 		if err != nil {
 			return nil, err
@@ -981,7 +978,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				hubSubjects[identity] = struct{}{}
 			}
 			items := input.ActivityItemFilterInput
-			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred
+			parentFiltered := len(httpapi.TrimNames(items.Labels)) > 0 || len(httpapi.TrimNames(items.ExcludeLabels)) > 0 || items.Starred
 			pullsFiltered := input.Attributes != "" || parentFiltered
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot
@@ -1058,7 +1055,6 @@ func localWorkspaceActivityOptions(input *itemapi.ListActivityInput, now time.Ti
 
 func activityWorkspaceOverlays(
 	snapshot workspaceapi.WorkspaceSubjectSnapshot,
-	repositories map[int64]platform.RepositoryIdentity,
 ) map[providerplane.ItemIdentity]workspaceapi.WorkspaceRef {
 	overlays := make(map[providerplane.ItemIdentity]workspaceapi.WorkspaceRef)
 	for key, activity := range snapshot.Subjects {
@@ -1078,12 +1074,8 @@ func activityWorkspaceOverlays(
 			continue
 		}
 		identity := providerplane.ItemIdentity{
-			Repository: platform.RepositoryIdentity{
-				Provider:     activity.Subject.Platform,
-				PlatformHost: activity.Subject.PlatformHost,
-				Key:          activity.Subject.RepoKey,
-			},
-			ItemType: itemType, ItemNumber: key.ItemNumber,
+			Repository: snapshot.Repositories[key.RepoID],
+			ItemType:   itemType, ItemNumber: key.ItemNumber,
 		}.Canonical()
 		if identity.Valid() {
 			overlays[identity] = workspace
@@ -1103,7 +1095,7 @@ func activityWorkspaceOverlays(
 			continue
 		}
 		identity := providerplane.ItemIdentity{
-			Repository: repositories[key.RepoID],
+			Repository: snapshot.Repositories[key.RepoID],
 			ItemType:   itemType,
 			ItemNumber: key.ItemNumber,
 		}.Canonical()
@@ -1164,7 +1156,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	if projection == "" {
 		projection = "full"
 	}
-	pageLimit := itemapi.ActivitySafetyCap
+	pageLimit := s.safetyCap()
 	if projection == "events" || input.Limit > 0 {
 		pageLimit = input.Limit
 		if pageLimit == 0 {
@@ -1271,7 +1263,7 @@ func (s *Handlers) listActivityRouteCore(ctx context.Context, input *itemapi.Lis
 	// Included terms can surface parents through events beyond the returned page.
 	searchHasIncludes := len(db.ParseSearchQuery(opts.Search).Include) > 0
 	if projection == "full" && searchHasIncludes && opts.AfterTime == nil {
-		opts.Limit = itemapi.ActivitySafetyCap + 1
+		opts.Limit = s.safetyCap() + 1
 	}
 	var items []db.ActivityItem
 	var itemActivity []db.ActivitySubject
@@ -1563,11 +1555,7 @@ func (s *Handlers) filterWorkspaceSubjectsByAssignment(
 	ctx context.Context, snapshot *workspaceapi.WorkspaceSubjectSnapshot, unassigned bool,
 ) error {
 	if (*s.ProviderSource) != nil {
-		repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, *snapshot)
-		if err != nil {
-			return err
-		}
-		identitiesByKey, candidates := spokeapi.WorkspaceActivitySubjectIdentities(*snapshot, repositories)
+		identitiesByKey, candidates := spokeapi.WorkspaceActivitySubjectIdentities(*snapshot)
 		unassignedSubjects, err := (*s.ProviderSource).FilterUnassignedActivitySubjects(ctx, candidates)
 		if err != nil {
 			return err
@@ -1761,21 +1749,13 @@ func (s *Handlers) ListActivityAuthors(
 			return nil, httpapi.Internal("list activity authors failed")
 		}
 		if response.UseWorkspaceActivityForRecency {
-			repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, workspaceSnapshot)
-			if err != nil {
-				slog.Error("list workspace activity authors failed", "err", err)
-				return nil, httpapi.Internal("list activity authors failed")
-			}
-			identitiesByKey, _ := spokeapi.WorkspaceActivitySubjectIdentities(workspaceSnapshot, repositories)
+			identitiesByKey, _ := spokeapi.WorkspaceActivitySubjectIdentities(workspaceSnapshot)
 			if err := (*s.ProviderSource).ApplyHubActivitySubjectState(ctx, &workspaceSnapshot, identitiesByKey); err != nil {
 				// The hub's own authors are still good, so keep the picker and offer the local copies' authors.
 				slog.Warn("apply hub state to workspace authors failed", "err", err)
 			}
 		}
-		response.Authors = s.ActivityAuthorsWithWorkspace(
-			response.Authors, workspaceSnapshot, opts,
-			response.UseWorkspaceActivityForRecency,
-		)
+		s.addWorkspaceAuthors(&response, workspaceSnapshot, opts)
 		return &listActivityAuthorsOutput{Body: response}, nil
 	}
 	var err error
@@ -1790,8 +1770,13 @@ func (s *Handlers) ListActivityAuthors(
 		return nil, httpapi.Internal("list activity authors failed")
 	}
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
+		displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+		if err != nil {
+			return nil, httpapi.Internal("load activity author names failed")
+		}
 		return &listActivityAuthorsOutput{
 			Body: itemapi.ActivityAuthorsResponse{
+				DisplayNames:                   displayNames,
 				Authors:                        authors,
 				UseWorkspaceActivityForRecency: s.useWorkspaceActivityForRecency(),
 			},
@@ -1806,12 +1791,39 @@ func (s *Handlers) ListActivityAuthors(
 	authors = s.ActivityAuthorsWithWorkspace(
 		authors, workspaceSnapshot, opts, useWorkspaceActivityForRecency,
 	)
+	displayNames, err := s.Db.BitbucketDisplayNames(ctx, authors)
+	if err != nil {
+		return nil, httpapi.Internal("load activity author names failed")
+	}
 	return &listActivityAuthorsOutput{
 		Body: itemapi.ActivityAuthorsResponse{
+			DisplayNames:                   displayNames,
 			Authors:                        authors,
 			UseWorkspaceActivityForRecency: useWorkspaceActivityForRecency,
 		},
 	}, nil
+}
+
+// addWorkspaceAuthors adds workspace authors to the hub's picker response,
+// with the names of accounts the hub did not list as provider authors.
+func (s *Handlers) addWorkspaceAuthors(
+	response *itemapi.ActivityAuthorsResponse,
+	snapshot workspaceapi.WorkspaceSubjectSnapshot,
+	opts db.ListActivityAuthorsOpts,
+) {
+	response.Authors = s.ActivityAuthorsWithWorkspace(
+		response.Authors, snapshot, opts, response.UseWorkspaceActivityForRecency,
+	)
+	for _, activity := range snapshot.Subjects {
+		id, name := activity.Subject.AuthorID, activity.Subject.Author
+		if id == "" || id == name || response.DisplayNames[id] != "" || !slices.Contains(response.Authors, id) {
+			continue
+		}
+		if response.DisplayNames == nil {
+			response.DisplayNames = make(map[string]string)
+		}
+		response.DisplayNames[id] = name
+	}
 }
 
 func (s *Handlers) ActivityAuthorsWithWorkspace(

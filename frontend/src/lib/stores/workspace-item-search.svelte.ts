@@ -1,4 +1,5 @@
 import { Effect, Semaphore } from "effect";
+import { authorName } from "../utils/author-name.js";
 import { executeGeneratedApiRequest } from "../api/generated-api.js";
 import { isTransientPickerReadFailure, retryIdempotentRead } from "../api/retry-policy.js";
 import type { Issue, PullRequest } from "../api/types.js";
@@ -91,7 +92,8 @@ export function createWorkspaceItemSearchStore(runtime: AppRuntime) {
     const matches = (item: PullRequest | Issue) => {
       const fields = [
         `#${item.Number} ${item.Title}`,
-        item.Author,
+        `${item.Author} ${authorName(item, item.repo)}`,
+        "AuthorAccountID" in item ? (item.AuthorAccountID ?? "") : "",
         item.repo.repo_path,
         item.repo.owner,
         item.repo.name,

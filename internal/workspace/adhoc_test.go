@@ -3,17 +3,50 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/platform"
 )
 
+func TestProviderPortDirectories(t *testing.T) {
+	root := gitfixture.ScratchDir(t)
+	repo := workspaceRepoRef{Platform: "gitea", PlatformHost: "git.example.com:3000", Owner: "acme", Name: "widget"}
+	ctx := gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(42)})
+	clones := gitclone.New(root, nil)
+	t.Cleanup(clones.Wait)
+	path, err := clones.ClonePathForContext(ctx, repo.Platform, repo.PlatformHost, repo.Owner, repo.Name)
+	require.NoError(t, err)
+	hostDir := repo.PlatformHost
+	if runtime.GOOS == "windows" {
+		hostDir = "git.example.com%3A3000"
+	}
+	assert.Equal(t, hostDir, filepath.Base(filepath.Dir(filepath.Dir(path))))
+	gitfixture.Run(t, root, "init", "--bare", path)
+	locations, err := clones.ClonesForContext(ctx, repo.Platform)
+	require.NoError(t, err)
+	require.Len(t, locations, 1)
+	assert.Equal(t, repo.PlatformHost, locations[0].Host)
+
+	mgr := &Manager{worktreeDir: root}
+	for _, base := range []string{root, filepath.Join(root, "worker")} {
+		mgr.executionWorker.Enabled = base != root
+		mgr.executionWorker.WorktreeDir = base
+		dir, err := mgr.workspaceRepoDir(ctx, repo)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(base, repo.Platform, hostDir, repo.Owner, repo.Name), dir)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+}
+
 func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -38,6 +71,7 @@ func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
 }
 
 func TestCreateAdHocUsesRequestedBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -58,6 +92,7 @@ func TestCreateAdHocUsesRequestedBranch(t *testing.T) {
 }
 
 func TestCreateAdHocRejectsChangedRepositoryIdentity(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	seedRepo(t, database, "github.com", "acme", "widget")
@@ -74,6 +109,7 @@ func TestCreateAdHocRejectsChangedRepositoryIdentity(t *testing.T) {
 }
 
 func TestCreateAdHocRejectsInvalidBranch(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	seedRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -87,6 +123,7 @@ func TestCreateAdHocRejectsInvalidBranch(t *testing.T) {
 }
 
 func TestCreateAdHocRejectsUntrackedRepo(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
@@ -99,8 +136,10 @@ func TestCreateAdHocRejectsUntrackedRepo(t *testing.T) {
 }
 
 func TestCreateAdHocSameBranchTwiceIsDuplicate(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []string{"", strings.Repeat("a", 40)} {
 		t.Run(revision, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 
 			d := openTestDB(t)
@@ -126,6 +165,7 @@ func TestCreateAdHocSameBranchTwiceIsDuplicate(t *testing.T) {
 // Two ad-hoc workspaces whose branch names slugify identically must not share
 // a worktree directory.
 func TestCreateAdHocDistinctBranchesGetDistinctWorktrees(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -149,6 +189,7 @@ func TestCreateAdHocDistinctBranchesGetDistinctWorktrees(t *testing.T) {
 }
 
 func TestCreateAdHocExistingLocalBranchIsUniquified(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -227,8 +268,10 @@ func TestNextAvailableAdHocBranchNameAvoidsRefNamespaceConflicts(t *testing.T) {
 }
 
 func TestPersistAdHocWorkspaceRetriesReservedHashedBranch(t *testing.T) {
+	t.Parallel()
 	for _, revision := range []string{"", strings.Repeat("a", 40)} {
 		t.Run(revision, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 
@@ -314,6 +357,7 @@ func TestPersistAdHocWorkspaceRetriesReservedHashedBranch(t *testing.T) {
 }
 
 func TestCreateAdHocReuseExistingLocalBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -340,6 +384,7 @@ func TestCreateAdHocReuseExistingLocalBranch(t *testing.T) {
 }
 
 func TestSetupAdHocWorkspaceBranchesFromOriginHead(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -381,6 +426,7 @@ func TestSetupAdHocWorkspaceBranchesFromOriginHead(t *testing.T) {
 }
 
 func TestPinnedAdHocWorkspaceUsesCapturedCommitAfterReload(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -425,6 +471,7 @@ func TestPinnedAdHocWorkspaceUsesCapturedCommitAfterReload(t *testing.T) {
 }
 
 func TestSetupAdHocWorkspaceLeavesMatchingRemoteUntracked(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -454,6 +501,7 @@ func TestSetupAdHocWorkspaceLeavesMatchingRemoteUntracked(t *testing.T) {
 }
 
 func TestSetupAdHocWorkspaceUsesHashedBranchForPrefixConflict(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -491,6 +539,7 @@ func TestSetupAdHocWorkspaceUsesHashedBranchForPrefixConflict(t *testing.T) {
 }
 
 func TestSetupAdHocWorkspaceLateBranchConflictFailsWithoutChangingIdentity(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -523,6 +572,7 @@ func TestSetupAdHocWorkspaceLateBranchConflictFailsWithoutChangingIdentity(t *te
 }
 
 func TestAgentContextForAdHocWorkspace(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 
 	summary := WorkspaceSummary{
@@ -546,6 +596,7 @@ func TestAgentContextForAdHocWorkspace(t *testing.T) {
 }
 
 func TestAgentContextForAdHocWorkspaceWithDetectedPR(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 
 	prNumber := 41
@@ -571,6 +622,7 @@ func TestAgentContextForAdHocWorkspaceWithDetectedPR(t *testing.T) {
 // Before setup materializes the worktree the workspace branch is the unknown
 // sentinel, which must never leak into the generated context.
 func TestAgentContextForAdHocWorkspaceBeforeSetup(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 
 	summary := WorkspaceSummary{
@@ -595,6 +647,7 @@ func TestAgentContextForAdHocWorkspaceBeforeSetup(t *testing.T) {
 // persist, verifying the re-validation catches replacements that land
 // while the clone and worktree work is in flight.
 func TestSetupFailsClosedWhenRouteReplacedMidSetup(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -637,6 +690,7 @@ func TestSetupFailsClosedWhenRouteReplacedMidSetup(t *testing.T) {
 }
 
 func TestSetupUsesCurrentRepositoryAfterRouteReuse(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	d := openTestDB(t)
@@ -678,6 +732,7 @@ func TestSetupUsesCurrentRepositoryAfterRouteReuse(t *testing.T) {
 }
 
 func TestPinnedAdHocWorkspaceRejectsSymbolicRevisionAndBranchReuse(t *testing.T) {
+	t.Parallel()
 	for _, opts := range []CreateAdHocOptions{{SourceRevision: "main"}, {SourceRevision: strings.Repeat("a", 40), ReuseExistingBranch: true}} {
 		mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
 		_, err := mgr.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", opts)
@@ -686,6 +741,7 @@ func TestPinnedAdHocWorkspaceRejectsSymbolicRevisionAndBranchReuse(t *testing.T)
 }
 
 func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
 	initFingerprintRepo(t, local)
@@ -731,6 +787,7 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 }
 
 func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	first := gitfixture.ScratchDir(t)
@@ -751,6 +808,7 @@ func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
 }
 
 func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
 	initFingerprintRepo(t, local)

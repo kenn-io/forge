@@ -543,11 +543,10 @@ func (p *Provider) setIssueLikeLabels(
 		id, ok := idsByName[name]
 		if !ok {
 			return nil, &platform.Error{
-				Code:         platform.ErrCodeNotFound,
-				Provider:     p.kind,
-				PlatformHost: p.host,
-				Capability:   "label_mutation",
-				Err:          fmt.Errorf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
+				Code: platform.ErrCodeNotFound, Provider: p.kind,
+				PlatformHost: p.host, Capability: "label_mutation",
+				Hint: fmt.Sprintf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
+				Err:  fmt.Errorf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
 			}
 		}
 		labelIDs = append(labelIDs, id)

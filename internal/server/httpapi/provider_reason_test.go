@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"go.kenn.io/forge/platform/bitbucketdc"
 	"go.kenn.io/forge/platform/gitea"
 	"go.kenn.io/forge/platform/gitealike"
+	"go.kenn.io/forge/platform/github"
+	forgegitlab "go.kenn.io/forge/platform/gitlab"
 )
 
 func TestProviderReason(t *testing.T) {
@@ -64,6 +67,91 @@ func TestGiteaRefusedComment(t *testing.T) {
 	assert.NotContains(t, err.Error(), "https://")
 	p := ProviderActionProblem(err, "gitea", "gitea.test", "the comment").(*ProblemError)
 	assert.Equal(t, "The comment failed on Gitea.", p.Detail)
+}
+
+func TestForgeRefusalKeepsExplanation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body := `{}`
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/versions"):
+			body = `[{"head_commit_sha":"head","base_commit_sha":"base","start_commit_sha":"base"}]`
+		case strings.HasSuffix(r.URL.Path, "/draft_notes"):
+			body = `{"id":55}`
+		case strings.HasSuffix(r.URL.Path, "/users"):
+			body = `[]`
+		case strings.HasSuffix(r.URL.Path, "/projects/acme/widgets"):
+			body = `{"id":1,"path_with_namespace":"acme/widgets"}`
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	lab, err := forgegitlab.NewClient("gitlab.test", tokenauthtest.Source("token"),
+		forgegitlab.WithTransport(http.DefaultTransport), forgegitlab.WithBaseURLForTesting(server.URL+"/api/v4"))
+	require.NoError(t, err)
+	tea, err := gitea.NewClient("gitea.test", tokenauthtest.Source("token"), gitea.WithServerVersion("1.24.6"),
+		gitea.WithTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			body := `[]`
+			if strings.HasSuffix(req.URL.Path, "/issues/42") {
+				body = `{"number":42}`
+			}
+			return &http.Response{Request: req, StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})))
+	require.NoError(t, err)
+	repo := platform.RepoRef{Owner: "acme", Name: "widgets", RepoPath: "acme/widgets"}
+
+	_, unplaced := lab.PublishDiffReviewDraft(t.Context(), repo, 7, platform.PublishDiffReviewDraftInput{
+		Comments: []platform.LocalDiffReviewDraftComment{{Body: "note", Range: platform.DiffReviewLineRange{Path: "main.go", Side: "right", Line: 5, DiffHeadSHA: "head"}}},
+	})
+	_, comma := lab.SetMergeRequestLabels(t.Context(), repo, 7, []string{"a,b"})
+	_, user := lab.SetMergeRequestAssignees(t.Context(), repo, 7, []string{"ghost"})
+	_, label := tea.SetMergeRequestLabels(t.Context(), repo, 42, []string{"ghost"})
+
+	for want, err := range map[string]error{
+		"GitLab cannot find the reviewed line in the diff (main.go:5)": unplaced,
+		`Label "a,b" contains a comma`:                                 comma,
+		`GitLab user "ghost" not found`:                                user,
+		`Label "ghost" not found in repository acme/widgets`:           label,
+	} {
+		require.Error(t, err)
+		p := ProviderActionProblem(err, "gitlab", "gitlab.test", "the change").(*ProblemError)
+		assert.Contains(t, p.Detail, "The change failed on GitLab. "+want)
+	}
+}
+
+func TestProviderStatusTextMessage(t *testing.T) {
+	client, err := gitea.NewClient("gitea.test", tokenauthtest.Source("token"), gitea.WithServerVersion("1.24.6"),
+		gitea.WithTransport(platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				Request: req, StatusCode: http.StatusForbidden, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{"message":"Forbidden"}`)),
+			}, nil
+		})))
+	require.NoError(t, err)
+	_, err = client.CreateIssueComment(t.Context(), platform.RepoRef{Owner: "acme", Name: "widgets"}, 42, "comment")
+	p := ProviderActionProblem(err, "gitea", "gitea.test", "the comment").(*ProblemError)
+	assert.Equal(t, "Gitea refused the comment: Forbidden", p.Detail)
+}
+
+func TestGitHubRefusedLookup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"errors":[{"type":"FORBIDDEN","message":"SAML enforcement"}]}`)
+	}))
+	defer server.Close()
+	client, err := github.NewClient(github.ClientConfig{
+		Read: server.Client(), Write: server.Client(), Notifications: server.Client(), Clock: time.Now,
+		APIBase: server.URL + "/api/v3/", GraphQLEndpoint: server.URL, ViewerCacheTTL: time.Hour,
+	})
+	require.NoError(t, err)
+
+	_, enable := client.EnablePullRequestAutoMerge(t.Context(), "acme", "widgets", 7, "", "", "merge", "")
+	dequeue := client.DequeuePullRequest(t.Context(), "acme", "widgets", 7)
+
+	for _, err := range []error{enable, dequeue} {
+		p := ProviderMutationProblem(err, "github", "github.com", "the change").(*ProblemError)
+		assert.Equal(t, CodeConflict, p.Code)
+		assert.Equal(t, "GitHub refused the change: SAML enforcement", p.Detail)
+	}
 }
 
 func TestGitLabApprovalAfterComment(t *testing.T) {

@@ -142,9 +142,6 @@ func cleanReason(status int, messages ...string) string {
 				continue
 			}
 			message = strings.TrimPrefix(message, code+" ")
-			if strings.EqualFold(message, http.StatusText(status)) {
-				continue
-			}
 		}
 		if message != "" && !strings.HasPrefix(message, "<") {
 			parts = append(parts, message)

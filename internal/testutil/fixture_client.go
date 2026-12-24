@@ -189,6 +189,10 @@ func (c *FixtureClient) ListRepositoriesByOwner(
 	return slices.Clone(repos), nil
 }
 
+func (c *FixtureClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (c *FixtureClient) ListReleases(
 	_ context.Context, owner, repo string, perPage int,
 ) ([]*gh.RepositoryRelease, bool, error) {

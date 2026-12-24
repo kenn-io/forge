@@ -1057,6 +1057,8 @@ type mockClient struct {
 	authenticatedViewerLoginFn      func(context.Context) (string, error)
 	authenticatedViewerCalls        atomic.Int32
 	listReposByOwnerFn              func(context.Context, string) ([]*gh.Repository, error)
+	latestRelease                   *gh.RepositoryRelease
+	latestReleaseErr                error
 	listReleases                    []*gh.RepositoryRelease
 	listReleasesErr                 error
 	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
@@ -1545,6 +1547,10 @@ func (m *mockClient) ListRepositoriesByOwner(
 		return m.listReposByOwnerFn(ctx, owner)
 	}
 	return nil, nil
+}
+
+func (m *mockClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return m.latestRelease, m.latestReleaseErr
 }
 
 func (m *mockClient) ListReleases(

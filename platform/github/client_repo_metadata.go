@@ -6,6 +6,12 @@ import (
 	gh "github.com/google/go-github/v93/github"
 )
 
+func (c *Client) GetLatestRelease(ctx context.Context, owner, repo string) (*gh.RepositoryRelease, error) {
+	release, resp, err := c.gh.Repositories.GetLatestRelease(ctx, owner, repo)
+	c.trackRate(resp)
+	return release, err
+}
+
 func (c *Client) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
 ) ([]*gh.RepositoryRelease, bool, error) {

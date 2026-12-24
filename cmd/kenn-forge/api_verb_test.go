@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,4 +43,43 @@ func TestAPIVerbScopesPaths(t *testing.T) {
 			assert.Equal(t, tt.want, stdout.String())
 		})
 	}
+}
+
+func TestControlCommandsDiscoverLocalDaemon(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer local-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		assert.Equal(t, "/forge/api/v1/pulls", r.URL.Path)
+		_, err := io.WriteString(w, `[]`)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(daemon.Close)
+	configPath := archiveCLITestConfig(t, daemon.URL, "/forge/", "local-token")
+	t.Setenv("KENN_FORGE_HOME", filepath.Dir(configPath))
+	t.Setenv("KENN_FORGE_SERVER", "")
+
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout bytes.Buffer
+		cmd := newRootCommand(cliOptions{Stdout: &stdout, Stderr: io.Discard})
+		cmd.SetArgs(args)
+		require.NoError(t, cmd.ExecuteContext(t.Context()))
+		return stdout.String()
+	}
+	run("--server", daemon.URL, "pulls")
+	run("pulls")
+	assert.Contains(t, run("quickstart"), daemon.URL+"/forge/api/v1")
+	t.Setenv("KENN_FORGE_SERVER", daemon.URL+"/forge/")
+	assert.Contains(t, run("api", "GET", "/pulls", "--output", "yaml"), "[]")
+
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		assert.Equal(t, "/custom/api/v1/pulls", r.URL.Path)
+		_, err := io.WriteString(w, `["remote"]`)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(remote.Close)
+	assert.JSONEq(t, `["remote"]`, run("--server", remote.URL+"/custom", "api", "GET", "/pulls"))
 }

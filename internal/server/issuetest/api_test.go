@@ -1712,6 +1712,7 @@ func TestAPICloseIssue422NilFallbackPayloadDoesNotCorruptDB(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.Contains(string(resp.Body), "couldn't confirm the issue state")
 
 	after, err := database.GetIssue(t.Context(), "github", "github.com", "acme", "widget", 5)
 	require.NoError(err)

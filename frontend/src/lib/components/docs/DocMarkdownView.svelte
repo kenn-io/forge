@@ -47,7 +47,7 @@
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
-  let activeId: string | null = $state(null);
+  let selected: { element: HTMLElement; offset: number } | undefined;
   let ambiguous: { candidates: string[]; anchor?: string } | null = $state(null);
 
   let html = $derived(renderDocsMarkdown(source, options));
@@ -59,9 +59,10 @@
 
   $effect(() => {
     void html;
-    if (!container) return;
-    activeId = headings[0]?.id ?? null;
-    onState?.({ headings, activeId });
+    const scroller = container?.parentElement;
+    if (!container || !scroller) return;
+    selected = undefined;
+    onState?.({ headings, activeId: headings[0]?.id ?? null });
     if (typeof IntersectionObserver === "undefined") return;
     const headingElements = container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6");
     const execution = untrack(() =>
@@ -70,10 +71,14 @@
           observeIntersections(
             headingElements,
             (entries) => {
+              // A selected heading near the end stays short of the top, so keep
+              // it highlighted until it moves on screen. Content that grows above
+              // it changes scrollTop without moving it.
+              if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
+              selected = undefined;
               for (const entry of entries) {
                 if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
-                activeId = entry.target.id;
-                onState?.({ headings, activeId });
+                onState?.({ headings, activeId: entry.target.id });
                 return;
               }
             },
@@ -133,7 +138,18 @@
     // Instant scroll — smooth scrolling stalls perceived response on
     // long documents and the heading is already visually targeted, so
     // there's nothing for the animation to communicate.
-    el?.scrollIntoView({ behavior: "auto", block: "start" });
+    if (!el) return;
+    el.scrollIntoView({ behavior: "auto", block: "start" });
+    const scroller = container.parentElement;
+    if (scroller && headings.some((heading) => heading.id === el.id)) {
+      // A hidden heading has no position to hold.
+      selected = el.checkVisibility?.() === false ? undefined : { element: el, offset: offsetIn(scroller, el) };
+      onState?.({ headings, activeId: el.id });
+    }
+  }
+
+  function offsetIn(scroller: Element, element: Element): number {
+    return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   }
 
   function escapeCssIdent(value: string): string {

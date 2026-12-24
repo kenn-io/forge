@@ -179,7 +179,7 @@ func (s *Handler) createIssue(ctx context.Context, input *createIssueInput) (*cr
 	}
 	providerIssue, err := mutator.CreateIssue(ctx, httpapi.PlatformRepoRef(repo.Repo), title, input.Body.Body)
 	if err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the new issue")
 	}
 	issue := platformdb.DBIssue(repo.ID, providerIssue)
 	issueID, err := s.db.UpsertIssue(ctx, issue)
@@ -332,7 +332,7 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 	}
 	updated, err := mutator.EditIssueContent(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.Title, input.Body.Body)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "provider API error: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the issue edit")
 	}
 	newTitle := issue.Title
 	if updated.Title != "" {
@@ -382,7 +382,7 @@ func (s *Handler) lockDescription(
 		Owner:        input.Owner,
 		Name:         input.Name,
 		Number:       input.Number,
-	}, capabilityStateMutation, "body")
+	}, capabilityStateMutation, "body", "the issue edit")
 	if err != nil {
 		return nil, err
 	}

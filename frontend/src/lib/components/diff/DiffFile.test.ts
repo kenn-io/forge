@@ -120,7 +120,7 @@ import DiffView from "./DiffViewRuntimeHarness.svelte";
 import type { DiffFile as DiffFileType, FilePreview } from "../../api/types.js";
 import { STORES_KEY } from "../../context.js";
 import type { DiffReviewDraftComment, DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
-import type { FilePreviewCallbacks } from "../../stores/diff.svelte.js";
+import type { DiffScope, FilePreviewCallbacks } from "../../stores/diff.svelte.js";
 import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
@@ -288,6 +288,7 @@ function renderDiffFile(
     richPreviewEnabled?: boolean;
     contextExpansionEnabled?: boolean;
     reviewEnabled?: boolean;
+    scope?: DiffScope;
     diffHeadSHA?: string;
     nativeMultilineRanges?: boolean;
     owner?: string;
@@ -312,6 +313,7 @@ function renderDiffFile(
   } = {},
 ) {
   const diff = createDiffStore({ runtime });
+  if (options.scope) vi.spyOn(diff, "getScope").mockReturnValue(options.scope);
   if (options.richPreview) diff.setRichPreview(true);
   if (options.viewMode) diff.setViewMode(options.viewMode);
   if (options.richPreview) {
@@ -2749,11 +2751,98 @@ describe("DiffFile", () => {
     expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("keeps a stale review thread detached when its numeric line still exists", async () => {
+  it.each([
+    [{ kind: "commit", sha: "earlier" }, false],
+    [{ kind: "range", fromSha: "first", toSha: "earlier" }, false],
+    [{ kind: "commit", sha: "head" }, true],
+    [{ kind: "range", fromSha: "earlier", toSha: "head" }, true],
+  ] satisfies [DiffScope, boolean][])(
+    "places review comments against the displayed revisions: %j",
+    async (scope, atHead) => {
+      renderDiffFile(makeFile(), {
+        scope,
+        diffHeadSHA: "head",
+        reviewThreads: [
+          makeReviewThread({ diff_head_sha: "head" }),
+          makeReviewThread({
+            id: "removed",
+            diff_head_sha: "head",
+            side: "left",
+            old_line: 2,
+            line_type: "delete",
+            body: "Removed line",
+          }),
+        ],
+      });
+
+      const added = await screen.findByText("Published review note");
+      const removed = screen.getByText("Removed line");
+      expect(!!added.closest("[slot='annotation-additions-2']")).toBe(atHead);
+      expect(removed.closest("[slot^='annotation-']")).toBeNull();
+      expect(screen.getAllByText("On another version")).toHaveLength(atHead ? 1 : 2);
+    },
+  );
+
+  it("uses the latest head for a range when the provider supplies no diff head", async () => {
     renderDiffFile(makeFile(), {
+      scope: { kind: "range", fromSha: "first", toSha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [makeReviewThread({ commit_sha: "other" })],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+  });
+
+  it("keeps comments off a different rename destination in the selected commit", async () => {
+    renderDiffFile(makeFile({ path: "c.ts", old_path: "a.ts", status: "renamed" }), {
+      scope: { kind: "commit", sha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [
+        makeReviewThread({ path: "b.ts", old_path: "a.ts", diff_head_sha: "head", body: "Copy note" }),
+        makeReviewThread({
+          id: "removed",
+          path: "b.ts",
+          old_path: "a.ts",
+          diff_head_sha: "head",
+          side: "left",
+          old_line: 2,
+          line_type: "delete",
+          body: "Removed copy note",
+        }),
+        makeReviewThread({ id: "rename", path: "c.ts", diff_head_sha: "head" }),
+      ],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+    expect(screen.queryByText("Copy note")).toBeNull();
+    expect(screen.queryByText("Removed copy note")).toBeNull();
+  });
+
+  it("sets another version's comment apart in rich preview of an earlier commit", async () => {
+    renderDiffFile(makeFile({ path: "notes.md", old_path: "notes.md" }), {
+      scope: { kind: "commit", sha: "earlier" },
+      richPreview: true,
+      diffHeadSHA: "head",
+      reviewThreads: [makeReviewThread({ path: "notes.md", diff_head_sha: "head" })],
+    });
+
+    await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy());
+    expect(screen.getByText("On another version")).toBeTruthy();
+    expect(screen.getByText("Published review note").closest(".kit-markdown-diff__surface--unified")).toBeNull();
+  });
+
+  it.each([
+    { kind: "head" },
+    { kind: "commit", sha: "stale-head" },
+    { kind: "range", fromSha: "first", toSha: "stale-head" },
+  ] satisfies DiffScope[])("keeps a stale review thread detached when its line exists in %j", async (scope) => {
+    renderDiffFile(makeFile(), {
+      scope,
       reviewEnabled: true,
       diffHeadSHA: "current-head",
-      reviewThreads: [makeReviewThread({ diff_head_sha: "stale-head" })],
+      reviewThreads: [makeReviewThread({ commit_sha: "stale-head", diff_head_sha: "stale-head" })],
     });
 
     await waitFor(() => {

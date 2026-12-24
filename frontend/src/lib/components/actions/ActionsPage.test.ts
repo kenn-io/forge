@@ -479,6 +479,41 @@ describe("ActionsPage", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeTruthy();
   });
 
+  it("reads an open run's jobs again when the run finishes", async () => {
+    let finished = false;
+    const jobs: MockRouteOverride = (request) => {
+      const { pathname } = request.url;
+      if (pathname === "/api/v1/actions/github/acme/alpha/runs") {
+        const item = workflowRun("alpha", {
+          status: finished ? "completed" : "in_progress",
+          conclusion: finished ? "failure" : "",
+        });
+        return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+      }
+      if (!pathname.endsWith("/alpha-run-1/jobs")) return null;
+      const job = {
+        id: "job-1",
+        name: "Verify",
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+        steps: [],
+      };
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [job] });
+    };
+    api = createMockApiFetch([jobs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /Run 7 alpha deploy/ }));
+    await screen.findByRole("button", { name: /Verify.*in progress/ });
+    finished = true;
+    const payload = { provider: "github", platform_host: "github.com", platform_repo_id: 1003 };
+    for (const listener of listeners) listener({ type: "workflow_runs_changed", payload });
+
+    expect(await screen.findByRole("button", { name: /Verify.*failure/ })).toBeTruthy();
+  });
+
   it("changes visible runs when switching workflows without refetching cached jobs", async () => {
     const twoWorkflows: MockRouteOverride = (request) => {
       if (request.method !== "GET" || request.url.pathname !== "/api/v1/actions/github/acme/alpha/workflows")
@@ -543,6 +578,47 @@ describe("ActionsPage", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("Recent workflow runs could not be loaded.");
     expect(screen.queryByText("No recent workflow runs.")).toBeNull();
+  });
+
+  it("retries a failed first runs read in place, even after a dispatch adds a run", async () => {
+    let runReads = 0;
+    let answerRetry = () => {};
+    const retryHeld = new Promise<void>((resolve) => (answerRetry = resolve));
+    api = createMockApiFetch([
+      (request) => {
+        if (request.method === "POST" && request.url.pathname.endsWith("/workflows/alpha-deploy.yml/dispatch")) {
+          return jsonResponse(
+            {
+              accepted: true,
+              dispatch_id: "dispatch-1",
+              actor: "maintainer",
+              run: workflowRun("alpha", { id: "dispatched-run", run_number: 11 }),
+            },
+            202,
+          );
+        }
+        if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return undefined;
+        if (++runReads === 1) return jsonResponse({ code: "upstreamError", detail: "Unavailable" }, 502);
+        return retryHeld.then(() => undefined);
+      },
+      workflowFixtures(),
+    ]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: "Retry" });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(await screen.findByRole("button", { name: /Run 11 alpha deploy/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(runReads).toBe(2));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    answerRetry();
+
+    expect(await screen.findByRole("button", { name: /Run 7 alpha deploy/ })).toBeTruthy();
+    expect(screen.queryByText("Workflow data may be stale.")).toBeNull();
+    expect(runReads).toBe(2);
   });
 
   it("shows job failures inside their expanded run and retries them in place", async () => {

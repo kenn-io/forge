@@ -1120,11 +1120,10 @@ func (m *Manager) newWorkspacePath(
 func (m *Manager) workspaceRepoDir(
 	ctx context.Context, repo workspaceRepoRef,
 ) (string, error) {
-	ownerDir := filepath.Join(
-		m.worktreeDir, repo.Platform, repo.PlatformHost, repo.Owner,
-	)
+	hostDir := gitclone.HostDir(repo.PlatformHost)
+	ownerDir := filepath.Join(m.worktreeDir, repo.Platform, hostDir, repo.Owner)
 	if root := m.executionWorker.WorktreeDir; m.executionWorker.Enabled && root != "" {
-		ownerDir = filepath.Join(root, repo.Platform, repo.PlatformHost, repo.Owner)
+		ownerDir = filepath.Join(root, repo.Platform, hostDir, repo.Owner)
 		if repo.Platform == "github" && repo.PlatformHost == "github.com" {
 			ownerDir = filepath.Join(root, repo.Owner)
 		}
@@ -3443,6 +3442,9 @@ func (m *Manager) addIssueWorktree(
 		}
 		return workspaceBranch, nil
 	}
+	if exists && ws.WorkspaceBranch == workspaceBranchUnknown {
+		return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
+	}
 	startRef := workspaceStartRef(ws, gitDir.remote)
 	if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, BaseRef: startRef, Mode: managed.CheckoutNewBranch}, nil); err != nil {
 		return "", err
@@ -3557,6 +3559,15 @@ func workspaceMergeRequestHeadRef(ws *Workspace) string {
 	return platform.MergeRequestHeadRef(platform.Kind(ws.Platform), ws.ItemNumber)
 }
 
+// RecordedBranch returns a stored workspace branch, or "" when it holds one of
+// the placeholders used before the branch is known.
+func RecordedBranch(branch string) string {
+	if branch == workspaceBranchUnknown || branch == workspaceBranchRecoveryPending {
+		return ""
+	}
+	return branch
+}
+
 func syntheticPRWorktreeBranch(mrNumber int) string {
 	return fmt.Sprintf("kenn-forge/pr-%d", mrNumber)
 }
@@ -3625,6 +3636,25 @@ func (m *Manager) Delete(
 	ctx context.Context, id string, force bool,
 	beforeDestructive func(context.Context) error,
 ) (dirty []string, err error) {
+	return m.DeleteWithOptions(ctx, id, DeleteOptions{Force: force}, beforeDestructive)
+}
+
+// DeleteOptions selects what a delete may discard.
+type DeleteOptions struct {
+	Force bool
+	// KeepCommits is for deletions nobody confirmed against the workspace's
+	// commits. The delete keeps a branch it would otherwise remove when that
+	// would leave commits unreachable. It fails, keeping the workspace, when a
+	// detached HEAD holds them or a rebase or merge is in progress.
+	KeepCommits bool
+}
+
+// DeleteWithOptions is Delete with a choice of what it may discard.
+func (m *Manager) DeleteWithOptions(
+	ctx context.Context, id string, opts DeleteOptions,
+	beforeDestructive func(context.Context) error,
+) (dirty []string, err error) {
+	force := opts.Force
 	ws, err := m.db.GetWorkspace(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get workspace: %w", err)
@@ -3644,6 +3674,17 @@ func (m *Manager) Delete(
 			return nil, refsErr
 		}
 	}
+	if opts.KeepCommits && !ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws) {
+		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
+		if err != nil {
+			return nil, fmt.Errorf("find workspace repository: %w", err)
+		}
+		if ok {
+			if _, err := m.keepBranchOnDelete(ctx, repository, ws); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	if beforeDestructive != nil {
 		if err := beforeDestructive(ctx); err != nil {
@@ -3658,7 +3699,7 @@ func (m *Manager) Delete(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before, opts.KeepCommits); err != nil {
 		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
 			return late.files, nil
 		}
@@ -3852,7 +3893,7 @@ func (m *Manager) markRetryStarted(
 // cleanupWorkspaceArtifactsForDelete takes the removedRefs read before the
 // delete stopped anything. A nil before forces the removal.
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace, before map[string]string,
+	ctx context.Context, ws *Workspace, before map[string]string, keepCommits bool,
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
 		return err
@@ -3885,12 +3926,25 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	}
 
 	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws, before)
+		branches := workspaceRemovalBranches(ws, ws.WorkspaceBranch)
+		if keepCommits {
+			keepBranch, err := m.keepBranchOnDelete(ctx, gitDir, ws)
+			if err != nil {
+				return err
+			}
+			if keepBranch && len(branches) > 0 {
+				slog.Info("keeping the branch of a deleted workspace: nothing else is known to hold its commits",
+					"workspace_id", ws.ID, "branch", branches[0].Name, "repository", gitDir)
+				branches = nil
+			}
+		}
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws, before, branches)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	ctx context.Context, scope *worktree.Scope, ws *Workspace, before map[string]string,
+	branches []managed.BranchRemoval,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
@@ -3899,7 +3953,6 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	if state.Symlink {
 		return nil
 	}
-	branches := workspaceRemovalBranches(ws, ws.WorkspaceBranch)
 	for i := range branches {
 		// Removal keeps a branch that moved after the delete started.
 		branches[i].ExpectedOID = before["refs/heads/"+branches[i].Name]

@@ -25,10 +25,12 @@ import (
 )
 
 func TestArchiveCommandE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"), "KENN_FORGE_ARCHIVE_E2E_TOKEN=archive-e2e-token")
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	host := "gitlab.example"
@@ -81,10 +83,7 @@ token_env = "KENN_FORGE_ARCHIVE_E2E_TOKEN"
 	daemon := procutil.Command(bin, "serve", "--config", cfgPath)
 	daemon.Stdout = os.Stderr
 	daemon.Stderr = os.Stderr
-	daemon.Env = append(os.Environ(),
-		"KENN_FORGE_LOG_LEVEL=warn",
-		"KENN_FORGE_ARCHIVE_E2E_TOKEN=archive-e2e-token",
-	)
+	daemon.Env = env
 	require.NoError(daemon.Start())
 	daemonStopped := false
 	t.Cleanup(func() {
@@ -115,7 +114,7 @@ token_env = "KENN_FORGE_ARCHIVE_E2E_TOKEN"
 
 	run := func(args ...string) (string, string, int) {
 		cmd := procutil.Command(bin, append([]string{"archive"}, args...)...)
-		cmd.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+		cmd.Env = env
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

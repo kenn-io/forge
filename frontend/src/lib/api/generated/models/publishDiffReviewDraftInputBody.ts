@@ -7,4 +7,5 @@ export interface PublishDiffReviewDraftInputBody {
   readonly $schema?: string;
   action: string;
   body?: string;
+  expected_head_sha?: string;
 }

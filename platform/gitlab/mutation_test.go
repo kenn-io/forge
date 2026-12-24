@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -499,8 +500,8 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 				Body string `json:"body"`
 			}
 			decodeBody(t, r, &payload)
-			assert.Equal("ship it", payload.Body)
-			writeJSON(w, `{"id": 9002, "body": "ship it", "author": {"username": "ada"}}`)
+			assert.Equal("    make ship", payload.Body)
+			writeJSON(w, `{"id": 9002, "body": "    make ship", "author": {"username": "ada"}}`)
 		case "/api/v4/projects/42/merge_requests/7/approve":
 			approveSeen = true
 			assert.Equal(http.MethodPost, r.Method)
@@ -511,7 +512,7 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 			assert.Equal("reviewed-head", payload.SHA)
 			writeJSON(w, `{"approved": true, "updated_at": "2026-06-01T10:00:00Z"}`)
 		case "/api/v4/user":
-			writeJSON(w, `{"id": 1, "username": "ada"}`)
+			assert.Fail("unexpected user lookup")
 		default:
 			http.NotFound(w, r)
 		}
@@ -519,50 +520,71 @@ func TestGitLabApproveMergeRequestPostsNoteAndApproves(t *testing.T) {
 	defer server.Close()
 
 	event, err := newTestClient(t, server.URL).ApproveMergeRequest(
-		t.Context(), projectRef(), 7, " ship it ", "reviewed-head",
+		t.Context(), projectRef(), 7, "    make ship", "reviewed-head",
 	)
 	require.NoError(err)
 	assert.True(noteSeen)
 	assert.True(approveSeen)
-	assert.Equal("review", event.EventType)
-	assert.Equal("approved", event.Summary)
-	assert.Equal("ada", event.Author)
-	// The body lives on the posted note, which sync imports as its own
-	// comment; keeping it off the approval event avoids duplicate text.
-	assert.Empty(event.Body)
-	assert.Equal(
-		"gitlab:gitlab.example.com:group/project:mr:7:approval:ada",
-		event.DedupeKey,
-	)
+	assert.Empty(event)
 }
 
-func TestGitLabApproveMergeRequestReportsNotePostedWhenApprovalFails(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	var noteSeen bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func newApproval401Server(t *testing.T, approved, allowNote, lookupFails bool) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if allowNote && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/notes" {
+			writeJSON(w, `{"id":9002}`)
+			return
+		}
 		switch r.URL.EscapedPath() {
-		case "/api/v4/projects/42/merge_requests/7/notes":
-			noteSeen = true
-			writeJSON(w, `{"id": 9002, "body": "ship it", "author": {"username": "ada"}}`)
 		case "/api/v4/projects/42/merge_requests/7/approve":
-			http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
+			http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+		case "/api/v4/projects/42/merge_requests/7/approvals":
+			if lookupFails {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, fmt.Sprintf(`{"user_has_approved":%t}`, approved))
 		default:
+			assert.Failf(t, "unexpected request", "%s %s", r.Method, r.URL)
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
+}
 
-	_, err := newTestClient(t, server.URL).ApproveMergeRequest(
-		t.Context(), projectRef(), 7, "ship it", "",
-	)
-	require.Error(err)
-	assert.True(noteSeen)
-	assert.Contains(err.Error(), "review comment was posted but the approval failed")
-	var platformErr *platform.Error
-	require.ErrorAs(err, &platformErr)
-	assert.Equal(platform.ErrCodePermissionDenied, platformErr.Code)
-	assert.Equal("gitlab.example.com", platformErr.PlatformHost)
+func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
+	for _, tc := range []struct {
+		name, body            string
+		approved, lookupFails bool
+	}{
+		{"already approved", "", true, false},
+		{"already approved with comment", "ship it", true, false},
+		{"not approved by this user", "", false, false},
+		{"approval lookup failed with comment", "ship it", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newApproval401Server(t, tc.approved, tc.body != "", tc.lookupFails)
+			defer server.Close()
+
+			_, err := newTestClient(t, server.URL).ApproveMergeRequest(t.Context(), projectRef(), 7, tc.body, "")
+			require.Error(t, err)
+			var platformErr *platform.Error
+			require.ErrorAs(t, err, &platformErr)
+			assert.Equal(t, "gitlab.example.com", platformErr.PlatformHost)
+			if !tc.approved {
+				assert.Equal(t, platform.ErrCodePermissionDenied, platformErr.Code)
+				if tc.body != "" {
+					assert.Contains(t, err.Error(), "review comment was posted, then the approve request returned an error")
+				}
+				return
+			}
+			assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
+			want := "conflict for gitlab/gitlab.example.com: you already approved this merge request"
+			if tc.body != "" {
+				want = "review comment was posted, then the approve request returned an error; retrying will repeat the comment: " + want
+			}
+			assert.Equal(t, want, err.Error())
+		})
+	}
 }
 
 func TestGitLabApproveMergeRequestSkipsNoteForEmptyBody(t *testing.T) {
@@ -577,9 +599,7 @@ func TestGitLabApproveMergeRequestSkipsNoteForEmptyBody(t *testing.T) {
 		case "/api/v4/projects/42/merge_requests/7/approve":
 			writeJSON(w, `{"approved": true}`)
 		case "/api/v4/user":
-			// Attribution lookup failures must not fail the approval. A 403
-			// keeps the SDK from retrying with backoff the way a 5xx would.
-			http.Error(w, "forbidden", http.StatusForbidden)
+			assert.Fail("unexpected user lookup")
 		default:
 			http.NotFound(w, r)
 		}
@@ -591,8 +611,7 @@ func TestGitLabApproveMergeRequestSkipsNoteForEmptyBody(t *testing.T) {
 	)
 	require.NoError(err)
 	assert.False(noteSeen)
-	assert.Equal("review", event.EventType)
-	assert.Empty(event.Author)
+	assert.Empty(event)
 }
 
 func TestGitLabApproveMergeRequestRejectsStaleHeadBeforePostingNote(t *testing.T) {

@@ -275,6 +275,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let hasPendingSearchDraft = false;
   let pendingSearchDraft: string | undefined;
   let authorFilter = $state<string | undefined>(undefined);
+  let authorNames = $state.raw<Record<string, string>>({});
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
   let authorsError = $state<string | null>(null);
@@ -954,19 +955,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  // The author list is read only once a picker asks for it. It gains a name only
+  const authorLabel = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
+
+  // The author list is read when a picker or selected author needs it. It gains a name only
   // when someone new authors an item in the scope, so it is then read once per
   // repository and time range: on the ask, a scope change, or a retry after a
   // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
-      if (!authorsRequested) return Effect.void;
+      if (!authorsRequested && !authorFilter) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;
 
       // Refreshes and retries keep the picker usable until its repo or range changes.
       if (scopeKey !== authorCandidatesScopeKey) {
+        authorNames = {};
         authorCandidates = null;
         authorCandidatesScopeKey = scopeKey;
       }
@@ -982,6 +986,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             if (version !== authorRequestVersion) return;
+            authorNames = response.display_names ?? {};
             authorCandidates = response.authors ?? [];
             authorsLoading = false;
           }),
@@ -1709,7 +1714,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const snapshotCursor = activityEventCursor;
     const baseParams = buildParams();
     baseParams.projection = "events";
-    baseParams.limit = 500;
+    baseParams.limit = ACTIVITY_SAFETY_CAP;
     baseParams.at_or_before = snapshotCursor;
     const isCurrentRequest = () =>
       requestGeneration === pagedActivityGeneration &&
@@ -2202,6 +2207,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getActivitySearch,
     getActivityAuthor,
     getActivityAuthors,
+    authorLabel,
     isActivityAuthorsLoading,
     getActivityAuthorsError,
     getTimeRange,

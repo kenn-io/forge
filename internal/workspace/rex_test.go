@@ -17,6 +17,7 @@ import (
 )
 
 func TestRexShellChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
+	t.Parallel()
 	m := newTestManager(t, openTestDB(t), t.TempDir())
 	require.Equal(t, TerminalBackendTmux, m.PreferredTerminalBackend())
 	seedRepo(t, m.db, "github.com", "acme", "widget")
@@ -34,6 +35,7 @@ func TestRexShellChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
 }
 
 func TestRexShellOutageRetainsOwnedBlock(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := openTestDB(t)
 	m := newTestManager(t, d, t.TempDir())
@@ -67,6 +69,7 @@ func TestRexShellOutageRetainsOwnedBlock(t *testing.T) {
 // Reproduce a lost create reply using two real Rex connections. The second
 // manager only knows the request key and socket. The server has no cached retry result.
 func TestLiveRexRecoversUnrecordedCreate(t *testing.T) {
+	t.Parallel()
 	socket := os.Getenv("KENN_FORGE_LIVE_REX_SOCKET")
 	if socket == "" {
 		t.Skip("requires a disposable Rex server")
@@ -131,6 +134,7 @@ func TestLiveRexRecoversUnrecordedCreate(t *testing.T) {
 // once so setup and retry exercise the same unconfirmed-create state as a
 // dropped reply, with a live process still using the checkout.
 func TestLiveRexSetupKeepsCheckoutUntilReceiptRecovered(t *testing.T) {
+	t.Parallel()
 	socket := os.Getenv("KENN_FORGE_LIVE_REX_SOCKET")
 	if socket == "" {
 		t.Skip("requires a disposable Rex server sharing the test filesystem")
@@ -199,6 +203,7 @@ func newRexSetupWorkspace(t *testing.T, socket string) (*Manager, *Workspace) {
 }
 
 func TestRexSetupRollsBackWhenCreateWasNotSent(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	require := require.New(t)
 	m, ws := newRexSetupWorkspace(t, filepath.Join(t.TempDir(), "offline.sock"))
@@ -221,6 +226,7 @@ func TestRexSetupRollsBackWhenCreateWasNotSent(t *testing.T) {
 }
 
 func TestLiveRexDeleteRetriesAfterLockedCheckout(t *testing.T) {
+	t.Parallel()
 	socket := os.Getenv("KENN_FORGE_LIVE_REX_SOCKET")
 	if socket == "" {
 		t.Skip("requires a disposable Rex server sharing the test filesystem")
@@ -271,6 +277,7 @@ func TestLiveRexDeleteRetriesAfterLockedCheckout(t *testing.T) {
 }
 
 func TestRexDeleteKeepsWorkspaceWhenDirtyCheckIsInconclusive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		recreatePath bool
@@ -279,6 +286,7 @@ func TestRexDeleteKeepsWorkspaceWhenDirtyCheckIsInconclusive(t *testing.T) {
 		{name: "refused create with files at checkout path", recreatePath: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			require := require.New(t)
 			socket := filepath.Join(t.TempDir(), "offline.sock")
@@ -306,6 +314,7 @@ func TestRexDeleteKeepsWorkspaceWhenDirtyCheckIsInconclusive(t *testing.T) {
 }
 
 func TestRexSessionLabelNamesTheWorkspace(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		ws   Workspace
@@ -319,12 +328,14 @@ func TestRexSessionLabelNamesTheWorkspace(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, tt.want, RexSessionLabel(&tt.ws))
 		})
 	}
 }
 
 func TestActivitySamplingCoversRexTabsAndSkipsOwnerOnlyRuntimes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := openTestDB(t)
 	m := newTestManager(t, d, t.TempDir())

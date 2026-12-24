@@ -75,3 +75,15 @@ describe("Bitbucket source links", () => {
     ).toBe(expected);
   });
 });
+
+describe("buildForgeHref", () => {
+  it("offers no link for a name that is not UTF-8", () => {
+    expect(
+      buildForgeHref(
+        { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" },
+        { type: "branch", name: "main", sha: "0123456789abcdef", stale: false },
+        "docs/caf\u0000\\xE9.md",
+      ),
+    ).toBeNull();
+  });
+});

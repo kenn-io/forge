@@ -3554,7 +3554,7 @@ func (s *Handler) DeleteWorkspace(
 		return nil, problem
 	}
 	admitted := false
-	err = s.runWorkspaceDeletion(ctx, input.ID, nil, input.Force, func(admitCtx context.Context) error {
+	err = s.runWorkspaceDeletion(ctx, input.ID, nil, workspace.DeleteOptions{Force: input.Force}, func(admitCtx context.Context) error {
 		started, err := s.db.BeginWorkspaceDeletion(admitCtx, input.ID)
 		if err != nil {
 			return err

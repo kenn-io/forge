@@ -446,6 +446,70 @@ func TestRepoBrowserTreeAssetLastChangedAndHistory(t *testing.T) {
 	assert.Contains(missingHistory.Body.String(), "not_found")
 }
 
+// A Git path is bytes, so a name can hold bytes that JSON cannot carry. The rest
+// of the directory stays readable and no returned path reaches another file.
+func TestRepoBrowserTreeKeepsNamesThatAreNotUTF8(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, work := setupRepoBrowserServer(t, "github", "github.com", "acme/widgets")
+	remote := filepath.Join(filepath.Dir(work), "remote.git")
+	// Names that a lossy or escaped spelling of the raw names could reach.
+	decoys := "M 100644 inline \"caf\\357\\277\\275.md\"\ndata 6\ndecoy\n" +
+		"M 100644 inline caf/xE9.md\ndata 6\ndecoy\n" +
+		"M 100644 inline cafxE9.md\ndata 6\ndecoy\n"
+	stream := "commit refs/heads/names\ncommitter Alice <alice@example.com> 1767225600 +0000\ndata 5\nnames\n" +
+		"M 100644 inline \"caf\\351.md\"\ndata 4\nraw\n" +
+		"M 100644 inline \"caf\\350.md\"\ndata 4\nraw\n" +
+		"M 100644 inline \"d\\351/guide.md\"\ndata 4\nraw\n" +
+		"M 100644 inline \"caf\\303\\251.md\"\ndata 4\nraw\n" +
+		"M 100644 inline guide.md\ndata 6\nguide\n" +
+		"M 160000 " + strings.Repeat("1", 40) + " vendor\n" +
+		"M 160000 " + strings.Repeat("1", 40) + " \"mod\\351\"\n" + decoys
+	_, stderr, err := gitsafe.Runner().Run(t.Context(), remote, strings.NewReader(stream), "fast-import", "--quiet")
+	require.NoError(err, string(stderr))
+
+	rr := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/tree?ref_type=branch&ref_name=names",
+	)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var tree repobrowserapi.RepoBrowserTreeResponse
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &tree), rr.Body.String())
+
+	types := make(map[string]string, len(tree.Entries))
+	for _, entry := range tree.Entries {
+		types[entry.Path] = entry.Type
+	}
+	assert.Equal(map[string]string{
+		"caf\x00\\xE9.md":     "unavailable",
+		"caf\x00\\xE8.md":     "unavailable",
+		"d\x00\\xE9/guide.md": "unavailable",
+		"café.md":             "blob",
+		"guide.md":            "blob",
+		"vendor":              "commit",
+		"mod\x00\\xE9":        "unavailable",
+		"caf\uFFFD.md":        "blob",
+		"caf/xE9.md":          "blob",
+		"cafxE9.md":           "blob",
+	}, types)
+	assert.Len(tree.Entries, 10)
+
+	for _, entry := range tree.Entries {
+		for _, read := range []string{"blob", "history"} {
+			rr := repoBrowserRequest(t, srv, http.MethodGet,
+				"/api/v1/repo/github/acme/widgets/browser/"+read+"?ref_type=branch&ref_name=names&path="+url.QueryEscape(entry.Path),
+			)
+			if entry.Type != "unavailable" {
+				want := map[string]int{"blob": http.StatusOK, "commit": http.StatusNotFound}[entry.Type]
+				assert.Equal(want, rr.Code, "%s %q", read, entry.Path)
+				continue
+			}
+			assert.Equal(http.StatusBadRequest, rr.Code, "%s %q: %s", read, entry.Path, rr.Body.String())
+			assert.Contains(rr.Body.String(), `"unsafe_path"`)
+		}
+	}
+}
+
 func TestRepoBrowserReadsSHA256Repository(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)

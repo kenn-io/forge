@@ -1,19 +1,10 @@
+import type { RepoPreviewRow } from "../../stores/settings-workflow.js";
+
 export type SortField = "name" | "pushed_at";
 export type SortDirection = "asc" | "desc";
 export type StatusFilter = "all" | "selected" | "unselected" | "already-added";
 
-export interface RepoImportRow {
-  provider: string;
-  platform_host: string;
-  owner: string;
-  name: string;
-  repo_path: string;
-  description: string | null;
-  private: boolean;
-  fork: boolean;
-  pushed_at: string | null;
-  already_configured: boolean;
-}
+export type RepoImportRow = RepoPreviewRow;
 
 export interface SortState {
   field: SortField;

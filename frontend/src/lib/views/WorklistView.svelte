@@ -242,20 +242,23 @@
     return worklistStoredRows(list.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers).map(worklistItemKey);
   }
 
-  // An agent rewrite can drop the open item. Move to the item that now takes
-  // its place in the visible order, else the one before it, else close it.
+  // An agent rewrite can drop the open item. Of the rows shown afterward, move
+  // to the one that now takes its place in the old visible order, else the one
+  // before it, else the first; with none shown, close it. The rail's effects
+  // run before the view's, so it has already reported the new list's order.
   function replacementFor(previous: Worklist, next: Worklist, removedKey: string): WorklistItem | null {
     const visible = visibleKeys(previous);
     const order = visible.includes(removedKey) ? visible : (lastOrderOf.get(removedKey) ?? visible);
-    const surviving = new Map(next.items.map((item) => [worklistItemKey(item), item]));
+    const nextVisible = visibleKeys(next);
+    const shown = new Set(nextVisible);
     const at = order.indexOf(removedKey);
-    const after = order.slice(at + 1).find((key) => surviving.has(key));
+    const after = order.slice(at + 1).find((key) => shown.has(key));
     const before = order
       .slice(0, Math.max(at, 0))
       .reverse()
-      .find((key) => surviving.has(key));
-    const key = after ?? before;
-    return key === undefined ? null : (surviving.get(key) ?? null);
+      .find((key) => shown.has(key));
+    const key = after ?? before ?? nextVisible[0];
+    return next.items.find((item) => worklistItemKey(item) === key) ?? null;
   }
 
   $effect(() => {

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,29 @@ func TestResolveDiffSnapshotSpec(t *testing.T) {
 	assert.Len(resolved.HeadOID, 40)
 	assert.True(resolved.IncludeUntracked)
 	assert.Equal(filepath.Clean(work), resolved.WorktreePath)
+}
+
+func TestFingerprintDiffSnapshotDetectsSameCommitCheckout(t *testing.T) {
+	t.Parallel()
+	work := gitfixture.DivergenceWorktree(t)
+	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+		WorktreePath: work,
+		Base:         WorktreeDiffBaseHead,
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+
+	runWorkspaceTestGit(t, work, "checkout", "-b", "other")
+	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+
+	runWorkspaceTestGit(t, work, "checkout", "--detach")
+	detached, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	require.NoError(t, err)
+	assert.NotEqual(t, second, detached)
 }
 
 func TestFingerprintDiffSnapshotDetectsDirtyContentWithoutSizeChange(t *testing.T) {
@@ -90,33 +114,36 @@ func TestFingerprintDiffSnapshotDetectsUntrackedContentChange(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
-func TestFingerprintDiffSnapshotRejectsIntermediateSymlink(t *testing.T) {
+func TestFingerprintDiffSnapshotIgnoresFilesBehindIntermediateSymlink(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	work := t.TempDir()
-	outside := t.TempDir()
+	for _, lastCommit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("last commit %t", lastCommit), func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			repo := gitfixture.NewRepository(t, false)
+			for _, body := range []string{"inside\n", "changed inside\n"} {
+				repo.Write(t, "nested/deep/tracked.txt", body)
+				repo.Stage(t, ".")
+				gitfixture.Run(t, repo.Dir, "commit", "-m", "fixture")
+			}
+			outside := t.TempDir()
+			require.NoError(os.MkdirAll(filepath.Join(outside, "deep"), 0o755))
+			require.NoError(os.RemoveAll(filepath.Join(repo.Dir, "nested")))
+			require.NoError(os.Symlink(outside, filepath.Join(repo.Dir, "nested")))
+			spec := DiffSnapshotSpec{WorktreePath: repo.Dir}
+			if lastCommit {
+				spec.FromSHA = gitfixture.SHA(t, repo.Dir, "HEAD^")
+				spec.ToSHA = gitfixture.SHA(t, repo.Dir, "HEAD")
+			}
+			first, _ := readDiffSnapshot(t, spec)
 
-	runWorkspaceTestGit(t, work, "init", "--initial-branch=main")
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
-	require.NoError(os.MkdirAll(filepath.Join(work, "nested"), 0o755))
-	require.NoError(os.WriteFile(filepath.Join(work, "nested", "tracked.txt"), []byte("inside\n"), 0o644))
-	runWorkspaceTestGit(t, work, "add", "nested/tracked.txt")
-	runWorkspaceTestGit(t, work, "commit", "-m", "fixture")
-
-	require.NoError(os.WriteFile(filepath.Join(outside, "tracked.txt"), []byte("outside\n"), 0o600))
-	require.NoError(os.RemoveAll(filepath.Join(work, "nested")))
-	require.NoError(os.Symlink(outside, filepath.Join(work, "nested")))
-
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
-		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
-	})
-	require.NoError(err)
-	require.True(ok)
-
-	_, err = FingerprintDiffSnapshot(t.Context(), resolved)
-	require.Error(err)
+			for _, name := range []string{"deep/tracked.txt", "deep/.gitattributes", ".gitattributes"} {
+				require.NoError(os.WriteFile(filepath.Join(outside, name), []byte("*.txt -diff\n"), 0o600))
+				after, _ := readDiffSnapshot(t, spec)
+				assert.Equal(t, first, after, name)
+			}
+		})
+	}
 }
 
 func TestFingerprintDiffSnapshotDetectsRepositoryAttributeChange(t *testing.T) {

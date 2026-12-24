@@ -179,6 +179,9 @@ export const ChatStateSchema = Schema.Struct({
   externalAwaitingInput: Schema.optional(Schema.NullOr(Schema.Boolean)),
   // Degraded but usable session start, such as Forge tools being unavailable.
   notices: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  agentExit: Schema.optional(Schema.String),
+  agentExitOutput: Schema.optional(Schema.String),
+  agentNoRestart: Schema.optional(Schema.Boolean),
   error: Schema.String,
   // Present when the agent answered with a JSON-RPC error; data is pretty JSON.
   errorCode: Schema.optional(Schema.NullOr(Schema.Number)),
@@ -190,6 +193,7 @@ export type ChatCommand =
   | { type: "prompt"; mode: PromptMode; text: string; id: string; images?: readonly ChatContent[] }
   | { type: "unqueue"; id: string }
   | { type: "move"; id: string; index: number }
+  | { type: "start" }
   | { type: "resume" }
   | { type: "dismiss_error" }
   | { type: "history"; beforeId: string; limit: number }

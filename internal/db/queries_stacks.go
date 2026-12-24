@@ -167,31 +167,11 @@ func (d *DB) ReplaceStackMembers(ctx context.Context, stackID int64, members []S
 
 // ListStacksWithMembers returns stacks with repo info and their members.
 // Only stacks that have at least one open member are returned.
-func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilter string) ([]StackWithRepo, map[int64][]StackMemberWithPR, error) {
+func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilters []RepoFilter) ([]StackWithRepo, map[int64][]StackMemberWithPR, error) {
 	var conds []string
 	var args []any
-	if repoFilter != "" {
-		pathKey := canonicalRepoPathKey(repoFilter)
-		if pathKey == "" || !strings.Contains(pathKey, "/") {
-			return nil, nil, fmt.Errorf("invalid repo filter %q: expected owner/name", repoFilter)
-		}
-		if strings.Count(pathKey, "/") > 1 {
-			var exists int
-			err := d.roQueryRowContext(ctx,
-				`SELECT 1 FROM forge_repos
-				 WHERE repo_path_key = ? AND lifecycle_state = 'active'
-				 LIMIT 1`,
-				pathKey,
-			).Scan(&exists)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil, fmt.Errorf("invalid repo filter %q: expected owner/name", repoFilter)
-			}
-			if err != nil {
-				return nil, nil, fmt.Errorf("validate repo filter: %w", err)
-			}
-		}
-		conds = append(conds, "r.repo_path_key = ?")
-		args = append(args, pathKey)
+	if cond := repoListFilterCondition("r", repoFilters, &args); cond != "" {
+		conds = append(conds, cond)
 	}
 	conds = append(conds, `EXISTS (
 		SELECT 1 FROM forge_stack_members sm2
@@ -210,7 +190,8 @@ func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilter string) ([]St
 
 	stackQuery := fmt.Sprintf(`
 		SELECT s.id, s.repo_id, s.base_number, s.name, s.native, s.created_at, s.updated_at,
-		       r.owner, r.name
+		       r.id, r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid,
+		       r.owner, r.name, r.repo_path, r.default_branch, r.is_private
 		FROM forge_stacks s
 		JOIN forge_repos r ON r.id = s.repo_id
 		%s
@@ -226,9 +207,11 @@ func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilter string) ([]St
 	var stackIDs []int64
 	for rows.Next() {
 		var s StackWithRepo
+		keyID, keyUUID := repositoryKeyColumns(&s.Repo.Key)
 		if err := rows.Scan(
 			&s.ID, &s.RepoID, &s.BaseNumber, &s.Name, &s.Native, &s.CreatedAt, &s.UpdatedAt,
-			&s.RepoOwner, &s.RepoName,
+			&s.Repo.ID, &s.Repo.Platform, &s.Repo.PlatformHost, keyID, keyUUID,
+			&s.Repo.Owner, &s.Repo.Name, &s.Repo.RepoPath, &s.Repo.DefaultBranch, &s.Repo.Private,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan stack: %w", err)
 		}

@@ -51,7 +51,7 @@ for backend runtime rules.
   skips failed CI.
 - PR, issue, and Activity filters are defined once in
   `frontend/src/lib/components/shared/list-filter-menus.ts` (enforced by
-  `App.list-filter-parity.browser.svelte.ts`) and applied server-side before
+  `App.list-filter-parity.*.browser.svelte.ts`) and applied server-side before
   pagination limits. Pulls, Issues, Activity, and Workspaces share one search
   grammar (`internal/db/search_query.go` and `frontend/src/lib/utils/search-query.ts`).
 - Condition filters (`Involves me`, `Unassigned`, `Draft`, `Approved`, `Merge

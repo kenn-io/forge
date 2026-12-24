@@ -12,6 +12,7 @@ import (
 )
 
 func TestRangeStopsAtConclusiveMismatch(t *testing.T) {
+	t.Parallel()
 	r := gittest.NewRepo(t, gittest.Options{InitArgs: []string{"init", "-b", "main"}, ConfigureUser: true})
 	r.Runner = gitsafe.Runner()
 	base := r.CommitFile("text", "old\n", "base")

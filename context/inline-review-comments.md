@@ -2,7 +2,7 @@
 type: Reference
 title: "Inline Review Comments"
 description: "Guidance for inline pull-request diff comments, local review drafts, published review-thread ingestion, or review controls in shared diff UI."
-generated: { by: claude-code/claude-opus-5-5, at: "2026-10-29T14:17:55Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T21:14:29Z" }
 ---
 
 # Inline Review Comments
@@ -38,8 +38,8 @@ published review-thread ingestion, or review controls in shared diff UI.
 - Public routes use provider-aware pull paths and internal draft/thread IDs; provider review, thread,
   and comment IDs stay persistence metadata unless a concrete public API need arises
   (`internal/server/pullapi/handler.go::registerReviewDraftRoutes`).
-- Published review parts appear in the selected pull request timeline, not as standalone global
-  activity rows (`internal/server/pullapi/diff_review_handlers.go::Handler.ingestDiffReviewThreads`).
+- Published diff comments appear in the pull request timeline and as comment rows in global activity,
+  search, and the Comments filter (`internal/db/queries_activity.go::activityPREventRawTypes`).
 - Provider moderation metadata lives on both thread rows and their timeline events and is committed
   atomically, so neither can clear or bypass it independently.
 - Provider publication is irreversible; follow-up thread-ingestion failures preserve the (partially)

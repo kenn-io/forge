@@ -246,7 +246,6 @@ func (s *Server) wireHandlers() {
 	s.activityapi.ResolveSearchTeams = s.repoapi.EnsureSearchTeamsCached
 	s.activityapi.RunBackground = s.streamapi.RunBackground
 	s.activityapi.ToRepoSummaryResponse = s.repoapi.ToRepoSummaryResponse
-	s.activityapi.WorkspaceActivityRepositoryIdentities = s.providerapi.WorkspaceActivityRepositoryIdentities
 	s.activityapi.WorkspaceActivityResponse = s.itemapi.WorkspaceActivityResponse
 	s.archiveapi.RequireSync = s.activityapi.RequireSync
 	s.authapi.FilterConfiguredRepos = s.repoapi.FilterConfiguredRepos

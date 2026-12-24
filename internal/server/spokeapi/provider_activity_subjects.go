@@ -1,6 +1,7 @@
 package spokeapi
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 
@@ -52,7 +53,6 @@ func (identity FederationActivitySubjectIdentity) Provider() providerplane.ItemI
 
 func WorkspaceActivitySubjectIdentities(
 	snapshot workspaceapi.WorkspaceSubjectSnapshot,
-	repositories map[int64]platform.RepositoryIdentity,
 ) (map[db.WorkspaceSubjectKey]providerplane.ItemIdentity, []providerplane.ItemIdentity) {
 	capacity := len(snapshot.Subjects) + len(snapshot.OwnReferences)
 	byKey := make(map[db.WorkspaceSubjectKey]providerplane.ItemIdentity, capacity)
@@ -79,13 +79,13 @@ func WorkspaceActivitySubjectIdentities(
 		identities = append(identities, identity)
 	}
 	for key := range snapshot.Subjects {
-		appendIdentity(key, repositories[key.RepoID])
+		appendIdentity(key, snapshot.Repositories[key.RepoID])
 	}
 	for key := range snapshot.OwnReferences {
 		if _, ok := byKey[key]; ok {
 			continue
 		}
-		appendIdentity(key, repositories[key.RepoID])
+		appendIdentity(key, snapshot.Repositories[key.RepoID])
 	}
 	return byKey, identities
 }
@@ -161,8 +161,9 @@ func (s *HubProviderSource) ApplyHubActivitySubjectState(
 		if workspace.MRState != nil {
 			activity.Subject.State = *workspace.MRState
 		}
-		if workspace.ItemAuthor != nil {
-			activity.Subject.Author = *workspace.ItemAuthor
+		if workspace.ItemAuthor != nil && (*workspace.ItemAuthor != activity.Subject.AuthorID || workspace.ItemAuthorDisplayName != nil) {
+			activity.Subject.AuthorID = *workspace.ItemAuthor
+			activity.Subject.Author = *cmp.Or(workspace.ItemAuthorDisplayName, workspace.ItemAuthor)
 		}
 		if keys[index].ItemType == db.WorkspaceItemTypePullRequest && workspace.MRIsDraft != nil {
 			activity.Subject.IsDraft = *workspace.MRIsDraft

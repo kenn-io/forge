@@ -796,7 +796,7 @@
                 diffHeadSHA={reviewHeadSHA}
                 lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
-                {reviewThreads}
+                reviewThreads={scopeKind === "head" ? reviewThreads : []}
                 virtualizer={diffVirtualizer}
               />
             {/each}

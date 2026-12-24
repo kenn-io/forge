@@ -20,8 +20,7 @@ export interface MutationCallbacks {
   readonly onFailure?: (message: string) => void;
   readonly onSettled?: () => void;
   // True when the caller is already showing why a refused edit was not saved.
-  // refreshFailed: the latest state could not be re-read after the refusal.
-  readonly explainsRefusal?: (refreshFailed: boolean) => boolean;
+  readonly explainsRefusal?: () => boolean;
 }
 
 // The description a chain of unsaved edits started from. Its saves share the

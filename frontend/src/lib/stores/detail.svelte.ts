@@ -2269,7 +2269,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     message: string,
     explainsRefusal: MutationCallbacks["explainsRefusal"],
   ): void {
-    if (failure._tag === "MutationNeedsReview" && explainsRefusal?.(failure.refreshFailure !== undefined)) return;
+    if (failure._tag === "MutationNeedsReview" && explainsRefusal?.()) return;
     showFlash(message, { tone: "danger" });
   }
 

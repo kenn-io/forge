@@ -1572,13 +1572,11 @@ describe("PullDetail pending mutations across selections", () => {
     expect(view.mutation.mock.calls.filter(([path]) => !path.endsWith("/sync"))).toHaveLength(1);
   });
 
-  it("reports a failed reload after a refused tick and offers no stale text as latest", async () => {
+  it("still offers the latest description after a reload fails", async () => {
     const view = renderPendingMutations((detail) => {
       detail.merge_request.Body = "- [ ] write notes";
     });
     const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
-    const showLatest = () => screen.queryByRole("button", { name: "Show latest" });
-    const failed = "The description changed, but the latest version could not be loaded.";
     await screen.findByRole("heading", { name: "Pull request 1" });
     await fireEvent.click(await screen.findByRole("checkbox"));
     await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
@@ -1591,20 +1589,29 @@ describe("PullDetail pending mutations across selections", () => {
       error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
     });
 
-    expect(await screen.findByText(failed)).toBeTruthy();
-    expect(screen.queryByText("The description changed since you started editing.")).toBeNull();
-    expect(showLatest()).toBeNull();
-    expect(screen.getByRole("button", { name: "Save mine anyway" })).toBeTruthy();
+    // Show latest prints the last text Forge had.
+    await fireEvent.click(await screen.findByRole("button", { name: "Show latest" }));
+    expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("- [ ] write notes");
     expect(getFlashes()).toEqual([]);
 
-    view.reloads.delete(1);
+    // Pull request 2 holds the same text pull request 1 fell back to, under an outdated draft.
+    const older = { ...view.pulls[1].merge_request, Body: "Older description" };
+    typeInAnotherTab({ ...view.pulls[1], merge_request: older }, "Old draft");
     await view.rerender({ number: 2 });
     await screen.findByRole("heading", { name: "Pull request 2" });
+    await waitFor(() => expect(editor()?.value).toBe("Old draft"));
+    expect(screen.getByText("The description changed since you started editing.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show latest" })).toBeTruthy();
+
+    // A later read that works brings their text.
+    view.reloads.delete(1);
     await view.rerender({ number: 1 });
-    await waitFor(() => expect(showLatest()).toBeTruthy());
-    expect(screen.queryByText(failed)).toBeNull();
-    await fireEvent.click(showLatest()!);
-    expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit");
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Show latest" }));
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit"),
+    );
   });
 
   it("sends a draft matching the cached description on Save mine anyway", async () => {

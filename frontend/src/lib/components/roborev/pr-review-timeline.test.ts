@@ -52,12 +52,36 @@ describe("providerReviewEntry", () => {
   });
 
   it.each([
-    ["warning before verdict", "**Not fully reviewed:** part of this change was too large for a reviewer to read.\n\n**Verdict:** No fixes needed before merge.", "clean"],
-    ["reviewers before verdict", "**Reviewers:** reviewer completed.\n\n**Verdict:** Changes require fixes before merge.", "findings"],
-    ["mixed individual reviews", "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\n**Verdict:** Changes require fixes before merge.", "unknown"],
-    ["failed individual review", "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (failed)\n\nReview failed.", "unknown"],
-    ["plain individual finding", "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\nMissing input validation.", "unknown"],
-    ["code block in passing review", "**Verdict:** No fixes needed before merge.\n\n### Low\n\n- Example:\n\n```\n**Verdict:** Changes require fixes before merge.\n```", "clean"],
+    [
+      "warning before verdict",
+      "**Not fully reviewed:** part of this change was too large for a reviewer to read.\n\n**Verdict:** No fixes needed before merge.",
+      "clean",
+    ],
+    [
+      "reviewers before verdict",
+      "**Reviewers:** reviewer completed.\n\n**Verdict:** Changes require fixes before merge.",
+      "findings",
+    ],
+    [
+      "mixed individual reviews",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\n**Verdict:** Changes require fixes before merge.",
+      "unknown",
+    ],
+    [
+      "failed individual review",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (failed)\n\nReview failed.",
+      "unknown",
+    ],
+    [
+      "plain individual finding",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\nMissing input validation.",
+      "unknown",
+    ],
+    [
+      "code block in passing review",
+      "**Verdict:** No fixes needed before merge.\n\n### Low\n\n- Example:\n\n```\n**Verdict:** Changes require fixes before merge.\n```",
+      "clean",
+    ],
     ["mid-line quote", "- The parser reads **Verdict:** Changes require fixes before merge.", "unknown"],
   ])("handles %s", (_, review, verdict) => {
     const body = "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n" + review;
@@ -67,7 +91,11 @@ describe("providerReviewEntry", () => {
   it("ignores a failing verdict quoted in a folded nit", () => {
     const body =
       "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No fixes needed before merge.\n\n<details><summary>Nits</summary>\n\n> **Verdict:** Changes require fixes before merge.\n\n</details>";
-    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({ verdict: "clean", findings: 0, verdictStated: true });
+    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({
+      verdict: "clean",
+      findings: 0,
+      verdictStated: true,
+    });
   });
 
   it("reads a clean combined review", () => {

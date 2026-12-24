@@ -12,7 +12,6 @@ import {
 
 describe("renderMarkdown task lists", () => {
   it.each([
-    ["gitlab", "git/group/project/-/issues/42", "/uploads/abc/build.log", "/git/group/project/uploads/abc/build.log"],
     ["gitea", "group/project/issues/42", "/attachments/u1", "/attachments/u1"],
     ["forgejo", "group/project/pulls/42", "/attachments/u1", "/attachments/u1"],
   ])("opens %s attachment links on the provider", (provider, item, path, expected) => {
@@ -633,6 +632,14 @@ describe("markdown video", () => {
     container.innerHTML = html;
     return [...container.querySelectorAll("video")];
   }
+
+  it.each([
+    ["/uploads/abc/build.log", "/group/project/uploads/abc/build.log"],
+    ["/-/project/42/uploads/abc/build.log", "/-/project/42/uploads/abc/build.log"],
+  ])("opens GitLab upload links at %s", (path, expected) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log)`, gitlabRepo);
+    expect(html).toContain(`href="https://gitlab.com${expected}?download=1#log"`);
+  });
 
   it("keeps a raw GitHub attachment video as a proxied player without autoplay", () => {
     const html = renderMarkdownSync(`<video src="${attachment}" autoplay></video>`, githubRepo);

@@ -25,6 +25,7 @@
     file: DiffFile;
     provider: string;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -42,6 +43,7 @@
     file,
     provider,
     platformHost,
+    itemURL,
     owner,
     name,
     repoPath,
@@ -53,7 +55,7 @@
     diffHeadSHA,
     onreply,
   }: Props = $props();
-  const repoContext = $derived({ provider, platformHost, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
   const { diff: diffStore } = getStores();
 
   type ReviewThreadPlacement = {
@@ -345,7 +347,7 @@
   {:else if preview}
     {#if kind === "markdown"}
       <div class="diff-rich-preview markdown-body">
-        <MarkdownHtml raw={text} repo={{ provider, platformHost, owner, name, repoPath }} />
+        <MarkdownHtml raw={text} repo={repoContext} />
       </div>
     {:else if kind === "image"}
       <ImagePreview src={dataURL} alt={file.path} />

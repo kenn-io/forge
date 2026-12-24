@@ -26,10 +26,10 @@ import {
 } from "../api/generated/repositories/repositories.js";
 import {
   canonicalProvider,
-  providerDefaultHost,
   providerHostRouteParams,
   providerRouteParams,
   providerUsesHostRoute,
+  resolvedPlatformHost,
 } from "../api/provider-routes.js";
 import { configuredAPIPath } from "../api/runtime-base.js";
 import { itemReferenceAnchorAttributes, parseProviderItemURL } from "./item-reference.js";
@@ -490,7 +490,7 @@ function isGitHubAttachment(source: string, repo: RepoContext): boolean {
   } catch {
     return false;
   }
-  const host = repo.platformHost?.trim() || "github.com";
+  const host = resolvedPlatformHost(repo.provider, repo.platformHost);
   if (url.protocol !== "https:" || url.host.toLowerCase() !== host.toLowerCase() || url.search) return false;
   const segments = url.pathname.split("/").slice(1);
   if (segments.length === 3 && segments[0] === "user-attachments" && segments[1] === "assets") return !!segments[2];
@@ -583,20 +583,12 @@ function normalizeMarkdownVideos(root: HTMLElement): void {
 
 function attachmentURL(source: string, repo: RepoContext): string | null {
   const provider = canonicalProvider(repo.provider);
-  if (provider === "gitlab") {
-    if (!source.startsWith("/uploads/")) return null;
-  } else if (provider === "gitea" || provider === "forgejo") {
-    if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
-  } else {
-    return null;
-  }
-  const host = repo.platformHost?.trim() || providerDefaultHost(provider);
+  if (provider === "gitlab") return gitLabUploadURL(source, repo)?.toString() ?? null;
+  if (provider !== "gitea" && provider !== "forgejo") return null;
+  if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
+  const host = resolvedPlatformHost(provider, repo.platformHost);
   const item = repo.itemURL ? URL.parse(repo.itemURL) : null;
   const origin = item && (item.protocol === "http:" || item.protocol === "https:") ? item.origin : `https://${host}`;
-  if (provider === "gitlab") {
-    const project = item?.pathname.match(/^(.+)\/-\/(?:issues|merge_requests)\/\d+\/?$/)?.[1];
-    return origin + (project ?? `/${repo.repoPath}`) + source;
-  }
   return source.startsWith("/") ? origin + source : `${origin}/${repo.repoPath}/${source}`;
 }
 
@@ -731,7 +723,7 @@ function proxiedMarkdownImageSource(source: string, repo: RepoContext): string |
     } else {
       url = new URL(source);
       if (url.protocol !== "https:") return null;
-      if (!isProxiedGitHubImage(url, repo.platformHost?.trim() || "github.com", repo.repoPath)) return null;
+      if (!isProxiedGitHubImage(url, resolvedPlatformHost(repo.provider, repo.platformHost), repo.repoPath)) return null;
     }
     const params = { source: url.toString() };
     return configuredAPIPath(
@@ -768,7 +760,7 @@ function isProxiedGitHubImage(url: URL, host: string, repoPath: string): boolean
 // the platform host. Images and videos share this rule, and so does the
 // server (platform/gitlab/markdown_images.go).
 function gitLabUploadURL(source: string, repo: RepoContext): URL | null {
-  const host = repo.platformHost?.trim() || "gitlab.com";
+  const host = resolvedPlatformHost(repo.provider, repo.platformHost);
   const path = source.replace(/^\//, "");
   let absolute = source;
   if (path.startsWith("uploads/")) absolute = `https://${host}/${repo.repoPath}/${path}`;

@@ -2797,6 +2797,7 @@
         <DiffFilesLayout
           {provider}
           {platformHost}
+          itemURL={pr.URL}
           {owner}
           {name}
           {repoPath}

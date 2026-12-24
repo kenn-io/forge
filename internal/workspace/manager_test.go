@@ -3320,7 +3320,7 @@ func TestSetupUsesManagedCloneForForkPRWithConfiguredWorktreeBasePath(t *testing
 		branch   = "fork/thing"
 	)
 	repoID := reposeed.GitHubRepo(t, d, host, owner, name)
-	remote, pullSHA := setupRemoteForForkPRWorktreeTest(
+	remote, pullSHA := gitfixture.ForkPullRemote(
 		t, branch, prNumber,
 	)
 	reposeed.PullRequestFrom(
@@ -5770,45 +5770,6 @@ func setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
 		"https://"+platformHost+"/forker/widget.git",
 	)
 	return repo, remote, platformHost
-}
-
-func setupRemoteForForkPRWorktreeTest(
-	t *testing.T, branch string, prNumber int,
-) (remote, pullSHA string) {
-	t.Helper()
-	dir := t.TempDir()
-	work := filepath.Join(dir, "work")
-	remote = filepath.Join(dir, "remote.git")
-	runWorkspaceTestGit(t, dir, "init", "--initial-branch=main", work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
-	runWorkspaceTestGit(t, work, "remote", "add", "origin", remote)
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
-
-	originSHA := strings.TrimSpace(string(runWorkspaceTestGit(
-		t, work, "rev-parse", "HEAD",
-	)))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "fork.txt"), []byte("fork\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "fork head")
-	pullSHA = strings.TrimSpace(string(runWorkspaceTestGit(
-		t, work, "rev-parse", "HEAD",
-	)))
-	require.NotEqual(t, originSHA, pullSHA)
-	runWorkspaceTestGit(
-		t, work, "push", "origin",
-		pullSHA+":refs/heads/"+branch,
-		pullSHA+":refs/pull/"+strconv.Itoa(prNumber)+"/head",
-	)
-	return remote, pullSHA
 }
 
 func configureSameRepoPRRefs(

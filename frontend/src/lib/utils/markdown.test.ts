@@ -11,6 +11,24 @@ import {
 } from "./markdown.js";
 
 describe("renderMarkdown task lists", () => {
+  it.each([
+    ["gitlab", "git/group/project/-/issues/42", "/uploads/abc/build.log", "/git/group/project/uploads/abc/build.log"],
+    ["gitea", "group/project/issues/42", "/attachments/u1", "/attachments/u1"],
+    ["forgejo", "group/project/pulls/42", "/attachments/u1", "/attachments/u1"],
+  ])("opens %s attachment links on the provider", (provider, item, path, expected) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log) [other](/docs/readme)`, {
+      provider,
+      platformHost: "git.example",
+      itemURL: `http://git.example/${item}`,
+      owner: "group",
+      name: "project",
+      repoPath: "group/project",
+    });
+
+    expect(html).toContain(`href="http://git.example${expected}?download=1#log"`);
+    expect(html).toContain('href="/docs/readme"');
+  });
+
   it("proxies private GitHub attachment images through the repo-scoped API", async () => {
     const source = "https://github.com/user-attachments/assets/11111111-2222-3333-4444-555555555555";
     const html = await renderMarkdown(`<img width="1440" height="1000" alt="Project list" src="${source}" />`, {

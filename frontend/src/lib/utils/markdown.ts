@@ -582,10 +582,21 @@ function normalizeMarkdownVideos(root: HTMLElement): void {
 }
 
 function attachmentURL(source: string, repo: RepoContext): string | null {
-  if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
-  const host = repo.platformHost?.trim() || providerDefaultHost(canonicalProvider(repo.provider));
+  const provider = canonicalProvider(repo.provider);
+  if (provider === "gitlab") {
+    if (!source.startsWith("/uploads/")) return null;
+  } else if (provider === "gitea" || provider === "forgejo") {
+    if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
+  } else {
+    return null;
+  }
+  const host = repo.platformHost?.trim() || providerDefaultHost(provider);
   const item = repo.itemURL ? URL.parse(repo.itemURL) : null;
   const origin = item && (item.protocol === "http:" || item.protocol === "https:") ? item.origin : `https://${host}`;
+  if (provider === "gitlab") {
+    const project = item?.pathname.match(/^(.+)\/-\/(?:issues|merge_requests)\/\d+\/?$/)?.[1];
+    return origin + (project ?? `/${repo.repoPath}`) + source;
+  }
   return source.startsWith("/") ? origin + source : `${origin}/${repo.repoPath}/${source}`;
 }
 
@@ -669,7 +680,7 @@ function getMarkdownPurifier(): DOMPurifyInstance {
     markdownPurifier = DOMPurify();
     markdownPurifier.setConfig({ ADD_ATTR: MARKDOWN_ALLOWED_ATTRS, RETURN_DOM: true });
     markdownPurifier.addHook("uponSanitizeAttribute", shikiStyleSanitizer);
-    markdownPurifier.addHook("uponSanitizeAttribute", markdownImageSourceSanitizer);
+    markdownPurifier.addHook("uponSanitizeAttribute", markdownURLSanitizer);
     markdownPurifier.addHook("uponSanitizeAttribute", taskIndexSanitizer);
   }
   return markdownPurifier;
@@ -692,13 +703,20 @@ const taskIndexSanitizer: UponSanitizeAttributeHook = (_node, data) => {
   else data.keepAttr = false;
 };
 
-const markdownImageSourceSanitizer: UponSanitizeAttributeHook = (node, data) => {
-  if (data.attrName !== "src" || node.tagName.toLowerCase() !== "img" || !renderState.repo) return;
-  const provider = canonicalProvider(renderState.repo.provider);
-  const source = provider === "gitea" || provider === "forgejo"
-    ? attachmentURL(data.attrValue, renderState.repo)
-    : proxiedMarkdownImageSource(data.attrValue, renderState.repo);
-  if (source) data.attrValue = source;
+const markdownURLSanitizer: UponSanitizeAttributeHook = (node, data) => {
+  const repo = renderState.repo;
+  if (!repo) return;
+  const tag = node.tagName.toLowerCase();
+  if (data.attrName === "href" && tag === "a") {
+    data.attrValue = attachmentURL(data.attrValue, repo) ?? data.attrValue;
+  } else if (data.attrName === "src" && tag === "img") {
+    const provider = canonicalProvider(repo.provider);
+    const source =
+      provider === "gitea" || provider === "forgejo"
+        ? attachmentURL(data.attrValue, repo)
+        : proxiedMarkdownImageSource(data.attrValue, repo);
+    if (source) data.attrValue = source;
+  }
 };
 
 function proxiedMarkdownImageSource(source: string, repo: RepoContext): string | null {

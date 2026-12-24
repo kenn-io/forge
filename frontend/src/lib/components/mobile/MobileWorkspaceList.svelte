@@ -9,11 +9,9 @@
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import { Effect, Schedule, Stream } from "effect";
+  import { Effect, Stream } from "effect";
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
-  import { configuredAPIPath } from "../../api/runtime-base.js";
-  import { getStreamEventsUrl } from "../../api/generated/system/system.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
   import { ProblemCodes } from "../../api/problems.js";
   import {
@@ -27,7 +25,7 @@
   import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
-  import { eventSourceStream } from "../../browser/event-source.js";
+  import { workspaceEventStream } from "../terminal/workspace-event-stream.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -78,7 +76,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail, settings, pinnedFilters } = getStores();
+  const { events, detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -497,9 +495,13 @@
   });
 
   onMount(() => {
-    const events = eventSourceStream(configuredAPIPath(getStreamEventsUrl()), "workspace_status").pipe(
-      Stream.retry(Schedule.exponential("1 second").pipe(Schedule.jittered)),
-      Stream.catch(() => Stream.empty),
+    const workspaceEvents = workspaceEventStream(events.subscribeWorkspaceEvents).pipe(
+      Stream.filter((signal) =>
+        signal._tag === "Status" ||
+        signal._tag === "Open" ||
+        signal._tag === "ReconnectStale" ||
+        signal._tag === "Associated"
+      ),
     );
     const execution = appRuntime.runCommand(
       Effect.scoped(
@@ -507,7 +509,7 @@
           const workflow = yield* WorkspaceListWorkflow;
           if (workflow.snapshot) applySnapshot(workflow.snapshot);
           yield* workflow.claim(refreshOwner, refreshWorkspaces.request);
-          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents: events });
+          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents });
         }),
       ),
       {

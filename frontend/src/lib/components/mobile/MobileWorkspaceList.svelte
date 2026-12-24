@@ -9,7 +9,7 @@
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import { Effect, Stream } from "effect";
+  import { Effect } from "effect";
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
@@ -25,7 +25,7 @@
   import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
-  import { workspaceEventStream } from "../terminal/workspace-event-stream.js";
+  import { workspaceListEventStream } from "../terminal/workspace-event-stream.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -495,14 +495,7 @@
   });
 
   onMount(() => {
-    const workspaceEvents = workspaceEventStream(events.subscribeWorkspaceEvents).pipe(
-      Stream.filter((signal) =>
-        signal._tag === "Status" ||
-        signal._tag === "Open" ||
-        signal._tag === "ReconnectStale" ||
-        signal._tag === "Associated"
-      ),
-    );
+    const workspaceEvents = workspaceListEventStream(events.subscribeWorkspaceEvents);
     const execution = appRuntime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {

@@ -475,14 +475,18 @@ describe("createEventsStore connection lifecycle", () => {
   it("waits for a background tab to become visible before connecting", async () => {
     const visibility = makeManualDocumentVisibility(false);
     const waiting = vi.fn();
-    start(createEventsStore(), {
+    const onReconnectStale = vi.fn(() => Effect.void);
+    start(createEventsStore({ onReconnectStale }), {
       ...visibility,
       untilVisible: Effect.sync(waiting).pipe(Effect.andThen(visibility.untilVisible)),
     });
     await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
     expect(instances).toHaveLength(0);
     visibility.show();
-    await awaitSource();
+    const source = await awaitSource();
+    expect(onReconnectStale).not.toHaveBeenCalled();
+    emit(source, "open", {});
+    await vi.waitFor(() => expect(onReconnectStale).toHaveBeenCalledOnce());
   });
 
   it("disconnects while hidden and resumes from the last event on return", async () => {

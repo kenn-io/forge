@@ -15,6 +15,7 @@ import type { IssuesStoreOptions } from "./stores/issues.svelte.js";
 import type { DetailStoreOptions } from "./stores/detail.svelte.js";
 import type { ActivityStoreOptions } from "./stores/activity.svelte.js";
 import type { DiffStoreOptions } from "./stores/diff.svelte.js";
+import { forgetDeferredMerge, reconcileDeferredMerges } from "./stores/pull-merges.svelte.js";
 import { createPullsStore } from "./stores/pulls.svelte.js";
 import { createIssuesStore } from "./stores/issues.svelte.js";
 import { createDetailStore } from "./stores/detail.svelte.js";
@@ -312,15 +313,32 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       : Effect.void;
   }
 
+  function reportDeferredMerge(
+    ref: PullRequestRouteRef,
+    status: "merged" | "queued" | "failed",
+    error?: string,
+    warning?: string,
+  ) {
+    const pull = `${ref.owner}/${ref.name}#${ref.number}`;
+    if (status === "failed") errorCb?.(`Deferred merge for ${pull} failed: ${error ?? "checks did not pass"}`, ref);
+    else if (status === "queued") notificationCb?.(`${pull} was added to the merge queue after CI passed.`);
+    else if (warning) warningCb?.(`${pull} merged, but the workspace was not pruned: ${warning}`);
+    else notificationCb?.(`${pull} merged after CI passed.`);
+  }
+
   function reconcileProviderState() {
     return Effect.all(
       [
-        refreshVisibleData(),
+        refreshVisibleData(false),
+        gp() === "activity" || gp() === "mobile-activity"
+          ? refreshSelectedActivityDetail()
+          : detailStore.refreshActiveDetailEffect(),
         refreshRetainedActivity(),
         issuesStore.refreshActiveIssueDetailEffect(),
         syncStore.reconcileSyncStatusEffect,
         refreshWorkspaceItemSearch(),
         refreshWorklistSummaries(),
+        reconcileDeferredMerges(reportDeferredMerge),
       ],
       { concurrency: "unbounded", discard: true },
     );
@@ -433,6 +451,15 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
     onWorkflowDispatchProgress: (event) => Effect.sync(() => workflowActions.applyDispatchProgress(event)),
     onDeferredMergeCompleted: (event) =>
       Effect.gen(function* () {
+        const ref = {
+          provider: event.provider,
+          platformHost: event.platform_host,
+          repoPath: event.repo_path,
+          owner: event.owner,
+          name: event.name,
+          number: event.number,
+        };
+        forgetDeferredMerge(ref);
         const refreshes: Array<Effect.Effect<void, ProviderEventsError, AppServices>> = [
           pullsStore.reconcilePullsEffect(),
           activityStore.reconcileActivityEffect(),
@@ -455,37 +482,9 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
           );
         }
         yield* Effect.all(refreshes, { concurrency: "unbounded", discard: true });
-        yield* Effect.sync(() => {
-          if (event.status === "merged") {
-            if (event.workspace_cleanup_warning) {
-              warningCb?.(
-                `${event.owner}/${event.name}#${event.number} merged, but the workspace was not pruned: ${event.workspace_cleanup_warning}`,
-              );
-            } else {
-              notificationCb?.(`${event.owner}/${event.name}#${event.number} merged after CI passed.`);
-            }
-          } else if (event.status === "queued") {
-            notificationCb?.(
-              `${event.owner}/${event.name}#${event.number} was added to the merge queue after CI passed.`,
-            );
-          } else {
-            errorCb?.(
-              `Deferred merge for ${event.owner}/${event.name}#${event.number} failed: ${event.error ?? "checks did not pass"}`,
-              {
-                provider: event.provider,
-                platformHost: event.platform_host,
-                repoPath: event.repo_path,
-                owner: event.owner,
-                name: event.name,
-                number: event.number,
-              },
-            );
-          }
-        });
+        reportDeferredMerge(ref, event.status, event.error, event.workspace_cleanup_warning);
       }),
-    // The replay ring rolled past the client's cursor while it was
-    // disconnected. Missed events cannot be assumed to replay, so reconcile
-    // the visible view.
+    // With no cursor or an expired one, the server cannot replay missed events.
     onReconnectStale: ({ hub_connected }) =>
       hub_connected === false
         ? Effect.sync(() => syncStore.setProviderAvailable(false))

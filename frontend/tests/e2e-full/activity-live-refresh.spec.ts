@@ -675,6 +675,26 @@ test("keeps provider events active when a foreground pull query supersedes event
   }
 });
 
+test("a pull request opened in the background shows comments made before its first connection", async ({ page }) => {
+  const server = await startIsolatedE2EServer();
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    });
+    await page.goto(server.info.base_url + selectedActivityRoute);
+    await expect(page.locator(".pull-detail .body-section .markdown-body")).toBeVisible();
+    const comment = "Comment before first connection";
+    await persistActivityComment(page, server.info.base_url, comment, false);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(page.locator(".pull-detail").getByText(comment, { exact: true })).toBeVisible();
+  } finally {
+    await server.stop();
+  }
+});
+
 test("six background tabs leave room for a seventh pull request and catch up on return", async ({ page, context }) => {
   const server = await startIsolatedE2EServer();
   const setVisibility = (tab: Page, state: DocumentVisibilityState) =>

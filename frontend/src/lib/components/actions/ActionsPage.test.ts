@@ -479,7 +479,7 @@ describe("ActionsPage", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeTruthy();
   });
 
-  it("reads an open run's jobs again when the run finishes", async () => {
+  it.each(["workflow_runs_changed", "reconnect.stale"] as const)("refreshes jobs on %s", async (type) => {
     let finished = false;
     const jobs: MockRouteOverride = (request) => {
       const { pathname } = request.url;
@@ -509,7 +509,7 @@ describe("ActionsPage", () => {
     await screen.findByRole("button", { name: /Verify.*in progress/ });
     finished = true;
     const payload = { provider: "github", platform_host: "github.com", platform_repo_id: 1003 };
-    for (const listener of listeners) listener({ type: "workflow_runs_changed", payload });
+    for (const listener of listeners) listener(type === "reconnect.stale" ? { type, payload: {} } : { type, payload });
 
     expect(await screen.findByRole("button", { name: /Verify.*failure/ })).toBeTruthy();
   });

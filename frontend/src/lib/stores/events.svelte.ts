@@ -149,6 +149,7 @@ export function createEventsStore(opts: EventsStoreOptions) {
 
   const streamAttempt = Effect.gen(function* () {
     const visibility = yield* DocumentVisibility;
+    const waitedForVisibility = !visibility.visible();
     yield* visibility.untilVisible;
     lastError = null;
     const restart = yield* Deferred.make<void>();
@@ -159,6 +160,7 @@ export function createEventsStore(opts: EventsStoreOptions) {
     const hidden = yield* Effect.raceAllFirst([
       providerEventsProgram({
         url,
+        waitedForVisibility,
         onState: (state) => {
           setConnectionState(state);
           if (state === "connected") notifyWorkspaceEventSubscribers({ type: "open" });

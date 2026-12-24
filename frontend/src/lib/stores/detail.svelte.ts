@@ -59,7 +59,14 @@ import {
   type VersionedCommand,
   type BodyBase,
 } from "./ordered-mutations.js";
-import { finishPullMerge, isPullMerging as isMerging, pullMergeKey, startPullMerge } from "./pull-merges.svelte.js";
+import {
+  trackDeferredMerge,
+  forgetDeferredMerge,
+  finishPullMerge,
+  isPullMerging as isMerging,
+  pullMergeKey,
+  startPullMerge,
+} from "./pull-merges.svelte.js";
 import { createRecentDetails } from "./recent-details.js";
 import {
   repositoryKeyAllows,
@@ -953,6 +960,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
             : client.PullRequestsService.cancelDeferredMergePull({ ...providerRouteParams(ref), number }, { signal }),
         ).pipe(Effect.asVoid),
       {
+        onSuccess: () => forgetDeferredMerge({ ...ref, number }),
         onSettled: () => finishPullMerge(key),
       },
     );
@@ -1006,7 +1014,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
               : client.PullRequestsService.deferMergePull({ ...providerRouteParams(ref), number: number }, input, {
                   signal,
                 }),
-          ).pipe(Effect.asVoid)
+          ).pipe(Effect.map(() => trackDeferredMerge({ ...ref, number })))
         : executeGeneratedApiRequest("POST pull request merge", (client, signal) =>
             providerUsesHostRoute(ref)
               ? client.PullRequestsService.mergePullOnHost({ ...providerHostRouteParams(ref), number: number }, input, {

@@ -63,6 +63,8 @@ import {
 import type { QuickAction, RuntimeSession } from "../../api/types.js";
 import MobileWorkspaceTerminal from "./MobileWorkspaceTerminal.svelte";
 import MobileWorkspaceTerminalTestHarness from "./MobileWorkspaceTerminalTestHarness.svelte";
+import { loadMobileWorkspaceSession, saveMobileWorkspaceSession } from "./mobile-workspace-session.js";
+import { workspaceBaseSessionKey } from "../../api/workspace-runtime.js";
 import type { WorkspaceEventsNotification } from "../../stores/events.svelte.js";
 import {
   markWorkspaceIdDeleted,
@@ -653,6 +655,45 @@ describe("MobileWorkspaceTerminal", () => {
     detail.resolve(workspace);
     expect(await screen.findByRole("button", { name: "Terminal options" })).toBeTruthy();
   });
+
+  it.each(["details", "sessions"])(
+    "returns to the saved base shell when %s load first after a reload",
+    async (first) => {
+      const helper: RuntimeSession = {
+        key: "helper-a",
+        workspace_id: "ws-a",
+        target_key: "helper",
+        label: "Helper",
+        kind: "agent",
+        display_region: "workflow",
+        status: "running",
+        created_at: workspace.created_at,
+      };
+      const baseKey = workspaceBaseSessionKey("ws-a");
+      saveMobileWorkspaceSession("ws-a", undefined, baseKey);
+      const detail = Promise.withResolvers<typeof workspace>();
+      const sessions = Promise.withResolvers<unknown>();
+      mocks.runtimeClient.getWorkspace.mockReturnValue(detail.promise);
+      mocks.runtimeClient.getWorkspaceRuntime.mockReturnValue(sessions.promise);
+      render(MobileWorkspaceTerminal, { props });
+
+      if (first === "details") {
+        detail.resolve(workspace);
+        await screen.findByLabelText("Selected terminal: Workspace");
+        sessions.resolve({ ...runtime, sessions: [helper] });
+      } else {
+        sessions.resolve({ ...runtime, sessions: [helper] });
+        await screen.findByRole("combobox", { name: /Terminal session/ });
+        expect(loadMobileWorkspaceSession("ws-a", undefined)).toBe(baseKey);
+        detail.resolve(workspace);
+      }
+
+      expect(await screen.findByLabelText("Selected terminal: Workspace")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("combobox", { name: /Terminal session/ }));
+      expect(await screen.findByRole("option", { name: "Helper" })).toBeTruthy();
+      expect(loadMobileWorkspaceSession("ws-a", undefined)).toBe(baseKey);
+    },
+  );
 
   it.each(["synchronous", "asynchronous"])(
     "loads once when Open arrives %s and refreshes a stale reconnect",
@@ -1368,6 +1409,39 @@ describe("MobileWorkspaceTerminal", () => {
         ),
       );
     });
+
+    it.each(["quick action", "new terminal"])(
+      "clears text typed for the shell when a %s opens an agent",
+      async (how) => {
+        mocks.quickActions = [{ label: "Fix CI", agent: "helper", prompt: "Inspect failing checks." }];
+        mocks.runtimeClient.launchWorkspaceAgentHandoff.mockResolvedValue({
+          session: terminalAgentSession,
+          initial_message: { state: "delivered", target_key: "helper", message_bytes: 23 },
+        });
+        mocks.runtimeClient.launchWorkspaceRuntimeSession.mockResolvedValue(terminalAgentSession);
+        render(MobileWorkspaceTerminal, { props });
+
+        await fireEvent.click(await screen.findByRole("button", { name: "Open terminal composer" }));
+        await fireEvent.input(await screen.findByLabelText("Terminal command"), { target: { value: "rm old.log" } });
+        await fireEvent.click(screen.getByRole("button", { name: "Collapse terminal composer" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Terminal options" }));
+        const options = within(await screen.findByRole("dialog", { name: "Terminal options" }));
+        mocks.runtimeClient.getWorkspaceRuntime.mockResolvedValue({ ...runtime, sessions: [terminalAgentSession] });
+        if (how === "quick action") {
+          await fireEvent.click(options.getByRole("button", { name: /Quick actions/ }));
+          const sheet = within(await screen.findByRole("dialog", { name: "Quick actions" }));
+          await fireEvent.click(sheet.getByRole("button", { name: "Fix CI" }));
+        } else {
+          await fireEvent.click(options.getByRole("button", { name: /New terminal/ }));
+          const sheet = within(await screen.findByRole("dialog", { name: "Launch workspace session" }));
+          await fireEvent.click(sheet.getByRole("button", { name: /Helper/ }));
+        }
+
+        await screen.findByLabelText("Selected terminal: Helper");
+        await fireEvent.click(screen.getByRole("button", { name: "Open terminal composer" }));
+        expect((await screen.findByLabelText<HTMLTextAreaElement>("Terminal command")).value).toBe("");
+      },
+    );
 
     it("lists same-label quick actions separately by agent on the base shell", async () => {
       mocks.quickActions = [

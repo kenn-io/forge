@@ -148,7 +148,9 @@
   let workspaceReadinessGeneration = 0;
   let runtime = $state.raw<WorkspaceRuntimeState | null>(null);
   let selectedSessionKey = $state<string | null>(null);
-  let provisionalBaseSelection = false;
+  // Set while a fallback stands in for the wanted session, which the answer
+  // still loading may contain. A provisional choice is never saved.
+  let provisionalSelection = false;
   let ownedHostKeys: SessionHostKey[] = [];
   let runtimeErrorAttempt = $state(0);
   let loadError = $state<string | null>(null);
@@ -310,16 +312,13 @@
 
   function applyVisibleSessions(
     nextSessions: readonly MobileTerminalSession[],
-    {
-      previousSelectedHostKey = selectedHostKey,
-      preferred = selectedSessionKey ?? loadMobileWorkspaceSession(workspaceId, hostKey),
-      persist = true,
-    }: {
+    { previousSelectedHostKey = selectedHostKey, launchedKey }: {
       previousSelectedHostKey?: SessionHostKey | null;
-      preferred?: string | null;
-      persist?: boolean;
+      launchedKey?: string | undefined;
     } = {},
   ): void {
+    const preferred = launchedKey ?? (provisionalSelection ? null : selectedSessionKey) ??
+      loadMobileWorkspaceSession(workspaceId, hostKey);
     reconcilePooledSessions(nextSessions);
     const nextSelectedSessionKey = selectMobileWorkspaceSession(nextSessions, preferred);
     const nextSelectedSession = nextSessions.find((session) => session.key === nextSelectedSessionKey);
@@ -331,26 +330,21 @@
       specialKeysOpen = false;
     }
     selectedSessionKey = nextSelectedSessionKey;
-    if (persist) saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
+    // The base shell comes with the workspace details, the rest with the runtime.
+    const sessionsComplete = runtime !== null && (hostKey !== undefined || workspace?.status === "ready");
+    provisionalSelection = !sessionsComplete && nextSelectedSessionKey !== preferred;
+    if (!provisionalSelection) saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
   }
 
   function applyWorkspace(next: WorkspaceDetail): void {
     workspace = next;
-    if (next.status === "ready" && hostKey === undefined) {
-      const nextSessions = mobileTerminalSessions(runtime, next);
-      if (runtime === null) {
-        applyVisibleSessions(nextSessions, {
-          preferred: loadMobileWorkspaceSession(workspaceId, hostKey),
-          persist: false,
-        });
-        provisionalBaseSelection = true;
-      } else {
-        applyVisibleSessions(nextSessions);
-      }
-    }
+    if (next.status === "ready" && hostKey === undefined) applyVisibleSessions(mobileTerminalSessions(runtime, next));
   }
 
-  function applyRuntime(next: WorkspaceRuntimeState, authoritative = true): void {
+  function applyRuntime(
+    next: WorkspaceRuntimeState,
+    { authoritative = true, launchedKey }: { authoritative?: boolean; launchedKey?: string } = {},
+  ): void {
     const previousSelectedHostKey = selectedHostKey;
     runtime = next;
     if (
@@ -361,14 +355,7 @@
     ) {
       stopSession = null;
     }
-    const preferred = provisionalBaseSelection
-      ? loadMobileWorkspaceSession(workspaceId, hostKey)
-      : selectedSessionKey ?? loadMobileWorkspaceSession(workspaceId, hostKey);
-    provisionalBaseSelection = false;
-    applyVisibleSessions(mobileTerminalSessions(next, workspace), {
-      previousSelectedHostKey,
-      preferred,
-    });
+    applyVisibleSessions(mobileTerminalSessions(next, workspace), { previousSelectedHostKey, launchedKey });
     runtimeError = null;
     if (authoritative) {
       for (const session of next.sessions) {
@@ -492,7 +479,6 @@
         else if (state.kind === "succeeded") {
           launchingTarget = null;
           launchSheetOpen = false;
-          selectedSessionKey = state.session.key;
           const current = runtime;
           if (current) {
             applyRuntime(
@@ -500,9 +486,10 @@
                 ...current,
                 sessions: [...current.sessions.filter((session) => session.key !== state.session.key), state.session],
               },
-              false,
+              { authoritative: false, launchedKey: state.session.key },
             );
           } else {
+            selectedSessionKey = state.session.key;
             saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
           }
           requestRuntimeRefresh();
@@ -592,7 +579,7 @@
   }
 
   function selectSession(sessionKey: string): void {
-    provisionalBaseSelection = false;
+    provisionalSelection = false;
     sessionSelectionExplicit = true;
     selectedSessionKey = sessionKey;
     composedInput = "";
@@ -908,9 +895,10 @@
       !session || workspace?.id !== workspaceId || workspace.fleet_host_key !== hostKey || workspace.status !== "ready"
     ) return;
     untrack(() => {
-      selectedSessionKey = session.key;
-      provisionalBaseSelection = false;
-      applyRuntime({ ...current, sessions: [...current.sessions.filter((candidate) => candidate.key !== session.key), session] }, false);
+      applyRuntime(
+        { ...current, sessions: [...current.sessions.filter((candidate) => candidate.key !== session.key), session] },
+        { authoritative: false, launchedKey: session.key },
+      );
       quickActionLaunches.delete(quickActionWorkspaceKey(workspaceId, hostKey));
       requestRuntimeRefresh();
     });
@@ -962,7 +950,7 @@
     runtime = null;
     launchingTarget = null;
     selectedSessionKey = loadMobileWorkspaceSession(activeWorkspaceId, activeHostKey);
-    provisionalBaseSelection = false;
+    provisionalSelection = false;
     loadError = null;
     runtimeError = null;
     composedInput = "";

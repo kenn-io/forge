@@ -194,57 +194,70 @@ func TestAgentHookReportsWhatOnlyTheHookCanSeeAboutAnExternalAgent(t *testing.T)
 	})
 }
 
-func TestAgentHookRunNormalizesGeminiLifecyclePayload(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	var receivedPath string
-	var receivedPayload []byte
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedPath = r.URL.Path
-		var err error
-		receivedPayload, err = io.ReadAll(r.Body)
-		assert.NoError(err)
-		w.Header().Set("Content-Type", "application/json")
-		_, err = io.WriteString(w, `{}`)
-		assert.NoError(err)
-	}))
-	t.Cleanup(daemon.Close)
-	dataDir := t.TempDir()
-	configPath := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(os.WriteFile(
-		configPath,
-		fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)),
-		0o600,
-	))
-	lock, err := runtimelock.Acquire(t.Context(), dataDir)
-	require.NoError(err)
-	t.Cleanup(func() { _ = lock.Release() })
-	require.NoError(lock.WriteMetadata(runtimelock.Metadata{
-		ListenAddr: strings.TrimPrefix(daemon.URL, "http://"),
-	}))
-	payload := `{
+func TestAgentHookRunRelaysLifecyclePayload(t *testing.T) {
+	const interrupt = `{"session_id":"codex-1","cwd":"/tmp/worktree","turn_id":"turn-1","hook_event_name":"Interrupt"}`
+	for _, tc := range []struct {
+		agent, payload, want string
+	}{
+		{
+			agent: "gemini",
+			payload: `{
   "session_id":"gemini-1",
   "cwd":"/tmp/worktree",
   "hook_event_name":"BeforeTool",
   "tool_name":"run_shell_command",
   "tool_input":{"command":"true"}
-}`
-	var stdout bytes.Buffer
-
-	require.NoError(runAgentHookCLI([]string{
-		"run", "--agent", "gemini", "--config", configPath,
-		"--source", "kenn-forge-agent-activity",
-	}, strings.NewReader(payload), &stdout))
-
-	assert.JSONEq(`{
+}`,
+			want: `{
   "session_id":"gemini-1",
   "cwd":"/tmp/worktree",
   "hook_event_name":"PreToolUse",
   "tool_name":"Bash",
   "tool_input":{"command":"true"}
-}`, string(receivedPayload))
-	assert.Equal("/api/v1/agent-hooks/gemini", receivedPath)
-	assert.JSONEq(`{}`, stdout.String())
+}`,
+		},
+		{agent: "codex", payload: interrupt, want: interrupt},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			var receivedPath string
+			var receivedPayload []byte
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				receivedPath = r.URL.Path
+				var err error
+				receivedPayload, err = io.ReadAll(r.Body)
+				assert.NoError(err)
+				w.Header().Set("Content-Type", "application/json")
+				_, err = io.WriteString(w, `{}`)
+				assert.NoError(err)
+			}))
+			t.Cleanup(daemon.Close)
+			dataDir := t.TempDir()
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(os.WriteFile(
+				configPath,
+				fmt.Appendf(nil, "data_dir = %q\n", filepath.ToSlash(dataDir)),
+				0o600,
+			))
+			lock, err := runtimelock.Acquire(t.Context(), dataDir)
+			require.NoError(err)
+			t.Cleanup(func() { _ = lock.Release() })
+			require.NoError(lock.WriteMetadata(runtimelock.Metadata{
+				ListenAddr: strings.TrimPrefix(daemon.URL, "http://"),
+			}))
+			var stdout bytes.Buffer
+
+			require.NoError(runAgentHookCLI([]string{
+				"run", "--agent", tc.agent, "--config", configPath,
+				"--source", "kenn-forge-agent-activity",
+			}, strings.NewReader(tc.payload), &stdout))
+
+			assert.Equal("/api/v1/agent-hooks/"+tc.agent, receivedPath)
+			assert.JSONEq(`{}`, stdout.String())
+			assert.JSONEq(tc.want, string(receivedPayload))
+		})
+	}
 }
 
 func TestAgentHookInstallDefaultsToEveryKitProfile(t *testing.T) {
@@ -528,6 +541,7 @@ func TestAgentHookCodexNames(t *testing.T) {
 		"PostToolUse":       "Forge after tool use",
 		"PermissionRequest": "Forge permission request",
 		"Stop":              "Forge stop",
+		"Interrupt":         "Forge interrupt",
 		"SessionEnd":        "Forge session end",
 	} {
 		groups := settings.Hooks[event]

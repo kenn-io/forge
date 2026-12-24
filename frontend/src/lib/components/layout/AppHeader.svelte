@@ -1,3 +1,11 @@
+<script module lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+
+  type StickyMode = "docs";
+  // Outlives the header, which phone and focus layouts unmount.
+  const lastStickyModeRoutes = new SvelteMap<StickyMode, string>();
+</script>
+
 <script lang="ts">
   import {
     autoReposition,
@@ -11,7 +19,6 @@
   import KbdBadge from "../keyboard/KbdBadge.svelte";
   import type { ModeVisibility } from "../../api/types.js";
   import { tick, untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { observeResize } from "../../browser/observers.js";
@@ -287,11 +294,9 @@
     activeTab = routeTabId;
   });
 
-  type StickyMode = "docs";
   const stickyModeDefaults: Record<StickyMode, string> = {
     docs: "/docs",
   };
-  const lastStickyModeRoutes = new SvelteMap<StickyMode, string>();
 
   function stickyModeForPage(page: ReturnType<typeof getPage>): StickyMode | null {
     return page === "docs" ? page : null;

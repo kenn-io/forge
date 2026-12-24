@@ -94,12 +94,22 @@ describe("Bitbucket item references", () => {
     [undefined, "https://bitbucket.org/EX/widgets/pull-requests/7"],
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7"],
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7/overview"],
+    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide"],
+    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/diff"],
+    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/diff"],
   ])("recognizes pasted pull request links on %s", (platformHost, url) => {
     expect(parseProviderItemURL(url, { provider: "bitbucket", platformHost })).toEqual({
       ...pull,
       platformHost,
       externalUrl: url,
     });
+  });
+
+  it.each([
+    "https://bitbucket.org/EX/widgets/pull-requests/new/7",
+    "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/7",
+  ])("leaves %s alone", (url) => {
+    expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
   });
 
   it("builds Cloud issue links", () => {

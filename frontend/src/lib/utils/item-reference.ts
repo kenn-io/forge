@@ -136,8 +136,13 @@ export function parseProviderItemURL(
     repoSegments = segments.slice(0, marker);
     numberText = segments[marker + 2]!;
   } else {
-    if (segments.length !== 4) return null;
     const kind = segments[2];
+    // Bitbucket Cloud puts the title or a view after the number, as in 12/fix-login or 12/fix-login/diff.
+    const cloudPullView =
+      provider === "bitbucket" &&
+      kind === "pull-requests" &&
+      (segments.length === 5 || (segments.length === 6 && segments[5] === "diff"));
+    if (segments.length !== 4 && !cloudPullView) return null;
     if (kind === "issues") itemType = "issue";
     else if (kind === (provider === "github" ? "pull" : provider === "bitbucket" ? "pull-requests" : "pulls"))
       itemType = "pr";

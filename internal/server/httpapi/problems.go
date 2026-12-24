@@ -562,16 +562,14 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	if !ok || problem.Code == CodeUnsupportedCapability || errors.Is(err, platform.ErrSyncDisabled) {
 		return mapped
 	}
+	recovery := problem.Detail
 	if reason := ProviderReason(err); reason != "" {
-		detail := providerLabel(provider) + " refused " + action + ": " + reason
-		if problem.Details["reason"] == "stale_state" {
-			detail = appendRecovery(detail, problem.Detail)
-		}
-		problem.Detail = detail
-	} else if problem.Details["reason"] == "stale_state" {
-		return mapped
+		problem.Detail = providerLabel(provider) + " refused " + action + ": " + reason
 	} else {
 		problem.Detail = actionFailure(err, providerLabel(provider), action)
+	}
+	if problem.Details["reason"] == "stale_state" {
+		problem.Detail = appendRecovery(problem.Detail, recovery)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {
 		problem.Detail = appendRecovery(problem.Detail, pe.Hint)
@@ -617,7 +615,7 @@ func actionFailure(err error, label, action string) string {
 func actionFailureMessage(err error, label, action string) string {
 	switch action {
 	case "the merge":
-		if status := providerStatus(err); status < 400 || status >= 500 || status == http.StatusRequestTimeout {
+		if status := providerStatus(err); !errors.Is(err, platform.ErrStaleState) && (status < 400 || status >= 500 || status == http.StatusRequestTimeout) {
 			return label + " didn't confirm the merge."
 		}
 	case "the suggestion":

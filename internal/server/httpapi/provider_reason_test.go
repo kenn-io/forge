@@ -35,6 +35,7 @@ func TestProviderReason(t *testing.T) {
 		{"primary limit", &gh.RateLimitError{Message: "API rate limit exceeded"}, "API rate limit exceeded"},
 		{"secondary limit", &gh.AbuseRateLimitError{Message: "Please wait"}, "Please wait"},
 		{"gitlab", &gitlab.ErrorResponse{StatusCode: 400, Body: []byte(`{"message":{"title":["can't be blank"],"labels":["is invalid"]}}`)}, "labels is invalid; title can't be blank"},
+		{"gitlab OAuth", &gitlab.ErrorResponse{StatusCode: 403, Body: []byte(`{"error":"insufficient_scope","error_description":"The request requires higher privileges."}`)}, "The request requires higher privileges."},
 		{"gitea", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("Issue is locked")}, "Issue is locked"},
 		{"forgejo", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("unknown API Error: html")}, ""},
 		{"raw body", &gitealike.HTTPError{StatusCode: 403, Err: errors.New("403 Forbidden: {body}")}, ""},
@@ -114,7 +115,14 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Equal(t, "The comment wasn't sent: Forge has no GitHub token.", p.Detail)
 	assert.Equal(t, CodeMissingCredential, p.Code)
 	stale := &platform.Error{Code: platform.ErrCodeStaleState}
-	assert.Equal(t, MapPlatformError(stale), ProviderActionProblem(stale, "github", "github.com", "the approval"))
+	for action, want := range map[string]string{
+		"the approval": "The approval failed on Bitbucket.",
+		"the merge":    "The merge failed on Bitbucket.",
+	} {
+		p = ProviderActionProblem(stale, "bitbucket", "bitbucket.org", action).(*ProblemError)
+		assert.Equal(t, want+" Target changed since it was reviewed; refresh and retry", p.Detail)
+		assert.Equal(t, stale.Error(), p.Details["providerError"])
+	}
 
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
 	denied := &gh.ErrorResponse{Response: &http.Response{Request: req, StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}

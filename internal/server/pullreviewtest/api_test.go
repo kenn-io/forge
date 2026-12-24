@@ -3383,7 +3383,7 @@ func TestAPIApplyReviewSuggestionMapsProviderStaleStateAndRefreshesDetail(t *tes
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
 	assert.Equal(string(httpapi.CodeConflict), problem.Code)
-	assert.Equal("target changed since it was reviewed; refresh and retry", problem.Detail)
+	assert.Equal("The suggestion failed on GitHub. Target changed since it was reviewed; refresh and retry", problem.Detail)
 	require.NotNil(problem.Details)
 	assert.Equal("stale_state", problem.Details["reason"])
 	assert.Empty(provider.AppliedSuggestions)

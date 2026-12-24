@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"maps"
@@ -57,14 +58,7 @@ func ProviderReason(err error) string {
 		return githubRateLimitReason(e.Response, e.Message)
 	}
 	if e, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
-		var body struct {
-			Message any    `json:"message"`
-			Error   string `json:"error"`
-		}
-		if json.Unmarshal(e.Body, &body) != nil {
-			return ""
-		}
-		return cleanReason(providerStatus(e), gitLabMessage(body.Message), body.Error)
+		return gitLabReason(e)
 	}
 	if e, ok := errors.AsType[*gitealike.HTTPError](err); ok {
 		message := strings.TrimSpace(e.Message)
@@ -148,6 +142,19 @@ func cleanReason(status int, messages ...string) string {
 		}
 	}
 	return tokenauth.RedactKnownSecrets(strings.Join(parts, "; "))
+}
+
+// gitLabReason prefers OAuth's error_description over its error code.
+func gitLabReason(e *gitlab.ErrorResponse) string {
+	var body struct {
+		Message          any    `json:"message"`
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if json.Unmarshal(e.Body, &body) != nil {
+		return ""
+	}
+	return cleanReason(providerStatus(e), gitLabMessage(body.Message), cmp.Or(body.ErrorDescription, body.Error))
 }
 
 func gitLabMessage(value any) string {

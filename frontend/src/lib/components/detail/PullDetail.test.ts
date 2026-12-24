@@ -1606,6 +1606,38 @@ describe("PullDetail pending mutations across selections", () => {
     expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit");
   });
 
+  it("sends a draft matching the cached description on Save mine anyway", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    view.reloads.set(1, Promise.resolve({ error: { code: "badRequest", title: "Unavailable" } }));
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+    const overwrite = await screen.findByRole("button", { name: "Save mine anyway" });
+
+    // Forge falls back to the unticked text, but the provider holds theirs.
+    await fireEvent.input(editor(), { target: { value: "- [ ] write notes" } });
+    view.nextMutation(1);
+    await fireEvent.click(overwrite);
+    await waitFor(() =>
+      expect(view.mutation).toHaveBeenLastCalledWith(
+        "/pulls/{provider}/{owner}/{name}/{number}",
+        expect.objectContaining({ body: { body: "- [ ] write notes" } }),
+      ),
+    );
+    // Ends the send, which would otherwise block the next test's editor.
+    await view.finishMutation(1);
+  });
+
   function renderPendingMutations(configure?: (detail: PullDetail) => void, initialNumber = 1) {
     const pulls: [PullDetail, PullDetail] = [pullDetail(), pullDetail()];
     const pullNumbered = (number: number): PullDetail => {
@@ -2200,14 +2232,17 @@ describe("PullDetail pending mutations across selections", () => {
     expect(editor().value).toBe("My edit");
     expect(save().disabled).toBe(false);
 
-    // The new starting point is kept with the draft.
+    // The draft keeps the description it started from, so returning warns again.
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
     await view.rerender({ number: 2 });
     await screen.findByRole("heading", { name: "Pull request 2" });
     await view.rerender({ number: 1 });
     await screen.findByRole("heading", { name: "Pull request 1" });
     await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(save().disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
     await waitFor(() => expect(save().disabled).toBe(false));
-    expect(notice()).toBeNull();
 
     view.nextMutation(1);
     await fireEvent.click(save());

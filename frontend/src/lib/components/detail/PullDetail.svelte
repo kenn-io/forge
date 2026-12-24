@@ -1051,13 +1051,12 @@
       .some((el) => el.dataset.bodyDraft === key);
   }
 
-  // Starts the draft over from the current description, keeping the typed text.
+  // Lets Save replace the current description. Not stored, so a restored draft warns again.
   function showLatestBody(): void {
     const mr = currentPR();
     if (!mr) return;
     bodyBase = mr.Body;
     bodyLatestShown = true;
-    writePRDraft(prDraftKey(mutationRef, number, "body-base"), mr.Body);
   }
 
   // overwrite saves over whatever the description holds now.
@@ -1065,7 +1064,7 @@
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
-    if (bodyDraft === mr?.Body) {
+    if (!overwrite && bodyDraft === mr?.Body) {
       cancelEditBody();
       return;
     }
@@ -4171,7 +4170,7 @@
               data-body-draft={visible ? prDraftKey(mutationRef, number, "body") : undefined}
               bind:value={bodyDraft}
               oninput={(event) => {
-                if (bodyBase !== undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
+                if (bodyBase !== undefined && readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
                 writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value);
               }}
               onkeydown={onBodyKeydown}

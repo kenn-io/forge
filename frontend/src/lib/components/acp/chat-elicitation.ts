@@ -134,7 +134,7 @@ export function elicitationFields(schema: Elicitation["schema"]): ElicitationFie
         choices,
         minItems: finite(property.minItems),
         maxItems: finite(property.maxItems),
-        initial: stringList(fallback).filter((value) => allowed.has(value)),
+        initial: [...new Set(stringList(fallback).filter((value) => allowed.has(value)))],
       };
     }
     const choices = property.type === "string" ? choicesOf(property) : undefined;

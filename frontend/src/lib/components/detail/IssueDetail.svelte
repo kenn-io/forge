@@ -1968,7 +1968,7 @@
                   </div>
                   <div class="branch-conflict-copy">
                     {conflict.remote
-                      ? "Start from its commits and push to the same branch."
+                      ? "Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."
                       : "Reopen the workspace on the branch that is already present in the local clone."}
                   </div>
                 </div>

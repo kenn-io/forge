@@ -1042,7 +1042,9 @@ describe("IssueDetail inline workspace handoff", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create Workspace" }));
     const usePushedBranch = await screen.findByRole("button", { name: "Use Pushed Branch" });
     expect(screen.getByText("Use the pushed branch")).toBeTruthy();
-    expect(screen.getByText("Start from its commits and push to the same branch.")).toBeTruthy();
+    expect(
+      screen.getByText("Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."),
+    ).toBeTruthy();
     expect(screen.getByText(/has already been pushed\./)).toBeTruthy();
     await fireEvent.click(usePushedBranch);
 

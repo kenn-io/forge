@@ -940,6 +940,7 @@
       <p class={["form-error", { "form-error--conflict": suggestedBranch }]} role="alert">
         <UnbrokenFlags text={error} />
         {#if pushedBranch}
+          <span>Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing.</span>
           <Button size="sm" onclick={() => submit(undefined, pushedBranch ?? undefined)}>
             Use pushed branch
           </Button>

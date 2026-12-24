@@ -1471,6 +1471,9 @@ describe("NewWorkspaceDialog", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Codex" }));
 
     expect(await screen.findByText("A pushed branch with the requested name already exists.")).toBeTruthy();
+    expect(
+      screen.getByText("Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Use pushed branch" }));
 

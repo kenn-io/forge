@@ -42,6 +42,7 @@
     contextPrefetchIdentity?: string | undefined;
     provider: string;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -64,6 +65,7 @@
     contextPrefetchIdentity = "",
     provider,
     platformHost,
+    itemURL,
     owner,
     name,
     repoPath,
@@ -81,7 +83,7 @@
   // Pierre annotations are mounted outside this component tree. Hand them the
   // whole component context so rendered markdown finds the app runtime.
   const annotationContext = getAllContexts();
-  const repoContext = $derived({ provider, platformHost, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
 
   const collapsed = $derived(diffStore.isFileCollapsed(owner, name, number, file.path));
   const richPreview = $derived(diffStore.getRichPreview());
@@ -157,7 +159,8 @@
         });
       }
     }
-    for (const thread of fileReviewThreads) {
+    // Replies stay out of the metadata: a change there remounts the card and drops typed text.
+    for (const { replies: _, ...thread } of fileReviewThreads) {
       if (reviewThreadPlacement(thread) !== "inline") continue;
       annotations.push({
         side: pierreSide(reviewThreadTargetSide(thread)),
@@ -554,6 +557,9 @@
           props: {
             runtime,
             thread: metadata.thread,
+            get replies() {
+              return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
+            },
             canReply: metadata.canReply,
             repo: repoContext,
             onreply: replyToThread,
@@ -737,6 +743,7 @@
             {file}
             {provider}
             {platformHost}
+            {itemURL}
             {owner}
             {name}
             {repoPath}

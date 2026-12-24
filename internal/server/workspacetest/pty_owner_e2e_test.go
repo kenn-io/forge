@@ -707,26 +707,37 @@ func TestWorkspacePtyOwnerTerminalSharesConcurrentAttachmentsE2E(t *testing.T) {
 	ts := httptest.NewServer(fixture.server)
 	t.Cleanup(ts.Close)
 
+	// Before each prompt, readline reads the terminal size and writes it back,
+	// undoing a resize that lands in between. Keep the shell in one running
+	// command, away from its prompt, until the sizes below are checked.
+	setup, _, err := workspaceTerminalDialWithQuery(ctx, ts.URL, ws.ID, "")
+	require.NoError(err)
+	defer setup.Close(websocket.StatusNormalClosure, "done")
+	workspaceTerminalConnWriteRead(
+		t, ctx, setup,
+		"printf 'sizes:%s\\n' ready; while read -r step && [ \"$step\" != end ]; do "+
+			"printf '%s:%s\\n' \"$step\" \"$(stty size)\"; done\n",
+		"sizes:ready",
+	)
+	require.NoError(setup.Close(websocket.StatusNormalClosure, "done"))
+
 	first, _, err := workspaceTerminalDialWithQuery(ctx, ts.URL, ws.ID, "cols=91&rows=27")
 	require.NoError(err)
 	defer first.Close(websocket.StatusNormalClosure, "done")
-	workspaceTerminalConnWriteRead(
-		t, ctx, first, "shared_owner=phone; printf 'owner:%s\\n' \"$shared_owner\"\n", "owner:phone",
-	)
+	workspaceTerminalConnWriteRead(t, ctx, first, "attached-size\n", "attached-size:27 91")
 
 	second, _, err := workspaceTerminalDialWithQuery(ctx, ts.URL, ws.ID, "")
 	require.NoError(err)
 	defer second.Close(websocket.StatusNormalClosure, "done")
-	workspaceTerminalConnWriteRead(
-		t, ctx, second, "printf 'shared:%s\\n' \"$shared_owner\"\n", "shared:phone",
-	)
+	workspaceTerminalConnWriteRead(t, ctx, second, "shared-size\n", "shared-size:27 91")
+	require.NoError(second.Write(ctx, websocket.MessageText, []byte(`{"type":"claim_resize","cols":100,"rows":32}`)))
+	workspaceTerminalConnWriteRead(t, ctx, second, "visible-size\n", "visible-size:32 100")
 
 	workspaceTerminalConnWriteRead(
-		t, ctx, second, "size=$(stty size); printf 'shared-size:%s\\n' \"$size\"\n", "shared-size:27 91",
+		t, ctx, first, "end\nshared_owner=phone; printf 'owner:%s\\n' \"$shared_owner\"\n", "owner:phone",
 	)
-	require.NoError(second.Write(ctx, websocket.MessageText, []byte(`{"type":"claim_resize","cols":100,"rows":32}`)))
 	workspaceTerminalConnWriteRead(
-		t, ctx, second, "size=$(stty size); printf 'visible-size:%s\\n' \"$size\"\n", "visible-size:32 100",
+		t, ctx, second, "printf 'shared:%s\\n' \"$shared_owner\"\n", "shared:phone",
 	)
 
 	require.NoError(first.Close(websocket.StatusNormalClosure, "done"))

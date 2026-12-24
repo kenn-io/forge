@@ -98,7 +98,7 @@ func (s *Handler) updateIssueLabels(
 		Name:         input.Name,
 		Number:       input.Number,
 		Body:         httpapi.SetLabelsRequest{Labels: &labels},
-	})
+	}, input.Body.Add)
 }
 
 func (s *Handler) updateIssueLabelsOnHost(
@@ -159,7 +159,7 @@ func (s *Handler) lockIssueMembership(
 // setIssueLabels replaces the issue's full labels set.
 func (s *Handler) setIssueLabels(ctx context.Context, input *setIssueLabelsInput) (*setLabelsOutput, error) {
 	defer s.lockIssueMembership(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, "labels")()
-	return s.writeIssueLabels(ctx, input)
+	return s.writeIssueLabels(ctx, input, input.Body.LabelNames())
 }
 
 // setIssueAssignees replaces the issue's full assignees set.

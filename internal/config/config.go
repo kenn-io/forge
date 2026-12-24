@@ -756,18 +756,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }

@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -37,7 +36,7 @@ func TestPruneMissingTmuxSessionsKeepsReadyWorkspacesWhenServerIsEmpty(
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(os.WriteFile(script, []byte(body), 0o755))
+	require.NoError(writeExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())

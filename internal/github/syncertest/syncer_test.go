@@ -99,6 +99,10 @@ func (m *mockClient) ListRepositoriesByOwner(context.Context, string) ([]*gh.Rep
 	return nil, nil
 }
 
+func (m *mockClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (m *mockClient) ListReleases(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error) {
 	return nil, false, nil
 }

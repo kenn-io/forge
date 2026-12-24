@@ -366,8 +366,9 @@ type editPRContentInput struct {
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
 	Body         struct {
-		Title *string `json:"title,omitempty"`
-		Body  *string `json:"body,omitempty"`
+		Title        *string `json:"title,omitempty"`
+		Body         *string `json:"body,omitempty"`
+		ExpectedBody *string `json:"expected_body,omitempty"`
 	}
 }
 
@@ -496,8 +497,8 @@ func (s *Handler) listPullsRouteCore(
 		Search:            input.Q,
 		TitleContains:     input.TitleContains,
 		Label:             input.Label,
-		Labels:            httpapi.LabelNames(input.Labels),
-		ExcludeLabels:     httpapi.LabelNames(input.ExcludeLabels),
+		Labels:            httpapi.TrimNames(input.Labels),
+		ExcludeLabels:     httpapi.TrimNames(input.ExcludeLabels),
 		Limit:             input.Limit,
 		Offset:            input.Offset,
 		RepoFilters:       parseRepoFilters(input.Repo),
@@ -1083,10 +1084,24 @@ func (s *Handler) editPRContent(
 		return nil, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
 
+	if input.Body.Body != nil {
+		release, err := s.lockDescription(ctx, input, mr)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+
 	updatedMR, err := mutator.EditMergeRequestContent(
-		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Title, input.Body.Body,
+		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Title, input.Body.Body, input.Body.ExpectedBody,
 	)
 	if err != nil {
+		if input.Body.ExpectedBody != nil && errors.Is(err, platform.ErrStaleState) {
+			if updatedMR.Number != 0 { // the provider refused after reading newer text
+				return nil, s.refuseChangedDescription(ctx, mr, updatedMR)
+			}
+			return nil, httpapi.DescriptionChangedConflict()
+		}
 		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
@@ -1127,6 +1142,9 @@ func (s *Handler) editPRContent(
 	if err != nil || mr == nil {
 		return nil, httpapi.Internal("re-read pull request failed")
 	}
+	if input.Body.Body != nil {
+		mr.Body = newBody // a sync may have stored newer text, which a queued edit must not build on
+	}
 
 	body, err := s.buildPullDetailResponse(ctx, mr, false)
 	if err != nil {
@@ -1134,6 +1152,45 @@ func (s *Handler) editPRContent(
 	}
 
 	return &editPRContentOutput{Body: body}, nil
+}
+
+// lockDescription holds the description lock for one write, so it cannot land
+// between another edit's read and write. An edit that sends expected_body is
+// refused when the provider's description differs from it.
+func (s *Handler) lockDescription(
+	ctx context.Context, input *editPRContentInput, mr *db.MergeRequest,
+) (func(), error) {
+	if input.Body.ExpectedBody == nil { // nothing to compare, so nothing to read
+		return httpapi.LockItemMembership("pull", mr.RepoID, mr.Number, "body"), nil
+	}
+	live, release, err := s.livePull(ctx, &updatePullMembershipInput{
+		Provider:     input.Provider,
+		PlatformHost: input.PlatformHost,
+		Owner:        input.Owner,
+		Name:         input.Name,
+		Number:       input.Number,
+	}, capabilityStateMutation, "body", "the pull request edit")
+	if err != nil {
+		return nil, err
+	}
+	if live.Body != *input.Body.ExpectedBody {
+		defer release()
+		return nil, s.refuseChangedDescription(ctx, mr, live)
+	}
+	return release, nil
+}
+
+// refuseChangedDescription stores the description read from the provider, so the
+// editor can show it without another provider request, and refuses the edit.
+func (s *Handler) refuseChangedDescription(ctx context.Context, mr *db.MergeRequest, live platform.MergeRequest) error {
+	updatedAt := mr.UpdatedAt
+	if !live.UpdatedAt.IsZero() {
+		updatedAt = live.UpdatedAt.UTC()
+	}
+	if err := s.db.UpdateMRTitleBody(ctx, mr.ID, cmp.Or(live.Title, mr.Title), live.Body, updatedAt); err != nil {
+		return httpapi.Internal("update title/body failed")
+	}
+	return httpapi.DescriptionChangedConflict()
 }
 
 func (s *Handler) postComment(ctx context.Context, input *postCommentInput) (*postCommentOutput, error) {

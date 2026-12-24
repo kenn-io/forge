@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
 )
 
@@ -246,4 +247,11 @@ func TestExecutionWorkerServiceAccountRefusesForkPullRequestLaunchSpec(t *testin
 			assert.Equal(t, tc.wantStatus, output.Status)
 		})
 	}
+}
+
+func TestWorkerIssueBranchConflict(t *testing.T) {
+	err := workspaceLaunchSpecProblem(&workspace.WorkspaceBranchConflictError{Branch: "topic"})
+	var problem *httpapi.ProblemError
+	require.ErrorAs(t, err, &problem)
+	require.Equal(t, httpapi.CodeBranchConflict, problem.Code)
 }

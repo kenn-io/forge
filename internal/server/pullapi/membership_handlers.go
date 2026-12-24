@@ -100,7 +100,7 @@ func (s *Handler) updatePullLabels(
 		Name:         input.Name,
 		Number:       input.Number,
 		Body:         httpapi.SetLabelsRequest{Labels: &labels},
-	})
+	}, input.Body.Add)
 }
 
 func (s *Handler) updatePullLabelsOnHost(
@@ -161,7 +161,7 @@ func (s *Handler) lockPullMembership(
 // setPullLabels replaces the pull request's full labels set.
 func (s *Handler) setPullLabels(ctx context.Context, input *setPullLabelsInput) (*setLabelsOutput, error) {
 	defer s.lockPullMembership(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, "labels")()
-	return s.writePullLabels(ctx, input)
+	return s.writePullLabels(ctx, input, input.Body.LabelNames())
 }
 
 // setPullAssignees replaces the pull request's full assignees set.

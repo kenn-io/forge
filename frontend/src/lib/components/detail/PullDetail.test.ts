@@ -109,6 +109,7 @@ vi.mock("../../utils/markdown.js", async (importOriginal) => {
 import PullDetailComponent from "./PullDetail.svelte";
 import PullDetailTestHarness from "./PullDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
+import { prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { prEvent, providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 import type { RouteMethod, RouteMockClient } from "../../testing/test/route-mock-client.js";
@@ -1516,6 +1517,135 @@ describe("PullDetail pending mutations across selections", () => {
     { name: "enhancement", color: "00ff00", description: "", is_default: false },
   ];
 
+  it("sends a pending tick before the editor's save, so the tick cannot overwrite it", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    const checkbox = await screen.findByRole("checkbox");
+    // The tick's delayed send must still be waiting when Save is clicked, however slow the run.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await fireEvent.click(checkbox);
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    const editor = view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await fireEvent.input(editor, { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    vi.useRealTimers();
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "- [x] write notes";
+    await view.finishMutation(1);
+
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(2));
+    expect(view.mutation.mock.calls.map(([, options]) => (options?.body as { body: string }).body)).toEqual([
+      "- [x] write notes",
+      "My edit",
+    ]);
+  });
+
+  it.each([
+    { saving: true, flashes: 0 },
+    { saving: false, flashes: 1 },
+  ])("flashes $flashes times for a refused tick, editor saving: $saving", async ({ saving, flashes }) => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    if (saving) {
+      await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+      const editor = view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+      await fireEvent.input(editor, { target: { value: "My edit" } });
+      await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    }
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    if (saving) expect(await screen.findByText(/The description changed since you started editing/)).toBeTruthy();
+    else expect(await screen.findByText("Their edit", { exact: true })).toBeTruthy();
+    await waitFor(() => expect(getFlashes()).toHaveLength(flashes));
+    expect(view.mutation.mock.calls.filter(([path]) => !path.endsWith("/sync"))).toHaveLength(1);
+  });
+
+  it("still offers the latest description after a reload fails", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    view.reloads.set(1, Promise.resolve({ error: { code: "badRequest", title: "Unavailable" } }));
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    // Show latest prints the last text Forge had.
+    await fireEvent.click(await screen.findByRole("button", { name: "Show latest" }));
+    expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("- [ ] write notes");
+    expect(getFlashes()).toEqual([]);
+
+    // Pull request 2 holds the same text pull request 1 fell back to, under an outdated draft.
+    const older = { ...view.pulls[1].merge_request, Body: "Older description" };
+    typeInAnotherTab({ ...view.pulls[1], merge_request: older }, "Old draft");
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await waitFor(() => expect(editor()?.value).toBe("Old draft"));
+    expect(screen.getByText("The description changed since you started editing.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show latest" })).toBeTruthy();
+
+    // A later read that works brings their text.
+    view.reloads.delete(1);
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Show latest" }));
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit"),
+    );
+  });
+
+  it("sends a draft matching the cached description on Save mine anyway", async () => {
+    const view = renderPendingMutations((detail) => {
+      detail.merge_request.Body = "- [ ] write notes";
+    });
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(await screen.findByRole("checkbox"));
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "Their edit";
+    view.reloads.set(1, Promise.resolve({ error: { code: "badRequest", title: "Unavailable" } }));
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+    const overwrite = await screen.findByRole("button", { name: "Save mine anyway" });
+
+    // Forge falls back to the unticked text, but the provider holds theirs.
+    await fireEvent.input(editor(), { target: { value: "- [ ] write notes" } });
+    view.nextMutation(1);
+    await fireEvent.click(overwrite);
+    await waitFor(() =>
+      expect(view.mutation).toHaveBeenLastCalledWith(
+        "/pulls/{provider}/{owner}/{name}/{number}",
+        expect.objectContaining({ body: { body: "- [ ] write notes" } }),
+      ),
+    );
+    // Ends the send, which would otherwise block the next test's editor.
+    await view.finishMutation(1);
+  });
+
   function renderPendingMutations(configure?: (detail: PullDetail) => void, initialNumber = 1) {
     const pulls: [PullDetail, PullDetail] = [pullDetail(), pullDetail()];
     const pullNumbered = (number: number): PullDetail => {
@@ -1541,8 +1671,13 @@ describe("PullDetail pending mutations across selections", () => {
       if (response === undefined) throw new Error(`no mutation response for pull request ${number}`);
       return response;
     };
-    const reloads = new Map<number, Promise<{ data: PullDetail }>>();
+    const reloads = new Map<number, Promise<{ data?: PullDetail; error?: ProblemBody }>>();
     const mutation = vi.fn((path: string, options?: Record<string, unknown>) => {
+      if (path === "/pulls/{provider}/{owner}/{name}/{number}/sync") {
+        const { number } = (options?.params as { path: { number: number } }).path;
+        const synced = pullNumbered(number);
+        return Promise.resolve({ data: { ...synced, merge_request: { ...synced.merge_request } } });
+      }
       if (
         path !== "/pulls/{provider}/{owner}/{name}/{number}" &&
         path !== "/pulls/{provider}/{owner}/{name}/{number}/github-state" &&
@@ -1593,6 +1728,7 @@ describe("PullDetail pending mutations across selections", () => {
             "update pull request labels",
             "update pull request assignees",
             "edit pull request comment",
+            "save pull request body in background",
           ].includes(options.operation),
       );
       expect(index).toBeGreaterThanOrEqual(0);
@@ -1612,7 +1748,13 @@ describe("PullDetail pending mutations across selections", () => {
       pending.resolve({ data: pullNumbered(number) });
       await waitFor(() => expect(store.isDetailFromCache()).toBe(false));
     };
-    return { ...view, pulls, mutation, finishMutation, selectCachedPull };
+    // Forgets the answered saves, so the next one waits for its own answer.
+    const nextMutation = (number: number) => {
+      responses[number - 1] = Promise.withResolvers<MutationResponse>();
+      mutation.mockClear();
+      commands.mockClear();
+    };
+    return { ...view, store, pulls, reloads, mutation, nextMutation, finishMutation, selectCachedPull };
   }
 
   it.each([
@@ -1651,7 +1793,7 @@ describe("PullDetail pending mutations across selections", () => {
         if (path === "/pulls/{provider}/{owner}/{name}/{number}") return { data: selectedDetail };
         return { data: {} };
       }),
-      PUT: mutation,
+      PATCH: mutation,
     });
     const store = createDetailStore({ runtime: detailRuntime });
     const view = renderPullDetail(oldDetail, undefined, undefined, {
@@ -1699,7 +1841,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: nextName, number: 1 } },
-          body: { labels: ["priority"] },
+          body: { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1726,7 +1868,7 @@ describe("PullDetail pending mutations across selections", () => {
             "/pulls/{provider}/{owner}/{name}/{number}/assignees",
             expect.objectContaining({
               params: { path: { provider: "github", owner: "acme", name: "widget", number } },
-              body: { assignees: action === "toggle" ? ["alice", "bob"] : [] },
+              body: action === "toggle" ? { add: ["bob"], remove: [] } : { add: [], remove: ["alice"] },
             }),
           ),
         );
@@ -1835,7 +1977,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 1 } },
-          body: { labels: action === "toggle" ? ["bug", "enhancement"] : [] },
+          body: action === "toggle" ? { add: ["enhancement"], remove: [] } : { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1849,7 +1991,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 2 } },
-          body: { labels: ["bug", "enhancement"] },
+          body: { add: ["enhancement"], remove: [] },
         }),
       ),
     );
@@ -1904,11 +2046,28 @@ describe("PullDetail pending mutations across selections", () => {
     await screen.findByRole("heading", { name: "Pull request 2" });
     await fireEvent.click(edit());
     expect(editor().value).not.toBe("Unsent edit");
+    if (field === "body") view.pulls[0].merge_request.Body = "Their edit";
     await view.rerender({ number: 1 });
-    await waitFor(() => expect(editor()).not.toBeNull());
-    expect(editor().value).toBe("Unsent edit");
-    await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(editor()).toBeNull();
+    await waitFor(() => expect(editor()?.value).toBe("Unsent edit"));
+    if (field === "title") {
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(editor()).toBeNull();
+      return;
+    }
+    // The button's title names why the pull request is not ready for edits yet.
+    await waitFor(() => {
+      const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+      expect(save.getAttribute("title")).toBeNull();
+      expect(save.disabled).toBe(false);
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(view.mutation).toHaveBeenCalledWith(
+        "/pulls/{provider}/{owner}/{name}/{number}",
+        expect.objectContaining({ body: { body: "Unsent edit", expected_body: "Description 1" } }),
+      ),
+    );
+    await view.finishMutation(1);
   });
 
   it.each(["title", "body"] as const)(
@@ -2006,7 +2165,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 1 } },
-          body: { [field]: "Saved on PR 1" },
+          body: { [field]: "Saved on PR 1", ...(field === "body" && { expected_body: "Description 1" }) },
         }),
       ),
     );
@@ -2033,7 +2192,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 2 } },
-          body: { [field]: "Draft on PR 2" },
+          body: { [field]: "Draft on PR 2", ...(field === "body" && { expected_body: "Description 2" }) },
         }),
       ),
     );
@@ -2042,6 +2201,190 @@ describe("PullDetail pending mutations across selections", () => {
     await view.finishMutation(2);
     expect(editor()).toBeNull();
     expect(await screen.findByText("Draft on PR 2", { exact: true })).toBeTruthy();
+  });
+
+  it("keeps a refused description edit and offers to show the latest or overwrite it", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    const notice = () => screen.queryByText("The description changed since you started editing.");
+    const latest = () => screen.queryByRole("region", { name: "Latest description" });
+    const sent = () =>
+      view.mutation.mock.calls
+        .filter(([path]) => !path.endsWith("/sync"))
+        .map(([, options]) => options?.body as { body: string; expected_body?: string });
+    const refuse = async (theirs: string) => {
+      view.pulls[0].merge_request.Body = theirs;
+      await view.finishMutation(1, {
+        error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+      });
+      await waitFor(() => expect(notice()).toBeTruthy());
+    };
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    expect(notice()).toBeNull();
+    await fireEvent.click(save());
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await refuse("- [ ] their task <!-- keep -->");
+    expect(editor().value).toBe("My edit");
+    expect(save().disabled).toBe(true);
+    expect(latest()).toBeNull();
+    expect(getFlashes()).toEqual([]);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    expect(notice()).toBeNull();
+    // The source, so nothing Save would erase is hidden.
+    expect(latest()?.textContent).toContain("- [ ] their task <!-- keep -->");
+    expect(latest()?.textContent).toContain("Save replaces this, so copy what you want to keep into your draft.");
+    expect(editor().value).toBe("My edit");
+    expect(save().disabled).toBe(false);
+
+    // The draft keeps the description it started from, so returning warns again.
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(save().disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    await waitFor(() => expect(save().disabled).toBe(false));
+
+    view.nextMutation(1);
+    await fireEvent.click(save());
+    await waitFor(() => expect(sent()).toEqual([{ body: "My edit", expected_body: "- [ ] their task <!-- keep -->" }]));
+    await refuse("Their second edit");
+    expect(latest()).toBeNull();
+    expect(save().disabled).toBe(true);
+
+    view.nextMutation(1);
+    await fireEvent.click(screen.getByRole("button", { name: "Save mine anyway" }));
+    await waitFor(() => expect(sent()).toEqual([{ body: "My edit" }]));
+    view.pulls[0].merge_request.Body = "My edit";
+    await view.finishMutation(1);
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(screen.getByText("My edit", { exact: true })).toBeTruthy();
+  });
+
+  // Stores a description draft the way another tab on the same pull request would.
+  function typeInAnotherTab(detail: PullDetail, text: string) {
+    const key = prDraftKey(
+      {
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "widget",
+        repoPath: "acme/widget",
+        repositoryKey: repositoryKeyFromWire(detail.repo),
+      },
+      detail.merge_request.Number,
+      "body",
+    );
+    writePRDraft(key, text, detail.merge_request.Body);
+    return key;
+  }
+
+  it("warns before saving another tab's draft kept after this tab saved", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea");
+    const edit = () => view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(edit());
+    await fireEvent.input(editor()!, { target: { value: "My edit" } });
+    typeInAnotherTab(view.pulls[0], "Their draft");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    view.pulls[0].merge_request.Body = "My edit";
+    await view.finishMutation(1);
+    await waitFor(() => expect(editor()).toBeNull());
+
+    await fireEvent.click(edit());
+
+    expect(editor()!.value).toBe("Their draft");
+    expect(screen.getByText("The description changed since you started editing.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  });
+
+  it("flashes a refused description edit when the editor is not on screen", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(view.mutation).toHaveBeenCalledTimes(1));
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.finishMutation(1, {
+      error: { code: "conflict", title: "Conflict", details: { reason: "stale_state" } },
+    });
+
+    await waitFor(() => expect(getFlashes()).toHaveLength(1));
+  });
+
+  it("warns again for a draft typed after showing the latest description", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    view.pulls[0].merge_request = { ...view.pulls[0].merge_request, Body: "Their edit" };
+    view.reloads.set(1, Promise.resolve({ data: { ...view.pulls[0] } }));
+    await view.store.refreshDetailOnly("acme", "widget", 1, {
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widget",
+    });
+    const show = await screen.findByRole("button", { name: "Show latest" });
+    const key = typeInAnotherTab(view.pulls[0], "Their draft");
+    await fireEvent.click(show);
+    expect(readPRDraft(key)).toBe("Their draft");
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await waitFor(() => expect(screen.getByText("The description changed since you started editing.")).toBeTruthy());
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  });
+
+  it("asks before saving a restored description draft that kept no original", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea");
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    await fireEvent.input(editor()!, { target: { value: "My edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    const keys = Object.keys(localStorage).filter((key) => key.includes("body"));
+    expect(keys).toHaveLength(1);
+    // Earlier versions stored only the text.
+    for (const key of keys) localStorage.setItem(key, JSON.stringify("My edit"));
+    view.pulls[0].merge_request.Body = "Their edit";
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    // The button's title names why the pull request is not ready for edits yet.
+    await waitFor(() => {
+      const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+      expect(save.getAttribute("title")).toBeNull();
+      expect(save.disabled).toBe(true);
+    });
+    expect(screen.getByText("This unsent draft is from an earlier version of Forge.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save mine anyway" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    expect(screen.getByRole("region", { name: "Latest description" }).textContent).toContain("Their edit");
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(view.mutation).toHaveBeenCalledWith(
+        "/pulls/{provider}/{owner}/{name}/{number}",
+        expect.objectContaining({ body: { body: "My edit", expected_body: "Their edit" } }),
+      ),
+    );
+    // Ends the send, which would otherwise block the next test's editor.
+    await view.finishMutation(1);
   });
 
   it("keeps pending state changes scoped to their selections", async () => {
@@ -6641,7 +6984,10 @@ describe("PullDetail task body saves", () => {
   it("flushes a pending task checkbox save when the detail unmounts", async () => {
     const detail = pullDetail();
     detail.merge_request.Body = "- [ ] ship the change";
-    const view = renderPullDetail(detail);
+    const base = { body: "- [ ] ship the change" };
+    const view = renderPullDetail(detail, undefined, undefined, {
+      storeOverrides: { setLocalPRBody: vi.fn(() => base) },
+    });
     const checkbox = await waitFor(() => {
       const found = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
       if (found === null) throw new Error("task list checkbox not rendered");
@@ -6664,6 +7010,8 @@ describe("PullDetail task body saves", () => {
       },
       1,
       "- [x] ship the change",
+      base,
+      expect.any(Function),
     );
   });
 });
@@ -6721,4 +7069,199 @@ describe("PullDetail adding an untracked repository", () => {
       await waitFor(() => expect(vi.mocked(store.loadDetail).mock.calls.length).toBeGreaterThan(loads));
     },
   );
+});
+
+describe("PullDetail saves with a draft from another tab", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  function editPR(field: "title" | "body") {
+    type UpdatePRContent = ReturnType<typeof createDetailStore>["updatePRContent"];
+    let callbacks: Parameters<UpdatePRContent>[3];
+    const sent: Parameters<UpdatePRContent>[2][] = [];
+    const key = prDraftKey(
+      {
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "widget",
+        repoPath: "acme/widget",
+        repositoryKey: { kind: "id", id: 1001 },
+      },
+      1,
+      field,
+    );
+    const { container, unmount } = renderPullDetail(pullDetail(), undefined, undefined, {
+      detailProps: { repositoryKey: { kind: "id", id: 1001 } },
+      storeOverrides: {
+        updatePRContent: vi.fn<UpdatePRContent>((_ref, _number, content, next) => {
+          sent.push(content);
+          callbacks = next;
+        }),
+      },
+    });
+    const editor = () =>
+      container.querySelector<HTMLInputElement>(field === "title" ? ".title-edit-input" : ".body-edit-textarea")!;
+
+    const fail = () => {
+      callbacks!.onFailure?.("provider unavailable");
+      callbacks!.onSettled?.();
+    };
+    const save = () => fireEvent.click(container.querySelector(".title-edit-save")!);
+    const succeed = () => {
+      callbacks!.onSuccess?.();
+      callbacks!.onSettled?.();
+    };
+    // The other tab's description edit was typed against the same description.
+    const typeElsewhere = (text: string, base = pullDetail().merge_request.Body) =>
+      writePRDraft(key, text, field === "body" ? base : undefined);
+    // What a save sends: a description also names the text it was typed against.
+    const request = (text: string) =>
+      field === "body" ? { body: text, expected_body: pullDetail().merge_request.Body } : { title: text };
+    return { container, unmount, key, editor, sent, save, fail, succeed, typeElsewhere, request };
+  }
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when saving without changes", async (field) => {
+    const { container, key, editor, sent, save, typeElsewhere } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    typeElsewhere("Theirs");
+    await save();
+
+    expect(editor()).toBeNull();
+    expect(sent).toEqual([]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {
+    const { container, editor, sent, save, succeed, key, typeElsewhere, request } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs");
+    await save();
+    succeed();
+
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(sent).toEqual([request("Mine")]);
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save fails", async (field) => {
+    const { container, key, editor, sent, save, fail, typeElsewhere, request } = editPR(field);
+    // The one-line title box joins the two edits with a space.
+    const joined = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
+
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs");
+    await save();
+    fail();
+    await waitFor(() => expect(editor().value).toBe(joined));
+    expect(readPRDraft(key)).toBe("Mine\nTheirs");
+
+    await save();
+    fail();
+    await waitFor(() => expect(readPRDraft(key)).toBeDefined());
+
+    expect(sent).toEqual([request("Mine"), request(joined)]);
+    expect(editor().value).toBe(joined);
+    expect(readPRDraft(key)?.replace("\n", " ")).toBe(joined.replace("\n", " "));
+  });
+
+  it.each([
+    ["title", "body", ".title-edit-input", ".body-edit-textarea"],
+    ["body", "title", ".body-edit-textarea", ".title-edit-input"],
+  ] as const)(
+    "keeps the %s editor closed after success while typing in the %s",
+    async (field, other, closed, typed) => {
+      const { container, editor, save, succeed, typeElsewhere } = editPR(field);
+      await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(editor(), { target: { value: "Mine" } });
+      typeElsewhere("Theirs");
+      await save();
+      succeed();
+      await waitFor(() => expect(editor()).toBeNull());
+
+      await fireEvent.click(container.querySelector(`.edit-${other}-btn`)!);
+      await fireEvent.input(container.querySelector(typed)!, { target: { value: "Unrelated" } });
+
+      expect(container.querySelector(closed)).toBeNull();
+    },
+  );
+
+  it.each(["title", "body"] as const)(
+    "waits for a pending %s save before reopening both edits on failure",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      first.typeElsewhere("Theirs");
+      await first.save();
+      first.unmount();
+
+      const next = editPR(field);
+      const pendingEditor = next.editor();
+      first.fail();
+      expect(pendingEditor).toBeNull();
+      const expected = field === "title" ? "Mine Theirs" : "Mine\nTheirs";
+      await waitFor(() => expect(next.editor().value).toBe(expected));
+    },
+  );
+
+  it.each(["title", "body"] as const)(
+    "reopens the other tab's %s after returning to a pending save that succeeds",
+    async (field) => {
+      const first = editPR(field);
+      await fireEvent.click(first.container.querySelector(`.edit-${field}-btn`)!);
+      await fireEvent.input(first.editor(), { target: { value: "Mine" } });
+      first.typeElsewhere("Theirs");
+      await first.save();
+      first.unmount();
+
+      const next = editPR(field);
+      expect(next.editor()).toBeNull();
+      first.succeed();
+
+      await waitFor(() => expect(next.editor()?.value).toBe("Theirs"));
+    },
+  );
+
+  it.each(["title", "body"] as const)("shows both %s edits in the open editor", async (field) => {
+    const { container, editor, save, fail, typeElsewhere } = editPR(field);
+
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    // The other tab typed last, so the shared draft holds its text when this tab saves.
+    typeElsewhere("Theirs");
+    await save();
+    typeElsewhere("Theirs, extended");
+    fail();
+
+    // The one-line title box joins the edits with a space.
+    const expected = field === "title" ? "Mine Theirs, extended" : "Mine\nTheirs, extended";
+    await waitFor(() => expect(editor().value).toBe(expected));
+  });
+
+  it("warns about a description joined with text typed against another one", async () => {
+    const { container, editor, sent, save, fail, typeElsewhere } = editPR("body");
+    await fireEvent.click(container.querySelector(".edit-body-btn")!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs", "An older description");
+    await save();
+    fail();
+
+    await waitFor(() => expect(editor().value).toBe("Mine\nTheirs"));
+    expect(screen.getByText("The description changed since you started editing.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show latest" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save mine anyway" })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
+    await save();
+    // Show latest lets the joined text replace the description it showed.
+    expect(sent).toEqual([
+      { body: "Mine", expected_body: "" },
+      { body: "Mine\nTheirs", expected_body: "" },
+    ]);
+  });
 });

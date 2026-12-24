@@ -3382,6 +3382,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3396,6 +3398,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3412,6 +3416,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3426,6 +3432,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -6511,6 +6519,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6868,6 +6880,10 @@ components:
         repo_owner:
           type: string
         requested_reviewers:
+          items:
+            type: string
+          type: array
+        requested_teams:
           items:
             type: string
           type: array
@@ -13620,6 +13636,12 @@ components:
           format: uri
           readOnly: true
           type: string
+        agentExit:
+          type: string
+        agentExitOutput:
+          type: string
+        agentNoRestart:
+          type: boolean
         background:
           type: boolean
         blocked:
@@ -23573,6 +23595,57 @@ paths:
       tags:
         - Pull Requests
   /host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers:
+    patch:
+      operationId: update-pr-reviewers-on-host
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: platform_host
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: number
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMembershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemReviewersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Add and remove pull request reviewers
+      tags:
+        - Pull Requests
     put:
       operationId: set-pr-reviewers-on-host
       parameters:
@@ -29272,6 +29345,52 @@ paths:
       tags:
         - Pull Requests
   /pulls/{provider}/{owner}/{name}/{number}/reviewers:
+    patch:
+      operationId: update-pr-reviewers
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: number
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMembershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemReviewersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Add and remove pull request reviewers
+      tags:
+        - Pull Requests
     put:
       operationId: set-pr-reviewers
       parameters:

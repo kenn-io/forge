@@ -82,6 +82,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		newAgentCommand(loadMCPQuickstart, opts.DaemonRunner),
 		newAgentHookCommand(opts.Stdin, opts.Stdout),
 		newGitCredentialCommand(opts.Stdin, opts.Stdout),
+		newHealthcheckCommand(),
 		newDaemonCommand(opts.DaemonRunner),
 		newFleetCommand(fleetCLIOptions{
 			Stdin: opts.Stdin, Stdout: opts.Stdout, Stderr: opts.Stderr,

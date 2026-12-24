@@ -1,7 +1,9 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
+import { compareEventsAscending, eventDiffThread, groupCommentThreads } from "../../utils/comment-threads.js";
 
-export type ReviewThread = DiffReviewThreadResponse;
+// The thread record holds only the first comment; replies are separate events.
+export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
 
 export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 
@@ -35,7 +37,9 @@ export type ReviewThreadProviderHiddenState = {
   reason: string | null;
 };
 
-export function reviewThreadProviderHiddenState(thread: ReviewThread): ReviewThreadProviderHiddenState | null {
+export function reviewThreadProviderHiddenState(thread: {
+  metadata_json?: string | undefined;
+}): ReviewThreadProviderHiddenState | null {
   if (!thread.metadata_json) return null;
   try {
     const metadata = JSON.parse(thread.metadata_json) as unknown;
@@ -54,17 +58,25 @@ export function reviewThreadProviderHiddenState(thread: ReviewThread): ReviewThr
 }
 
 export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): ReviewThread[] {
-  const threads: ReviewThread[] = [];
-  const seen = new Set<string>();
-
+  const threads = new Map<string, ReviewThread>();
   for (const event of events ?? []) {
-    const thread = event.diff_thread ?? (event as PREvent & { DiffThread?: ReviewThread }).DiffThread;
-    if (!thread || seen.has(thread.id)) continue;
-    seen.add(thread.id);
-    threads.push(thread);
+    const record = eventDiffThread(event);
+    if (record && !threads.has(record.id)) threads.set(record.id, { ...record });
   }
 
-  return threads;
+  // GitLab replies are ordinary comments with the same thread ID.
+  for (const [id, comments] of groupCommentThreads(events ?? [])) {
+    if (typeof id !== "string") continue;
+    const record = comments.map(eventDiffThread).find((item) => item != null);
+    if (!record) continue;
+    const thread = threads.get(record.id)!;
+    for (const comment of comments) {
+      if (comment.PlatformExternalID !== thread.provider_comment_id) (thread.replies ??= []).push(comment);
+    }
+  }
+  for (const thread of threads.values()) thread.replies?.sort(compareEventsAscending);
+
+  return [...threads.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 
 export function reviewSideFromValue(side: string): "left" | "right" {

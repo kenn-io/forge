@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,9 @@ func setupGitLabMutationServer(
 	now := time.Now().UTC().Truncate(time.Second)
 
 	recorder := &gitlabAPIRecorder{recorded: make(chan struct{}, 1)}
+	// Set only when the approval is accepted, so a resync after a rejected
+	// approval does not import one.
+	var approved atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		request := recorder.record(r)
 		w.Header().Set("Content-Type", "application/json")
@@ -150,7 +154,7 @@ func setupGitLabMutationServer(
 			writeGitLabJSON(w, `{}`)
 		case path == "/api/v4/projects/4242/merge_requests/7/discussions" && r.Method == http.MethodGet:
 			approval := ""
-			if _, ok := recorder.find(http.MethodPost, "/api/v4/projects/4242/merge_requests/7/approve"); ok {
+			if approved.Load() {
 				approval = `{"id":"approval","notes":[{"id":9101,"system":true,"body":"approved this merge request","author":{"username":"ada"},"created_at":"2026-06-01T11:00:00Z"}]},`
 			}
 			writeGitLabJSON(w, `[`+approval+`{
@@ -272,6 +276,7 @@ func setupGitLabMutationServer(
 				writeGitLabJSON(w, `{"message": "SHA does not match HEAD of source branch"}`)
 				return
 			}
+			approved.Store(true)
 			writeGitLabJSON(w, `{"approved": true, "updated_at": "2026-06-01T11:00:00Z"}`)
 		case path == "/api/v4/user" && r.Method == http.MethodGet:
 			writeGitLabJSON(w, `{"id": 1, "username": "ada"}`)

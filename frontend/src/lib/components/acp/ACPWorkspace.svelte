@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Data, Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Square from "@lucide/svelte/icons/square";
   import Settings from "@lucide/svelte/icons/settings-2";
@@ -36,7 +37,7 @@
     sessionKey?: string;
     label?: string; status?: string; active?: boolean; disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
-    /** Whether the outbox or a pending edit holds prompts; their text exists nowhere else. */
+    /** Whether the chat holds a draft, an unsent prompt, or an edited answer that would be lost on unmount. */
     onHoldingChange?: (holding: boolean) => void;
     onExit?: (code: number) => void;
   } = $props();
@@ -91,7 +92,7 @@
   const slash = $derived(slashToken(draft, caret));
   // A chat whose agent is not running takes input too: the host starts the
   // agent for the first command that needs it.
-  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly);
+  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart);
   const commandMatches = $derived(slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : []);
   const activeCommand = $derived(Math.min(commandHighlight, commandMatches.length - 1));
   const inputHint = $derived(pendingInputHint(commands, draft));
@@ -284,9 +285,15 @@
     if (!chatState) return;
     if (scroll && active && follow) scroll.scrollTop = scroll.scrollHeight;
   });
+  const answerDrafts = new SvelteSet<string>();
+  function holdAnswer(id: string) {
+    answerDrafts.add(id);
+    return () => answerDrafts.delete(id);
+  }
+  const holding = $derived(answerDrafts.size > 0 || draft.length > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0);
   $effect(() => {
-    const holding = outbox.length > 0 || editing.length > 0;
-    untrack(() => onHoldingChange?.(holding));
+    const value = holding;
+    untrack(() => onHoldingChange?.(value));
   });
   // Older messages are inserted above what the reader is looking at. Pin the
   // first row still in view to its on-screen position once they render (and
@@ -630,8 +637,8 @@
           <ChatMessageView message={pendingMessage(prompt)} thoughtOpen={false} onThoughtToggle={() => {}} delivery="refused" />
           <div class="outgoing__refused">
             <p>{prompt.refused}</p>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled} onclick={resumeQueue}>Retry</Button>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || editing.some((entry) => entry.id === prompt.id)} onclick={() => editQueued(prompt)}>Edit</Button>
+            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={resumeQueue}>Retry</Button>
+            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart || editing.some((entry) => entry.id === prompt.id)} onclick={() => editQueued(prompt)}>Edit</Button>
           </div>
         </div>
       {/each}
@@ -641,7 +648,7 @@
           {#if prompt.refused}
             <div class="outgoing__refused">
               <p>{prompt.refused}</p>
-              <Button size="sm" surface="soft" disabled={!connected || stopped || disabled} onclick={() => retry(prompt.id)}>Retry</Button>
+              <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={() => retry(prompt.id)}>Retry</Button>
               <Button size="sm" surface="soft" onclick={() => edit(prompt.id)}>Edit</Button>
             </div>
           {/if}
@@ -651,7 +658,7 @@
            right after the message that asked them. -->
       {#each elicitations as elicitation (elicitation.id)}
         <Card level="default" padding="md" class="request request--question">
-          <ChatElicitation {elicitation} disabled={!connected || disabled} onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })} />
+          <ChatElicitation {elicitation} onDraft={holdAnswer} disabled={!connected || disabled} onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })} />
         </Card>
       {/each}
       {#each chatState?.permissions ?? [] as permission (permission.id)}
@@ -669,6 +676,13 @@
   <div class="kit-sr-only" role="status" aria-atomic="true">{refusalAnnouncement}</div>
   <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
   {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
+  {#if chatState?.agentExit && !chatState.starting}
+    <div class="error agent-exit" role="alert">
+      <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}It can't be restarted.{/if}</p>
+      {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
+      {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => { error = ""; connection?.send({ type: "start" }); }}>Restart agent</Button>{/if}
+    </div>
+  {/if}
   {#if chatState?.error}
     <div class="error" role="alert">
       <p>{chatState.error}{#if chatState.errorCode != null}{" "}<span class="error-code">ACP {chatState.errorCode}</span>{/if}</p>
@@ -695,7 +709,7 @@
         {subagents}
         queue={waitingQueue}
         {queuePaused}
-        disabled={!connected || disabled}
+        disabled={!connected || disabled || !!chatState?.agentNoRestart}
         suppressed={commandMatches.length > 0}
         onresume={resumeQueue}
         onunqueue={(id) => connection?.send({ type: "unqueue", id })}
@@ -706,7 +720,7 @@
       <div class="supervision" role="status">
         {#if supervised}
           <span>Supervised by {supervision.supervisor}</span>
-          <Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "takeover" })}>End supervision</Button>
+          <Button size="sm" surface="soft" disabled={!connected || disabled || !!chatState?.agentNoRestart} onclick={() => connection?.send({ type: "takeover" })}>End supervision</Button>
         {:else}
           <span>Supervision by {supervision.supervisor} ended</span>
         {/if}
@@ -839,6 +853,7 @@
      margin-inline and owns their inline padding. */
   .error { color: var(--accent-red); margin-block: 0; padding-block: var(--space-4); overflow-wrap: anywhere; }
   .error p { margin: 0; }
+  .agent-exit > :global(button) { margin-top: var(--space-3); }
   .error-code { font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-secondary); }
   .error pre { max-height: 10rem; overflow: auto; margin: var(--space-3) 0 0; color: var(--text-primary); font-size: var(--font-size-xs); white-space: pre-wrap; }
   .earlier { display: flex; justify-content: center; }

@@ -150,6 +150,14 @@ func (h agentHookRelay) Stop(
 	return agenthook.StopOutput{}, nil
 }
 
+func (h agentHookRelay) Interrupt(
+	ctx context.Context,
+	input agenthook.InterruptInput,
+) (agenthook.InterruptOutput, error) {
+	_, _ = h.relay(ctx, input.CommonInput)
+	return agenthook.InterruptOutput{}, nil
+}
+
 func (h agentHookRelay) SessionEnd(
 	ctx context.Context,
 	input agenthook.SessionEndInput,
@@ -481,6 +489,7 @@ var codexHookNames = map[agenthook.Event]string{
 	agenthook.EventPostToolUse:       "Forge after tool use",
 	agenthook.EventPermissionRequest: "Forge permission request",
 	agenthook.EventStop:              "Forge stop",
+	agenthook.EventInterrupt:         "Forge interrupt",
 	agenthook.EventSessionEnd:        "Forge session end",
 }
 

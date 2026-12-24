@@ -14,9 +14,10 @@
     type ElicitationValues,
   } from "./chat-elicitation.js";
 
-  let { elicitation, disabled, onrespond }: {
+  let { elicitation, disabled, onDraft, onrespond }: {
     elicitation: Elicitation;
     disabled: boolean;
+    onDraft: (id: string) => () => void;
     onrespond: (response: ElicitationResponse) => void;
   } = $props();
 
@@ -25,6 +26,15 @@
   // The parent keys this component by elicitation id, and a pending
   // elicitation's schema never changes, so defaults seed the draft once.
   let values = $state<ElicitationValues>(untrack(() => initialValues(fields)));
+  const edited = $derived(fields.some(({ key, initial }) => {
+    const value = values[key];
+    if (!Array.isArray(initial)) return value !== initial;
+    return !Array.isArray(value) || value.length !== initial.length || initial.some((item) => !value.includes(item));
+  }));
+  $effect(() => {
+    return edited ? onDraft(elicitation.id) : undefined;
+  });
+
   // After a failed submit every problem shows, including missing answers.
   let attempted = $state(false);
   // One answer per request: the form locks once sent until the agent's next

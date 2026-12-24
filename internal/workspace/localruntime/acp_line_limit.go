@@ -3,7 +3,6 @@ package localruntime
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -48,18 +47,6 @@ type acpLineLimitReader struct {
 
 func newACPLineLimitReader(src io.Reader) *acpLineLimitReader {
 	return &acpLineLimitReader{src: bufio.NewReaderSize(src, acpLineReadSize), limit: acpMaxMessage, queueLimit: acpNotificationLimit}
-}
-
-// The SDK closes the connection if its notification queue overflows.
-// Reserve the last slot for a local marker. The SDK handles notifications
-// in order, so reaching it frees the whole batch, even for unknown methods
-// or malformed updates that never reach SessionUpdate.
-func (a *ACP) HandleExtensionMethod(_ context.Context, method string, _ jsontext.Value) (any, error) {
-	if method != a.input.marker {
-		return nil, acpsdk.NewMethodNotFound(method)
-	}
-	a.input.drained <- struct{}{}
-	return nil, nil
 }
 
 func (r *acpLineLimitReader) Read(p []byte) (int, error) {

@@ -382,6 +382,7 @@ func (c *Client) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {

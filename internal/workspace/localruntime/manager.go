@@ -1637,13 +1637,12 @@ func (m *Manager) refreshTmuxSessionClients(
 
 // IsTmuxKillSessionGone reports whether kill-session succeeded or the session is already gone.
 func IsTmuxKillSessionGone(stderr []byte, err error) bool {
-	if err == nil || isTmuxSessionAbsent(stderr, err) {
-		return true
-	}
-	exitErr, ok := errors.AsType[*exec.ExitError](err)
-	return ok && exitErr.ExitCode() == 1 && strings.Contains(string(stderr), "server exited unexpectedly")
+	return err == nil || isTmuxSessionAbsent(stderr, err)
 }
 
+// isTmuxSessionAbsent reports whether a tmux command failed because its
+// session is gone. A tmux server exits with its last session and drops clients
+// it has not answered yet, which those report as "server exited unexpectedly".
 func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	if !ok || exitErr.ExitCode() != 1 {
@@ -1653,6 +1652,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	return strings.Contains(msg, "can't find session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "server exited unexpectedly") ||
 		(strings.Contains(msg, "error connecting to") &&
 			strings.Contains(msg, "No such file or directory"))
 }

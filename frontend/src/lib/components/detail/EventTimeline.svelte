@@ -73,6 +73,13 @@
     type ReviewThread,
   } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
+  import {
+    compareEventsAscending,
+    eventDiffThread,
+    eventSortValue,
+    groupCommentThreads,
+    shouldRenderMarkdown,
+  } from "../../utils/comment-threads.js";
   import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
@@ -82,6 +89,7 @@
     orderingEvents?: Array<PREvent | IssueEvent> | undefined;
     provider?: string | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     repoOwner?: string;
     repoName?: string;
@@ -136,6 +144,7 @@
     orderingEvents = events,
     provider,
     platformHost,
+    itemURL,
     repositoryKey,
     repoOwner,
     repoName,
@@ -265,10 +274,6 @@
 
   const mergedCloseCoalesceWindowMs = 60_000;
 
-  function shouldRenderMarkdown(eventType: string): boolean {
-    return eventType === "issue_comment" || eventType === "review" || eventType === "review_comment";
-  }
-
   type TimelineEntry = {
     key: string;
     event: PREvent | IssueEvent;
@@ -287,25 +292,6 @@
     reviewedHeadSHA: string;
     request: ApplySuggestionRequest["suggestions"][number];
   };
-
-  function threadID(event: PREvent | IssueEvent): string | null {
-    return typeof event.ThreadID === "string" && event.ThreadID.length > 0
-      ? event.ThreadID
-      : null;
-  }
-
-  function timelineThreadID(event: PREvent | IssueEvent): string | null {
-    return threadID(event) ?? reviewThreadFor(event)?.thread.id ?? null;
-  }
-
-  function isThreadedComment(event: PREvent | IssueEvent): boolean {
-    return shouldRenderMarkdown(event.EventType) && timelineThreadID(event) !== null;
-  }
-
-  function eventSortValue(event: PREvent | IssueEvent): number {
-    const timestamp = Date.parse(event.CreatedAt);
-    return Number.isFinite(timestamp) ? timestamp : 0;
-  }
 
   function lifecyclePreferenceScore(event: PREvent | IssueEvent): number {
     return (
@@ -381,10 +367,6 @@
         return true;
       })
       .map((event) => (event.ID === mergedEvent.ID ? displayMergedEvent : event));
-  }
-
-  function compareEventsAscending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
-    return eventSortValue(a) - eventSortValue(b) || a.ID - b.ID;
   }
 
   function compareEventsDescending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
@@ -717,38 +699,9 @@
     orderingSourceEvents: Array<PREvent | IssueEvent>,
   ): TimelineEntry[] {
     const orderedEvents = orderEventsForDisplay(sourceEvents, orderingSourceEvents);
-    const threads: Array<{ id: string; events: Array<PREvent | IssueEvent> }> = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) continue;
-      const thread = threads.find((item) => item.id === id);
-      if (thread) {
-        thread.events = [...thread.events, event];
-      } else {
-        threads.push({ id, events: [event] });
-      }
-    }
-
-    const emittedThreads: string[] = [];
     const entries: TimelineEntry[] = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) {
-        entries.push({
-          key: `event-${event.ID}`,
-          event,
-          reviewThread: reviewThreadFor(event) ?? undefined,
-          replies: [],
-        });
-        continue;
-      }
-
-      if (emittedThreads.includes(id)) continue;
-      emittedThreads.push(id);
-
-      const threadEvents = [...(threads.find((item) => item.id === id)?.events ?? [event])];
+    for (const [id, threadEvents] of groupCommentThreads(orderedEvents)) {
+      const event = threadEvents[0]!;
       const sortedThreadEvents = threadEvents.sort(compareEventsAscending);
       const reviewThread = sortedThreadEvents
         .map((threadEvent) => reviewThreadFor(threadEvent))
@@ -767,7 +720,7 @@
       entries.push({
         key: `thread-${id}`,
         event: root ?? event,
-        threadID: id,
+        threadID: String(id),
         reviewThread,
         replies: replies.sort(compareEventsDescending),
       });
@@ -1179,11 +1132,6 @@
     return sourceUrl ? { href: sourceUrl, internal: false } : null;
   }
 
-  function eventDiffThread(event: PREvent | IssueEvent): ReviewThread | null {
-    if (!("diff_thread" in event)) return null;
-    return (event.diff_thread as ReviewThread | undefined) ?? null;
-  }
-
   function reviewThreadFor(event: PREvent | IssueEvent): TimelineReviewThread | null {
     const thread = eventDiffThread(event);
     return thread ? { thread } : null;
@@ -1518,7 +1466,7 @@
 
   const markdownRepo = $derived(
     provider && repoOwner && repoName && repoPath
-      ? { provider, platformHost, owner: repoOwner, name: repoName, repoPath }
+      ? { provider, platformHost, itemURL, owner: repoOwner, name: repoName, repoPath }
       : undefined,
   );
 

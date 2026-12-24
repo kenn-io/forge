@@ -654,7 +654,31 @@ test("ACP workspace streams, approves tools, and reconnects on desktop and phone
     await expect(page).toHaveURL(`${origin}/terminal/${workspace.id}`);
     await chat.getByRole("textbox", { name: "Message agent" }).fill("exit");
     await chat.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByRole("tab", { name: /Workspace Chat/ })).toHaveCount(0);
+    const crash = chat.getByRole("alert").filter({ hasText: "The agent exited unexpectedly (exit status 7)." });
+    await expect(crash).toContainText("fatal: fixture agent out of memory");
+    await expect(page.getByRole("tab", { name: /Workspace Chat/ })).toHaveCount(1);
+    await crash.getByRole("button", { name: "Restart agent" }).click();
+    await expect(crash).toHaveCount(0);
+    await chat.getByRole("textbox", { name: "Message agent" }).fill("Link a pull request");
+    await chat.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(conversation.getByRole("link", { name: "the tools PR" })).toHaveCount(2);
+
+    const crashPhone = await browser.newContext({ ...devices["iPhone 13"] });
+    try {
+      const mobile = await crashPhone.newPage();
+      await mobile.goto(`${origin}/m/workspaces/local/${workspace.id}`);
+      const mobileChat = mobile.getByRole("region", { name: "Workspace Chat chat" });
+      if (!(await mobileChat.isVisible())) {
+        await mobile.getByRole("combobox", { name: /(?:Terminal|Chat) session:/ }).click();
+        await mobile.getByRole("option", { name: /Workspace Chat/ }).click();
+      }
+      await mobileChat.getByRole("textbox", { name: "Message agent" }).fill("exit");
+      await mobileChat.getByRole("button", { name: "Send", exact: true }).tap();
+      await expect(mobileChat.getByRole("button", { name: "Restart agent" })).toBeVisible();
+      await expect(mobileChat.getByRole("alert")).toContainText("exit status 7");
+    } finally {
+      await crashPhone.close();
+    }
   } catch (error) {
     await flushDiagnostics(error);
     throw error;

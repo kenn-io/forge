@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/agentactivity"
 )
 
 func readSavedSession(t *testing.T, path string) acpSavedSession {
@@ -148,19 +150,25 @@ func TestACPSteerAcceptedBeforeACrashRunsAfterRestore(t *testing.T) {
 // a later restore does not queue it again.
 func TestACPSteerTheAgentTookLeavesTheSteers(t *testing.T) {
 	t.Parallel()
-	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_STEERING": "1"})
-	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
-	require.True(t, c.state().SteeringSupported)
+	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "session.json")
+		agent, peer := newScriptedACP(t)
+		agent.recordPath = recordPath
+		agent.state.SteeringSupported = true
+		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "turn"}))
+		require.NoError(t, agent.Command(ACPCommand{Type: "prompt", Mode: "steer", Text: "adjust", ID: "steer"}))
+		synctest.Wait()
+		peer.answer(acpSteeringMethod, `{"outcome":"injected"}`)
+		synctest.Wait()
 
-	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Mode: "steer", Text: "adjust", ID: "steer"}))
-	state := c.awaitState(func(state ACPState) bool { return slices.Contains(userSubmissions(state), "steer") })
-	assert.False(t, state.Steering)
-	assert.Empty(t, state.Steers)
-
-	saved := readSavedSession(t, c.manager.acpSessionPath(c.info.Key))
-	assert.Nil(t, saved.State.Sending)
-	assert.Empty(t, saved.State.Steers)
-	assert.Empty(t, saved.State.Queue)
+		for _, state := range []ACPState{publishedACPState(t, agent), readSavedSession(t, recordPath).State} {
+			assert.Equal(t, []string{"turn", "steer"}, userSubmissions(state))
+			assert.False(t, state.Steering)
+			assert.Nil(t, state.Sending)
+			assert.Empty(t, state.Steers)
+			assert.Empty(t, state.Queue)
+		}
+	})
 }
 
 // userSubmissions lists the submission IDs of the people's messages in the
@@ -343,18 +351,61 @@ func TestACPAgentExitEndsTheRunningTurnRecord(t *testing.T) {
 	agent := c.start(nil)
 	agent.mu.Lock()
 	agent.state.Busy = true
+	agent.turnCompleted = true
 	agent.insertMessageLocked(0, ACPMessage{Role: "user", Text: "question", SubmissionID: "steer"})
 	agent.beginTurnRecordLocked(ACPQueuedPrompt{ID: "steer"}, 0)
 	agent.external = &acpExternalTurn{promptDone: true}
 	agent.mu.Unlock()
 	require.NoError(t, agent.cmd.Process.Kill())
 	<-agent.Done()
+	assert.Equal(t, agentactivity.StateIdle, acpActivity(agent))
 
 	for _, state := range []ACPState{publishedACPState(t, agent), readSavedSession(t, c.recordPath()).State} {
 		assert.False(t, state.Busy)
 		require.Len(t, state.Turns, 1)
 		assert.Equal(t, "agent process exited during the turn", state.Turns[0].Error)
 		assert.NotEmpty(t, state.Turns[0].EndedAt)
+	}
+}
+
+// A turn that fails, or whose agent dies, must not report Done, even after an
+// earlier turn finished.
+func TestACPDeadTurnDoesNotReportDone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		die  func(*testing.T, *ACP)
+	}{
+		{"failed prompt", func(_ *testing.T, agent *ACP) {
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			agent.endTurnLocked("", errors.New("agent failed"))
+		}},
+		{"exit during the agent's own turn", func(t *testing.T, agent *ACP) {
+			t.Helper()
+			agent.mu.Lock()
+			agent.agentTurn = true
+			agent.mu.Unlock()
+			require.NoError(t, agent.cmd.Process.Kill())
+			<-agent.Done()
+		}},
+		{"exit during a background command", func(t *testing.T, agent *ACP) {
+			t.Helper()
+			agent.mu.Lock()
+			agent.terminals = map[string]bool{"bg": true}
+			agent.mu.Unlock()
+			assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
+			require.NoError(t, agent.cmd.Process.Kill())
+			<-agent.Done()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := newInProcessChat(t, nil).start(nil)
+			agent.mu.Lock()
+			agent.turnCompleted = true
+			agent.mu.Unlock()
+			tc.die(t, agent)
+			assert.Equal(t, agentactivity.StateIdle, acpActivity(agent))
+		})
 	}
 }
 

@@ -39,6 +39,8 @@ server errors. Retry and scheduling policy lives in
   tracker or platform error exposes one.
 - `branchConflict` puts branch names in top-level `details`; when the occupied
   deterministic path discriminator is true, clients must not offer an alternate branch.
+  When `details.remote` is true, the branch is already pushed; offer to retry with
+  `reuse_existing_branch` to continue on it.
 - `resyncRequired` means a provider item lacks stable external identity for a safe
   mutation; clients must get a successful resync before retrying.
 - `unsupportedMediaType` is the only media rejection that proves an asset is not a
@@ -73,6 +75,9 @@ When a provider action fails, build the response with `ProviderActionProblem`. S
 - Head-bound mutations return `conflict` with a stable `details.reason`:
   `stale_state`, `conflict`, or `head_unknown`; suggestion apply adds `not_open` and
   `head_repo_unknown`, both failing closed with no branch mutation.
+- Issue and pull request description edits that send `expected_body` return `stale_state`
+  when the provider's description no longer matches it. Forge stores the description
+  it read and writes nothing to the provider.
 - A workspace branch pull with nothing to pull is reason `in_sync`; bulk pulls count
   it as up to date, not a failure.
 - On hard-head-binding providers only `stale_state` triggers a server-side resync;

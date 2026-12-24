@@ -589,6 +589,12 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 			}
 			require.ErrorAs(t, err, &reason)
 			assert.Equal(t, "you already approved this merge request", reason.ProviderReason())
+			var response interface {
+				error
+				ErrorWithBody() error
+			}
+			require.ErrorAs(t, err, &response)
+			assert.ErrorContains(t, response.ErrorWithBody(), "POST "+server.URL+"/api/v4/projects/42/merge_requests/7/approve: 401")
 		})
 	}
 }

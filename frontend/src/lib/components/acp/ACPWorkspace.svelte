@@ -300,9 +300,9 @@
     return () => observer.disconnect();
   }
   const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-  // Opening or closing an entry leaves it where the reader clicked it.
+  // A clicked control stays where the reader clicked it.
   function holdOnDisclosure(event: MouseEvent) {
-    if (!(event.target as Element).closest("[aria-expanded], summary")) return;
+    if (!(event.target as Element).closest("button, summary")) return;
     follow = false;
     // Following again within the atEnd margin would move the clicked row.
     requestAnimationFrame(() => { if (scroll) follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1; });

@@ -47,6 +47,8 @@ function encodeFixture(frame: Record<string, unknown>) {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+/** How far the view is from the end of a scroller. */
+const gap = (scroller: HTMLElement) => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
 const gutterMessages = [
   { role: "user", text: "Summarize the change", createdAt: "2026-09-28T21:09:00Z" },
@@ -56,7 +58,7 @@ const gutterMessages = [
 async function renderChat(
   width: number,
   props: { active?: boolean } = {},
-  messages: { role: string; text: string; createdAt?: string }[] = gutterMessages,
+  messages: { role: string; text: string; createdAt?: string; content?: Record<string, string> }[] = gutterMessages,
 ) {
   const host = document.createElement("div");
   // Mirrors the pooled session host: a full-size flex column.
@@ -1327,19 +1329,18 @@ describe("ACPWorkspace transcript paging (browser)", () => {
       }),
     );
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
-    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     const composer = page.getByRole("textbox", { name: "Message agent" });
     await userEvent.fill(composer, "A long follow-up\n\n".repeat(20));
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => host.querySelector(".outgoing")?.textContent).toContain("Sending…");
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     const { id } = socket.sent.map((frame) => JSON.parse(frame) as { id: string })[0]!;
     socket.options!.onMessage(JSON.stringify({ commandError: "The agent is not running.", command: "prompt", id }));
     await expect.poll(() => host.querySelector(".outgoing__refused")).not.toBeNull();
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
   });
 });
 
@@ -1353,15 +1354,14 @@ describe("ACPWorkspace following late layout (browser)", () => {
     const messages = Array.from({ length: 6 }, () => ({ role: "assistant", text: reply }));
     const { host } = await renderChat(900, {}, messages);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
-    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
     await expect.poll(() => host.querySelectorAll("pre.shiki").length).toBe(messages.length);
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     // On a slow device the scroll event from following arrives after more has rendered.
     const last = host.querySelector<HTMLElement>("article:last-of-type")!;
     last.style.paddingBottom = "200px";
     conversation.dispatchEvent(new Event("scroll"));
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     conversation.scrollTop = 0;
     await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
@@ -1369,6 +1369,30 @@ describe("ACPWorkspace following late layout (browser)", () => {
     await nextFrame();
     await nextFrame();
     expect(conversation.scrollTop).toBe(0);
+  });
+
+  it("keeps an embedded file's wrap button under the pointer at the end of the chat", async () => {
+    const content = {
+      type: "resource",
+      uri: "file:///work/notes.txt",
+      mimeType: "text/plain",
+      text: `${"a long line that wraps once wrapping is on ".repeat(12)}\n`.repeat(4),
+    };
+    const { host } = await renderChat(900, {}, [
+      { role: "assistant", text: "Reading the file.\n\n".repeat(30) },
+      { role: "assistant", text: "", content },
+    ]);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    await userEvent.click(host.querySelector<HTMLElement>(".chat-resource summary")!);
+    conversation.scrollTop = conversation.scrollHeight;
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).not.toBeInTheDocument();
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+
+    const wrap = host.querySelector<HTMLButtonElement>(".chat-resource button[aria-pressed]")!;
+    const top = wrap.getBoundingClientRect().top;
+    await userEvent.click(wrap);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    expect(Math.abs(wrap.getBoundingClientRect().top - top)).toBeLessThan(2);
   });
 
   // One tool call adds less than the distance that counts as near the end.
@@ -1379,8 +1403,7 @@ describe("ACPWorkspace following late layout (browser)", () => {
       ...tools,
     ]);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
-    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     const group = host.querySelector<HTMLButtonElement>('.messages button[aria-expanded="false"]')!;
     const top = group.getBoundingClientRect().top;

@@ -292,21 +292,16 @@
     scroll.scrollTop = scroll.scrollHeight;
     lastTop = scroll.scrollTop;
   }
+  // Once the reader uses the chat, growth is theirs to read, so rows stay put.
+  let clicked = false;
   // Markdown, highlighted code, tables, and images grow the conversation after
   // the state that added them.
   function followGrowth(messages: HTMLElement) {
-    const observer = new ResizeObserver(followEnd);
+    const observer = new ResizeObserver(() => { if (!clicked) followEnd(); });
     observer.observe(messages);
     return () => observer.disconnect();
   }
   const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-  // A clicked control stays where the reader clicked it.
-  function holdOnDisclosure(event: MouseEvent) {
-    if (!(event.target as Element).closest("button, summary")) return;
-    follow = false;
-    // Following again within the atEnd margin would move the clicked row.
-    requestAnimationFrame(() => { if (scroll) follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1; });
-  }
   const answerDrafts = new SvelteSet<string>();
   function holdAnswer(id: string) {
     answerDrafts.add(id);
@@ -636,7 +631,7 @@
   <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" {@attach followGrowth} onclickcapture={holdOnDisclosure} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div class="messages" {@attach followGrowth} onclickcapture={() => { clicked = true; }} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
           <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>

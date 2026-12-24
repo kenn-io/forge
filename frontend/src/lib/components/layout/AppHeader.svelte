@@ -1,11 +1,3 @@
-<script module lang="ts">
-  import { SvelteMap } from "svelte/reactivity";
-
-  type StickyMode = "docs";
-  // Outlives the header, which phone and focus layouts unmount.
-  const lastStickyModeRoutes = new SvelteMap<StickyMode, string>();
-</script>
-
 <script lang="ts">
   import {
     autoReposition,
@@ -25,6 +17,7 @@
   import {
     getBasePath,
     getLastActivityRoute,
+    getLastDocsRoute,
     getLastWorkspaceRoute,
     getPage,
     getRoute,
@@ -294,20 +287,6 @@
     activeTab = routeTabId;
   });
 
-  const stickyModeDefaults: Record<StickyMode, string> = {
-    docs: "/docs",
-  };
-
-  function stickyModeForPage(page: ReturnType<typeof getPage>): StickyMode | null {
-    return page === "docs" ? page : null;
-  }
-
-  function rememberCurrentStickyModeRoute(): void {
-    const currentMode = stickyModeForPage(getPage());
-    if (!currentMode) return;
-    lastStickyModeRoutes.set(currentMode, currentAppPath());
-  }
-
   function routeForTab(
     destination: "pulls" | "issues",
   ): string {
@@ -319,21 +298,12 @@
   }
 
   function navigateTab(destination: NavValue): void {
-    const currentMode = stickyModeForPage(getPage());
-    rememberCurrentStickyModeRoute();
     if (destination === "activity") {
       if (getPage() !== "activity") navigate(getLastActivityRoute());
     }
     else if (destination === "repos") navigate("/repos");
     else if (destination === "actions") navigate("/actions");
-    else if (destination === "docs") {
-      if (currentMode === destination) {
-        lastStickyModeRoutes.set(destination, stickyModeDefaults[destination]);
-        navigate(stickyModeDefaults[destination]);
-        return;
-      }
-      navigate(lastStickyModeRoutes.get(destination) ?? stickyModeDefaults[destination]);
-    }
+    else if (destination === "docs") navigate(getPage() === "docs" ? "/docs" : getLastDocsRoute());
     else if (destination === "pulls" || destination === "issues") {
       navigate(routeForTab(destination));
     } else if (destination === "workspaces") {

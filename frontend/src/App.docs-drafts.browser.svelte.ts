@@ -131,6 +131,23 @@ describe("Docs drafts across modes", () => {
     expect((await backend.readFile("notes", "plan.md")).content).toBe("Changed elsewhere.");
   });
 
+  it("returns to the edited note from the Docs tab after leaving with Back", async () => {
+    app = await mountBrowserApp("/pulls", { overrides: [docsRoutes(createNotes())] });
+    navigate("/docs?folder=notes&doc=plan.md");
+    await expect.element(page.getByText("Plan body.")).toBeVisible();
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Plan body.");
+    document.querySelector<HTMLElement>(".cm-content")!.focus();
+    await userEvent.keyboard("Draft. ");
+
+    history.back();
+    await expect.poll(() => location.pathname).toBe("/pulls");
+    await openMode("Docs");
+
+    await expect.poll(() => location.search).toBe("?folder=notes&doc=plan.md");
+    expect(editorText()).toBe("Draft. Plan body.");
+  });
+
   async function leaveBeforeFoldersLoad(): Promise<void> {
     const requested = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();

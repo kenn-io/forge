@@ -138,13 +138,13 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   its own clock, protects essential discovery reserve, and drops late refunds
   after window roll. Detail drains skip unaffordable items without exhausting
   the credential.
+- **Overlapping reads (`read_together.go`):** a relayed or user-requested pull
+  request refresh sends its independent reads at once, for at most
+  `maxOverlappingRefreshes` refreshes. Scheduled and archive passes read in turn.
 - **Activity relay (`relay.go`):** stateless hints only (dropped if over
   budget/cooldown); never advance normal list ETags or fan unassociated check
   events across PRs. Batch Actions hints in the relay, reserve workflow-list
   capacity, and keep relay status from triggering data reloads.
-- **Overlapping reads (`read_together.go`):** a relayed or user-requested pull
-  request refresh sends its independent reads at once, for at most
-  `maxOverlappingRefreshes` refreshes. Scheduled and archive passes read in turn.
 - **GitHub CLI shim (`kenn-forge gh`):** filter/order in SQL, delegate
   incomplete archives or missing commands verbatim to upstream `gh` preserving
   stdout bytes, log argv via debug `slog`, and prevent wrapper loops with hop

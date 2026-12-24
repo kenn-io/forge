@@ -627,6 +627,10 @@ const providerEventSourceStream = (url: string) =>
 // immediate hint: it names a change to one item that is already stored.
 export const DATA_CHANGED_REFRESH_INTERVAL = Duration.seconds(5);
 
+// How many refreshes may skip the wait in a row. One more is earned back per
+// interval, so a stream of item changes at most doubles the ordinary reads.
+const EARLY_REFRESH_BURST = 4;
+
 const dataChangedEvent: ProviderEvent = { type: "data_changed" };
 
 interface ConnectionAcknowledgement {
@@ -646,6 +650,8 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
   const lease = yield* checkpoint.acquire;
   // Program-scoped so reconnect replays cannot bypass the refresh interval.
   const nextDataChangedRefreshAt = yield* Ref.make(0);
+  // When every early refresh used so far is earned back.
+  const earlyRefreshesRestoredAt = yield* Ref.make(0);
   // A failed refresh reconnects and replays its hint. While true, an immediate
   // hint waits like any other, so an outage is not met with constant retries.
   const refreshFailed = yield* Ref.make(false);
@@ -675,10 +681,19 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
     Effect.forever(
       Effect.gen(function* () {
         yield* Queue.take(wake);
-        const wait = (yield* Ref.get(nextDataChangedRefreshAt)) - (yield* Clock.currentTimeMillis);
-        if (wait > 0) {
-          const sleep = Effect.sleep(Duration.millis(wait));
-          yield* (yield* Ref.get(refreshFailed)) ? sleep : Effect.raceFirst(sleep, Queue.take(immediate));
+        const interval = Duration.toMillis(DATA_CHANGED_REFRESH_INTERVAL);
+        const refreshAt = yield* Ref.get(nextDataChangedRefreshAt);
+        const earlyAt = (yield* Ref.get(earlyRefreshesRestoredAt)) - (EARLY_REFRESH_BURST - 1) * interval;
+        const sleepUntil = (time: number) =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Duration.millis(Math.max(0, time - now))));
+        const now = yield* Clock.currentTimeMillis;
+        if (now < refreshAt) {
+          const early = Queue.take(immediate).pipe(Effect.andThen(sleepUntil(earlyAt)), Effect.as(true));
+          const ordinary = sleepUntil(refreshAt).pipe(Effect.as(false));
+          if (yield* (yield* Ref.get(refreshFailed)) ? ordinary : Effect.raceFirst(ordinary, early)) {
+            const usedAt = yield* Clock.currentTimeMillis;
+            yield* Ref.update(earlyRefreshesRestoredAt, (restoredAt) => Math.max(restoredAt, usedAt) + interval);
+          }
         }
         // The refresh below covers every immediate hint so far, so none may cut a later wait short.
         yield* Queue.clear(immediate);
@@ -686,10 +701,7 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
         // refresh below already covers them, so that wake finds nothing held.
         const covered = yield* Ref.get(ack);
         if (!covered.held) return;
-        yield* Ref.set(
-          nextDataChangedRefreshAt,
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(DATA_CHANGED_REFRESH_INTERVAL),
-        );
+        yield* Ref.set(nextDataChangedRefreshAt, (yield* Clock.currentTimeMillis) + interval);
         yield* Ref.set(refreshFailed, true);
         yield* runConsequence(dataChangedEvent);
         yield* Ref.set(refreshFailed, false);

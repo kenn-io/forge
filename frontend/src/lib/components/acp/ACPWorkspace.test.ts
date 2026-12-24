@@ -355,6 +355,54 @@ describe("ACPWorkspace elicitations", () => {
     },
   };
 
+  it("releases the chat when the last edited form returns to its defaults", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({ elicitations: [deployForm, { ...deployForm, id: "second" }] }, { onHoldingChange });
+    const [first, second] = screen.getAllByLabelText(/Project name/);
+    await fireEvent.input(first!, { target: { value: "Atlas" } });
+    await fireEvent.input(second!, { target: { value: "Orbit" } });
+    await fireEvent.input(first!, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.input(second!, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("holds the chat when a new pick replaces a duplicate default", async () => {
+    const onHoldingChange = vi.fn();
+    const tags = { ...deployForm.schema.properties.tags, default: ["alpha", "alpha"] };
+    const form = { ...deployForm, schema: { properties: { tags } } };
+    await openChat({ elicitations: [form] }, { onHoldingChange });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "beta" }));
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("releases the chat when restored picks match defaults listed in a different order", async () => {
+    const onHoldingChange = vi.fn();
+    const tags = { ...deployForm.schema.properties.tags, default: ["beta", "alpha"] };
+    const form = { ...deployForm, schema: { properties: { tags } } };
+    await openChat({ elicitations: [form] }, { onHoldingChange });
+    const alpha = screen.getByRole("checkbox", { name: "alpha" });
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("holds a chat across disconnect until its edited question disappears", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({ elicitations: [deployForm] }, { onHoldingChange });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+    await fireEvent.input(screen.getByLabelText(/Project name/), { target: { value: "Atlas" } });
+    socket.options!.onDisconnected?.();
+    await tick();
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    socket.options!.onOpen?.();
+    await push({ elicitations: [deployForm] });
+    expect((screen.getByLabelText(/Project name/) as HTMLInputElement).value).toBe("Atlas");
+    await push({ elicitations: [] });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("renders one labelled field per schema property with defaults", async () => {
     await openChat({ elicitations: [deployForm] });
 

@@ -14,6 +14,7 @@
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
   import type { StoreInstances } from "../../types.js";
+  import { authorName } from "../../utils/author-name.js";
   import type { RepoContext } from "../../utils/markdown.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import type { ReviewThread, ReviewThreadCardPlacement } from "./review-thread-context.js";
@@ -22,6 +23,7 @@
   interface Props {
     runtime: AppRuntime;
     thread: ReviewThread;
+    replies?: ReviewThread["replies"];
     placement?: ReviewThreadCardPlacement;
     canReply?: boolean;
     draftKey?: string | undefined;
@@ -32,12 +34,14 @@
   const {
     runtime,
     thread,
+    replies: separateReplies,
     placement = "inline",
     canReply = false,
     draftKey,
     repo = undefined,
     onreply,
   }: Props = $props();
+  const replies = $derived(separateReplies ?? thread.replies);
   const stores = getStores() as StoreInstances | undefined;
   // Review comments follow the same line-break setting as the timeline.
   const markdownOptions = $derived({
@@ -53,9 +57,11 @@
   let textareaEl: HTMLTextAreaElement | undefined = $state();
   let panelWidth = $state<string | undefined>();
   let focusExecution: AppExecution<void, never> | null = null;
-  let hiddenExpanded = $state(false);
-  const hiddenState = $derived(reviewThreadProviderHiddenState(thread));
-  const bodyVisible = $derived(hiddenState === null || hiddenExpanded);
+  // Comments hidden on the provider that the reader opened; 0 is the first comment.
+  let expandedHidden = $state<number[]>([]);
+  const rootVisible = $derived(
+    reviewThreadProviderHiddenState(thread) === null || expandedHidden.includes(0),
+  );
 
   const hasUnsentReply = $derived(
     replying && canReply && !thread.resolved && replyBody.trim() !== "",
@@ -197,10 +203,47 @@
   );
 </script>
 
+{#snippet comment(
+  key: number,
+  author: string | undefined,
+  body: string,
+  metadataJSON: string | undefined,
+  last: boolean,
+)}
+  {@const hiddenState = reviewThreadProviderHiddenState({ metadata_json: metadataJSON })}
+  {@const expanded = expandedHidden.includes(key)}
+  {#if author}
+    <div class="review-thread-author">{author}</div>
+  {/if}
+  {#if hiddenState}
+    <div class="provider-hidden-notice">
+      <EyeOffIcon size={14} aria-hidden="true" />
+      <span>{providerHiddenLabel(hiddenState.reason)}</span>
+      <button
+        class="provider-hidden-toggle"
+        type="button"
+        onclick={() =>
+          (expandedHidden = expanded ? expandedHidden.filter((item) => item !== key) : [...expandedHidden, key])}
+        aria-expanded={expanded}
+      >
+        {expanded ? "Collapse" : "Show comment"}
+      </button>
+    </div>
+  {/if}
+  {#if !hiddenState || expanded}
+    <div
+      class="review-thread-body markdown-body"
+      class:review-thread-body--with-idle-reply={last && rootVisible && canReply && !thread.resolved && !replying}
+    >
+      <MarkdownHtml raw={body} {repo} options={markdownOptions} />
+    </div>
+  {/if}
+{/snippet}
+
 <div
   class="inline-review-thread"
   class:inline-review-thread--file-level={placement !== "inline"}
-  class:inline-review-thread--idle-reply={bodyVisible && canReply && !thread.resolved && !replying}
+  class:inline-review-thread--idle-reply={rootVisible && canReply && !thread.resolved && !replying}
   data-review-thread-id={thread.id}
   {@attach setupThreadLayout}
   style:--inline-review-thread-width={panelWidth}
@@ -220,32 +263,19 @@
       <span class="review-thread-status review-thread-status--outdated">Line unavailable</span>
     {/if}
   </div>
-  {#if thread.author_login}
-    <div class="review-thread-author">{thread.author_login}</div>
-  {/if}
-  {#if hiddenState}
-    <div class="provider-hidden-notice">
-      <EyeOffIcon size={14} aria-hidden="true" />
-      <span>{providerHiddenLabel(hiddenState.reason)}</span>
-      <button
-        class="provider-hidden-toggle"
-        type="button"
-        onclick={() => (hiddenExpanded = !hiddenExpanded)}
-        aria-expanded={hiddenExpanded}
-      >
-        {hiddenExpanded ? "Collapse" : "Show comment"}
-      </button>
+  {@render comment(0, thread.author_login, thread.body, thread.metadata_json, !replies?.length)}
+  {#each replies ?? [] as reply, index (reply.ID)}
+    <div class="review-thread-comment-reply">
+      {@render comment(
+        reply.ID,
+        authorName(reply, repo && { provider: repo.provider, platform_host: repo.platformHost }),
+        reply.Body,
+        reply.MetadataJSON,
+        index === (replies?.length ?? 0) - 1,
+      )}
     </div>
-  {/if}
-  {#if bodyVisible}
-    <div
-      class="review-thread-body markdown-body"
-      class:review-thread-body--with-idle-reply={canReply && !thread.resolved && !replying}
-    >
-      <MarkdownHtml raw={thread.body} {repo} options={markdownOptions} />
-    </div>
-  {/if}
-  {#if bodyVisible && canReply && !thread.resolved}
+  {/each}
+  {#if rootVisible && canReply && !thread.resolved}
     {#if replying}
       <div class="review-thread-reply">
         <textarea
@@ -381,6 +411,12 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     font-weight: 600;
+  }
+
+  .review-thread-comment-reply {
+    margin-top: 8px;
+    padding-top: 2px;
+    border-top: 1px solid color-mix(in srgb, var(--accent-purple) 28%, var(--border-muted));
   }
 
   .review-thread-body {

@@ -244,7 +244,7 @@ func TestValidateManagedCloneHooksDirRejectsExistingEffectiveHooks(t *testing.T)
 	require.NoError(os.MkdirAll(customHooks, 0o755))
 	hookPath := filepath.Join(customHooks, "pre-push")
 	hookContent := []byte("#!/bin/sh\n# existing security hook\n")
-	require.NoError(os.WriteFile(hookPath, hookContent, 0o755))
+	require.NoError(writeExecutable(hookPath, hookContent))
 
 	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", source)
 	runWorkspaceTestGit(t, source, "config", "user.email", "test@example.com")

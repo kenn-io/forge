@@ -125,6 +125,7 @@ import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
 import type { ReviewThread } from "./review-thread-context.js";
 import type { RepositoryKey } from "../../api/repository-key.js";
+import { reviewComment } from "../../testing/api-fixtures.js";
 
 type LoadFilePreview = (
   owner: string,
@@ -1532,6 +1533,26 @@ describe("DiffFile", () => {
 
     await waitFor(() => expect(screen.getByText("Second").tagName).toBe("STRONG"));
     expect(screen.queryByText("First")).toBeNull();
+  });
+
+  it("shows a new reply without losing the reply draft", async () => {
+    const view = renderDiffFile(makeFile(), {
+      canReplyToThreads: true,
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread()],
+    });
+    await waitFor(() => expect(screen.getByText("Published review note")).toBeTruthy());
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const replyBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+    await fireEvent.input(replyBox(), { target: { value: "I can fix this" } });
+
+    const reply = reviewComment(2, { Body: "Not yet, this blocks the release" });
+    await view.rerender({ reviewThreads: [makeReviewThread({ replies: [reply] })] });
+
+    await waitFor(() => expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy());
+    expect(replyBox().value).toBe("I can fix this");
   });
 
   it("releases a mounted review thread when the diff surface unmounts", async () => {

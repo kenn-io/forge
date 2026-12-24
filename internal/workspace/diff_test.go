@@ -263,10 +263,9 @@ func TestWorktreeDiffIgnoresExternalDiffConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "external-diff.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
-		0o755,
 	))
 	runWorkspaceTestGit(t, work, "config", "diff.external", script)
 	require.NoError(os.WriteFile(
@@ -293,10 +292,9 @@ func TestWorktreeDiffIgnoresTextconvConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "textconv.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
-		0o755,
 	))
 	runWorkspaceTestGit(t, work, "config", "diff.demo.textconv", script)
 	require.NoError(os.WriteFile(

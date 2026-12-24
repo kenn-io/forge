@@ -1586,14 +1586,21 @@ prefer_github_native_stacks = true
 func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, _, path, syncer := setupTestServerWithConfig(t)
+	// Each save rewrites the config file, so the config watcher may be
+	// replacing srv.cfg concurrently.
+	currentActivity := func() config.Activity {
+		srv.cfgMu.Lock()
+		defer srv.cfgMu.Unlock()
+		return srv.cfg.Activity
+	}
 	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	activity := srv.cfg.Activity
+	activity := currentActivity()
 	activity.DefaultBranchRetentionDays = 30
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "branch_retention_days")
-	activity = srv.cfg.Activity
+	activity = currentActivity()
 	activity.HideBots = true
 	activityJSON, err := json.Marshal(activity)
 	require.NoError(t, err)
@@ -1602,20 +1609,24 @@ func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	delete(activityRequest, "default_branch_retention_days")
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{"activity": activityRequest})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
-	require.True(t, srv.cfg.Activity.HideBots)
+	require.Equal(t, 180, currentActivity().DefaultBranchRetentionDays)
+	require.True(t, currentActivity().HideBots)
 	reloaded, err := config.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
 	retention, _ := syncer.BranchActivityLimits()
 	require.Equal(t, 180*24*time.Hour, retention)
-	srv.cfgPath = filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.Mkdir(srv.cfgPath, 0o755))
+	unwritablePath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.Mkdir(unwritablePath, 0o755))
+	// The config watcher reads cfgPath under configReloadMu.
+	srv.configReloadMu.Lock()
+	srv.cfgPath = unwritablePath
+	srv.configReloadMu.Unlock()
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":30}}`))
 	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
 	retention, _ = syncer.BranchActivityLimits()
 	require.Equal(t, 180*24*time.Hour, retention)
-	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+	require.Equal(t, 180, currentActivity().DefaultBranchRetentionDays)
 }
 
 func TestSettingsCadenceAndNotifications(t *testing.T) {

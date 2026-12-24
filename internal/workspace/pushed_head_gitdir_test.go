@@ -256,7 +256,7 @@ func TestPushedHeadObserverPassSpawnsNoGitWhenUnchanged(t *testing.T) {
 	shimDir := t.TempDir()
 	logPath := filepath.Join(shimDir, "invocations.log")
 	shim := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexec '" + realGit + "' \"$@\"\n"
-	require.NoError(os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0o700))
+	require.NoError(writeExecutable(filepath.Join(shimDir, "git"), []byte(shim)))
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	gitInvocations := func() string {
 		data, readErr := os.ReadFile(logPath)

@@ -88,6 +88,7 @@ function pullDetail(
         Resolved: reviewThreadResolved,
         diff_thread: {
           id: "1",
+          provider_comment_id: "thread-1",
           path: "src/main.ts",
           side: "right",
           line: 2,

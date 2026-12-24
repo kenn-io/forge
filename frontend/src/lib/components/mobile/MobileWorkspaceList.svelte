@@ -35,6 +35,7 @@
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
+    publishWorkspaceListSnapshot,
     workspaceListLifecycle,
     type WorkspaceListSnapshot,
   } from "../terminal/workspace-list-workflow.js";
@@ -173,12 +174,13 @@
         nextHosts,
         payload.aggregateIncomplete ?? false,
       );
-      workflow.snapshot = {
-        workspaces: nextWorkspaces,
-        hosts: nextHosts,
-        aggregateComplete: !(payload.aggregateIncomplete ?? false),
-      };
-      applySnapshot(workflow.snapshot);
+      applySnapshot(
+        publishWorkspaceListSnapshot(workflow, {
+          workspaces: nextWorkspaces,
+          hosts: nextHosts,
+          aggregateComplete: !(payload.aggregateIncomplete ?? false),
+        }),
+      );
     });
   }
 

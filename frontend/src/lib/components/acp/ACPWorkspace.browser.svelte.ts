@@ -1391,7 +1391,18 @@ describe("ACPWorkspace following late layout (browser)", () => {
       text: "",
       content: { type: "resource", title: "Attached notes", name: "notes.txt", text: lines },
     };
-    const { host } = await renderChat(900, {}, [longReply, ...tools, thought, attached] as typeof gutterMessages);
+    const messages = [longReply, ...tools, thought, attached] as typeof gutterMessages;
+    const state = {
+      messageOffset: 0,
+      messageCount: messages.length,
+      configOptions: [],
+      configuring: false,
+      permissions: [],
+      busy: true,
+      connected: true,
+      error: "",
+    };
+    const { host } = await renderChat(900, {}, messages);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
 
     for (const target of [
@@ -1411,6 +1422,10 @@ describe("ACPWorkspace following late layout (browser)", () => {
       await userEvent.click(button);
       if (button.textContent?.includes("Inspect 30")) {
         await expect.poll(() => socket.sent.length).toBe(1);
+        // The chat can change while the details load.
+        socket.options!.onMessage(encodeFixture({ ...state, messages }));
+        await nextFrame();
+        await nextFrame();
         socket.options!.onMessage(JSON.stringify({ toolDetails: fixtureMessages([details], 30)[0] }));
       }
       await expect.poll(() => gap(conversation)).toBeGreaterThan(80);

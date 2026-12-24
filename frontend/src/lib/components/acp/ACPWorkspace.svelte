@@ -221,8 +221,8 @@
             }
           }
           rows = chatRows(next.messages, next.messageOffset, rows);
-          // Details arriving for an opened tool call are part of what was opened.
-          readerToggled &&= next.messages.some((message) => !message.detailsOmitted && detailsRequested.has(message.id));
+          // Details loading or arriving for an opened tool call are part of what was opened.
+          readerToggled &&= detailsRequested.size > 0;
           const exited = !next.connected && !next.dormant && (!chatState || chatState.connected || !!chatState.dormant);
           chatState = next;
           settingPending = false;

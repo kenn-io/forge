@@ -4156,7 +4156,7 @@
           <div class="body-edit">
             {#if bodyLatestShown && !bodyOutdated && !bodyStale && bodyBase !== undefined}
               <section class="body-latest" aria-label="Latest description">
-                <span class="body-latest__label">Latest description</span>
+                <span class="body-latest__label">Latest description. Save replaces this, so copy what you want to keep into your draft.</span>
                 {#if bodyBase}
                   <!-- Source, not Markdown: rendering hides comments and link targets that Save would erase. -->
                   <div class="body-latest__text">{bodyBase}</div>

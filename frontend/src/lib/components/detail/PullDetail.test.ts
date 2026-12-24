@@ -2196,6 +2196,7 @@ describe("PullDetail pending mutations across selections", () => {
     expect(notice()).toBeNull();
     // The source, so nothing Save would erase is hidden.
     expect(latest()?.textContent).toContain("- [ ] their task <!-- keep -->");
+    expect(latest()?.textContent).toContain("Save replaces this, so copy what you want to keep into your draft.");
     expect(editor().value).toBe("My edit");
     expect(save().disabled).toBe(false);
 

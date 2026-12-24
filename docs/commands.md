@@ -325,9 +325,12 @@ kenn-forge agent-hook status
 When you omit `--agent`, each command acts on every supported
 integration. The installed hooks report lifecycle activity to the running
 daemon. Codex prompts you once through `/hooks` to review the installed
-commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
-upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
-Claude hooks.
+commands.
+
+On Windows, Claude hooks need Claude Code 2.1.139 or later. The Interrupt hook
+needs 2.1.335 or later. Older versions show a "Settings Warning" dialog at
+startup and skip that hook. After upgrading Forge, rerun
+`kenn-forge agent-hook install --agent claude` so Esc marks the turn done.
 
 With Codex 0.150.0 or later, also rerun
 `kenn-forge agent-hook install --agent codex` after upgrading Forge, then trust

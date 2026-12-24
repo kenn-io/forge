@@ -173,6 +173,29 @@ func TestLocalOnlyCommitsCountsCommitSharedWithWorkspaceBeingDeleted(t *testing.
 	require.Equal(0, f.count(t, false, ws.ID), "deleting a workspace on an external checkout keeps the checkout")
 }
 
+func TestLocalOnlyCommitsIgnoresDeletesInOtherRepositories(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, f.repo, "branch", "same-name", gitfixture.SHA(t, ws.WorktreePath, "HEAD"))
+
+	other := f
+	other.repo = gitfixture.DivergenceWorktree(t)
+	var err error
+	other.project, err = f.database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "other", LocalPath: other.repo})
+	require.NoError(err)
+	leaving := other.workspace(t, "same-name")
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+
+	require.Equal(0, f.count(t, false, ws.ID), "this repository's own branch keeps the commit")
+	_, err = f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{KeepCommits: true}, nil)
+	require.NoError(err)
+}
+
 // Both deletes were allowed while the other workspace still held the commit, so
 // only the check under the repository lock can save it.
 func TestDeleteKeepingCommitsDuringAnotherDelete(t *testing.T) {

@@ -172,8 +172,7 @@ func (m *Manager) localOnlyRepositoryCommits(
 		}
 	}
 
-	excludes := slices.Clone(extraExcludes)
-	leaving := map[string]bool{}
+	leaving := map[string]*Workspace{}
 	all, err := m.db.ListWorkspaces(ctx)
 	if err != nil {
 		return nil, err
@@ -188,18 +187,14 @@ func (m *Manager) localOnlyRepositoryCommits(
 		if err != nil {
 			return nil, err
 		}
-		leaving[path] = true
-		// Not limited to this repository: a branch of the same name in another
-		// one can only make the count too high.
-		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
-			excludes = append(excludes, "--exclude=refs/heads/"+branch.Name)
-		}
+		leaving[path] = ws
 	}
 
 	list, err := worktreeGitOutput(ctx, repository, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
+	excludes := slices.Clone(extraExcludes)
 	var tips, held []string
 	if pullHead != "" {
 		held = append(held, pullHead)
@@ -216,7 +211,10 @@ func (m *Manager) localOnlyRepositoryCommits(
 		switch {
 		case checkouts[path]:
 			tips = append(tips, entry.Head)
-		case leaving[path]:
+		case leaving[path] != nil:
+			for _, branch := range workspaceRemovalBranches(leaving[path], leaving[path].WorkspaceBranch) {
+				excludes = append(excludes, "--exclude=refs/heads/"+branch.Name)
+			}
 		// Git keeps a branch that another checkout has out.
 		case !entry.Prunable || entry.Branch != "":
 			held = append(held, entry.Head)

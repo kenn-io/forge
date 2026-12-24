@@ -291,7 +291,7 @@
     {/if}
     {#if status.preview.unpushed_commits.length > 0}
       <section class="commits">
-        <h3 class="section-title">Unpushed commits</h3>
+        <h3 class="section-title">Earlier commits, pushed with all their files</h3>
         <ul class="file-list" {@attach overlayScrollbars({ axis: "both" })}>
           {#each status.preview.unpushed_commits as entry (entry.commit)}
             <li class="file-row">

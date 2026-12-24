@@ -458,13 +458,17 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string, rev
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	if err := r.assertCommitsReviewed(ctx, v.Path, branch, "HEAD", reviewed); err != nil {
+	tip, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return PublishResponse{}, err
+	}
+	if err := r.assertCommitsReviewed(ctx, v.Path, branch, strings.TrimSpace(string(tip)), reviewed); err != nil {
 		return PublishResponse{}, err
 	}
 	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
 		return PublishResponse{}, fmt.Errorf("staging changes: %w", err)
 	}
-	commitSHA, err := r.runCommit(ctx, v.Path, message)
+	commitSHA, err := r.runCommit(ctx, v.Path, branch, message)
 	if err != nil {
 		return PublishResponse{}, err
 	}
@@ -472,6 +476,11 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string, rev
 	// pushing the same object ID leaves no later commit a way in.
 	if err := r.assertCommitsReviewed(ctx, v.Path, branch, commitSHA, append(slices.Clone(reviewed), commitSHA)); err != nil {
 		return PublishResponse{}, &PushFailedAfterCommitError{Commit: commitSHA, Stderr: err.Error()}
+	}
+	// If the branch was switched before the commit, this one gained none.
+	parent, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", commitSHA+"^")
+	if err != nil || !bytes.Equal(parent, tip) {
+		return PublishResponse{}, &PushFailedAfterCommitError{Commit: commitSHA, Stderr: "the branch changed while Publish was committing"}
 	}
 	if stderr, err := r.runPush(ctx, v.Path, upstreamRemote, commitSHA+":"+upstreamMergeRef, pushTarget); err != nil {
 		return PublishResponse{}, &PushFailedAfterCommitError{
@@ -573,7 +582,9 @@ func (r *Registry) assertDropsNoTrackedFile(ctx context.Context, root string, ad
 	return nil
 }
 
-func (r *Registry) runCommit(ctx context.Context, root, message string) (string, error) {
+// runCommit commits the staged changes and returns the commit that branch names
+// afterwards. HEAD could name another branch by then.
+func (r *Registry) runCommit(ctx context.Context, root, branch, message string) (string, error) {
 	messageFile, err := os.CreateTemp("", "kenn-forge-docs-commit-message-*")
 	if err != nil {
 		return "", err
@@ -591,11 +602,11 @@ func (r *Registry) runCommit(ctx context.Context, root, message string) (string,
 	if _, err := r.runGit(ctx, root, nil, "commit", "-F", messagePath); err != nil {
 		return "", &CommitFailedError{Stderr: gitStderr(err)}
 	}
-	headOut, err := r.runGit(ctx, root, nil, "rev-parse", "HEAD")
+	commit, err := r.runGit(ctx, root, nil, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(headOut)), nil
+	return strings.TrimSpace(string(commit)), nil
 }
 
 func (r *Registry) runPush(ctx context.Context, root, remote, refspec string, target pushTargetClass) (string, error) {

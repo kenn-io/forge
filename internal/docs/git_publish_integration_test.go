@@ -258,9 +258,11 @@ func TestIntegrationGitPublishStagesWorktreeRename(t *testing.T) {
 	assert.Contains(renames, "R")
 }
 
-// runBeforeGit commits a file as another program would, right before the first
-// Git command whose arguments contain trigger.
-func runBeforeGit(t *testing.T, g *gitRepo, trigger string) {
+const commitElsewhere = "commit --quiet --only --allow-empty -m 'made elsewhere'"
+
+// runBeforeGit runs a Git command as another program would, right before the
+// first Git command whose arguments contain trigger.
+func runBeforeGit(t *testing.T, g *gitRepo, trigger, command string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a shell script in place of git")
@@ -272,12 +274,12 @@ func runBeforeGit(t *testing.T, g *gitRepo, trigger string) {
 case " $* " in
 *" %s "*)
 	if mkdir '%s/ran' 2>/dev/null; then
-		'%s' commit --quiet --only --allow-empty -m 'made elsewhere' || exit 1
+		'%s' %s || exit 1
 	fi
 	;;
 esac
 exec '%s' "$@"
-`, trigger, bin, realGit, realGit)
+`, trigger, bin, realGit, command, realGit)
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
@@ -287,7 +289,7 @@ func TestIntegrationGitPublishDoesNotPushCommitMadeBeforeItsOwn(t *testing.T) {
 	g := newGitRepo(t)
 	remoteBefore := gitfixture.SHA(t, g.Remote, "main")
 	g.Write(t, "note.md", "# note\n")
-	runBeforeGit(t, g, "commit -F")
+	runBeforeGit(t, g, "commit -F", commitElsewhere)
 
 	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
@@ -301,13 +303,41 @@ func TestIntegrationGitPublishDoesNotPushCommitMadeAfterItsOwn(t *testing.T) {
 	require := require.New(t)
 	g := newGitRepo(t)
 	g.Write(t, "note.md", "# note\n")
-	runBeforeGit(t, g, "push")
+	runBeforeGit(t, g, "push", commitElsewhere)
 
 	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	require.Equal(res.Commit, gitfixture.SHA(t, g.Remote, "main"))
 	require.Equal(res.Commit, gitfixture.SHA(t, g.Dir, "HEAD^"))
+}
+
+// The other branch is one unpublished commit ahead of the same parent, so the
+// history alone cannot tell its commit from Publish's own.
+func TestIntegrationGitPublishDoesNotPushAnotherBranchAfterASwitch(t *testing.T) {
+	setup := func(t *testing.T, trigger string) (g *gitRepo, remoteBefore string) {
+		g = newGitRepo(t)
+		gitfixture.Run(t, g.Dir, "checkout", "-b", "other")
+		gitfixture.Run(t, g.Dir, "commit", "--allow-empty", "-m", "private")
+		gitfixture.Run(t, g.Dir, "checkout", "main")
+		g.Write(t, "note.md", "# note\n")
+		runBeforeGit(t, g, trigger, "checkout --quiet other")
+		return g, gitfixture.SHA(t, g.Remote, "main")
+	}
+
+	t.Run("before its commit", func(t *testing.T) {
+		g, remoteBefore := setup(t, "commit -F")
+		_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+		var pushFailed *PushFailedAfterCommitError
+		require.ErrorAs(t, err, &pushFailed)
+		require.Equal(t, remoteBefore, gitfixture.SHA(t, g.Remote, "main"))
+	})
+	t.Run("after its commit", func(t *testing.T) {
+		g, _ := setup(t, "rev-parse --verify refs/heads/main")
+		_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+		require.NoError(t, err)
+		require.Equal(t, "docs: x", strings.TrimSpace(string(gitfixture.Run(t, g.Remote, "log", "-1", "--format=%s", "main"))))
+	})
 }
 
 func TestIntegrationGitPublishPushFailedAfterCommit(t *testing.T) {

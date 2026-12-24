@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"golang.org/x/time/rate"
 
 	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/db"
@@ -65,7 +66,26 @@ const (
 	relayQueueLimit = 1024
 	// Workflow notifications have no ordinary-sync fallback.
 	relayWorkflowReserve = 256
+
+	// Relay refreshes may send relayRequestBurst requests at once and then
+	// relayRequestsPerSecond, so at most 600 in any minute. GitHub refuses an
+	// account's requests past 900 a minute, and scheduled syncs, page visits,
+	// and the account's other tools need the rest.
+	relayRequestBurst      = 240
+	relayRequestsPerSecond = 6
 )
+
+// relayRequests is about how many REST requests refreshing target sends.
+func relayRequests(target string) int {
+	switch target {
+	case activityrelay.WorkflowRuns, activityrelay.RepositoryRefs:
+		return 0
+	case activityrelay.PullRequest:
+		return 12
+	default:
+		return 5
+	}
+}
 
 type relayEndpointState struct {
 	gen          uint64
@@ -548,10 +568,12 @@ func (q *relayQueue) done(hint activityrelay.Hint) {
 }
 
 // drainRelayQueue refreshes queued hints until ctx ends, then waits for the
-// refreshes it started.
+// refreshes it started. A refresh waiting for its turn under the request pace
+// keeps its lane slot, so later hints for it still coalesce in the queue.
 func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 	var refreshes sync.WaitGroup
 	defer refreshes.Wait()
+	pace := rate.NewLimiter(relayRequestsPerSecond, relayRequestBurst)
 	for {
 		select {
 		case <-ctx.Done():
@@ -564,7 +586,7 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			}
 			refreshes.Go(func() {
 				defer queue.done(hint)
-				if !s.SyncEnabled() {
+				if !s.SyncEnabled() || pace.WaitN(ctx, relayRequests(hint.Target)) != nil {
 					return
 				}
 				err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)

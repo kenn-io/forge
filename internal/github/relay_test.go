@@ -397,6 +397,46 @@ func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
 	})
 }
 
+// GitHub refuses an account's requests past 900 a minute. A pull request
+// refresh sends about 12, so a burst must spread out once the first ones ran.
+func TestRelayBurstStaysWithinGitHubRequestsPerMinute(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		database := openTestDB(t)
+		providerID := testRepoID("team", "project")
+		repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(providerID), Owner: "team", Name: "project"}
+		_, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
+		require.NoError(err)
+		var refreshed atomic.Int32
+		provider := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			refreshed.Add(1)
+			return buildOpenPR(number, time.Now().UTC()), nil
+		}}
+		syncer := NewSyncer(map[string]Client{"github.com": provider}, database, nil, []RepoRef{repo}, time.Minute, nil, nil)
+		queue := &relayQueue{signal: make(chan struct{}, 1)}
+		drained := make(chan struct{})
+		go func() { defer close(drained); syncer.drainRelayQueue(ctx, queue) }()
+		t.Cleanup(func() { cancel(); <-drained })
+
+		for number := 1; number <= 100; number++ {
+			queue.push(activityrelay.Hint{
+				Provider: "github", Host: "github.com", RepositoryID: providerID, Target: activityrelay.PullRequest, Number: number,
+			})
+		}
+		synctest.Wait()
+		assert.GreaterOrEqual(refreshed.Load(), int32(17), "a minute as busy as 99 in 100 does not wait")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.LessOrEqual(refreshed.Load()*12, int32(600))
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		assert.Equal(int32(100), refreshed.Load(), "every pull request is still refreshed")
+	})
+}
+
 func TestRelayPushAnnouncesPullRequestOnlyWithItsChecks(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()

@@ -211,7 +211,7 @@ url = "`+secondary.URL+`"
 		"/api/v1/health",
 		"/api/v1/ui/references?issue_uid=issue-a&issue_uid=issue-b&limit=200&project_uid=project-a&q=needle",
 		"/api/v1/ui/references?issue_uid=issue-closed&limit=2",
-		"/api/v1/ui/references?limit=200&project_uid=project-a",
+		"/api/v1/ui/references?limit=200&project_uid=project-a&status=open",
 		"/api/v1/ui/references?limit=200&q=Project+A%23closed-task",
 		"/api/v1/projects",
 		"/api/v1/ui/issue-reference?project_id=17&ref=ambiguous",
@@ -413,6 +413,7 @@ url = "`+upstream.URL+`"
 }
 
 func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *testing.T) {
+	assert := assert.New(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.10.0"}`))
@@ -423,24 +424,20 @@ func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *test
 		for i := range issues {
 			issues[i] = kataIssueReference{UID: "closed-" + strconv.Itoa(i), Status: "closed"}
 		}
-		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
 	}))
 	defer upstream.Close()
 
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	writeKataServerCatalog(t, home, `
-[[daemon]]
-name = "primary"
-url = "`+upstream.URL+`"
-`)
+	configureKataLinkTestDaemon(t, upstream.URL)
 	srv, _ := setupTestServer(t)
 
 	rr := doJSON(t, srv, http.MethodGet,
 		"/api/v1/kata/daemons/primary/references?q=task&limit=50", nil)
-	require.Equal(t, http.StatusBadGateway, rr.Code, rr.Body.String())
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 	problem := decodeProblem(t, rr)
-	assert.Equal(t, httpapi.CodeUpstreamError, problem.Code)
+	assert.Equal(httpapi.CodeValidationError, problem.Code)
+	assert.Equal("query.q", problem.Details["field"])
+	assert.Equal("Too many Kata issues match. Type more of the title or reference.", problem.Detail)
 }
 
 func TestKataUnknownDaemonErrorListsConfiguredIDs(t *testing.T) {

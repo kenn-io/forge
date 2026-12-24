@@ -4168,7 +4168,7 @@
               >
                 <MarkdownHtml
                   raw={pr.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath }}
+                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: pr.URL }}
                   options={{
                     interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                     collapseSingleLineBreaks: true,
@@ -4249,6 +4249,7 @@
             orderingEvents={timelineEvents}
             {provider}
             {platformHost}
+            itemURL={pr.URL}
             {repositoryKey}
             repoOwner={owner}
             repoName={name}

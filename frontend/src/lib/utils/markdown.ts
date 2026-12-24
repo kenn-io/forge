@@ -46,6 +46,7 @@ export interface RepoContext {
   owner: string;
   name: string;
   repoPath: string;
+  itemURL?: string | undefined;
 }
 
 export class MarkdownRenderError extends Schema.TaggedError<MarkdownRenderError>()("MarkdownRenderError", {
@@ -580,6 +581,14 @@ function normalizeMarkdownVideos(root: HTMLElement): void {
   }
 }
 
+function attachmentURL(source: string, repo: RepoContext): string | null {
+  if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
+  const host = repo.platformHost?.trim() || providerDefaultHost(canonicalProvider(repo.provider));
+  const item = repo.itemURL ? URL.parse(repo.itemURL) : null;
+  const origin = item && (item.protocol === "http:" || item.protocol === "https:") ? item.origin : `https://${host}`;
+  return source.startsWith("/") ? origin + source : `${origin}/${repo.repoPath}/${source}`;
+}
+
 function resolvedMarkdownVideoSource(
   src: string,
   repo: RepoContext,
@@ -589,10 +598,7 @@ function resolvedMarkdownVideoSource(
   const proxied = proxiedMarkdownMediaSource(src, repo);
   if (proxied) return proxied;
   if (provider === "gitea" || provider === "forgejo") {
-    const host = repo.platformHost?.trim() || providerDefaultHost(provider) || "";
-    if (src.startsWith("attachments/")) return `https://${host}/${repo.repoPath}/${src}`;
-    if (src.startsWith("/attachments/")) return `https://${host}${src}`;
-    return src;
+    return attachmentURL(src, repo) ?? src;
   }
   // GitLab plays image syntax that points anywhere; GitHub keeps raw
   // players only for its own attachments.
@@ -688,7 +694,10 @@ const taskIndexSanitizer: UponSanitizeAttributeHook = (_node, data) => {
 
 const markdownImageSourceSanitizer: UponSanitizeAttributeHook = (node, data) => {
   if (data.attrName !== "src" || node.tagName.toLowerCase() !== "img" || !renderState.repo) return;
-  const source = proxiedMarkdownImageSource(data.attrValue, renderState.repo);
+  const provider = canonicalProvider(renderState.repo.provider);
+  const source = provider === "gitea" || provider === "forgejo"
+    ? attachmentURL(data.attrValue, renderState.repo)
+    : proxiedMarkdownImageSource(data.attrValue, renderState.repo);
   if (source) data.attrValue = source;
 };
 
@@ -930,7 +939,7 @@ export function renderMarkdown(raw: string, repo?: RepoContext, opts: RenderMark
   if (!raw) return Promise.resolve("");
   const interactiveTasks = !!opts.interactiveTasks;
   const collapse = !!opts.collapseSingleLineBreaks;
-  const repoKey = repo ? `${repo.provider}/${repo.platformHost ?? ""}/${repo.repoPath}` : "";
+  const repoKey = repo ? `${repo.provider}/${repo.platformHost ?? ""}/${repo.repoPath}\0${repo.itemURL ?? ""}` : "";
   // A link rendered while a probe failed must not be reused after a later
   // probe confirms the video.
   const mediaKey = [...(opts.mediaOutcomes ?? [])]

@@ -213,22 +213,35 @@ function resolveHTMLImages(options: DocsMarkdownOptions, imageToken: string): Up
 // marked renderer so ones written in HTML work like Markdown ones. Attributes
 // set here still pass through DOMPurify's checks and sanitizeDocAttribute.
 function resolveDocElements(options: DocsMarkdownOptions, imageToken: string): UponSanitizeElementHook {
-  const headings = new GithubSlugger();
   return (node: Node, data: UponSanitizeElementHookEvent): void => {
     if (!(node instanceof Element)) return;
-    if (/^h[1-6]$/.test(data.tagName)) {
-      const visible = node.cloneNode(true) as Element;
-      for (const image of visible.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
-      const text = visible.textContent ?? "";
-      // HTML headings often put their text on its own indented line.
-      const id = headings.slug(text.includes("\n") ? text.trim() : text);
-      if (!node.id) node.setAttribute("id", id);
-    } else if (data.tagName === "a") {
-      const name = node.getAttribute("name");
-      if (name && !node.id) node.setAttribute("id", name);
-      resolveLink(node, options);
-    }
+    if (data.tagName === "body") assignLinkTargets(node, imageToken);
+    else if (data.tagName === "a") resolveLink(node, options);
   };
+}
+
+// Gives headings and named anchors the IDs that links point at. No heading may
+// take an ID another heading was written with, and headings win over anchors.
+function assignLinkTargets(body: Element, imageToken: string): void {
+  const slugger = new GithubSlugger();
+  const headings = [...body.querySelectorAll("h1,h2,h3,h4,h5,h6")];
+  const taken = new Set(headings.map((heading) => heading.id).filter(Boolean));
+  for (const heading of headings) {
+    const visible = heading.cloneNode(true) as Element;
+    for (const image of visible.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
+    const content = visible.textContent ?? "";
+    // HTML headings often put their text on its own indented line.
+    const text = content.includes("\n") ? content.trim() : content;
+    let id = slugger.slug(text);
+    if (heading.id) continue;
+    while (taken.has(id)) id = slugger.slug(text);
+    taken.add(id);
+    heading.setAttribute("id", id);
+  }
+  for (const anchor of body.querySelectorAll("a[name]")) {
+    const name = anchor.getAttribute("name");
+    if (name && !anchor.id && !taken.has(name)) anchor.setAttribute("id", name);
+  }
 }
 
 // Anchors that other renderers already pointed at their target.
@@ -266,7 +279,8 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
   const path = joinFolderPath(options.currentDocPath, bare);
   if (path === null) {
     // The link leaves the root, so only the provider can show its target.
-    return options.documentURL ? linkAttributes(new URL(href, options.documentURL).href, options) : {};
+    const url = options.documentURL ? new URL(href, options.documentURL).href : "";
+    return isExternal(url) ? linkAttributes(url, options) : {};
   }
   // Image links open the raw asset through the blob endpoint.
   if (isAssetRef(bare)) {

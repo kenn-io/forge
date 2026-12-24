@@ -421,6 +421,20 @@ describe("raw HTML", () => {
     ]);
   });
 
+  test.each([
+    ['<h2 id="setup">Get started</h2>\n\n## Setup', ["setup", "setup-1"]],
+    ['## Setup\n\n<h2 id="setup">Get started</h2>', ["setup-1", "setup"]],
+    ['<h2 id="install-1">Install</h2>\n\n## Install', ["install-1", "install-2"]],
+    ["##\n\n##", ["", "-1"]],
+  ])("gives each heading in %j its own ID", (source, ids) => {
+    expect([...render(source).querySelectorAll("h2")].map((heading) => heading.id)).toEqual(ids);
+  });
+
+  test("keeps links on a heading when an anchor has the same name", () => {
+    const html = render('<a name="install">Intro</a>\n\n## Install');
+    expect(html.querySelector("#install")?.tagName).toBe("H2");
+  });
+
   test("lets links reach named HTML anchors without keeping name attributes", () => {
     const html = render(
       '<a name="setup-on-linux"></a>\n\n<a name="links"></a>\n\n<a id="own" name="other"></a>\n\n<img name="currentScript" src="x.png"><p name="cookie">x</p>',
@@ -504,6 +518,10 @@ describe("links that leave the repository", () => {
     "%2e%2e/%2e%2e//evil.example/x",
   ])("keeps %s on the provider host", (href) => {
     expect(new URL(link(`<a href="${href}">x</a>`).href).host).toBe("github.com");
+  });
+
+  test("gives an image address that climbs out of the repository no destination", () => {
+    expect(link("[x](data:image/png,a/../../../x)").hasAttribute("href")).toBe(false);
   });
 
   test("gives a link that cannot be resolved no destination", () => {

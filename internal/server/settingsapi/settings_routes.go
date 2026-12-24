@@ -301,7 +301,7 @@ func (s *Handlers) UpdateFleetSettings(
 	}
 	if err := candidate.Save((*s.CfgPath)); err != nil {
 		s.CfgMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	(*s.Cfg).Fleet = candidate.Fleet
 	s.ApplyFleetConfigLocked()

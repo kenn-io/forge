@@ -199,7 +199,7 @@ func (s *Server) mutateRepoPresets(
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
 		s.cfgMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.cfg.RepoPresets = spokeapi.CloneRepoPresets(candidate.RepoPresets)
 	s.cfgMu.Unlock()
@@ -239,6 +239,9 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, owner, 
 		err = candidate.Save(s.cfgPath)
 	}
 	s.cfgMu.Unlock()
+	if unloaded, ok := errors.AsType[*config.UnloadedEditsError](err); ok {
+		return false, httpapi.SaveConfigProblem(unloaded)
+	}
 	if err != nil {
 		return false, httpapi.Internal("save provider settings")
 	}
@@ -595,7 +598,7 @@ func (s *Server) commitLocalSettings(
 		s.cfg.MCP = prevMCP
 		s.cfg.Roborev = prevRoborev
 		s.cfgMu.Unlock()
-		return httpapi.Internal("save config: " + err.Error())
+		return httpapi.SaveConfigProblem(err)
 	}
 	budgetRaised := s.cfg.SyncBudgetPerHour > prevSyncBudgetPerHour
 	if s.syncer != nil {
@@ -753,7 +756,7 @@ func (s *Server) addConfiguredRepo(
 		s.cfg.Repos = s.cfg.Repos[:len(s.cfg.Repos)-1]
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	added := s.settingsapi.MergeTrackedRepos(expanded)
 	s.streamapi.ApplyWorkspaceConfigLocked()
@@ -974,7 +977,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 	if err := s.cfg.Save(s.cfgPath); err != nil {
 		restore()
 		s.cfgMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.cfgMu.Unlock()
 

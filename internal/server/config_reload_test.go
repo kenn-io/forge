@@ -1924,6 +1924,52 @@ func TestConfigReload_InvalidConfigKeepsLastKnownGood(t *testing.T) {
 	assert.Equal(prevSyncInterval, srv.cfg.SyncInterval)
 }
 
+func TestSettingsSaveKeepsConfigEditsForgeCouldNotLoad(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	srv, _, cfgPath, _ := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(srv.cfg.ResolveRepoTokenSource(srv.cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	const newRepo = "\n[[repos]]\nowner = \"acme\"\nname = \"added\"\n"
+	const pastedToken = "ghp_syntheticsyntheticsynthetic00"
+
+	for _, tokenEnv := range []string{pastedToken, "KENN_FORGE_NEW_GITHUB_TOKEN"} {
+		edited := strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", tokenEnv) + newRepo
+		writeConfigToml(t, cfgPath, edited)
+		require.Equal(http.StatusConflict, save().Code, "before the reload")
+		srv.configreload.HandleConfigFileChanged()
+
+		refused := save()
+
+		require.Equal(http.StatusConflict, refused.Code, refused.Body.String())
+		require.Contains(refused.Body.String(), `"reason":"config_edits_not_loaded"`)
+		require.Contains(refused.Body.String(), "no token for github host github.com")
+		require.NotContains(refused.Body.String(), pastedToken)
+		onDisk, err := os.ReadFile(cfgPath)
+		require.NoError(err)
+		require.Equal(edited, string(onDisk))
+		srv.cfgMu.Lock()
+		airplane := srv.cfg.AirplaneMode
+		srv.cfgMu.Unlock()
+		require.False(airplane, "a refused save changes nothing")
+	}
+
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "new")
+	srv.configreload.HandleConfigFileChanged()
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(reloaded.AirplaneMode)
+	require.Equal("KENN_FORGE_NEW_GITHUB_TOKEN", reloaded.GitHubTokenEnv)
+	require.Len(reloaded.Repos, 2)
+}
+
 func TestConfigReload_MalformedTomlDoesNotCrash(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

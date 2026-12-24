@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -133,6 +135,39 @@ platform_repo_id = 0
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestSaveRefusesToUndoEditsItNeverLoaded(t *testing.T) {
+	require := require.New(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	write := func(body string) { require.NoError(os.WriteFile(path, []byte(body), 0o600)) }
+	write("sync_interval = \"5m\"\n")
+	cfg, err := Load(path)
+	require.NoError(err)
+	cfg.AirplaneMode = true
+	require.NoError(cfg.Save(path))
+	cfg.AirplaneMode = false
+	require.NoError(cfg.Save(path), "a save counts as loaded")
+
+	const edited = "sync_interval = \"10m\"\n"
+	write(edited)
+	copied := *cfg
+	cfg.AirplaneMode = true
+	_, unloaded := errors.AsType[*UnloadedEditsError](cfg.Save(path))
+	require.True(unloaded, "the edit was not loaded")
+	cfg.RejectEdits("no token")
+	require.ErrorContains(copied.Save(path), "no token")
+	body, err := os.ReadFile(path)
+	require.NoError(err)
+	require.Equal(edited, string(body))
+
+	other := filepath.Join(t.TempDir(), "other.toml")
+	require.NoError(os.WriteFile(other, []byte(edited), 0o600))
+	require.NoError(cfg.Save(other), "only the file it was loaded from is protected")
+	cfg, err = Load(path)
+	require.NoError(err)
+	cfg.AirplaneMode = true
+	require.NoError(cfg.Save(path))
 }
 
 func TestSaveStockNomicToGraniteServer(t *testing.T) {

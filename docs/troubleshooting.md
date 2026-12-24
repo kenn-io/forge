@@ -41,6 +41,8 @@ Forge watches `config.toml` and applies changes to repository, activity, termina
 kenn-forge daemon restart
 ```
 
+If Forge can't load an edit, for example because a token variable isn't set, it keeps using the last settings it loaded. **Settings** then refuses to save and shows the reason, so your edits stay in the file. Fix and save the file, or restart Forge if it needs a new environment variable.
+
 If you need isolated state for a test run, set `KENN_FORGE_HOME` before starting Forge.
 
 ## Repositories do not sync

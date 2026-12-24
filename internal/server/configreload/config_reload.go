@@ -537,6 +537,13 @@ func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigCha
 	}
 
 	event := s.applyConfigChange(s.BgCtx, skipTokenProbes)
+	if !event.Valid {
+		s.CfgMu.Lock()
+		if (*s.Cfg) != nil {
+			(*s.Cfg).RejectEdits(event.Error)
+		}
+		s.CfgMu.Unlock()
+	}
 	(*s.Hub).Broadcast(syncevents.Event{
 		Type: "config.changed",
 		Data: event,

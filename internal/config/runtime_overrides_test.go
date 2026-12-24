@@ -85,6 +85,8 @@ func TestRuntimeFlagsPrecedenceAndLatestFilePreservation(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", *cfg.RuntimeOverrides().Host)
 	assert.Equal(t, 8094, *cfg.RuntimeOverrides().Port)
 	require.NoError(t, os.WriteFile(path, []byte("host=\"192.0.2.10\"\nport=8095\n"), 0o600))
+	cfg, err = LoadWithOverrides(path, cfg.RuntimeOverrides())
+	require.NoError(t, err)
 	cfg.AirplaneMode = true
 	require.NoError(t, cfg.Save(path))
 	t.Setenv("KENN_FORGE_HOST", "127.0.0.1")

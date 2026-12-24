@@ -993,7 +993,7 @@ func (s *Handlers) DeleteConfiguredRepo(
 		(*s.Cfg).Repos = prevRepos
 		s.CfgMu.Unlock()
 		s.ConfigReloadMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.removeConfigRepos((*s.Cfg).Repos)
 	s.ApplyWorkspaceConfigLocked()

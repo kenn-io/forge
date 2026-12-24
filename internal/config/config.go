@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1374,6 +1375,38 @@ type Config struct {
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
 	upgradedNomic bool
+	// file is the file content this config matches. Copies share it, so a save
+	// through any of them counts for all.
+	file *syncedFile
+}
+
+type syncedFile struct {
+	path     string
+	sum      [sha256.Size]byte
+	rejected string
+}
+
+// UnloadedEditsError reports a save that would undo edits to the config file
+// that the running config never loaded.
+type UnloadedEditsError struct {
+	// Reason says why the edits were rejected. It is empty for valid edits that
+	// nothing has tried to load yet.
+	Reason string
+}
+
+func (e *UnloadedEditsError) Error() string {
+	if e.Reason == "" {
+		return "the config file was just edited and Forge has not loaded the edits yet; try again in a moment"
+	}
+	return "Forge could not load the latest edits to the config file, and saving would undo them. Fix and save the file, or restart Forge if it needs a new environment variable, then try again. Reason: " + e.Reason
+}
+
+// RejectEdits records why the current content of the config file was not
+// loaded, for a later refused Save to report.
+func (c *Config) RejectEdits(reason string) {
+	if c.file != nil {
+		c.file.rejected = reason
+	}
 }
 
 // API configures the HTTP API surface.
@@ -1646,7 +1679,11 @@ func load(path string, overrides Overrides) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
 	}
-	return decodeConfig(path, data, overrides)
+	cfg, err := decodeConfig(path, data, overrides)
+	if cfg != nil {
+		cfg.file = &syncedFile{path: path, sum: sha256.Sum256(data)}
+	}
+	return cfg, err
 }
 
 // decodeConfig normalizes data as the config at path without running validation.
@@ -4465,7 +4502,9 @@ func createConfigReplacement(path string) (*atomicfile.File, error) {
 	return file, nil
 }
 
-// Save writes the current config to the given path.
+// Save writes the current config to the given path. It returns an
+// UnloadedEditsError, and writes nothing, when the file has edits that this
+// config was not loaded from.
 func (c *Config) Save(path string) error {
 	cfg := c.copyForSave()
 	if err := cfg.Validate(); err != nil {
@@ -4479,8 +4518,17 @@ func (c *Config) Save(path string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	synced := cfg.file != nil && cfg.file.path == path
 	if len(data) != 0 {
+		unloaded := synced && cfg.file.sum != sha256.Sum256(data)
 		data, err = editConfig(path, data, after, cfg.RuntimeOverrides())
+		if unloaded {
+			reason := cfg.file.rejected
+			if reason == "" && err != nil {
+				reason = strings.ReplaceAll(err.Error(), path, filepath.Base(path))
+			}
+			return &UnloadedEditsError{Reason: reason}
+		}
 		if err != nil {
 			return fmt.Errorf("editing config: %w", err)
 		}
@@ -4502,6 +4550,9 @@ func (c *Config) Save(path string) error {
 	// later directory fsync failed; callers must not roll back.
 	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
 		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	if synced {
+		*cfg.file = syncedFile{path: path, sum: sha256.Sum256(data)}
 	}
 	return nil
 }

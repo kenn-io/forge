@@ -30,6 +30,9 @@ func TestRoborevHeadVerdictFiltersAndRows(t *testing.T) {
 		author, metadata string
 	}
 	onHead := func(body string) string { return fmt.Sprintf(body, "abc1234") }
+	combined := func(body string) string {
+		return onHead("<!-- roborev-pr-comment -->\n## roborev: Combined Review (`%s`)\n\n" + body)
+	}
 	for _, tc := range []struct {
 		name     string
 		comments []comment // oldest first
@@ -41,6 +44,18 @@ func TestRoborevHeadVerdictFiltersAndRows(t *testing.T) {
 		{name: "no fixes needed before merge", comments: []comment{
 			{eventType: "issue_comment", body: onHead("<!-- roborev-pr-comment -->\n## roborev: Combined Review (`%s`)\n\n**Verdict:** No fixes needed before merge.\n")},
 		}, want: "clean"},
+		{name: "warning before verdict", comments: []comment{
+			{eventType: "issue_comment", body: combined("**Not fully reviewed:** part of this change was too large for a reviewer to read.\n\n**Verdict:** No fixes needed before merge.")},
+		}, want: "clean"},
+		{name: "reviewers before verdict", comments: []comment{
+			{eventType: "issue_comment", body: combined("**Reviewers:** reviewer completed.\n\n**Verdict:** Changes require fixes before merge.")},
+		}, want: "findings"},
+		{name: "mixed individual reviews", comments: []comment{
+			{eventType: "issue_comment", body: combined("> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (pass)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (fail)\n\n**Verdict:** Changes require fixes before merge.")},
+		}, want: "findings"},
+		{name: "mid-line quote", comments: []comment{
+			{eventType: "issue_comment", body: combined("- The parser reads **Verdict:** Changes require fixes before merge.")},
+		}},
 		{name: "findings on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevFindingsBody)}}, want: "findings"},
 		{name: "clean on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevCleanBody)}}, want: "clean"},
 		{name: "no issues on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevNoIssuesBody)}}, want: "clean"},

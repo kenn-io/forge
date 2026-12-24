@@ -15,8 +15,8 @@ const (
 
 // roborev prefixes every PR comment it posts with this marker and a "## roborev: "
 // header line. The header of a head review ends with the reviewed head's first
-// seven SHA characters, as "(`abc1234`)", followed by a blank line and the verdict
-// line (kenn-io/roborev internal/github/comment.go, internal/review/comment.go).
+// seven SHA characters, as "(`abc1234`)". Notices and individual review headings may precede verdicts.
+// See kenn-io/roborev internal/github/comment.go and internal/review/synthesis.go.
 const (
 	roborevCommentPrefix   = "<!-- roborev-pr-comment -->\n## roborev: "
 	roborevFindingsVerdict = "**Verdict:** Changes require fixes for "
@@ -44,7 +44,7 @@ func roborevHeadVerdictSQL(alias string) string {
 	// The header line ends just before the comment's first blank line.
 	blankLine := "instr(e.body, char(10) || char(10))"
 	verdictLine := func(verdict string) string {
-		return fmt.Sprintf("substr(e.body, %s + 2, %d) = '%s'", blankLine, len(verdict), verdict)
+		return fmt.Sprintf("instr(e.body, char(10) || '%s') > 0", verdict)
 	}
 	return fmt.Sprintf(`(SELECT CASE
 			WHEN %[1]s OR %[13]s THEN '%[2]s'

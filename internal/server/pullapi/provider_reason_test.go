@@ -39,7 +39,7 @@ func (*incompletePullProvider) MarkReadyForReview(context.Context, platform.Repo
 	return platform.MergeRequest{}, nil
 }
 
-func (*incompletePullProvider) EditMergeRequestContent(context.Context, platform.RepoRef, int, *string, *string) (platform.MergeRequest, error) {
+func (*incompletePullProvider) EditMergeRequestContent(context.Context, platform.RepoRef, int, *string, *string, *string) (platform.MergeRequest, error) {
 	return platform.MergeRequest{}, nil
 }
 

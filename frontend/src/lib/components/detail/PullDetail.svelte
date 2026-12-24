@@ -897,6 +897,7 @@
       if (!editingBody && storedBody !== undefined) {
         bodyDraft = storedBody;
         bodyBase = readPRDraft(prDraftKey(mutationRef, number, "body-base"));
+        bodyLatestShown = false;
         editingBody = true;
       }
     });
@@ -1015,8 +1016,10 @@
   let bodyDraft = $state("");
   let savingBody = $state(false);
   // The description the editor's text started from, kept with the draft.
-  // Unknown for a draft stored without one, which cannot be saved.
+  // Unknown for a draft stored without one.
   let bodyBase = $state<string | undefined>();
+  // Whether bodyBase is printed above the text box, after "Show latest".
+  let bodyLatestShown = $state(false);
 
   function startEditBody(): void {
     if (stalePR || contentGate.unavailable || bodySending) return;
@@ -1026,6 +1029,7 @@
     const stored = readPRDraft(prDraftKey(mutationRef, number, "body"));
     bodyDraft = stored ?? mr.Body;
     bodyBase = stored === undefined ? mr.Body : readPRDraft(prDraftKey(mutationRef, number, "body-base"));
+    bodyLatestShown = false;
     editingBody = true;
   }
 
@@ -1043,7 +1047,17 @@
     return onScreen && currentPR()?.Body !== bodyBase;
   }
 
-  function saveBody(): void {
+  // Starts the draft over from the current description, keeping the typed text.
+  function showLatestBody(): void {
+    const mr = currentPR();
+    if (!mr) return;
+    bodyBase = mr.Body;
+    bodyLatestShown = true;
+    writePRDraft(prDraftKey(mutationRef, number, "body-base"), mr.Body);
+  }
+
+  // overwrite saves over whatever the description holds now.
+  function saveBody(overwrite = false): void {
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
@@ -1051,14 +1065,16 @@
       cancelEditBody();
       return;
     }
-    const expectedBody = bodyBase!; // Save is disabled without one
+    const expected = overwrite ? {} : { expected_body: bodyBase! }; // Save is disabled without one
     const requestGeneration = mutationRouteGeneration;
     const key = prDraftKey(mutationRef, number, "body");
     const baseKey = prDraftKey(mutationRef, number, "body-base");
+    // The text printed as latest is stale by now if this overwrites a newer one.
+    if (overwrite) bodyLatestShown = false;
     savingBody = true;
     void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
       flushBodySave(); // a tick still waiting to send would otherwise overwrite this save
-      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, expected_body: expectedBody }, {
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, ...expected }, {
         onSuccess: () => {
           resolve();
           if (readPRDraft(key) === undefined) takePRDraft(baseKey);
@@ -1067,7 +1083,8 @@
           bodyDraft = "";
         },
         onFailure: () => reject(new Error("body save failed")),
-        explainsRefusal: () => bodyNoticeShowing(key),
+        // The notice is about a changed description, which cannot be why an overwrite failed.
+        ...(!overwrite && { explainsRefusal: () => bodyNoticeShowing(key) }),
         onSettled: () => {
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           savingBody = false;
@@ -4127,6 +4144,22 @@
             <span class="section-title-inline">Description</span>
           </div>
           <div class="body-edit">
+            {#if bodyLatestShown && !bodyOutdated && bodyBase !== undefined}
+              <section class="body-latest" aria-label="Latest description">
+                <span class="body-latest__label">Latest description</span>
+                {#if bodyBase}
+                  <div class="body-latest__text markdown-body">
+                    <MarkdownHtml
+                      raw={bodyBase}
+                      repo={{ provider, platformHost, owner, name, repoPath }}
+                      options={{ interactiveTasks: false, collapseSingleLineBreaks: true }}
+                    />
+                  </div>
+                {:else}
+                  <span class="body-latest__empty">The description is empty.</span>
+                {/if}
+              </section>
+            {/if}
             <!-- svelte-ignore a11y_autofocus -->
             <textarea
               class="body-edit-textarea"
@@ -4141,17 +4174,27 @@
               autofocus
             ></textarea>
             {#if bodyOutdated}
-              <span class="action-error" role="status">
-                {bodyBase === undefined
-                  ? "This unsent draft is from an earlier version of Forge and can't be saved."
-                  : "The description changed since you started editing."}
-                Copy your text, then Cancel.
-              </span>
+              <div class="body-edit-notice">
+                <span class="action-error" role="status">
+                  {bodyBase === undefined
+                    ? "This unsent draft is from an earlier version of Forge."
+                    : "The description changed since you started editing."}
+                </span>
+                <button class="body-edit-choice" onclick={showLatestBody}>Show latest</button>
+                <button
+                  class="body-edit-choice"
+                  onclick={() => saveBody(true)}
+                  disabled={contentGate.unavailable}
+                  title={contentGate.unavailable ? contentGate.reason : undefined}
+                >
+                  Save mine anyway
+                </button>
+              </div>
             {/if}
             <div class="body-edit-actions">
               <button
                 class="title-edit-save"
-                onclick={saveBody}
+                onclick={() => saveBody()}
                 disabled={savingBody || contentGate.unavailable || bodyOutdated}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
@@ -4473,7 +4516,8 @@
   }
 
   .title-edit-save,
-  .title-edit-cancel {
+  .title-edit-cancel,
+  .body-edit-choice {
     font-size: var(--font-size-2xs);
     padding: 4px 10px;
     border-radius: var(--radius-sm);
@@ -4492,13 +4536,15 @@
     cursor: not-allowed;
   }
 
-  .title-edit-cancel {
+  .title-edit-cancel,
+  .body-edit-choice {
     background: transparent;
     color: var(--text-secondary);
     border: 1px solid var(--border-default);
   }
 
-  .title-edit-cancel:disabled {
+  .title-edit-cancel:disabled,
+  .body-edit-choice:disabled {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
@@ -5135,6 +5181,52 @@
     gap: 6px;
   }
 
+  .body-edit-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    /* Sets the notice and its choices apart from Save and Cancel. */
+    margin-bottom: 6px;
+  }
+
+  .body-latest {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+  }
+
+  .body-latest__label {
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-secondary);
+  }
+
+  .body-latest__text {
+    max-height: 320px;
+    overflow-y: auto;
+    font-size: var(--font-size-root);
+    line-height: 1.6;
+    word-break: break-word;
+  }
+
+  .body-latest__text > :global(:first-child) {
+    margin-top: 0;
+  }
+
+  .body-latest__text > :global(:last-child) {
+    margin-bottom: 0;
+  }
+
+  .body-latest__empty {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+
   .add-description-btn {
     background: none;
     border: 1px dashed var(--border-default);
@@ -5210,6 +5302,7 @@
     .meta-row,
     .chips-row,
     .actions-row,
+    .body-edit-notice,
     .body-edit-actions {
       gap: var(--detail-mobile-space-xs);
     }
@@ -5222,6 +5315,8 @@
     .section-title-inline,
     .files-stat,
     .action-error,
+    .body-latest__label,
+    .body-latest__empty,
     .loading-placeholder,
     .detail-tabs :global(.kit-tabs__tab) {
       font-size: var(--font-size-sm);
@@ -5237,6 +5332,7 @@
     .title-edit-input,
     .title-edit-save,
     .title-edit-cancel,
+    .body-edit-choice,
     .add-description-btn,
     .detail-load-error,
     :global(.markdown-body) {

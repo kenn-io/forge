@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, CopyButton, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -3988,7 +3988,10 @@
             {/if}
             {#if deferredMergeFailure}
               <p class="deferred-merge-failure-notice" role="status">
-                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.replace(/\.$/, "")}.
+                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.split("\n", 1)[0]?.replace(/\.$/, "")}.
+                {#if deferredMergeFailure.message.includes("\n")}
+                  <CopyButton text={deferredMergeFailure.message} ariaLabel="Copy details" title="Copy details" />
+                {/if}
               </p>
             {/if}
             {#if stateConflict === "stale_state"}

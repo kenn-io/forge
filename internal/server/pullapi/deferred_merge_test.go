@@ -3,6 +3,7 @@ package pullapi
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 )
 
@@ -25,6 +27,16 @@ func TestDeferredMergeLogsProviderDetails(t *testing.T) {
 	handler := Handler{now: time.Now}
 	handler.publishDeferredMergeFailure(repo, 42, "head", failure)
 	require.Contains(t, output.String(), "GET /pulls/42: permission denied")
+}
+
+func TestDeferredMergeFailureTextKeepsMessageOnOneLine(t *testing.T) {
+	failure := httpapi.WithProviderDetails(
+		httpapi.MutationOutcomeUnknown("GitHub refused the merge: not mergeable\n\nreview required", "github", "github.com"),
+		errors.New("PUT /pulls/42/merge: 405"),
+	)
+	message, details := deferredMergeFailureText(failure)
+	require.Equal(t, "GitHub refused the merge: not mergeable review required", message)
+	require.Equal(t, fmt.Sprintf("%s\nError code: %d\nPUT /pulls/42/merge: 405", message, failure.Status), details)
 }
 
 func TestDecodeCIChecks(t *testing.T) {

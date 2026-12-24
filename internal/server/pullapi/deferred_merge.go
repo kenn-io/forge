@@ -1307,7 +1307,8 @@ func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSH
 	}
 	// Clear pending before announcing the failure, for the same
 	// refresh-on-event ordering reason as the success path.
-	s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, failure.Error())
+	message, details := deferredMergeFailureText(failure)
+	s.recordDeferredMergeFailure(context.Background(), repo.ID, number, handle.id, cmp.Or(details, message))
 	s.clearDeferredMergeInFlight(deferredMergeKey(repo, number), handle)
 	s.publishDeferredMergeFailure(repo, number, headSHA, failure)
 }
@@ -1318,14 +1319,20 @@ func (s *Handler) recordDeferredMergeFailure(ctx context.Context, repoID int64, 
 	}
 }
 
-func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA string, failure error) {
-	message := failure.Error()
-	var details string
+// deferredMergeFailureText returns the failure as a one-line message, plus
+// details starting with that line when a provider error is available.
+func deferredMergeFailureText(failure error) (message, details string) {
+	message = strings.Join(strings.Fields(failure.Error()), " ")
 	if problem, ok := errors.AsType[*httpapi.ProblemError](failure); ok {
 		if raw, ok := problem.Details["providerError"].(string); ok {
 			details = fmt.Sprintf("%s\nError code: %d\n%s", message, problem.Status, raw)
 		}
 	}
+	return message, details
+}
+
+func (s *Handler) publishDeferredMergeFailure(repo db.Repo, number int, headSHA string, failure error) {
+	message, details := deferredMergeFailureText(failure)
 	slog.Warn("deferred merge failed",
 		"provider", repoProviderKind(repo),
 		"platform_host", repoProviderHost(repo),

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as flash from "../../stores/flash.svelte.js";
 
 const mockSetPullRequestSettings = vi.fn();
 const mockPersistSettings = vi.hoisted(() => vi.fn());
@@ -33,6 +34,7 @@ const initial = {
 describe("PullRequestSettings", () => {
   afterEach(() => {
     cleanup();
+    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
     mockSetPullRequestSettings.mockReset();
     mockPersistSettings.mockReset();
   });
@@ -69,6 +71,7 @@ describe("PullRequestSettings", () => {
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(onUpdate).toHaveBeenLastCalledWith(initial);
+    expect(flash.getFlash()).toMatchObject({ tone: "danger" });
     expect(mockSetPullRequestSettings).not.toHaveBeenCalled();
   });
 });

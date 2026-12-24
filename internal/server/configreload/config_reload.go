@@ -517,7 +517,14 @@ func (s *Handlers) StartConfigWatcher() {
 // why they were rejected. The refused save still holds the config locks, so the
 // reload waits for them in the background.
 func (s *Handlers) reloadAfterRefusedSave() {
-	s.RunBackground(func(context.Context) { s.HandleConfigFileChanged() })
+	s.RunBackground(func(ctx context.Context) {
+		s.ConfigReloadMu.Lock()
+		defer s.ConfigReloadMu.Unlock()
+		// The server may have started to shut down during the wait.
+		if ctx.Err() == nil {
+			s.handleConfigFileChangedLocked(false)
+		}
+	})
 }
 
 // handleConfigFileChanged is invoked by the watcher after debouncing a

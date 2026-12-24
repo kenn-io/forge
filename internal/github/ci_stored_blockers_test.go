@@ -292,7 +292,10 @@ func TestANewerSuccessIsStoredAfterAnOlderPartialFailure(t *testing.T) {
 	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, client.mockClient, "")
 	f.syncer = NewSyncer(map[string]Client{"github.com": client}, f.syncer.db, nil, []RepoRef{f.repo}, time.Minute, nil, nil)
 	olderDone := make(chan error, 1)
-	client.getRequiredChecksFn = func(context.Context, string, string, string) (platformgithub.RequiredChecks, error) {
+	client.getRequiredChecksFn = func(ctx context.Context, _, _, _ string) (platformgithub.RequiredChecks, error) {
+		if ctx.Value(partialReadKey{}) != nil {
+			return platformgithub.RequiredChecks{}, nil
+		}
 		// The newer read is under way when the older one stores what it has.
 		close(client.release)
 		return platformgithub.RequiredChecks{}, <-olderDone

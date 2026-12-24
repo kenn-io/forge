@@ -1450,18 +1450,24 @@ describe("DiffFile", () => {
     expect(screen.queryByText("First")).toBeNull();
   });
 
-  it("shows a reply added to a mounted review thread", async () => {
+  it("shows a new reply without losing the reply draft", async () => {
     const view = renderDiffFile(makeFile(), {
+      canReplyToThreads: true,
       reviewEnabled: true,
       diffHeadSHA: "diff-head",
       reviewThreads: [makeReviewThread()],
     });
     await waitFor(() => expect(screen.getByText("Published review note")).toBeTruthy());
 
+    await fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const replyBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+    await fireEvent.input(replyBox(), { target: { value: "I can fix this" } });
+
     const reply = reviewComment(2, { Body: "Not yet, this blocks the release" });
     await view.rerender({ reviewThreads: [makeReviewThread({ replies: [reply] })] });
 
     await waitFor(() => expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy());
+    expect(replyBox().value).toBe("I can fix this");
   });
 
   it("releases a mounted review thread when the diff surface unmounts", async () => {

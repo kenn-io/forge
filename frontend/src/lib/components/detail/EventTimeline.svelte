@@ -704,7 +704,7 @@
       const reviewThread = sortedThreadEvents
         .map((threadEvent) => reviewThreadFor(threadEvent))
         .find((thread): thread is TimelineReviewThread => thread !== null);
-      if (typeof id !== "string" || threadEvents.length === 1) {
+      if (threadEvents.length === 1) {
         entries.push({
           key: `event-${event.ID}`,
           event,
@@ -718,7 +718,7 @@
       entries.push({
         key: `thread-${id}`,
         event: root ?? event,
-        threadID: id,
+        threadID: String(id),
         reviewThread,
         replies: replies.sort(compareEventsDescending),
       });

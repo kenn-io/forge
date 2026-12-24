@@ -8,8 +8,11 @@ export function shouldRenderMarkdown(eventType: string): boolean {
 }
 
 export function eventDiffThread(event: PREvent | IssueEvent): DiffReviewThreadResponse | null {
-  if (!("diff_thread" in event)) return null;
-  return (event.diff_thread as DiffReviewThreadResponse | undefined) ?? null;
+  const { diff_thread, DiffThread } = event as {
+    diff_thread?: DiffReviewThreadResponse;
+    DiffThread?: DiffReviewThreadResponse;
+  };
+  return diff_thread ?? DiffThread ?? null;
 }
 
 export function timelineThreadID(event: PREvent | IssueEvent): string | null {

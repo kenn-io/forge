@@ -1,6 +1,6 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
-import { compareEventsAscending, groupCommentThreads } from "../../utils/comment-threads.js";
+import { compareEventsAscending, eventDiffThread, groupCommentThreads } from "../../utils/comment-threads.js";
 
 // The thread record holds only the first comment; replies are separate events.
 export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
@@ -59,17 +59,15 @@ export function reviewThreadProviderHiddenState(thread: {
 
 export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): ReviewThread[] {
   const threads = new Map<string, ReviewThread>();
-  const recordFor = (event: PREvent) =>
-    event.diff_thread ?? (event as PREvent & { DiffThread?: ReviewThread }).DiffThread;
   for (const event of events ?? []) {
-    const record = recordFor(event);
+    const record = eventDiffThread(event);
     if (record && !threads.has(record.id)) threads.set(record.id, { ...record });
   }
 
   // GitLab replies are ordinary comments with the same thread ID.
   for (const [id, comments] of groupCommentThreads(events ?? [])) {
     if (typeof id !== "string") continue;
-    const record = comments.map(recordFor).find((item) => item != null);
+    const record = comments.map(eventDiffThread).find((item) => item != null);
     if (!record) continue;
     const thread = threads.get(record.id)!;
     for (const comment of comments) {

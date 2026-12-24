@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DiffResult, PREvent } from "../../api/types.js";
-import { prEvent } from "../../testing/api-fixtures.js";
+import { reviewComment } from "../../testing/api-fixtures.js";
 import {
   reviewThreadContext,
   reviewThreadSnapshotState,
@@ -82,19 +82,10 @@ describe("reviewThreadContext", () => {
   it("collects a thread's replies oldest first, without repeating its first comment", () => {
     const thread = makeThread();
     const comment = (ID: number, EventType: string, minute: number, extra: Partial<PREvent> = {}): PREvent =>
-      prEvent({
-        ID,
+      reviewComment(ID, {
         EventType,
         ThreadID: "discussion-1",
-        PlatformExternalID: `note-${ID}`,
         CreatedAt: `2026-03-30T14:0${minute}:00Z`,
-        MergeRequestID: 42,
-        PlatformID: null,
-        Author: "colleague",
-        Body: "",
-        Summary: "",
-        MetadataJSON: "",
-        DedupeKey: `note-${ID}`,
         ...extra,
       });
     // The API lists events newest first; only GitHub and Bitbucket replies carry the thread.

@@ -17,8 +17,16 @@ export function timelineThreadID(event: PREvent | IssueEvent): string | null {
   return eventDiffThread(event)?.id ?? null;
 }
 
-export function isThreadedComment(event: PREvent | IssueEvent): boolean {
-  return shouldRenderMarkdown(event.EventType) && timelineThreadID(event) !== null;
+// Keep standalone events in display order alongside the first occurrence of each thread.
+export function groupCommentThreads<T extends PREvent | IssueEvent>(events: T[]) {
+  const groups = new Map<string | number, T[]>();
+  for (const [index, event] of events.entries()) {
+    const key = (shouldRenderMarkdown(event.EventType) && timelineThreadID(event)) || index;
+    const group = groups.get(key);
+    if (group) group.push(event);
+    else groups.set(key, [event]);
+  }
+  return groups;
 }
 
 export function eventSortValue(event: PREvent | IssueEvent): number {

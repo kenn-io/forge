@@ -13,6 +13,7 @@
   import { getStores } from "../../context.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import type { StoreInstances } from "../../types.js";
+  import { authorName } from "../../utils/author-name.js";
   import type { RepoContext } from "../../utils/markdown.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import type { ReviewThread, ReviewThreadCardPlacement } from "./review-thread-context.js";
@@ -242,7 +243,7 @@
     <div class="review-thread-comment-reply">
       {@render comment(
         reply.ID,
-        reply.AuthorDisplayName || reply.Author,
+        authorName(reply, repo && { provider: repo.provider, platform_host: repo.platformHost }),
         reply.Body,
         reply.MetadataJSON,
         index === (replies?.length ?? 0) - 1,

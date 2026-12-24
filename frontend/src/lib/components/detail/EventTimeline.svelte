@@ -77,9 +77,8 @@
     compareEventsAscending,
     eventDiffThread,
     eventSortValue,
-    isThreadedComment,
+    groupCommentThreads,
     shouldRenderMarkdown,
-    timelineThreadID,
   } from "../../utils/comment-threads.js";
   import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
@@ -698,43 +697,14 @@
     orderingSourceEvents: Array<PREvent | IssueEvent>,
   ): TimelineEntry[] {
     const orderedEvents = orderEventsForDisplay(sourceEvents, orderingSourceEvents);
-    const threads: Array<{ id: string; events: Array<PREvent | IssueEvent> }> = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) continue;
-      const thread = threads.find((item) => item.id === id);
-      if (thread) {
-        thread.events = [...thread.events, event];
-      } else {
-        threads.push({ id, events: [event] });
-      }
-    }
-
-    const emittedThreads: string[] = [];
     const entries: TimelineEntry[] = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) {
-        entries.push({
-          key: `event-${event.ID}`,
-          event,
-          reviewThread: reviewThreadFor(event) ?? undefined,
-          replies: [],
-        });
-        continue;
-      }
-
-      if (emittedThreads.includes(id)) continue;
-      emittedThreads.push(id);
-
-      const threadEvents = [...(threads.find((item) => item.id === id)?.events ?? [event])];
+    for (const [id, threadEvents] of groupCommentThreads(orderedEvents)) {
+      const event = threadEvents[0]!;
       const sortedThreadEvents = threadEvents.sort(compareEventsAscending);
       const reviewThread = sortedThreadEvents
         .map((threadEvent) => reviewThreadFor(threadEvent))
         .find((thread): thread is TimelineReviewThread => thread !== null);
-      if (threadEvents.length === 1) {
+      if (typeof id !== "string" || threadEvents.length === 1) {
         entries.push({
           key: `event-${event.ID}`,
           event,

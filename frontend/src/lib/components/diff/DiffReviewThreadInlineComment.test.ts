@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineCommentRuntimeHarness.svelte";
-import { prEvent } from "../../testing/api-fixtures.js";
+import { reviewComment } from "../../testing/api-fixtures.js";
 import type { ReviewThread } from "./review-thread-context.js";
 
 type GlobalWithResizeObserver = { ResizeObserver?: unknown };
@@ -31,22 +31,6 @@ function makeReviewThread(overrides: Partial<ReviewThread> = {}): ReviewThread {
     updated_at: "2026-03-30T14:01:00Z",
     ...overrides,
   };
-}
-
-function makeReply(ID: number, Author: string, Body: string, MetadataJSON = "") {
-  return prEvent({
-    ID,
-    Author,
-    Body,
-    MetadataJSON,
-    EventType: "review_comment",
-    MergeRequestID: 42,
-    PlatformID: null,
-    PlatformExternalID: `note-${ID}`,
-    DedupeKey: `note-${ID}`,
-    Summary: "",
-    CreatedAt: "2026-03-30T14:02:00Z",
-  });
 }
 
 describe("DiffReviewThreadInlineComment", () => {
@@ -104,8 +88,8 @@ describe("DiffReviewThreadInlineComment", () => {
         thread: makeReviewThread({
           metadata_json: '{"provider_hidden":true}',
           replies: [
-            makeReply(2, "colleague", "Not yet, this blocks the release"),
-            makeReply(3, "hidden-author", "Spam", '{"provider_hidden":true}'),
+            reviewComment(2, { Body: "Not yet, this blocks the release" }),
+            reviewComment(3, { Author: "hidden-author", Body: "Spam", MetadataJSON: '{"provider_hidden":true}' }),
           ],
         }),
       },

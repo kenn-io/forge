@@ -1892,6 +1892,31 @@ describe("PullDetail pending mutations across selections", () => {
     expect(view.mutation).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["title", "Enter", { isComposing: true }],
+    ["title", "Escape", { isComposing: true }],
+    ["body", "Escape", { isComposing: true }],
+    // Safari ends a composition with isComposing false and key code 229.
+    ["title", "Enter", { keyCode: 229 }],
+    ["body", "Escape", { keyCode: 229 }],
+  ] as const)("leaves the %s edit open when an input method uses %s (%o)", async (field, key, composing) => {
+    const view = renderPendingMutations();
+    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor()!, { target: { value: "にほん" } });
+    await fireEvent.keyDown(editor()!, { key, ...composing });
+
+    expect(editor()?.value).toBe("にほん");
+    // The editor is disabled while a save is being sent.
+    expect(editor()?.disabled).toBe(false);
+    expect(view.mutation).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(editor()!, { key: "Escape" });
+    expect(editor()).toBeNull();
+  });
+
   it.each(["title", "body"] as const)("restores an unsent %s edit after switching PRs", async (field) => {
     const view = renderPendingMutations();
     const editorSelector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";

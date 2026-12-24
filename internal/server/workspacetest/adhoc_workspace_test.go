@@ -517,3 +517,21 @@ func TestCreateAdHocWorkspacePushedBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateAdHocWorkspacePushedBranchDeletedBeforeConfirmation(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	fixture := setupWorkspaceServerFixture(t, nil)
+	branch := "spike/deleted"
+	gitfixture.Run(t, fixture.remote, "update-ref", "refs/heads/"+branch, gitfixture.SHA(t, fixture.remote, "refs/heads/feature"))
+	options := &generated.CreateRepoWorkspaceRequestOptions{PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"}, Body: &generated.CreateRepoWorkspaceBody{Branch: &branch}}
+	response, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+	require.Error(t, err)
+	require.Equal(t, true, response.Error.Details["remote"])
+
+	gitfixture.Run(t, fixture.remote, "update-ref", "-d", "refs/heads/"+branch)
+	options.Body.ReuseExistingBranch = new(true)
+	response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+	require.Error(t, err)
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(response.Body))
+	require.Equal(t, "cannot reuse branch \"spike/deleted\": branch no longer exists locally or on the remote", *response.Error.Detail)
+}

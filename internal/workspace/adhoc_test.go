@@ -869,27 +869,29 @@ func TestCreateAdHocReusePushedBranch(t *testing.T) {
 	}
 }
 
-func TestCreateAdHocPushedBranchDeletedBeforeConfirmation(t *testing.T) {
+func TestCreateAdHocReusePushedKataBranch(t *testing.T) {
 	t.Parallel()
-	const branch = "topic/work"
-	d := openTestDB(t)
+	meta := db.WorkspaceKataMetadata{DaemonID: "daemon-a", ProjectUID: "project-a", IssueUID: "task-a", ShortID: "task-1", Title: "Fix widget"}
+	branch := kataWorkspaceBranch(kataTaskBranchID(meta), meta.Title)
 	repo, remote, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
+	d := openTestDB(t)
 	seedRepo(t, d, host, "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(repo))
-	runWorkspaceTestGit(t, remote, "branch", branch+"-2", "HEAD")
-	runWorkspaceTestGit(t, remote, "update-server-info")
-	opts := CreateAdHocOptions{BranchName: branch}
-	_, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)
+	script, _ := writeRecorderScript(t)
+	mgr.SetTmuxCommand([]string{script})
+	task, err := mgr.CreateKataTask(t.Context(), "github", host, "acme", "widget", meta)
+	require.NoError(t, err)
+	require.ErrorContains(t, mgr.Setup(t.Context(), task), "Use pushed branch")
+
+	opts := CreateAdHocOptions{BranchName: task.GitHeadRef}
+	_, err = mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)
 	var conflict *WorkspaceBranchConflictError
 	require.ErrorAs(t, err, &conflict)
-	require.Equal(t, branch+"-3", conflict.SuggestedBranch)
-
-	runWorkspaceTestGit(t, remote, "branch", "-D", branch)
-	runWorkspaceTestGit(t, remote, "update-server-info")
+	require.True(t, conflict.Remote)
 	opts.ReuseExistingBranch = true
 	ws, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)
-	require.ErrorContains(t, err, "no longer exists")
-	require.ErrorContains(t, err, branch)
-	require.Nil(t, ws)
+	require.NoError(t, err)
+	require.NoError(t, mgr.Setup(t.Context(), ws))
+	require.Equal(t, gitfixture.SHA(t, remote, "refs/heads/"+branch), gitfixture.SHA(t, ws.WorktreePath, "HEAD"))
 }

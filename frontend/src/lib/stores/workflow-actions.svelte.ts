@@ -42,13 +42,12 @@ export interface WorkflowDispatchInput {
 }
 
 /**
- * One dispatch cycle per workflow. The POST moves pending to locating or
- * succeeded; server workflow_dispatch_progress events move locating to
- * succeeded or unresolved and refresh the run. Only newDispatchCycle clears it.
+ * One dispatch cycle per workflow. The POST moves pending to succeeded, or to
+ * unresolved when it names no run; server workflow_dispatch_progress events
+ * refresh the run. Only newDispatchCycle clears it.
  */
 export type WorkflowDispatchState =
   | { readonly kind: "pending" }
-  | { readonly kind: "locating"; readonly dispatchId: string }
   | { readonly kind: "timed_out"; readonly dispatchId: string; readonly run?: WorkflowRun }
   | { readonly kind: "succeeded"; readonly dispatchId: string; readonly run?: WorkflowRun }
   | { readonly kind: "unresolved"; readonly dispatchId: string }
@@ -560,7 +559,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
             });
             setDispatch(ref, workflowId, { kind: "succeeded", dispatchId, run: named });
           } else {
-            setDispatch(ref, workflowId, { kind: "locating", dispatchId });
+            setDispatch(ref, workflowId, { kind: "unresolved", dispatchId });
           }
           const early = earlyProgress.get(dispatchId);
           if (early) {

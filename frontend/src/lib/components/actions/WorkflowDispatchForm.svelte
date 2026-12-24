@@ -245,11 +245,6 @@
       </p>
       {#if onreload}<Button type="button" size="sm" tone="workflow" surface="soft" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
     </div>
-  {:else if presentation.kind === "locating"}
-    <div class="dispatch-outcome">
-      <h2>{workflow.name}</h2>
-      <p class="notice" role="status" aria-live="polite">Locating run…</p>
-    </div>
   {:else if presentation.kind === "succeeded" || presentation.kind === "timed_out"}
     <div class="dispatch-outcome">
       <h2>{workflow.name}</h2>

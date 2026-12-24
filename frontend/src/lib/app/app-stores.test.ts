@@ -291,6 +291,43 @@ describe("app store composition", () => {
     },
   );
 
+  it.each(["pulls", "activity"])("rereads the open PR once after a stale reconnect on %s", async (page) => {
+    const initialResponse = await createMockApiFetch().fetch("/api/v1/pulls/github/acme/widgets/42");
+    let updatedDetail: PullDetail = await initialResponse.json();
+    const api = createMockApiFetch([
+      ({ method, url }) =>
+        method === "GET" && url.pathname.endsWith("/pulls/github/acme/widgets/42")
+          ? Response.json(updatedDetail)
+          : undefined,
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    const { stores } = createAppStores({
+      runtime,
+      getPage: () => page,
+      getActivitySelection: () => ({ ...ref, itemType: "pr", owner: "acme", name: "widgets", number: 42 }),
+    });
+    stores.settings.setAirplaneMode(true);
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test stale reconnect events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    updatedDetail = {
+      ...updatedDetail,
+      merge_request: { ...updatedDetail.merge_request, Body: "Updated after reconnect" },
+    };
+    api.requests.length = 0;
+    emit(eventSources[0]!, "reconnect.stale", {});
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Body).toBe("Updated after reconnect"));
+    expect(api.requests.filter(({ url }) => url.pathname.endsWith("/pulls/github/acme/widgets/42"))).toHaveLength(1);
+    stores.detail.stopDetailPolling();
+  });
+
   it("loads a failed diff on the next data_changed", async () => {
     let cloning = true;
     const api = createMockApiFetch([

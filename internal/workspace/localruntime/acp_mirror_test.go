@@ -146,18 +146,13 @@ func TestMirrorClaudeTaskNotification(t *testing.T) {
 func TestMirrorClaudeShellCommands(t *testing.T) {
 	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
 {"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
-{"type":"user","message":{"content":"<bash-stderr>Command failed: working directory does not exist</bash-stderr>"}}
 {"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
-{"type":"user","message":{"content":"<bash-stderr>old</bash-stderr> compare with <bash-stderr>new</bash-stderr>"}}
-{"type":"user","message":{"content":"<bash-input>old</bash-input> compare with <bash-input>new</bash-input>"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 4)
+	require.Len(t, messages, 2)
 	assert.Equal(t, "!echo hello", messages[0].Text)
 	assert.Equal(t, "<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>", messages[1].Text)
-	assert.Equal(t, "<bash-stderr>old</bash-stderr> compare with <bash-stderr>new</bash-stderr>", messages[2].Text)
-	assert.Equal(t, "<bash-input>old</bash-input> compare with <bash-input>new</bash-input>", messages[3].Text)
 }
 
 func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.T) {

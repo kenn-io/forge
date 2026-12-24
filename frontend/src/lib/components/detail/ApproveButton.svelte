@@ -218,11 +218,12 @@
     );
   }
 
-  // The second click of a double-click approves without a comment,
-  // pinned to the head the first click captured when it opened the form.
+  // The second click of a double-click approves without a comment, pinned
+  // to the head captured when the form opened: by the first click, or
+  // earlier when the first click closed an open form.
   function handleQuickApprove(): void {
     if (disabled || submitting) return;
-    if (!expanded) openReviewForm();
+    if (!expanded && pinAtOpen === "") openReviewForm();
     expanded = false;
     handleApprove(false);
   }

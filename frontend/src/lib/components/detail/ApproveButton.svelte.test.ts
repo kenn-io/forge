@@ -443,6 +443,38 @@ describe("ApproveButton", () => {
     expect(screen.queryByRole("dialog", { name: "Submit pull request review" })).toBeNull();
   });
 
+  it.each([
+    { arrival: "while the form is open", pushBeforeFirstClick: true },
+    { arrival: "between the two clicks", pushBeforeFirstClick: false },
+  ])("approves the head the form was opened for when a push arrives $arrival", async ({ pushBeforeFirstClick }) => {
+    const post = vi.fn<PostAction>().mockResolvedValue({});
+    const props = {
+      owner: "acme",
+      name: "widget",
+      number: 7,
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widget",
+      platformHeadSha: "opened-head",
+      supportedReviewActions: ["comment", "approve"],
+    };
+    const { rerender } = render(ApproveButton, {
+      props,
+      context: new Map<symbol, unknown>([[STORES_KEY, { detail: detailActions(post) }]]),
+    });
+    const pushed = { ...props, platformHeadSha: "pushed-head" };
+
+    const trigger = screen.getByRole("button", { name: "Approve" });
+    await fireEvent.click(trigger, { detail: 1 });
+    if (pushBeforeFirstClick) await rerender(pushed);
+    await fireEvent.click(trigger, { detail: 1 });
+    if (!pushBeforeFirstClick) await rerender(pushed);
+    await fireEvent.click(trigger, { detail: 2 });
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith("/approve", { body: { body: "", expected_head_sha: "opened-head" } });
+  });
+
   it("submits the latest synced platform head when it differs from reviewed head", async () => {
     const post = vi.fn().mockResolvedValue({
       data: { status: "approved" },

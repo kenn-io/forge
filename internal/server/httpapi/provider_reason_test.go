@@ -31,7 +31,7 @@ func TestProviderReason(t *testing.T) {
 		want string
 	}{
 		{"own approval", &gh.ErrorResponse{Message: "Validation Failed", Errors: []gh.Error{{Message: "Can not approve your own pull request"}}}, "Validation Failed; Can not approve your own pull request"},
-		{"request URL", &gh.ErrorResponse{Message: "Access denied https://api.github.com/repos/o/r/comments?x=1: conversation locked"}, "Access denied (link in Copy details): conversation locked"},
+		{"provider link", &gh.ErrorResponse{Message: "Access denied https://api.github.com/repos/o/r/comments?x=1: conversation locked"}, "Access denied https://api.github.com/repos/o/r/comments?x=1: conversation locked"},
 		{"primary limit", &gh.RateLimitError{Message: "API rate limit exceeded"}, "API rate limit exceeded"},
 		{"secondary limit", &gh.AbuseRateLimitError{Message: "Please wait"}, "Please wait"},
 		{"gitlab", &gitlab.ErrorResponse{StatusCode: 400, Body: []byte(`{"message":{"title":["can't be blank"],"labels":["is invalid"]}}`)}, "labels is invalid; title can't be blank"},
@@ -64,8 +64,6 @@ func TestGiteaRefusedComment(t *testing.T) {
 	assert.NotContains(t, err.Error(), "https://")
 	p := ProviderActionProblem(err, "gitea", "gitea.test", "the comment").(*ProblemError)
 	assert.Equal(t, "The comment failed on Gitea.", p.Detail)
-	assert.Contains(t, p.Details["providerError"], "POST https://gitea.test/api/v1/repos/acme/widgets/issues/42/comments: 403")
-	assert.Contains(t, p.Details["providerError"], "private")
 }
 
 func TestGitLabApprovalAfterComment(t *testing.T) {
@@ -99,7 +97,6 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Equal(t, "Bitbucket didn't confirm the merge. Refresh before retrying.", ProviderActionProblem(pending, "bitbucket", "bitbucket.org", "the merge").(*ProblemError).Detail)
 	unknown := ProviderMutationProblem(errors.New("timeout"), "github", "github.com", "the comment").(*ProblemError)
 	assert.Equal(t, "GitHub didn't confirm whether it applied the comment.", unknown.Detail)
-	assert.Equal(t, "timeout", unknown.Details["providerError"])
 
 	reset := time.Date(2026, 5, 19, 12, 0, 0, 0, time.UTC)
 	err := &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, ResetAt: &reset, Err: &gh.ErrorResponse{Message: "Limit exceeded: glpat-synthetic123"}}
@@ -108,7 +105,7 @@ func TestProviderActionProblem(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, p.Status)
 	assert.Equal(t, "2026-05-19T12:00:00Z", p.Details["retryAfter"])
 	assert.Equal(t, "GitHub refused the approval: Limit exceeded: [REDACTED]", p.Detail)
-	assert.NotContains(t, p.Details["providerError"], "glpat-")
+	assert.NotContains(t, p.Detail, "glpat-")
 	p = ProviderActionProblem(errors.New("transport failed"), "github", "github.com", "the comment").(*ProblemError)
 	assert.Equal(t, "The comment failed on GitHub.", p.Detail)
 	p = ProviderActionProblem(tokenauth.ErrMissingToken, "github", "github.com", "the comment").(*ProblemError)
@@ -121,34 +118,29 @@ func TestProviderActionProblem(t *testing.T) {
 	} {
 		p = ProviderActionProblem(stale, "bitbucket", "bitbucket.org", action).(*ProblemError)
 		assert.Equal(t, want+" Target changed since it was reviewed; refresh and retry", p.Detail)
-		assert.Equal(t, stale.Error(), p.Details["providerError"])
 	}
 
-	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
-	denied := &gh.ErrorResponse{Response: &http.Response{Request: req, StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}
+	denied := &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "SAML enforcement"}
 	p = ProviderMutationProblem(denied, "github", "github.com", "the new issue").(*ProblemError)
 	assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
 	assert.Equal(t, "GitHub refused the new issue: SAML enforcement", p.Detail)
-	assert.Equal(t, denied.Error(), p.Details["providerError"])
 
 	stale = &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindGitHub, Err: &gh.ErrorResponse{Message: "Head SHA changed."}}
 	p = ProviderActionProblem(stale, "github", "github.com", "the suggestion").(*ProblemError)
 	assert.Equal(t, "stale_state", p.Details["reason"])
+	assert.Equal(t, "github", p.Details["provider"])
 	assert.Contains(t, p.Detail, "GitHub refused the suggestion: Head SHA changed")
 	assert.Contains(t, p.Detail, "changed. Target changed since it was reviewed; refresh and retry")
-	assert.Equal(t, stale.Error(), p.Details["providerError"])
 }
 
-func TestBitbucketCopyDetails(t *testing.T) {
+func TestBitbucketReasonKeepsProviderLink(t *testing.T) {
 	for _, response := range []error{
 		&bitbucket.UnexpectedResponseStatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"Sign in https://example.org/login"}}`)},
 		&bitbucketdc.HTTPError{StatusCode: 403, Body: []byte(`{"errors":[{"message":"Sign in https://example.org/login"}]}`)},
 	} {
 		err := &platform.Error{Code: platform.ErrCodePermissionDenied, Provider: platform.KindBitbucket, Err: response}
 		p := ProviderActionProblem(err, "bitbucket", "example.org", "the comment").(*ProblemError)
-		assert.Contains(t, p.Detail, "Sign in (link in Copy details)")
-		assert.NotContains(t, p.Detail, "https://example.org/login")
-		assert.Contains(t, p.Details["providerError"], "https://example.org/login")
+		assert.Contains(t, p.Detail, "Sign in https://example.org/login")
 	}
 }
 
@@ -181,6 +173,5 @@ func TestProviderRateLimitRefusals(t *testing.T) {
 		assert.Equal(t, CodeRateLimited, p.Code)
 		assert.NotEmpty(t, p.Details["retryAfter"])
 		assert.Equal(t, "The merge failed because GitHub's rate limit was reached. Wait before trying again.", p.Detail)
-		assert.Equal(t, err.Error(), p.Details["providerError"])
 	}
 }

@@ -46,7 +46,6 @@ func TestRepositoryReadError(t *testing.T) {
 	assert.NotContains(t, err.Error(), "https://")
 	var response *bitbucketdc.HTTPError
 	require.ErrorAs(t, err, &response)
-	assert.ErrorContains(t, response.ErrorWithBody(), "GET https://bitbucket.example.com")
 }
 
 func TestRepositoryIdentityAndDefaultBranch(t *testing.T) {

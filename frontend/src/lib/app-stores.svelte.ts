@@ -51,7 +51,7 @@ export interface AppStoreOptions {
   getActivitySelection?: () => RoutedItemRef | null;
   roborevBaseUrl?: string;
   /** `pullRequest` names the pull request an error is about, so the message can open it. */
-  onError?: (msg: string, pullRequest?: PullRequestRouteRef, details?: string) => void;
+  onError?: (msg: string, pullRequest?: PullRequestRouteRef) => void;
   onWarning?: (msg: string) => void;
   onNotification?: (msg: string) => void;
 }
@@ -469,11 +469,8 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
               `${event.owner}/${event.name}#${event.number} was added to the merge queue after CI passed.`,
             );
           } else {
-            const target = `${event.owner}/${event.name}#${event.number}`;
             errorCb?.(
-              event.failure_details && event.error
-                ? `${target}: ${event.error}`
-                : `Deferred merge for ${target} failed: ${event.error ?? "checks did not pass"}`,
+              `Deferred merge for ${event.owner}/${event.name}#${event.number} failed: ${event.error ?? "checks did not pass"}`,
               {
                 provider: event.provider,
                 platformHost: event.platform_host,
@@ -482,7 +479,6 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
                 name: event.name,
                 number: event.number,
               },
-              event.failure_details,
             );
           }
         });

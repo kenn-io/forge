@@ -71699,7 +71699,6 @@ type ActionStatusBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema        *string `json:"$schema,omitempty"`
 	ApprovedCount *int64  `json:"approved_count,omitempty"`
-	ProviderError *string `json:"providerError,omitempty"`
 	Reason        *string `json:"reason,omitempty"`
 	Status        string  `json:"status"`
 }

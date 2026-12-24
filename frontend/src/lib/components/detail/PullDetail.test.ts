@@ -4474,23 +4474,6 @@ describe("PullDetail approvals", () => {
     );
   });
 
-  it("keeps the rest of a failed merge after CI behind Copy details", async () => {
-    const detail = pullDetail();
-    detail.repo.capabilities.merge_mutation = true;
-    detail.deferred_merge_failure = {
-      head_sha: "0123456789abcdef",
-      message: "GitHub didn't confirm the merge.\nError code: 502\nPUT /merge: 502",
-    };
-
-    renderPullDetail(detail);
-
-    const notice = await screen.findByText(/^Merge after CI failed /);
-    expect(notice.textContent?.trim()).toBe(
-      "Merge after CI failed for commit 0123456: GitHub didn't confirm the merge.",
-    );
-    expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
-  });
-
   it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {
     const detail = pullDetail();
     detail.merge_request.BaseBranch = "main";

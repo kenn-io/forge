@@ -3,12 +3,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Option, Ref } from "effect";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { ProblemCodes, type ProblemBody } from "../api/problems.js";
 import { CommandQueueClosed } from "../effect/ordered-command-queue.js";
-import {
-  MutationNeedsReview,
-  makeOrderedMutations,
-  providerMutationFailureDetails,
-  providerMutationFailureMessage,
-} from "./ordered-mutations.js";
+import { MutationNeedsReview, makeOrderedMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
 import { itemAt } from "../testing/arrays.js";
 
 function staleProblem(): ProblemBody {
@@ -474,25 +469,3 @@ it.effect("completes accepted callers when the mutation queue shuts down", () =>
     }),
   ),
 );
-
-it("offers the status code and original error only for a failed provider action", () => {
-  const refused = new ApiProblemError({
-    operation: "comment",
-    problem: {
-      code: ProblemCodes.forbidden,
-      type: "about:blank",
-      title: "Forbidden",
-      status: 403,
-      detail: "GitHub refused the comment: locked.",
-      details: { providerError: "POST https://api.github.com/comments: 403 locked" },
-    },
-  });
-
-  assert.strictEqual(
-    providerMutationFailureDetails(refused),
-    "GitHub refused the comment: locked.\nError code: 403\nPOST https://api.github.com/comments: 403 locked",
-  );
-  assert.isUndefined(
-    providerMutationFailureDetails(new ApiProblemError({ operation: "comment", problem: staleProblem() })),
-  );
-});

@@ -671,11 +671,11 @@ func (s *Handler) publishDiffReviewDraft(
 				s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
 			}
 			if unknown {
-				return nil, httpapi.WithProviderDetails(httpapi.MutationOutcomeUnknown(
+				return nil, httpapi.MutationOutcomeUnknown(
 					"The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.",
 					provider,
 					host,
-				), partialErr.Err)
+				)
 			}
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
@@ -683,7 +683,6 @@ func (s *Handler) publishDiffReviewDraft(
 			body := ActionStatusBody{Status: "partially_published"}
 			if partialErr.Err != nil {
 				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
-				body.ProviderError = httpapi.ProviderErrorDetails(partialErr.Err)
 			}
 			return &actionStatusOutput{Body: body}, nil
 		}
@@ -696,7 +695,7 @@ func (s *Handler) publishDiffReviewDraft(
 			if providerKind == platform.KindGitLab {
 				detail = "The provider may have saved part of this review. Check the review before retrying."
 			}
-			return nil, httpapi.WithProviderDetails(httpapi.MutationOutcomeUnknown(detail, provider, host), err)
+			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
 		return nil, httpapi.ProviderActionProblem(
 			err,

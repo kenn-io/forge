@@ -1163,7 +1163,6 @@ describe("RepoSummaryPage", () => {
         error: {
           code: "mutationOutcomeUnknown",
           detail: "provider response unavailable",
-          details: { providerError: "POST https://api.github.com: 502" },
           status: 502,
           type: "about:blank",
         },
@@ -1186,7 +1185,6 @@ describe("RepoSummaryPage", () => {
           /couldn't confirm whether it created the issue.*check the issue list before trying again. provider response unavailable/i,
         ),
       ).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
       expect(flash.getFlash()).toBeNull();
       expect((screen.getByRole("button", { name: "Create issue" }) as HTMLButtonElement).disabled).toBe(true);
     });

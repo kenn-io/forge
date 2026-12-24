@@ -15,13 +15,8 @@ import {
   shouldDeferMergeForCI,
 } from "../components/detail/merge-policy.js";
 import { firstUnavailableGate, type OperationGate } from "../components/detail/operation-gates.js";
-import { showFlash, showFailure } from "./flash.svelte.js";
-import {
-  ProviderMutations,
-  providerMutationFailureMessage,
-  asSentence,
-  providerMutationFailureDetails,
-} from "./ordered-mutations.js";
+import { showFlash } from "./flash.svelte.js";
+import { ProviderMutations, providerMutationFailureMessage, asSentence } from "./ordered-mutations.js";
 import { providerMutationKey } from "./provider-key.js";
 import {
   finishPullMerge,
@@ -487,10 +482,6 @@ export function runListItemAction(
                 ]
               : [],
           );
-          const failureDetails = outcomes.flatMap(({ target, result }) => {
-            const details = Result.isFailure(result) ? providerMutationFailureDetails(result.failure) : undefined;
-            return details === undefined ? [] : [`${listItemLabel(target)}: ${details}`];
-          });
           const skipped = outcomes.filter(({ result }) => Result.isSuccess(result) && result.success === null).length;
           const done = outcomes.length - failures.length - skipped;
           const merges = outcomes.flatMap(({ target, result }) =>
@@ -511,10 +502,9 @@ export function runListItemAction(
             showFlash(summary, { tone: done === 0 ? "neutral" : warn ? "warning" : "success" });
             return;
           }
-          showFailure(
+          showFlash(
             `${summary ? `${summary} ` : ""}Could not ${failVerbs[action.type]} ${failures.length} of ${outcomes.length} ${listTargetsNoun(targets, outcomes.length)}. ${failures.join(" ")}`,
-            failureDetails.length > 0 ? failureDetails.join("\n\n") : undefined,
-            done > 0 ? "warning" : "danger",
+            { tone: done > 0 ? "warning" : "danger" },
           );
         }),
       ),

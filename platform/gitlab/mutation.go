@@ -508,7 +508,7 @@ func (c *Client) approve(ctx context.Context, pid any, number int, sha string) e
 		if lookupErr == nil && approvals != nil && approvals.UserHasApproved {
 			return &platform.Error{
 				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
-				Err: alreadyApprovedError{err},
+				Err: alreadyApprovedError{},
 			}
 		}
 	}
@@ -516,14 +516,11 @@ func (c *Client) approve(ctx context.Context, pid any, number int, sha string) e
 }
 
 // alreadyApprovedError is a refusal GitLab reports only as a bare 401.
-type alreadyApprovedError struct{ response error }
+type alreadyApprovedError struct{}
 
 func (e alreadyApprovedError) Error() string { return e.ProviderReason() }
 
 func (alreadyApprovedError) ProviderReason() string { return "you already approved this merge request" }
-
-// ErrorWithBody keeps GitLab's response for Copy details without unwrapping to it.
-func (e alreadyApprovedError) ErrorWithBody() error { return e.response }
 
 func gitlabStateEvent(state string) (string, error) {
 	switch state {

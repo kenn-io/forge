@@ -423,19 +423,6 @@ body {
   z-index: var(--z-flash);
 }
 
-/* On phones a flash button beside the message squeezes it, so the buttons take their own row. */
-@media (max-width: 640px) {
-  #app .kit-flash-banner:has(.kit-flash-banner__action) {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: var(--space-2);
-  }
-
-  #app .kit-flash-banner:has(.kit-flash-banner__action) .kit-flash-banner__text {
-    flex-basis: 100%;
-  }
-}
-
 /* Element resets */
 button {
   font: inherit;

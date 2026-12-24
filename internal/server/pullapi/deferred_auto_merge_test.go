@@ -561,7 +561,6 @@ func TestDeferMergeFailsWhenAutoMergeStateIsUnreadable(t *testing.T) {
 	require.Equal(502, resp.StatusCode, string(resp.Body))
 	require.Contains(string(resp.Body), `"code":"upstreamError"`, "nothing was sent, so the outcome is known")
 	require.Contains(string(resp.Body), "The auto-merge check failed on GitLab.")
-	require.Contains(string(resp.Body), `"providerError":"graphql status 502 Bad Gateway"`)
 
 	assert.Empty(t, f.provider.enableCh)
 	assert.False(t, f.workerQueued(t), "an earlier lost answer may have left auto-merge on")

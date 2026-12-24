@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMergeRejectionDetails(t *testing.T) {
+func TestMergeRejectionReason(t *testing.T) {
 	for body, reason := range map[string]string{`{"message":"locked"}`: "locked", `{"url":"internal"}`: "", "<html>proxy</html>": ""} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
@@ -26,6 +26,5 @@ func TestMergeRejectionDetails(t *testing.T) {
 		var failure *HTTPError
 		require.ErrorAs(t, MergeRejectionError(transport.Capture.Take(), 0), &failure)
 		assert.Equal(t, reason, failure.Message)
-		assert.EqualError(t, failure.ErrorWithBody(), "POST "+url+": 403")
 	}
 }

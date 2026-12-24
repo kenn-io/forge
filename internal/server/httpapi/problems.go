@@ -569,36 +569,18 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 		problem.Detail = actionFailure(err, providerLabel(provider), action)
 	}
 	if problem.Details["reason"] == "stale_state" {
+		// Tells clients this refusal came from the provider, not from Forge's own head check.
+		problem.Details["provider"] = provider
 		problem.Detail = appendRecovery(problem.Detail, recovery)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {
 		problem.Detail = appendRecovery(problem.Detail, pe.Hint)
 	}
-	return WithProviderDetails(problem, err)
+	return problem
 }
 
 func appendRecovery(detail, recovery string) string {
 	return strings.TrimSuffix(detail, ".") + ". " + strings.ToUpper(recovery[:1]) + recovery[1:]
-}
-
-func WithProviderDetails(problem *ProblemError, err error) *ProblemError {
-	if problem.Details == nil {
-		problem.Details = map[string]any{}
-	}
-	problem.Details["providerError"] = ProviderErrorDetails(err)
-	return problem
-}
-
-// ProviderErrorDetails includes response bodies only for Copy details.
-func ProviderErrorDetails(err error) string {
-	detail := err.Error()
-	if response, ok := errors.AsType[interface {
-		error
-		ErrorWithBody() error
-	}](err); ok {
-		detail += "\n" + response.ErrorWithBody().Error()
-	}
-	return tokenauth.RedactKnownSecrets(detail)
 }
 
 func actionFailure(err error, label, action string) string {
@@ -661,11 +643,11 @@ func ProviderMutationProblem(err error, provider, host, action string) huma.Stat
 	} else if status := providerStatus(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
 		return ProviderActionProblem(err, provider, host, action)
 	}
-	return WithProviderDetails(MutationOutcomeUnknown(
+	return MutationOutcomeUnknown(
 		providerLabel(provider)+" didn't confirm whether it applied "+action+".",
 		provider,
 		host,
-	), err)
+	)
 }
 
 func ProviderCallProblemWithDetail(

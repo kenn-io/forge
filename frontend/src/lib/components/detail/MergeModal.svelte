@@ -20,7 +20,7 @@
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import type { MergeParams } from "../../api/types.js";
   import { getStores } from "../../context.js";
-  import { showFailure } from "../../stores/flash.svelte.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import type { StackContextResponse } from "../../api/generated/models/stackContextResponse.js";
   import type { StackMemberResponse } from "../../api/generated/models/stackMemberResponse.js";
@@ -309,7 +309,7 @@
     const target = `${repoPath} #${mergedNumber}`;
     detail.mergePull({ provider, platformHost, repositoryKey, owner, name, repoPath }, mergedNumber, params, deferred, {
       onProblem: (problem) => handleMergeProblem(problem, mergedNumber, pin),
-      onFailure: (message, details) => showFailure(`${target}: ${message}`, details),
+      onFailure: (message) => showFlash(`${target}: ${message}`, { tone: "danger" }),
     }, number);
     onclose();
   }

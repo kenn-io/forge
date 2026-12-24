@@ -17,21 +17,16 @@ export type ProviderMutationFailure = ProviderMutationError | MutationNeedsRevie
 
 export interface MutationCallbacks {
   readonly onSuccess?: () => void;
-  readonly onFailure?: (message: string, details?: string) => void;
+  readonly onFailure?: (message: string) => void;
   readonly onSettled?: () => void;
 }
 
 export const invokeMutationCallback = (callback: (() => void) | undefined): Effect.Effect<void> =>
   callback === undefined ? Effect.void : Effect.sync(callback).pipe(Effect.catchCause(() => Effect.void));
 
-export function invokeMutationFailure(
-  callback: ((message: string, details?: string) => void) | undefined,
-  message: string,
-  details?: string,
-): void {
+export function invokeMutationFailure(callback: ((message: string) => void) | undefined, message: string): void {
   try {
-    if (details === undefined) callback?.(message);
-    else callback?.(message, details);
+    callback?.(message);
   } catch {
     // Presentation callbacks must not change the mutation acknowledgement.
   }
@@ -67,14 +62,6 @@ export function providerMutationProblem(failure: ProviderMutationFailure): Probl
     case "TransientTransportError":
       return undefined;
   }
-}
-
-// What Copy details puts on the clipboard. Only a failed provider action has any.
-export function providerMutationFailureDetails(failure: ProviderMutationFailure): string | undefined {
-  const problem = providerMutationProblem(failure);
-  const providerError = problem?.details?.["providerError"];
-  if (problem === undefined || typeof providerError !== "string") return undefined;
-  return [problem.detail ?? problem.title, `Error code: ${problem.status}`, providerError].join("\n");
 }
 
 export interface VersionedCommand<A, Requirements = never> {

@@ -40,7 +40,7 @@ import {
   providerUsesHostRoute,
 } from "../api/provider-routes.js";
 import { DetailWorkflow, type DetailReadError } from "./detail-workflow.js";
-import { showFlash, showFailure } from "./flash.svelte.js";
+import { showFlash } from "./flash.svelte.js";
 import type { CommentReactionRequestContent as CommentReactionContent } from "../api/generated/models/commentReactionRequestContent.js";
 import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js";
 import { providerItemKey, providerMutationKey } from "./provider-key.js";
@@ -55,7 +55,6 @@ import {
   type ProviderMutationFailure,
   type ProviderMutationService,
   type VersionedCommand,
-  providerMutationFailureDetails,
 } from "./ordered-mutations.js";
 import { finishPullMerge, isPullMerging as isMerging, pullMergeKey, startPullMerge } from "./pull-merges.svelte.js";
 import { createRecentDetails } from "./recent-details.js";
@@ -129,7 +128,7 @@ export interface DetailRefreshCallbacks extends MutationCallbacks {}
 
 export interface DetailSyncCallbacks {
   readonly onSuccess?: (refreshed: boolean) => void;
-  readonly onFailure?: (message: string, details?: string) => void;
+  readonly onFailure?: (message: string) => void;
   readonly onSettled?: () => void;
 }
 
@@ -772,8 +771,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, `failed to ${operation}`);
-        const details = providerMutationFailureDetails(failure);
-        if (callbacks.onFailure === undefined) showFailure(message, details);
+        if (callbacks.onFailure === undefined) showFlash(message, { tone: "danger" });
         const problem = providerMutationProblem(failure);
         if (problem !== undefined) {
           try {
@@ -782,7 +780,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
             // Presentation callbacks must not change the mutation acknowledgement.
           }
         }
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -854,9 +852,9 @@ export function createDetailStore(opts: DetailStoreOptions) {
         onProblem: (problem) => {
           if (problem.code !== ProblemCodes.mutationOutcomeUnknown) branchUpdates.delete(key);
         },
-        onFailure: (message, details) => {
+        onFailure: (message) => {
           if (branchUpdates.has(key)) branchUpdates.set(key, { head: expectedHeadSha, phase: "uncertain" });
-          showFailure(message, details);
+          showFlash(message, { tone: "danger" });
         },
       },
     );
@@ -1920,9 +1918,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       safeContext: { owner, name, number },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update labels");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2000,9 +1997,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       safeContext: { owner, name, number },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update assignees");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2080,9 +2076,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       safeContext: { owner, name, number },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update reviewers");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2304,9 +2299,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to update pull request");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2375,7 +2369,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       },
       onFailure: (failure) => {
         const message = providerMutationFailureMessage(failure, "failed to update pull request body");
-        showFailure(message, providerMutationFailureDetails(failure));
+        showFlash(message, { tone: "danger" });
       },
     });
   }
@@ -2604,9 +2598,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to post comment");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2696,9 +2689,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to edit comment");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2801,9 +2793,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -2873,9 +2864,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to reply to thread");
-        const details = providerMutationFailureDetails(failure);
-        showFailure(message, details);
-        invokeMutationFailure(callbacks.onFailure, message, details);
+        showFlash(message, { tone: "danger" });
+        invokeMutationFailure(callbacks.onFailure, message);
       },
     });
   }
@@ -3019,8 +3009,6 @@ export function createDetailStore(opts: DetailStoreOptions) {
             }
           }
           storeError = message;
-          const details = providerMutationFailureDetails(requestResult.failure);
-          if (details !== undefined) showFailure(message, details);
           return false;
         }
         return yield* Effect.fail(requestResult.failure);
@@ -3031,7 +3019,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     }).pipe(
       Effect.catch((failure) =>
         Effect.sync(() => {
-          showFailure(detailReadErrorMessage(failure, ref.owner, ref.name), providerMutationFailureDetails(failure));
+          showFlash(detailReadErrorMessage(failure, ref.owner, ref.name), { tone: "danger" });
           return false;
         }),
       ),

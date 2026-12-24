@@ -86,7 +86,6 @@ func TestEnablePullRequestAutoMergeReportsRefusalAsConflict(t *testing.T) {
 
 	_, err := c.EnablePullRequestAutoMerge(t.Context(), "acme", "widget", 7, "", "", "merge", "head-sha")
 	require.ErrorContains(t, err, "Pull request is already merged")
-	require.ErrorContains(t, err, "POST "+c.graphQLEndpoint+": 200")
 	require.ErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict}, "GitHub's refusal reaches the user as a conflict")
 }
 

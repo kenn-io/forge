@@ -9,7 +9,7 @@
   import { getStores } from "../../context.js";
   import { isProblem, problemConflictContext, problemConflictReason } from "../../api/problems.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
-  import { showFailure } from "../../stores/flash.svelte.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { runApprovePR, type PRDetailActionInput } from "./keyboard-actions.js";
   import { repositoryKeyString, type RepositoryKey } from "../../api/repository-key.js";
   import PhoneModal, { pressedInPhoneModal } from "../shared/PhoneModal.svelte";
@@ -138,7 +138,7 @@
   function buildInput(withComment: boolean, submitted: string, callbacks: {
     onHandledHeadConflict: () => void;
     onCompleted: () => void;
-    onError: (message: string, details?: string) => void;
+    onError: (message: string) => void;
     onSettled: () => void;
   }): PRDetailActionInput {
     return {
@@ -158,9 +158,10 @@
       stores: { detail },
       approveCommentBody: withComment && canComment ? submitted : "",
       ...(pinAtOpen !== "" && { expectedHeadSha: pinAtOpen }),
-      onHeadConflict: (...args) => {
-        callbacks.onHandledHeadConflict();
-        handleHeadConflict(...args);
+      onHeadConflict: (reason, context, headSha, ref, itemNumber, refusedByProvider) => {
+        // The head-conflict banner doesn't carry the provider's reason, so it still flashes.
+        if (!refusedByProvider) callbacks.onHandledHeadConflict();
+        handleHeadConflict(reason, context, headSha, ref, itemNumber);
       },
       onCompleted: callbacks.onCompleted,
       onError: callbacks.onError,
@@ -203,8 +204,8 @@
           expanded = false;
           oncompleted?.();
         },
-        onError: (message, details) => {
-          if (!handledHeadConflict || details !== undefined) showFailure(message, details);
+        onError: (message) => {
+          if (!handledHeadConflict) showFlash(message, { tone: "danger" });
         },
         onSettled: () => {
           if (!acknowledged && sendsComment) {
@@ -254,7 +255,7 @@
         onProblem: (problem) => {
           const reason = isProblem(problem) ? problemConflictReason(problem) : undefined;
           if (reason === "stale_state" || reason === "head_unknown") {
-            handledHeadConflict = true;
+            handledHeadConflict = problem.details?.["provider"] === undefined;
             handleHeadConflict(
               reason,
               isProblem(problem) ? problemConflictContext(problem) : undefined,
@@ -269,8 +270,8 @@
           expanded = false;
           oncompleted?.();
         },
-        onFailure: (message, details) => {
-          if (!handledHeadConflict || details !== undefined) showFailure(message, details);
+        onFailure: (message) => {
+          if (!handledHeadConflict) showFlash(message, { tone: "danger" });
         },
         onSettled: () => {
           if (!acknowledged) {

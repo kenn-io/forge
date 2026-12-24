@@ -78,17 +78,12 @@ func (c *Client) pullPath(ref platform.RepoRef, n int) (string, error) {
 }
 
 type HTTPError struct {
-	request    string
 	Status     string
 	StatusCode int
 	Body       []byte
 }
 
 func (e *HTTPError) Error() string { return e.Status }
-
-func (e *HTTPError) ErrorWithBody() error {
-	return fmt.Errorf("%s: %d, body: %s", e.request, e.StatusCode, e.Body)
-}
 
 func request[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
 	var result T
@@ -116,7 +111,7 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var code platform.PlatformErrorCode
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		failure := &HTTPError{request: method + " " + req.URL.String(), Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
+		failure := &HTTPError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
 		switch resp.StatusCode {
 		case http.StatusBadRequest:
 			code = platform.ErrCodeInvalidArgument

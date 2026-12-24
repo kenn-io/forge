@@ -1818,7 +1818,6 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
 	assert.Equal("GitLab refused part of the review: approval failed", publishStatus.Reason)
-	assert.Contains(publishStatus.ProviderError, "400")
 	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)

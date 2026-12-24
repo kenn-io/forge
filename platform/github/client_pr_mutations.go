@@ -93,8 +93,8 @@ func (c *Client) MarkPullRequestReadyForReview(
 	if len(idResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(idResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"marking %s/%s#%d ready for review: resolve pull request id: graphql errors: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(idResult.Errors),
+			"marking %s/%s#%d ready for review: resolve pull request id: graphql errors: %w",
+			owner, repo, number, joinGraphQLErrorMessages(idResult.Errors),
 		), statusCode, staleState)
 	}
 	if idResult.Data.Repository == nil || idResult.Data.Repository.PullRequest == nil || idResult.Data.Repository.PullRequest.ID == "" {
@@ -128,8 +128,8 @@ func (c *Client) MarkPullRequestReadyForReview(
 	if len(mutationResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(mutationResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"marking %s/%s#%d ready for review: graphql errors: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(mutationResult.Errors),
+			"marking %s/%s#%d ready for review: graphql errors: %w",
+			owner, repo, number, joinGraphQLErrorMessages(mutationResult.Errors),
 		), statusCode, staleState)
 	}
 	if mutationResult.Data.MarkPullRequestReadyForReview == nil || mutationResult.Data.MarkPullRequestReadyForReview.PullRequest == nil {
@@ -231,8 +231,8 @@ func (c *Client) ConvertPullRequestToDraft(
 	if len(idResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(idResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"converting %s/%s#%d to draft: resolve pull request id: graphql errors: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(idResult.Errors),
+			"converting %s/%s#%d to draft: resolve pull request id: graphql errors: %w",
+			owner, repo, number, joinGraphQLErrorMessages(idResult.Errors),
 		), statusCode, staleState)
 	}
 	if idResult.Data.Repository == nil || idResult.Data.Repository.PullRequest == nil || idResult.Data.Repository.PullRequest.ID == "" {
@@ -266,8 +266,8 @@ func (c *Client) ConvertPullRequestToDraft(
 	if len(mutationResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(mutationResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"converting %s/%s#%d to draft: graphql errors: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(mutationResult.Errors),
+			"converting %s/%s#%d to draft: graphql errors: %w",
+			owner, repo, number, joinGraphQLErrorMessages(mutationResult.Errors),
 		), statusCode, staleState)
 	}
 	if mutationResult.Data.ConvertPullRequestToDraft == nil || mutationResult.Data.ConvertPullRequestToDraft.PullRequest == nil {

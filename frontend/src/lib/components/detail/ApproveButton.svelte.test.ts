@@ -11,13 +11,9 @@ import { itemAt } from "../../testing/arrays.js";
 
 const { showFlash } = vi.hoisted(() => ({ showFlash: vi.fn() }));
 
-vi.mock("../../stores/flash.svelte.js", () => ({
-  showFlash,
-  showFailure: (message: string, details?: string) =>
-    showFlash(message, { tone: "danger", ...(details !== undefined && { details }) }),
-}));
+vi.mock("../../stores/flash.svelte.js", () => ({ showFlash }));
 
-type PostResult = { error?: ProblemBody; details?: string };
+type PostResult = { error?: ProblemBody };
 type PostAction = (path: string, request: { body: unknown }) => Promise<PostResult>;
 
 function detailActions(post: PostAction) {
@@ -25,7 +21,7 @@ function detailActions(post: PostAction) {
     post(path, { body }).then((result) => {
       if (result.error !== undefined) {
         callbacks.onProblem?.(result.error);
-        callbacks.onFailure?.(result.error.detail ?? result.error.title ?? "provider action failed", result.details);
+        callbacks.onFailure?.(result.error.detail ?? result.error.title ?? "provider action failed");
       } else {
         callbacks.onSuccess?.();
       }
@@ -417,11 +413,10 @@ describe("ApproveButton", () => {
   });
 
   it.each(["Approve", "Request changes"] as const)(
-    "keeps the provider details when %s is refused for a moved head",
+    "flashes the provider's reason when it refuses %s for a moved head",
     async (action) => {
       const post = vi.fn<PostAction>().mockResolvedValue({
-        error: { code: "conflict", detail: "head changed", details: { reason: "head_unknown" } },
-        details: "provider said no",
+        error: { code: "conflict", detail: "head changed", details: { reason: "stale_state", provider: "github" } },
       });
       const onheadconflict = vi.fn();
       render(ApproveButton, {
@@ -445,9 +440,7 @@ describe("ApproveButton", () => {
       await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Please revise this." } });
       await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: action }));
 
-      await waitFor(() =>
-        expect(showFlash).toHaveBeenCalledWith("head changed", { tone: "danger", details: "provider said no" }),
-      );
+      await waitFor(() => expect(showFlash).toHaveBeenCalledWith("head changed", { tone: "danger" }));
       expect(onheadconflict).toHaveBeenCalledTimes(1);
     },
   );

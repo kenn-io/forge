@@ -298,7 +298,6 @@ type requestChangesPRInput struct {
 }
 
 type ActionStatusBody struct {
-	ProviderError string `json:"providerError,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	Status        string `json:"status"`
 	ApprovedCount int    `json:"approved_count,omitempty"`

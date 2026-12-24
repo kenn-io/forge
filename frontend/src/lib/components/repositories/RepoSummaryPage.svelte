@@ -7,8 +7,7 @@
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
-  import { providerMutationFailureDetails } from "../../stores/ordered-mutations.js";
-  import { showFlash, showFailure } from "../../stores/flash.svelte.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -78,7 +77,7 @@
   let issueTitleByRepo = $state<Record<string, string>>({});
   let issueBodyByRepo = $state<Record<string, string>>({});
   let issueErrorByRepo = $state<
-    Record<string, { message: string; details?: string | undefined } | null>
+    Record<string, string | null>
   >({});
   let issueSubmittingByRepo = $state<Record<string, boolean>>(
     {},
@@ -357,14 +356,14 @@
     if (state.kind === "uncertain") {
       const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. ${message}`;
       issueOutcomeUnknownByRepo[key] = true;
-      issueErrorByRepo[key] = { message: warning, details: providerMutationFailureDetails(state.error) };
+      issueErrorByRepo[key] = warning;
       return false;
     }
 
     delete retainedIssueStates[key];
     issueOutcomeUnknownByRepo[key] = false;
     issueErrorByRepo[key] = null;
-    showFailure(message, providerMutationFailureDetails(state.error));
+    showFlash(message, { tone: "danger" });
     return true;
   }
 
@@ -593,7 +592,7 @@
 
     const title = (issueTitleByRepo[key] ?? "").trim();
     if (title === "") {
-      issueErrorByRepo[key] = { message: "Title is required." };
+      issueErrorByRepo[key] = "Title is required.";
       return;
     }
 
@@ -961,8 +960,7 @@
       summary={composerSummary}
       title={issueTitleByRepo[key] ?? ""}
       body={issueBodyByRepo[key] ?? ""}
-      error={issueErrorByRepo[key]?.message ?? null}
-      details={issueErrorByRepo[key]?.details}
+      error={issueErrorByRepo[key] ?? null}
       submitting={issueSubmittingByRepo[key] ?? false}
       outcomeUnknown={issueOutcomeUnknownByRepo[key] ?? false}
       ontitlechange={(title) => updateIssueTitle(key, title)}

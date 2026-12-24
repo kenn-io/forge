@@ -2507,7 +2507,6 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	assert.EqualValues(0, details["publishedCommentCount"])
 	assert.Equal("summary note already posted before stale approval", details["context"])
 	assert.Contains(problem.Detail, "GitLab refused the review: Head SHA changed")
-	assert.Contains(details["providerError"], "Head SHA changed")
 	select {
 	case <-provider.MrFetchStarted:
 	case <-time.After(10 * time.Second):
@@ -2672,7 +2671,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	}
 	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
 	ctx := t.Context()
-	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: errors.New("approval failed: glpat-synthetic123")}
+	provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{Err: errors.New("approval failed")}
 	provider.ReviewThreadsErr = errors.New("transient review thread refresh failure")
 
 	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
@@ -2716,7 +2715,6 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
 	require.Equal("Part of the review failed on GitLab.", publishStatus.Reason)
-	require.Equal("approval failed: [REDACTED]", publishStatus.ProviderError)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
@@ -2809,7 +2807,6 @@ func TestAPIPublishReviewDraftSyncsAfterUncertainPartialPublish(t *testing.T) {
 			var problem serverfake.RawProblemDetail
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			require.Equal("mutationOutcomeUnknown", problem.Code)
-			require.NotEmpty(problem.Details["providerError"])
 			if partial {
 				require.Equal("The review was partially posted, and the last write may have succeeded. Check the review before retrying. Keep posted comments on the provider; remove their remaining copies from the draft and clear any summary already posted.", problem.Detail)
 			} else {
@@ -2905,7 +2902,6 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 	require.Equal("upstreamError", problem.Code)
 	require.Equal("The review failed on GitLab.", problem.Detail)
-	require.Contains(problem.Details["providerError"], "422 Unprocessable Entity")
 	require.Equal("gitlab", problem.Details["provider"])
 	require.Equal("gitlab.example.com", problem.Details["platformHost"])
 
@@ -3528,7 +3524,6 @@ func TestAPIResolveReviewThreadPersistsProviderState(t *testing.T) {
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(refused.Body).Decode(&problem))
 	assert.Equal("The review thread update failed on GitLab.", problem.Detail)
-	assert.Equal("discussion is locked", problem.Details["providerError"])
 }
 
 func TestAPIResolveReviewThreadReturnsServerErrorForCorruptStoredThread(t *testing.T) {
@@ -9735,11 +9730,8 @@ func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
 func TestAPICommentShowsGitHubRefusal(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	const message = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."
-	const target = "https://api.github.com/repos/acme/widget/issues/42/comments"
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, nil)
-	require.NoError(t, err)
 	mock := &serverfake.MockGH{CreateIssueCommentFn: func(context.Context, string, string, int, string) (*gh.IssueComment, error) {
-		return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden, Request: req}, Message: message}
+		return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: message}
 	}}
 	srv, database, _ := setupTestServerWithMock(t, mock)
 	serverfake.SeedPR(t, database, "acme", "widget", 42)
@@ -9747,5 +9739,4 @@ func TestAPICommentShowsGitHubRefusal(t *testing.T) {
 	var problem serverfake.RawProblemDetail
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&problem))
 	assert.Equal(t, "GitHub refused the comment: "+message, problem.Detail)
-	assert.Contains(t, problem.Details["providerError"], "POST "+target+": 403")
 }

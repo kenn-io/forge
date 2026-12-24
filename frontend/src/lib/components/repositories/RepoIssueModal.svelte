@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, CopyButton, TextInput } from "@kenn-io/kit-ui";
+  import { Checkbox, TextInput } from "@kenn-io/kit-ui";
   import { Button, Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import { ExternalLinkIcon } from "../../icons.js";
   import CommentEditor from "../detail/CommentEditor.svelte";
@@ -21,7 +21,6 @@
     title: string;
     body: string;
     error?: string | null;
-    details?: string | undefined;
     submitting?: boolean;
     outcomeUnknown?: boolean;
     ontitlechange: (value: string) => void;
@@ -36,7 +35,6 @@
     title,
     body,
     error = null,
-    details,
     submitting = false,
     outcomeUnknown = false,
     ontitlechange,
@@ -160,9 +158,6 @@
           <div class="issue-modal__notice">
             {#if error}
               <p class="issue-modal__error">{error}</p>
-              {#if details}
-                <CopyButton text={details} ariaLabel="Copy details" title="Copy details" />
-              {/if}
             {/if}
             {#if outcomeUnknown}
               {#if issueListURL}

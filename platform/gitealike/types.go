@@ -342,22 +342,9 @@ type ActionRunDTO struct {
 }
 
 type HTTPError struct {
-	request    string
 	StatusCode int
 	Message    string
 	Err        error
-}
-
-func ResponseError(resp *http.Response, err error) error {
-	failure := &HTTPError{StatusCode: resp.StatusCode, Err: err}
-	if resp.Request != nil {
-		failure.request = resp.Request.Method + " " + resp.Request.URL.String()
-	}
-	return failure
-}
-
-func (e *HTTPError) ErrorWithBody() error {
-	return fmt.Errorf("%s: %d", e.request, e.StatusCode)
 }
 
 func (e *HTTPError) Error() string {

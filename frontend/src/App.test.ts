@@ -17,8 +17,6 @@ const featureImports = vi.hoisted(() => ({
   coldScreens: [] as string[],
 }));
 
-let reportError: import("./lib/app-stores.svelte.js").AppStoreOptions["onError"];
-
 const startup = vi.hoisted(() => ({
   autoReady: true,
   emptyConfiguredRepos: false,
@@ -37,7 +35,6 @@ vi.mock("./lib/app-stores.svelte.js", async (original) => {
   return {
     ...actual,
     createAppStores: (...args: Parameters<typeof actual.createAppStores>) => {
-      reportError = args[0].onError;
       const stores = actual.createAppStores(...args);
       if (startup.emptyConfiguredRepos) stores.stores.settings.setConfiguredRepos([]);
       return stores;
@@ -421,32 +418,6 @@ describe("App feature routes", () => {
     navigate("/docs?folder=notes&doc=guide.md");
     await waitFor(() => expect(document.querySelector(".docs-shell")?.hasAttribute("hidden")).toBe(false));
     expect(document.querySelector("[data-testid='docs-feature'] button")?.textContent).toContain("Docs count 1");
-  });
-
-  it("keeps both deferred merge actions when the provider returns details", async () => {
-    const { default: App } = await import("./App.svelte");
-    const { getFlashes, dismissFlash } = await import("./lib/stores/flash.svelte.js");
-    render(App, { target: createAppTarget(), props: { runtime: appRuntime } });
-    try {
-      reportError?.(
-        "GitLab refused the merge.",
-        {
-          provider: "gitlab",
-          platformHost: "gitlab.example.com",
-          repoPath: "acme/widget",
-          owner: "acme",
-          name: "widget",
-          number: 42,
-        },
-        "403 forbidden",
-      );
-      await tick();
-      expect(screen.getByRole("button", { name: "Copy details" })).toBeTruthy();
-      await fireEvent.click(screen.getByRole("button", { name: "Open pull request" }));
-      expect(window.location.pathname).toBe("/host/gitlab.example.com/pulls/gitlab/acme/widget/42");
-    } finally {
-      for (const flash of getFlashes()) dismissFlash(flash.id);
-    }
   });
 
   it("renders flashes raised through the shared store in the app-mounted kit banner", async () => {

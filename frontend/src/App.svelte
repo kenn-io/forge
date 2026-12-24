@@ -71,7 +71,7 @@
   import { createDocsAPI } from "./lib/api/docs/api.js";
   import { listProjects } from "./lib/api/project-intake.js";
   import { Button, FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
-  import { showFlash, showFailure } from "./lib/stores/flash.svelte.js";
+  import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
   import { initItemRefHandler, settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
@@ -180,17 +180,16 @@
   const appComposition = createAppStores({
     runtime: appRuntime,
     roborevBaseUrl: "/api/roborev",
-    onError: (message, pullRequest, details) => {
-      if (!pullRequest) return showFailure(message, details);
-      if (details) showFailure(message, details);
-      showFlash(details ? `Merge after CI failed for ${pullRequest.owner}/${pullRequest.name}#${pullRequest.number}.` : message, {
+    onError: (message, pullRequest) =>
+      showFlash(message, {
         tone: "danger",
-        action: {
-          label: "Open pull request",
-          onclick: () => navigate(buildItemRoute({ ...pullRequest, itemType: "pr" })),
-        },
-      });
-    },
+        ...(pullRequest && {
+          action: {
+            label: "Open pull request",
+            onclick: () => navigate(buildItemRoute({ ...pullRequest, itemType: "pr" })),
+          },
+        }),
+      }),
     onWarning: (message) => showFlash(message, { tone: "warning" }),
     onNotification: showFlash,
     hostState: {
@@ -1297,7 +1296,7 @@
           repoPath: sel.repoPath,
         });
       },
-      onError: (msg: string, details?: string) => showFailure(msg, details),
+      onError: (msg: string) => showFlash(msg, { tone: "danger" }),
     };
 
   }

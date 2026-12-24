@@ -113,8 +113,8 @@ func (c *Client) readPullRequestAutoMergeState(
 	}
 	if len(state.Errors) > 0 {
 		return state, fmt.Errorf(
-			"reading auto-merge on %s/%s#%d: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(state.Errors),
+			"reading auto-merge on %s/%s#%d: %w",
+			owner, repo, number, joinGraphQLErrorMessages(state.Errors),
 		)
 	}
 	if state.Data.Repository == nil || state.Data.Repository.PullRequest == nil ||
@@ -211,8 +211,8 @@ func (c *Client) EnablePullRequestAutoMerge(
 	}
 	if len(result.Errors) > 0 {
 		err := fmt.Errorf(
-			"enabling auto-merge on %s/%s#%d: POST %s: 200: %w",
-			owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(result.Errors),
+			"enabling auto-merge on %s/%s#%d: %w",
+			owner, repo, number, joinGraphQLErrorMessages(result.Errors),
 		)
 		if !graphQLRefusal(result.Errors) {
 			return "", err
@@ -275,7 +275,7 @@ func (c *Client) DisablePullRequestAutoMerge(ctx context.Context, owner, repo st
 		return nil
 	}
 	if len(result.Errors) > 0 {
-		err := fmt.Errorf("disabling auto-merge on %s/%s#%d: POST %s: 200: %w", owner, repo, number, c.graphQLEndpoint, joinGraphQLErrorMessages(result.Errors))
+		err := fmt.Errorf("disabling auto-merge on %s/%s#%d: %w", owner, repo, number, joinGraphQLErrorMessages(result.Errors))
 		if !graphQLRefusal(result.Errors) {
 			return err
 		}

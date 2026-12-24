@@ -989,7 +989,7 @@ func TestGitHubCreateCommitGraphQLErrorMapsStableReasons(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := (&Client{graphQLEndpoint: "https://api.github.com/graphql"}).githubCreateCommitGraphQLError("acme", "widget", 7, tt.errors)
+			err := githubCreateCommitGraphQLError("acme", "widget", 7, tt.errors)
 
 			require.Error(err)
 			var platformErr *platform.Error

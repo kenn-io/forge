@@ -127,17 +127,6 @@ func decode[T any](value any, err error) (T, error) {
 	return out, err
 }
 
-type requestError struct {
-	*bitbucket.UnexpectedResponseStatusError
-	request string
-}
-
-func (e *requestError) Unwrap() error { return e.UnexpectedResponseStatusError }
-
-func (e *requestError) ErrorWithBody() error {
-	return fmt.Errorf("%s: %d, body: %s", e.request, e.StatusCode, e.Body)
-}
-
 func request[T any](ctx context.Context, c *Client, method, target string, body any) (T, error) {
 	var out T
 	var data []byte
@@ -164,7 +153,7 @@ func request[T any](ctx context.Context, c *Client, method, target string, body 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		failure := &bitbucket.UnexpectedResponseStatusError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
-		return out, classify(&requestError{failure, method + " " + req.URL.String()})
+		return out, classify(failure)
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		return out, nil

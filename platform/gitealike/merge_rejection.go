@@ -18,7 +18,6 @@ const mergeRejectionMaxMessageBytes = 512
 // rejected merge (head out of date, merge conflict, permissions) from
 // a successful one, let alone classify it.
 type MergeRejection struct {
-	request    string
 	StatusCode int
 	Message    string
 }
@@ -49,7 +48,7 @@ func (c *MergeRejectionCapture) Take() *MergeRejection {
 	return last
 }
 
-func (c *MergeRejectionCapture) record(req *http.Request, statusCode int, body []byte) {
+func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
 	if c == nil {
 		return
 	}
@@ -65,7 +64,7 @@ func (c *MergeRejectionCapture) record(req *http.Request, statusCode int, body [
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.last = &MergeRejection{request: req.Method + " " + req.URL.String(), StatusCode: statusCode, Message: message}
+	c.last = &MergeRejection{StatusCode: statusCode, Message: message}
 }
 
 // MergeRejectionError converts a captured rejection (or, absent one,
@@ -73,7 +72,7 @@ func (c *MergeRejectionCapture) record(req *http.Request, statusCode int, body [
 // must surface.
 func MergeRejectionError(rejection *MergeRejection, fallbackStatusCode int) error {
 	if rejection != nil {
-		return &HTTPError{request: rejection.request, StatusCode: rejection.StatusCode, Message: rejection.Message}
+		return &HTTPError{StatusCode: rejection.StatusCode, Message: rejection.Message}
 	}
 	return &HTTPError{StatusCode: fallbackStatusCode, Message: "provider did not perform the merge"}
 }
@@ -106,9 +105,9 @@ func (t *MergeRejectionCaptureTransport) RoundTrip(req *http.Request) (*http.Res
 		return resp, closeErr
 	}
 	if len(data) <= mergeableCaptureMaxBodyBytes {
-		t.Capture.record(req, resp.StatusCode, data)
+		t.Capture.record(resp.StatusCode, data)
 	} else {
-		t.Capture.record(req, resp.StatusCode, nil)
+		t.Capture.record(resp.StatusCode, nil)
 	}
 	return resp, nil
 }

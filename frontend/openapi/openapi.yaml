@@ -363,8 +363,6 @@ components:
         approved_count:
           format: int64
           type: integer
-        providerError:
-          type: string
         reason:
           type: string
         status:

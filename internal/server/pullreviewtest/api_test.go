@@ -267,7 +267,7 @@ func TestAPIMergePRNetworkErrorReturns502(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "connection refused")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePR422ForwardsGitHubMessage(t *testing.T) {
@@ -357,7 +357,7 @@ func TestAPIMergePR5xxReturns502WithGitHubMessage(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "Service unavailable")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
@@ -405,7 +405,6 @@ func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
 	require.NoError(json.Unmarshal(resp.Body, &body))
 	require.NotNil(body.Detail)
 	assert.Equal("GitHub didn't confirm the merge.", *body.Detail)
-	assert.Contains(body.Details["providerError"], "Required status check")
 
 	logText := logBuf.String()
 	assert.Contains(logText, "level=ERROR")
@@ -763,7 +762,6 @@ func TestAPIApproveWorkflowsReportsPullReadFailure(t *testing.T) {
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
 	require.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
-	require.Equal("GET /pulls/1: permission denied", resp.Error.Details["providerError"])
 }
 
 func TestAPIApproveWorkflows(t *testing.T) {
@@ -974,7 +972,6 @@ func TestAPIApproveWorkflowsReturnsUnderlyingApprovalErrorAfterPartialFailure(t 
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
 	assert.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
-	assert.Contains(resp.Error.Details["providerError"], "permission denied")
 	assert.Equal([]int64{91, 92}, approvedRunIDs)
 
 	// Runs approved before the failure still change the pull request, so it
@@ -2437,10 +2434,6 @@ func TestAPIReadyForReviewReturnsUnderlyingErrorDetail(t *testing.T) {
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
 	require.Equal("The change to ready for review failed on GitHub.", *resp.Error.Detail)
-	require.Equal(
-		"marking acme/widget#1 ready for review: draft review threads still pending",
-		resp.Error.Details["providerError"],
-	)
 }
 
 func TestAPIReadyForReviewStaleStateRefreshesAndReturnsSuccess(t *testing.T) {

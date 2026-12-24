@@ -40,7 +40,7 @@
     problemConflictReason,
     type ConflictReason,
   } from "../../api/problems.js";
-  import { showFlash, showFailure } from "../../stores/flash.svelte.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import {
     runReturnedWorkspaceQuickAction,
     runWorkspaceQuickAction,
@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, CopyButton, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -1604,7 +1604,7 @@
           );
         }
       },
-      onFailure: (message, details) => showFailure(`${ref.repoPath} #${requestNumber}: ${message}`, details),
+      onFailure: (message) => showFlash(`${ref.repoPath} #${requestNumber}: ${message}`, { tone: "danger" }),
     });
     return true;
   }
@@ -3988,10 +3988,7 @@
             {/if}
             {#if deferredMergeFailure}
               <p class="deferred-merge-failure-notice" role="status">
-                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.split("\n", 1)[0]?.replace(/\.$/, "")}.
-                {#if deferredMergeFailure.message.includes("\n")}
-                  <CopyButton text={deferredMergeFailure.message} ariaLabel="Copy details" title="Copy details" />
-                {/if}
+                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.replace(/\.$/, "")}.
               </p>
             {/if}
             {#if stateConflict === "stale_state"}

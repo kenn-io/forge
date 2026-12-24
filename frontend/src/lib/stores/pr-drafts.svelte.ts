@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { Drafts, draftKey } from "@kenn-io/kit-ui";
 import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "../api/provider-routes.js";
 import { repositoryKeyString } from "../api/repository-key.js";
@@ -103,4 +104,36 @@ export async function sendPRDraft(key: string | undefined, save: () => Promise<u
   } catch {
     // The mutation reports its own failure.
   }
+}
+
+// Forge can give a deleted comment's or thread's ID to a new one, so the creation time is part of the key.
+export function pendingEditField(comment: { id: string; created_at: string }): string {
+  return `pending-edit:${comment.id}:${comment.created_at}`;
+}
+
+export function threadReplyField(thread: { id: string; created_at: string }): string {
+  return `reply:${thread.id}:${thread.created_at}`;
+}
+
+// The same draft can be open in two editors, such as a split Conversation and Files view.
+// Shows text typed in the other one, and closes this one when the draft is sent or cancelled there.
+export function followPRDraft(
+  openKey: () => string | undefined,
+  show: (text: string) => void,
+  close: () => void,
+): void {
+  let followed: string | undefined;
+  $effect(() => {
+    const key = openKey();
+    if (key !== followed) followed = undefined;
+    if (!key || isSendingPRDraft(key)) return;
+    const text = readPRDraft(key);
+    if (text !== undefined) {
+      followed = key;
+      untrack(() => show(text));
+    } else if (followed) {
+      followed = undefined;
+      untrack(close);
+    }
+  });
 }

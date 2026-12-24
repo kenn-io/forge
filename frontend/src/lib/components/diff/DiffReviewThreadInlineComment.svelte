@@ -5,13 +5,14 @@
   import SendIcon from "@lucide/svelte/icons/send";
   import XIcon from "@lucide/svelte/icons/x";
   import { Effect } from "effect";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
   import type { AppExecution, AppRuntime } from "../../app/runtime.js";
   import { makeAnimationFrameScheduler } from "../../browser/animation-frame.js";
   import { observeResize } from "../../browser/observers.js";
   import { getStores } from "../../context.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
   import type { StoreInstances } from "../../types.js";
   import type { RepoContext } from "../../utils/markdown.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
@@ -23,6 +24,7 @@
     thread: ReviewThread;
     placement?: ReviewThreadCardPlacement;
     canReply?: boolean;
+    draftKey?: string | undefined;
     repo?: RepoContext | undefined;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
   }
@@ -32,6 +34,7 @@
     thread,
     placement = "inline",
     canReply = false,
+    draftKey,
     repo = undefined,
     onreply,
   }: Props = $props();
@@ -41,9 +44,11 @@
     collapseSingleLineBreaks: stores?.settings?.getDetailSettings().collapse_single_line_breaks ?? false,
   });
 
-  let replying = $state(false);
-  let replyBody = $state("");
-  let submitting = $state(false);
+  const keptReply = untrack(() => readPRDraft(draftKey));
+  let replying = $state(!!keptReply);
+  let replyBody = $state(keptReply ?? "");
+  let sending = $state(false);
+  const submitting = $derived(sending || isSendingPRDraft(draftKey));
   let error = $state<string | null>(null);
   let textareaEl: HTMLTextAreaElement | undefined = $state();
   let panelWidth = $state<string | undefined>();
@@ -134,6 +139,7 @@
 
   function startReply(): void {
     focusExecution?.interrupt();
+    replyBody = readPRDraft(draftKey) ?? "";
     replying = true;
     error = null;
     focusExecution = runtime.runCommand(
@@ -149,6 +155,11 @@
   }
 
   function cancelReply(): void {
+    takePRDraft(draftKey);
+    closeReply();
+  }
+
+  function closeReply(): void {
     focusExecution?.interrupt();
     focusExecution = null;
     replying = false;
@@ -162,15 +173,28 @@
       return;
     }
     if (!onreply) return;
-    submitting = true;
+    const body = replyBody;
+    sending = true;
     error = null;
-    onreply(thread, replyBody, {
-      onSuccess: cancelReply,
-      onSettled: () => {
-        submitting = false;
-      },
-    });
+    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
+      onreply(thread, body, {
+        onSuccess: () => {
+          resolve();
+          closeReply();
+        },
+        onSettled: () => {
+          sending = false;
+          reject(new Error("thread reply failed"));
+        },
+      });
+    }));
   }
+
+  followPRDraft(
+    () => (replying ? draftKey : undefined),
+    (body) => (replyBody = body),
+    closeReply,
+  );
 </script>
 
 <div
@@ -227,6 +251,7 @@
         <textarea
           bind:this={textareaEl}
           bind:value={replyBody}
+          oninput={(event) => writePRDraft(draftKey, event.currentTarget.value)}
           placeholder="Reply to thread"
           disabled={submitting}
           rows="3"

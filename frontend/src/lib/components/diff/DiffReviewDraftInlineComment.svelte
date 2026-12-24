@@ -1,28 +1,31 @@
 <script lang="ts">
   import { Effect } from "effect";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import CheckIcon from "@lucide/svelte/icons/check";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import XIcon from "@lucide/svelte/icons/x";
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
   import type { AppExecution, AppRuntime } from "../../app/runtime.js";
+  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
     comment: DiffReviewDraftComment;
+    draftKey?: string | undefined;
   }
 
-  const { runtime, comment }: Props = $props();
+  const { runtime, comment, draftKey }: Props = $props();
   const { diffReviewDraft } = getStores();
   const submitting = $derived(diffReviewDraft.isSubmitting());
-  let editing = $state(false);
-  let draftBody = $state("");
+  const keptBody = untrack(() => readPRDraft(draftKey));
+  let editing = $state(keptBody !== undefined);
+  let draftBody = $state(keptBody ?? "");
   let saving = $state(false);
   let editorElement: HTMLTextAreaElement | undefined = $state();
   let focusExecution: AppExecution<void, never> | null = null;
   const editStateID = $derived(`inline:${comment.id}`);
-  const editDisabled = $derived(submitting || saving);
+  const editDisabled = $derived(submitting || saving || isSendingPRDraft(draftKey));
   const saveDisabled = $derived(editDisabled || draftBody.trim() === "");
 
   function lineLabel(comment: DiffReviewDraftComment): string {
@@ -34,7 +37,7 @@
 
   function beginEdit(): void {
     focusExecution?.interrupt();
-    draftBody = comment.body;
+    draftBody = readPRDraft(draftKey) ?? comment.body;
     editing = true;
     reportEditState(true);
     focusExecution = runtime.runCommand(
@@ -52,6 +55,11 @@
   function cancelEdit(): void {
     focusExecution?.interrupt();
     focusExecution = null;
+    takePRDraft(draftKey);
+    closeEdit();
+  }
+
+  function closeEdit(): void {
     draftBody = comment.body;
     editing = false;
     reportEditState(false);
@@ -70,27 +78,40 @@
 
   function handleDraftBodyInput(event: Event): void {
     draftBody = (event.currentTarget as HTMLTextAreaElement).value;
+    writePRDraft(draftKey, draftBody);
     reportEditState(true);
   }
 
   function saveEdit(): void {
     if (saveDisabled) return;
     if (draftBody === comment.body) {
-      editing = false;
-      reportEditState(false);
+      cancelEdit();
       return;
     }
+    const body = draftBody;
     saving = true;
-    diffReviewDraft.editComment(comment, draftBody, {
-      onSuccess: () => {
-        editing = false;
-        reportEditState(false);
-      },
-      onSettled: () => {
-        saving = false;
-      },
-    });
+    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
+      diffReviewDraft.editComment(comment, body, {
+        onSuccess: () => {
+          resolve();
+          closeEdit();
+        },
+        onSettled: () => {
+          saving = false;
+          reject(new Error("pending comment save failed"));
+        },
+      });
+    }));
   }
+
+  followPRDraft(
+    () => (editing ? draftKey : undefined),
+    (body) => {
+      draftBody = body;
+      reportEditState(true);
+    },
+    closeEdit,
+  );
 
   onDestroy(() => {
     focusExecution?.interrupt();

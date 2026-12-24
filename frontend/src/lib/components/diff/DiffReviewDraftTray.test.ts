@@ -11,7 +11,7 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineCommentRuntimeHarness.svelte";
 import DiffReviewDraftTray from "./DiffReviewDraftTrayRuntimeHarness.svelte";
 import { itemAt } from "../../testing/arrays.js";
-import { prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { pendingEditField, prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 const runtimes = new Set<OwnedAppRuntime>();
 
@@ -468,6 +468,42 @@ describe("DiffReviewDraftTray", () => {
 
     expect(publish).not.toHaveBeenCalled();
     expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("blocks publishing an edit whose file is collapsed, and saves it from either editor", async () => {
+    const { context, diffReviewDraft, editComment, rerender } = await renderTray(true);
+    const ref = { ...providerRef(), repositoryKey: { kind: "id" as const, id: 2929 } };
+    const editDraftKey = (comment: { id: string; created_at: string }) =>
+      prDraftKey(ref, 12, pendingEditField(comment));
+    await rerender({ editDraftKey });
+    const comment = itemAt(diffReviewDraft.getComments(), 0);
+    const props = { comment, draftKey: editDraftKey(comment) };
+    const publish = screen.getByRole<HTMLButtonElement>("button", { name: "Publish review" });
+
+    const expanded = render(DiffReviewDraftInlineComment, { props, context });
+    await fireEvent.click(within(expanded.container).getByRole("button", { name: "Edit draft comment" }));
+    await fireEvent.input(within(expanded.container).getByLabelText("Draft comment body"), {
+      target: { value: "new wording" },
+    });
+    expanded.unmount();
+    expect(publish.disabled).toBe(true);
+
+    const tray = within(document.querySelector<HTMLElement>(".draft-tray")!);
+    const reopened = within(render(DiffReviewDraftInlineComment, { props, context }).container);
+    await fireEvent.click(tray.getByRole("button", { name: "Edit draft comment" }));
+    expect(tray.getByLabelText<HTMLTextAreaElement>("Draft comment body").value).toBe("new wording");
+    await fireEvent.click(tray.getByRole("button", { name: "Save draft comment" }));
+
+    await waitFor(() => expect(editComment).toHaveBeenCalledWith(expect.anything(), "new wording"));
+    await waitFor(() => expect(reopened.queryByLabelText("Draft comment body")).toBeNull());
+    await waitFor(() => expect(publish.disabled).toBe(false));
+  });
+
+  it("does not offer a deleted comment's unsaved edit on a new comment that got its ID", () => {
+    const ref = { ...providerRef(), repositoryKey: { kind: "id" as const, id: 2930 } };
+    writePRDraft(prDraftKey(ref, 12, pendingEditField(draftComment())), "for the deleted comment");
+    const next = { ...draftComment(), created_at: "2026-03-30T15:00:00Z" };
+    expect(readPRDraft(prDraftKey(ref, 12, pendingEditField(next)))).toBeUndefined();
   });
 
   it("marks only comments written on an older commit", async () => {

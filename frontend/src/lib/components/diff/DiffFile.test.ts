@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
@@ -124,6 +124,7 @@ import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
 import type { ReviewThread } from "./review-thread-context.js";
+import type { RepositoryKey } from "../../api/repository-key.js";
 
 type LoadFilePreview = (
   owner: string,
@@ -291,6 +292,7 @@ function renderDiffFile(
     reviewThreads?: ReviewThread[];
     createComment?: (body: string, range: DiffReviewLineRange, callbacks: MutationCallbacks) => void;
     lineDraftKey?: string;
+    repositoryKey?: RepositoryKey;
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
@@ -355,6 +357,9 @@ function renderDiffFile(
       }),
       ...(options.lineDraftKey !== undefined && {
         lineDraftKey: options.lineDraftKey,
+      }),
+      ...(options.repositoryKey !== undefined && {
+        repositoryKey: options.repositoryKey,
       }),
     },
     context: new Map([
@@ -950,6 +955,86 @@ describe("DiffFile", () => {
       expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
     },
   );
+
+  async function collapseAndExpand(): Promise<void> {
+    await fireEvent.click(screen.getByTitle("Collapse file"));
+    await fireEvent.click(screen.getByTitle("Expand file"));
+  }
+
+  it.each(["text diff", "rich preview"])("keeps an unsent thread reply when a %s is collapsed", async (view) => {
+    const rich = view === "rich preview";
+    const path = rich ? "README.md" : "src/foo.ts";
+    const sends: MutationCallbacks[] = [];
+    renderDiffFile(makeFile({ path, old_path: path }), {
+      richPreview: rich,
+      diffHeadSHA: "diff-head",
+      canReplyToThreads: true,
+      repositoryKey: { kind: "id", id: 2929 },
+      reviewThreads: [
+        makeReviewThread({ path, body: "First thread" }),
+        makeReviewThread({ id: "thread-2", path, body: "Second thread" }),
+      ],
+      replyToDiscussion: (_owner, _name, _number, _id, _body, callbacks) => sends.push(callbacks),
+    });
+    const box = () => screen.findByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+    await fireEvent.click((await screen.findAllByRole("button", { name: "Reply" }))[0]!);
+    await fireEvent.input(await box(), { target: { value: "half a reply" } });
+
+    await collapseAndExpand();
+    // The other thread stays closed, so exactly one box is open.
+    expect((await box()).value).toBe("half a reply");
+    expect((await box()).closest("[data-review-thread-id]")?.textContent).toContain("First thread");
+
+    const send = async () => {
+      const card = (await box()).closest<HTMLElement>("[data-review-thread-id]")!;
+      await fireEvent.click(within(card).getByRole("button", { name: "Reply" }));
+    };
+    await send();
+    sends[0]!.onSettled?.();
+    await waitFor(async () => expect((await box()).disabled).toBe(false));
+    await collapseAndExpand();
+    expect((await box()).value).toBe("half a reply");
+
+    await send();
+    sends[1]!.onSuccess?.();
+    sends[1]!.onSettled?.();
+    await waitFor(() => expect(screen.queryByPlaceholderText("Reply to thread")).toBeNull());
+    await collapseAndExpand();
+    await fireEvent.click((await screen.findAllByRole("button", { name: "Reply" }))[0]!);
+    expect((await box()).value).toBe("");
+  });
+
+  it("keeps an unsaved edit of a pending comment when the file is collapsed, until it is cancelled", async () => {
+    renderDiffFile(makeFile(), {
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      repositoryKey: { kind: "id", id: 2929 },
+      draftComments: [
+        {
+          id: "1",
+          body: "old wording",
+          path: "src/foo.ts",
+          side: "right",
+          line: 2,
+          new_line: 2,
+          line_type: "add",
+          diff_head_sha: "diff-head",
+          created_at: "2026-03-30T14:01:00Z",
+          updated_at: "2026-03-30T14:01:00Z",
+        },
+      ],
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Edit draft comment" }));
+    await fireEvent.input(screen.getByLabelText("Draft comment body"), { target: { value: "new wording" } });
+
+    await collapseAndExpand();
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("Draft comment body")).value).toBe("new wording");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Cancel editing draft comment" }));
+    await collapseAndExpand();
+    expect(await screen.findByText("old wording")).toBeTruthy();
+    expect(screen.queryByLabelText("Draft comment body")).toBeNull();
+  });
 
   const lineDraftOptions = (lineDraftKey: string) => {
     const saves: MutationCallbacks[] = [];

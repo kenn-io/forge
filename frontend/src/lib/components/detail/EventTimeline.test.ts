@@ -3549,8 +3549,8 @@ describe("EventTimeline", () => {
     await waitFor(() => expect(document.activeElement?.classList.contains("comment-editor-input")).toBe(true));
   });
 
-  it.each(["Edit comment", "Reply"] as const)("sends indented code from %s as written", async (action) => {
-    // jsdom has no layout API for ProseMirror's selection scrolling.
+  // jsdom has no layout API for ProseMirror's selection scrolling.
+  function stubRangeLayout(): void {
     for (const [name, value] of Object.entries({
       getClientRects: () => [],
       getBoundingClientRect: () => new DOMRect(),
@@ -3562,6 +3562,20 @@ describe("EventTimeline", () => {
         else Reflect.deleteProperty(Range.prototype, name);
       });
     }
+  }
+
+  async function typeComment(container: HTMLElement, text: string): Promise<HTMLElement> {
+    const editor = container.querySelector<HTMLElement>(".comment-editor-input")!;
+    editor.focus();
+    editor.innerHTML = `<p>${text}</p>`;
+    await fireEvent.input(editor);
+    // Let ProseMirror's DOM observer publish the edited content before sending.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return editor;
+  }
+
+  it.each(["Edit comment", "Reply"] as const)("sends indented code from %s as written", async (action) => {
+    stubRangeLayout();
     const onEditComment = vi.fn();
     const replyToDiscussion = vi.fn();
     const { container } = renderTimeline({
@@ -3596,17 +3610,102 @@ describe("EventTimeline", () => {
         ? container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!
         : screen.getByRole("button", { name: action });
     await fireEvent.click(open);
-    const editor = container.querySelector<HTMLElement>(".comment-editor-input")!;
-    editor.focus();
-    editor.innerHTML = "<p>    trace = true</p>";
-    await fireEvent.input(editor);
-    // Let ProseMirror's DOM observer publish the edited content before sending.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const editor = await typeComment(container, "    trace = true");
     await fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true, metaKey: true });
 
     const send = action === "Reply" ? replyToDiscussion : onEditComment;
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0]).toContain("    trace = true");
+  });
+
+  describe.each(["Edit comment", "Reply"] as const)("unsent text from %s", (action) => {
+    let sends: MutationCallbacks[];
+    let view: ReturnType<typeof renderTimeline>;
+
+    beforeEach(() => {
+      localStorage.clear();
+      sends = [];
+      stubRangeLayout();
+      mount();
+    });
+    afterEach(() => localStorage.clear());
+
+    function mount(): void {
+      const send = (...args: unknown[]) => void sends.push(args.at(-1) as MutationCallbacks);
+      const thread = makeReviewThreadEvent({ ID: 1, Body: "Root comment" });
+      const events =
+        action === "Reply"
+          ? [thread, makeReviewThreadEvent({ ID: 2, diff_thread: { ...thread.diff_thread!, id: "thread-2" } })]
+          : [44, 45].map((id) => makeEvent({ ID: id, Body: "Old text", EventType: "issue_comment", PlatformID: id }));
+      view = renderTimeline({
+        props: {
+          events,
+          provider: "github",
+          platformHost: "github.com",
+          repositoryKey: { kind: "id", id: 2864 },
+          repoOwner: "acme",
+          repoName: "widget",
+          repoPath: "acme/widget",
+          number: 7,
+          itemType: "pull",
+          canReplyToThreads: true,
+          onEditComment: send,
+        },
+        context: new Map([
+          [
+            STORES_KEY,
+            {
+              detail: { replyToDiscussion: send, getDetailError: vi.fn() },
+              diff: makeDiffStore(),
+              diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+            },
+          ],
+        ]),
+      });
+    }
+
+    function remount(): void {
+      view.unmount();
+      mount();
+    }
+
+    const openers = () =>
+      view.container.querySelectorAll<HTMLButtonElement>(
+        action === "Reply" ? ".thread-reply-action--inline" : '[aria-label="Edit comment"]',
+      );
+    const editors = () =>
+      Array.from(view.container.querySelectorAll(".comment-editor-input"), (editor) => editor.textContent);
+    const submit = () => fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-action--primary")!);
+
+    it("comes back on its own thread or comment when the timeline is rebuilt", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+
+      remount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      await fireEvent.click(openers()[1]!);
+      await waitFor(() => expect(editors()).toEqual([action === "Reply" ? "" : "Old text"]));
+      await fireEvent.click(openers()[0]!);
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+    });
+
+    it("stays after a failed send and is gone after a successful one", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+      await submit();
+      view.unmount();
+      sends[0]!.onSettled?.();
+      await waitFor(() => expect(Object.values(localStorage).join()).toContain("half a thought"));
+      mount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+
+      await submit();
+      sends[1]!.onSuccess?.();
+      sends[1]!.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+      remount();
+      expect(editors()).toEqual([]);
+    });
   });
 
   it.each([

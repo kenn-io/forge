@@ -11,11 +11,12 @@
 
   interface Props {
     draftKey?: string | undefined;
+    editDraftKey?: ((comment: DiffReviewDraftComment) => string | undefined) | undefined;
     publishBlocked?: boolean;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
   }
 
-  const { onjump, draftKey, publishBlocked = false }: Props = $props();
+  const { onjump, draftKey, editDraftKey, publishBlocked = false }: Props = $props();
   const { diffReviewDraft } = getStores();
 
   let localBody = $state<string | undefined>(undefined);
@@ -37,7 +38,11 @@
       : (supportedActions[0] ?? "comment"),
   );
   const submitting = $derived(diffReviewDraft.isSubmitting());
-  const pendingCommentEdits = $derived(diffReviewDraft.hasPendingCommentEdits());
+  // An edit kept while its file is collapsed has no open editor, and publishing would send the old text.
+  const pendingCommentEdits = $derived(
+    diffReviewDraft.hasPendingCommentEdits() ||
+      comments.some((comment) => readPRDraft(editDraftKey?.(comment)) !== undefined),
+  );
   const error = $derived(diffReviewDraft.getError());
   const draftActionDisabled = $derived(submitting || pendingCommentEdits);
 
@@ -116,6 +121,7 @@
       {#each comments as comment (comment.id)}
         <DiffReviewDraftTrayItem
           {comment}
+          draftKey={editDraftKey?.(comment)}
           location={commentLocation(comment)}
           olderCommit={diffReviewDraft.isFromOlderCommit(comment)}
           disabled={submitting}

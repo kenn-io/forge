@@ -33,6 +33,7 @@
     viewMode?: DiffViewMode;
     reviewThreads?: ReviewThread[];
     canReplyToThreads?: boolean;
+    replyDraftKey?: ((thread: ReviewThread) => string | undefined) | undefined;
     diffHeadSHA?: string | undefined;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
   }
@@ -50,6 +51,7 @@
     viewMode = "unified",
     reviewThreads = [],
     canReplyToThreads = false,
+    replyDraftKey,
     diffHeadSHA,
     onreply,
   }: Props = $props();
@@ -292,6 +294,7 @@
       thread={placement.thread}
       placement={placement.placement}
       canReply={canReplyToThreads}
+      draftKey={replyDraftKey?.(placement.thread)}
       {onreply}
     />
   {/each}
@@ -306,6 +309,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -318,6 +322,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -330,6 +335,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -373,6 +379,7 @@
       thread={placement.thread}
       placement={placement.placement}
       canReply={canReplyToThreads}
+      draftKey={replyDraftKey?.(placement.thread)}
       {onreply}
     />
   {/each}

@@ -813,6 +813,10 @@ func (m *Manager) TestACP(ctx context.Context, command []string, disableForgeToo
 
 const acpStopExitGrace = 5 * time.Second
 
+// acpSelfExitGrace bounds how long an agent that closed its stdout may take to
+// exit by itself, so its own exit status is the one reported.
+const acpSelfExitGrace = time.Second
+
 // goLocked starts fn in a tracked background goroutine unless the chat has
 // stopped. Callers hold a.mu.
 func (a *ACP) goLocked(fn func()) bool {
@@ -936,8 +940,14 @@ func (a *ACP) wait() {
 	var status string
 	exitCode := 0
 	if a.cmd != nil {
-		_ = killSessionProcess(a.cmd.Process)
-		exitCode = waitExitCode(a.cmd.Wait())
+		exitCtx, cancel := context.WithTimeout(context.Background(), acpSelfExitGrace)
+		if !errors.Is(a.input.err, io.EOF) {
+			// The connection failed or was stopped while the agent still had
+			// its stdout open, so the agent is not exiting by itself.
+			cancel()
+		}
+		exitCode = waitExitCode(reapACPProcess(exitCtx, a.cmd))
+		cancel()
 		status = a.cmd.ProcessState.String()
 	}
 	a.mu.Lock()

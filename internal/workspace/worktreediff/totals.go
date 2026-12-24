@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"bytes"
@@ -12,9 +12,10 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
-// WorktreeDiffTotals returns a worktree's total added/removed line counts for
+// Totals returns a worktree's total added/removed line counts for
 // the whole-branch diff the sidebar shows — the change relative to where the
 // branch forked from its default branch, including uncommitted edits and
 // untracked files — not just the working-tree delta against HEAD.
@@ -28,7 +29,7 @@ import (
 // boolean is false when no base resolves at all (for example an empty
 // repository with no commit); the error is reserved for an unexpected git
 // failure, not a missing ref.
-func WorktreeDiffTotals(
+func Totals(
 	ctx context.Context, dir, defaultBranch string,
 ) (added, removed int, ok bool, err error) {
 	added, removed, ok, err = worktreeTrackedDiffTotals(ctx, dir, defaultBranch)
@@ -198,7 +199,7 @@ func sumWorktreeNumstatZ(data []byte) (added, removed int) {
 // diff base for an unrelated-history branch. Empty stdin makes git compute the
 // hash for the repo's object format without relying on /dev/null.
 func worktreeEmptyTreeHash(ctx context.Context, dir string) (string, bool) {
-	out, err := worktreeGitOutputWithInput(
+	out, err := worktreegit.OutputWithInput(
 		ctx, dir, []byte{}, "hash-object", "-t", "tree", "--stdin",
 	)
 	if err != nil {

@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 	managed "go.kenn.io/kit/git/managed"
 	gitremote "go.kenn.io/kit/git/remote"
@@ -996,7 +997,7 @@ func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Pr
 		}
 		return nil, fmt.Errorf("check that %s is an accessible Git repository: %w", project.LocalPath, err)
 	}
-	if _, hasCommit, err := gitRefSHA(ctx, project.LocalPath, "HEAD"); err != nil {
+	if _, hasCommit, err := worktreegit.RefSHA(ctx, project.LocalPath, "HEAD"); err != nil {
 		return nil, err
 	} else if !hasCommit {
 		return nil, ErrRepositoryHasNoCommits
@@ -2414,11 +2415,11 @@ func existingWorkspacePersistedBranch(
 			}
 			return currentBranch, true, nil
 		}
-		headSHA, ok, err := gitRefSHA(ctx, ws.WorktreePath, "HEAD")
+		headSHA, ok, err := worktreegit.RefSHA(ctx, ws.WorktreePath, "HEAD")
 		if err != nil || !ok {
 			return "", false, err
 		}
-		startSHA, ok, err := gitRefSHA(ctx, ws.WorktreePath, workspaceStartRef(ws, remote))
+		startSHA, ok, err := worktreegit.RefSHA(ctx, ws.WorktreePath, workspaceStartRef(ws, remote))
 		if err != nil || !ok {
 			return "", false, err
 		}
@@ -2437,7 +2438,7 @@ func existingWorkspaceHeadMatchesCurrentHead(
 	currentBranch string,
 	useMergeRequestHeadRef bool,
 ) (bool, error) {
-	headSHA, ok, err := gitRefSHA(ctx, ws.WorktreePath, "HEAD")
+	headSHA, ok, err := worktreegit.RefSHA(ctx, ws.WorktreePath, "HEAD")
 	if err != nil || !ok {
 		return false, err
 	}
@@ -2447,7 +2448,7 @@ func existingWorkspaceHeadMatchesCurrentHead(
 	if err != nil {
 		return false, err
 	}
-	expectedSHA, ok, err := gitRefSHA(ctx, gitDir, expectedRef)
+	expectedSHA, ok, err := worktreegit.RefSHA(ctx, gitDir, expectedRef)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -2461,7 +2462,7 @@ func existingWorkspaceHeadMatchesCurrentHead(
 }
 
 func worktreeCurrentBranch(ctx context.Context, path string) (string, error) {
-	out, err := gitCombinedOutput(ctx, path, "branch", "--show-current")
+	out, err := worktreegit.CombinedOutput(ctx, path, "branch", "--show-current")
 	if err != nil {
 		return "", fmt.Errorf("inspect existing worktree branch: %w", err)
 	}
@@ -2723,7 +2724,7 @@ func validateNoExecutableLocalGitConfig(ctx context.Context, dir, managedHelper 
 			continue
 		}
 		if strings.EqualFold(key, "credential.helper") && managedHelper != "" {
-			out, err := procutil.Output(ctx, workspaceGitCommand(ctx, dir, "config", "--local", "--get-all", key), "git subprocess capacity")
+			out, err := procutil.Output(ctx, worktreegit.Command(ctx, dir, "config", "--local", "--get-all", key), "git subprocess capacity")
 			if err != nil {
 				return fmt.Errorf("inspect managed Git helper: %w", err)
 			}
@@ -3053,7 +3054,7 @@ func gitRemoteNames(ctx context.Context, dir string) ([]string, error) {
 }
 
 func gitConfigValues(ctx context.Context, dir, key string) ([]string, error) {
-	out, err := gitCombinedOutput(ctx, dir, "config", "--get-all", key)
+	out, err := worktreegit.CombinedOutput(ctx, dir, "config", "--get-all", key)
 	if err != nil {
 		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 			return nil, nil
@@ -3106,7 +3107,7 @@ func localGitConfigKeys(ctx context.Context, dir string) ([]string, error) {
 func localGitConfigKeysForScope(
 	ctx context.Context, dir, scope string,
 ) ([]string, error) {
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, dir, "config", scope, "--name-only", "--list",
 	)
 	if err != nil {
@@ -3219,7 +3220,7 @@ func (m *Manager) addWorktreeLocked(
 		}
 	}
 	if spec := fetchOptions.launchSpec; spec != nil && spec.SourceRevision != "" {
-		if _, exists, err := gitRefSHA(ctx, gitDir.path, spec.SourceRevision+"^{commit}"); err != nil {
+		if _, exists, err := worktreegit.RefSHA(ctx, gitDir.path, spec.SourceRevision+"^{commit}"); err != nil {
 			return "", err
 		} else if !exists {
 			run := m.branchSyncGit(ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName, false)
@@ -3354,7 +3355,7 @@ func (m *Manager) addFallbackCandidate(
 		return result.OwnedBranch, nil
 	}
 	// A failed probe is not an absent ref; never skip tracking on an error.
-	_, tracked, err := gitRefSHA(ctx, gitDir.path, remoteTrackingRef(gitDir.remote, ws.GitHeadRef))
+	_, tracked, err := worktreegit.RefSHA(ctx, gitDir.path, remoteTrackingRef(gitDir.remote, ws.GitHeadRef))
 	if err == nil && tracked {
 		err = scope.SetUpstream(ctx, managed.WorktreeUpstreamOptions{Path: ws.WorktreePath, Policy: managed.UpstreamPolicy{
 			Action: managed.UpstreamTrack, Condition: managed.TrackingIfHeadMatches, Scope: managed.UpstreamRepository,
@@ -3470,7 +3471,7 @@ func (m *Manager) addPreferredWorktree(
 	}
 
 	startRef := workspaceStartRef(ws, gitDir.remote)
-	startSHA, ok, err := gitRefSHA(ctx, gitDir.path, startRef)
+	startSHA, ok, err := worktreegit.RefSHA(ctx, gitDir.path, startRef)
 	if err != nil {
 		return "", err
 	}
@@ -3479,7 +3480,7 @@ func (m *Manager) addPreferredWorktree(
 	}
 
 	branchRef := "refs/heads/" + ws.GitHeadRef
-	branchSHA, exists, err := gitRefSHA(ctx, gitDir.path, branchRef)
+	branchSHA, exists, err := worktreegit.RefSHA(ctx, gitDir.path, branchRef)
 	if err != nil {
 		return "", err
 	}
@@ -3544,7 +3545,7 @@ func workspaceFallbackStartRef(
 ) (string, error) {
 	if useMergeRequestHeadRef && ws.ItemType == db.WorkspaceItemTypePullRequest {
 		ref := workspaceMergeRequestHeadRef(ws)
-		_, exists, err := gitRefSHA(ctx, cloneDir, ref)
+		_, exists, err := worktreegit.RefSHA(ctx, cloneDir, ref)
 		if err != nil {
 			return "", fmt.Errorf("inspect merge request head ref %q: %w", ref, err)
 		}
@@ -3734,7 +3735,7 @@ func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) 
 		names = append(names, "refs/heads/"+branch.Name)
 	}
 	for _, name := range names {
-		sha, _, err := gitRefSHA(ctx, ws.WorktreePath, name)
+		sha, _, err := worktreegit.RefSHA(ctx, ws.WorktreePath, name)
 		if err != nil {
 			return refs, fmt.Errorf("read workspace %s: %w", name, err)
 		}
@@ -5703,29 +5704,11 @@ func shellFromPasswdLine(line string) string {
 // runGitWithoutHooks executes a git mutation in dir and returns combined
 // output on error. Internal workspace setup and cleanup paths must not run
 // repo-local hooks from user-owned worktree bases; user-triggered foreground
-// actions such as branch push/pull may call gitCombinedOutput directly when
+// actions such as branch push/pull may call worktreegit.CombinedOutput directly when
 // hooks are expected to run.
 func runGitWithoutHooks(ctx context.Context, dir string, args ...string) error {
-	_, err := gitCombinedOutput(ctx, dir, gitArgsWithoutHooks(args...)...)
+	_, err := worktreegit.CombinedOutput(ctx, dir, gitArgsWithoutHooks(args...)...)
 	return err
-}
-
-// gitCombinedOutput runs git in dir, returning combined output. On failure
-// the returned error includes the trimmed output, and the raw output is
-// still returned so callers can inspect it.
-func gitCombinedOutput(
-	ctx context.Context, dir string, args ...string,
-) (string, error) {
-	cmd := workspaceGitCommand(ctx, dir, args...)
-	out, err := procutil.CombinedOutput(
-		ctx, cmd, "git subprocess capacity",
-	)
-	if err != nil {
-		return string(out), fmt.Errorf(
-			"%w: %s", err, strings.TrimSpace(string(out)),
-		)
-	}
-	return string(out), nil
 }
 
 func gitArgsWithoutHooks(args ...string) []string {
@@ -6032,7 +6015,7 @@ func remoteHeadRefReady(ctx context.Context, dir, remote string) bool {
 }
 
 func gitRefExists(ctx context.Context, dir, ref string) bool {
-	cmd := workspaceGitCommand(
+	cmd := worktreegit.Command(
 		ctx, dir, "show-ref", "--verify", "--quiet", ref,
 	)
 	err := cmd.Run()
@@ -6068,7 +6051,7 @@ func dirtyFiles(
 			"status", "--porcelain=v1", "-z", "--ignore-submodules=none",
 		}
 	}
-	cmd := workspaceGitCommand(ctx, "", args...)
+	cmd := worktreegit.Command(ctx, "", args...)
 	out, err := procutil.Output(
 		ctx, cmd, "git subprocess capacity",
 	)
@@ -6345,26 +6328,10 @@ func (m *Manager) completeRecoveredWorkspaceSetup(
 	return m.db.CompleteRecoveredWorkspaceSetup(persistCtx, id, branch)
 }
 
-func gitRefSHA(
-	ctx context.Context, dir, ref string,
-) (string, bool, error) {
-	out, err := gitCombinedOutput(
-		ctx, dir, "rev-parse", "--verify", "--quiet",
-		ref+"^{commit}",
-	)
-	if err == nil {
-		return strings.TrimSpace(out), true, nil
-	}
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-		return "", false, nil
-	}
-	return "", false, err
-}
-
 func worktreeCommonGitDir(
 	ctx context.Context, worktreePath string,
 ) (string, error) {
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, worktreePath,
 		"rev-parse", "--path-format=absolute", "--git-common-dir",
 	)
@@ -6397,7 +6364,7 @@ func canonicalWorktreeListPath(path string) (string, error) {
 func localBranchExists(
 	ctx context.Context, dir, branch string,
 ) (bool, error) {
-	cmd := workspaceGitCommand(
+	cmd := worktreegit.Command(
 		ctx,
 		dir,
 		"show-ref",
@@ -6418,7 +6385,7 @@ func localBranchExists(
 func localBranchCheckedOut(
 	ctx context.Context, dir, branch string,
 ) (bool, error) {
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, dir, "worktree", "list", "--porcelain",
 	)
 	if err != nil {
@@ -6432,18 +6399,6 @@ func localBranchCheckedOut(
 		}
 	}
 	return false, nil
-}
-
-func workspaceGitCommand(
-	ctx context.Context, dir string, args ...string,
-) *exec.Cmd {
-	// Keep git process construction centralized so workspace mutations share
-	// kit's automation defaults: no inherited GIT_* hook state, no global or
-	// system config, and no terminal prompts. Callers remain responsible for
-	// wrapping commands in procutil when they need the shared capacity guard.
-	runner := procutil.GitRunner()
-	runner.Env = procutil.RemoveEnvironmentVariable(runner.Env, "KENN_FORGE_ROBOREV_AUTH_KEY")
-	return runner.Command(ctx, dir, args...)
 }
 
 func (m *Manager) nextAvailableBranchName(ctx context.Context, dir, branch string) (string, error) {

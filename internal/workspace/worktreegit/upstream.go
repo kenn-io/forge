@@ -1,0 +1,65 @@
+package worktreegit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrNoUpstream means the branch names no remote branch to sync with.
+var ErrNoUpstream = errors.New("worktree branch has no upstream")
+
+// Upstream is the remote branch that a local branch tracks.
+type Upstream struct {
+	Remote string
+	Branch string
+}
+
+// TrackingRef returns the full name of the remote-tracking ref.
+func (u Upstream) TrackingRef() string {
+	return "refs/remotes/" + u.Remote + "/" + u.Branch
+}
+
+// CurrentUpstream returns the upstream of the branch checked out in dir.
+func CurrentUpstream(ctx context.Context, dir string) (Upstream, error) {
+	out, err := CombinedOutput(ctx, dir, "branch", "--show-current")
+	if err != nil {
+		return Upstream{}, fmt.Errorf("git branch --show-current: %w", err)
+	}
+	branch := strings.TrimSpace(out)
+	if branch == "" {
+		return Upstream{}, ErrNoUpstream
+	}
+	return UpstreamOf(ctx, dir, branch)
+}
+
+// UpstreamOf returns the upstream of branch in the repository at dir.
+func UpstreamOf(ctx context.Context, dir, branch string) (Upstream, error) {
+	remote, err := CombinedOutput(ctx, dir, "config", "--get", "branch."+branch+".remote")
+	if err != nil {
+		return Upstream{}, fmt.Errorf("%w: branch %s", ErrNoUpstream, branch)
+	}
+	mergeRef, err := CombinedOutput(ctx, dir, "config", "--get", "branch."+branch+".merge")
+	if err != nil {
+		return Upstream{}, fmt.Errorf("%w: branch %s", ErrNoUpstream, branch)
+	}
+	// A pull request ref such as refs/pull/7/head names no branch to sync with.
+	if ref := strings.TrimSpace(mergeRef); strings.HasPrefix(ref, "refs/") && !strings.HasPrefix(ref, "refs/heads/") {
+		return Upstream{}, fmt.Errorf("%w: branch %s tracks %s", ErrNoUpstream, branch, ref)
+	}
+	upstream := Upstream{
+		Remote: strings.TrimSpace(remote),
+		Branch: strings.TrimPrefix(strings.TrimSpace(mergeRef), "refs/heads/"),
+	}
+	if upstream.Remote == "" || upstream.Branch == "" {
+		return Upstream{}, fmt.Errorf("%w: branch %s", ErrNoUpstream, branch)
+	}
+	if upstream.Remote == "." {
+		return Upstream{}, fmt.Errorf(
+			"%w: branch %s tracks unsupported remote %s",
+			ErrNoUpstream, branch, upstream.Remote,
+		)
+	}
+	return upstream, nil
+}

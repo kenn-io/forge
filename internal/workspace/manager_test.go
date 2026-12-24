@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
@@ -1603,7 +1604,7 @@ func TestRetryDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
 		`  if [ "$arg" = "new-session" ]; then exit 1; fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(tmuxScript, []byte(response)))
+	require.NoError(gitfixture.WriteExecutable(tmuxScript, []byte(response)))
 
 	mgr := newTestManager(t, d, worktreeRoot)
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
@@ -1808,7 +1809,7 @@ func TestSetupUsesConfiguredWorktreeBasePath(t *testing.T) {
 	hooksDir, err := effectiveHooksDir(t.Context(), localRepo)
 	require.NoError(err)
 	binDir := t.TempDir()
-	require.NoError(writeExecutable(
+	require.NoError(gitfixture.WriteExecutable(
 		filepath.Join(binDir, "roborev"), []byte("#!/bin/sh\nexit 99\n"),
 	))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -1879,7 +1880,7 @@ func TestSetupCreatesPRWorktreeFromForkStyleWorktreeBase(t *testing.T) {
 	assert.Equal("ready", got.Status)
 	assert.Equal("feature/thing", got.WorkspaceBranch)
 	trackingRef := remoteTrackingRef("upstream", "feature/thing")
-	_, exists, err := gitRefSHA(t.Context(), localRepo, trackingRef)
+	_, exists, err := worktreegit.RefSHA(t.Context(), localRepo, trackingRef)
 	require.NoError(err)
 	assert.True(exists)
 	remote, err := gitConfigValue(
@@ -1936,7 +1937,7 @@ func TestSetupWithOptionsKeepsWorkspaceUsableAfterRoborevFailure(t *testing.T) {
 			require.NoError(cloneErr)
 			originalHook := []byte("#!/bin/sh\n# existing security hook\n")
 			postCommitPath := filepath.Join(cloneDir, "hooks", "post-commit")
-			require.NoError(writeExecutable(postCommitPath, originalHook))
+			require.NoError(gitfixture.WriteExecutable(postCommitPath, originalHook))
 			siblingPath := filepath.Join(t.TempDir(), "sibling")
 			runWorkspaceTestGit(
 				t, cloneDir, "worktree", "add", "-b", "sibling", siblingPath, "main",
@@ -1951,7 +1952,7 @@ func TestSetupWithOptionsKeepsWorkspaceUsableAfterRoborevFailure(t *testing.T) {
 			roborevInvocations := filepath.Join(t.TempDir(), "roborev-invocations")
 			t.Setenv("ROBOREV_INVOCATIONS", roborevInvocations)
 			t.Setenv("ROBOREV_INIT_FAIL", strconv.FormatBool(tt.initFail))
-			require.NoError(writeExecutable(filepath.Join(binDir, "roborev"), []byte(`#!/bin/sh
+			require.NoError(gitfixture.WriteExecutable(filepath.Join(binDir, "roborev"), []byte(`#!/bin/sh
 set -eu
 printf 'run\n' >> "$ROBOREV_INVOCATIONS"
 hooks="$(git -C "$PWD" rev-parse --path-format=absolute --git-path hooks)"
@@ -2113,7 +2114,7 @@ func TestManagedRepositoryHookSetupSerializesRegistration(t *testing.T) {
 		WorktreePath: worktreePath,
 	}
 	binDir := t.TempDir()
-	require.NoError(writeExecutable(filepath.Join(binDir, "roborev"), []byte(`#!/bin/sh
+	require.NoError(gitfixture.WriteExecutable(filepath.Join(binDir, "roborev"), []byte(`#!/bin/sh
 set -eu
 hooks="$(git -C "$PWD" rev-parse --path-format=absolute --git-path hooks)"
 printf '#!/bin/sh\n# roborev post-commit hook\n' > "$hooks/post-commit"
@@ -2202,7 +2203,7 @@ func TestSetupReusesExistingWorkspaceWorktree(t *testing.T) {
 	require.NotEmpty(argvs)
 	assert.Contains(argvs, []string{"has-session", "-t", "=" + ws.TmuxSession})
 	runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "saved progress")
-	before, _, err := gitRefSHA(t.Context(), ws.WorktreePath, "HEAD")
+	before, _, err := worktreegit.RefSHA(t.Context(), ws.WorktreePath, "HEAD")
 	require.NoError(err)
 	require.NoError(os.WriteFile(filepath.Join(ws.WorktreePath, "unfinished.txt"), []byte("keep"), 0o600))
 	require.NoError(d.UpdateWorkspaceStatus(t.Context(), ws.ID, "error", new("terminal unavailable")))
@@ -2210,7 +2211,7 @@ func TestSetupReusesExistingWorkspaceWorktree(t *testing.T) {
 	require.NoError(err)
 	require.True(started)
 	require.NoError(mgr.Setup(t.Context(), retried))
-	after, _, err := gitRefSHA(t.Context(), ws.WorktreePath, "HEAD")
+	after, _, err := worktreegit.RefSHA(t.Context(), ws.WorktreePath, "HEAD")
 	require.NoError(err)
 	assert.Equal(before, after)
 	assert.FileExists(filepath.Join(ws.WorktreePath, "unfinished.txt"))
@@ -2859,7 +2860,7 @@ func TestValidateWorktreeBasePathAcceptsConfiguredHooksPath(t *testing.T) {
 		t, localRepo, "rev-parse", "--path-format=absolute", "--git-common-dir",
 	)))
 	hookPath := filepath.Join(commonDir, "hooks", "post-commit")
-	require.NoError(writeExecutable(hookPath, []byte("#!/bin/sh\nexit 0\n")))
+	require.NoError(gitfixture.WriteExecutable(hookPath, []byte("#!/bin/sh\nexit 0\n")))
 
 	got, err := ValidateWorktreeBasePath(
 		t.Context(), localRepo, "github", "github.com", "acme", "widget", false)
@@ -4701,7 +4702,7 @@ func TestAddWorktreeFallbackBranchTracksPRHeadBranch(t *testing.T) {
 	)
 	require.NoError(err)
 	assert.Equal("refs/heads/"+headBranch, mergeRef)
-	div, ok, err := WorktreeDivergence(t.Context(), ws.WorktreePath)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	require.True(ok, "divergence probe must resolve @{upstream}")
 	assert.Equal(0, div.Ahead)
@@ -4757,7 +4758,7 @@ for arg in "$@"; do
 done
 exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 `
-	require.NoError(writeExecutable(filepath.Join(fixture, "git"), []byte(script)))
+	require.NoError(gitfixture.WriteExecutable(filepath.Join(fixture, "git"), []byte(script)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("KENN_FORGE_TEST_CHECKOUT", ws.WorktreePath)
 	t.Setenv("KENN_FORGE_TEST_FAILED", filepath.Join(fixture, "failed"))
@@ -4772,7 +4773,7 @@ exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 	merge, err := gitConfigValue(t.Context(), ws.WorktreePath, "branch."+branch+".merge")
 	require.NoError(err, "the successful attempt must still track the PR head")
 	require.Equal("refs/heads/"+headBranch, merge)
-	_, exists, err := gitRefSHA(t.Context(), cloneDir, "refs/heads/"+syntheticPRWorktreeBranch(prNumber))
+	_, exists, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+syntheticPRWorktreeBranch(prNumber))
 	require.NoError(err)
 	require.False(exists, "the fresh fallback branch must be rolled back")
 }
@@ -4804,7 +4805,7 @@ func TestAddWorktreeFallbackContinuesPastNonCollisionFailures(t *testing.T) {
 				require.NoError(err)
 				fixture := t.TempDir()
 				script := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"branch." + synthetic + ".merge\" ]; then echo 'fatal: injected upstream failure' >&2; exit 1; fi\ndone\nexec \"" + realGit + "\" \"$@\"\n"
-				require.NoError(writeExecutable(filepath.Join(fixture, "git"), []byte(script)))
+				require.NoError(gitfixture.WriteExecutable(filepath.Join(fixture, "git"), []byte(script)))
 				t.Setenv("PATH", fixture+string(os.PathListSeparator)+os.Getenv("PATH"))
 			}
 			ws := &Workspace{
@@ -4821,7 +4822,7 @@ func TestAddWorktreeFallbackContinuesPastNonCollisionFailures(t *testing.T) {
 			require.Equal(synthetic+"-2", branch)
 			require.Equal(branch, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "branch", "--show-current"))))
 			if failure == "upstream write" {
-				_, exists, err := gitRefSHA(t.Context(), cloneDir, "refs/heads/"+synthetic)
+				_, exists, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+synthetic)
 				require.NoError(err)
 				require.False(exists, "the failed attempt's branch must be rolled back")
 			}
@@ -4903,7 +4904,7 @@ case " $* " in
 esac
 exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 `
-	require.NoError(writeExecutable(filepath.Join(fixture, "git"), []byte(script)))
+	require.NoError(gitfixture.WriteExecutable(filepath.Join(fixture, "git"), []byte(script)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("KENN_FORGE_TEST_CHECKOUT", ws.WorktreePath)
 	t.Setenv("KENN_FORGE_TEST_ATTEMPTS", attempts)
@@ -4995,7 +4996,7 @@ func TestAddWorktreeUniquifiesFallbackBranchWhenSyntheticNameTaken(t *testing.T)
 	assert.Equal(headSHA, gotSHA)
 	// Neither pre-existing branch may be moved or deleted to make room.
 	for _, existing := range []string{headBranch, takenBranch} {
-		sha, ok, err := gitRefSHA(t.Context(), cloneDir, "refs/heads/"+existing)
+		sha, ok, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+existing)
 		require.NoError(err)
 		require.True(ok, "pre-existing branch %q must survive", existing)
 		assert.Equal(divergentSHA, sha)
@@ -5138,12 +5139,12 @@ func TestAddWorktreeLocalBaseFetchesPullRefWhenHeadBranchDeleted(t *testing.T) {
 	runWorkspaceTestGit(t, remote, "update-ref", "-d", "refs/heads/"+branch)
 	runWorkspaceTestGit(t, remote, "update-server-info")
 	runWorkspaceTestGit(t, localRepo, "fetch", "--prune", "origin")
-	_, exists, err := gitRefSHA(
+	_, exists, err := worktreegit.RefSHA(
 		t.Context(), localRepo, "refs/remotes/origin/"+branch,
 	)
 	require.NoError(err)
 	require.False(exists)
-	_, exists, err = gitRefSHA(
+	_, exists, err = worktreegit.RefSHA(
 		t.Context(), localRepo,
 		fmt.Sprintf("refs/pull/%d/head", prNumber),
 	)
@@ -5360,7 +5361,7 @@ func TestAddPreferredWorktreeHeadRepoRouting(t *testing.T) {
 				originSHA, pullSHA := configureForkPRRefs(
 					t, cloneDir, branch, prNumber,
 				)
-				gotOriginSHA, exists, err := gitRefSHA(
+				gotOriginSHA, exists, err := worktreegit.RefSHA(
 					t.Context(), cloneDir, "refs/remotes/origin/"+branch,
 				)
 				require.NoError(t, err)
@@ -5654,7 +5655,7 @@ func TestRollbackWorktreeDeletesBranchWhenContextCanceled(t *testing.T) {
 
 	mgr.rollbackWorktree(ctx, cloneDir, ws, workspaceBranchUnknown)
 
-	_, exists, err := gitRefSHA(
+	_, exists, err := worktreegit.RefSHA(
 		t.Context(), cloneDir, "refs/heads/"+branch,
 	)
 	require.NoError(err)
@@ -5694,7 +5695,7 @@ func TestRollbackWorktreePreservesReplacementWithoutOwnershipMarker(t *testing.T
 	contents, err := os.ReadFile(filepath.Join(ws.WorktreePath, "replacement.txt"))
 	require.NoError(err)
 	assert.Equal("uncommitted replacement\n", string(contents))
-	branchSHA, exists, err := gitRefSHA(
+	branchSHA, exists, err := worktreegit.RefSHA(
 		t.Context(), cloneDir, "refs/heads/"+branch,
 	)
 	require.NoError(err)
@@ -6059,7 +6060,7 @@ func writeRecorderScript(t *testing.T) (scriptPath, recordPath string) {
 		"TMUX_RECORD=" + shellquote.Join(recordPath) + "\n" +
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
 		"exit 0\n"
-	require.NoError(t, writeExecutable(scriptPath, []byte(body)))
+	require.NoError(t, gitfixture.WriteExecutable(scriptPath, []byte(body)))
 	return scriptPath, recordPath
 }
 
@@ -6157,7 +6158,7 @@ func TestManagerApplyTmuxMouseUpdatesDedicatedServer(t *testing.T) {
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
 		`case "$*" in *list-sessions*) printf 'sess-A:kenn-forge:test-owner\n';; esac` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(tmuxPath, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(tmuxPath, []byte(body)))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
@@ -6181,7 +6182,7 @@ func TestManagerApplyTmuxGraphicsDisablesDedicatedServer(t *testing.T) {
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
 		`case "$*" in *list-sessions*) printf 'sess-A:kenn-forge:test-owner\n';; *list-panes*) printf 'pane-A\npane-B\n';; esac` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(tmuxPath, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(tmuxPath, []byte(body)))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
@@ -6213,7 +6214,7 @@ func TestManagerApplyTmuxGraphicsEnablesEveryOwnedCustomPane(t *testing.T) {
 		`printf '%%s\0' "$#" "$@" >> "$TMUX_RECORD"`+"\n"+
 		`case "$*" in *list-sessions*) printf 'owned:%s\nother:user-owned\n';; *list-panes*) printf 'pane-A\npane-B\n';; esac`+"\n"+
 		"exit 0\n", shellquote.Join(record), mgr.TmuxOwnerMarker())
-	require.NoError(writeExecutable(tmuxPath, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(tmuxPath, []byte(body)))
 
 	require.NoError(mgr.ApplyTmuxGraphics(t.Context()))
 
@@ -6236,7 +6237,7 @@ func TestManagerApplyTmuxGraphicsAttemptsEveryPaneAfterFailure(t *testing.T) {
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
 		`case "$*" in *list-sessions*) printf 'sess-A:\n';; *list-panes*) printf 'pane-A\npane-B\n';; *'-t pane-A'*) exit 1;; esac` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(tmuxPath, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(tmuxPath, []byte(body)))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
@@ -6461,7 +6462,7 @@ func TestManagerDeleteAllowsMissingTmuxSession(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	repoID := seedRepo(t, d, "github.com", "acme", "widget")
@@ -6570,7 +6571,7 @@ func TestManagerDeleteFailsWhenTmuxKillFails(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	repoID := seedRepo(t, d, "github.com", "acme", "widget")
@@ -6654,7 +6655,7 @@ func TestManagerDeleteTreatsTmuxServerExitDuringKillAsGone(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	repoID := seedRepo(t, d, "github.com", "acme", "widget")
@@ -6756,7 +6757,7 @@ func TestManagerReapOrphanTmuxSessionsKillsUnknownManagedSessions(t *testing.T) 
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 	mgr.SetTmuxCommand([]string{script, "wrap"})
 
 	live := &Workspace{
@@ -6881,7 +6882,7 @@ func TestManagerReapOrphanTmuxSessionsKeepsStoredRuntimeSessions(
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 	mgr.SetTmuxCommand([]string{script, "wrap"})
 
 	require.NoError(mgr.ReapOrphanTmuxSessions(t.Context()))
@@ -6929,7 +6930,7 @@ func TestManagerPruneMissingTmuxSessionsRemovesStaleRecords(
 		`  if [ "$a" = "has-session" ]; then echo "can't find session" >&2; exit 1; fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7064,7 +7065,7 @@ func TestManagerTmuxSessionListSurvivesTmux36Sanitization(t *testing.T) {
 		`  fi` + "\n" +
 		`done` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 	mgr.SetTmuxCommand([]string{script, "wrap"})
 	ctx := t.Context()
 
@@ -7238,7 +7239,7 @@ func TestManagerCleanupTmuxSessionKillsRuntimeSessionsForWorkspace(
 		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7321,7 +7322,7 @@ func TestManagerCleanupTmuxSessionPreservesStoredRowsAfterRuntimeKillFailure(
 		`  esac` + "\n" +
 		`fi` + "\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7461,7 +7462,7 @@ func TestManagerForgetRuntimeSessionAfterExitKeepsLiveTmuxSession(
 		`  exit 1` + "\n" +
 		`fi` + "\n" +
 		`exit 0` + "\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 	mgr.SetTmuxCommand([]string{script})
 
 	require.NoError(os.WriteFile(existsFile, []byte("1"), 0o644))
@@ -7504,7 +7505,7 @@ func TestManagerRequestRetrySkipsGitCleanupWhenCloneMissing(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7746,7 +7747,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7816,7 +7817,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7893,7 +7894,7 @@ func TestManagerEnsureTmuxPropagatesNon1ExitCode(t *testing.T) {
 	// exit 127 mimics "command not found" — a common wrapper failure
 	// signal that is NOT tmux's own "session missing" response.
 	body := "#!/bin/sh\nexit 127\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7917,7 +7918,7 @@ func TestManagerEnsureTmuxPropagatesExit1NonTmuxError(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-tmux")
 	body := "#!/bin/sh\necho 'wrapper blew up' >&2\nexit 1\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7944,7 +7945,7 @@ func TestManagerEnsureTmuxIgnoresAbsencePhraseOnStdout(t *testing.T) {
 		`echo "can't find session: sim"` + "\n" + // stdout only
 		`echo "real failure" >&2` + "\n" +
 		"exit 1\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -8193,7 +8194,7 @@ func TestFailedWorktreeAddPreservesConcurrentlyChangedBranch(t *testing.T) {
 	require.NoError(err)
 	fakeDir := t.TempDir()
 	fakeGit := filepath.Join(fakeDir, "git")
-	require.NoError(writeExecutable(fakeGit, []byte(`#!/bin/sh
+	require.NoError(gitfixture.WriteExecutable(fakeGit, []byte(`#!/bin/sh
 set -eu
 case " $* " in
   *" worktree add "*)
@@ -8213,7 +8214,7 @@ exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 	mgr := newTestManager(t, openTestDB(t), t.TempDir())
 	_, err = createTestWorkspace(mgr, t.Context(), cloneDir, &Workspace{ID: "workspace-a", WorktreePath: filepath.Join(t.TempDir(), "worktree")}, managed.CreateWorktreeOptions{Branch: branch, BaseRef: "main", Mode: managed.CheckoutNewBranch})
 	require.Error(err)
-	branchSHA, exists, err := gitRefSHA(
+	branchSHA, exists, err := worktreegit.RefSHA(
 		t.Context(), cloneDir, "refs/heads/"+branch,
 	)
 	require.NoError(err)

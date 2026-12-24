@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
@@ -85,7 +86,7 @@ func newForkPullRefFixture(t *testing.T) *forkPullRefFixture {
 	ws, err := mgr.CreateFromLaunchSpec(t.Context(), spec)
 	require.NoError(err)
 	require.NoError(mgr.Setup(t.Context(), ws))
-	_, hasUpstream, err := WorktreeDivergence(t.Context(), ws.WorktreePath)
+	_, hasUpstream, err := worktreegit.UpstreamDivergence(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	require.False(hasUpstream, "a fork head must stay untracked")
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "user.email", "test@test.com")
@@ -126,9 +127,9 @@ func (f *forkPullRefFixture) setProviderHead(t *testing.T, sha string) {
 	require.NoError(t, err)
 }
 
-func (f *forkPullRefFixture) divergence(t *testing.T) Divergence {
+func (f *forkPullRefFixture) divergence(t *testing.T) worktreegit.Divergence {
 	t.Helper()
-	div, ok, err := WorktreeDivergenceFromRef(t.Context(), f.ws.WorktreePath, f.pullRef)
+	div, ok, err := worktreegit.DivergenceFromRef(t.Context(), f.ws.WorktreePath, f.pullRef)
 	require.NoError(t, err)
 	require.True(t, ok)
 	return div
@@ -145,11 +146,11 @@ func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
 	observer := NewPushedHeadObserver(f.db, f.mgr, PRMonitorOptions{LaunchSpecs: f.mgr})
 
 	pushed := f.pushFromWorkspace(t)
-	require.Equal(Divergence{Ahead: 1}, f.divergence(t), "the stale ref reports the push as unpushed")
+	require.Equal(worktreegit.Divergence{Ahead: 1}, f.divergence(t), "the stale ref reports the push as unpushed")
 
 	f.setProviderHead(t, pushed)
 	assert.Equal([]string{f.ws.ID}, runHeadRefPass(t, observer))
-	assert.Equal(Divergence{}, f.divergence(t))
+	assert.Equal(worktreegit.Divergence{}, f.divergence(t))
 
 	// Another maintainer pushes to the same PR from their own checkout.
 	other := filepath.Join(gitfixture.ScratchDir(t), "other")
@@ -165,7 +166,7 @@ func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
 
 	f.setProviderHead(t, otherHead)
 	assert.Equal([]string{f.ws.ID}, runHeadRefPass(t, observer))
-	assert.Equal(Divergence{Behind: 1}, f.divergence(t))
+	assert.Equal(worktreegit.Divergence{Behind: 1}, f.divergence(t))
 }
 
 // A daemon that must authenticate provider Git fails the refresh closed when
@@ -180,7 +181,7 @@ func TestRefreshWorkspaceMergeRequestHeadRefRequiresConfiguredCredential(t *test
 	err := f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), f.ws)
 
 	require.ErrorIs(err, gitclone.ErrCredentialUnavailable)
-	require.Equal(Divergence{Ahead: 1}, f.divergence(t))
+	require.Equal(worktreegit.Divergence{Ahead: 1}, f.divergence(t))
 }
 
 // A repository rename leaves the managed clone's origin on the old route.
@@ -212,7 +213,7 @@ func TestRefreshWorkspaceMergeRequestHeadRefRetargetsRenamedOrigin(t *testing.T)
 
 	require.NoError(f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws))
 
-	assert.Equal(Divergence{}, f.divergence(t))
+	assert.Equal(worktreegit.Divergence{}, f.divergence(t))
 	originURLs, err := gitConfigValues(t.Context(), f.cloneDir, "remote.origin.url")
 	require.NoError(err)
 	assert.Equal([]string{renamedURL}, originURLs)

@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
@@ -27,7 +29,7 @@ func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
 	branch := "feature/saved-work"
 	runWorkspaceTestGit(t, clone, "worktree", "add", path, "-b", branch, "HEAD")
 	runWorkspaceTestGit(t, path, "commit", "--allow-empty", "-m", "saved work")
-	before, ok, err := gitRefSHA(ctx, path, "HEAD")
+	before, ok, err := worktreegit.RefSHA(ctx, path, "HEAD")
 	require.NoError(err)
 	require.True(ok)
 	require.NoError(os.WriteFile(filepath.Join(path, "notes.txt"), []byte("unfinished work"), 0o600))
@@ -46,7 +48,7 @@ func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
 	require.Len(sessions, 1)
 	assert.Equal("saved-agent", sessions[0].SessionKey)
 	assert.FileExists(filepath.Join(path, "notes.txt"))
-	after, ok, err := gitRefSHA(ctx, clone, "refs/heads/"+branch)
+	after, ok, err := worktreegit.RefSHA(ctx, clone, "refs/heads/"+branch)
 	require.NoError(err)
 	assert.True(ok)
 	assert.Equal(before, after)
@@ -63,13 +65,13 @@ func TestIssueRecoveryChecksOutExistingBranchWithSavedCommits(t *testing.T) {
 	old := filepath.Join(t.TempDir(), "old")
 	runWorkspaceTestGit(t, clone, "worktree", "add", old, "-b", branch, "HEAD")
 	runWorkspaceTestGit(t, old, "commit", "--allow-empty", "-m", "saved work")
-	before, _, err := gitRefSHA(t.Context(), old, "HEAD")
+	before, _, err := worktreegit.RefSHA(t.Context(), old, "HEAD")
 	require.NoError(err)
 	runWorkspaceTestGit(t, clone, "worktree", "remove", old)
 	ws := &Workspace{ID: "recover-branch", ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 7, GitHeadRef: branch, WorkspaceBranch: branch, WorktreePath: filepath.Join(t.TempDir(), "restored")}
 	_, err = addTestWorktree(mgr, t.Context(), workspaceGitDir{path: clone, remote: originRemoteName}, ws, workspaceGitFetchOptions{})
 	require.NoError(err)
-	after, _, err := gitRefSHA(t.Context(), ws.WorktreePath, "HEAD")
+	after, _, err := worktreegit.RefSHA(t.Context(), ws.WorktreePath, "HEAD")
 	require.NoError(err)
 	assert.Equal(t, before, after)
 }
@@ -92,14 +94,14 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 	seedWorkspaceBareCloneAt(t, clone)
 	configureOriginHeadForIssueWorkspace(t, clone)
 	runWorkspaceTestGit(t, clone, "branch", ws.GitHeadRef, "HEAD")
-	before, _, err := gitRefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
+	before, _, err := worktreegit.RefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
 	require.NoError(err)
 	_, _, err = mgr.addWorktree(t.Context(), workspaceGitDir{path: clone, remote: originRemoteName}, ws, workspaceGitFetchOptions{})
 	require.ErrorContains(err, "rename or delete that branch, then retry setup",
 		"initial setup must not adopt a colliding user branch")
 	_, err = mgr.Delete(t.Context(), ws.ID, true, nil)
 	require.NoError(err)
-	after, _, err := gitRefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
+	after, _, err := worktreegit.RefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
 	require.NoError(err)
 	assert.Equal(t, before, after)
 	assert.NoDirExists(t, ws.WorktreePath)
@@ -220,7 +222,7 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 	runWorkspaceTestGit(t, ws.WorktreePath, "add", "staged.txt")
 	require.NoError(os.RemoveAll(ws.WorktreePath))
 	tmux := filepath.Join(t.TempDir(), "tmux")
-	require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
+	require.NoError(gitfixture.WriteExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 	mgr.SetTmuxCommand([]string{tmux})
 	require.Error(mgr.Setup(ctx, ws))
 	assert.Equal(before, runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))
@@ -257,14 +259,14 @@ func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
 			ws.WorkspaceBranch = ""
 			require.NoError(database.UpdateWorkspaceBranch(ctx, ws.ID, ""))
 			tmux := filepath.Join(t.TempDir(), "tmux")
-			require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
+			require.NoError(gitfixture.WriteExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 			mgr.SetTmuxCommand([]string{tmux})
 			require.ErrorContains(mgr.Setup(ctx, ws), "tmux new-session")
 			assert.NoDirExists(ws.WorktreePath)
 			state, err := mgr.observeWorkspaceRegistration(ctx, localRepo, ws.WorktreePath)
 			require.NoError(err)
 			assert.Empty(state.GitDir)
-			_, exists, err := gitRefSHA(ctx, localRepo, "refs/heads/feature/thing")
+			_, exists, err := worktreegit.RefSHA(ctx, localRepo, "refs/heads/feature/thing")
 			require.NoError(err)
 			assert.Equal(adoptBranch, exists, "only the preexisting source branch should survive rollback")
 		})

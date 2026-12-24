@@ -1,13 +1,15 @@
 //go:build !unix
 
-package workspace
+package worktreegit
 
 import (
 	"errors"
 	"os"
 )
 
-func openRegularUntrackedFile(path string) (*os.File, os.FileInfo, error) {
+// OpenRegularFile opens path for reading and refuses symlinks and other
+// non-regular files.
+func OpenRegularFile(path string) (*os.File, os.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, nil, err
@@ -31,6 +33,6 @@ func openRegularUntrackedFile(path string) (*os.File, os.FileInfo, error) {
 	return file, info, nil
 }
 
-func openWorktreeFile(root *os.Root, path string) (*os.File, error) {
+func openRootedFile(root *os.Root, path string) (*os.File, error) {
 	return root.Open(path)
 }

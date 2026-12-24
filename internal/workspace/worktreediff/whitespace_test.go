@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"bytes"
@@ -127,19 +127,19 @@ func TestClassifyWhitespaceOnlyMatchesGit(t *testing.T) {
 			work := t.TempDir()
 			path := filepath.Join(work, "fixture.txt")
 
-			runWorkspaceTestGit(t, work, "init", "--initial-branch=main")
-			runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-			runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+			gitfixture.Run(t, work, "init", "--initial-branch=main")
+			gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+			gitfixture.Run(t, work, "config", "user.name", "Test")
 			require.NoError(os.WriteFile(path, []byte(tt.old), 0o644))
-			runWorkspaceTestGit(t, work, "add", "fixture.txt")
-			runWorkspaceTestGit(t, work, "commit", "-m", "fixture")
+			gitfixture.Run(t, work, "add", "fixture.txt")
+			gitfixture.Run(t, work, "commit", "-m", "fixture")
 			require.NoError(os.WriteFile(path, []byte(tt.new), 0o644))
 			_, _, gitErr := gitsafe.Runner().Run(
 				t.Context(), work, nil,
 				"diff", "--quiet", "-w", "HEAD", "--", "fixture.txt",
 			)
-			diff, ok, err := WorktreeDiff(
-				t.Context(), work, WorktreeDiffBaseHead, false,
+			diff, ok, err := Diff(
+				t.Context(), work, BaseHead, false,
 			)
 			require.NoError(err)
 			require.True(ok)
@@ -157,12 +157,12 @@ func TestClassifyWorkspaceWhitespaceOnlyChecksWholeFileAcrossHunks(t *testing.T)
 	path := filepath.Join(work, "fixture.txt")
 	oldContent := "first\n value\nmiddle\nlast\n"
 	newContent := "first\n\tvalue\nmiddle\nlast\n"
-	runWorkspaceTestGit(t, work, "init", "--initial-branch=main")
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	gitfixture.Run(t, work, "init", "--initial-branch=main")
+	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, work, "config", "user.name", "Test")
 	require.NoError(os.WriteFile(path, []byte(oldContent), 0o644))
-	runWorkspaceTestGit(t, work, "add", "fixture.txt")
-	runWorkspaceTestGit(t, work, "commit", "-m", "fixture")
+	gitfixture.Run(t, work, "add", "fixture.txt")
+	gitfixture.Run(t, work, "commit", "-m", "fixture")
 	require.NoError(os.WriteFile(path, []byte(newContent), 0o644))
 	files := []gitclone.DiffFile{{
 		Path: "fixture.txt", Status: "modified",
@@ -193,7 +193,7 @@ func TestWorktreeDiffDoesNotClassifyModeChangeAsWhitespaceOnly(t *testing.T) {
 
 	require.NoError(os.WriteFile(path, []byte("f1  \n"), 0o755))
 	require.NoError(os.Chmod(path, 0o755))
-	diff, ok, err := WorktreeDiff(t.Context(), work, WorktreeDiffBaseHead, false)
+	diff, ok, err := Diff(t.Context(), work, BaseHead, false)
 
 	require.NoError(err)
 	require.True(ok)

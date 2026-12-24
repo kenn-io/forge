@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/devbox"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 )
@@ -112,7 +113,7 @@ func (m *Manager) validateExecutionIdentity(ctx context.Context, dir string, loc
 		{"user.email", m.executionWorker.CommitEmail},
 		{"user.useConfigOnly", "true"},
 	} {
-		out, err := procutil.Output(ctx, workspaceGitCommand(ctx, dir, "config", "--get", setting.key), "git subprocess capacity")
+		out, err := procutil.Output(ctx, worktreegit.Command(ctx, dir, "config", "--get", setting.key), "git subprocess capacity")
 		if err != nil || strings.TrimSpace(string(out)) != setting.value {
 			return fmt.Errorf("%w: %s must match the enrolled developer", ErrExecutionIdentity, setting.key)
 		}
@@ -125,8 +126,8 @@ func (m *Manager) ExecutionPushState(ctx context.Context, summary *WorkspaceSumm
 	if !m.executionWorker.Enabled || summary == nil || summary.Status != "ready" {
 		return nil
 	}
-	upstream, err := currentBranchUpstream(ctx, summary.WorktreePath)
-	if err != nil || !m.executionPushRemote(ctx, summary, upstream.remote) {
+	upstream, err := worktreegit.CurrentUpstream(ctx, summary.WorktreePath)
+	if err != nil || !m.executionPushRemote(ctx, summary, upstream.Remote) {
 		return nil
 	}
 	out, err := gitOutput(ctx, summary.WorktreePath, "rev-parse", "HEAD", "@{upstream}")
@@ -137,7 +138,7 @@ func (m *Manager) ExecutionPushState(ctx context.Context, summary *WorkspaceSumm
 	if len(refs) != 2 {
 		return nil
 	}
-	return &devbox.PushState{Repository: summary.RepoOwner + "/" + summary.RepoName, Branch: upstream.branch, OID: refs[0], Pushed: refs[0] == refs[1]}
+	return &devbox.PushState{Repository: summary.RepoOwner + "/" + summary.RepoName, Branch: upstream.Branch, OID: refs[0], Pushed: refs[0] == refs[1]}
 }
 
 // executionPushRemote reports whether pushes to remote go to the workspace's

@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"os"
@@ -46,13 +46,13 @@ func TestStagingUntrackedFileKeepsDiffAndTotals(t *testing.T) {
 			repo.Write(t, "added.dat", tt.content)
 
 			measure := func() (gitclone.DiffFile, int) {
-				resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{WorktreePath: repo.Dir})
+				resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{WorktreePath: repo.Dir})
 				require.NoError(err)
 				require.True(ok)
-				diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+				diff, err := PrepareSnapshot(t.Context(), resolved)
 				require.NoError(err)
 				require.Len(diff.Files, 1)
-				added, _, ok, err := WorktreeDiffTotals(t.Context(), repo.Dir, "main")
+				added, _, ok, err := Totals(t.Context(), repo.Dir, "main")
 				require.NoError(err)
 				require.True(ok)
 				return diff.Files[0], added
@@ -83,7 +83,7 @@ func TestHideWhitespaceKeepsBlankUntrackedFileMarkedBinary(t *testing.T) {
 	repo.Write(t, "blank.dat", " \n\n")
 	repo.Write(t, "blank.txt", " \n\n")
 
-	diff, ok, err := WorktreeDiff(t.Context(), repo.Dir, WorktreeDiffBaseHead, true)
+	diff, ok, err := Diff(t.Context(), repo.Dir, BaseHead, true)
 
 	require.NoError(err)
 	require.True(ok)
@@ -106,14 +106,14 @@ func TestStagingUntrackedSymlinkKeepsPatch(t *testing.T) {
 	const want = "diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n" +
 		"@@ -0,0 +1 @@\n+target.txt\n\\ No newline at end of file\n"
 
-	untracked, ok, err := WorktreeDiff(t.Context(), repo.Dir, WorktreeDiffBaseHead, false)
+	untracked, ok, err := Diff(t.Context(), repo.Dir, BaseHead, false)
 	require.NoError(err)
 	require.True(ok)
 	require.Len(untracked.Files, 1)
 	assert.Equal(t, want, untracked.Files[0].Patch)
 
 	repo.Stage(t, "link")
-	staged, ok, err := WorktreeDiff(t.Context(), repo.Dir, WorktreeDiffBaseHead, false)
+	staged, ok, err := Diff(t.Context(), repo.Dir, BaseHead, false)
 	require.NoError(err)
 	require.True(ok)
 	require.Len(staged.Files, 1)
@@ -129,7 +129,7 @@ func TestDiffAttributesDoesNotRunFsmonitor(t *testing.T) {
 	hookDir := t.TempDir()
 	marker := filepath.Join(hookDir, "ran")
 	hook := filepath.Join(hookDir, "fsmonitor")
-	require.NoError(writeExecutable(hook, []byte("#!/bin/sh\necho ran > \""+marker+"\"\nexit 1\n")))
+	require.NoError(gitfixture.WriteExecutable(hook, []byte("#!/bin/sh\necho ran > \""+marker+"\"\nexit 1\n")))
 	gitfixture.Run(t, repo.Dir, "config", "core.fsmonitor", hook)
 
 	attributes, err := diffAttributes(t.Context(), repo.Dir, []string{"added.dat"})

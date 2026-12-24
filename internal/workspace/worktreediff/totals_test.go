@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"os"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 // setupDiffTotalsRepo builds a remote + clone whose `feature` branch is one
@@ -18,24 +19,24 @@ func setupDiffTotalsRepo(t *testing.T) string {
 	remote := filepath.Join(root, "remote.git")
 	work := filepath.Join(root, "work")
 
-	runWorkspaceTestGit(t, root, "init", "--bare", "--initial-branch=main", remote)
-	runWorkspaceTestGit(t, root, "clone", remote, work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	gitfixture.Run(t, root, "init", "--bare", "--initial-branch=main", remote)
+	gitfixture.Run(t, root, "clone", remote, work)
+	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, work, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(
 		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "base")
+	gitfixture.Run(t, work, "push", "origin", "main")
 
-	runWorkspaceTestGit(t, work, "checkout", "-b", "feature")
+	gitfixture.Run(t, work, "checkout", "-b", "feature")
 	require.NoError(t, os.WriteFile(
 		filepath.Join(work, "feature.txt"), []byte("a\nb\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, work, "push", "-u", "origin", "feature")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "feature commit")
+	gitfixture.Run(t, work, "push", "-u", "origin", "feature")
 	return work
 }
 
@@ -50,7 +51,7 @@ func TestWorktreeDiffTotalsWholeBranchAgainstDefault(t *testing.T) {
 		filepath.Join(work, "base.txt"), []byte("base\nextra\n"), 0o644,
 	))
 
-	added, removed, ok, err := WorktreeDiffTotals(t.Context(), work, "main")
+	added, removed, ok, err := Totals(t.Context(), work, "main")
 	require.NoError(err)
 	require.True(ok)
 	require.Equal(3, added, "feature.txt (2) + base.txt extra line (1)")
@@ -61,9 +62,9 @@ func TestWorktreeDiffTotalsCleanDefaultBranchIsZero(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	work := setupDiffTotalsRepo(t)
-	runWorkspaceTestGit(t, work, "checkout", "main")
+	gitfixture.Run(t, work, "checkout", "main")
 
-	added, removed, ok, err := WorktreeDiffTotals(t.Context(), work, "main")
+	added, removed, ok, err := Totals(t.Context(), work, "main")
 	require.NoError(err)
 	require.True(ok, "a clean default-branch worktree still resolves a base")
 	require.Equal(0, added)
@@ -80,7 +81,7 @@ func TestWorktreeDiffTotalsNoDefaultBranchCountsWorkingTreeOnly(t *testing.T) {
 		filepath.Join(work, "base.txt"), []byte("base\nworking\n"), 0o644,
 	))
 
-	added, removed, ok, err := WorktreeDiffTotals(t.Context(), work, "")
+	added, removed, ok, err := Totals(t.Context(), work, "")
 	require.NoError(err)
 	require.True(ok)
 	require.Equal(1, added, "only the uncommitted base.txt line")
@@ -92,26 +93,26 @@ func TestWorktreeDiffTotalsUnrelatedHistoryUsesEmptyTree(t *testing.T) {
 	require := require.New(t)
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	gitfixture.Run(t, root, "init", "--initial-branch=main", work)
+	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, work, "config", "user.name", "Test")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "base")
 
 	// An orphan branch shares no merge base with main, so the totals fall back
 	// to the empty tree and count the whole orphan checkout.
-	runWorkspaceTestGit(t, work, "checkout", "--orphan", "fresh")
-	runWorkspaceTestGit(t, work, "rm", "-rf", ".")
+	gitfixture.Run(t, work, "checkout", "--orphan", "fresh")
+	gitfixture.Run(t, work, "rm", "-rf", ".")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "only.txt"), []byte("x\ny\nz\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "orphan")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "orphan")
 
-	added, removed, ok, err := WorktreeDiffTotals(t.Context(), work, "main")
+	added, removed, ok, err := Totals(t.Context(), work, "main")
 	require.NoError(err)
 	require.True(ok)
 	require.Equal(3, added, "the whole orphan checkout counts against the empty tree")
@@ -121,7 +122,7 @@ func TestWorktreeDiffTotalsUnrelatedHistoryUsesEmptyTree(t *testing.T) {
 func TestWorktreeDiffTotalsMissingDirIsNotAnError(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	added, removed, ok, err := WorktreeDiffTotals(
+	added, removed, ok, err := Totals(
 		t.Context(), filepath.Join(t.TempDir(), "gone"), "main",
 	)
 	require.NoError(err, "a missing worktree is a normal not-sampled outcome")
@@ -132,7 +133,7 @@ func TestWorktreeDiffTotalsMissingDirIsNotAnError(t *testing.T) {
 
 func TestWorktreeDiffTotalsEmptyDirErrors(t *testing.T) {
 	t.Parallel()
-	_, _, ok, err := WorktreeDiffTotals(t.Context(), "", "main")
+	_, _, ok, err := Totals(t.Context(), "", "main")
 	require.Error(t, err)
 	require.False(t, ok)
 }

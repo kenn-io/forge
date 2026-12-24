@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"context"
@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 const emptyTreeSHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-// WorktreeCommitsAgainstMergeTarget returns first-parent commits on the
+// CommitsAgainstMergeTarget returns first-parent commits on the
 // checked-out workspace branch that are not reachable from the merge target.
-func WorktreeCommitsAgainstMergeTarget(
+func CommitsAgainstMergeTarget(
 	ctx context.Context,
 	dir string,
 	targetBranch string,
@@ -31,7 +32,7 @@ func worktreeCommits(
 	baseRef string,
 	headRef string,
 ) ([]gitclone.Commit, error) {
-	out, err := worktreeGitOutput(ctx, dir,
+	out, err := worktreegit.Output(ctx, dir,
 		"log",
 		"--first-parent",
 		// The worktree's own configuration can name another output encoding.
@@ -45,12 +46,12 @@ func worktreeCommits(
 	return gitclone.ParseCommitLog(out)
 }
 
-func WorktreeParentOf(
+func ParentOf(
 	ctx context.Context,
 	dir string,
 	sha string,
 ) (string, error) {
-	out, err := worktreeGitOutput(ctx, dir,
+	out, err := worktreegit.Output(ctx, dir,
 		"rev-list", "--parents", "-n", "1", sha,
 	)
 	if err != nil {

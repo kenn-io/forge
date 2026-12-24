@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -440,15 +441,15 @@ func renderAgentInstructionFile(worktreePath, relPath string, ctx AgentContext) 
 }
 
 func readRepositoryAgentInstructions(worktreePath string) []byte {
-	opened, err := openWorktreePath(worktreePath, "AGENTS.md")
-	if err != nil || opened.file == nil {
+	opened, err := worktreegit.OpenPath(worktreePath, "AGENTS.md")
+	if err != nil || opened.File == nil {
 		return nil
 	}
-	defer opened.file.Close()
-	if opened.info.Size() > maxRepositoryAgentInstructionsBytes {
+	defer opened.File.Close()
+	if opened.Info.Size() > maxRepositoryAgentInstructionsBytes {
 		return nil
 	}
-	content, err := io.ReadAll(io.LimitReader(opened.file, maxRepositoryAgentInstructionsBytes+1))
+	content, err := io.ReadAll(io.LimitReader(opened.File, maxRepositoryAgentInstructionsBytes+1))
 	if err != nil || len(content) > maxRepositoryAgentInstructionsBytes {
 		return nil
 	}
@@ -461,21 +462,21 @@ func readRepositoryAgentInstructions(worktreePath string) []byte {
 // without the marker are user-owned and must not be touched.
 func generatedFileWritable(worktreePath, relPath string) (bool, error) {
 	path := filepath.Join(worktreePath, relPath)
-	opened, err := openWorktreePath(worktreePath, relPath)
+	opened, err := worktreegit.OpenPath(worktreePath, relPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
-	if errors.Is(err, errWorktreePathNotRegular) {
+	if errors.Is(err, worktreegit.ErrPathNotRegular) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("inspect generated context file %s: %w", path, err)
 	}
-	if opened.file == nil {
+	if opened.File == nil {
 		return false, nil
 	}
-	defer opened.file.Close()
-	content, err := io.ReadAll(io.LimitReader(opened.file, generatedAgentContextMarkerReadLimit()))
+	defer opened.File.Close()
+	content, err := io.ReadAll(io.LimitReader(opened.File, generatedAgentContextMarkerReadLimit()))
 	if err != nil {
 		return false, fmt.Errorf("read generated context file %s: %w", path, err)
 	}

@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"testing"
@@ -23,14 +23,14 @@ func TestWorktreeDiffCopyDetection(t *testing.T) {
 		{Path: "copy.txt", OldPath: "copy.txt", Status: "added", Additions: 3, Hunks: []gitclone.Hunk{}},
 	}
 	for _, hideWhitespace := range []bool{false, true} {
-		files, ok, err := WorktreeDiffFiles(t.Context(), repo.Dir, WorktreeDiffBaseHead, hideWhitespace)
+		files, ok, err := Files(t.Context(), repo.Dir, BaseHead, hideWhitespace)
 		require.NoError(t, err)
 		require.True(t, ok)
 		for i := range files {
 			files[i].Raw = gitclone.RawEntry{}
 		}
 		assert.Equal(want, files)
-		result, ok, err := WorktreeDiff(t.Context(), repo.Dir, WorktreeDiffBaseHead, hideWhitespace)
+		result, ok, err := Diff(t.Context(), repo.Dir, BaseHead, hideWhitespace)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Len(t, result.Files, 1)
@@ -42,7 +42,7 @@ func TestWorktreeDiffCopyDetection(t *testing.T) {
 		}
 		assert.Equal(want, result.Files)
 	}
-	added, removed, ok, err := WorktreeDiffTotals(t.Context(), repo.Dir, "")
+	added, removed, ok, err := Totals(t.Context(), repo.Dir, "")
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(3, added)

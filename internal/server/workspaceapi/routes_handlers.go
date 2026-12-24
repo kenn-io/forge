@@ -25,6 +25,8 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/worktreediff"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -223,7 +225,7 @@ type refreshWorkspaceOutput = httpapi.BodyOutput[workspaceResponse]
 
 type workspaceDiffRequest struct {
 	Summary           *db.WorkspaceSummary
-	Base              workspace.WorktreeDiffBase
+	Base              worktreediff.Base
 	MergeTargetBranch string
 	FromSHA           string
 	ToSHA             string
@@ -1498,7 +1500,7 @@ func (s *Handler) getWorkspaceCommits(
 	defer pushWG.Wait()
 	defer cancelPush()
 	pushWG.Go(func() {
-		unpushed, hasUpstream, pushErr = workspace.WorktreeUnpushedSHAs(
+		unpushed, hasUpstream, pushErr = worktreegit.UnpushedSHAs(
 			pushCtx, req.Summary.WorktreePath,
 		)
 	})
@@ -1600,7 +1602,7 @@ func (s *Handler) watchWorkspaceDiff(
 	ctx context.Context,
 	input *watchWorkspaceDiffInput,
 ) (*watchWorkspaceDiffOutput, error) {
-	req, err := s.workspaceDiffRequest(ctx, input.ID, string(workspace.WorktreeDiffBaseHead))
+	req, err := s.workspaceDiffRequest(ctx, input.ID, string(worktreediff.BaseHead))
 	if err != nil {
 		return nil, err
 	}
@@ -1766,7 +1768,7 @@ func (s *Handler) getWorkspaceFilePreview(
 		if len(matching) == 0 {
 			err = gitclone.ErrNotFound
 		} else {
-			content, err = workspace.ReadDiffSnapshotFile(
+			content, err = worktreediff.ReadSnapshotFile(
 				ctx, snapshot.Resolved, matching[0], side, maxFilePreviewBytes,
 			)
 		}
@@ -1831,14 +1833,14 @@ func (s *Handler) workspaceDiffRequest(
 		)
 	}
 
-	base := workspace.WorktreeDiffBase(baseInput)
+	base := worktreediff.Base(baseInput)
 	if base == "" {
-		base = workspace.WorktreeDiffBaseHead
+		base = worktreediff.BaseHead
 	}
 	switch base {
-	case workspace.WorktreeDiffBaseHead, workspace.WorktreeDiffBasePushed:
+	case worktreediff.BaseHead, worktreediff.BasePushed:
 		return workspaceDiffRequest{Summary: summary, Base: base}, nil
-	case workspace.WorktreeDiffBaseMergeTarget:
+	case worktreediff.BaseMergeTarget:
 		targetBranch, ok, err := s.workspaceMergeTargetBranch(ctx, summary)
 		if err != nil {
 			return workspaceDiffRequest{}, err
@@ -1868,7 +1870,7 @@ func (s *Handler) workspaceDiffCacheKey(
 ) workspaceDiffLogicalKey {
 	return workspaceDiffLogicalKey{
 		WorkspaceID: req.Summary.ID,
-		Spec: workspace.DiffSnapshotSpec{
+		Spec: worktreediff.SnapshotSpec{
 			WorktreePath:      req.Summary.WorktreePath,
 			Base:              req.Base,
 			MergeTargetBranch: req.MergeTargetBranch,
@@ -1890,7 +1892,7 @@ func (s *Handler) SelectWorkspaceDiff(workspaceID string) func() {
 		workspaceID,
 		func(ctx context.Context) (workspaceDiffLogicalKey, error) {
 			req, err := s.workspaceDiffRequest(
-				ctx, workspaceID, string(workspace.WorktreeDiffBaseHead),
+				ctx, workspaceID, string(worktreediff.BaseHead),
 			)
 			if err != nil {
 				return workspaceDiffLogicalKey{}, err
@@ -1925,7 +1927,7 @@ func (s *Handler) workspaceCommits(
 	if err != nil || !ok {
 		return nil, ok, err
 	}
-	return workspace.WorktreeCommitsAgainstMergeTarget(
+	return worktreediff.CommitsAgainstMergeTarget(
 		ctx,
 		req.Summary.WorktreePath,
 		targetBranch,
@@ -1951,7 +1953,7 @@ func (s *Handler) applyWorkspaceDiffScope(
 		if _, err := s.validateWorkspaceSHAs(ctx, *req, commit); err != nil {
 			return err
 		}
-		parent, err := workspace.WorktreeParentOf(
+		parent, err := worktreediff.ParentOf(
 			ctx, req.Summary.WorktreePath, commit,
 		)
 		if err != nil {
@@ -1971,7 +1973,7 @@ func (s *Handler) applyWorkspaceDiffScope(
 				"invalid range: 'from' must be older than or equal to 'to'",
 			)
 		}
-		parent, err := workspace.WorktreeParentOf(
+		parent, err := worktreediff.ParentOf(
 			ctx, req.Summary.WorktreePath, from,
 		)
 		if err != nil {
@@ -2092,7 +2094,7 @@ func (s *Handler) workspaceMergeTargetBranch(
 func workspaceDiffBaseUnavailable(
 	req workspaceDiffRequest,
 ) error {
-	if req.Base == workspace.WorktreeDiffBaseMergeTarget {
+	if req.Base == worktreediff.BaseMergeTarget {
 		return httpapi.NotFound(httpapi.CodeNotFound,
 			"workspace merge target branch not available", nil)
 	}
@@ -2611,7 +2613,7 @@ func applyWorktreeDivergence(
 	probeCtx, cancel := context.WithTimeout(ctx, worktreeDivergenceTimeout)
 	defer cancel()
 
-	div, ok, err := workspace.WorktreeDivergence(probeCtx, worktreePath)
+	div, ok, err := worktreegit.UpstreamDivergence(probeCtx, worktreePath)
 	if err != nil {
 		slog.Debug(
 			"worktree divergence probe failed",
@@ -2656,7 +2658,7 @@ func applyPullRequestHeadDivergence(
 	headRef := platform.MergeRequestHeadRef(
 		platform.Kind(summary.Platform), summary.ItemNumber,
 	)
-	div, ok, err := workspace.WorktreeDivergenceFromRef(
+	div, ok, err := worktreegit.DivergenceFromRef(
 		ctx, summary.WorktreePath, headRef,
 	)
 	if err != nil {

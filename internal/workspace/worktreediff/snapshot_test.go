@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"context"
@@ -20,14 +20,14 @@ func TestResolveDiffSnapshotSpec(t *testing.T) {
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(WorktreeDiffBaseHead, resolved.Base)
+	assert.Equal(BaseHead, resolved.Base)
 	assert.Equal("HEAD", resolved.BaseRef)
 	assert.Len(resolved.BaseOID, 40)
 	assert.Len(resolved.HeadOID, 40)
@@ -38,22 +38,22 @@ func TestResolveDiffSnapshotSpec(t *testing.T) {
 func TestFingerprintDiffSnapshotDetectsSameCommitCheckout(t *testing.T) {
 	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(t, err)
 
-	runWorkspaceTestGit(t, work, "checkout", "-b", "other")
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	gitfixture.Run(t, work, "checkout", "-b", "other")
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(t, err)
 	assert.NotEqual(t, first, second)
 
-	runWorkspaceTestGit(t, work, "checkout", "--detach")
-	detached, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	gitfixture.Run(t, work, "checkout", "--detach")
+	detached, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(t, err)
 	assert.NotEqual(t, second, detached)
 }
@@ -65,17 +65,17 @@ func TestFingerprintDiffSnapshotDetectsDirtyContentWithoutSizeChange(t *testing.
 	path := filepath.Join(work, "f.txt")
 
 	require.NoError(os.WriteFile(path, []byte("a1\n"), 0o644))
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 	require.NoError(err)
 	require.True(ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 
 	require.NoError(os.WriteFile(path, []byte("b1\n"), 0o644))
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	assert.NotEqual(t, first, second)
 }
@@ -99,17 +99,17 @@ func TestFingerprintDiffSnapshotDetectsUntrackedContentChange(t *testing.T) {
 	path := filepath.Join(work, "new.txt")
 
 	require.NoError(os.WriteFile(path, []byte("a1\n"), 0o644))
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 	require.NoError(err)
 	require.True(ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 
 	require.NoError(os.WriteFile(path, []byte("b1\n"), 0o644))
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	assert.NotEqual(t, first, second)
 }
@@ -130,7 +130,7 @@ func TestFingerprintDiffSnapshotIgnoresFilesBehindIntermediateSymlink(t *testing
 			require.NoError(os.MkdirAll(filepath.Join(outside, "deep"), 0o755))
 			require.NoError(os.RemoveAll(filepath.Join(repo.Dir, "nested")))
 			require.NoError(os.Symlink(outside, filepath.Join(repo.Dir, "nested")))
-			spec := DiffSnapshotSpec{WorktreePath: repo.Dir}
+			spec := SnapshotSpec{WorktreePath: repo.Dir}
 			if lastCommit {
 				spec.FromSHA = gitfixture.SHA(t, repo.Dir, "HEAD^")
 				spec.ToSHA = gitfixture.SHA(t, repo.Dir, "HEAD")
@@ -152,16 +152,16 @@ func TestFingerprintDiffSnapshotDetectsRepositoryAttributeChange(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("dirty\n"), 0o644))
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 	require.NoError(err)
 	require.True(ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 
-	gitDir := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "--git-dir")))
+	gitDir := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "--git-dir")))
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(work, gitDir)
 	}
@@ -171,7 +171,7 @@ func TestFingerprintDiffSnapshotDetectsRepositoryAttributeChange(t *testing.T) {
 		[]byte("*.txt linguist-generated\n"),
 		0o644,
 	))
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	assert.NotEqual(t, first, second)
 }
@@ -180,21 +180,21 @@ func TestFingerprintDiffSnapshotRangeIgnoresWorktree(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
-	from := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD^")))
-	to := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD")))
+	from := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD^")))
+	to := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD")))
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
 		FromSHA:      from,
 		ToSHA:        to,
 	})
 	require.NoError(err)
 	require.True(ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 
 	require.NoError(os.WriteFile(filepath.Join(work, "unrelated.txt"), []byte("dirty\n"), 0o644))
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	assert.Equal(t, first, second)
 }
@@ -204,26 +204,26 @@ func TestFingerprintDiffSnapshotRangeDetectsRepositoryAttributeChange(t *testing
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
-	from := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD^")))
-	to := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD")))
+	from := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD^")))
+	to := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD")))
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
 		FromSHA:      from,
 		ToSHA:        to,
 	})
 	require.NoError(err)
 	require.True(ok)
-	first, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	first, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 
-	gitDir := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "--git-dir")))
+	gitDir := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "--git-dir")))
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(work, gitDir)
 	}
 	require.NoError(os.MkdirAll(filepath.Join(gitDir, "info"), 0o755))
 	require.NoError(os.WriteFile(filepath.Join(gitDir, "info", "attributes"), []byte("*.txt linguist-generated\n"), 0o644))
-	second, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	second, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	assert.NotEqual(first, second)
 }
@@ -232,22 +232,22 @@ func TestPrepareDiffSnapshotRangeUsesCommittedAttributes(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
-	from := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD^")))
-	to := strings.TrimSpace(string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD")))
+	from := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD^")))
+	to := strings.TrimSpace(string(gitfixture.Run(t, work, "rev-parse", "HEAD")))
 	require.NoError(os.WriteFile(
 		filepath.Join(work, ".gitattributes"),
 		[]byte("*.txt linguist-generated\n"),
 		0o644,
 	))
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
 		FromSHA:      from,
 		ToSHA:        to,
 	})
 	require.NoError(err)
 	require.True(ok)
-	diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+	diff, err := PrepareSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	require.Len(diff.Files, 1)
 	assert.False(t, diff.Files[0].IsGenerated)
@@ -260,12 +260,12 @@ func TestReadDiffSnapshotFileRejectsIntermediateSymlink(t *testing.T) {
 	outside := t.TempDir()
 	require.NoError(os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret\n"), 0o600))
 	require.NoError(os.Symlink(outside, filepath.Join(worktree, "nested")))
-	resolved := ResolvedDiffSnapshotSpec{
+	resolved := ResolvedSnapshotSpec{
 		WorktreePath:     worktree,
 		IncludeUntracked: true,
 	}
 
-	content, err := ReadDiffSnapshotFile(
+	content, err := ReadSnapshotFile(
 		t.Context(), resolved, gitclone.DiffFile{Path: "nested/secret.txt", Status: "modified"}, "new", 1024,
 	)
 
@@ -280,13 +280,13 @@ func TestPrepareDiffSnapshotUsesResolvedInputs(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("f1  \n"), 0o644))
 
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{
 		WorktreePath: work,
-		Base:         WorktreeDiffBaseHead,
+		Base:         BaseHead,
 	})
 	require.NoError(err)
 	require.True(ok)
-	diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+	diff, err := PrepareSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	require.Len(diff.Files, 1)
 	assert.Equal("f.txt", diff.Files[0].Path)

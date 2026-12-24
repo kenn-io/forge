@@ -695,7 +695,7 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
             // Without a cursor the server only sends future changes.
             Effect.andThen(() =>
               options.waitedForVisibility && cursor === ""
-                ? notifyEvent(options.onEvent, { type: "reconnect.stale", payload: {} }).pipe(Effect.ignore)
+                ? runConsequence({ type: "reconnect.stale", payload: {} }).pipe(Effect.ignore)
                 : Effect.void,
             ),
           );

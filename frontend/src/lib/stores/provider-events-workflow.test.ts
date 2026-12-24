@@ -489,6 +489,29 @@ it.layer(ProviderEventsTest)("provider event checkpoint monotonicity", (it) => {
 });
 
 it.layer(ProviderEventsTest)("background tab catch-up", (it) => {
+  it.effect("reports a missing selected pull when the tab becomes visible", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const failures: ApiProblemError[] = [];
+      const missing = new ApiProblemError({
+        operation: "refresh selected pull",
+        problem: { code: "notFound", detail: "pull not found", title: "Not found", type: "about:blank" },
+      });
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          waitedForVisibility: true,
+          onEvent: (event) => (event.type === "reconnect.stale" ? Effect.fail(missing) : Effect.void),
+          onConsequenceFailure: (failure) => failures.push(failure),
+        }),
+      );
+      emitOpen(yield* probe.awaitSource);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(failures, [missing]);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+
   it.effect("keeps reading hub availability after a background tab fails to catch up", () =>
     Effect.gen(function* () {
       const probe = yield* ProviderEventsProbe;
@@ -510,6 +533,9 @@ it.layer(ProviderEventsTest)("background tab catch-up", (it) => {
       const source = yield* probe.awaitSource;
       emitOpen(source);
       assert.strictEqual((yield* Queue.take(events)).type, "reconnect.stale");
+      yield* TestClock.adjust("1 minute");
+      const retries = yield* Queue.takeAll(events);
+      assert.isTrue(retries.every((event) => event.type === "reconnect.stale"));
       emitFrame(source, "hub_connection_changed", { connected: false }, "4");
       assert.strictEqual((yield* Queue.take(events)).type, "hub_connection_changed");
       assert.isFalse(source.closed);

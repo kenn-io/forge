@@ -253,7 +253,7 @@
 
   // Saved choices for options the agent did not report this time.
   function unreportedOptions(draft: ActionDraft, probe: OptionsProbe): [string, string][] {
-    if (probe.loading || probe.options.length === 0) return [];
+    if (probe.loading || (probe.options.length === 0 && probe.error !== "")) return [];
     return Object.entries(draft.acpOptions).filter(([id]) => !probe.options.some((option) => option.id === id));
   }
 

@@ -74,8 +74,10 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
 - Navigation retains successful previews for explicit commit/range scopes; head and
   workspace previews follow their mutable refresh generations.
 - Timer polls use the shared visibility-aware helper: hidden documents stop polling and
-  refresh at once when shown; event-driven refreshes ignore visibility
-  (`frontend/src/lib/effect/poll-while-visible.ts::pollWhileVisible`).
+  refresh at once when shown (`frontend/src/lib/effect/poll-while-visible.ts::pollWhileVisible`).
+- Hidden tabs close the live-update stream, because a browser allows six connections per
+  site, and resume from the checkpoint when shown
+  (`frontend/src/lib/stores/events.svelte.ts::createEventsStore`).
 - Callback streams use explicit bounded buffers: pullable producers suspend for
   backpressure; callback-only sources fail with a typed transient overflow so
   reconnect/replay recovers.

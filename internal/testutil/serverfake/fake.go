@@ -1451,6 +1451,10 @@ func (m *MockGH) ListPullRequestsPage(
 	return nil, false, nil
 }
 
+func (m *MockGH) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (m *MockGH) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
 ) ([]*gh.RepositoryRelease, bool, error) {

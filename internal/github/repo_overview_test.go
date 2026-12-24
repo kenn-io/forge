@@ -38,6 +38,24 @@ func storedOverview(t *testing.T, database *db.DB) db.RepoOverview {
 	return summaries[0].Overview
 }
 
+func TestSyncRepoOverviewKeepsBackportFirstInHistory(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	client := &mockClient{
+		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.9.1"}, {TagName: "v2.0.0"}},
+		latestRelease: &gh.RepositoryRelease{TagName: "v2.0.0"},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, nil, time.Minute, nil, nil)
+	syncer.syncRepoOverview(t.Context(), client, RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}, repoID, false)
+
+	overview := storedOverview(t, database)
+	require.NotNil(t, overview.LatestRelease)
+	assert.Equal(t, "v2.0.0", overview.LatestRelease.TagName)
+	assert.Equal(t, []string{"v1.9.1", "v2.0.0"}, overviewVersions(overview))
+}
+
 func TestSyncRepoOverviewLooksPastGitHubDrafts(t *testing.T) {
 	t.Parallel()
 	published := []string{"v3", "v2", "v1"}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 const repoOverviewTimelineLimit = 30
@@ -49,6 +51,16 @@ func (s *Syncer) syncRepoOverview(
 	}
 	if len(overview.Releases) > 0 {
 		overview.LatestRelease = &overview.Releases[0]
+		// A backport can be published more recently than GitHub's designated release.
+		latest, err := client.GetLatestRelease(ctx, repo.Owner, repo.Name)
+		if err != nil && platformgithub.StatusCode(err) != http.StatusNotFound {
+			logSyncFailure(ctx, slog.LevelWarn, "get latest repo release failed", err, "repo", repo.Owner+"/"+repo.Name)
+			return
+		}
+		if latest != nil && latest.GetTagName() != "" {
+			release := repoReleaseFromGitHub(latest)
+			overview.LatestRelease = &release
+		}
 	}
 
 	var timelineTags []string
@@ -178,7 +190,7 @@ func (s *Syncer) addRepoOverviewTimeline(
 	if host == "" {
 		host = "github.com"
 	}
-	latestTag := tags[0]
+	latestTag := overview.LatestRelease.TagName
 	count, _, countErr := s.clones.CommitTimelineSinceTag(
 		ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, latestTag, 1,
 	)

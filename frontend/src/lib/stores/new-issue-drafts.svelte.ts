@@ -37,7 +37,9 @@ export function writeNewIssueDraft(ref: ProviderRouteRef, value: NewIssueDraft):
   if (draft) drafts.set(draft, value);
 }
 
-export function discardNewIssueDraft(ref: ProviderRouteRef): void {
+// Another tab may have started the next issue while this one was being created.
+export function discardSentIssueDraft(ref: ProviderRouteRef, sent: NewIssueDraft): void {
   const draft = key(ref);
-  if (draft) drafts.discard(draft);
+  const kept = draft && drafts.get(draft);
+  if (kept && kept.title === sent.title && kept.body === sent.body) drafts.discard(draft);
 }

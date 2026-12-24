@@ -7,7 +7,7 @@
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
-  import { discardNewIssueDraft, readNewIssueDraft, writeNewIssueDraft } from "../../stores/new-issue-drafts.svelte.js";
+  import { discardSentIssueDraft, readNewIssueDraft, writeNewIssueDraft } from "../../stores/new-issue-drafts.svelte.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -321,8 +321,9 @@
   function presentIssueState(state: RepoSummaryIssueState): boolean {
     const { key } = state.request;
     retainedIssueStates[key] = state;
-    issueTitleByRepo[key] = state.request.title;
-    issueBodyByRepo[key] = state.request.body ?? "";
+    const shown = (state.kind === "pending" ? undefined : readNewIssueDraft(state.request.ref)) ?? state.request;
+    issueTitleByRepo[key] = shown.title;
+    issueBodyByRepo[key] = shown.body ?? "";
 
     if (state.kind === "succeeded") {
       delete retainedIssueStates[key];
@@ -559,9 +560,12 @@
     const key = issueStateKey(summary);
     composerSummary = summary;
     if (!issueOutcomeUnknownByRepo[key]) issueErrorByRepo[key] = null;
-    const kept = readNewIssueDraft(repoIssueRef(summary));
-    issueTitleByRepo[key] ??= kept?.title ?? "";
-    issueBodyByRepo[key] ??= kept?.body ?? "";
+    const ref = repoIssueRef(summary);
+    // Another tab can change the saved text, but a request in progress keeps showing what it sent.
+    if (!ref.repositoryKey || issueSubmittingByRepo[key]) return;
+    const kept = readNewIssueDraft(ref);
+    issueTitleByRepo[key] = kept?.title ?? "";
+    issueBodyByRepo[key] = kept?.body ?? "";
   }
 
   function keepIssueDraft(key: string): void {
@@ -609,6 +613,7 @@
     issueSubmittingByRepo[key] = true;
     issueErrorByRepo[key] = null;
     const ref = repoIssueRef(summary);
+    const sent = { title: issueTitleByRepo[key] ?? "", body: issueBodyByRepo[key] ?? "" };
 
     appRuntime.runCommand(
       Effect.gen(function* () {
@@ -616,8 +621,8 @@
         yield* workflow.createIssue({
           ref,
           title,
-          body: issueBodyByRepo[key] ?? "",
-          onCreated: () => discardNewIssueDraft(ref),
+          body: sent.body,
+          onCreated: () => discardSentIssueDraft(ref, sent),
         });
       }),
       {

@@ -1479,6 +1479,58 @@ describe("RepoSummaryPage", () => {
       await openNewIssue(42);
       expect([issueTitle().value, issueBody().value]).toEqual(["", ""]);
     });
+
+    function saveInAnotherTab(draft: { title: string; body: string } | null): void {
+      const key = Object.keys(localStorage).find((name) => name.includes("forge-new-issue"))!;
+      if (draft) localStorage.setItem(key, JSON.stringify(draft));
+      else localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent("storage"));
+    }
+
+    it("keeps a newer draft that another tab wrote while the request was running", async () => {
+      const creation = Promise.withResolvers<{ data: { Number: number }; error: undefined }>();
+      mockPost.mockReturnValueOnce(creation.promise);
+      const page = await openNewIssue(42);
+      await writeIssue();
+      await fireEvent.submit(createButton());
+      await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+      saveInAnotherTab({ title: "Next issue", body: "Next body" });
+
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await fireEvent.click(screen.getByRole("button", { name: "New issue" }));
+      expect(issueTitle().value).toBe("Half a title");
+      expect(issueTitle().disabled).toBe(true);
+
+      creation.resolve({ data: { Number: 27 }, error: undefined });
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/issues/github/acme/widgets/27"));
+      page.unmount();
+      await openNewIssue(42);
+      expect([issueTitle().value, issueBody().value]).toEqual(["Next issue", "Next body"]);
+    });
+
+    it("reopens with the saved text after another tab created the issue", async () => {
+      await openNewIssue(42);
+      await writeIssue();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      saveInAnotherTab(null);
+      await fireEvent.click(screen.getByRole("button", { name: "New issue" }));
+      expect([issueTitle().value, issueBody().value]).toEqual(["", ""]);
+    });
+
+    it("comes back as edited after an unconfirmed request, with the warning", async () => {
+      mockPost.mockRejectedValueOnce(new Error("issue transport unavailable"));
+      const page = await openNewIssue(42);
+      await writeIssue();
+      await fireEvent.submit(createButton());
+      await screen.findByText(/couldn't confirm whether it created the issue/i);
+      await fireEvent.input(issueTitle(), { target: { value: "Newer title" } });
+      page.unmount();
+
+      render(RepoSummaryPage);
+      await screen.findByText(/couldn't confirm whether it created the issue/i);
+      expect([issueTitle().value, issueBody().value]).toEqual(["Newer title", "Half a body"]);
+      expect(createButton().disabled).toBe(true);
+    });
   });
 
   it("retains modal issue drafts when dismissed", async () => {

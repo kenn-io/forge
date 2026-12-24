@@ -1,4 +1,4 @@
-package workspace
+package prmonitor
 
 import (
 	"bytes"
@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/go-git/go-billy/v6/osfs"
 	"github.com/go-git/go-git/v6/config"
@@ -23,6 +22,7 @@ import (
 	"github.com/go-git/go-git/v6/storage/filesystem"
 	"github.com/go-git/go-git/v6/storage/filesystem/dotgit"
 	lru "github.com/hashicorp/golang-lru/v2"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 )
@@ -78,22 +78,22 @@ func (r gitdirRemoteHeadReader) BranchName(_ context.Context, dir string) (strin
 	return "", nil
 }
 
-func (r gitdirRemoteHeadReader) UpstreamState(_ context.Context, dir, branch string) (upstreamState, error) {
+func (r gitdirRemoteHeadReader) UpstreamState(_ context.Context, dir, branch string) (worktreegit.UpstreamState, error) {
 	_, cfg, err := r.open(dir)
 	if err != nil {
-		return upstreamState{}, skipUnsupportedGitdir(dir, "upstream", err)
+		return worktreegit.UpstreamState{}, skipUnsupportedGitdir(dir, "upstream", err)
 	}
 	tracked := cfg.Branches[branch]
 	if tracked == nil || tracked.Remote == "" || tracked.Merge == "" {
-		return upstreamState{}, nil
+		return worktreegit.UpstreamState{}, nil
 	}
-	state := upstreamState{
-		hasTracking: true,
-		remoteName:  tracked.Remote,
-		branchName:  strings.TrimPrefix(tracked.Merge.String(), "refs/heads/"),
+	state := worktreegit.UpstreamState{
+		HasTracking: true,
+		RemoteName:  tracked.Remote,
+		BranchName:  strings.TrimPrefix(tracked.Merge.String(), "refs/heads/"),
 	}
 	if remote := cfg.Remotes[tracked.Remote]; remote != nil && len(remote.URLs) > 0 {
-		state.remoteURL = remote.URLs[0]
+		state.RemoteURL = remote.URLs[0]
 	}
 	return state, nil
 }
@@ -140,11 +140,11 @@ func (r gitdirRemoteHeadReader) ReferenceSHA(_ context.Context, dir, refName str
 func (r gitdirRemoteHeadReader) SetBranchUpstream(ctx context.Context, dir, branch, remote, mergeRef string) error {
 	gitCtx, cancel := context.WithTimeout(ctx, pushedHeadGitTimeout)
 	defer cancel()
-	common, err := worktreeCommonGitDir(gitCtx, dir)
+	common, err := worktreegit.CommonDir(gitCtx, dir)
 	if err != nil {
 		return err
 	}
-	repo, err := openItemWorktreeRepository(gitCtx, r.coordinator, common)
+	repo, err := worktreegit.OpenRepository(gitCtx, r.coordinator, common)
 	if err != nil {
 		return err
 	}
@@ -172,17 +172,13 @@ func (r gitdirRemoteHeadReader) SetBranchUpstream(ctx context.Context, dir, bran
 // skipUnsupportedGitdir turns an unsupported-layout error into a silent skip
 // (nil error, zero answer) and passes every other error through.
 func skipUnsupportedGitdir(dir, question string, err error) error {
-	if errors.Is(err, errGitdirUnsupported) {
+	if errors.Is(err, worktreegit.ErrLayoutUnsupported) {
 		slog.Debug("workspace pushed-head observer skipping unsupported repository layout",
 			"dir", dir, "question", question, "reason", err)
 		return nil
 	}
 	return err
 }
-
-// errGitdirUnsupported marks repository layouts go-git cannot interpret
-// faithfully; the observer skips them.
-var errGitdirUnsupported = errors.New("repository layout not readable in process")
 
 // worktreeGitHandle is one worktree's resolved layout, go-git reference
 // store, and parsed config. Layout and store are fixed for the life of the
@@ -196,25 +192,8 @@ type worktreeGitHandle struct {
 
 	mu          sync.Mutex
 	cfg         *config.Config
-	sharedStamp fileStamp
-	localStamp  fileStamp
-}
-
-type fileStamp struct {
-	modTime time.Time
-	size    int64
-	exists  bool
-}
-
-func stampFile(path string) (fileStamp, error) {
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fileStamp{}, nil
-	}
-	if err != nil {
-		return fileStamp{}, err
-	}
-	return fileStamp{modTime: info.ModTime(), size: info.Size(), exists: true}, nil
+	sharedStamp worktreegit.FileStamp
+	localStamp  worktreegit.FileStamp
 }
 
 // open returns the worktree's reference store and effective config,
@@ -236,10 +215,10 @@ func (r gitdirRemoteHeadReader) open(dir string) (storer.ReferenceStorer, *confi
 		return nil, nil, err
 	}
 	if cfg.Raw.HasSection("include") || cfg.Raw.HasSection("includeIf") {
-		return nil, nil, fmt.Errorf("%w: config uses includes", errGitdirUnsupported)
+		return nil, nil, fmt.Errorf("%w: config uses includes", worktreegit.ErrLayoutUnsupported)
 	}
 	if storage := cfg.Raw.Section("extensions").Option("refStorage"); storage != "" && !strings.EqualFold(storage, "files") {
-		return nil, nil, fmt.Errorf("%w: ref storage %q", errGitdirUnsupported, storage)
+		return nil, nil, fmt.Errorf("%w: ref storage %q", worktreegit.ErrLayoutUnsupported, storage)
 	}
 	return handle.refs, cfg, nil
 }
@@ -250,7 +229,7 @@ func (r gitdirRemoteHeadReader) open(dir string) (storer.ReferenceStorer, *confi
 // Ref lookups use the filesystem store directly; effectiveConfig owns the
 // worktree-specific config overlay.
 func newWorktreeGitHandle(dir string) (*worktreeGitHandle, error) {
-	gitDir, commonDir, err := resolveWorktreeGitDirs(dir)
+	gitDir, commonDir, err := worktreegit.ResolveDirs(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -276,11 +255,11 @@ func (h *worktreeGitHandle) effectiveConfig() (*config.Config, error) {
 	defer h.mu.Unlock()
 	sharedPath := filepath.Join(h.commonDir, "config")
 	localPath := filepath.Join(h.gitDir, "config.worktree")
-	shared, err := stampFile(sharedPath)
+	shared, err := worktreegit.StampFile(sharedPath)
 	if err != nil {
 		return nil, err
 	}
-	local, err := stampFile(localPath)
+	local, err := worktreegit.StampFile(localPath)
 	if err != nil {
 		return nil, err
 	}
@@ -330,44 +309,4 @@ func gitConfigTrue(value string) bool {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(value))
 	return err == nil && n != 0
-}
-
-// resolveWorktreeGitDirs locates the worktree's private git directory (a
-// `.git` directory, or the target of the `.git` file written by
-// `git worktree add`) and the common directory holding refs, packed-refs,
-// and config for every worktree of the repository.
-func resolveWorktreeGitDirs(worktree string) (gitDir, commonDir string, err error) {
-	dotGit := filepath.Join(worktree, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
-		return "", "", err
-	}
-	gitDir = dotGit
-	if !info.IsDir() {
-		data, err := os.ReadFile(dotGit)
-		if err != nil {
-			return "", "", err
-		}
-		line, _, _ := strings.Cut(string(data), "\n")
-		target, ok := strings.CutPrefix(line, "gitdir:")
-		if !ok {
-			return "", "", fmt.Errorf("%w: %s is neither a directory nor a gitdir file", errGitdirUnsupported, dotGit)
-		}
-		gitDir = strings.TrimSpace(target)
-		if !filepath.IsAbs(gitDir) {
-			gitDir = filepath.Join(worktree, gitDir)
-		}
-	}
-	commonDir = gitDir
-	data, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	switch {
-	case err == nil:
-		commonDir = strings.TrimSpace(string(data))
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(gitDir, commonDir)
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		return "", "", err
-	}
-	return filepath.Clean(gitDir), filepath.Clean(commonDir), nil
 }

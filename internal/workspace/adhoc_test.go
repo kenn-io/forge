@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 )
 
@@ -51,7 +52,7 @@ func TestCreateAdHocGeneratesBranchWhenUnnamed(t *testing.T) {
 	require := require.New(t)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
 	ws, err := mgr.CreateAdHoc(
@@ -76,7 +77,7 @@ func TestCreateAdHocUsesRequestedBranch(t *testing.T) {
 	require := require.New(t)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
 	ws, err := mgr.CreateAdHoc(
@@ -95,7 +96,7 @@ func TestCreateAdHocRejectsChangedRepositoryIdentity(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
-	seedRepo(t, database, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
 	manager := newWorkspaceTestManager(t, database, t.TempDir())
 	ws, err := manager.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget",
 		CreateAdHocOptions{RepoKey: platform.RepositoryIDKey(2002), BranchName: "spike/stale-picker"})
@@ -103,7 +104,7 @@ func TestCreateAdHocRejectsChangedRepositoryIdentity(t *testing.T) {
 	require.Nil(ws)
 
 	ws, err = manager.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget",
-		CreateAdHocOptions{RepoKey: platform.RepositoryIDKey(testRepoID("acme", "widget")), BranchName: "spike/stale-picker"})
+		CreateAdHocOptions{RepoKey: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget")), BranchName: "spike/stale-picker"})
 	require.NoError(err)
 	require.Equal("spike/stale-picker", ws.GitHeadRef)
 }
@@ -111,7 +112,7 @@ func TestCreateAdHocRejectsChangedRepositoryIdentity(t *testing.T) {
 func TestCreateAdHocRejectsInvalidBranch(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
 	_, err := mgr.CreateAdHoc(
@@ -143,7 +144,7 @@ func TestCreateAdHocSameBranchTwiceIsDuplicate(t *testing.T) {
 			require := require.New(t)
 
 			d := openTestDB(t)
-			seedRepo(t, d, "github.com", "acme", "widget")
+			reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 			mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
 			_, err := mgr.CreateAdHoc(
@@ -170,7 +171,7 @@ func TestCreateAdHocDistinctBranchesGetDistinctWorktrees(t *testing.T) {
 	require := require.New(t)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 
 	first, err := mgr.CreateAdHoc(
@@ -198,7 +199,7 @@ func TestCreateAdHocExistingLocalBranchIsUniquified(t *testing.T) {
 	runWorkspaceTestGit(t, localRepo, "branch", branch)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
 
@@ -280,7 +281,7 @@ func TestPersistAdHocWorkspaceRetriesReservedHashedBranch(t *testing.T) {
 				requested   = "docs"
 			)
 			d := openTestDB(t)
-			seedRepo(t, d, "github.com", "acme", "widget")
+			reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 			localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/other")
 			runWorkspaceTestGit(t, localRepo, "branch", "docs/guide-refresh")
 			mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -366,7 +367,7 @@ func TestCreateAdHocReuseExistingLocalBranch(t *testing.T) {
 	runWorkspaceTestGit(t, localRepo, "branch", branch)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
 
@@ -392,7 +393,7 @@ func TestSetupAdHocWorkspaceBranchesFromOriginHead(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/other",
 	)
-	seedRepo(t, d, platformHost, "acme", "widget")
+	reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -431,7 +432,7 @@ func TestPinnedAdHocWorkspaceUsesCapturedCommitAfterReload(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
 	localRepo, remote, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/other")
-	seedRepo(t, d, host, "acme", "widget")
+	reposeed.GitHubRepo(t, d, host, "acme", "widget")
 	oldHead := strings.TrimSpace(string(runWorkspaceTestGit(t, localRepo, "rev-parse", "HEAD")))
 	runWorkspaceTestGit(t, localRepo, "commit", "--allow-empty", "-m", "Advance main")
 	runWorkspaceTestGit(t, localRepo, "push", remote, "HEAD:refs/heads/main")
@@ -478,7 +479,7 @@ func TestSetupAdHocWorkspaceLeavesMatchingRemoteUntracked(t *testing.T) {
 	const branch = "spike/thing"
 	d := openTestDB(t)
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
-	seedRepo(t, d, platformHost, "acme", "widget")
+	reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 	headSHA := strings.TrimSpace(string(runWorkspaceTestGit(
 		t, localRepo, "rev-parse", "refs/remotes/origin/"+branch,
 	)))
@@ -510,7 +511,7 @@ func TestSetupAdHocWorkspaceUsesHashedBranchForPrefixConflict(t *testing.T) {
 		t, "feature/other",
 	)
 	runWorkspaceTestGit(t, localRepo, "branch", "docs/guide-refresh")
-	seedRepo(t, d, platformHost, "acme", "widget")
+	reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -547,7 +548,7 @@ func TestSetupAdHocWorkspaceLateBranchConflictFailsWithoutChangingIdentity(t *te
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/other",
 	)
-	seedRepo(t, d, platformHost, "acme", "widget")
+	reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -655,7 +656,7 @@ func TestSetupFailsClosedWhenRouteReplacedMidSetup(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/other",
 	)
-	seedRepo(t, d, platformHost, "acme", "widget")
+	reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
@@ -744,7 +745,7 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, local)
+	gitfixture.InitRepository(t, local)
 	d := openTestDB(t)
 	project, err := d.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Example", LocalPath: local, DefaultBranch: "main"})
 	require.NoError(err)
@@ -769,7 +770,7 @@ func TestProjectWorkspaceFromLocalRepository(t *testing.T) {
 	require.Equal("Example", all[0].RepoName)
 	require.Equal("ready", stored.Status)
 	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "main"))), strings.TrimSpace(string(runWorkspaceTestGit(t, stored.WorktreePath, "rev-parse", "HEAD"))))
-	require.False(workspacePRMonitorEligible(stored))
+	require.False(PRMonitorEligible(stored))
 	require.NoError(manager.WarmWorktrees(t.Context()))
 	require.NoError(manager.Setup(t.Context(), stored))
 	require.ErrorIs(d.DeleteProject(t.Context(), project.ID), db.ErrProjectHasWorkspaces)
@@ -792,8 +793,8 @@ func TestProjectWorkspaceBranchIdentityIsScopedToProject(t *testing.T) {
 	database := openTestDB(t)
 	first := gitfixture.ScratchDir(t)
 	second := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, first)
-	initFingerprintRepo(t, second)
+	gitfixture.InitRepository(t, first)
+	gitfixture.InitRepository(t, second)
 	p1, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: first})
 	require.NoError(err)
 	p2, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "site", LocalPath: second})
@@ -811,7 +812,7 @@ func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, local)
+	gitfixture.InitRepository(t, local)
 	runWorkspaceTestGit(t, local, "update-ref", "refs/remotes/origin/release/stable", "HEAD")
 	runWorkspaceTestGit(t, local, "checkout", "-b", "other")
 	runWorkspaceTestGit(t, local, "branch", "-D", "main")

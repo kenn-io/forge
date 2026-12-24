@@ -44,7 +44,7 @@ func (m *Manager) gitCredentialRemote(
 		ws.ItemType != db.WorkspaceItemTypePullRequest || ws.MRHeadRepo != nil {
 		return nil, "", ErrGitCredentialNotServed
 	}
-	commonDir, err = worktreeCommonGitDir(ctx, dir)
+	commonDir, err = worktreegit.CommonDir(ctx, dir)
 	if err != nil {
 		return nil, "", err
 	}

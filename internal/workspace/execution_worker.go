@@ -46,7 +46,7 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 	if !m.executionWorker.Enabled {
 		return nil
 	}
-	commonDir, err := worktreeCommonGitDir(ctx, dir)
+	commonDir, err := worktreegit.CommonDir(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -71,13 +71,13 @@ func (m *Manager) configureExecutionWorktree(ctx context.Context, dir, remote st
 		if err := m.validateExecutionIdentity(ctx, dir, localProject); err != nil {
 			return err
 		}
-		branch, err := gitOutput(ctx, dir, "branch", "--show-current")
+		branch, err := worktreegit.UncappedOutput(ctx, dir, "branch", "--show-current")
 		if err != nil {
 			return err
 		}
 		branch = strings.TrimSpace(branch)
 		if branch != "" && remote != "" {
-			tracked, _ := gitConfigValue(ctx, dir, "branch."+branch+".remote")
+			tracked, _ := worktreegit.ConfigValue(ctx, dir, "branch."+branch+".remote")
 			if strings.TrimSpace(tracked) == "" {
 				// A newly created development branch can be pushed from Forge before
 				// it exists remotely. It tracks the workspace's own remote, which a
@@ -130,7 +130,7 @@ func (m *Manager) ExecutionPushState(ctx context.Context, summary *WorkspaceSumm
 	if err != nil || !m.executionPushRemote(ctx, summary, upstream.Remote) {
 		return nil
 	}
-	out, err := gitOutput(ctx, summary.WorktreePath, "rev-parse", "HEAD", "@{upstream}")
+	out, err := worktreegit.UncappedOutput(ctx, summary.WorktreePath, "rev-parse", "HEAD", "@{upstream}")
 	if err != nil {
 		return nil
 	}

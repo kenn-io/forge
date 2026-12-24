@@ -144,7 +144,7 @@ func (m *Manager) branchSyncFetchRecovery(run networkedBranchGit, ws *Workspace)
 		if len(args) == 0 || args[0] != "fetch" {
 			return run(ctx, dir, remote, args...)
 		}
-		commonDir, err := worktreeCommonGitDir(ctx, dir)
+		commonDir, err := worktreegit.CommonDir(ctx, dir)
 		if err != nil {
 			return "", err
 		}

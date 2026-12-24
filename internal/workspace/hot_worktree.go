@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/kwt/worktree"
 )
 
@@ -63,7 +64,7 @@ func (m *Manager) WarmWorktrees(ctx context.Context) error {
 // Keep enrollment outside workspace records so closing the last workspace does
 // not stop warming. The old workspace path supplies only destination placement.
 func (m *Manager) rememberHotWorktreeRepository(ctx context.Context, gitDir, workspacePath, remote string) error {
-	commonDir, err := worktreeCommonGitDir(ctx, gitDir)
+	commonDir, err := worktreegit.CommonDir(ctx, gitDir)
 	if err != nil {
 		return err
 	}
@@ -110,7 +111,7 @@ func (m *Manager) rememberExistingWorkspaceRepositories(ctx context.Context) err
 		if err := m.verifyWorkspaceRepository(ctx, &ws); err != nil {
 			continue
 		}
-		commonDir, err := worktreeCommonGitDir(ctx, ws.WorktreePath)
+		commonDir, err := worktreegit.CommonDir(ctx, ws.WorktreePath)
 		if err != nil {
 			continue // A missing checkout belongs to workspace recovery.
 		}

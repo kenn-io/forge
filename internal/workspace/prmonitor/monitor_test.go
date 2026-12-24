@@ -1,15 +1,18 @@
-package workspace
+package prmonitor
 
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +29,7 @@ type staticPullCandidateSource struct {
 }
 
 func (s *staticPullCandidateSource) GetOpenPullCandidate(
-	_ context.Context, _ Workspace, number int,
+	_ context.Context, _ workspace.Workspace, number int,
 ) (*db.MergeRequest, error) {
 	s.getCalls++
 	if s.err != nil {
@@ -41,37 +44,10 @@ func (s *staticPullCandidateSource) GetOpenPullCandidate(
 }
 
 func (s *staticPullCandidateSource) ListOpenPullCandidates(
-	context.Context, Workspace,
+	context.Context, workspace.Workspace,
 ) ([]db.MergeRequest, error) {
 	s.calls++
 	return append([]db.MergeRequest(nil), s.candidates...), s.err
-}
-
-func setupMonitorRepo(t *testing.T) string {
-	t.Helper()
-	dir := gitfixture.ScratchDir(t)
-	copyPushedRepository(t, dir)
-	return filepath.Join(dir, "work")
-}
-
-// copyPushedRepository puts remote.git and work, a clone of it with one pushed
-// commit on main, in dir.
-func copyPushedRepository(t *testing.T, dir string) {
-	t.Helper()
-	gitfixture.Copy(t, dir, "pushed", func(dir string) { buildPushedRepository(t, dir) })
-}
-
-func buildPushedRepository(t *testing.T, dir string) {
-	t.Helper()
-	remote, work := filepath.Join(dir, "remote.git"), filepath.Join(dir, "work")
-	runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
-	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(filepath.Join(work, "base.txt"), []byte("base\n"), 0o644))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
 }
 
 func insertMonitorWorkspace(
@@ -120,27 +96,6 @@ func insertMonitorWorkspaceWithIdentity(
 	return id
 }
 
-func seedIssue(
-	t *testing.T, d *db.DB,
-	repoID int64, number int, title string,
-) {
-	t.Helper()
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	_, err := d.UpsertIssue(t.Context(), &db.Issue{
-		RepoID:         repoID,
-		PlatformID:     repoID*10000 + int64(number),
-		Number:         number,
-		URL:            "https://github.com/acme/widget/issues/" + strconv.Itoa(number),
-		Title:          title,
-		Author:         "author",
-		State:          "open",
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		LastActivityAt: now,
-	})
-	require.NoError(t, err)
-}
-
 func replaceMonitorRepoRoute(t *testing.T, d *db.DB) int64 {
 	t.Helper()
 	identity := db.GitHubRepoIdentity("github.com", "acme", "widget")
@@ -156,19 +111,19 @@ func replaceMonitorRepoRoute(t *testing.T, d *db.DB) int64 {
 func TestPRMonitorRunOnceSkipsWorkspaceForInactiveRepository(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/replacement")
+	d := dbtest.Open(t)
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/replacement")
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
 	replacementID := replaceMonitorRepoRoute(t, d)
-	seedMRWithHeadRepo(
+	reposeed.PullRequestFrom(
 		t, d, replacementID, 42,
 		"feature/replacement", "https://github.com/acme/widget.git",
 	)
 
-	updates, err := NewPRMonitor(d).RunOnce(t.Context())
+	updates, err := New(d).RunOnce(t.Context())
 	require.NoError(err)
 	require.Empty(updates)
 	workspace, err := d.GetWorkspace(t.Context(), "ws-issue")
@@ -180,19 +135,19 @@ func TestPRMonitorRetiresWorkspaceWithoutRepositoryIdentity(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	database := openTestDB(t)
+	database := dbtest.Open(t)
 	workspaceID := insertMonitorWorkspaceWithIdentity(
 		t, database, "ws-unresolved", "github", "github.com",
 		"acme", "widget", t.TempDir(),
 	)
-	replacementID := seedRepo(t, database, "github.com", "acme", "widget")
-	seedMRWithHeadRepo(
+	replacementID := reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
+	reposeed.PullRequestFrom(
 		t, database, replacementID, 42,
 		"feature/replacement", "https://github.com/acme/widget.git",
 	)
 	source := &staticPullCandidateSource{}
 	var retired []string
-	monitor := NewPRMonitor(database, PRMonitorOptions{
+	monitor := New(database, Options{
 		PullCandidates: source,
 		RetireUnresolvedWorkspace: func(_ context.Context, id string) error {
 			retired = append(retired, id)
@@ -212,31 +167,31 @@ func TestPRMonitorRunOnceUsesUpstreamBranchMatch(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	reposeed.PullRequestFrom(
 		t, d, repoID, 42,
 		"feature/issue-7", "https://github.com/acme/widget.git",
 	)
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/issue-7")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/issue-7")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "feature/issue-7")
-	runWorkspaceTestGit(
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	gitfixture.Run(t, worktreePath, "push", "-u", "origin", "feature/issue-7")
+	gitfixture.Run(
 		t, worktreePath,
 		"remote", "set-url", "origin", "git@github.com:acme/widget.git",
 	)
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -254,17 +209,17 @@ func TestLaunchSpecMonitorUsesHubCandidatesWithoutProviderItemRows(t *testing.T)
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	database := openTestDB(t)
-	seedRepo(t, database, "github.com", "acme", "widget")
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/issue-7")
+	database := dbtest.Open(t)
+	reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/issue-7")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "feature/issue-7")
-	runWorkspaceTestGit(
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	gitfixture.Run(t, worktreePath, "push", "-u", "origin", "feature/issue-7")
+	gitfixture.Run(
 		t, worktreePath, "remote", "set-url", "origin",
 		"git@github.com:acme/widget.git",
 	)
@@ -274,27 +229,27 @@ func TestLaunchSpecMonitorUsesHubCandidatesWithoutProviderItemRows(t *testing.T)
 	require.NotNil(workspaceRow)
 	issuedAt := time.Now().UTC()
 	require.NoError(database.PutWorkspaceLaunchSpec(
-		t.Context(), workspaceID, WorkspaceLaunchSpec{
-			Version: WorkspaceLaunchSpecVersion,
-			Repository: WorkspaceLaunchRepository{
+		t.Context(), workspaceID, workspace.WorkspaceLaunchSpec{
+			Version: workspace.WorkspaceLaunchSpecVersion,
+			Repository: workspace.WorkspaceLaunchRepository{
 				Provider: "github", PlatformHost: "github.com",
-				Key: platform.RepositoryIDKey(testRepoID("acme", "widget")), Owner: "acme", Name: "widget",
+				Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget")), Owner: "acme", Name: "widget",
 				CloneURL: "https://github.com/acme/widget.git", DefaultBranch: "main",
 			},
 			ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 7,
 			ItemKey: "7", GitHeadRef: workspaceRow.GitHeadRef,
 			SourceVisible: true, IssuedAt: issuedAt,
-			SourceVisibleUntil: issuedAt.Add(WorkspaceLaunchSpecVisibilityLease),
+			SourceVisibleUntil: issuedAt.Add(workspace.WorkspaceLaunchSpecVisibilityLease),
 		},
 	))
-	manager := newWorkspaceTestManager(t, database, t.TempDir())
+	manager := workspacetest.NewManager(t, database, t.TempDir())
 	source := &staticPullCandidateSource{candidates: []db.MergeRequest{{
 		Number: 42, State: db.MergeRequestStateOpen,
 		HeadBranch:       "feature/issue-7",
 		HeadRepoCloneURL: "https://github.com/acme/widget.git",
 	}}}
 
-	monitor := NewPRMonitor(database, PRMonitorOptions{
+	monitor := New(database, Options{
 		LaunchSpecs: manager, PullCandidates: source,
 	})
 	updates, err := monitor.RunOnce(t.Context())
@@ -321,14 +276,14 @@ func testLocalBranchAssociation(t *testing.T, tracking string) {
 	t.Helper()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/local-only", tracking, "main")
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/local-only", tracking, "main")
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
@@ -348,7 +303,7 @@ func testLocalBranchAssociation(t *testing.T, tracking string) {
 	require.NoError(err)
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -366,13 +321,13 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/kata-task")
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/kata-task")
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	seedMRWithPlatformHead(t, d, repoID, 42, "feature/kata-task", headSHA, "")
 	kataMetadata := db.WorkspaceKataMetadata{
@@ -395,12 +350,12 @@ func TestPRMonitorRefreshWorkspaceAssociationAssociatesKataTask(t *testing.T) {
 		KataMetadata: &kataMetadata,
 	}))
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	update, changed, err := monitor.RefreshWorkspaceAssociation(ctx, "ws-kata")
 	require.NoError(err)
 	assert.True(changed)
 	assert.False(update.AssociatedAt.IsZero())
-	assert.Equal(WorkspacePRAssociation{
+	assert.Equal(Association{
 		WorkspaceID: "ws-kata", Provider: platform.Kind("github"), PlatformHost: "github.com",
 		RepoPath: "acme/widget", Owner: "acme", Name: "widget", PRNumber: 42,
 		AssociatedAt: update.AssociatedAt,
@@ -417,7 +372,7 @@ func TestPRMonitorRunOnceFallsBackToLocalHeadSHAWhenUpstreamRepoMetadataMissing(
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
 	repoID, err := reposeed.Seed(ctx, d, db.RepoIdentity{
@@ -429,22 +384,22 @@ func TestPRMonitorRunOnceFallsBackToLocalHeadSHAWhenUpstreamRepoMetadataMissing(
 		RepoPath:     "Group/SubGroup/Project",
 	})
 	require.NoError(err)
-	seedIssue(t, d, repoID, 7, "Track workspace association")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/gitlab")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/gitlab")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "feature/gitlab")
-	runWorkspaceTestGit(
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	gitfixture.Run(t, worktreePath, "push", "-u", "origin", "feature/gitlab")
+	gitfixture.Run(
 		t, worktreePath,
 		"remote", "set-url", "origin",
 		"git@gitlab.com:Group/SubGroup/Project.git",
 	)
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	seedMRWithPlatformHead(t, d, repoID, 42, "feature/gitlab", headSHA, "")
 	workspaceID := insertMonitorWorkspaceWithIdentity(
@@ -452,7 +407,7 @@ func TestPRMonitorRunOnceFallsBackToLocalHeadSHAWhenUpstreamRepoMetadataMissing(
 		"Group/SubGroup", "Project", worktreePath,
 	)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -470,11 +425,11 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedHeadSHA(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 	_, err := d.UpsertMergeRequest(ctx, &db.MergeRequest{
 		RepoID:          repoID,
@@ -492,11 +447,11 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedHeadSHA(t *testing.T) {
 	})
 	require.NoError(err)
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/local-only")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/local-only")
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	assert.Empty(updates)
@@ -511,31 +466,31 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedUpstreamRemote(t *testi
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/shared")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/shared")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	gitfixture.Run(
 		t, worktreePath,
 		"remote", "set-url", "origin", "git@github.com:acme/widget.git",
 	)
-	runWorkspaceTestGit(
+	gitfixture.Run(
 		t, worktreePath,
 		"config", "branch.feature/shared.remote", "origin",
 	)
-	runWorkspaceTestGit(
+	gitfixture.Run(
 		t, worktreePath,
 		"config", "branch.feature/shared.merge", "refs/heads/feature/shared",
 	)
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
@@ -556,7 +511,7 @@ func TestPRMonitorRunOnceRejectsLocalBranchWithMismatchedUpstreamRemote(t *testi
 	require.NoError(err)
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	assert.Empty(updates)
@@ -571,18 +526,18 @@ func TestPRMonitorRunOnceSkipsSyntheticIssueBranch(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	seedMR(t, d, repoID, 42, "kenn-forge/issue-7")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	reposeed.PullRequest(t, d, repoID, 42, "kenn-forge/issue-7")
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	assert.Empty(updates)
@@ -597,31 +552,31 @@ func TestPRMonitorRunOnceAssociatesPRFromManagedIssueBranch(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	reposeed.PullRequestFrom(
 		t, d, repoID, 42,
 		"kenn-forge/issue-7", "https://github.com/acme/widget.git",
 	)
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	runWorkspaceTestGit(t, worktreePath, "push", "-u", "origin", "kenn-forge/issue-7")
-	runWorkspaceTestGit(
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	gitfixture.Run(t, worktreePath, "push", "-u", "origin", "kenn-forge/issue-7")
+	gitfixture.Run(
 		t, worktreePath,
 		"remote", "set-url", "origin", "git@github.com:acme/widget.git",
 	)
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -644,20 +599,20 @@ func TestPRMonitorRunOnceAssociatesPRWhenSlugWorkspaceCheckedOutToBareBranch(t *
 	// to pre-feature workspaces with an empty GitHeadRef.
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "kenn-forge/issue-7")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -690,7 +645,7 @@ func TestPRMonitorRunOnceAssociatesPRWhenSlugWorkspaceCheckedOutToBareBranch(t *
 		Status:       "ready",
 	}))
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -708,37 +663,37 @@ func TestPRMonitorRunOnceUsesUpstreamRemoteIdentity(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
+	reposeed.PullRequestFrom(
 		t, d, repoID, 41,
 		"shared-branch", "https://github.com/Fork-One/Widget.git",
 	)
-	seedMRWithHeadRepo(
+	reposeed.PullRequestFrom(
 		t, d, repoID, 42,
 		"shared-branch", "https://github.com/fork-two/widget.git",
 	)
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "shared-branch")
-	runWorkspaceTestGit(
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "shared-branch")
+	gitfixture.Run(
 		t, worktreePath,
 		"remote", "set-url", "origin", "git@github.com:Fork-Two/Widget.git",
 	)
-	runWorkspaceTestGit(
+	gitfixture.Run(
 		t, worktreePath,
 		"config", "branch.shared-branch.remote", "origin",
 	)
-	runWorkspaceTestGit(
+	gitfixture.Run(
 		t, worktreePath,
 		"config", "branch.shared-branch.merge", "refs/heads/shared-branch",
 	)
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	require.Len(updates, 1)
@@ -750,7 +705,7 @@ func TestPRMonitorRunOnceScopesCandidatesByWorkspaceProvider(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
 	githubRepoID, err := reposeed.Seed(ctx, d, db.RepoIdentity{
@@ -769,16 +724,16 @@ func TestPRMonitorRunOnceScopesCandidatesByWorkspaceProvider(t *testing.T) {
 		Name:         "widget",
 	})
 	require.NoError(err)
-	seedIssue(t, d, gitlabRepoID, 7, "Track workspace association")
+	reposeed.Issue(t, d, gitlabRepoID, 7, "Track workspace association")
 
-	worktreePath := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, worktreePath, "checkout", "-b", "feature/provider-scope")
+	worktreePath := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, worktreePath, "checkout", "-b", "feature/provider-scope")
 	require.NoError(os.WriteFile(
 		filepath.Join(worktreePath, "feature.txt"), []byte("feature\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, worktreePath, "add", ".")
-	runWorkspaceTestGit(t, worktreePath, "commit", "-m", "feature commit")
-	headSHA, err := gitHeadSHA(ctx, worktreePath)
+	gitfixture.Run(t, worktreePath, "add", ".")
+	gitfixture.Run(t, worktreePath, "commit", "-m", "feature commit")
+	headSHA, err := worktreegit.HeadSHA(ctx, worktreePath)
 	require.NoError(err)
 	seedMRWithPlatformHead(
 		t, d, githubRepoID, 42, "feature/provider-scope", headSHA, "",
@@ -788,7 +743,7 @@ func TestPRMonitorRunOnceScopesCandidatesByWorkspaceProvider(t *testing.T) {
 		"acme", "widget", worktreePath,
 	)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
 	assert.Empty(updates)
@@ -803,21 +758,21 @@ func TestPRMonitorRefreshWorkspaceAssociationReturnsInspectionError(t *testing.T
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d := dbtest.Open(t)
 	ctx := t.Context()
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Track workspace association")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Track workspace association")
 	workspaceID := insertMonitorWorkspace(
 		t, d, filepath.Join(t.TempDir(), "missing-worktree"), nil,
 	)
 
-	monitor := NewPRMonitor(d)
+	monitor := New(d)
 	update, changed, err := monitor.RefreshWorkspaceAssociation(ctx, workspaceID)
 	require.Error(err)
 	require.ErrorContains(err, "detect associated PR")
 	assert.False(changed)
-	assert.Equal(WorkspacePRAssociation{}, update)
+	assert.Equal(Association{}, update)
 
 	updates, err := monitor.RunOnce(ctx)
 	require.NoError(err)
@@ -845,9 +800,9 @@ func TestSelectPRByUpstream(t *testing.T) {
 		},
 	}
 
-	number, ok := selectPRByUpstream("github", "", candidates, upstreamState{
-		branchName: "shared-branch",
-		remoteURL:  "git@github.com:Fork-Two/Widget.git",
+	number, ok := selectPRByUpstream("github", "", candidates, worktreegit.UpstreamState{
+		BranchName: "shared-branch",
+		RemoteURL:  "git@github.com:Fork-Two/Widget.git",
 	})
 	assert.True(ok)
 	assert.Equal(42, number)
@@ -856,17 +811,17 @@ func TestSelectPRByUpstream(t *testing.T) {
 		Number:           44,
 		HeadBranch:       "shared-branch",
 		HeadRepoCloneURL: "https://ghe.example.com/fork-two/widget.git",
-	}}, upstreamState{
-		branchName: "shared-branch",
-		remoteURL:  "git@github.com:Fork-Two/Widget.git",
+	}}, worktreegit.UpstreamState{
+		BranchName: "shared-branch",
+		RemoteURL:  "git@github.com:Fork-Two/Widget.git",
 	})
 	assert.False(ok)
 	assert.Zero(number)
 
-	for _, upstream := range []upstreamState{
-		{branchName: "shared-branch", remoteURL: "not a clone url"},
-		{branchName: "missing", remoteURL: "git@github.com:Fork-Two/Widget.git"},
-		{branchName: ""},
+	for _, upstream := range []worktreegit.UpstreamState{
+		{BranchName: "shared-branch", RemoteURL: "not a clone url"},
+		{BranchName: "missing", RemoteURL: "git@github.com:Fork-Two/Widget.git"},
+		{BranchName: ""},
 	} {
 		number, ok = selectPRByUpstream("github", "", candidates, upstream)
 		assert.False(ok)
@@ -885,88 +840,29 @@ func TestSelectPRByBranchRejectsAmbiguousMatches(t *testing.T) {
 	}
 
 	number, ok := selectPRByLocalBranch(
-		"github", "", candidates, "single-local", "abc123", upstreamState{},
+		"github", "", candidates, "single-local", "abc123", worktreegit.UpstreamState{},
 	)
 	assert.True(ok)
 	assert.Equal(43, number)
 
 	number, ok = selectPRByLocalBranch(
-		"github", "", candidates, "shared-local", "abc123", upstreamState{},
+		"github", "", candidates, "shared-local", "abc123", worktreegit.UpstreamState{},
 	)
 	assert.False(ok)
 	assert.Zero(number)
 
 	number, ok = selectPRByLocalBranch(
-		"github", "", candidates, "wrong-head", "abc123", upstreamState{},
+		"github", "", candidates, "wrong-head", "abc123", worktreegit.UpstreamState{},
 	)
 	assert.False(ok)
 	assert.Zero(number)
-}
-
-func TestWorkspacePRMonitorEligible(t *testing.T) {
-	existing := 42
-	tests := []struct {
-		name string
-		ws   *db.Workspace
-		want bool
-	}{
-		{
-			name: "ready issue workspace without association",
-			ws: &db.Workspace{
-				ItemType:     db.WorkspaceItemTypeIssue,
-				Status:       "ready",
-				WorktreePath: "/tmp/work",
-			},
-			want: true,
-		},
-		{
-			name: "ready kata task workspace without association",
-			ws: &db.Workspace{
-				ItemType:     db.WorkspaceItemTypeKataTask,
-				Status:       "ready",
-				WorktreePath: "/tmp/work",
-			},
-			want: true,
-		},
-		{
-			name: "pull request workspace",
-			ws: &db.Workspace{
-				ItemType:     db.WorkspaceItemTypePullRequest,
-				Status:       "ready",
-				WorktreePath: "/tmp/work",
-			},
-		},
-		{
-			name: "already associated",
-			ws: &db.Workspace{
-				ItemType:           db.WorkspaceItemTypeIssue,
-				Status:             "ready",
-				WorktreePath:       "/tmp/work",
-				AssociatedPRNumber: &existing,
-			},
-		},
-		{
-			name: "not ready",
-			ws: &db.Workspace{
-				ItemType:     db.WorkspaceItemTypeIssue,
-				Status:       "creating",
-				WorktreePath: "/tmp/work",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, workspacePRMonitorEligible(tt.ws))
-		})
-	}
 }
 
 func TestBitbucketDataCenterHeadAndUpstreamIdentity(t *testing.T) {
 	t.Parallel()
 	require.Nil(t, platform.HeadRepo("bitbucket", "code.example.test:8443", "PROJECT", "repo", "https://code.example.test:8443/scm/PROJECT/repo.git"))
 	require.Nil(t, platform.HeadRepo("bitbucket", "code.example.test:8443", "PROJECT", "repo", "ssh://git@code.example.test:7999/PROJECT/repo.git"))
-	number, ok := selectPRByUpstream("bitbucket", "code.example.test:8443", []db.MergeRequest{{Number: 7, HeadBranch: "topic", HeadRepoCloneURL: "https://code.example.test:8443/scm/PROJECT/repo.git"}}, upstreamState{branchName: "topic", remoteURL: "ssh://git@code.example.test:7999/PROJECT/repo.git"})
+	number, ok := selectPRByUpstream("bitbucket", "code.example.test:8443", []db.MergeRequest{{Number: 7, HeadBranch: "topic", HeadRepoCloneURL: "https://code.example.test:8443/scm/PROJECT/repo.git"}}, worktreegit.UpstreamState{BranchName: "topic", RemoteURL: "ssh://git@code.example.test:7999/PROJECT/repo.git"})
 	require.True(t, ok)
 	require.Equal(t, 7, number)
 }
@@ -978,8 +874,8 @@ func TestPRMonitorOpenPullCandidateFollowsOpenListFilter(t *testing.T) {
 			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
-			d := openTestDB(t)
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
+			d := dbtest.Open(t)
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 			seedMRWithPlatformHead(t, d, repoID, 42, "feature/remote-head", "1111111", "")
 			mr, err := d.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 42)
 			require.NoError(err)
@@ -997,7 +893,7 @@ func TestPRMonitorOpenPullCandidateFollowsOpenListFilter(t *testing.T) {
 					VALUES (?, 'merge_request', 42, 'pull-42', ?, ?, 'removed_upstream')`, repoID, mr.CreatedAt, mr.UpdatedAt)
 				require.NoError(err)
 			}
-			candidate, err := NewPRMonitor(d).openPullCandidate(t.Context(), &Workspace{}, repoID, 42)
+			candidate, err := New(d).openPullCandidate(t.Context(), &workspace.Workspace{}, repoID, 42)
 			require.NoError(err)
 			assert.Nil(candidate)
 		})

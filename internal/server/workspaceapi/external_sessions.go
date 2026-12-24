@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 )
 
@@ -506,7 +507,7 @@ func (s *Handler) adoptExternalSession(
 // externalWorkspace returns the workspace a match belongs in, creating it on the
 // external worktree when the pull request has none. It returns nil when the pull
 // request already has a workspace elsewhere or Forge owns the checkout.
-func (s *Handler) externalWorkspace(ctx context.Context, match *workspace.ExternalWorktreePR) (*workspace.Workspace, bool, error) {
+func (s *Handler) externalWorkspace(ctx context.Context, match *prmonitor.ExternalWorktreePR) (*workspace.Workspace, bool, error) {
 	workspaces, err := s.db.ListWorkspaces(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspaces: %w", err)
@@ -543,7 +544,7 @@ func (s *Handler) externalWorkspace(ctx context.Context, match *workspace.Extern
 	return ws, true, nil
 }
 
-func externalWorkspaceHolds(ws *db.Workspace, match *workspace.ExternalWorktreePR) bool {
+func externalWorkspaceHolds(ws *db.Workspace, match *prmonitor.ExternalWorktreePR) bool {
 	return ws.ItemType == db.WorkspaceItemTypePullRequest && ws.ItemNumber == match.Number &&
 		strings.EqualFold(ws.Platform, match.Identity.Platform) && strings.EqualFold(ws.PlatformHost, match.Identity.Host) &&
 		strings.EqualFold(ws.RepoOwner, match.Identity.Owner) && strings.EqualFold(ws.RepoName, match.Identity.Name)

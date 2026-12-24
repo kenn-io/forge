@@ -15,28 +15,29 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
 const forkRefreshPRNumber = 245
 
-type forkPullRefFixture struct {
-	db       *db.DB
-	mgr      *Manager
-	ws       *Workspace
-	repoID   int64
-	remote   string
-	fork     string
-	cloneDir string
-	branch   string
-	pullRef  string
-	spec     WorkspaceLaunchSpec
+type ForkPullRefFixture struct {
+	DB        *db.DB
+	Manager   *Manager
+	Workspace *Workspace
+	repoID    int64
+	remote    string
+	Fork      string
+	cloneDir  string
+	Branch    string
+	pullRef   string
+	spec      WorkspaceLaunchSpec
 }
 
 // newForkPullRefFixture creates a ready workspace for a fork PR in a managed
 // clone, with separate bare repositories for the base and the fork.
-func newForkPullRefFixture(t *testing.T) *forkPullRefFixture {
+func NewForkPullRefFixture(t *testing.T) *ForkPullRefFixture {
 	t.Helper()
 	require := require.New(t)
 	d := openTestDB(t)
@@ -47,15 +48,15 @@ func newForkPullRefFixture(t *testing.T) *forkPullRefFixture {
 		name   = "widget"
 		branch = "fork/thing"
 	)
-	repoID := seedRepo(t, d, host, owner, name)
+	repoID := reposeed.GitHubRepo(t, d, host, owner, name)
 	remote, _ := setupRemoteForForkPRWorktreeTest(t, branch, forkRefreshPRNumber)
 	fork := filepath.Join(gitfixture.ScratchDir(t), "fork.git")
 	runWorkspaceTestGit(t, gitfixture.ScratchDir(t), "clone", "--bare", remote, fork)
 	const forkURL = "https://github.com/contributor/widget.git"
-	seedMRWithHeadRepo(t, d, repoID, forkRefreshPRNumber, branch, forkURL)
+	reposeed.PullRequestFrom(t, d, repoID, forkRefreshPRNumber, branch, forkURL)
 	clones := gitclone.New(cloneBaseDir, nil)
 	cloneDir, err := clones.ClonePathForContext(
-		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID(owner, name))}),
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID(owner, name))}),
 		"github", host, owner, name,
 	)
 	require.NoError(err)
@@ -91,9 +92,9 @@ func newForkPullRefFixture(t *testing.T) *forkPullRefFixture {
 	require.False(hasUpstream, "a fork head must stay untracked")
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "user.email", "test@test.com")
 	runWorkspaceTestGit(t, ws.WorktreePath, "config", "user.name", "Test")
-	return &forkPullRefFixture{
-		db: d, mgr: mgr, ws: ws, repoID: repoID, remote: remote, fork: fork,
-		cloneDir: cloneDir, branch: branch, spec: spec,
+	return &ForkPullRefFixture{
+		DB: d, Manager: mgr, Workspace: ws, repoID: repoID, remote: remote, Fork: fork,
+		cloneDir: cloneDir, Branch: branch, spec: spec,
 		pullRef: "refs/pull/" + strconv.Itoa(forkRefreshPRNumber) + "/head",
 	}
 }
@@ -101,72 +102,38 @@ func newForkPullRefFixture(t *testing.T) *forkPullRefFixture {
 // pushFromWorkspace commits in the workspace and pushes to the fork, then
 // moves the base repository's pull ref as the provider would. Nothing in the
 // push touches the workspace's local pull ref.
-func (f *forkPullRefFixture) pushFromWorkspace(t *testing.T) string {
+func (f *ForkPullRefFixture) PushFromWorkspace(t *testing.T) string {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(f.ws.WorktreePath, "pushed.txt"), []byte("pushed\n"), 0o644))
-	runWorkspaceTestGit(t, f.ws.WorktreePath, "add", ".")
-	runWorkspaceTestGit(t, f.ws.WorktreePath, "commit", "-m", "pushed")
-	runWorkspaceTestGit(t, f.ws.WorktreePath, "push", f.fork, "HEAD:refs/heads/"+f.branch)
-	f.providerMovesPullRef(t)
-	return strings.TrimSpace(string(runWorkspaceTestGit(t, f.ws.WorktreePath, "rev-parse", "HEAD")))
+	require.NoError(t, os.WriteFile(filepath.Join(f.Workspace.WorktreePath, "pushed.txt"), []byte("pushed\n"), 0o644))
+	runWorkspaceTestGit(t, f.Workspace.WorktreePath, "add", ".")
+	runWorkspaceTestGit(t, f.Workspace.WorktreePath, "commit", "-m", "pushed")
+	runWorkspaceTestGit(t, f.Workspace.WorktreePath, "push", f.Fork, "HEAD:refs/heads/"+f.Branch)
+	f.ProviderMovesPullRef(t)
+	return strings.TrimSpace(string(runWorkspaceTestGit(t, f.Workspace.WorktreePath, "rev-parse", "HEAD")))
 }
 
-func (f *forkPullRefFixture) providerMovesPullRef(t *testing.T) {
+func (f *ForkPullRefFixture) ProviderMovesPullRef(t *testing.T) {
 	t.Helper()
-	runWorkspaceTestGit(t, f.remote, "fetch", f.fork, "+refs/heads/"+f.branch+":"+f.pullRef)
+	runWorkspaceTestGit(t, f.remote, "fetch", f.Fork, "+refs/heads/"+f.Branch+":"+f.pullRef)
 }
 
 // setProviderHead stands in for the provider sync that records the PR's new head.
-func (f *forkPullRefFixture) setProviderHead(t *testing.T, sha string) {
+func (f *ForkPullRefFixture) SetProviderHead(t *testing.T, sha string) {
 	t.Helper()
-	mr, err := f.db.GetMergeRequestByRepoIDAndNumber(t.Context(), f.repoID, forkRefreshPRNumber)
+	mr, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), f.repoID, forkRefreshPRNumber)
 	require.NoError(t, err)
 	require.NotNil(t, mr)
 	mr.PlatformHeadSHA = sha
-	_, err = f.db.UpsertMergeRequest(t.Context(), mr)
+	_, err = f.DB.UpsertMergeRequest(t.Context(), mr)
 	require.NoError(t, err)
 }
 
-func (f *forkPullRefFixture) divergence(t *testing.T) worktreegit.Divergence {
+func (f *ForkPullRefFixture) Divergence(t *testing.T) worktreegit.Divergence {
 	t.Helper()
-	div, ok, err := worktreegit.DivergenceFromRef(t.Context(), f.ws.WorktreePath, f.pullRef)
+	div, ok, err := worktreegit.DivergenceFromRef(t.Context(), f.Workspace.WorktreePath, f.pullRef)
 	require.NoError(t, err)
 	require.True(t, ok)
 	return div
-}
-
-// A fork PR workspace counts commits against its fetched pull ref. Pushing to
-// the fork never moves that ref, so without a refresh the pushed commits read
-// as unpushed, and a push by someone else never shows the workspace as behind.
-func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	f := newForkPullRefFixture(t)
-	observer := NewPushedHeadObserver(f.db, f.mgr, PRMonitorOptions{LaunchSpecs: f.mgr})
-
-	pushed := f.pushFromWorkspace(t)
-	require.Equal(worktreegit.Divergence{Ahead: 1}, f.divergence(t), "the stale ref reports the push as unpushed")
-
-	f.setProviderHead(t, pushed)
-	assert.Equal([]string{f.ws.ID}, runHeadRefPass(t, observer))
-	assert.Equal(worktreegit.Divergence{}, f.divergence(t))
-
-	// Another maintainer pushes to the same PR from their own checkout.
-	other := filepath.Join(gitfixture.ScratchDir(t), "other")
-	runWorkspaceTestGit(t, gitfixture.ScratchDir(t), "clone", "--branch", f.branch, f.fork, other)
-	runWorkspaceTestGit(t, other, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, other, "config", "user.name", "Test")
-	require.NoError(os.WriteFile(filepath.Join(other, "other.txt"), []byte("other\n"), 0o644))
-	runWorkspaceTestGit(t, other, "add", ".")
-	runWorkspaceTestGit(t, other, "commit", "-m", "other maintainer")
-	runWorkspaceTestGit(t, other, "push", "origin", "HEAD:refs/heads/"+f.branch)
-	f.providerMovesPullRef(t)
-	otherHead := strings.TrimSpace(string(runWorkspaceTestGit(t, other, "rev-parse", "HEAD")))
-
-	f.setProviderHead(t, otherHead)
-	assert.Equal([]string{f.ws.ID}, runHeadRefPass(t, observer))
-	assert.Equal(worktreegit.Divergence{Behind: 1}, f.divergence(t))
 }
 
 // A daemon that must authenticate provider Git fails the refresh closed when
@@ -174,14 +141,14 @@ func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
 func TestRefreshWorkspaceMergeRequestHeadRefRequiresConfiguredCredential(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	f := newForkPullRefFixture(t)
-	f.pushFromWorkspace(t)
-	f.mgr.SetRequireProviderCredential(true)
+	f := NewForkPullRefFixture(t)
+	f.PushFromWorkspace(t)
+	f.Manager.SetRequireProviderCredential(true)
 
-	err := f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), f.ws)
+	err := f.Manager.RefreshWorkspaceMergeRequestHeadRef(t.Context(), f.Workspace)
 
 	require.ErrorIs(err, gitclone.ErrCredentialUnavailable)
-	require.Equal(worktreegit.Divergence{Ahead: 1}, f.divergence(t))
+	require.Equal(worktreegit.Divergence{Ahead: 1}, f.Divergence(t))
 }
 
 // A repository rename leaves the managed clone's origin on the old route.
@@ -191,10 +158,10 @@ func TestRefreshWorkspaceMergeRequestHeadRefRetargetsRenamedOrigin(t *testing.T)
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	f := newForkPullRefFixture(t)
-	f.pushFromWorkspace(t)
+	f := NewForkPullRefFixture(t)
+	f.PushFromWorkspace(t)
 	const renamedURL = "https://github.com/acme/renamed.git"
-	_, err := f.db.ObserveRepository(t.Context(), db.RepoIdentity{
+	_, err := f.DB.ObserveRepository(t.Context(), db.RepoIdentity{
 		Platform: "github", PlatformHost: "github.com",
 		Key: f.spec.Repository.Key, Owner: "acme", Name: "renamed",
 	})
@@ -204,16 +171,16 @@ func TestRefreshWorkspaceMergeRequestHeadRefRetargetsRenamedOrigin(t *testing.T)
 	renamed.Repository.CloneURL = renamedURL
 	renamed.IssuedAt = f.spec.IssuedAt.Add(time.Minute)
 	renamed.SourceVisibleUntil = renamed.IssuedAt.Add(WorkspaceLaunchSpecVisibilityLease)
-	f.mgr.SetLaunchSpecResolver(&staticLaunchSpecResolver{spec: renamed})
-	f.mgr.SetNow(func() time.Time { return renamed.IssuedAt })
-	ws, err := f.db.GetWorkspace(t.Context(), f.ws.ID)
+	f.Manager.SetLaunchSpecResolver(&staticLaunchSpecResolver{spec: renamed})
+	f.Manager.SetNow(func() time.Time { return renamed.IssuedAt })
+	ws, err := f.DB.GetWorkspace(t.Context(), f.Workspace.ID)
 	require.NoError(err)
 	require.NotNil(ws)
 	require.Equal("renamed", ws.RepoName)
 
-	require.NoError(f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws))
+	require.NoError(f.Manager.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws))
 
-	assert.Equal(worktreegit.Divergence{}, f.divergence(t))
+	assert.Equal(worktreegit.Divergence{}, f.Divergence(t))
 	originURLs, err := gitConfigValues(t.Context(), f.cloneDir, "remote.origin.url")
 	require.NoError(err)
 	assert.Equal([]string{renamedURL}, originURLs)

@@ -45,7 +45,7 @@ func (m *Manager) ObserveChanges(ctx context.Context, ws *Workspace) ChangeObser
 func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, error) {
 	// This requires .git in the directory itself: an abandoned directory
 	// inside another repository must not report that repository's changes.
-	_, commonDir, err := resolveWorktreeGitDirs(ws.WorktreePath)
+	_, commonDir, err := worktreegit.ResolveDirs(ws.WorktreePath)
 	if err != nil {
 		return "", err
 	}

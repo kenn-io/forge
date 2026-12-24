@@ -1,4 +1,6 @@
-package workspace
+// Package prmonitor finds the pull request that belongs to a workspace and
+// notices when its branch was pushed.
+package prmonitor
 
 import (
 	"context"
@@ -9,11 +11,12 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
-	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
-type WorkspacePRAssociation struct {
+type Association struct {
 	WorkspaceID  string
 	Provider     platform.Kind
 	PlatformHost string
@@ -29,27 +32,27 @@ type WorkspacePRAssociation struct {
 // associating a local issue, Kata, or ad-hoc workspace with a newly opened PR.
 // A spoke must provide this source because it has no provider item replicas.
 type PullCandidateSource interface {
-	ListOpenPullCandidates(context.Context, Workspace) ([]db.MergeRequest, error)
-	GetOpenPullCandidate(context.Context, Workspace, int) (*db.MergeRequest, error)
+	ListOpenPullCandidates(context.Context, workspace.Workspace) ([]db.MergeRequest, error)
+	GetOpenPullCandidate(context.Context, workspace.Workspace, int) (*db.MergeRequest, error)
 }
 
-type PRMonitorOptions struct {
-	LaunchSpecs               *Manager
+type Options struct {
+	LaunchSpecs               *workspace.Manager
 	MissingWorktrees          *MissingWorktrees
 	PullCandidates            PullCandidateSource
 	RetireUnresolvedWorkspace func(context.Context, string) error
 }
 
-type PRMonitor struct {
+type Monitor struct {
 	db                        *db.DB
-	launchSpecs               *Manager
+	launchSpecs               *workspace.Manager
 	pullCandidates            PullCandidateSource
 	retireUnresolvedWorkspace func(context.Context, string) error
 	missing                   *MissingWorktrees
 }
 
-func NewPRMonitor(database *db.DB, options ...PRMonitorOptions) *PRMonitor {
-	monitor := &PRMonitor{db: database, missing: &MissingWorktrees{}}
+func New(database *db.DB, options ...Options) *Monitor {
+	monitor := &Monitor{db: database, missing: &MissingWorktrees{}}
 	if len(options) > 0 {
 		if options[0].MissingWorktrees != nil {
 			monitor.missing = options[0].MissingWorktrees
@@ -61,15 +64,15 @@ func NewPRMonitor(database *db.DB, options ...PRMonitorOptions) *PRMonitor {
 	return monitor
 }
 
-func (m *PRMonitor) RunOnce(
+func (m *Monitor) RunOnce(
 	ctx context.Context,
-) ([]WorkspacePRAssociation, error) {
+) ([]Association, error) {
 	workspaces, err := m.db.ListWorkspaces(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list workspaces: %w", err)
 	}
 
-	var updates []WorkspacePRAssociation
+	var updates []Association
 	for i := range workspaces {
 		ws := workspaces[i]
 		if retired, retireErr := m.retireUnresolvedRepositoryWorkspace(ctx, &ws); retired {
@@ -78,7 +81,7 @@ func (m *PRMonitor) RunOnce(
 			}
 			continue
 		}
-		if !workspacePRMonitorEligible(&ws) {
+		if !workspace.PRMonitorEligible(&ws) {
 			continue
 		}
 
@@ -106,27 +109,27 @@ func (m *PRMonitor) RunOnce(
 
 // RefreshWorkspaceAssociation refreshes PR association for one workspace and
 // returns errors that would be best-effort in the background monitor loop.
-func (m *PRMonitor) RefreshWorkspaceAssociation(
+func (m *Monitor) RefreshWorkspaceAssociation(
 	ctx context.Context,
 	workspaceID string,
-) (WorkspacePRAssociation, bool, error) {
+) (Association, bool, error) {
 	ws, err := m.db.GetWorkspace(ctx, workspaceID)
 	if err != nil {
-		return WorkspacePRAssociation{}, false, fmt.Errorf("get workspace: %w", err)
+		return Association{}, false, fmt.Errorf("get workspace: %w", err)
 	}
 	if ws == nil {
-		return WorkspacePRAssociation{}, false, fmt.Errorf(
+		return Association{}, false, fmt.Errorf(
 			"workspace %q not found", workspaceID,
 		)
 	}
 	if retired, err := m.retireUnresolvedRepositoryWorkspace(ctx, ws); retired {
-		return WorkspacePRAssociation{}, false, err
+		return Association{}, false, err
 	}
 	return m.refreshWorkspaceAssociation(ctx, ws)
 }
 
-func (m *PRMonitor) retireUnresolvedRepositoryWorkspace(
-	ctx context.Context, ws *Workspace,
+func (m *Monitor) retireUnresolvedRepositoryWorkspace(
+	ctx context.Context, ws *workspace.Workspace,
 ) (bool, error) {
 	if !ws.RepositoryUnresolved() {
 		return false, nil
@@ -137,36 +140,36 @@ func (m *PRMonitor) retireUnresolvedRepositoryWorkspace(
 	return true, m.retireUnresolvedWorkspace(ctx, ws.ID)
 }
 
-func (m *PRMonitor) refreshWorkspaceAssociation(
+func (m *Monitor) refreshWorkspaceAssociation(
 	ctx context.Context,
-	ws *Workspace,
-) (WorkspacePRAssociation, bool, error) {
-	if !workspacePRMonitorEligible(ws) {
-		return WorkspacePRAssociation{}, false, nil
+	ws *workspace.Workspace,
+) (Association, bool, error) {
+	if !workspace.PRMonitorEligible(ws) {
+		return Association{}, false, nil
 	}
 
 	prNumber, ok, err := m.detectAssociatedPR(ctx, ws)
 	if err != nil {
-		return WorkspacePRAssociation{}, false, fmt.Errorf(
+		return Association{}, false, fmt.Errorf(
 			"detect associated PR: %w", err,
 		)
 	}
 	if !ok {
-		return WorkspacePRAssociation{}, false, nil
+		return Association{}, false, nil
 	}
 
 	changed, err := m.db.SetWorkspaceAssociatedPRNumberIfNull(
 		ctx, ws.ID, prNumber,
 	)
 	if err != nil {
-		return WorkspacePRAssociation{}, false, fmt.Errorf(
+		return Association{}, false, fmt.Errorf(
 			"set associated PR: %w", err,
 		)
 	}
 	if !changed {
-		return WorkspacePRAssociation{}, false, nil
+		return Association{}, false, nil
 	}
-	return WorkspacePRAssociation{
+	return Association{
 		WorkspaceID:  ws.ID,
 		Provider:     workspaceProviderKind(ws),
 		PlatformHost: ws.PlatformHost,
@@ -179,28 +182,11 @@ func (m *PRMonitor) refreshWorkspaceAssociation(
 	}, true, nil
 }
 
-func workspacePRMonitorEligible(ws *Workspace) bool {
-	return ws != nil && ws.ProjectID == "" &&
-		(ws.ItemType == db.WorkspaceItemTypeIssue ||
-			ws.ItemType == db.WorkspaceItemTypeKataTask ||
-			ws.ItemType == db.WorkspaceItemTypeAdHoc) &&
-		ws.AssociatedPRNumber == nil &&
-		ws.Status == "ready" &&
-		strings.TrimSpace(ws.WorktreePath) != ""
-}
-
-type upstreamState struct {
-	branchName  string
-	remoteName  string
-	remoteURL   string
-	hasTracking bool
-}
-
-func (m *PRMonitor) detectAssociatedPR(
+func (m *Monitor) detectAssociatedPR(
 	ctx context.Context,
-	ws *Workspace,
+	ws *workspace.Workspace,
 ) (int, bool, error) {
-	if m.launchSpecs != nil && providerBackedWorkspace(ws) {
+	if m.launchSpecs != nil && workspace.ProviderBacked(ws) {
 		if _, err := m.launchSpecs.RequireWorkspaceLaunchSpec(ctx, ws); err != nil {
 			return 0, false, err
 		}
@@ -214,8 +200,8 @@ func (m *PRMonitor) detectAssociatedPR(
 
 // detectWorktreePR finds the open pull request ws's worktree holds the head
 // branch of, by the branch's upstream or else its branch name and head commit.
-func (m *PRMonitor) detectWorktreePR(ctx context.Context, ws *Workspace) (*db.MergeRequest, error) {
-	currentBranch, err := gitBranchName(ctx, ws.WorktreePath)
+func (m *Monitor) detectWorktreePR(ctx context.Context, ws *workspace.Workspace) (*db.MergeRequest, error) {
+	currentBranch, err := worktreegit.BranchName(ctx, ws.WorktreePath)
 	if err != nil {
 		return nil, err
 	}
@@ -233,17 +219,17 @@ func (m *PRMonitor) detectWorktreePR(ctx context.Context, ws *Workspace) (*db.Me
 		return &candidates[index]
 	}
 
-	upstream, err := gitUpstreamState(ctx, ws.WorktreePath, currentBranch)
+	upstream, err := worktreegit.ReadUpstreamState(ctx, ws.WorktreePath, currentBranch)
 	if err != nil {
 		return nil, err
 	}
-	if upstream.hasTracking {
+	if upstream.HasTracking {
 		if prNumber, ok := selectPRByUpstream(ws.Platform, ws.PlatformHost, candidates, upstream); ok {
 			return matched(prNumber), nil
 		}
 	}
 
-	headSHA, err := gitHeadSHA(ctx, ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(ctx, ws.WorktreePath)
 	if err != nil {
 		return nil, err
 	}
@@ -255,8 +241,8 @@ func (m *PRMonitor) detectWorktreePR(ctx context.Context, ws *Workspace) (*db.Me
 	return nil, nil
 }
 
-func (m *PRMonitor) listOpenPullCandidates(
-	ctx context.Context, workspace *Workspace,
+func (m *Monitor) listOpenPullCandidates(
+	ctx context.Context, workspace *workspace.Workspace,
 ) ([]db.MergeRequest, error) {
 	if m.pullCandidates != nil {
 		return m.pullCandidates.ListOpenPullCandidates(ctx, *workspace)
@@ -286,8 +272,8 @@ func (m *PRMonitor) listOpenPullCandidates(
 	})
 }
 
-func (m *PRMonitor) openPullCandidate(
-	ctx context.Context, ws *Workspace, repoID int64, number int,
+func (m *Monitor) openPullCandidate(
+	ctx context.Context, ws *workspace.Workspace, repoID int64, number int,
 ) (*db.MergeRequest, error) {
 	if m.pullCandidates != nil {
 		return m.pullCandidates.GetOpenPullCandidate(ctx, *ws, number)
@@ -306,20 +292,20 @@ func (m *PRMonitor) openPullCandidate(
 func selectPRByUpstream(
 	provider, platformHost string,
 	candidates []db.MergeRequest,
-	upstream upstreamState,
+	upstream worktreegit.UpstreamState,
 ) (int, bool) {
-	if upstream.branchName == "" {
+	if upstream.BranchName == "" {
 		return 0, false
 	}
 
-	remoteRepo := platform.CloneRepoIdentity(provider, platformHost, upstream.remoteURL)
-	if strings.TrimSpace(upstream.remoteURL) != "" && remoteRepo == "" {
+	remoteRepo := platform.CloneRepoIdentity(provider, platformHost, upstream.RemoteURL)
+	if strings.TrimSpace(upstream.RemoteURL) != "" && remoteRepo == "" {
 		return 0, false
 	}
 	matches := make([]db.MergeRequest, 0, len(candidates))
 	for i := range candidates {
 		candidate := candidates[i]
-		if candidate.HeadBranch != upstream.branchName {
+		if candidate.HeadBranch != upstream.BranchName {
 			continue
 		}
 		candidateRepo := platform.CloneRepoIdentity(provider, platformHost, candidate.HeadRepoCloneURL)
@@ -340,7 +326,7 @@ func selectPRByLocalBranch(
 	provider, platformHost string,
 	candidates []db.MergeRequest,
 	currentBranch, currentHeadSHA string,
-	upstream upstreamState,
+	upstream worktreegit.UpstreamState,
 ) (int, bool) {
 	currentHeadSHA = strings.TrimSpace(currentHeadSHA)
 	if currentBranch == "" || currentHeadSHA == "" {
@@ -365,97 +351,14 @@ func selectPRByLocalBranch(
 func localBranchCandidateMatchesUpstream(
 	provider, platformHost string,
 	candidate db.MergeRequest,
-	upstream upstreamState,
+	upstream worktreegit.UpstreamState,
 ) bool {
-	if !upstream.hasTracking {
+	if !upstream.HasTracking {
 		return true
 	}
-	remoteRepo := platform.CloneRepoIdentity(provider, platformHost, upstream.remoteURL)
+	remoteRepo := platform.CloneRepoIdentity(provider, platformHost, upstream.RemoteURL)
 	candidateRepo := platform.CloneRepoIdentity(provider, platformHost, candidate.HeadRepoCloneURL)
 	return remoteRepo == "" ||
 		candidateRepo == "" ||
 		candidateRepo == remoteRepo
-}
-
-func gitBranchName(
-	ctx context.Context,
-	dir string,
-) (string, error) {
-	out, err := gitOutput(ctx, dir, "branch", "--show-current")
-	if err != nil {
-		return "", fmt.Errorf("git branch --show-current: %w", err)
-	}
-	return strings.TrimSpace(out), nil
-}
-
-func gitHeadSHA(
-	ctx context.Context,
-	dir string,
-) (string, error) {
-	out, err := gitOutput(ctx, dir, "rev-parse", "HEAD")
-	if err != nil {
-		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
-	}
-	return strings.TrimSpace(out), nil
-}
-
-func gitUpstreamState(
-	ctx context.Context,
-	dir, branch string,
-) (upstreamState, error) {
-	state := upstreamState{}
-	remoteName, remoteErr := gitConfigValue(
-		ctx, dir, "branch."+branch+".remote",
-	)
-	mergeRef, mergeErr := gitConfigValue(
-		ctx, dir, "branch."+branch+".merge",
-	)
-	// Git uses "." when the upstream is another local branch.
-	if remoteErr == nil && mergeErr == nil && remoteName != "." {
-		state.hasTracking = true
-		state.remoteName = remoteName
-		state.branchName = strings.TrimPrefix(mergeRef, "refs/heads/")
-		remoteURL, err := gitRemoteURL(ctx, dir, remoteName)
-		if err != nil {
-			return state, fmt.Errorf("git remote get-url %q: %w", remoteName, err)
-		}
-		state.remoteURL = remoteURL
-		return state, nil
-	}
-	return state, nil
-}
-
-func gitConfigValue(
-	ctx context.Context,
-	dir, key string,
-) (string, error) {
-	out, err := gitOutput(ctx, dir, "config", "--get", key)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
-}
-
-func gitRemoteURL(
-	ctx context.Context,
-	dir, remote string,
-) (string, error) {
-	out, err := gitOutput(ctx, dir, "remote", "get-url", remote)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(out), nil
-}
-
-func gitOutput(
-	ctx context.Context,
-	dir string,
-	args ...string,
-) (string, error) {
-	cmd := procutil.GitRunner().Command(ctx, dir, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
 }

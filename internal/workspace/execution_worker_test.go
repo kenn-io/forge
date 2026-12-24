@@ -18,7 +18,7 @@ func TestExecutionWorkerLocalProjectPreservesCredentials(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	local := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, local)
+	gitfixture.InitRepository(t, local)
 	runWorkspaceTestGit(t, local, "config", "credential.helper", "!f() { echo username=example; echo password=secret; }; f")
 	database := openTestDB(t)
 	project, err := database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Example", LocalPath: local, DefaultBranch: "main"})

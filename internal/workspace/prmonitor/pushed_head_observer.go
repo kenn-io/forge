@@ -1,4 +1,4 @@
-package workspace
+package prmonitor
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
@@ -62,20 +64,20 @@ type PushedHeadPassResult struct {
 // keep observing other workspaces meanwhile.
 type HeadRefFetch struct {
 	WorkspaceID string
-	workspace   Workspace
+	workspace   workspace.Workspace
 	providerSHA string
 }
 
 type remoteHeadGitReader interface {
 	BranchName(ctx context.Context, dir string) (string, error)
-	UpstreamState(ctx context.Context, dir, branch string) (upstreamState, error)
+	UpstreamState(ctx context.Context, dir, branch string) (worktreegit.UpstreamState, error)
 	RemoteTrackingSHA(ctx context.Context, dir, remote, branch string) (string, string, bool, error)
 	ReferenceSHA(ctx context.Context, dir, ref string) (string, bool, error)
 	SetBranchUpstream(ctx context.Context, dir, branch, remote, mergeRef string) error
 }
 
 type mergeRequestHeadRefFetcher interface {
-	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *Workspace) error
+	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *workspace.Workspace) error
 }
 
 const (
@@ -99,7 +101,7 @@ type headRefFetchAttempt struct {
 
 type PushedHeadObserver struct {
 	db             *db.DB
-	monitor        *PRMonitor
+	monitor        *Monitor
 	git            remoteHeadGitReader
 	headRefs       mergeRequestHeadRefFetcher
 	now            func() time.Time
@@ -110,12 +112,12 @@ type PushedHeadObserver struct {
 }
 
 func NewPushedHeadObserver(
-	database *db.DB, manager *Manager, monitorOptions ...PRMonitorOptions,
+	database *db.DB, manager *workspace.Manager, monitorOptions ...Options,
 ) *PushedHeadObserver {
 	return &PushedHeadObserver{
 		db:             database,
-		monitor:        NewPRMonitor(database, monitorOptions...),
-		git:            newGitdirRemoteHeadReader(manager.repositoryWorktrees),
+		monitor:        New(database, monitorOptions...),
+		git:            newGitdirRemoteHeadReader(manager.RepositoryWorktrees()),
 		headRefs:       manager,
 		now:            time.Now,
 		observed:       make(map[remoteHeadKey]remoteHeadObservation),
@@ -228,7 +230,7 @@ func (o *PushedHeadObserver) RunOnce(ctx context.Context) (PushedHeadPassResult,
 	return result, nil
 }
 
-func pushedHeadWorkspaceEligible(ws *Workspace) bool {
+func pushedHeadWorkspaceEligible(ws *workspace.Workspace) bool {
 	if ws == nil || ws.Status != "ready" || strings.TrimSpace(ws.WorktreePath) == "" {
 		return false
 	}
@@ -241,10 +243,10 @@ func pushedHeadWorkspaceEligible(ws *Workspace) bool {
 }
 
 func (o *PushedHeadObserver) resolveWorkspacePR(
-	ctx context.Context, ws *Workspace,
+	ctx context.Context, ws *workspace.Workspace,
 ) (*db.Repo, *db.MergeRequest, bool, error) {
-	var launchSpec *WorkspaceLaunchSpec
-	if o.monitor.launchSpecs != nil && providerBackedWorkspace(ws) {
+	var launchSpec *workspace.WorkspaceLaunchSpec
+	if o.monitor.launchSpecs != nil && workspace.ProviderBacked(ws) {
 		var err error
 		launchSpec, err = o.monitor.launchSpecs.RequireWorkspaceLaunchSpec(ctx, ws)
 		if err != nil {
@@ -271,8 +273,8 @@ func (o *PushedHeadObserver) resolveWorkspacePR(
 
 func (o *PushedHeadObserver) workspaceRepository(
 	ctx context.Context,
-	ws *Workspace,
-	launchSpec *WorkspaceLaunchSpec,
+	ws *workspace.Workspace,
+	launchSpec *workspace.WorkspaceLaunchSpec,
 ) (*db.Repo, error) {
 	if ws.RepoID != 0 {
 		repo, err := o.db.GetActiveRepoByID(ctx, ws.RepoID)
@@ -333,7 +335,7 @@ type workspacePRObservation struct {
 	headRefFetch *HeadRefFetch
 }
 
-func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *Workspace, repo db.Repo, mr db.MergeRequest, trackingCache map[string]trackingLookup) (workspacePRObservation, error) {
+func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *workspace.Workspace, repo db.Repo, mr db.MergeRequest, trackingCache map[string]trackingLookup) (workspacePRObservation, error) {
 	branch, err := o.git.BranchName(ctx, ws.WorktreePath)
 	if err != nil {
 		return workspacePRObservation{}, err
@@ -348,7 +350,7 @@ func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *Workspa
 	if err != nil {
 		return workspacePRObservation{}, err
 	}
-	if !upstream.hasTracking || upstream.remoteName == "" || upstream.branchName == "" {
+	if !upstream.HasTracking || upstream.RemoteName == "" || upstream.BranchName == "" {
 		healed, healErr := o.configureMissingUpstream(ctx, ws, mr, branch, trackingCache)
 		if healErr != nil {
 			return workspacePRObservation{}, healErr
@@ -358,25 +360,25 @@ func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *Workspa
 			fetch, fetchErr := o.reserveMergeRequestHeadRefFetch(ctx, ws, mr)
 			return workspacePRObservation{headRefFetch: fetch}, fetchErr
 		}
-		upstream = upstreamState{
-			hasTracking: true,
-			remoteName:  "origin",
-			branchName:  mr.HeadBranch,
+		upstream = worktreegit.UpstreamState{
+			HasTracking: true,
+			RemoteName:  "origin",
+			BranchName:  mr.HeadBranch,
 		}
 	}
-	if upstream.branchName != mr.HeadBranch {
+	if upstream.BranchName != mr.HeadBranch {
 		return workspacePRObservation{}, nil
 	}
 
 	lookup := o.lookupRemoteTrackingSHA(
-		ctx, ws.WorktreePath, upstream.remoteName, upstream.branchName,
+		ctx, ws.WorktreePath, upstream.RemoteName, upstream.BranchName,
 		trackingCache,
 	)
 	if lookup.err != nil {
 		return workspacePRObservation{}, lookup.err
 	}
 	if !lookup.ok || lookup.sha == "" {
-		slog.Debug("workspace pushed-head observer missing tracking ref", "workspace_id", ws.ID, "remote", upstream.remoteName, "branch", upstream.branchName)
+		slog.Debug("workspace pushed-head observer missing tracking ref", "workspace_id", ws.ID, "remote", upstream.RemoteName, "branch", upstream.BranchName)
 		return workspacePRObservation{}, nil
 	}
 
@@ -391,8 +393,8 @@ func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *Workspa
 		RepoPath:     repo.RepoPath,
 		ItemType:     db.WorkspaceItemTypePullRequest,
 		ItemNumber:   mr.Number,
-		RemoteName:   upstream.remoteName,
-		BranchName:   upstream.branchName,
+		RemoteName:   upstream.RemoteName,
+		BranchName:   upstream.BranchName,
 		TrackingRef:  lookup.ref,
 	}
 	update := PushedHeadUpdate{
@@ -405,8 +407,8 @@ func (o *PushedHeadObserver) observeWorkspacePR(ctx context.Context, ws *Workspa
 		Name:         repo.Name,
 		Number:       mr.Number,
 		NewSHA:       lookup.sha,
-		RemoteName:   upstream.remoteName,
-		BranchName:   upstream.branchName,
+		RemoteName:   upstream.RemoteName,
+		BranchName:   upstream.BranchName,
 		TrackingRef:  lookup.ref,
 		ObservedAt:   observedAt,
 	}
@@ -482,7 +484,7 @@ func (o *PushedHeadObserver) lookupRemoteTrackingSHA(
 // that succeeded without reaching the provider head retries after
 // mergeRequestHeadNonconvergedRetryInterval.
 func (o *PushedHeadObserver) reserveMergeRequestHeadRefFetch(
-	ctx context.Context, ws *Workspace, mr db.MergeRequest,
+	ctx context.Context, ws *workspace.Workspace, mr db.MergeRequest,
 ) (*HeadRefFetch, error) {
 	providerSHA := strings.TrimSpace(mr.PlatformHeadSHA)
 	// Forge writes no refs into a checkout it did not create.
@@ -491,7 +493,7 @@ func (o *PushedHeadObserver) reserveMergeRequestHeadRefFetch(
 	}
 	ref := platform.MergeRequestHeadRef(workspaceProviderKind(ws), ws.ItemNumber)
 	localSHA, ok, err := o.git.ReferenceSHA(ctx, ws.WorktreePath, ref)
-	if errors.Is(err, errGitdirUnsupported) {
+	if errors.Is(err, worktreegit.ErrLayoutUnsupported) {
 		// The ref cannot be read here, so a mismatch is unknowable; skip
 		// the layout like every other observation does.
 		return nil, nil
@@ -561,7 +563,7 @@ func (o *PushedHeadObserver) FetchHeadRef(ctx context.Context, fetch HeadRefFetc
 // exist — mirroring worktree creation — so the branch never ends up tracking
 // a ref that resolves to nothing.
 func (o *PushedHeadObserver) configureMissingUpstream(
-	ctx context.Context, ws *Workspace, mr db.MergeRequest, branch string,
+	ctx context.Context, ws *workspace.Workspace, mr db.MergeRequest, branch string,
 	trackingCache map[string]trackingLookup,
 ) (bool, error) {
 	head := strings.TrimSpace(mr.HeadBranch)
@@ -574,7 +576,7 @@ func (o *PushedHeadObserver) configureMissingUpstream(
 		return false, nil
 	}
 	synthetic := ws.ItemType == db.WorkspaceItemTypePullRequest &&
-		isSyntheticPRWorktreeBranch(ws.ItemNumber, branch)
+		workspace.IsSyntheticPRWorktreeBranch(ws.ItemNumber, branch)
 	if branch != head && !synthetic {
 		return false, nil
 	}
@@ -614,7 +616,7 @@ func (o *PushedHeadObserver) clearFailure(workspaceID string) {
 	delete(o.failures, workspaceID)
 }
 
-func workspaceProvider(ws *Workspace) string {
+func workspaceProvider(ws *workspace.Workspace) string {
 	provider := strings.TrimSpace(ws.Platform)
 	if provider == "" {
 		return string(platform.KindGitHub)
@@ -622,7 +624,7 @@ func workspaceProvider(ws *Workspace) string {
 	return provider
 }
 
-func workspaceProviderKind(ws *Workspace) platform.Kind {
+func workspaceProviderKind(ws *workspace.Workspace) platform.Kind {
 	return platform.Kind(workspaceProvider(ws))
 }
 

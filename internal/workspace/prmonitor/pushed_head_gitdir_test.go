@@ -1,4 +1,4 @@
-package workspace
+package prmonitor
 
 import (
 	"context"
@@ -15,7 +15,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/procutil"
@@ -35,19 +40,19 @@ func newPushedHeadFixture(t *testing.T) pushedHeadFixture {
 	dir := t.TempDir()
 	gitfixture.Copy(t, dir, "pushed-head", func(dir string) {
 		remote, clone := filepath.Join(dir, "remote.git"), filepath.Join(dir, "clone")
-		runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
-		runWorkspaceTestGit(t, dir, "clone", remote, clone)
-		runWorkspaceTestGit(t, clone, "config", "user.email", "test@example.com")
-		runWorkspaceTestGit(t, clone, "config", "user.name", "Test")
+		gitfixture.Run(t, dir, "init", "--bare", "--initial-branch=main", remote)
+		gitfixture.Run(t, dir, "clone", remote, clone)
+		gitfixture.Run(t, clone, "config", "user.email", "test@example.com")
+		gitfixture.Run(t, clone, "config", "user.name", "Test")
 		require.NoError(t, os.WriteFile(filepath.Join(clone, "base.txt"), []byte("base\n"), 0o644))
-		runWorkspaceTestGit(t, clone, "add", ".")
-		runWorkspaceTestGit(t, clone, "commit", "-m", "base commit")
-		runWorkspaceTestGit(t, clone, "push", "origin", "main")
-		runWorkspaceTestGit(t, clone, "checkout", "-b", "feature")
+		gitfixture.Run(t, clone, "add", ".")
+		gitfixture.Run(t, clone, "commit", "-m", "base commit")
+		gitfixture.Run(t, clone, "push", "origin", "main")
+		gitfixture.Run(t, clone, "checkout", "-b", "feature")
 		require.NoError(t, os.WriteFile(filepath.Join(clone, "feature.txt"), []byte("feature\n"), 0o644))
-		runWorkspaceTestGit(t, clone, "add", ".")
-		runWorkspaceTestGit(t, clone, "commit", "-m", "feature commit")
-		runWorkspaceTestGit(t, clone, "push", "-u", "origin", "feature")
+		gitfixture.Run(t, clone, "add", ".")
+		gitfixture.Run(t, clone, "commit", "-m", "feature commit")
+		gitfixture.Run(t, clone, "push", "-u", "origin", "feature")
 	})
 	return pushedHeadFixture{remote: filepath.Join(dir, "remote.git"), clone: filepath.Join(dir, "clone")}
 }
@@ -57,15 +62,15 @@ func newPushedHeadFixture(t *testing.T) pushedHeadFixture {
 func (f pushedHeadFixture) pushFeatureCommit(t *testing.T, name string) string {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(f.clone, name), []byte(name+"\n"), 0o644))
-	runWorkspaceTestGit(t, f.clone, "add", ".")
-	runWorkspaceTestGit(t, f.clone, "commit", "-m", name)
-	runWorkspaceTestGit(t, f.clone, "push", "origin", "feature")
+	gitfixture.Run(t, f.clone, "add", ".")
+	gitfixture.Run(t, f.clone, "commit", "-m", name)
+	gitfixture.Run(t, f.clone, "push", "origin", "feature")
 	return f.revParse(t, "refs/remotes/origin/feature")
 }
 
 func (f pushedHeadFixture) revParse(t *testing.T, ref string) string {
 	t.Helper()
-	return strings.TrimSpace(string(runWorkspaceTestGit(t, f.clone, "rev-parse", "--verify", ref)))
+	return strings.TrimSpace(string(gitfixture.Run(t, f.clone, "rev-parse", "--verify", ref)))
 }
 
 func TestGitdirReaderSymbolicHeadWithUpstream(t *testing.T) {
@@ -82,11 +87,11 @@ func TestGitdirReaderSymbolicHeadWithUpstream(t *testing.T) {
 
 	upstream, err := reader.UpstreamState(ctx, fixture.clone, "feature")
 	require.NoError(err)
-	assert.Equal(upstreamState{
-		branchName:  "feature",
-		remoteName:  "origin",
-		remoteURL:   fixture.remote,
-		hasTracking: true,
+	assert.Equal(worktreegit.UpstreamState{
+		BranchName:  "feature",
+		RemoteName:  "origin",
+		RemoteURL:   fixture.remote,
+		HasTracking: true,
 	}, upstream)
 
 	sha, ref, ok, err := reader.RemoteTrackingSHA(ctx, fixture.clone, "origin", "feature")
@@ -99,7 +104,7 @@ func TestGitdirReaderSymbolicHeadWithUpstream(t *testing.T) {
 func TestGitdirReaderDetachedHead(t *testing.T) {
 	t.Parallel()
 	fixture := newPushedHeadFixture(t)
-	runWorkspaceTestGit(t, fixture.clone, "checkout", "--detach")
+	gitfixture.Run(t, fixture.clone, "checkout", "--detach")
 	reader := newGitdirRemoteHeadReader(newTestRepositoryCoordinator(t))
 
 	branch, err := reader.BranchName(t.Context(), fixture.clone)
@@ -112,13 +117,13 @@ func TestGitdirReaderBranchWithoutUpstream(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
-	runWorkspaceTestGit(t, fixture.clone, "checkout", "-b", "scratch")
+	gitfixture.Run(t, fixture.clone, "checkout", "-b", "scratch")
 	reader := newGitdirRemoteHeadReader(newTestRepositoryCoordinator(t))
 	ctx := t.Context()
 
 	upstream, err := reader.UpstreamState(ctx, fixture.clone, "scratch")
 	require.NoError(err)
-	assert.Equal(upstreamState{}, upstream)
+	assert.Equal(worktreegit.UpstreamState{}, upstream)
 
 	sha, ref, ok, err := reader.RemoteTrackingSHA(ctx, fixture.clone, "origin", "scratch")
 	require.NoError(err)
@@ -138,7 +143,7 @@ func TestGitdirReaderPackedAndLooseRefs(t *testing.T) {
 	looseRef := filepath.Join(gitDir, "refs", "remotes", "origin", "feature")
 
 	// Force the tracking ref into packed-refs only.
-	runWorkspaceTestGit(t, fixture.clone, "pack-refs", "--all")
+	gitfixture.Run(t, fixture.clone, "pack-refs", "--all")
 	_, statErr := os.Stat(looseRef)
 	require.ErrorIs(statErr, os.ErrNotExist, "pack-refs must leave no loose ref")
 	packed := fixture.revParse(t, "refs/remotes/origin/feature")
@@ -164,8 +169,8 @@ func TestGitdirReaderLinkedWorktree(t *testing.T) {
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
 	worktree := filepath.Join(filepath.Dir(fixture.clone), "linked")
-	runWorkspaceTestGit(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
-	runWorkspaceTestGit(t, worktree, "push", "-u", "origin", "topic")
+	gitfixture.Run(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
+	gitfixture.Run(t, worktree, "push", "-u", "origin", "topic")
 	reader := newGitdirRemoteHeadReader(newTestRepositoryCoordinator(t))
 	ctx := t.Context()
 
@@ -175,11 +180,11 @@ func TestGitdirReaderLinkedWorktree(t *testing.T) {
 
 	upstream, err := reader.UpstreamState(ctx, worktree, "topic")
 	require.NoError(err)
-	assert.Equal(upstreamState{
-		branchName:  "topic",
-		remoteName:  "origin",
-		remoteURL:   fixture.remote,
-		hasTracking: true,
+	assert.Equal(worktreegit.UpstreamState{
+		BranchName:  "topic",
+		RemoteName:  "origin",
+		RemoteURL:   fixture.remote,
+		HasTracking: true,
 	}, upstream)
 
 	sha, ref, ok, err := reader.RemoteTrackingSHA(ctx, worktree, "origin", "topic")
@@ -196,7 +201,7 @@ func TestGitdirReaderSkipsConfigIncludes(t *testing.T) {
 	fixture := newPushedHeadFixture(t)
 	included := filepath.Join(filepath.Dir(fixture.clone), "included.gitconfig")
 	require.NoError(os.WriteFile(included, []byte("[branch \"feature\"]\n\tremote = origin\n\tmerge = refs/heads/feature\n"), 0o600))
-	runWorkspaceTestGit(t, fixture.clone, "config", "include.path", included)
+	gitfixture.Run(t, fixture.clone, "config", "include.path", included)
 	reader := newGitdirRemoteHeadReader(newTestRepositoryCoordinator(t))
 	ctx := t.Context()
 
@@ -208,11 +213,11 @@ func TestGitdirReaderSkipsConfigIncludes(t *testing.T) {
 	assert.Empty(branch)
 	upstream, err := reader.UpstreamState(ctx, fixture.clone, "feature")
 	require.NoError(err)
-	assert.Equal(upstreamState{}, upstream)
+	assert.Equal(worktreegit.UpstreamState{}, upstream)
 	// A missing ref prompts a fetch, so this one read reports the layout
 	// instead of passing it off as an absent ref.
 	_, ok, err := reader.ReferenceSHA(ctx, fixture.clone, "refs/pull/42/head")
-	require.ErrorIs(err, errGitdirUnsupported)
+	require.ErrorIs(err, worktreegit.ErrLayoutUnsupported)
 	assert.False(ok)
 }
 
@@ -229,8 +234,8 @@ func TestPushedHeadObserverPassSpawnsNoGitWhenUnchanged(t *testing.T) {
 	fixture := newPushedHeadFixture(t)
 	oldHead := fixture.revParse(t, "refs/remotes/origin/feature")
 
-	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
+	d := dbtest.Open(t)
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	seedMRWithPlatformHead(t, d, repoID, 42, "feature", oldHead, "https://github.com/acme/widget.git")
 	require.NoError(d.InsertWorkspace(t.Context(), &db.Workspace{
 		ID:              "ws-pr",
@@ -246,7 +251,7 @@ func TestPushedHeadObserverPassSpawnsNoGitWhenUnchanged(t *testing.T) {
 		TmuxSession:     "kenn-forge-ws-pr",
 		Status:          "ready",
 	}))
-	observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()))
+	observer := NewPushedHeadObserver(d, workspacetest.NewManager(t, d, t.TempDir()))
 	observer.setNowForTest(func() time.Time {
 		return time.Date(2026, 5, 20, 14, 15, 0, 0, time.UTC)
 	})
@@ -304,8 +309,8 @@ func TestGitdirReaderDoesNotLeakDescriptorsOnLinkedWorktree(t *testing.T) {
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
 	worktree := filepath.Join(filepath.Dir(fixture.clone), "linked")
-	runWorkspaceTestGit(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
-	runWorkspaceTestGit(t, worktree, "push", "-u", "origin", "topic")
+	gitfixture.Run(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
+	gitfixture.Run(t, worktree, "push", "-u", "origin", "topic")
 	coordinator := newTestRepositoryCoordinator(t)
 	ctx := t.Context()
 
@@ -339,30 +344,30 @@ func TestGitdirReaderOverlaysWorktreeConfig(t *testing.T) {
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
 	worktree := filepath.Join(filepath.Dir(fixture.clone), "linked")
-	runWorkspaceTestGit(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
+	gitfixture.Run(t, fixture.clone, "worktree", "add", "-b", "topic", worktree, "main")
 	// Shared config says topic tracks origin/topic; the worktree's own
 	// config.worktree overrides that to origin/feature, which is what git
 	// reports once extensions.worktreeConfig is on. Git accepts any nonzero
 	// integer as true for that extension.
-	runWorkspaceTestGit(t, fixture.clone, "config", "branch.topic.remote", "origin")
-	runWorkspaceTestGit(t, fixture.clone, "config", "branch.topic.merge", "refs/heads/topic")
-	runWorkspaceTestGit(t, fixture.clone, "config", "extensions.worktreeConfig", "2")
-	runWorkspaceTestGit(t, worktree, "config", "--worktree", "branch.topic.merge", "refs/heads/feature")
+	gitfixture.Run(t, fixture.clone, "config", "branch.topic.remote", "origin")
+	gitfixture.Run(t, fixture.clone, "config", "branch.topic.merge", "refs/heads/topic")
+	gitfixture.Run(t, fixture.clone, "config", "extensions.worktreeConfig", "2")
+	gitfixture.Run(t, worktree, "config", "--worktree", "branch.topic.merge", "refs/heads/feature")
 	reader := newGitdirRemoteHeadReader(newTestRepositoryCoordinator(t))
 	ctx := t.Context()
 
 	upstream, err := reader.UpstreamState(ctx, worktree, "topic")
 	require.NoError(err)
-	assert.Equal(upstreamState{
-		branchName:  "feature",
-		remoteName:  "origin",
-		remoteURL:   fixture.remote,
-		hasTracking: true,
+	assert.Equal(worktreegit.UpstreamState{
+		BranchName:  "feature",
+		RemoteName:  "origin",
+		RemoteURL:   fixture.remote,
+		HasTracking: true,
 	}, upstream, "config.worktree must override the shared config")
 
 	shared, err := reader.UpstreamState(ctx, fixture.clone, "topic")
 	require.NoError(err)
-	assert.Equal("topic", shared.branchName, "the main worktree keeps the shared value")
+	assert.Equal("topic", shared.BranchName, "the main worktree keeps the shared value")
 }
 
 // TestGitdirReaderRepairsUpstreamWithOneLimiterSlot proves upstream
@@ -373,7 +378,7 @@ func TestGitdirReaderRepairsUpstreamWithOneLimiterSlot(t *testing.T) {
 	// Not parallel: it replaces the subprocess limit of the whole process.
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
-	runWorkspaceTestGit(t, fixture.clone, "checkout", "-b", "scratch")
+	gitfixture.Run(t, fixture.clone, "checkout", "-b", "scratch")
 	restore := procutil.SetDefaultLimiterForTest(
 		procutil.NewLimiterWithAcquireTimeout(1, time.Second),
 	)
@@ -384,7 +389,7 @@ func TestGitdirReaderRepairsUpstreamWithOneLimiterSlot(t *testing.T) {
 	)
 	require.NoError(err)
 	restore()
-	merge := strings.TrimSpace(string(runWorkspaceTestGit(t, fixture.clone, "config", "--get", "branch.scratch.merge")))
+	merge := strings.TrimSpace(string(gitfixture.Run(t, fixture.clone, "config", "--get", "branch.scratch.merge")))
 	assert.Equal(t, "refs/heads/feature", merge)
 }
 
@@ -398,14 +403,14 @@ func TestGitdirReaderSeesConfigChangesAfterCaching(t *testing.T) {
 
 	first, err := reader.UpstreamState(ctx, fixture.clone, "feature")
 	require.NoError(err)
-	assert.Equal("feature", first.branchName)
+	assert.Equal("feature", first.BranchName)
 
 	// Rewrite the upstream through git; the cached parse must be replaced
 	// because the config file's stamp changed.
-	runWorkspaceTestGit(t, fixture.clone, "config", "branch.feature.merge", "refs/heads/main")
+	gitfixture.Run(t, fixture.clone, "config", "branch.feature.merge", "refs/heads/main")
 	second, err := reader.UpstreamState(ctx, fixture.clone, "feature")
 	require.NoError(err)
-	assert.Equal("main", second.branchName)
+	assert.Equal("main", second.BranchName)
 
 	// A deleted worktree must not be answered from the cached handle.
 	require.NoError(os.RemoveAll(fixture.clone))
@@ -417,10 +422,10 @@ func TestPushedHeadRepairWaitsForRepositoryLock(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
-	runWorkspaceTestGit(t, fixture.clone, "branch", "--unset-upstream")
-	manager := newWorkspaceTestManager(t, nil, t.TempDir())
-	reader := newGitdirRemoteHeadReader(manager.repositoryWorktrees)
-	repo, err := manager.openRepositoryWorktrees(t.Context(), filepath.Join(fixture.clone, ".git"))
+	gitfixture.Run(t, fixture.clone, "branch", "--unset-upstream")
+	manager := workspacetest.NewManager(t, nil, t.TempDir())
+	reader := newGitdirRemoteHeadReader(manager.RepositoryWorktrees())
+	repo, err := worktreegit.OpenRepository(t.Context(), manager.RepositoryWorktrees(), filepath.Join(fixture.clone, ".git"))
 	require.NoError(err)
 	require.NoError(repo.WithLock(t.Context(), func(_ *worktree.Scope) error {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -429,11 +434,11 @@ func TestPushedHeadRepairWaitsForRepositoryLock(t *testing.T) {
 		require.ErrorIs(err, context.DeadlineExceeded)
 		upstream, err := reader.UpstreamState(t.Context(), fixture.clone, "feature")
 		require.NoError(err)
-		require.False(upstream.hasTracking)
+		require.False(upstream.HasTracking)
 		return nil
 	}))
 	require.NoError(reader.SetBranchUpstream(t.Context(), fixture.clone, "feature", "origin", "refs/heads/main"))
-	require.Equal("refs/heads/main", strings.TrimSpace(string(runWorkspaceTestGit(t, fixture.clone, "config", "--get", "branch.feature.merge"))))
+	require.Equal("refs/heads/main", strings.TrimSpace(string(gitfixture.Run(t, fixture.clone, "config", "--get", "branch.feature.merge"))))
 }
 
 // Repair waits for the repository lock. A branch switch during that wait must
@@ -442,23 +447,23 @@ func TestPushedHeadRepairRejectsBranchSwitchedWhileWaiting(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	fixture := newPushedHeadFixture(t)
-	manager := newWorkspaceTestManager(t, nil, t.TempDir())
-	repo, err := manager.openRepositoryWorktrees(t.Context(), filepath.Join(fixture.clone, ".git"))
+	manager := workspacetest.NewManager(t, nil, t.TempDir())
+	repo, err := worktreegit.OpenRepository(t.Context(), manager.RepositoryWorktrees(), filepath.Join(fixture.clone, ".git"))
 	require.NoError(err)
 	repaired := make(chan error, 1)
 	require.NoError(repo.WithLock(t.Context(), func(_ *worktree.Scope) error {
 		go func() {
-			repaired <- newGitdirRemoteHeadReader(manager.repositoryWorktrees).SetBranchUpstream(t.Context(), fixture.clone, "feature", "origin", "refs/heads/feature")
+			repaired <- newGitdirRemoteHeadReader(manager.RepositoryWorktrees()).SetBranchUpstream(t.Context(), fixture.clone, "feature", "origin", "refs/heads/feature")
 		}()
-		runWorkspaceTestGit(t, fixture.clone, "checkout", "main")
+		gitfixture.Run(t, fixture.clone, "checkout", "main")
 		return nil
 	}))
 
 	err = <-repaired
 
 	require.ErrorContains(err, "workspace branch changed before upstream repair")
-	require.Equal("refs/heads/feature", strings.TrimSpace(string(runWorkspaceTestGit(t, fixture.clone, "config", "--get", "branch.feature.merge"))))
-	require.Equal("refs/heads/main", strings.TrimSpace(string(runWorkspaceTestGit(t, fixture.clone, "config", "--get", "branch.main.merge"))))
+	require.Equal("refs/heads/feature", strings.TrimSpace(string(gitfixture.Run(t, fixture.clone, "config", "--get", "branch.feature.merge"))))
+	require.Equal("refs/heads/main", strings.TrimSpace(string(gitfixture.Run(t, fixture.clone, "config", "--get", "branch.main.merge"))))
 }
 
 func TestPushedHeadRepairPreservesUpstreamConfiguredAfterObservation(t *testing.T) {
@@ -468,14 +473,14 @@ func TestPushedHeadRepairPreservesUpstreamConfiguredAfterObservation(t *testing.
 			t.Parallel()
 			require := require.New(t)
 			fixture := newPushedHeadFixture(t)
-			runWorkspaceTestGit(t, fixture.clone, "branch", "--unset-upstream")
-			runWorkspaceTestGit(t, fixture.clone, "config", "extensions.worktreeConfig", "true")
-			manager := newWorkspaceTestManager(t, nil, t.TempDir())
-			reader := newGitdirRemoteHeadReader(manager.repositoryWorktrees)
+			gitfixture.Run(t, fixture.clone, "branch", "--unset-upstream")
+			gitfixture.Run(t, fixture.clone, "config", "extensions.worktreeConfig", "true")
+			manager := workspacetest.NewManager(t, nil, t.TempDir())
+			reader := newGitdirRemoteHeadReader(manager.RepositoryWorktrees())
 			before, err := reader.UpstreamState(t.Context(), fixture.clone, "feature")
 			require.NoError(err)
-			require.False(before.hasTracking)
-			repo, err := manager.openRepositoryWorktrees(t.Context(), filepath.Join(fixture.clone, ".git"))
+			require.False(before.HasTracking)
+			repo, err := worktreegit.OpenRepository(t.Context(), manager.RepositoryWorktrees(), filepath.Join(fixture.clone, ".git"))
 			require.NoError(err)
 			repairCtx, cancel := context.WithCancel(t.Context())
 			var workers sync.WaitGroup
@@ -487,13 +492,20 @@ func TestPushedHeadRepairPreservesUpstreamConfiguredAfterObservation(t *testing.
 				})
 				// Another repository operation supplies tracking after the observer's
 				// missing-upstream probe and before repair can acquire the lock.
-				runWorkspaceTestGit(t, fixture.clone, "config", configScope, "branch.feature.remote", "origin")
-				runWorkspaceTestGit(t, fixture.clone, "config", configScope, "branch.feature.merge", "refs/heads/main")
+				gitfixture.Run(t, fixture.clone, "config", configScope, "branch.feature.remote", "origin")
+				gitfixture.Run(t, fixture.clone, "config", configScope, "branch.feature.merge", "refs/heads/main")
 				return nil
 			}))
 			err = <-repaired
-			require.Equal("origin/main", strings.TrimSpace(string(runWorkspaceTestGit(t, fixture.clone, "rev-parse", "--abbrev-ref", "@{upstream}"))))
+			require.Equal("origin/main", strings.TrimSpace(string(gitfixture.Run(t, fixture.clone, "rev-parse", "--abbrev-ref", "@{upstream}"))))
 			require.ErrorContains(err, "workspace upstream changed before repair")
 		})
 	}
+}
+
+func newTestRepositoryCoordinator(tb testing.TB) *worktree.Coordinator {
+	tb.Helper()
+	coordinator, err := workspace.NewRepositoryCoordinator(tb.TempDir())
+	require.NoError(tb, err)
+	return coordinator
 }

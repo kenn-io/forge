@@ -97,3 +97,30 @@ func Command(
 	runner.Env = procutil.RemoveEnvironmentVariable(runner.Env, "KENN_FORGE_ROBOREV_AUTH_KEY")
 	return runner.Command(ctx, dir, args...)
 }
+
+// HeadSHA returns the commit checked out in dir.
+func HeadSHA(
+	ctx context.Context,
+	dir string,
+) (string, error) {
+	out, err := UncappedOutput(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// UncappedOutput is CombinedOutput without the subprocess limit, for quick reads.
+// It returns no output on failure.
+func UncappedOutput(
+	ctx context.Context,
+	dir string,
+	args ...string,
+) (string, error) {
+	cmd := procutil.GitRunner().Command(ctx, dir, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}

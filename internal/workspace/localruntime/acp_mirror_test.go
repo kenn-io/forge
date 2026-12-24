@@ -33,8 +33,8 @@ const codexTranscriptFixture = `{"timestamp":"2026-01-02T03:04:05Z","type":"resp
 {"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning","id":"r1","summary_text":["Look at auth"]}}}
 {"timestamp":"2026-01-02T03:04:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["bash","-lc","go test ./auth"],"aggregated_output":"FAIL auth","exit_code":1,"status":"failed"}}}
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"m1","server":"forge","tool":"list_prs","arguments":{"state":"open"},"status":"completed","result":{"content":[]}}}}
-{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e1","changes":{"/auth/login_test.go":{"type":"add","content":"package auth"},"/auth/login.go":{"type":"update","unified_diff":"@@ -1 +1 @@","move_path":null}},"status":"completed"}}}
-{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e2","changes":{"/auth/old.go":{"type":"delete","content":"package auth"}},"status":"failed"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e1","changes":{"/auth/login_test.go":{"type":"update","move_path":"/auth/session_test.go"},"/auth/login.go":{"type":"update","unified_diff":"@@ -1 +1 @@","move_path":null}},"status":"completed"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e2","changes":{"/auth/old.go":{"type":"delete","content":"package auth"}},"stderr":"Permission denied","status":"failed"}}}
 {"timestamp":"2026-01-02T03:04:09Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Fixed."}]}}}
 `
 
@@ -126,10 +126,11 @@ func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.
 	assert.Equal("tool", messages[4].Role)
 	assert.Equal("edit", messages[4].Kind)
 	assert.Equal("e1", messages[4].ToolCallID)
-	assert.Equal("Edit /auth/login.go, /auth/login_test.go", messages[4].Text)
+	assert.Equal("Edit /auth/login.go, /auth/login_test.go → /auth/session_test.go", messages[4].Text)
 	assert.Equal("completed", messages[4].Status)
 	assert.Equal("Edit /auth/old.go", messages[5].Text)
 	assert.Equal("failed", messages[5].Status)
+	assert.Equal("Permission denied", messages[5].ToolContent[0].Content.Text)
 	assert.Equal("Fixed.", messages[6].Text)
 }
 

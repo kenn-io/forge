@@ -246,9 +246,13 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
         const alt = escapeHtml(parsed.alias ?? parsed.target);
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">`;
       }
-      const resolution = resolveWikilink(parsed.target, options.index);
-      const display = escapeHtml(parsed.alias ?? parsed.target);
       const anchor = parsed.anchor && decodeURIComponentSafe(parsed.anchor);
+      // [[#Heading]] names no note, so it points into the current one.
+      const resolution: WikilinkResolution =
+        !parsed.target && anchor
+          ? { kind: "resolved", path: options.currentDocPath }
+          : resolveWikilink(parsed.target, options.index);
+      const display = escapeHtml(parsed.alias ?? (parsed.target || anchor || ""));
       return wikilinkAnchor(resolution, anchor, display, options);
     },
   };

@@ -47,8 +47,8 @@ func roborevHeadVerdictSQL(alias string) string {
 		return fmt.Sprintf("substr(e.body, %s + 2, %d) = '%s'", blankLine, len(verdict), verdict)
 	}
 	return fmt.Sprintf(`(SELECT CASE
-			WHEN %[1]s THEN '%[2]s'
-			WHEN %[3]s OR %[4]s THEN '%[5]s'
+			WHEN %[1]s OR %[13]s THEN '%[2]s'
+			WHEN %[3]s OR %[4]s OR %[14]s THEN '%[5]s'
 			ELSE '' END
 		FROM forge_mr_events e
 		WHERE e.merge_request_id = %[6]s.id
@@ -65,6 +65,8 @@ func roborevHeadVerdictSQL(alias string) string {
 		len(roborevCommentPrefix), roborevCommentPrefix,
 		blankLine, roborevShortSHALength+4,
 		roborevPublisherSQL,
+		verdictLine("**Verdict:** Changes require fixes before merge."),
+		verdictLine("**Verdict:** No fixes needed before merge."),
 	)
 }
 

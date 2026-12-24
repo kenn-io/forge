@@ -35,6 +35,12 @@ func TestRoborevHeadVerdictFiltersAndRows(t *testing.T) {
 		comments []comment // oldest first
 		want     string
 	}{
+		{name: "changes require fixes before merge", comments: []comment{
+			{eventType: "issue_comment", body: onHead("<!-- roborev-pr-comment -->\n## roborev: Combined Review (`%s`)\n\n**Verdict:** Changes require fixes before merge.\n")},
+		}, want: "findings"},
+		{name: "no fixes needed before merge", comments: []comment{
+			{eventType: "issue_comment", body: onHead("<!-- roborev-pr-comment -->\n## roborev: Combined Review (`%s`)\n\n**Verdict:** No fixes needed before merge.\n")},
+		}, want: "clean"},
 		{name: "findings on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevFindingsBody)}}, want: "findings"},
 		{name: "clean on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevCleanBody)}}, want: "clean"},
 		{name: "no issues on head", comments: []comment{{eventType: "issue_comment", body: onHead(roborevNoIssuesBody)}}, want: "clean"},

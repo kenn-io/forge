@@ -44,7 +44,8 @@ export type RoborevTimelineEntry = LocalTimelineEntry | ProviderTimelineEntry;
 const HEADING = /^## roborev: (.+?)(?: \(`([0-9a-f]{7,40})`\))?\s*$/m;
 const FINDINGS_VERDICT = /\*\*Verdict:\*\* Changes require fixes for (\d+) findings?\./;
 const OMITTED_FINDINGS = /^(\d+) more findings? in the full review/m;
-const CLEAN_VERDICT = /\*\*Verdict:\*\* No (?:issues found|findings at or above \w+ severity)\./;
+const CLEAN_VERDICT =
+  /\*\*Verdict:\*\* No (?:issues found|fixes needed before merge|findings at or above \w+ severity)\./;
 
 function sameCommit(a: string, b: string): boolean {
   const left = a.toLowerCase();
@@ -62,6 +63,9 @@ function providerVerdict(
   title: string,
   body: string,
 ): Pick<ProviderTimelineEntry, "verdict" | "findings" | "verdictStated"> {
+  if (body.includes("**Verdict:** Changes require fixes before merge.")) {
+    return { verdict: "findings", findings: null, verdictStated: true };
+  }
   const findings = FINDINGS_VERDICT.exec(body);
   if (findings) {
     const omitted = OMITTED_FINDINGS.exec(body);

@@ -43,6 +43,14 @@ function job(overrides: Partial<RoborevModels.ReviewJob>): RoborevModels.ReviewJ
 }
 
 describe("providerReviewEntry", () => {
+  it.each([
+    ["Changes require fixes before merge.", "findings", null],
+    ["No fixes needed before merge.", "clean", 0],
+  ])("reads the 0.79 verdict: %s", (line, verdict, findings) => {
+    const body = "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** " + line;
+    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({ verdict, findings, verdictStated: true });
+  });
+
   it("reads a clean combined review", () => {
     const entry = providerReviewEntry(
       comment(

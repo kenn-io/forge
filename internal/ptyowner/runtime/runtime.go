@@ -172,6 +172,7 @@ func (p *ownedPTY) run(
 	defer close(p.done)
 	defer close(p.output)
 	defer p.cancel()
+	var lost error // why the previous attachment ended
 	_, _ = backoff.Retry(ctx, func() (struct{}, error) {
 		if a == nil {
 			// Keep the live PTY's size. Even an unchanged resize makes
@@ -180,10 +181,12 @@ func (p *ownedPTY) run(
 			a, err = client.Attach(ctx, session, ptysize.Geometry{})
 			if err != nil {
 				if errors.Is(err, ptyowner.ErrOwnerGone) && client.Gone(ctx, session) {
+					slog.Warn("pty owner exited without an exit status", "session_key", session, "err", lost)
 					return struct{}{}, nil
 				}
 				return struct{}{}, err
 			}
+			slog.Warn("pty owner attachment lost and reconnected", "session_key", session, "err", lost)
 			p.mu.Lock()
 			p.attachment = a
 			// Serialize pending resizes with the swap so a newer browser
@@ -196,6 +199,7 @@ func (p *ownedPTY) run(
 		if p.forward(ctx, a) {
 			return struct{}{}, nil
 		}
+		lost = a.Err()
 		a = nil
 		return struct{}{}, errors.New("lost pty owner attachment")
 	}, backoff.WithBackOff(retry.DefaultBackOff()), backoff.WithMaxElapsedTime(0))

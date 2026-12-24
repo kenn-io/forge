@@ -588,8 +588,11 @@ fn handle_attach(
             let drained = rx
                 .into_iter()
                 .all(|chunk| write_response(&mut output_stream, ok_with_output(chunk)).is_ok());
-            if drained && let Some(code) = exit_code_after_output_close(shared_for_output) {
-                let _ = write_response(&mut output_stream, exit(code));
+            if drained {
+                // Without an exit, broadcast dropped this subscriber.
+                let last = exit_code_after_output_close(shared_for_output)
+                    .map_or_else(output_queue_full, exit);
+                let _ = write_response(&mut output_stream, last);
             }
             // Unblock the request loop even when a slow subscriber was dropped.
             let _ = output_stream.shutdown(Shutdown::Both);
@@ -1152,6 +1155,20 @@ fn exit<'a>(exit_code: i32) -> Response<'a> {
         ok: true,
         error: None,
         exit_code: Some(exit_code),
+        output_offset: None,
+        output: Vec::new(),
+        title: None,
+    }
+}
+
+fn output_queue_full<'a>() -> Response<'a> {
+    Response {
+        kind: "error",
+        ok: false,
+        error: Some(format!(
+            "output queue full: {SUBSCRIBER_CHANNEL_CAPACITY} chunks queued"
+        )),
+        exit_code: None,
         output_offset: None,
         output: Vec::new(),
         title: None,
@@ -2817,6 +2834,10 @@ mod tests {
         assert_eq!(ack["ok"], true);
         // Drop the sender just as broadcast does when the queue fills.
         shared.lock().unwrap().subscribers.clear();
+        let dropped: serde_json::Value =
+            serde_json::from_str(&frames.next().unwrap().unwrap()).unwrap();
+        assert_eq!(dropped["type"], "error");
+        assert_eq!(dropped["error"], "output queue full: 64 chunks queued");
         assert!(frames.next().is_none());
         done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         handler.join().unwrap();

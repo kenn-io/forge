@@ -1,9 +1,11 @@
 package workspaceapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -510,6 +512,85 @@ func TestServeRuntimeTerminalWaitsForOutputAfterProcessExit(t *testing.T) {
 	case <-handlerDone:
 	case <-exitCtx.Done():
 		require.Fail("terminal handler did not return after session exit")
+	}
+}
+
+func TestServeRuntimeTerminalLogsUnexpectedDisconnects(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	closed := func() chan []byte {
+		output := make(chan []byte)
+		close(output)
+		return output
+	}
+	for _, tt := range []struct {
+		name       string
+		attachment localruntime.AttachmentForTestingOptions
+		disconnect func(*websocket.Conn)
+		want       string // empty when nothing may be logged
+	}{
+		{
+			name:       "subscriber dropped",
+			attachment: localruntime.AttachmentForTestingOptions{Output: closed()},
+			want:       `level=WARN msg="runtime terminal disconnected" workspace_id=ws-1 session_key=ws-1_shell target_key=plain_shell err="output subscriber dropped while the session is running"`,
+		},
+		{
+			name: "server detached the session",
+			attachment: localruntime.AttachmentForTestingOptions{
+				Output:              closed(),
+				SessionOutputClosed: func() bool { return true },
+				RecoverableDetach:   func() bool { return true },
+			},
+			want: `level=INFO msg="runtime terminal disconnected"`,
+		},
+		{
+			name: "process exited",
+			attachment: localruntime.AttachmentForTestingOptions{
+				Output:              closed(),
+				SessionOutputClosed: func() bool { return true },
+			},
+		},
+		{
+			name:       "client closed",
+			attachment: localruntime.AttachmentForTestingOptions{Output: make(chan []byte)},
+			disconnect: func(conn *websocket.Conn) { _ = conn.Close(websocket.StatusGoingAway, "") },
+		},
+		{
+			name:       "client vanished",
+			attachment: localruntime.AttachmentForTestingOptions{Output: make(chan []byte)},
+			disconnect: func(conn *websocket.Conn) { _ = conn.CloseNow() },
+			want:       `err="read from client: `,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			tt.attachment.Done = make(chan struct{})
+			tt.attachment.Info = func() localruntime.SessionInfo {
+				return localruntime.SessionInfo{WorkspaceID: "ws-1", Key: "ws-1_shell", TargetKey: "plain_shell"}
+			}
+			wsURL, handlerDone := runtimeTerminalTestServer(t, localruntime.NewAttachmentForTesting(tt.attachment))
+			conn, resp, err := websocket.Dial(t.Context(), wsURL, nil)
+			if resp != nil && resp.Body != nil {
+				t.Cleanup(func() { _ = resp.Body.Close() })
+			}
+			require.NoError(t, err)
+			if tt.disconnect != nil {
+				tt.disconnect(conn)
+			} else {
+				for err == nil {
+					_, _, err = conn.Read(t.Context())
+				}
+			}
+			<-handlerDone
+
+			if tt.want == "" {
+				assert.Empty(t, logs.String())
+				return
+			}
+			assert.Equal(t, 1, strings.Count(logs.String(), "\n"), logs.String())
+			assert.Contains(t, logs.String(), tt.want)
+		})
 	}
 }
 

@@ -3,6 +3,8 @@ package terminalwebsocket
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/coder/websocket"
@@ -15,6 +17,26 @@ const HeartbeatMessage = `{"type":"heartbeat"}`
 // local and relayed. Chat prompts, transcript pages, and agent content have no
 // size limit; the library would otherwise default to 32 KiB.
 const ACPReadLimit = -1
+
+// ErrDetached ends a connection whose session the server detached on purpose,
+// such as an idle stop. The client reconnects.
+var ErrDetached = errors.New("server detached the session")
+
+// LogDisconnect logs why a terminal connection ended before its process did.
+// It logs nothing when the client closed the connection.
+func LogDisconnect(ctx context.Context, msg string, err error, args ...any) {
+	status := websocket.CloseStatus(err)
+	if status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway ||
+		status == websocket.StatusNoStatusRcvd {
+		return
+	}
+	level := slog.LevelWarn
+	// The server cancels its connections when it shuts down.
+	if errors.Is(err, ErrDetached) || errors.Is(err, context.Canceled) {
+		level = slog.LevelInfo
+	}
+	slog.Log(ctx, level, msg, append(args, "err", err)...)
+}
 
 // WriteHeartbeat acknowledges a terminal liveness probe.
 func WriteHeartbeat(ctx context.Context, conn *websocket.Conn) error {

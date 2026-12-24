@@ -1,8 +1,10 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -290,6 +292,58 @@ func TestHandlerAttachesPtyOwnerTerminal(t *testing.T) {
 	require.NoError(second.Write(t.Context(), websocket.MessageBinary,
 		[]byte("printf 'after:%s\\n' first-close\n")))
 	require.Contains(readWebSocketUntil(t, second, "after:first-close"), "after:first-close")
+}
+
+func TestBridgePtyOwnerAttachmentLogsUnexpectedDisconnects(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	for _, tt := range []struct {
+		name       string
+		disconnect func(*websocket.Conn)
+		want       string // empty when nothing may be logged
+	}{
+		{
+			name:       "client closed",
+			disconnect: func(conn *websocket.Conn) { _ = conn.Close(websocket.StatusNormalClosure, "") },
+		},
+		{
+			name:       "client vanished",
+			disconnect: func(conn *websocket.Conn) { _ = conn.CloseNow() },
+			want:       `level=WARN msg="workspace terminal disconnected" workspace_id=ws-1 terminal_backend=ptyowner err="read from client: `,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			bridged := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(bridged)
+				conn, err := terminalwebsocket.Accept(w, r)
+				if err != nil {
+					return
+				}
+				bridgePtyOwnerAttachment(r.Context(), conn, "ws-1", &ptyowner.Attachment{
+					Output: make(chan []byte), Done: make(chan struct{}),
+				}, func() {})
+			}))
+			t.Cleanup(server.Close)
+			conn, resp, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if resp != nil && resp.Body != nil {
+				t.Cleanup(func() { _ = resp.Body.Close() })
+			}
+			require.NoError(t, err)
+
+			tt.disconnect(conn)
+			<-bridged
+
+			if tt.want == "" {
+				assert.Empty(t, logs.String())
+				return
+			}
+			assert.Equal(t, 1, strings.Count(logs.String(), "\n"), logs.String())
+			assert.Contains(t, logs.String(), tt.want)
+		})
+	}
 }
 
 func TestHandleControlAppliesResizeClaim(t *testing.T) {

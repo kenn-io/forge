@@ -411,7 +411,7 @@ func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, erro
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		if _, ok := imageExts[ext]; ok {
-			if isServableImage(root, full) {
+			if entry.Type().IsRegular() || isServableImage(root, full) {
 				*images = append(*images, rel)
 			}
 			continue
@@ -450,6 +450,7 @@ func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, erro
 }
 
 // isServableImage applies the checks ReadBlob makes once the path is resolved.
+// Only symlinks need it: a regular file found by the walk is inside the root.
 func isServableImage(root, path string) bool {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || !pathWithin(root, resolved) {

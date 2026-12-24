@@ -241,10 +241,13 @@
   let onboardingState = $state<OnboardingState | null>(readOnboardingState());
   let onboardingHasLocalProjects = $state<boolean | null>(null);
   let docsFeatureLoadExecution: AppExecution<void, never> | undefined;
-  let docsRoute = $state<DocsRouteState>({
-    mode: "docs",
-    folder: null,
-    doc: null,
+  let lastDocsRoute: DocsRouteState = { mode: "docs", folder: null, doc: null };
+  // Keeps the last note while another page is open. Derived, so that it never
+  // lags behind the page Docs is told it is on.
+  const docsRoute = $derived.by(() => {
+    const route = getRoute();
+    if (route.page === "docs") lastDocsRoute = { mode: "docs", folder: route.folder, doc: route.doc };
+    return lastDocsRoute;
   });
   let cleanupFullAppShell: (() => void) | undefined;
   const appIconSrc = __FORGE_APP_ICON__;
@@ -560,14 +563,7 @@
   $effect(syncWorkflowActionsAvailability);
 
   $effect(() => {
-    const route = getRoute();
-    if (route.page !== "docs") return;
-    docsRoute = {
-      mode: "docs",
-      folder: route.folder,
-      doc: route.doc,
-    };
-    loadDocsFeature();
+    if (getRoute().page === "docs") loadDocsFeature();
   });
 
 
@@ -1793,6 +1789,7 @@
         >
           <DocsFeature
             route={docsRoute}
+            active={getPage() === "docs"}
             onRouteChange={(next, options) => {
               if (options?.replace) replaceUrl(docsHref(next));
               else navigate(docsHref(next));

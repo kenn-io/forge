@@ -1,3 +1,15 @@
+<script module lang="ts">
+  import { getContext, setContext } from "svelte";
+
+  const MODAL_HOST_SHOWN = Symbol("kenn-forge-modal-host-shown");
+
+  // For a page that stays mounted while hidden. Its dialogs leave with it, so
+  // they hold neither the keyboard nor focus, and come back when it is shown.
+  export function setModalHostShown(shown: () => boolean): void {
+    setContext(MODAL_HOST_SHOWN, shown);
+  }
+</script>
+
 <script lang="ts">
   import { Modal as KitModal } from "@kenn-io/kit-ui";
   import { untrack, type ComponentProps } from "svelte";
@@ -35,7 +47,7 @@
   }
 
   let {
-    open,
+    open: requestedOpen,
     title = undefined,
     ariaLabel = undefined,
     width = 440,
@@ -46,6 +58,9 @@
     children,
     footer = undefined,
   }: Props = $props();
+
+  const hostShown = getContext<(() => boolean) | undefined>(MODAL_HOST_SHOWN);
+  const open = $derived(requestedOpen && (hostShown?.() ?? true));
 
   let bodyEl: HTMLElement | null = $state(null);
   let footEl: HTMLElement | null = $state(null);

@@ -283,8 +283,29 @@
     // Pending prompts render after the transcript, so they move it too.
     void outbox;
     if (!chatState) return;
-    if (scroll && active && follow) scroll.scrollTop = scroll.scrollHeight;
+    followEnd();
   });
+  // Where the conversation last was, to tell a reader scrolling up from growth.
+  let lastTop = 0;
+  function followEnd() {
+    if (!scroll || !active || !follow) return;
+    scroll.scrollTop = scroll.scrollHeight;
+    lastTop = scroll.scrollTop;
+  }
+  // Markdown, highlighted code, tables, and images grow the conversation after
+  // the state that added them.
+  function followGrowth(messages: HTMLElement) {
+    const observer = new ResizeObserver(followEnd);
+    observer.observe(messages);
+    return () => observer.disconnect();
+  }
+  const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+  // Opening or closing an entry leaves it where the reader clicked it.
+  function holdOnDisclosure(event: MouseEvent) {
+    if (!(event.target as Element).closest("[aria-expanded], summary")) return;
+    follow = false;
+    requestAnimationFrame(() => { if (scroll) follow = atEnd(scroll); });
+  }
   const answerDrafts = new SvelteSet<string>();
   function holdAnswer(id: string) {
     answerDrafts.add(id);
@@ -351,7 +372,10 @@
   }
   function onConversationScroll() {
     if (!scroll) return;
-    follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    // The conversation can grow before a scroll event arrives, so only a move
+    // up stops following.
+    follow = atEnd(scroll) || (follow && scroll.scrollTop >= lastTop);
+    lastTop = scroll.scrollTop;
     if (scroll.scrollTop < 200) loadEarlier();
   }
   function promptCommand({ id, text, mode, images }: Outgoing): ChatCommand {
@@ -611,7 +635,7 @@
   <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div class="messages" {@attach followGrowth} onclickcapture={holdOnDisclosure} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
           <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>

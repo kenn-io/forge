@@ -53,7 +53,11 @@ const gutterMessages = [
   { role: "assistant", text: "The change adds a gutter.", createdAt: "2026-09-28T21:10:00Z" },
 ];
 
-async function renderChat(width: number, props: { active?: boolean } = {}, messages = gutterMessages) {
+async function renderChat(
+  width: number,
+  props: { active?: boolean } = {},
+  messages: { role: string; text: string; createdAt?: string; title?: string }[] = gutterMessages,
+) {
   const host = document.createElement("div");
   // Mirrors the pooled session host: a full-size flex column.
   host.style.cssText = `width: ${width}px; height: 600px; display: flex; flex-direction: column;`;
@@ -1336,6 +1340,56 @@ describe("ACPWorkspace transcript paging (browser)", () => {
     socket.options!.onMessage(JSON.stringify({ commandError: "The agent is not running.", command: "prompt", id }));
     await expect.poll(() => host.querySelector(".outgoing__refused")).not.toBeNull();
     await expect.poll(gap).toBeLessThan(2);
+  });
+});
+
+describe("ACPWorkspace following late layout (browser)", () => {
+  it("opens on the newest message once code and tables render, and leaves a reader who scrolled up", async () => {
+    const reply =
+      "```ts\n" +
+      "const total = items.reduce((sum, item) => sum + item.count, 0);\n".repeat(12) +
+      "```\n\n| File | Change |\n| --- | --- |\n" +
+      "| a.ts | edited |\n".repeat(8);
+    const messages = Array.from({ length: 6 }, () => ({ role: "assistant", text: reply }));
+    const { host } = await renderChat(900, {}, messages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
+    await expect.poll(() => host.querySelectorAll("pre.shiki").length).toBe(messages.length);
+    await expect.poll(gap).toBeLessThan(2);
+
+    // On a slow device the scroll event from following arrives after more has rendered.
+    const last = host.querySelector<HTMLElement>("article:last-of-type")!;
+    last.style.paddingBottom = "200px";
+    conversation.dispatchEvent(new Event("scroll"));
+    await expect.poll(gap).toBeLessThan(2);
+
+    conversation.scrollTop = 0;
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    last.style.paddingBottom = "400px";
+    await nextFrame();
+    await nextFrame();
+    expect(conversation.scrollTop).toBe(0);
+  });
+
+  it("keeps a tool group under the pointer when it opens at the end", async () => {
+    const tools = Array.from({ length: 12 }, (_, index) => ({
+      role: "tool",
+      text: "",
+      title: `Read file-${index}.ts`,
+    }));
+    const { host } = await renderChat(900, {}, [
+      { role: "assistant", text: "Reading the files.\n\n".repeat(30) },
+      ...tools,
+    ]);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
+    await expect.poll(gap).toBeLessThan(2);
+
+    const group = host.querySelector<HTMLButtonElement>('.messages button[aria-expanded="false"]')!;
+    const top = group.getBoundingClientRect().top;
+    await userEvent.click(group);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    expect(Math.abs(group.getBoundingClientRect().top - top)).toBeLessThan(2);
   });
 });
 

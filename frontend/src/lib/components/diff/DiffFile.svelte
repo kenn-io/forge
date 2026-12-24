@@ -157,7 +157,8 @@
         });
       }
     }
-    for (const thread of fileReviewThreads) {
+    // Replies stay out of the metadata: a change there remounts the card and drops typed text.
+    for (const { replies: _, ...thread } of fileReviewThreads) {
       if (reviewThreadPlacement(thread) !== "inline") continue;
       annotations.push({
         side: pierreSide(reviewThreadTargetSide(thread)),
@@ -554,6 +555,9 @@
           props: {
             runtime,
             thread: metadata.thread,
+            get replies() {
+              return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
+            },
             canReply: metadata.canReply,
             repo: repoContext,
             onreply: replyToThread,

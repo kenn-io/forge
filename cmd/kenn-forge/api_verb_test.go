@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,14 @@ func TestControlCommandsDiscoverLocalDaemon(t *testing.T) {
 	}))
 	t.Cleanup(remote.Close)
 	assert.JSONEq(t, `["remote"]`, run("--server", remote.URL+"/custom", "api", "GET", "/pulls"))
+
+	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, ok := r.BasicAuth(); !ok || user != "me" || password != "pw" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(private.Close)
+	run("--server", strings.Replace(private.URL, "://", "://me:pw@", 1), "pulls")
 }

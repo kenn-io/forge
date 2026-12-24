@@ -264,8 +264,8 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 	}
 	daemon, err := daemonclient.DiscoverConfig(forgeCfg, timeout)
 	if err == nil {
-		current.client = daemon.Client
 		if server == "" || matchesDaemon(server, daemon.BaseURL) {
+			current.client = daemon.Client
 			current.server = daemon.BaseURL
 		}
 		return current, nil

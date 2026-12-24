@@ -62,9 +62,17 @@ func TestUpsertMergeRequestPreservesUserListsWhenProviderOmitsThem(t *testing.T)
 	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	repoID, _ := seedAssigneeTestMR(t, d, now, `["alice"]`, `["carol"]`)
 
+	mr, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.NotNil(mr)
+	require.Nil(mr.RequestedTeams)
+	mr.RequestedTeamsJSON = `["core"]`
+	_, err = d.UpsertMergeRequest(ctx, mr)
+	require.NoError(err)
+
 	// A later sync whose provider response did not carry the fields
 	// (empty JSON columns) must keep the previously stored values.
-	_, err := d.UpsertMergeRequest(ctx, &MergeRequest{
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{
 		RepoID:         repoID,
 		PlatformID:     1000,
 		Number:         1,
@@ -77,26 +85,34 @@ func TestUpsertMergeRequestPreservesUserListsWhenProviderOmitsThem(t *testing.T)
 	})
 	require.NoError(err)
 
-	mr, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	mr, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.NotNil(mr)
 	assert.Equal("PR updated", mr.Title)
 	assert.Equal([]string{"alice"}, mr.Assignees)
 	assert.Equal([]string{"carol"}, mr.RequestedReviewers)
+	assert.Equal([]string{"core"}, mr.RequestedTeams)
+
+	require.NoError(d.UpdateMergeRequestTeamsFromList(ctx, repoID, 1, []string{}, now))
+	mr, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.NotNil(mr)
+	assert.Equal([]string{"core"}, mr.RequestedTeams)
 
 	// A sync carrying a provider-confirmed empty set must overwrite.
 	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{
-		RepoID:         repoID,
-		PlatformID:     1000,
-		Number:         1,
-		Title:          "PR updated",
-		Author:         "octocat",
-		State:          "open",
-		CreatedAt:      now,
-		UpdatedAt:      now.Add(2 * time.Hour),
-		LastActivityAt: now.Add(2 * time.Hour),
-		AssigneesJSON:  "[]",
-		ReviewersJSON:  "[]",
+		RepoID:             repoID,
+		PlatformID:         1000,
+		Number:             1,
+		Title:              "PR updated",
+		Author:             "octocat",
+		State:              "open",
+		CreatedAt:          now,
+		UpdatedAt:          now.Add(2 * time.Hour),
+		LastActivityAt:     now.Add(2 * time.Hour),
+		AssigneesJSON:      "[]",
+		ReviewersJSON:      "[]",
+		RequestedTeamsJSON: "[]",
 	})
 	require.NoError(err)
 
@@ -105,6 +121,14 @@ func TestUpsertMergeRequestPreservesUserListsWhenProviderOmitsThem(t *testing.T)
 	require.NotNil(mr)
 	assert.Empty(mr.Assignees)
 	assert.Empty(mr.RequestedReviewers)
+	assert.Equal([]string{}, mr.RequestedTeams)
+
+	before, err := d.DetailChangeSnapshot(ctx, repoID, 1)
+	require.NoError(err)
+	require.NoError(d.UpdateMergeRequestTeamsFromList(ctx, repoID, 1, []string{"core"}, mr.UpdatedAt))
+	after, err := d.DetailChangeSnapshot(ctx, repoID, 1)
+	require.NoError(err)
+	assert.NotEqual(before, after)
 }
 
 func TestUpdateMergeRequestUserListsPersistMutationResults(t *testing.T) {
@@ -163,33 +187,4 @@ func TestUpdateIssueAssigneesPersistsMutationResults(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(issue)
 	assert.Equal([]string{"dana"}, issue.Assignees)
-}
-
-func TestMergeRequestRequestedTeams(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := openTestDB(t)
-	repoID, _ := seedAssigneeTestMR(t, d, time.Now().UTC(), "", `["carol"]`)
-	mr, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(t, err)
-	require.NotNil(t, mr)
-	require.Nil(t, mr.RequestedTeams)
-	save := func(raw string, want []string) string {
-		t.Helper()
-		mr.RequestedTeamsJSON = raw
-		_, err := d.UpsertMergeRequest(ctx, mr)
-		require.NoError(t, err)
-		stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-		require.NoError(t, err)
-		require.NotNil(t, stored)
-		assert.Equal(t, want, stored.RequestedTeams)
-		assert.Equal(t, []string{"carol"}, stored.RequestedReviewers)
-		snapshot, err := d.DetailChangeSnapshot(ctx, repoID, 1)
-		require.NoError(t, err)
-		return snapshot
-	}
-	before := save(`["core"]`, []string{"core"})
-	require.NoError(t, d.UpdateMergeRequestTeamsFromList(ctx, repoID, 1, []string{}, mr.UpdatedAt.Add(-time.Second)))
-	assert.Equal(t, before, save("", []string{"core"}))
-	assert.NotEqual(t, before, save("[]", []string{}))
 }

@@ -333,22 +333,28 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 		name          string
 		assignees     []*gh.User
 		reviewers     []*gh.User
+		teams         []*gh.Team
 		wantAssignees []string
 		wantReviewers []string
+		wantTeams     []string
 	}{
 		{
 			name:          "fields absent stay nil so persistence preserves prior values",
 			assignees:     nil,
 			reviewers:     nil,
+			teams:         nil,
 			wantAssignees: nil,
 			wantReviewers: nil,
+			wantTeams:     nil,
 		},
 		{
 			name:          "explicit empty arrays become known-empty sets",
 			assignees:     []*gh.User{},
 			reviewers:     []*gh.User{},
+			teams:         []*gh.Team{},
 			wantAssignees: []string{},
 			wantReviewers: []string{},
+			wantTeams:     []string{},
 		},
 		{
 			name: "logins extracted and nil or empty entries skipped",
@@ -359,8 +365,10 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 				{Login: new("bob")},
 			},
 			reviewers:     []*gh.User{{Login: new("carol")}},
+			teams:         []*gh.Team{{Name: new("Core developers"), Slug: new("core")}},
 			wantAssignees: []string{"alice", "bob"},
 			wantReviewers: []string{"carol"},
+			wantTeams:     []string{"core"},
 		},
 	}
 
@@ -371,11 +379,13 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 				Number:             new(7),
 				Assignees:          tc.assignees,
 				RequestedReviewers: tc.reviewers,
+				RequestedTeams:     tc.teams,
 			}
 			mr, err := NormalizePullRequest(platform.RepoRef{Owner: "acme", Name: "widget"}, ghPR)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAssignees, mr.Assignees)
 			assert.Equal(t, tc.wantReviewers, mr.RequestedReviewers)
+			assert.Equal(t, tc.wantTeams, mr.RequestedTeams)
 		})
 	}
 }
@@ -429,21 +439,4 @@ func TestNormalizeCommentAndReviewRetainActorType(t *testing.T) {
 	assert.Contains(t, review.MetadataJSON, `"actor_account_type":"user"`)
 	reviewComment := NormalizeReviewCommentEvent(platform.RepoRef{}, 1, &gh.PullRequestComment{User: &gh.User{Type: new("User")}})
 	assert.JSONEq(t, `{"actor_account_type":"user"}`, reviewComment.MetadataJSON)
-}
-
-func TestNormalizePullRequestRequestedTeams(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		teams []*gh.Team
-		want  []string
-	}{
-		{nil, nil},
-		{[]*gh.Team{}, []string{}},
-		{[]*gh.Team{{Name: new("Core developers"), Slug: new("core")}}, []string{"core"}},
-	} {
-		mr, err := NormalizePullRequest(platform.RepoRef{}, &gh.PullRequest{RequestedTeams: tc.teams})
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, mr.RequestedTeams)
-		assert.Nil(t, mr.RequestedReviewers)
-	}
 }

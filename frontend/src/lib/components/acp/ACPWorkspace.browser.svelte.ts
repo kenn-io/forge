@@ -1431,8 +1431,12 @@ describe("ACPWorkspace following late layout (browser)", () => {
 
     socket.options!.onMessage(
       encodeFixture({
-        messages: [{ ...gutterMessages[1]!, text: "```ts\n" + "const total = 1;\n".repeat(30) + "```" }],
-        messageOffset: 2,
+        messages: [
+          longReply,
+          thought,
+          { ...gutterMessages[1]!, text: "```ts\n" + "const total = 1;\n".repeat(30) + "```" },
+        ],
+        messageOffset: 0,
         messageCount: 3,
         connected: true,
         configOptions: [],

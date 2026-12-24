@@ -138,6 +138,7 @@ func (f *forkPullRefFixture) divergence(t *testing.T) Divergence {
 // the fork never moves that ref, so without a refresh the pushed commits read
 // as unpushed, and a push by someone else never shows the workspace as behind.
 func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	f := newForkPullRefFixture(t)
@@ -170,6 +171,7 @@ func TestPushedHeadObserverKeepsForkPullRefAtProviderHead(t *testing.T) {
 // A daemon that must authenticate provider Git fails the refresh closed when
 // its credential route is gone, rather than fetching anonymously.
 func TestRefreshWorkspaceMergeRequestHeadRefRequiresConfiguredCredential(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	f := newForkPullRefFixture(t)
 	f.pushFromWorkspace(t)
@@ -185,6 +187,7 @@ func TestRefreshWorkspaceMergeRequestHeadRefRequiresConfiguredCredential(t *test
 // The refresh must retarget it like workspace reuse does, or every fetch
 // fails the origin identity check.
 func TestRefreshWorkspaceMergeRequestHeadRefRetargetsRenamedOrigin(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	f := newForkPullRefFixture(t)

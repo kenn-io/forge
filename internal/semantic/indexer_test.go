@@ -76,22 +76,22 @@ type fixture struct {
 	path     string
 }
 
-func newFixture(t *testing.T) *fixture {
-	t.Helper()
+func newFixture(tb testing.TB) *fixture {
+	tb.Helper()
 	return &fixture{
-		endpoint: embedfake.New(t, "cache", "login", "flaky", "docs"),
+		endpoint: embedfake.New(tb, "cache", "login", "flaky", "docs"),
 		sources:  &fakeSources{},
-		path:     filepath.Join(t.TempDir(), SidecarFile),
+		path:     filepath.Join(tb.TempDir(), SidecarFile),
 	}
 }
 
-func (f *fixture) open(t *testing.T, model string) *Indexer {
-	t.Helper()
+func (f *fixture) open(tb testing.TB, model string) *Indexer {
+	tb.Helper()
 	encoder, err := NewEncoder(f.endpoint.Embedder(model), nil)
-	require.NoError(t, err)
-	x, err := Open(t.Context(), f.path, encoder, f.sources, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = x.Close() })
+	require.NoError(tb, err)
+	x, err := Open(tb.Context(), f.path, encoder, f.sources, time.Hour)
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = x.Close() })
 	return x
 }
 
@@ -176,6 +176,38 @@ func TestRefreshReembedsOnlyChangedDocumentsAndDropsDeletedOnes(t *testing.T) {
 	require.NoError(t, x.Refresh(t.Context()))
 	assert.Equal([]db.RepoItemNumber{item(10, 101)}, rank(t, x, "docs", "pr", 0, 0, item(10, 101), item(10, 102)),
 		"deleted sources leave the index")
+}
+
+func TestFailedPruneKeepsStaleDocumentsSearchable(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	f := newFixture(t)
+	f.sources.set(
+		pull(1, 10, 101, "Cache fix", "cache"),
+		pull(2, 10, 102, "Login fix", "login"),
+	)
+	x := f.open(t, "test-model")
+	require.NoError(x.Refresh(t.Context()))
+
+	// Both pull requests go stale, but the second one's vectors cannot go.
+	f.sources.set()
+	_, err := x.db.ExecContext(t.Context(), `
+CREATE TRIGGER refuse_prune BEFORE DELETE ON semantic_vectors_chunks WHEN old.doc_key = 'pr:2'
+BEGIN SELECT RAISE(ABORT, 'prune refused'); END`)
+	require.NoError(err)
+	require.ErrorContains(x.Refresh(t.Context()), "prune refused")
+	assert.Equal([]db.RepoItemNumber{item(10, 101), item(10, 102)},
+		rank(t, x, "cache", "pr", 0, 0, item(10, 101), item(10, 102)),
+		"a failed prune removes neither documents nor vectors")
+
+	_, err = x.db.ExecContext(t.Context(), `DROP TRIGGER refuse_prune`)
+	require.NoError(err)
+	require.NoError(x.Refresh(t.Context()))
+	var docs, chunks int
+	require.NoError(x.db.QueryRowContext(t.Context(), `
+SELECT (SELECT count(*) FROM semantic_docs), (SELECT count(*) FROM semantic_vectors_chunks)`).Scan(&docs, &chunks))
+	assert.Zero(docs, "the next pass removes the stale documents")
+	assert.Zero(chunks, "the next pass removes their vectors")
 }
 
 func TestRefreshSkipsOnlyDocumentsTheEndpointRejects(t *testing.T) {

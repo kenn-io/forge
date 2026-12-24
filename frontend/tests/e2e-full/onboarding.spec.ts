@@ -93,6 +93,17 @@ async function prepareGitHubOnboarding(page: Page, platformHost: string): Promis
   });
 }
 
+async function prepareMockedOnboardingSync(page: Page): Promise<void> {
+  // Repository configuration starts a real sync. Its live status must not
+  // supersede the synthetic receipt and HTTP status supplied by these tests.
+  await page.route("**/api/v1/events**", (route) => route.fulfill({ contentType: "text/event-stream", body: "" }));
+  await page.route("**/api/v1/sync", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
+      : route.continue(),
+  );
+}
+
 async function configureWidgetRepository(page: Page, baseURL: string): Promise<void> {
   await page.setViewportSize({ width: 700, height: 900 });
   await page.goto(`${baseURL}/`);
@@ -254,11 +265,7 @@ test("shows the credential recovery action during setup", async ({ page }) => {
     server = await startIsolatedE2EServerWithOptions();
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
-    await page.route("**/api/v1/sync", (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
-        : route.continue(),
-    );
+    await prepareMockedOnboardingSync(page);
     await page.route("**/api/v1/sync/status", (route) =>
       route.fulfill({
         json: {
@@ -291,11 +298,7 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
     server = await startIsolatedE2EServerWithOptions();
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
-    await page.route("**/api/v1/sync", (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
-        : route.continue(),
-    );
+    await prepareMockedOnboardingSync(page);
     await page.route("**/api/v1/sync/status", (route) =>
       route.fulfill({
         status: 403,

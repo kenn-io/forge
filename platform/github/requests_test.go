@@ -1113,7 +1113,7 @@ func TestListReleasesTracksRate(t *testing.T) {
 	require.NoError(err)
 	c := &Client{now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx }, gh: ghClient, rateTracker: rt}
 
-	releases, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
+	releases, _, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
 	require.NoError(err)
 	require.Len(releases, 1)
 	require.Equal(http.MethodGet, gotMethod)
@@ -1122,6 +1122,40 @@ func TestListReleasesTracksRate(t *testing.T) {
 	require.Equal(1, rt.RequestsThisHour())
 	require.Equal(4998, rt.Remaining())
 	require.Equal(5000, rt.RateLimit())
+}
+
+func TestListReleasesReportsWhetherMoreExist(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		next bool
+		body string
+		want bool
+	}{
+		{name: "short last page", body: `[{"tag_name":"v1"}]`},
+		{name: "short page with a next link", next: true, body: `[]`, want: true},
+		{name: "full page without a next link", body: `[{"tag_name":"v2"},{"tag_name":"v1"}]`, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tt.next {
+					w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=2>; rel="next"`)
+				}
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Cleanup(srv.Close)
+			ghClient, err := newEnterpriseGHClient(srv.Client(), srv.URL+"/api/v3/", srv.URL+"/api/uploads/")
+			require.NoError(t, err)
+			c := &Client{now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx }, gh: ghClient}
+
+			_, more, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, more)
+		})
+	}
 }
 
 func TestListTagsTracksRate(t *testing.T) {

@@ -1,7 +1,14 @@
 import { Effect } from "effect";
+import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import { executeRoborevRequest, type RoborevClient } from "../../api/roborev/client.js";
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 import { RoborevResponseError } from "./roborev-workflow.js";
+
+export function loadReviewWorkspace(id: string) {
+  return executeGeneratedApiRequest("load review workspace", (api, signal) =>
+    api.WorkspacesService.getWorkspace({ id }, { changes: true }, { signal }),
+  );
+}
 
 /** The repository root roborev tracks for a checkout path, or undefined when roborev does not track it. */
 export const resolveRoborevRepoRoot = Effect.fn("Roborev.resolveRepoRoot")(function* (

@@ -3,6 +3,7 @@ package localruntime
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -33,6 +34,8 @@ type ACPToolContent struct {
 	// Output and ExitCode are a terminal command's streamed output and exit.
 	Output   string `json:"output,omitempty"`
 	ExitCode *int   `json:"exitCode,omitempty"`
+	// Only the live terminal appends. Earlier snapshots keep their string prefix.
+	output *strings.Builder
 }
 
 // applyTerminalMeta records command output and exit that agents stream in
@@ -56,7 +59,12 @@ func applyTerminalMeta(items []ACPToolContent, meta map[string]any) []ACPToolCon
 			continue
 		}
 		item := terminal(id)
-		item.Output += data
+		if item.output == nil {
+			item.output = new(strings.Builder)
+			item.output.WriteString(item.Output)
+		}
+		item.output.WriteString(data)
+		item.Output = item.output.String()
 	}
 	if exit, _ := meta["terminal_exit"].(map[string]any); exit != nil {
 		id, _ := exit["terminal_id"].(string)
@@ -78,6 +86,7 @@ func replaceToolContent(previous, next []ACPToolContent) []ACPToolContent {
 		for _, old := range previous {
 			if old.Type == "terminal" && old.TerminalID == next[i].TerminalID {
 				next[i].Output, next[i].ExitCode = old.Output, old.ExitCode
+				next[i].output = old.output
 			}
 		}
 	}

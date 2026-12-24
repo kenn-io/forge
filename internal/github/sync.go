@@ -69,6 +69,7 @@ type Syncer struct {
 	reposMu                  sync.Mutex
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
+	archivedItems            sync.Map // repository ID -> archivedItems until unarchived
 	mergedActorUnnamed       sync.Map // merge request row ID -> struct{}
 	interval                 time.Duration
 	watchInterval            time.Duration
@@ -128,6 +129,7 @@ type Syncer struct {
 	onMRSynced       func(owner, name string, mr *db.MergeRequest)
 	onRelayRefresh   func(context.Context, int64, string, int)
 	onSyncCompleted  func(results []RepoSyncResult)
+	onInitialMRList  func()
 	onRepoSynced     func(results []RepoSyncResult)
 	onSyncFailed     func(source, reason string)
 	syncFailures     map[syncFailureKey]bool // guarded by the run slot

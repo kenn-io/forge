@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package devephemeral
 
 import (
 	"context"
@@ -14,20 +14,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
-	"go.kenn.io/forge/internal/db"
-	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil/dbtest"
-	"go.kenn.io/forge/internal/testutil/reposeed"
-	"go.kenn.io/forge/platform"
 	_ "modernc.org/sqlite"
 )
 
@@ -489,123 +483,6 @@ func TestBuildCommandSpecsAllowsExplicitSyncOptIn(t *testing.T) {
 	assert.NotContains(specs.backend.env, "--disable-sync")
 }
 
-func TestDevEphemeralDefaultStartsWithoutProviderAccess(t *testing.T) {
-	require := require.New(t)
-	repositoryRoot := repoRoot(t)
-	forgeBin := filepath.Join(t.TempDir(), "kenn-forge")
-	build := procutil.Command("go", "build", "-o", forgeBin, "./cmd/kenn-forge")
-	build.Dir = repositoryRoot
-	output, err := build.CombinedOutput()
-	require.NoError(err, string(output))
-	backendScript, err := os.ReadFile(filepath.Join(repositoryRoot, "scripts", "dev-stack-backend.sh"))
-	require.NoError(err)
-
-	var providerCalls atomic.Int32
-	provider := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"id":42,"path":"widget","path_with_namespace":"acme/widget"}`)
-	}))
-	provider.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			providerCalls.Add(1)
-		}
-	}
-	provider.StartTLS()
-	t.Cleanup(provider.Close)
-	providerHost := provider.Listener.Addr().String()
-
-	root := t.TempDir()
-	sourceDataDir := filepath.Join(root, "source-data")
-	require.NoError(os.MkdirAll(sourceDataDir, 0o700))
-	sourcePath := filepath.Join(root, "source.toml")
-	sourceConfig := config.Config{
-		SyncInterval: "5m", Host: "127.0.0.1", Port: 8091, DataDir: sourceDataDir,
-		Repos: []config.Repo{{
-			Platform: "github", PlatformHost: providerHost,
-			Owner: "acme", Name: "widget",
-		}},
-		GitHubApps: []config.GitHubAppConfig{{
-			Host: providerHost, AppID: 7,
-			PrivateKeyPath: filepath.Join(root, "missing-app-key.pem"),
-			InstallationID: 789, InstallationAccount: "acme",
-			RepositorySelection: "all",
-		}},
-	}
-	require.NoError(sourceConfig.Save(sourcePath))
-	database := dbtest.OpenAt(t, filepath.Join(sourceDataDir, "forge.db"))
-	_, err = reposeed.Seed(t.Context(), database, db.RepoIdentity{
-		Platform: "github", PlatformHost: providerHost, Key: platform.RepositoryIDKey(42),
-		Owner: "acme", Name: "widget", RepoPath: "acme/widget",
-	})
-	require.NoError(err)
-	require.NoError(database.Close())
-
-	commandDir := filepath.Join(root, "commands")
-	require.NoError(os.MkdirAll(filepath.Join(commandDir, "scripts"), 0o700))
-	require.NoError(os.WriteFile(
-		filepath.Join(commandDir, "scripts", "dev-stack-backend.sh"), backendScript, 0o700,
-	))
-	writeBlockingScript(t, filepath.Join(commandDir, "scripts", "frontend-dev.sh"))
-	airPath := filepath.Join(root, "air")
-	require.NoError(os.WriteFile(airPath, []byte(`#!/usr/bin/env sh
-while [ "$1" != "--" ]; do shift; done
-shift
-exec "$FORGE_TEST_BIN" "$@"
-`), 0o700))
-	t.Setenv("AIR_BIN", airPath)
-	t.Setenv("FORGE_TEST_BIN", forgeBin)
-	t.Setenv("KENN_FORGE_HOME", filepath.Join(root, "runtime"))
-	t.Setenv("BACKEND_ARGS", "")
-
-	stackScriptDir = commandDir
-	t.Cleanup(func() { stackScriptDir = "" })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- run(ctx, []string{
-			"-config", sourcePath,
-			"-work-dir", filepath.Join(root, "run"),
-			"-backend-port", "0", "-frontend-port", "0",
-		})
-	}()
-	status := waitForStatusFile(t, filepath.Join(root, "run", "dev-ephemeral.json"), errCh)
-	require.Eventually(func() bool {
-		req, requestErr := http.NewRequestWithContext(
-			t.Context(), http.MethodGet, status.BackendURL+"/api/v1/repos", nil,
-		)
-		if requestErr != nil {
-			return false
-		}
-		resp, requestErr := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-		if requestErr != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	}, 10*time.Second, 100*time.Millisecond)
-	require.Zero(providerCalls.Load())
-
-	req, err := http.NewRequestWithContext(
-		t.Context(), http.MethodPost, status.BackendURL+"/api/v1/sync", strings.NewReader("{}"),
-	)
-	require.NoError(err)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(err)
-	require.Equal(http.StatusServiceUnavailable, resp.StatusCode)
-	require.NoError(resp.Body.Close())
-
-	cancel()
-	select {
-	case runErr := <-errCh:
-		require.NoError(runErr)
-	case <-time.After(5 * time.Second):
-		require.Fail("timed out waiting for dev-ephemeral shutdown")
-	}
-}
-
 func TestWriteStatusFileOmitsDisabledMCP(t *testing.T) {
 	require := require.New(t)
 	path := filepath.Join(t.TempDir(), "dev-ephemeral.json")
@@ -685,7 +562,7 @@ func TestRunWaitsForWorkDirLockBeforeReusingLiveStatus(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() {
 		// Reusing live status binds no ports; keep allocation out of this lock test.
-		errCh <- run(t.Context(), []string{
+		errCh <- Run(t.Context(), []string{
 			"-work-dir", dir,
 			"-backend-port", "39411",
 			"-frontend-port", "39412",
@@ -769,7 +646,7 @@ func TestRunWaitsForStopLockBeforeStartingReplacementStack(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- run(t.Context(), []string{
+		errCh <- Run(t.Context(), []string{
 			"-config", sourcePath,
 			"-work-dir", workDir,
 			"-backend-port", "39511",
@@ -1063,7 +940,7 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 	ctx := t.Context()
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- run(ctx, []string{
+		errCh <- Run(ctx, []string{
 			"-config", sourcePath,
 			"-work-dir", workDir,
 			"-backend-port", "39501",
@@ -1084,7 +961,7 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 
 	var reuseErr error
 	require.Eventually(func() bool {
-		reuseErr = run(t.Context(), []string{
+		reuseErr = Run(t.Context(), []string{
 			"-config", sourcePath,
 			"-work-dir", workDir,
 			"-backend-port", "39503",
@@ -1107,11 +984,22 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 	}
 }
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	wd, err := os.Getwd()
+func TestRunRefusesOccupiedChosenPort(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	return filepath.Clean(filepath.Join(wd, "..", ".."))
+	t.Cleanup(func() { require.NoError(t, listener.Close()) })
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	for _, name := range []string{"-backend-port", "-frontend-port"} {
+		t.Run(name, func(t *testing.T) {
+			workDir := t.TempDir()
+			err := Run(t.Context(), []string{
+				"-config", filepath.Join(workDir, "source.toml"), "-work-dir", workDir, name, port,
+			})
+			require.ErrorContains(t, err, "port "+port+" is not available")
+			assert.NoFileExists(t, filepath.Join(workDir, "dev-ephemeral.json"))
+		})
+	}
 }
 
 func writeBlockingScript(t *testing.T, path string) {

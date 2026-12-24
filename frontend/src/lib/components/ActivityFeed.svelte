@@ -188,7 +188,8 @@
   const authorOptions = $derived.by<TypeaheadOption[]>(() =>
     activity.getActivityAuthors().map((author) => ({
       name: author,
-      label: author,
+      label: activity.authorLabel(author),
+      ...(activity.authorLabel(author) === author ? {} : { meta: author.slice(1, 9) }),
     })),
   );
 
@@ -454,7 +455,7 @@
 
     <div class="filters-wrap">
       <FilterDropdown
-        label={compactAuthor ? `Filter · ${compactAuthor}` : "Filter"}
+        label={compactAuthor ? `Filter · ${activity.authorLabel(compactAuthor)}` : "Filter"}
         title="View and filter activity"
         detail={compactAuthor ? "" : currentViewDetail}
         badgeCount={filterMenu.filterCount}
@@ -473,10 +474,10 @@
           tone="info"
           uppercase={false}
           interactive
-          ariaLabel={`Clear author filter ${activity.getActivityAuthor()}`}
+          ariaLabel={`Clear author filter ${activity.authorLabel(activity.getActivityAuthor() ?? "")}`}
           onclick={() => handleAuthorSelect("")}
         >
-          {activity.getActivityAuthor()}
+          {activity.authorLabel(activity.getActivityAuthor() ?? "")}
           {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
         </Chip>
       </div>

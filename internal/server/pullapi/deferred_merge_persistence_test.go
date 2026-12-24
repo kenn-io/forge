@@ -224,7 +224,7 @@ func TestRestoreDeferredMergesHandlesExpiredTerminalAndReopenedRows(t *testing.T
 		}))
 	}
 
-	// #1: open but expired across downtime -> deleted with timeout failure.
+	// #1: open but expired across downtime -> retain the timeout reason.
 	f.seedPR(t, 1, db.MergeRequestStateOpen)
 	saveRow(1, "expired-1", f.now.Add(-25*time.Hour), f.now.Add(-time.Hour))
 	// #2: merged while stopped -> deleted silently.
@@ -257,6 +257,9 @@ func TestRestoreDeferredMergesHandlesExpiredTerminalAndReopenedRows(t *testing.T
 		}
 	}
 	assert.Contains(failures[1], "timed out")
+	failure, err := f.database.GetDeferredMergeFailure(ctx, f.repoID, 1)
+	require.NoError(err)
+	assert.Equal(&db.DeferredMergeFailure{HeadSHA: "head-sha", Message: failures[1]}, failure)
 	assert.NotContains(failures, 2, "merged PR stands down silently")
 	assert.Contains(failures[3], "no longer open")
 	assert.NotContains(failures, 4, "close before reopen already dropped the persisted deferral")

@@ -67,7 +67,7 @@ test.describe("label editing", () => {
 
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/labels`,
       );
       await page.getByRole("menuitemcheckbox", { name: /triage/i }).click();
@@ -127,7 +127,7 @@ test.describe("label editing", () => {
 
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/labels`,
       );
       await page.getByRole("button", { name: "Clear selected labels" }).click();
@@ -163,7 +163,7 @@ test.describe("label editing", () => {
 
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/issues/github/acme/widgets/10/labels`,
       );
       await page.getByRole("button", { name: "Clear selected labels" }).click();
@@ -212,7 +212,7 @@ test.describe("label editing", () => {
       await expect(page.getByRole("menuitemcheckbox", { name: /bug/i })).toHaveAttribute("aria-checked", "true");
       const pullUpdate = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/labels`,
       );
       await page.getByRole("menuitemcheckbox", { name: /docs/i }).click();
@@ -235,7 +235,7 @@ test.describe("label editing", () => {
       await expect(page.getByRole("menuitemcheckbox", { name: /bug/i })).toHaveAttribute("aria-checked", "true");
       const issueUpdate = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/issues/github/acme/widgets/10/labels`,
       );
       await page.getByRole("menuitemcheckbox", { name: /triage/i }).click();

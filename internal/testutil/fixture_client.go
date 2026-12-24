@@ -189,20 +189,25 @@ func (c *FixtureClient) ListRepositoriesByOwner(
 	return slices.Clone(repos), nil
 }
 
+func (c *FixtureClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (c *FixtureClient) ListReleases(
 	_ context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	releases := c.Releases[repoKey(owner, repo)]
 	if len(releases) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
-	if perPage > 0 && perPage < len(releases) {
+	more := perPage > 0 && perPage < len(releases)
+	if more {
 		releases = releases[:perPage]
 	}
-	return slices.Clone(releases), nil
+	return slices.Clone(releases), more, nil
 }
 
 func (c *FixtureClient) ListTags(
@@ -237,7 +242,7 @@ func (c *FixtureClient) GetRepository(
 // GetRepositoryByID serves the fixture repository whose FixtureRepoID is id,
 // among the routes the client has served by name or seeded data for.
 func (c *FixtureClient) GetRepositoryByID(
-	_ context.Context, _ string, id int64,
+	_ context.Context, _, _ string, id int64,
 ) (*gh.Repository, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

@@ -755,12 +755,12 @@ func (s *Server) addConfiguredRepo(
 		s.configReloadMu.Unlock()
 		return nil, httpapi.Internal("save config: " + err.Error())
 	}
-	s.settingsapi.MergeTrackedRepos(expanded)
+	added := s.settingsapi.MergeTrackedRepos(expanded)
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
 
-	s.syncer.TriggerRun(context.WithoutCancel(ctx))
+	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), added)
 	return s.settingsOutputResponse(ctx)
 }
 

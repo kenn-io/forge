@@ -137,9 +137,12 @@ const capabilities = providerCapabilities({
   label_mutation: false,
 });
 
+// Above the IDs written out in this file.
+let nextReviewEventID = 1_000_000;
+
 function reviewEvent(author: string, summary = "APPROVED", createdAt = "2026-05-01T12:00:00Z") {
   return prEvent({
-    ID: Math.floor(Math.random() * 1_000_000),
+    ID: nextReviewEventID++,
     MergeRequestID: 1,
     PlatformID: 1,
     PlatformExternalID: "",
@@ -1649,7 +1652,7 @@ describe("PullDetail pending mutations across selections", () => {
         if (path === "/pulls/{provider}/{owner}/{name}/{number}") return { data: selectedDetail };
         return { data: {} };
       }),
-      PUT: mutation,
+      PATCH: mutation,
     });
     const store = createDetailStore({ runtime: detailRuntime });
     const view = renderPullDetail(oldDetail, undefined, undefined, {
@@ -1697,7 +1700,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: nextName, number: 1 } },
-          body: { labels: ["priority"] },
+          body: { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1724,7 +1727,7 @@ describe("PullDetail pending mutations across selections", () => {
             "/pulls/{provider}/{owner}/{name}/{number}/assignees",
             expect.objectContaining({
               params: { path: { provider: "github", owner: "acme", name: "widget", number } },
-              body: { assignees: action === "toggle" ? ["alice", "bob"] : [] },
+              body: action === "toggle" ? { add: ["bob"], remove: [] } : { add: [], remove: ["alice"] },
             }),
           ),
         );
@@ -1833,7 +1836,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 1 } },
-          body: { labels: action === "toggle" ? ["bug", "enhancement"] : [] },
+          body: action === "toggle" ? { add: ["enhancement"], remove: [] } : { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1847,7 +1850,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 2 } },
-          body: { labels: ["bug", "enhancement"] },
+          body: { add: ["enhancement"], remove: [] },
         }),
       ),
     );
@@ -2116,6 +2119,21 @@ describe("PullDetail approvals", () => {
     expect(checkbox).not.toBeNull();
     expect(checkbox?.disabled).toBe(false);
     expect(checkbox?.dataset.taskIndex).toBe("0");
+  });
+
+  it("moves a task above the sibling following a nested checklist", async () => {
+    const detail = pullDetail();
+    detail.merge_request.Body = "- [ ] Prepare\n- [ ] Verify\n  - [ ] Linux\n- [ ] Publish";
+    const setLocalPRBody = vi.fn();
+    const { container } = renderPullDetail(detail, undefined, undefined, { storeOverrides: { setLocalPRBody } });
+    const handle = container.querySelector(".task-drag-handle[data-task-index='0']")!;
+    const target = container.querySelector(".task-list-item[data-task-index='3']")!;
+
+    await fireEvent.dragStart(handle);
+    await fireEvent(target, new MouseEvent("dragover", { bubbles: true, clientY: -1 }));
+    await fireEvent.drop(target);
+
+    expect(setLocalPRBody.mock.calls[0]?.at(-1)).toBe("- [ ] Verify\n  - [ ] Linux\n- [ ] Prepare\n- [ ] Publish");
   });
 
   it.each([
@@ -4439,6 +4457,22 @@ describe("PullDetail approvals", () => {
     const link = screen.getByRole<HTMLAnchorElement>("link", { name: "unit tests" });
     expect(link.href).toBe("https://github.com/acme/widget/actions/runs/1/job/3");
     expect(screen.queryByRole("link", { name: "ci/external" })).toBeNull();
+  });
+
+  it("says why the last merge after CI failed", async () => {
+    const detail = pullDetail();
+    detail.repo.capabilities.merge_mutation = true;
+    detail.deferred_merge_failure = {
+      head_sha: "0123456789abcdef",
+      message: "At least 1 approving review is required.",
+    };
+
+    renderPullDetail(detail);
+
+    const notice = await screen.findByText(/^Merge after CI failed /);
+    expect(notice.textContent?.trim()).toBe(
+      "Merge after CI failed for commit 0123456: At least 1 approving review is required.",
+    );
   });
 
   it("expands the merge queue list when clicking the queue position chip and navigates to another queued PR", async () => {

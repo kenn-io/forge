@@ -1,4 +1,4 @@
-package main
+package relaycli
 
 import (
 	"bufio"
@@ -34,7 +34,7 @@ func TestShutdownEndsOpenSubscriptionsPromptly(t *testing.T) {
 	relayCtx, cancel := context.WithCancel(t.Context())
 	readyReader, readyWriter := io.Pipe()
 	finished := make(chan error, 1)
-	go func() { finished <- run(relayCtx, config, readyWriter) }()
+	go func() { finished <- run(relayCtx, config, readyWriter, new(activityrelay.Broadcaster)) }()
 	var addresses struct {
 		Feed string `json:"feed"`
 	}
@@ -79,7 +79,7 @@ func TestRunRejectsReadableSecretFile(t *testing.T) {
 	// Cancelled so that run returns, rather than serves, if it accepts the file.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := run(ctx, config, io.Discard)
+	err := run(ctx, config, io.Discard, new(activityrelay.Broadcaster))
 	require.ErrorContains(err, `could not read source "team" verification credential: secretref`)
 	require.NotContains(err.Error(), secret)
 }

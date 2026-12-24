@@ -1,8 +1,10 @@
 package github_test
 
 import (
+	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -63,7 +65,13 @@ func (f *fakeAsyncMerge) roundTrip(req *http.Request) (*http.Response, error) {
 func (f *fakeAsyncMerge) client(t *testing.T) *github.Client {
 	t.Helper()
 
-	httpClient := &http.Client{Transport: platform.RoundTripFunc(f.roundTrip)}
+	return asyncMergeClient(t, f.roundTrip)
+}
+
+func asyncMergeClient(t *testing.T, roundTrip platform.RoundTripFunc) *github.Client {
+	t.Helper()
+
+	httpClient := &http.Client{Transport: roundTrip}
 	client, err := github.NewClient(github.ClientConfig{
 		Host: "github.com", Read: httpClient, Write: httpClient, Notifications: httpClient,
 		Clock: time.Now,
@@ -118,7 +126,7 @@ func TestMergeAsyncGivesUpAfterFourMinutes(t *testing.T) {
 			t.Context(), "acme", "widget", 7, "title", "message", "squash", "head", false,
 		)
 		assert.Nil(result)
-		require.ErrorContains(t, err, "GitHub asynchronous merge did not complete within 4m0s")
+		require.ErrorContains(t, err, "GitHub did not finish the request within 4m0s")
 
 		elapsed := time.Since(fake.submittedAt)
 		assert.GreaterOrEqual(elapsed, 4*time.Minute)
@@ -128,4 +136,79 @@ func TestMergeAsyncGivesUpAfterFourMinutes(t *testing.T) {
 		// spend 240 requests of the hourly limit on a merge that never finishes.
 		assert.LessOrEqual(len(fake.requests), 61)
 	})
+}
+
+func TestEnqueueWithRequestAlreadyPendingOnGitHub(t *testing.T) {
+	t.Parallel()
+
+	const refusal = "GitHub is still working on an earlier request to merge or queue this pull request"
+	for _, tc := range []struct {
+		name          string
+		pendingAction string
+		pendingHead   string
+		outcome       string
+		wantErr       string
+		wantRequests  []string
+	}{
+		{
+			name:          "same queue request is followed until queued",
+			pendingAction: "merge_queue", pendingHead: "reviewed-head",
+			outcome:      `{"status":"enqueued","details":{"message":"Pull request was added to the merge queue."}}`,
+			wantRequests: []string{"PUT merge-async", "GET earlier-op"},
+		},
+		{
+			name:          "same queue request reports why it failed",
+			pendingAction: "merge_queue", pendingHead: "reviewed-head",
+			outcome:      `{"status":"failed","details":{"message":"Required checks have not passed."}}`,
+			wantErr:      "Required checks have not passed.",
+			wantRequests: []string{"PUT merge-async", "GET earlier-op"},
+		},
+		{
+			name:          "queue request for another commit is refused",
+			pendingAction: "merge_queue", pendingHead: "older-head",
+			wantErr:      refusal,
+			wantRequests: []string{"PUT merge-async"},
+		},
+		{
+			name:          "direct merge is refused",
+			pendingAction: "direct_merge", pendingHead: "reviewed-head",
+			wantErr:      refusal,
+			wantRequests: []string{"PUT merge-async"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				assert := assert.New(t)
+				var requests []string
+				client := asyncMergeClient(t, func(req *http.Request) (*http.Response, error) {
+					requests = append(requests, req.Method+" "+path.Base(req.URL.Path))
+					status, body := http.StatusOK, tc.outcome
+					if req.Method == http.MethodPut {
+						status = http.StatusConflict
+						body = fmt.Sprintf(`{"status":"pending","details":{
+							"message":"A merge request already exists for this pull request.",
+							"uuid":"earlier-op","merge_method":"default",
+							"merge_action":%q,"expected_head_sha":%q}}`, tc.pendingAction, tc.pendingHead)
+					}
+					return &http.Response{
+						StatusCode: status,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+						Request:    req,
+					}, nil
+				})
+
+				result, err := client.EnqueuePullRequest(t.Context(), "acme", "widget", 7, "reviewed-head")
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+					assert.True(result.Queued)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+					assert.False(result.Queued)
+				}
+				assert.Equal(tc.wantRequests, requests)
+			})
+		})
+	}
 }

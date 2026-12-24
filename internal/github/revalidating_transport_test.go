@@ -28,6 +28,8 @@ func TestRepositoryMetadataReadsRevalidate(t *testing.T) {
 			body = `{"id":42,"name":"widget","owner":{"login":"acme"}}`
 		case "/api/v3/repos/acme/widget/releases":
 			body = `[{"id":1,"tag_name":"v1.0"}]`
+		case "/api/v3/repos/acme/widget/releases/latest":
+			body = `{"id":1,"tag_name":"v1.0"}`
 		case "/api/v3/repos/acme/widget/tags":
 			body = `[{"name":"v1.0","commit":{"sha":"abc123"}}]`
 		case "/api/v3/repos/acme/widget/labels":
@@ -55,9 +57,11 @@ func TestRepositoryMetadataReadsRevalidate(t *testing.T) {
 	ctx := t.Context()
 
 	read := func() {
-		_, err := client.GetRepositoryByID(ctx, "acme", 42)
+		_, err := client.GetRepositoryByID(ctx, "acme", "widget", 42)
 		require.NoError(err)
-		_, err = client.ListReleases(ctx, "acme", "widget", 10)
+		_, _, err = client.ListReleases(ctx, "acme", "widget", 10)
+		require.NoError(err)
+		_, err = client.GetLatestRelease(ctx, "acme", "widget")
 		require.NoError(err)
 		_, err = client.ListTags(ctx, "acme", "widget", 3)
 		require.NoError(err)
@@ -66,7 +70,7 @@ func TestRepositoryMetadataReadsRevalidate(t *testing.T) {
 	}
 	read()
 	read()
-	assert.Equal(int64(4), notModified.Load())
+	assert.Equal(int64(5), notModified.Load())
 }
 
 func TestLabelCatalogReadsPastFullLastPage(t *testing.T) {

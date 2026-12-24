@@ -1471,6 +1471,37 @@ describe("RepoSummaryPage", () => {
     ).toBe("Draft issue body with @alice");
   });
 
+  it("shows the last successful sync when stale security data has no alerts", async () => {
+    const security = {
+      status: "stale",
+      stale: true,
+      open_count: 0,
+      last_synced_at: "2026-05-01T12:00:00Z",
+      scanners: [],
+    };
+    mockGet.mockImplementation(async (path: string) => {
+      if (path === "/repos/summary") {
+        const repo = repoSummaryFixture({
+          provider: "github",
+          platformHost: "github.com",
+          owner: "acme",
+          name: "alpha",
+        });
+        return { data: [{ ...repo, security }], error: undefined };
+      }
+      if (path === "/repo/{provider}/{owner}/{name}/security-alerts") {
+        return { data: { summary: security, alerts: [] }, error: undefined };
+      }
+      return { data: { repositories: [], complete: true }, error: undefined };
+    });
+
+    render(RepoSummaryPage);
+    await fireEvent.click(await screen.findByText(/Security: .* · stale/));
+    expect(
+      await screen.findByText("No open vulnerability alerts were reported by the last successful sync."),
+    ).toBeTruthy();
+  });
+
   it("surfaces vulnerability counters, security filters, severity sorting, and alert details", async () => {
     mockGet.mockImplementation(async (path: string) => {
       if (path === "/repos/summary") {

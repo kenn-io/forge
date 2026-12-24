@@ -73,7 +73,9 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
       if (!workspace.worktree_path) return { kind: "unavailable", reason: "untracked" } as const;
       const rootPath = yield* resolveRoborevRepoRoot(client, workspace.worktree_path);
       if (!rootPath) return { kind: "unavailable", reason: "untracked" } as const;
-      yield* Effect.sync(() => jobs.setRepoBranchFilter(rootPath, workspace.git_head_ref));
+      yield* Effect.sync(() =>
+        jobs.setRepoBranchFilter(rootPath, workspace.workspace_branch ?? workspace.git_head_ref),
+      );
       // The jobs store records a failed listing in its error state.
       yield* jobs.loadJobsEffect();
       return jobs.getError() === null ? ({ kind: "jobs" } as const) : ({ kind: "failed" } as const);

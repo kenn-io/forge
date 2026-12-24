@@ -6,7 +6,6 @@ glab = "1.128.0"
 golangci-lint = "2.15.0"
 node = "26.13.0"
 "npm:vite-plus" = "1.8.0"
-prek = "0.5.9"
 
 [tasks.dev-stack]
 description = "Run backend and frontend dev servers with process-compose"

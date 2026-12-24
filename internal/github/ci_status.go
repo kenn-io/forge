@@ -345,6 +345,50 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 	return rollup, nil
 }
 
+// storeFailuresWhileRulesUnread adds the failed checks of a rollup to the stored
+// checks of mr, whose rules could not be read. A failure holds under any rules, so
+// it must show at once. The rules stay unread. A read that has applied them in the
+// meantime wins.
+func (s *Syncer) storeFailuresWhileRulesUnread(
+	ctx context.Context, mrID, revision int64, mr *db.MergeRequest, rollup []db.CICheck,
+) error {
+	// failed reports a check whose name failed in the rollup. Jobs of several
+	// workflows can share a name, so they are replaced together.
+	failed := func(check db.CICheck) bool {
+		return slices.ContainsFunc(rollup, func(other db.CICheck) bool {
+			return other.Name == check.Name &&
+				(other.App == check.App || check.Origin == platform.CICheckOriginRequiredRule) &&
+				deriveCIStatusFromChecks([]db.CICheck{other}) == "failure"
+		})
+	}
+	if !slices.ContainsFunc(rollup, failed) {
+		return nil
+	}
+	var checks []db.CICheck
+	if mr.CIChecksJSON != "" {
+		if err := json.Unmarshal([]byte(mr.CIChecksJSON), &checks); err != nil {
+			return fmt.Errorf("decode stored CI checks for MR #%d: %w", mr.Number, err)
+		}
+	}
+	checks = slices.DeleteFunc(checks, func(check db.CICheck) bool {
+		return !awaitsWorkflow(check) && failed(check)
+	})
+	for _, check := range rollup {
+		if failed(check) {
+			checks = append(checks, check)
+		}
+	}
+	slices.SortStableFunc(checks, db.CICheck.Compare)
+	encoded, err := json.Marshal(checks)
+	if err != nil {
+		return fmt.Errorf("encode CI checks for MR #%d: %w", mr.Number, err)
+	}
+	if _, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "failure", string(encoded), nil); err != nil {
+		return fmt.Errorf("store failed CI checks for MR #%d: %w", mr.Number, err)
+	}
+	return nil
+}
+
 // awaitsWorkflow reports a stored entry that only a run of its workflow
 // resolves. A required workflow's entry names GitHub Actions as its app; a
 // required context's entry has none, because any app may report it.

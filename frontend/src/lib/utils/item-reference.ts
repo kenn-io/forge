@@ -1,5 +1,5 @@
 import { canonicalProvider } from "../api/provider-routes.js";
-import { buildIssueRoute, buildRoutedItemRoute, type RepositoryRouteRef } from "../routes.js";
+import { buildRoutedItemRoute, buildUntypedItemRoute, type RepositoryRouteRef } from "../routes.js";
 import { withBasePath } from "../stores/router.svelte.js";
 import { isSafeExternalHTTPURL } from "./safe-external-url.js";
 
@@ -96,10 +96,11 @@ export function parseProviderItemURL(
   let url: URL;
   try {
     url = new URL(raw);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (url.host !== new URL(`${url.protocol}//${host}`).host) return null;
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.host.toLowerCase() !== host.toLowerCase()) return null;
   const provider = canonicalProvider(repo.provider);
   const segments = url.pathname
     .split("/")
@@ -183,7 +184,7 @@ export function buildItemReferenceHref(ref: ResolvableItemReference): string {
   if (ref.itemType === "issue") {
     return withBasePath(buildRoutedItemRoute({ ...ref, itemType: "issue" }));
   }
-  return withBasePath(buildIssueRoute(ref));
+  return withBasePath(buildUntypedItemRoute(ref));
 }
 
 export function itemReferenceDataAttributes(ref: ResolvableItemReference): ItemReferenceDataAttributes {

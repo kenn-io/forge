@@ -1,4 +1,4 @@
-package main
+package providerstartup
 
 import (
 	"bytes"
@@ -69,7 +69,7 @@ func identityLookupResponse(status int) *http.Response {
 type recoveryHarness struct {
 	cfg      *config.Config
 	syncer   *github.Syncer
-	recovery *providerHostRecovery
+	recovery *HostRecovery
 	waits    []time.Time
 	started  []string
 	failures map[string]error
@@ -91,27 +91,27 @@ func startDegraded(t *testing.T, resolver github.IdentityResolver, now time.Time
 	require.NoError(t, cfg.Validate())
 	database := dbtest.Open(t)
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	planes, err := buildServeControlPlanes(
-		t.Context(), database, cfg, set, defaultProviderFactories(), resolver, false,
+	planes, err := BuildControlPlanes(
+		t.Context(), database, cfg, set, DefaultFactories(), resolver, false,
 	)
 	require.NoError(t, err)
 	control := planes.Provider
 	h := &recoveryHarness{cfg: cfg, failures: planes.HostFailures}
 	h.syncer = github.NewSyncerWithRegistry(
-		control.registry, database, nil, nil, time.Minute,
-		control.rateTrackers, control.budgets,
+		control.Registry, database, nil, nil, time.Minute,
+		control.RateTrackers, control.Budgets,
 	)
-	h.recovery = &providerHostRecovery{
-		database: database, withConfig: currentConfig(cfg), restartRequired: restartRequiredSince(cfg), set: set,
-		factories: defaultProviderFactories(), resolver: resolver,
-		syncer: h.syncer, quota: control.quotaRegistry, git: planes.GitRoutes,
-		now: func() time.Time { return now },
-		wait: func(_ context.Context, at time.Time) bool {
+	h.recovery = &HostRecovery{
+		Database: database, WithConfig: currentConfig(cfg), RestartRequired: restartRequiredSince(cfg), Set: set,
+		Factories: DefaultFactories(), Resolver: resolver,
+		Syncer: h.syncer, Quota: control.QuotaRegistry, Git: planes.GitRoutes,
+		Now: func() time.Time { return now },
+		Wait: func(_ context.Context, at time.Time) bool {
 			h.waits = append(h.waits, at)
 			return true
 		},
-		onStarted: func(_ context.Context, kind platform.Kind, host string) {
-			h.started = append(h.started, providerHostKey(string(kind), host))
+		OnStarted: func(_ context.Context, kind platform.Kind, host string) {
+			h.started = append(h.started, HostKey(string(kind), host))
 		},
 	}
 	return h
@@ -130,10 +130,10 @@ func TestRateLimitedGitHubHostStartsAfterReset(t *testing.T) {
 			Message:  "API rate limit exceeded",
 		},
 	}}, now)
-	key := providerHostKey("github", "github.com")
+	key := HostKey("github", "github.com")
 	require.Contains(h.failures, key)
 
-	loop := h.recovery.begin(key, h.failures[key])
+	loop := h.recovery.Begin(key, h.failures[key])
 	require.NotNil(loop, "a rate limit clears on its own, so the host is retried")
 	outage, ok := h.syncer.ProviderHostOutage(platform.KindGitHub, "github.com")
 	require.True(ok)
@@ -166,9 +166,9 @@ func TestUnreachableGitHubHostRetriesWithGrowingWaits(t *testing.T) {
 	h := startDegraded(t, scriptedIdentityResolver{calls: calls, errs: []error{
 		unreachable, unreachable,
 	}}, now)
-	key := providerHostKey("github", "github.com")
+	key := HostKey("github", "github.com")
 
-	loop := h.recovery.begin(key, h.failures[key])
+	loop := h.recovery.Begin(key, h.failures[key])
 	require.NotNil(loop)
 	loop(t.Context())
 
@@ -181,7 +181,7 @@ type giteaHarness struct {
 	cfg      *config.Config
 	key      string
 	syncer   *github.Syncer
-	recovery *providerHostRecovery
+	recovery *HostRecovery
 	waits    []time.Time
 	failures map[string]error
 }
@@ -206,28 +206,28 @@ func startDegradedGitea(t *testing.T, handler http.Handler, now time.Time) *gite
 	require.NoError(t, cfg.Validate())
 	database := dbtest.Open(t)
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	planes, err := buildServeControlPlanes(
-		t.Context(), database, cfg, set, defaultProviderFactories(), nil, false,
+	planes, err := BuildControlPlanes(
+		t.Context(), database, cfg, set, DefaultFactories(), nil, false,
 	)
 	require.NoError(t, err)
 	h := &giteaHarness{
-		cfg: cfg, key: providerHostKey("gitea", "gitea.test"), failures: planes.HostFailures,
+		cfg: cfg, key: HostKey("gitea", "gitea.test"), failures: planes.HostFailures,
 	}
 	require.Contains(t, h.failures, h.key)
 	h.syncer = github.NewSyncerWithRegistry(
-		planes.Provider.registry, database, nil, nil, time.Minute,
-		planes.Provider.rateTrackers, planes.Provider.budgets,
+		planes.Provider.Registry, database, nil, nil, time.Minute,
+		planes.Provider.RateTrackers, planes.Provider.Budgets,
 	)
-	h.recovery = &providerHostRecovery{
-		database: database, withConfig: currentConfig(cfg), restartRequired: restartRequiredSince(cfg),
-		set: set, factories: defaultProviderFactories(),
-		syncer: h.syncer, quota: planes.Provider.quotaRegistry, git: planes.GitRoutes,
-		now: func() time.Time { return now },
-		wait: func(_ context.Context, at time.Time) bool {
+	h.recovery = &HostRecovery{
+		Database: database, WithConfig: currentConfig(cfg), RestartRequired: restartRequiredSince(cfg),
+		Set: set, Factories: DefaultFactories(),
+		Syncer: h.syncer, Quota: planes.Provider.QuotaRegistry, Git: planes.GitRoutes,
+		Now: func() time.Time { return now },
+		Wait: func(_ context.Context, at time.Time) bool {
 			h.waits = append(h.waits, at)
 			return true
 		},
-		onStarted: func(context.Context, platform.Kind, string) {},
+		OnStarted: func(context.Context, platform.Kind, string) {},
 	}
 	return h
 }
@@ -261,7 +261,7 @@ func TestGiteaHostStartsAfterServerErrorClears(t *testing.T) {
 	now := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)
 	h := startDegradedGitea(t, giteaVersionAfterOutage("synthetic-token"), now)
 
-	loop := h.recovery.begin(h.key, h.failures[h.key])
+	loop := h.recovery.Begin(h.key, h.failures[h.key])
 	require.NotNil(loop)
 	outage, ok := h.syncer.ProviderHostOutage(platform.KindGitea, "gitea.test")
 	require.True(ok)
@@ -283,9 +283,9 @@ func TestRecoveredGiteaHostUsesTokenRotatedDuringOutage(t *testing.T) {
 	h := startDegradedGitea(t, giteaVersionAfterOutage("synthetic-new-token"), now)
 	current := configreload.CloneReloadedConfig(h.cfg)
 	current.Platforms[0].TokenEnv = "GITEA_ROTATED_TOKEN"
-	h.recovery.withConfig = currentConfig(&current)
+	h.recovery.WithConfig = currentConfig(&current)
 
-	loop := h.recovery.begin(h.key, h.failures[h.key])
+	loop := h.recovery.Begin(h.key, h.failures[h.key])
 	require.NotNil(loop)
 	loop(t.Context())
 
@@ -301,15 +301,15 @@ func TestRecoveredHostStaysDownWhenStartupSettingsChanged(t *testing.T) {
 	h := startDegradedGitea(t, giteaVersionAfterOutage("synthetic-token"), now)
 	current := configreload.CloneReloadedConfig(h.cfg)
 	current.Platforms[0].BaseURL = "https://gitea-moved.example.test"
-	h.recovery.withConfig = currentConfig(&current)
+	h.recovery.WithConfig = currentConfig(&current)
 	// Stop after a few attempts so a regression fails instead of retrying the
 	// unreachable moved host forever.
-	h.recovery.wait = func(_ context.Context, at time.Time) bool {
+	h.recovery.Wait = func(_ context.Context, at time.Time) bool {
 		h.waits = append(h.waits, at)
 		return len(h.waits) <= 3
 	}
 
-	loop := h.recovery.begin(h.key, h.failures[h.key])
+	loop := h.recovery.Begin(h.key, h.failures[h.key])
 	require.NotNil(loop)
 	loop(t.Context())
 
@@ -335,10 +335,10 @@ func TestRecoveredHostGetsCurrentBudgetCeiling(t *testing.T) {
 	}}, now)
 	current := configreload.CloneReloadedConfig(h.cfg)
 	current.SyncBudgetPerHour = 1200
-	h.recovery.withConfig = currentConfig(&current)
-	key := providerHostKey("github", "github.com")
+	h.recovery.WithConfig = currentConfig(&current)
+	key := HostKey("github", "github.com")
 
-	loop := h.recovery.begin(key, h.failures[key])
+	loop := h.recovery.Begin(key, h.failures[key])
 	require.NotNil(loop)
 	loop(t.Context())
 
@@ -359,9 +359,9 @@ func TestRejectedGitHubCredentialStaysUnavailable(t *testing.T) {
 			Message:  "Bad credentials",
 		},
 	}}, now)
-	key := providerHostKey("github", "github.com")
+	key := HostKey("github", "github.com")
 
-	loop := h.recovery.begin(key, h.failures[key])
+	loop := h.recovery.Begin(key, h.failures[key])
 
 	assert.Nil(loop, "a rejected credential needs a configuration change")
 	outage, ok := h.syncer.ProviderHostOutage(platform.KindGitHub, "github.com")
@@ -461,7 +461,7 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 	routes := &gitStartup{githubRoutes: map[tokenauth.Key]gitCredentialRoute{}}
 	calls := &atomic.Int32{}
 	var token string
-	recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: calls, token: &token}, git: routes}
+	recovery := &HostRecovery{Resolver: scriptedIdentityResolver{calls: calls, token: &token}, Git: routes}
 	for _, tc := range []struct {
 		name      string
 		principal string
@@ -480,7 +480,7 @@ func TestValidateGitHubAccountChecksRunningIdentity(t *testing.T) {
 			}
 			routes.githubRoutes[key] = gitCredentialRoute{identityBound: true, writeIdentity: identity}
 			calls.Store(0)
-			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", tc.owner, "example-token")
+			_, err := recovery.ValidateAccount(t.Context(), &config.Config{}, "github", "github.com", tc.owner, "example-token")
 			require.Equal(t, int32(1), calls.Load())
 			require.Equal(t, "example-token", token)
 			if tc.wantError {
@@ -535,12 +535,12 @@ func TestAccountLookupProviderErrors(t *testing.T) {
 	}
 	// Gitea and Forgejo can reject the token during the initial version request.
 	for _, kind := range []string{"gitea", "forgejo"} {
-		recovery := &providerHostRecovery{factories: map[string]providerFactory{
+		recovery := &HostRecovery{Factories: map[string]providerFactory{
 			kind: func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
 				return providerFactoryOutput{}, &gitealike.HTTPError{StatusCode: 401, Message: "private-token"}
 			},
 		}}
-		_, err := recovery.validateAccount(t.Context(), &config.Config{}, kind, "code.example.org", "", "private-token")
+		_, err := recovery.ValidateAccount(t.Context(), &config.Config{}, kind, "code.example.org", "", "private-token")
 		require.ErrorContains(t, err, "401")
 		assert.NotContains(t, err.Error(), "private-token")
 	}
@@ -569,8 +569,8 @@ func TestValidateAccountLogsLookupFailure(t *testing.T) {
 	cfg := &config.Config{Platforms: []config.PlatformConfig{{
 		Type: "gitea", Host: "gitea.test", BaseURL: upstream.URL, AllowInsecure: true,
 	}}}
-	recovery := &providerHostRecovery{factories: defaultProviderFactories()}
-	_, err := recovery.validateAccount(t.Context(), cfg, "gitea", "gitea.test", "", "private-token")
+	recovery := &HostRecovery{Factories: DefaultFactories()}
+	_, err := recovery.ValidateAccount(t.Context(), cfg, "gitea", "gitea.test", "", "private-token")
 	require.True(t, lookedUp.Load())
 	require.ErrorContains(t, err, "401")
 	assert.Contains(t, logs.String(), "level=WARN")
@@ -610,8 +610,8 @@ func TestValidateAccountExplainsLookupFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			recovery := &providerHostRecovery{resolver: scriptedIdentityResolver{calls: &atomic.Int32{}, errs: []error{tc.err}}}
-			_, err := recovery.validateAccount(t.Context(), &config.Config{}, "github", "github.com", "", "private-token")
+			recovery := &HostRecovery{Resolver: scriptedIdentityResolver{calls: &atomic.Int32{}, errs: []error{tc.err}}}
+			_, err := recovery.ValidateAccount(t.Context(), &config.Config{}, "github", "github.com", "", "private-token")
 			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, err.Error(), "private-token")
 		})

@@ -47,7 +47,6 @@ linters:
           # Packages above the limit of 30,000 lines. Lower a ceiling when a package shrinks; do not raise it.
           packagesize:
             ceilings:
-              - go.kenn.io/forge/cmd/kenn-forge=32000
               - go.kenn.io/forge/internal/db=64000
               - go.kenn.io/forge/internal/github=87000
               - go.kenn.io/forge/internal/server=47000
@@ -79,7 +78,7 @@ linters:
         text: Direct .* client construction belongs in internal/github or provider startup.
       - linters:
           - forbidigo
-        path: cmd/kenn-forge/provider_startup\.go
+        path: internal/cli/providerstartup/startup\.go
         text: Direct go-github client construction belongs in internal/github or provider startup.
       - linters:
           - forbidigo

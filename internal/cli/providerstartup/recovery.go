@@ -1,4 +1,4 @@
-package main
+package providerstartup
 
 import (
 	"context"
@@ -137,42 +137,42 @@ func nextProviderStartAttempt(now time.Time, failure providerStartFailure, failu
 	return now.Add(wait)
 }
 
-// providerHostRecovery starts provider hosts that failed to start with the
+// HostRecovery starts provider hosts that failed to start with the
 // others. Each failed host gets one loop, so attempts for a host never
 // overlap; a host whose failure cannot clear on its own stays unavailable.
-type providerHostRecovery struct {
-	database *db.DB
+type HostRecovery struct {
+	Database *db.DB
 	// withConfig runs fn with the current configuration while settings saves
 	// and reloads wait, so a host is built and published from one consistent
 	// configuration and a budget ceiling saved meanwhile reaches its budgets.
-	withConfig func(ctx context.Context, fn func(*config.Config) error) error
+	WithConfig func(ctx context.Context, fn func(*config.Config) error) error
 	// restartRequired reports whether cfg changed a setting that wires the
 	// host at startup. The current configuration carries credentials rotated
 	// during the outage; a change that needs a restart keeps the host down.
-	restartRequired func(cfg *config.Config, kind platform.Kind, host string) bool
-	set             *tokenauth.SourceSet
-	factories       map[string]providerFactory
-	resolver        github.IdentityResolver
-	syncer          *github.Syncer
-	quota           *github.QuotaRegistry
-	git             *gitStartup
+	RestartRequired func(cfg *config.Config, kind platform.Kind, host string) bool
+	Set             *tokenauth.SourceSet
+	Factories       map[string]providerFactory
+	Resolver        github.IdentityResolver
+	Syncer          *github.Syncer
+	Quota           *github.QuotaRegistry
+	Git             *gitStartup
 	// onStarted runs after a host joins the syncer, to resolve and sync the
 	// repositories it serves.
-	onStarted func(ctx context.Context, kind platform.Kind, host string)
-	now       func() time.Time
+	OnStarted func(ctx context.Context, kind platform.Kind, host string)
+	Now       func() time.Time
 	// wait blocks until at or ctx ends and reports whether at was reached.
-	wait func(ctx context.Context, at time.Time) bool
+	Wait func(ctx context.Context, at time.Time) bool
 
 	mu sync.Mutex
 	// rateTrackers are the trackers of started hosts, flushed at shutdown.
 	rateTrackers []*github.RateTracker
 }
 
-func (r *providerHostRecovery) validateAccount(ctx context.Context, cfg *config.Config, kind, host, owner, token string) (string, error) {
+func (r *HostRecovery) ValidateAccount(ctx context.Context, cfg *config.Config, kind, host, owner, token string) (string, error) {
 	if kind == "github" {
 		return r.validateGitHubAccount(ctx, host, owner, token)
 	}
-	factory := r.factories[kind]
+	factory := r.Factories[kind]
 	if factory == nil {
 		return "", fmt.Errorf("unsupported provider %q", kind)
 	}
@@ -238,8 +238,8 @@ func accountLookupStatus(err error) int {
 	return gitlab.StatusCode(err)
 }
 
-func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, owner, token string) (string, error) {
-	resolver := r.resolver
+func (r *HostRecovery) validateGitHubAccount(ctx context.Context, host, owner, token string) (string, error) {
+	resolver := r.Resolver
 	if resolver == nil {
 		resolver = github.HTTPIdentityResolver{}
 	}
@@ -249,10 +249,10 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 	}
 	// An organization token may belong to another GitHub user, as one in
 	// config.toml may.
-	if owner == "" && r.git != nil {
-		r.git.routesMu.RLock()
-		route := r.git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
-		r.git.routesMu.RUnlock()
+	if owner == "" && r.Git != nil {
+		r.Git.routesMu.RLock()
+		route := r.Git.githubRoutes[tokenauth.Key{Platform: "github", Host: host}]
+		r.Git.routesMu.RUnlock()
 		if route.identityBound && route.writeIdentity.Principal != "" && route.writeIdentity != identity.Key {
 			return "", httpapi.Conflict(httpapi.CodeConflict, "This token belongs to a different GitHub account, so Forge did not save it. To switch accounts, update the GitHub credential Forge uses at startup before restarting.", nil)
 		}
@@ -262,46 +262,46 @@ func (r *providerHostRecovery) validateGitHubAccount(ctx context.Context, host, 
 
 // begin records host's start failure on the syncer. When the failure can
 // clear on its own it returns a loop that retries until the host starts.
-func (r *providerHostRecovery) begin(key string, err error) func(context.Context) {
-	failure := classifyProviderStartFailure(err, r.now())
+func (r *HostRecovery) Begin(key string, err error) func(context.Context) {
+	failure := classifyProviderStartFailure(err, r.Now())
 	if !failure.transient {
 		r.markUnavailable(key, failure, time.Time{}, err)
 		return nil
 	}
-	next := nextProviderStartAttempt(r.now(), failure, 0)
+	next := nextProviderStartAttempt(r.Now(), failure, 0)
 	r.markUnavailable(key, failure, next, err)
 	return func(ctx context.Context) { r.retry(ctx, key, next) }
 }
 
-func (r *providerHostRecovery) retry(ctx context.Context, key string, next time.Time) {
+func (r *HostRecovery) retry(ctx context.Context, key string, next time.Time) {
 	for failures := 1; ; failures++ {
-		if !r.wait(ctx, next) {
+		if !r.Wait(ctx, next) {
 			return
 		}
 		err := r.start(ctx, key)
 		if err == nil {
-			kind, host := splitProviderHostKey(key)
+			kind, host := SplitHostKey(key)
 			slog.Info("provider host started", "platform", kind, "host", host)
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		failure := classifyProviderStartFailure(err, r.now())
+		failure := classifyProviderStartFailure(err, r.Now())
 		if !failure.transient {
 			r.markUnavailable(key, failure, time.Time{}, err)
 			return
 		}
-		next = nextProviderStartAttempt(r.now(), failure, failures)
+		next = nextProviderStartAttempt(r.Now(), failure, failures)
 		r.markUnavailable(key, failure, next, err)
 	}
 }
 
-func (r *providerHostRecovery) markUnavailable(
+func (r *HostRecovery) markUnavailable(
 	key string, failure providerStartFailure, retryAt time.Time, err error,
 ) {
-	kind, host := splitProviderHostKey(key)
-	r.syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
+	kind, host := SplitHostKey(key)
+	r.Syncer.SetProviderHostOutage(platform.Kind(kind), host, github.ProviderHostOutage{
 		Reason: failure.reason, RetryAt: retryAt,
 	})
 	if retryAt.IsZero() {
@@ -319,30 +319,30 @@ func (r *providerHostRecovery) markUnavailable(
 
 // start builds the host's clients as startup does and adds them to the
 // running syncer.
-func (r *providerHostRecovery) start(ctx context.Context, key string) error {
-	kind, host := splitProviderHostKey(key)
-	if err := r.withConfig(ctx, func(cfg *config.Config) error {
-		if r.restartRequired(cfg, platform.Kind(kind), host) {
+func (r *HostRecovery) start(ctx context.Context, key string) error {
+	kind, host := SplitHostKey(key)
+	if err := r.WithConfig(ctx, func(cfg *config.Config) error {
+		if r.RestartRequired(cfg, platform.Kind(kind), host) {
 			return errProviderHostRestartRequired
 		}
-		return r.publish(ctx, cfg, key)
+		return r.Publish(ctx, cfg, key)
 	}); err != nil {
 		return err
 	}
 	// Started outside withConfig: resolving repositories takes the reload
 	// lock itself.
-	r.onStarted(ctx, platform.Kind(kind), host)
+	r.OnStarted(ctx, platform.Kind(kind), host)
 	return nil
 }
 
-func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, key string) error {
-	kind, host := splitProviderHostKey(key)
-	if _, err := r.syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
+func (r *HostRecovery) Publish(ctx context.Context, cfg *config.Config, key string) error {
+	kind, host := SplitHostKey(key)
+	if _, err := r.Syncer.Registry().Provider(platform.Kind(kind), host); err == nil {
 		return nil
 	}
 	// Degraded resolution matches startup: broken archive credentials leave
 	// the ordinary host usable.
-	sources, failures, err := providerTokenSources(ctx, cfg, r.set, true, true, key)
+	sources, failures, err := providerTokenSources(ctx, cfg, r.Set, true, true, key)
 	if err != nil {
 		return err
 	}
@@ -353,22 +353,22 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 		return fmt.Errorf("resolve provider host %s: %w", key, tokenauth.ErrMissingToken)
 	}
 	control, err := buildProviderControlPlaneWithQuota(
-		ctx, r.database, cfg, r.set, sources, r.factories, r.resolver, r.quota,
+		ctx, r.Database, cfg, r.Set, sources, r.Factories, r.Resolver, r.Quota,
 	)
 	if err != nil {
 		return err
 	}
-	r.git.ApplyProviderConfig(cfg, r.set, kind, host)
-	r.git.ApplyProviderControlPlane(&control)
-	if err := r.syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
-		Providers:            control.registry.Providers(),
-		RateTrackers:         control.rateTrackers,
-		WriteRateTrackers:    control.writeRateTrackers,
-		WriteGQLRateTrackers: control.writeGQLRateTrackers,
-		Budgets:              control.budgets,
-		Fetchers:             control.fetchers,
-		Routers:              control.githubRouters,
-		RatePrincipalLabels:  control.ratePrincipalLabels,
+	r.Git.ApplyProviderConfig(cfg, r.Set, kind, host)
+	r.Git.ApplyProviderControlPlane(&control)
+	if err := r.Syncer.AddProviderHost(platform.Kind(kind), host, github.ProviderHostWiring{
+		Providers:            control.Registry.Providers(),
+		RateTrackers:         control.RateTrackers,
+		WriteRateTrackers:    control.WriteRateTrackers,
+		WriteGQLRateTrackers: control.WriteGQLRateTrackers,
+		Budgets:              control.Budgets,
+		Fetchers:             control.Fetchers,
+		Routers:              control.GitHubRouters,
+		RatePrincipalLabels:  control.RatePrincipalLabels,
 	}); err != nil {
 		return err
 	}
@@ -380,7 +380,7 @@ func (r *providerHostRecovery) publish(ctx context.Context, cfg *config.Config, 
 
 // flushRateTrackers writes rate state of started hosts that has not reached
 // the database yet.
-func (r *providerHostRecovery) flushRateTrackers() {
+func (r *HostRecovery) FlushRateTrackers() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, rt := range r.rateTrackers {
@@ -388,7 +388,7 @@ func (r *providerHostRecovery) flushRateTrackers() {
 	}
 }
 
-func waitUntil(ctx context.Context, at time.Time) bool {
+func WaitUntil(ctx context.Context, at time.Time) bool {
 	timer := time.NewTimer(time.Until(at))
 	defer timer.Stop()
 	select {

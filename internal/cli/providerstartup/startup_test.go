@@ -1,4 +1,4 @@
-package main
+package providerstartup
 
 import (
 	"context"
@@ -107,7 +107,7 @@ func testRepoSyncPublishesDataWhileAnotherRepoIsSyncing(t *testing.T, result str
 	hub := syncevents.NewEventHub()
 	t.Cleanup(hub.Close)
 	events, _ := hub.Subscribe(ctx, false)
-	wireRepoSynced(ctx, syncer, database, hub)
+	WireRepoSynced(ctx, syncer, database, hub)
 	finished := make(chan struct{})
 	go func() { defer close(finished); syncer.RunOnce(ctx) }()
 	t.Cleanup(func() { close(release); <-finished })
@@ -154,7 +154,7 @@ func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) 
 	hub := syncevents.NewEventHub()
 	t.Cleanup(hub.Close)
 	events, _ := hub.Subscribe(ctx, false)
-	wireSyncStatus(syncer, hub)
+	WireSyncStatus(syncer, hub)
 	feed := new(activityrelay.Broadcaster)
 	_, handler := activityrelay.Handlers(feed, nil)
 	relay := httptest.NewServer(handler)
@@ -222,7 +222,7 @@ func TestBuildServeControlPlanesNodeNeverConstructsProviderPlane(t *testing.T) {
 			return "provider-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	planes, err := buildServeControlPlanes(
+	planes, err := BuildControlPlanes(
 		t.Context(), nil, cfg, set,
 		map[string]providerFactory{
 			"github": func(context.Context, providerFactoryInput) (providerFactoryOutput, error) {
@@ -249,27 +249,27 @@ func TestDisableSyncRetainsHubProviderPlaneButNeverCreatesNodePlane(t *testing.T
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	hub, err := buildServeControlPlanes(
+	hub, err := BuildControlPlanes(
 		t.Context(), dbtest.Open(t), &config.Config{}, set,
-		defaultProviderFactories(), nil, true,
+		DefaultFactories(), nil, true,
 	)
 	require.NoError(err)
 	require.NotNil(hub.Provider)
-	assert.NotNil(hub.Provider.registry)
-	provider, err := hub.Provider.registry.Provider(
+	assert.NotNil(hub.Provider.Registry)
+	provider, err := hub.Provider.Registry.Provider(
 		platform.KindGitHub, platform.DefaultGitHubHost,
 	)
 	require.NoError(err)
 	assert.NotNil(provider)
 
-	spoke, err := buildServeControlPlanes(
+	spoke, err := BuildControlPlanes(
 		t.Context(), nil, &config.Config{Fleet: config.Fleet{
 			Enabled: true, Role: config.FleetRoleSpoke,
 			Hub: &config.FleetHub{
 				NodeID:  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 				BaseURL: "https://hub.example",
 			},
-		}}, set, defaultProviderFactories(), nil, true,
+		}}, set, DefaultFactories(), nil, true,
 	)
 	require.NoError(err)
 	assert.Nil(spoke.Provider)
@@ -340,7 +340,7 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 	host := strings.TrimPrefix(server.URL, "https://")
 	budget := github.NewSyncBudget(100)
 	tracker := github.NewPlatformRateTracker(dbtest.Open(t), "gitlab", host, "host", "rest")
-	factory := defaultProviderFactories()[string(platform.KindGitLab)]
+	factory := DefaultFactories()[string(platform.KindGitLab)]
 	built, err := factory(t.Context(), providerFactoryInput{
 		host: host,
 		tokenSource: mainTestTokenSource(
@@ -370,7 +370,7 @@ func TestDefaultProviderFactoryPassesGitLabSharedSyncBudget(t *testing.T) {
 }
 
 func resolveProviderReposForTest(ctx context.Context, cfg *config.Config, registry *platform.Registry, database *db.DB, routers map[string]*github.HostRouter) []github.RepoRef {
-	return resolveProviderRepos(ctx, cfg, registry, database, routers, new(time.Time))
+	return ResolveRepos(ctx, cfg, registry, database, routers, new(time.Time))
 }
 
 func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {
@@ -394,7 +394,7 @@ func TestDefaultProviderFactoryUsesGiteaExplicitBaseURL(t *testing.T) {
 	}))
 	defer server.Close()
 
-	factory := defaultProviderFactories()[string(platform.KindGitea)]
+	factory := DefaultFactories()[string(platform.KindGitea)]
 	built, err := factory(t.Context(), providerFactoryInput{
 		host:          "gitea.test",
 		baseURL:       server.URL,
@@ -437,7 +437,7 @@ func TestBitbucketFactorySelectsCloudAndDataCenterAPI(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
 			t.Cleanup(func() { http.DefaultTransport = original })
-			built, err := defaultProviderFactories()["bitbucket"](t.Context(), providerFactoryInput{host: host, tokenSource: mainTestTokenSource(t, "bitbucket", host, "BITBUCKET_FACTORY_TOKEN", "token")})
+			built, err := DefaultFactories()["bitbucket"](t.Context(), providerFactoryInput{host: host, tokenSource: mainTestTokenSource(t, "bitbucket", host, "BITBUCKET_FACTORY_TOKEN", "token")})
 			require.NoError(t, err)
 			reader, ok := built.provider.(platform.RepositoryReader)
 			require.True(t, ok)

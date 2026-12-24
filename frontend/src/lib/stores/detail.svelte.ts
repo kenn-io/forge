@@ -47,6 +47,7 @@ import { providerItemKey, providerMutationKey } from "./provider-key.js";
 import {
   invokeMutationCallback,
   invokeMutationFailure,
+  isProviderRefusal,
   ProviderMutations,
   type ProviderMutationError,
   providerMutationFailureMessage,
@@ -3009,6 +3010,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
             }
           }
           storeError = message;
+          if (isProviderRefusal(requestResult.failure)) showFlash(message, { tone: "danger" });
           return false;
         }
         return yield* Effect.fail(requestResult.failure);

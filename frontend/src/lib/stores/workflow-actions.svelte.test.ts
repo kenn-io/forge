@@ -8,6 +8,7 @@ import {
   type MockApiHandle,
   type MockRouteOverride,
 } from "../../test/mockApiFetch.js";
+import { getFlash } from "./flash.svelte.js";
 import { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
 import {
   createWorkflowActionsStore,
@@ -777,6 +778,33 @@ describe("workflow actions store", () => {
     await settle();
     expect(store.getDispatch(ref, "deploy.yml")).toMatchObject({ kind: "uncertain" });
     expect(api.requests.filter((request) => request.method === "POST")).toHaveLength(2);
+  });
+
+  it("flashes a provider's refusal, since the dispatch dialog may be closed", async () => {
+    const detail = "GitHub refused the workflow run: Actions are disabled.";
+    fixture.dispatchResponse = () =>
+      jsonResponse(
+        {
+          code: "forbidden",
+          detail,
+          status: 403,
+          title: "Forbidden",
+          type: "about:blank",
+          details: { provider: "github" },
+        },
+        403,
+      );
+    store.loadCatalog(ref);
+    await settle();
+    store.dispatch({
+      ref,
+      workflowId: "deploy.yml",
+      expectedDefinitionSha: "definition-1",
+      dispatchRef: "main",
+      inputs: {},
+    });
+    await settle();
+    expect(getFlash()).toMatchObject({ message: detail, tone: "danger" });
   });
 
   it("refreshes the catalog after a definition conflict and clears that workflow's cycle", async () => {

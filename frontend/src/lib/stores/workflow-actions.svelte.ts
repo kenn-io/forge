@@ -21,6 +21,8 @@ import {
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import type { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
 import { repositoryKeyFromWire, repositoryKeyString, type RepositoryKey } from "../api/repository-key.js";
+import { showFlash } from "./flash.svelte.js";
+import { isProviderRefusal, providerMutationFailureMessage } from "./ordered-mutations.js";
 
 export type WorkflowCatalog = WorkflowCatalogResponse;
 export type WorkflowDefinition = WorkflowDefinitionResponse;
@@ -534,12 +536,17 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
               ),
         ),
       {
-        onFailure: (error) =>
+        onFailure: (error) => {
+          // The dialog showing the outcome may be closed by now.
+          if (isProviderRefusal(error)) {
+            showFlash(providerMutationFailureMessage(error, "failed to run workflow"), { tone: "danger" });
+          }
           setDispatch(
             ref,
             workflowId,
             isOutcomeUncertain(error) ? { kind: "uncertain", error } : { kind: "failed", error },
-          ),
+          );
+        },
         onSuccess: (response) => {
           const dispatchId = response.dispatch_id;
           if (response.run) {

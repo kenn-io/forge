@@ -1976,6 +1976,32 @@ describe("createDetailStore", () => {
     }
   });
 
+  it("flashes a provider's refusal of a suggestion on an already-changed thread", async () => {
+    const problem = conflictProblem("stale_state");
+    const post = vi.fn(async (path: string) => {
+      if (path.endsWith("/review-suggestions/apply")) {
+        return { error: { ...problem, details: { ...problem.details, provider: "github" } } };
+      }
+      return path.endsWith("/sync") ? { data: pullDetail("fresh-head"), error: undefined } : { error: undefined };
+    });
+    const store = createDetailStore({
+      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: pullDetail("reviewed-head") }), POST: post }),
+    });
+    await loadDetail(store, "acme", "widget", 7, {
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widget",
+      sync: false,
+    });
+
+    const ok = await applyReviewSuggestions(store, "acme", "widget", 7, {
+      suggestions: [{ threadID: "thread-1", replacement: "return publish();" }],
+    });
+
+    expect(ok).toBe(false);
+    expect(getFlash()).toMatchObject({ message: "pull request state changed", tone: "danger" });
+  });
+
   it("flashes a refused suggestion without setting the detail error", async () => {
     const post = vi.fn(async (path: string) => {
       if (path.endsWith("/review-suggestions/apply")) {

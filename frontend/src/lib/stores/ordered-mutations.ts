@@ -64,6 +64,11 @@ export function providerMutationProblem(failure: ProviderMutationFailure): Probl
   }
 }
 
+// Forge's own checks name no provider.
+export function isProviderRefusal(failure: ProviderMutationFailure): boolean {
+  return typeof providerMutationProblem(failure)?.details?.["provider"] === "string";
+}
+
 export interface VersionedCommand<A, Requirements = never> {
   readonly key: string;
   readonly baseline: A;

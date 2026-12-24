@@ -568,9 +568,12 @@ func WithProviderAction(mapped huma.StatusError, err error, provider, action str
 	} else {
 		problem.Detail = actionFailure(err, providerLabel(provider), action)
 	}
+	// Tells clients this refusal came from the provider, not from Forge's own checks.
+	if problem.Details == nil {
+		problem.Details = map[string]any{}
+	}
+	problem.Details["provider"] = provider
 	if problem.Details["reason"] == "stale_state" {
-		// Tells clients this refusal came from the provider, not from Forge's own head check.
-		problem.Details["provider"] = provider
 		problem.Detail = appendRecovery(problem.Detail, recovery)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {

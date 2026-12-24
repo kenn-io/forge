@@ -81,6 +81,24 @@ describe("DiffReviewThreadInlineComment", () => {
     });
   });
 
+  it("shows each reply under the first comment with its author", () => {
+    render(DiffReviewThreadInlineComment, {
+      props: {
+        thread: makeReviewThread({
+          replies: [
+            { ID: 2, Author: "colleague", Body: "Not yet, this blocks the release", MetadataJSON: "" },
+            { ID: 3, Author: "hidden-author", Body: "Spam", MetadataJSON: '{"provider_hidden":true}' },
+          ] as NonNullable<ReviewThread["replies"]>,
+        }),
+      },
+    });
+
+    expect(screen.getByText("colleague")).toBeTruthy();
+    expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show comment" })).toBeTruthy();
+    expect(screen.queryByText("Spam")).toBeNull();
+  });
+
   it("keeps a failed reply open without adding a duplicate inline action error", async () => {
     const onreply = vi.fn((_thread, _body, callbacks) => callbacks.onSettled?.());
     render(DiffReviewThreadInlineComment, {

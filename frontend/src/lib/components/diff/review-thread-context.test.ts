@@ -78,6 +78,28 @@ describe("reviewThreadContext", () => {
     expect(reviewThreadsFromEvents([event])).toEqual([thread]);
   });
 
+  it("collects a thread's replies oldest first, without repeating its first comment", () => {
+    const thread = makeThread();
+    const comment = (ID: number, EventType: string, minute: number, extra: Partial<PREvent> = {}): PREvent =>
+      ({
+        ID,
+        EventType,
+        ThreadID: "discussion-1",
+        PlatformExternalID: `note-${ID}`,
+        CreatedAt: `2026-03-30T14:0${minute}:00Z`,
+        ...extra,
+      }) as PREvent;
+    // The API lists events newest first; only GitHub and Bitbucket replies carry the thread.
+    const later = comment(3, "issue_comment", 3);
+    const earlier = comment(2, "review_comment", 2, { diff_thread: thread });
+    const root = comment(1, "review_comment", 1, { PlatformExternalID: "comment-1", diff_thread: thread });
+    const elsewhere = comment(4, "issue_comment", 4, { ThreadID: "discussion-2" });
+
+    expect(reviewThreadsFromEvents([elsewhere, later, earlier, root])).toEqual([
+      { ...thread, replies: [earlier, later] },
+    ]);
+  });
+
   it("does not match added files only because old paths are empty", () => {
     const context = reviewThreadContext(makeDiff(), makeThread());
 

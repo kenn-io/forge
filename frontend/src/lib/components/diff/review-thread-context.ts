@@ -1,7 +1,8 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
 
-export type ReviewThread = DiffReviewThreadResponse;
+// The thread record holds only the first comment; replies are separate events.
+export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
 
 export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 
@@ -35,7 +36,9 @@ export type ReviewThreadProviderHiddenState = {
   reason: string | null;
 };
 
-export function reviewThreadProviderHiddenState(thread: ReviewThread): ReviewThreadProviderHiddenState | null {
+export function reviewThreadProviderHiddenState(thread: {
+  metadata_json?: string | undefined;
+}): ReviewThreadProviderHiddenState | null {
   if (!thread.metadata_json) return null;
   try {
     const metadata = JSON.parse(thread.metadata_json) as unknown;
@@ -54,17 +57,29 @@ export function reviewThreadProviderHiddenState(thread: ReviewThread): ReviewThr
 }
 
 export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): ReviewThread[] {
-  const threads: ReviewThread[] = [];
-  const seen = new Set<string>();
+  const threads = new Map<string, ReviewThread>();
+  const byProviderThreadID = new Map<string, ReviewThread>();
 
   for (const event of events ?? []) {
-    const thread = event.diff_thread ?? (event as PREvent & { DiffThread?: ReviewThread }).DiffThread;
-    if (!thread || seen.has(thread.id)) continue;
-    seen.add(thread.id);
-    threads.push(thread);
+    const record = event.diff_thread ?? (event as PREvent & { DiffThread?: ReviewThread }).DiffThread;
+    if (!record) continue;
+    const thread = threads.get(record.id) ?? { ...record };
+    threads.set(record.id, thread);
+    if (event.ThreadID) byProviderThreadID.set(event.ThreadID, thread);
   }
 
-  return threads;
+  const oldestFirst = [...(events ?? [])].sort(
+    (a, b) => Date.parse(a.CreatedAt) - Date.parse(b.CreatedAt) || a.ID - b.ID,
+  );
+  for (const event of oldestFirst) {
+    // GitLab stores a reply as an ordinary comment that shares the thread's ID.
+    if (event.EventType !== "review_comment" && event.EventType !== "issue_comment") continue;
+    const thread = byProviderThreadID.get(event.ThreadID ?? "");
+    if (!thread || event.PlatformExternalID === thread.provider_comment_id) continue;
+    (thread.replies ??= []).push(event);
+  }
+
+  return [...threads.values()];
 }
 
 export function reviewSideFromValue(side: string): "left" | "right" {

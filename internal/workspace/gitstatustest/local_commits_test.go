@@ -162,6 +162,9 @@ func TestLocalOnlyCommitsCountsCommitSharedWithWorkspaceBeingDeleted(t *testing.
 	require.NoError(err)
 	require.True(started)
 	require.Equal(1, f.count(t, false, ws.ID), "the other workspace is going away")
+	gitfixture.Run(t, f.repo, "worktree", "remove", leaving.WorktreePath)
+	require.Equal(1, f.count(t, false, ws.ID), "its branch goes right after its checkout")
+	gitfixture.Run(t, f.repo, "worktree", "add", leaving.WorktreePath, "leaving")
 
 	require.NoError(f.database.FailWorkspaceDeletion(t.Context(), leaving.ID, "refused"))
 	require.Equal(0, f.count(t, false, ws.ID), "a refused delete keeps the other workspace")

@@ -295,6 +295,8 @@ function renderDiffFile(
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
+    /** Whole-file text for Markdown rich preview; defaults to the hunks' lines, `null` fails the load. */
+    documents?: { before: string | null; after: string | null } | null;
     replyToDiscussion?: (
       owner: string,
       name: string,
@@ -308,6 +310,21 @@ function renderDiffFile(
   const diff = createDiffStore({ runtime });
   if (options.richPreview) diff.setRichPreview(true);
   if (options.viewMode) diff.setViewMode(options.viewMode);
+  if (options.richPreview) {
+    const documents =
+      options.documents === undefined
+        ? { before: hunkText(file, "old"), after: hunkText(file, "new") }
+        : options.documents;
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation((_owner, _name, _number, source, callbacks) => {
+      if (documents === null) {
+        callbacks?.onFailure?.("file preview is too large");
+      } else {
+        const side = (text: string | null) => (text === null ? null : textPreview(source.path, text));
+        callbacks?.onSuccess?.({ old: side(documents.before), new: side(documents.after) });
+      }
+      callbacks?.onSettled?.();
+    });
+  }
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
   const diffReviewDraft = {
     getComments: () => options.draftComments ?? [],
@@ -377,6 +394,16 @@ function renderDiffFile(
     ]),
   });
   return { ...result, diff };
+}
+
+// The file as its hunks show it, with blank lines where the diff leaves gaps.
+function hunkText(file: DiffFileType, side: "old" | "new"): string {
+  const lines: string[] = [];
+  for (const line of (file.hunks ?? []).flatMap((hunk) => hunk.lines ?? [])) {
+    const number = side === "old" ? line.old_num : line.new_num;
+    if (number != null) lines[number - 1] = line.content;
+  }
+  return Array.from(lines, (line) => line ?? "").join("\n");
 }
 
 function textPreview(path: string, text: string): FilePreview {
@@ -550,6 +577,120 @@ describe("DiffFile", () => {
       expect(document.querySelector(".kit-markdown-diff__surface--unified del")?.textContent).toBe("old");
       expect(document.querySelector(".kit-markdown-diff__surface--unified ins")?.textContent).toBe("new");
     });
+  });
+
+  // A hunk that starts inside a table and a code block, as a real docs edit does.
+  const docsFile = () =>
+    makeFile({
+      path: "docs/deploy.md",
+      old_path: "docs/deploy.md",
+      hunks: [
+        {
+          old_start: 4,
+          old_count: 1,
+          new_start: 4,
+          new_count: 1,
+          lines: [
+            { type: "delete", content: "| retries | 3 |", old_num: 4 },
+            { type: "add", content: "| retries | 5 |", new_num: 4 },
+          ],
+        },
+        {
+          old_start: 8,
+          old_count: 3,
+          new_start: 8,
+          new_count: 3,
+          lines: [
+            { type: "context", content: "./restart", old_num: 8, new_num: 8 },
+            { type: "context", content: "```", old_num: 9, new_num: 9 },
+            { type: "context", content: "Check the logs.", old_num: 10, new_num: 10 },
+          ],
+        },
+      ],
+    });
+  const docsText = (retries: number) =>
+    `| Setting | Default |\n|---|---|\n| port | 80 |\n| retries | ${retries} |\n\n\`\`\`sh\n./build\n./restart\n\`\`\`\nCheck the logs.\n`;
+
+  it("builds the markdown rich preview from the whole file, not the diff excerpts", async () => {
+    renderDiffFile(docsFile(), { richPreview: true, documents: { before: docsText(3), after: docsText(5) } });
+
+    await waitFor(() => {
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
+      expect(preview?.querySelectorAll("table")).toHaveLength(1);
+      expect(preview?.querySelector("pre")?.textContent).toContain("./build");
+      expect(preview?.querySelector("pre")?.textContent).not.toContain("Check the logs.");
+      expect(preview?.querySelector("p")?.textContent).toBe("Check the logs.");
+      expect(preview?.querySelector("ins")?.textContent).toBe("5");
+    });
+  });
+
+  it("previews an added markdown file that has no old side", async () => {
+    renderDiffFile(makeFile({ path: "NEW.md", old_path: "NEW.md", status: "added" }), {
+      richPreview: true,
+      documents: { before: null, after: "# Fresh page\n" },
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector(".kit-markdown-diff__surface--unified h1")?.textContent).toBe("Fresh page");
+    });
+  });
+
+  it("shows the text diff and why when the whole markdown file cannot be loaded", async () => {
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      documents: null,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread({ path: "README.md", diff_head_sha: "diff-head" })],
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Couldn't load the full file for a rich preview, so here are the line-by-line changes."),
+      ).toBeTruthy();
+    });
+    await expectPierreDiffText(/old linenew line/);
+    expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeNull();
+  });
+
+  it("keeps an unchanged list unmarked when a review thread sits outside the diff hunks", async () => {
+    const text = "# Title\n\nintro\n\nmore\n\n- one\n- two\n- three\n";
+    renderDiffFile(
+      makeFile({
+        path: "README.md",
+        old_path: "README.md",
+        hunks: [
+          {
+            old_start: 1,
+            old_count: 1,
+            new_start: 1,
+            new_count: 1,
+            lines: [{ type: "context", content: "# Title", old_num: 1, new_num: 1 }],
+          },
+        ],
+      }),
+      {
+        richPreview: true,
+        documents: { before: text, after: text },
+        diffHeadSHA: "diff-head",
+        reviewThreads: [
+          makeReviewThread({
+            path: "README.md",
+            old_path: "README.md",
+            line: 8,
+            new_line: 8,
+            body: "Note beside the second item",
+            diff_head_sha: "diff-head",
+          }),
+        ],
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Note beside the second item")).toBeTruthy();
+    });
+    const comment = document.querySelector("[data-review-thread-id='thread-1']");
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeTruthy();
+    expect(document.querySelector(".kit-markdown-diff__surface--unified :is(ins, del)")).toBeNull();
   });
 
   it("does not classify inactive markdown review threads as unavailable", async () => {
@@ -2302,7 +2443,7 @@ describe("DiffFile", () => {
     expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("does not anchor markdown rich preview threads to hidden source gaps inside spanning blocks", async () => {
+  it("anchors markdown rich preview threads on lines the diff hunks left out", async () => {
     renderDiffFile(
       makeFile({
         path: "README.md",
@@ -2339,7 +2480,7 @@ describe("DiffFile", () => {
             old_path: "README.md",
             line: 6,
             new_line: 6,
-            body: "Gap line review note",
+            body: "Note on a line outside the hunks",
             diff_head_sha: "diff-head",
           }),
         ],
@@ -2347,14 +2488,11 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Gap line review note")).toBeTruthy();
+      expect(screen.getByText("Note on a line outside the hunks")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
-    expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
-    expect(comment?.textContent).toContain("Line unavailable");
-    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
-    expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeTruthy();
+    expect(comment?.textContent).not.toContain("Line unavailable");
   });
 
   it("keeps stale markdown rich preview threads after the rendered preview", async () => {

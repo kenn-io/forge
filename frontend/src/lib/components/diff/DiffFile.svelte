@@ -734,26 +734,7 @@
   {#if !collapsed}
     <!-- A far file is off screen, so it skips scrollbar setup. -->
     <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
-      {#if showRichPreview}
-        {#key richPreviewKey}
-          <DiffRichPreview
-            {runtime}
-            {file}
-            {provider}
-            {platformHost}
-            {owner}
-            {name}
-            {repoPath}
-            {number}
-            active={inViewport}
-            {viewMode}
-            reviewThreads={fileReviewThreads}
-            {canReplyToThreads}
-            {diffHeadSHA}
-            onreply={replyToThread}
-          />
-        {/key}
-      {:else}
+      {#snippet textDiff()}
         {#each fileHeaderReviewThreads as thread (thread.id)}
           <DiffReviewThreadInlineComment {runtime} {thread} repo={repoContext} placement="file" />
         {/each}
@@ -793,6 +774,29 @@
             placement={reviewThreadPlacement(thread)}
           />
         {/each}
+      {/snippet}
+      {#if showRichPreview}
+        {#key richPreviewKey}
+          <DiffRichPreview
+            {runtime}
+            {file}
+            {provider}
+            {platformHost}
+            {owner}
+            {name}
+            {repoPath}
+            {number}
+            active={inViewport}
+            {viewMode}
+            reviewThreads={fileReviewThreads}
+            {canReplyToThreads}
+            {diffHeadSHA}
+            onreply={replyToThread}
+            {textDiff}
+          />
+        {/key}
+      {:else}
+        {@render textDiff()}
       {/if}
     </div>
   {/if}

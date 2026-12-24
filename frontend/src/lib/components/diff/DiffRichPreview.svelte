@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { ImagePreview, MarkdownDiff, resolveMarkdownAnchorSplitLines } from "@kenn-io/kit-ui";
+  import { ImagePreview, MarkdownDiff, Notice, resolveMarkdownAnchorSplitLines } from "@kenn-io/kit-ui";
   import type { MarkdownAnchorTarget } from "@kenn-io/kit-ui";
+  import Info from "@lucide/svelte/icons/info";
+  import type { Snippet } from "svelte";
   import type { AppRuntime } from "../../app/runtime.js";
   import type { DiffFile, FilePreview } from "../../api/types.js";
   import { getStores } from "../../context.js";
@@ -9,6 +11,7 @@
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import {
     buildMarkdownRichPreview,
+    withUnchangedCounterparts,
     type MarkdownRichPreviewBlock,
   } from "../../utils/markdown-rich-preview.js";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -35,6 +38,8 @@
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
+    /** The line-by-line diff, shown when a Markdown file cannot be loaded whole. */
+    textDiff: Snippet;
   }
 
   const {
@@ -52,6 +57,7 @@
     canReplyToThreads = false,
     diffHeadSHA,
     onreply,
+    textDiff,
   }: Props = $props();
   const repoContext = $derived({ provider, platformHost, owner, name, repoPath });
   const { diff: diffStore } = getStores();
@@ -75,10 +81,15 @@
   let error = $state<string | null>(null);
   let preview = $state<FilePreview | null>(null);
   let requestVersion = 0;
+  // Parsing hunks as Markdown breaks tables and code blocks, so both whole files are loaded.
+  let documents = $state.raw<{ before: string; after: string } | null>(null);
+  let documentsFailed = $state(false);
+  let documentsSource: DiffFile | null = null;
+  let documentsVersion = 0;
 
   const isMarkdownFile = $derived(isMarkdownPath(file.path));
   const markdownPreview = $derived.by(() =>
-    active && isMarkdownFile ? buildAnchoredMarkdownPreview(file, reviewThreads) : null,
+    active && documents ? buildAnchoredMarkdownPreview(file, documents, reviewThreads) : null,
   );
   const text = $derived(preview ? decodeText(preview.content) : "");
   const dataURL = $derived(preview ? `data:${preview.media_type};base64,${preview.content}` : "");
@@ -120,6 +131,28 @@
       },
       onSettled: () => {
         if (version === requestVersion) loading = false;
+      },
+    });
+  });
+
+  $effect(() => {
+    const sourceFile = file;
+    if (!active || !isMarkdownFile || documentsSource === sourceFile) return;
+    documentsSource = sourceFile;
+    const version = ++documentsVersion;
+    documentsFailed = false;
+    diffStore.loadFileContextPreviews(owner, name, number, sourceFile, {
+      onSuccess: (previews) => {
+        if (version !== documentsVersion) return;
+        documents = {
+          before: previews.old ? decodeText(previews.old.content) : "",
+          after: previews.new ? decodeText(previews.new.content) : "",
+        };
+      },
+      onFailure: () => {
+        if (version !== documentsVersion) return;
+        documents = null;
+        documentsFailed = true;
       },
     });
   });
@@ -174,6 +207,7 @@
 
   function buildAnchoredMarkdownPreview(
     source: DiffFile,
+    sides: { before: string; after: string },
     threads: ReviewThread[],
   ): AnchoredMarkdownPreview {
     const anchorTargets: MarkdownAnchorTarget[] = [];
@@ -184,9 +218,9 @@
         line: reviewThreadTargetLine(thread),
       });
     }
-    const splitLines = resolveMarkdownAnchorSplitLines(source, anchorTargets);
+    const splitLines = resolveMarkdownAnchorSplitLines(source, withUnchangedCounterparts(source.hunks, anchorTargets));
     const blocks: AnchoredMarkdownBlock[] = buildMarkdownRichPreview(
-      source,
+      sides,
       { provider, platformHost, owner, name, repoPath },
       splitLines,
     ).blocks.map((block) => ({
@@ -295,7 +329,16 @@
       {onreply}
     />
   {/each}
-  {#if isMarkdownFile}
+  {#if isMarkdownFile && documentsFailed}
+    <Notice
+      variant="inline"
+      live={false}
+      message="Couldn't load the full file for a rich preview, so here are the line-by-line changes."
+    >
+      {#snippet icon()}<Info />{/snippet}
+    </Notice>
+    {@render textDiff()}
+  {:else if isMarkdownFile}
     {#if markdownPreview}
       <MarkdownDiff preview={markdownPreview} {viewMode}>
         {#snippet afterBlock({ block })}

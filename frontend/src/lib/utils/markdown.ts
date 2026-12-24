@@ -730,7 +730,8 @@ function proxiedMarkdownImageSource(source: string, repo: RepoContext): string |
     } else {
       url = new URL(source);
       if (url.protocol !== "https:") return null;
-      if (!isProxiedGitHubImage(url, resolvedPlatformHost(repo.provider, repo.platformHost), repo.repoPath)) return null;
+      if (!isProxiedGitHubImage(url, resolvedPlatformHost(repo.provider, repo.platformHost), repo.repoPath))
+        return null;
     }
     const params = { source: url.toString() };
     return configuredAPIPath(

@@ -5,6 +5,7 @@ import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
 import {
   createDiffStore,
   repositoryDownloadingMessage,
@@ -281,12 +282,27 @@ describe("DiffView", () => {
     const diff = makeDiffStore({ requestScrollToFile });
 
     renderDiffView(diff);
-    const notPrevented = await Promise.all(
-      ["j", "k"].map((key) => fireEvent.keyDown(window, { key, ...modifier })),
-    );
+    const notPrevented = await Promise.all(["j", "k"].map((key) => fireEvent.keyDown(window, { key, ...modifier })));
 
     expect(requestScrollToFile).not.toHaveBeenCalled();
     expect(notPrevented).toEqual([true, true]);
+  });
+
+  it("lists its keys in the shortcut list only while they work", async () => {
+    const listed = (): string[] => getAllCheatsheetEntries().map((entry) => entry.label);
+    const view = renderDiffView(makeDiffStore());
+    await waitFor(() => expect(listed()).toEqual(["Next file", "Previous file", "Previous commit", "Next commit"]));
+
+    await view.rerender({ keyboardActive: false });
+
+    expect(listed()).toEqual([]);
+  });
+
+  it("leaves the commit keys out of the shortcut list for a single commit's diff", async () => {
+    const view = renderDiffView(makeDiffStore());
+    await view.rerender({ number: 0 });
+
+    expect(getAllCheatsheetEntries().map((entry) => entry.label)).toEqual(["Next file", "Previous file"]);
   });
 
   it("uses the workspace file list for keyboard navigation", async () => {

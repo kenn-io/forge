@@ -2516,11 +2516,16 @@ describe("DiffFile", () => {
     expect(screen.getByText("Published review note").closest(".kit-markdown-diff__surface--unified")).toBeNull();
   });
 
-  it("keeps a stale review thread detached when its numeric line still exists", async () => {
+  it.each([
+    { kind: "head" },
+    { kind: "commit", sha: "stale-head" },
+    { kind: "range", fromSha: "first", toSha: "stale-head" },
+  ] satisfies DiffScope[])("keeps a stale review thread detached when its line exists in %j", async (scope) => {
     renderDiffFile(makeFile(), {
+      scope,
       reviewEnabled: true,
       diffHeadSHA: "current-head",
-      reviewThreads: [makeReviewThread({ diff_head_sha: "stale-head" })],
+      reviewThreads: [makeReviewThread({ commit_sha: "stale-head", diff_head_sha: "stale-head" })],
     });
 
     await waitFor(() => {

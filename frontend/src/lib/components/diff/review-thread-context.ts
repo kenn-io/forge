@@ -97,12 +97,13 @@ export function reviewThreadVersionPlacement(
   diffHeadSHA: string | undefined,
   scope: DiffScope,
 ): "outdated" | "another-version" | null {
-  const stale = reviewThreadSnapshotState(thread, diffHeadSHA) === "stale";
-  if (scope.kind === "head") return stale ? "outdated" : null;
+  // A stale thread can pair its original line with a newer commit.
+  if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+  if (scope.kind === "head") return null;
   // Removed lines refer to the PR base, not the parent of the selected commits.
   const shownHead = scope.kind === "commit" ? scope.sha : scope.toSha;
   if (reviewThreadTargetSide(thread) === "right" && (thread.diff_head_sha || diffHeadSHA) === shownHead) return null;
-  return stale ? "outdated" : "another-version";
+  return "another-version";
 }
 
 export function reviewThreadTargetLine(thread: ReviewThread): number {

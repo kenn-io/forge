@@ -1570,11 +1570,7 @@ func GithubReviewLineRange(
 	if side != "left" {
 		side = "right"
 	}
-	line, commitSHA := thread.Line, comment.CommitID
-	if line <= 0 {
-		line = FirstPositive(thread.OriginalLine, comment.Line, comment.OriginalLine)
-		commitSHA = FirstNonEmpty(comment.OriginalCommitID, comment.CommitID)
-	}
+	line := FirstPositive(thread.Line, thread.OriginalLine, comment.Line, comment.OriginalLine)
 	startLine := thread.StartLine
 	if startLine == nil {
 		startLine = thread.OriginalStartLine
@@ -1590,6 +1586,7 @@ func GithubReviewLineRange(
 	} else {
 		newLine = &line
 	}
+	commitSHA := FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	return platform.DiffReviewLineRange{
 		Path:        FirstNonEmpty(thread.Path, comment.Path),
 		Side:        side,

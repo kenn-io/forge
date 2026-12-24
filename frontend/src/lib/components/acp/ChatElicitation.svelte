@@ -32,7 +32,7 @@
     return !Array.isArray(value) || value.length !== initial.length || initial.some((item) => !value.includes(item));
   }));
   $effect(() => {
-    if (edited) return onDraft(elicitation.id);
+    return edited ? onDraft(elicitation.id) : undefined;
   });
 
   // After a failed submit every problem shows, including missing answers.

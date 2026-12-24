@@ -504,6 +504,7 @@ func TestSetupHookKeepsSelectedHome(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(data, &settings))
 			require.NotEmpty(t, settings.Hooks["SessionStart"])
+			require.NotEmpty(t, settings.Hooks["Interrupt"])
 			command := settings.Hooks["SessionStart"][0].Hooks[0].Command
 			t.Setenv("KENN_FORGE_DATA_DIR", filepath.Join(home, "later-override"))
 			t.Setenv("KENN_FORGE_HOME", "")

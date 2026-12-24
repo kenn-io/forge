@@ -8,7 +8,18 @@ import (
 
 type claudeTranscriptReader struct{}
 
+type claudeOrigin struct {
+	Kind string `json:"kind"`
+}
+
 type claudeTranscriptRecord struct {
+	Origin     claudeOrigin `json:"origin"`
+	Attachment struct {
+		Type        string         `json:"type"`
+		CommandMode string         `json:"commandMode"`
+		Origin      claudeOrigin   `json:"origin"`
+		Prompt      jsontext.Value `json:"prompt"`
+	} `json:"attachment"`
 	Type             string `json:"type"`
 	Timestamp        string `json:"timestamp"`
 	IsMeta           bool   `json:"isMeta"`
@@ -46,7 +57,17 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 	transcript.createdAt = parsed.Timestamp
 	switch parsed.Type {
 	case "user":
-		applyClaudeUser(offset, parsed.Message.Content, transcript)
+		switch parsed.Origin.Kind {
+		case "":
+			applyClaudeUser(offset, parsed.Message.Content, "", transcript)
+		case "human":
+			applyClaudeUser(offset, parsed.Message.Content, "prompt", transcript)
+		}
+	case "attachment":
+		a := parsed.Attachment
+		if a.Type == "queued_command" && a.Origin.Kind == "human" && (a.CommandMode == "prompt" || a.CommandMode == "bash") {
+			applyClaudeUser(offset, a.Prompt, a.CommandMode, transcript)
+		}
 	case "assistant":
 		applyClaudeAssistant(offset, parsed.Message.ID, parsed.Message.Content, transcript)
 	}
@@ -64,7 +85,7 @@ func claudeBlocks(content jsontext.Value) ([]claudeContentBlock, string) {
 	return blocks, ""
 }
 
-func applyClaudeUser(offset int64, content jsontext.Value, transcript *acpMirrorTranscript) {
+func applyClaudeUser(offset int64, content jsontext.Value, mode string, transcript *acpMirrorTranscript) {
 	blocks, text := claudeBlocks(content)
 	var textBuilder strings.Builder
 	textBuilder.WriteString(text)
@@ -79,17 +100,34 @@ func applyClaudeUser(offset int64, content jsontext.Value, transcript *acpMirror
 			transcript.finishTool(block.ToolUseID, block.IsError, claudeToolResultText(block.Content))
 		}
 	}
-	text = claudeUserText(textBuilder.String())
+	text = textBuilder.String()
+	switch mode {
+	case "":
+		text = claudeUserText(text)
+	case "bash":
+		if text != "" {
+			text = "!" + text
+		}
+	}
 	if text == "" && len(images) == 0 {
 		return
 	}
 	transcript.add(acpTranscriptEntryID(offset, 0), ACPMessage{Role: "user", Text: text, Images: images})
 }
 
-// claudeUserText undoes how Claude Code stores a slash command, and drops the
-// output of a local command, which is not something the person said.
+// Claude Code stores command wrappers without an origin. Explicit human
+// prompts can contain the same tags as literal text.
 func claudeUserText(text string) string {
 	if strings.HasPrefix(text, "<local-command-stdout>") {
+		return ""
+	}
+	if command, ok := strings.CutPrefix(text, "<bash-input>"); ok {
+		if command, ok = strings.CutSuffix(command, "</bash-input>"); ok {
+			return "!" + command
+		}
+	}
+	if strings.HasPrefix(text, "<bash-stdout>") && (strings.HasSuffix(text, "</bash-stdout>") || strings.HasSuffix(text, "</bash-stderr>")) ||
+		strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
 		return ""
 	}
 	name, ok := claudeTagged(text, "command-name")

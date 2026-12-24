@@ -116,11 +116,16 @@ func TestMirrorClaudeQueuedPrompt(t *testing.T) {
 {"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"look here"},{"type":"image","source":{"media_type":"image/png","data":"AQ=="}}]}}
 {"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"side"}}
 {"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"task-notification"},"prompt":"internal"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"one more thing"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"prompt":"injected"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"background"}}
 {"type":"assistant","message":{"content":"done"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 3)
+	require.Len(t, messages, 4)
+	assert.Equal(t, "one more thing", messages[2].Text)
+	assert.Equal(t, "user", messages[2].Role)
 	assert.Equal(t, "look here", messages[1].Text)
 	assert.Equal(t, "user", messages[1].Role)
 	assert.Equal(t, []ACPContent{{Type: "image", MimeType: "image/png", Data: "AQ=="}}, messages[1].Images)

@@ -17,7 +17,8 @@ type claudeTranscriptRecord struct {
 	Attachment struct {
 		Type        string         `json:"type"`
 		CommandMode string         `json:"commandMode"`
-		Origin      claudeOrigin   `json:"origin"`
+		Origin      *claudeOrigin  `json:"origin"`
+		IsMeta      bool           `json:"isMeta"`
 		Prompt      jsontext.Value `json:"prompt"`
 	} `json:"attachment"`
 	Type             string `json:"type"`
@@ -65,7 +66,7 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 		}
 	case "attachment":
 		a := parsed.Attachment
-		if a.Type == "queued_command" && a.Origin.Kind == "human" && (a.CommandMode == "prompt" || a.CommandMode == "bash") {
+		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && (a.CommandMode == "prompt" || a.CommandMode == "bash") {
 			applyClaudeUser(offset, a.Prompt, a.CommandMode, transcript)
 		}
 	case "assistant":

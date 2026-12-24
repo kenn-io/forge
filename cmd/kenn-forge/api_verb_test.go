@@ -46,6 +46,25 @@ func TestAPIVerbScopesPaths(t *testing.T) {
 	}
 }
 
+func TestSyncRejectsSlashOnlyServer(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected local request: %s", r.URL.Path)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(daemon.Close)
+	t.Setenv("KENN_FORGE_HOME", filepath.Dir(archiveCLITestConfig(t, daemon.URL, "", "local-token")))
+	check := func(args ...string) {
+		t.Helper()
+		cmd := newRootCommand(cliOptions{Stdout: io.Discard, Stderr: io.Discard})
+		cmd.SetArgs(args)
+		assert.Error(t, cmd.ExecuteContext(t.Context()))
+	}
+	t.Setenv("KENN_FORGE_SERVER", "")
+	check("--server", "/", "sync")
+	t.Setenv("KENN_FORGE_SERVER", "/")
+	check("sync")
+}
+
 func TestControlCommandsDiscoverLocalDaemon(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer local-token" {

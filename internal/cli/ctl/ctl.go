@@ -246,7 +246,7 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 	if out != "json" && out != "yaml" && out != "jsonl" {
 		return cliConfig{}, fmt.Errorf("unsupported output format %q", out)
 	}
-	server := strings.TrimRight(strings.TrimSpace(cfg.GetString("server")), "/")
+	server := strings.TrimSpace(cfg.GetString("server"))
 	timeout := cfg.GetDuration("timeout")
 	current := cliConfig{server: server, output: out, client: &http.Client{Timeout: timeout}}
 	path := configpkg.DefaultConfigPath()
@@ -282,7 +282,7 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 }
 
 func matchesDaemon(server, baseURL string) bool {
-	u, err := url.Parse(server)
+	u, err := url.Parse(strings.TrimRight(server, "/"))
 	if err != nil || u.Scheme != "http" {
 		return false
 	}

@@ -1381,9 +1381,12 @@ type Config struct {
 }
 
 type syncedFile struct {
-	path     string
-	sum      [sha256.Size]byte
-	rejected string
+	path string
+	sum  [sha256.Size]byte
+	// rejected says why the content with rejectedSum was not loaded.
+	rejected    string
+	rejectedSum [sha256.Size]byte
+	onRefused   func()
 }
 
 // UnloadedEditsError reports a save that would undo edits to the config file
@@ -1401,12 +1404,38 @@ func (e *UnloadedEditsError) Error() string {
 	return "Forge could not load the latest edits to the config file, and saving would undo them. Fix and save the file, or restart Forge if it needs a new environment variable, then try again. Reason: " + e.Reason
 }
 
-// RejectEdits records why the current content of the config file was not
-// loaded, for a later refused Save to report.
-func (c *Config) RejectEdits(reason string) {
-	if c.file != nil {
-		c.file.rejected = reason
+// RejectEdits records why candidate, loaded from the same file, did not replace
+// c, for a later refused Save to report.
+func (c *Config) RejectEdits(candidate *Config, reason string) {
+	if c.file != nil && candidate != nil && candidate.file != nil {
+		c.file.rejected, c.file.rejectedSum = reason, candidate.file.sum
 	}
+}
+
+// OnRefusedSave sets what runs when Save returns an UnloadedEditsError. Save's
+// caller may hold locks, so fn must not block.
+func (c *Config) OnRefusedSave(fn func()) {
+	if c.file != nil {
+		c.file.onRefused = fn
+	}
+}
+
+// refuseSave reports the edits in data, which c was not loaded from.
+func (c *Config) refuseSave(data []byte) error {
+	if c.file.onRefused != nil {
+		c.file.onRefused()
+	}
+	if c.file.rejected != "" && c.file.rejectedSum == sha256.Sum256(data) {
+		return &UnloadedEditsError{Reason: c.file.rejected}
+	}
+	disk, err := decodeConfig(c.file.path, data, c.RuntimeOverrides())
+	if err == nil {
+		err = disk.validate()
+	}
+	if err != nil {
+		return &UnloadedEditsError{Reason: strings.ReplaceAll(err.Error(), c.file.path, filepath.Base(c.file.path))}
+	}
+	return &UnloadedEditsError{}
 }
 
 // API configures the HTTP API surface.
@@ -4510,25 +4539,20 @@ func (c *Config) Save(path string) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	after, err := cfg.fileForm(path)
-	if err != nil {
-		return err
-	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	synced := cfg.file != nil && cfg.file.path == path
+	if synced && err == nil && cfg.file.sum != sha256.Sum256(data) {
+		return cfg.refuseSave(data)
+	}
+	after, err := cfg.fileForm(path)
+	if err != nil {
+		return err
+	}
 	if len(data) != 0 {
-		unloaded := synced && cfg.file.sum != sha256.Sum256(data)
 		data, err = editConfig(path, data, after, cfg.RuntimeOverrides())
-		if unloaded {
-			reason := cfg.file.rejected
-			if reason == "" && err != nil {
-				reason = strings.ReplaceAll(err.Error(), path, filepath.Base(path))
-			}
-			return &UnloadedEditsError{Reason: reason}
-		}
 		if err != nil {
 			return fmt.Errorf("editing config: %w", err)
 		}
@@ -4552,7 +4576,7 @@ func (c *Config) Save(path string) error {
 		return fmt.Errorf("renaming temp config: %w", err)
 	}
 	if synced {
-		*cfg.file = syncedFile{path: path, sum: sha256.Sum256(data)}
+		cfg.file.sum = sha256.Sum256(data)
 	}
 	return nil
 }

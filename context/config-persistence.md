@@ -35,8 +35,8 @@ back to TOML.
   saving, or the watcher can restore a stale snapshot between writes
   (`internal/server/settings_handlers.go::updateSettings`).
 - A save is refused while the file differs from what the running config loaded or last wrote, so
-  hand edits that Forge rejected are never undone; report it with `httpapi.SaveConfigProblem`
-  (`internal/config/config.go::Config.Save`).
+  hand edits are never undone; the refusal also starts a reload, because the watcher misses some
+  edits. Report it with `httpapi.SaveConfigProblem` (`internal/config/config.go::Config.Save`).
 - Partial settings request objects use pointer fields and merge only fields that were present;
   reusing persisted value structs collapses omission into zero values.
 - Whole-list sections (`agents`, `quick_actions`) replace the list, so unrelated edits must

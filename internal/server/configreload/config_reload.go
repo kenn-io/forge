@@ -488,6 +488,11 @@ func (s *Handlers) StartConfigWatcher() {
 	if (*s.CfgPath) == "" {
 		return
 	}
+	s.CfgMu.Lock()
+	if (*s.Cfg) != nil {
+		(*s.Cfg).OnRefusedSave(s.reloadAfterRefusedSave)
+	}
+	s.CfgMu.Unlock()
 	w, err := configwatch.New(configwatch.Options{
 		Path:     (*s.CfgPath),
 		OnChange: s.HandleConfigFileChanged,
@@ -505,6 +510,14 @@ func (s *Handlers) StartConfigWatcher() {
 		// daemon is on its way out, nothing more to do.
 		(*s.ConfigWatcher) = nil
 	}
+}
+
+// reloadAfterRefusedSave loads edits the watcher missed, such as one to the
+// target of a symlinked config, so that trying the save again works or reports
+// why they were rejected. The refused save still holds the config locks, so the
+// reload waits for them in the background.
+func (s *Handlers) reloadAfterRefusedSave() {
+	s.RunBackground(func(context.Context) { s.HandleConfigFileChanged() })
 }
 
 // handleConfigFileChanged is invoked by the watcher after debouncing a
@@ -537,13 +550,6 @@ func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigCha
 	}
 
 	event := s.applyConfigChange(s.BgCtx, skipTokenProbes)
-	if !event.Valid {
-		s.CfgMu.Lock()
-		if (*s.Cfg) != nil {
-			(*s.Cfg).RejectEdits(event.Error)
-		}
-		s.CfgMu.Unlock()
-	}
 	(*s.Hub).Broadcast(syncevents.Event{
 		Type: "config.changed",
 		Data: event,
@@ -587,16 +593,20 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 	// lists are monotonic, so over-stripping from a rejected candidate
 	// is safe.
 	s.UpdateRuntimeStripEnvVars(newCfg)
+	reject := func(err error) ConfigChangedEvent {
+		reason := SanitizeConfigError(err, (*s.CfgPath))
+		s.CfgMu.Lock()
+		(*s.Cfg).RejectEdits(newCfg, reason)
+		s.CfgMu.Unlock()
+		return ConfigChangedEvent{Valid: false, Error: reason}
+	}
 	if err != nil {
 		slog.Warn(
 			"config reload failed; keeping last-known-good",
 			"path", (*s.CfgPath),
 			"err", err,
 		)
-		return ConfigChangedEvent{
-			Valid: false,
-			Error: SanitizeConfigError(err, (*s.CfgPath)),
-		}
+		return reject(err)
 	}
 	if err := ValidateReloadCloneTokenSources(newCfg); err != nil {
 		slog.Warn(
@@ -604,10 +614,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			"path", (*s.CfgPath),
 			"err", err,
 		)
-		return ConfigChangedEvent{
-			Valid: false,
-			Error: SanitizeConfigError(err, (*s.CfgPath)),
-		}
+		return reject(err)
 	}
 	if !skipTokenProbes {
 		if err := s.ValidateReloadProviderTokenSources(ctx, newCfg); err != nil {
@@ -616,10 +623,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 				"path", (*s.CfgPath),
 				"err", err,
 			)
-			return ConfigChangedEvent{
-				Valid: false,
-				Error: SanitizeConfigError(err, (*s.CfgPath)),
-			}
+			return reject(err)
 		}
 	}
 
@@ -680,18 +684,14 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 		(*s.Syncer).SetAirplaneMode(newCfg.AirplaneMode)
 		if err := (*s.Syncer).SetReposWithContext(discoverCtx, resolved, true); err != nil {
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
-			return ConfigChangedEvent{
-				Valid: false,
-				Error: SanitizeConfigError(
-					fmt.Errorf("apply archive repository lifecycle: %w", err), (*s.CfgPath),
-				),
-			}
+			return reject(fmt.Errorf("apply archive repository lifecycle: %w", err))
 		}
 	}
 
 	s.CfgMu.Lock()
 	tmuxGraphicsChanged := (*s.Cfg).TerminalGraphicsEnabled() !=
 		newCfg.TerminalGraphicsEnabled()
+	newCfg.OnRefusedSave(s.reloadAfterRefusedSave)
 	*(*s.Cfg) = CloneReloadedConfig(newCfg)
 	if s.UpdateExternalContext != nil {
 		s.UpdateExternalContext((*s.Cfg).ExternalContext)

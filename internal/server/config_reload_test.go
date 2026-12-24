@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1968,6 +1969,68 @@ func TestSettingsSaveKeepsConfigEditsForgeCouldNotLoad(t *testing.T) { //nolint:
 	require.True(reloaded.AirplaneMode)
 	require.Equal("KENN_FORGE_NEW_GITHUB_TOKEN", reloaded.GitHubTokenEnv)
 	require.Len(reloaded.Repos, 2)
+}
+
+// The watcher does not see edits to the target of a symlinked config, so only
+// the refused save can get them loaded.
+func TestRefusedSettingsSaveLoadsTheEdits(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink permissions require elevated privileges on Windows")
+	}
+	target := filepath.Join(t.TempDir(), "forge.toml")
+	writeConfigToml(t, target, validReloadConfig)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(os.Symlink(target, cfgPath))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, cfgPath, ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(cfg.ResolveRepoTokenSource(cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	events, _ := srv.hub.Subscribe(t.Context(), false)
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	reloaded := func() configreload.ConfigChangedEvent {
+		for recorded := range events {
+			if event, ok := recorded.Event.Data.(configreload.ConfigChangedEvent); ok {
+				return event
+			}
+		}
+		require.FailNow("the event hub closed before a reload")
+		return configreload.ConfigChangedEvent{}
+	}
+
+	writeConfigToml(t, target, strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", "KENN_FORGE_NEW_GITHUB_TOKEN"))
+	first := save()
+	require.Equal(http.StatusConflict, first.Code)
+	require.NotContains(first.Body.String(), "no token for")
+	require.False(reloaded().Valid)
+	second := save()
+	require.Equal(http.StatusConflict, second.Code)
+	require.Contains(second.Body.String(), "no token for github host github.com")
+	require.False(reloaded().Valid)
+
+	// Search by meaning saves through a config it loads itself, like this.
+	writeConfigToml(t, target, validReloadConfig)
+	separate, err := config.Load(cfgPath)
+	require.NoError(err)
+	separate.SearchByMeaningOff = true
+	require.NoError(separate.Save(cfgPath))
+	third := save()
+	require.Equal(http.StatusConflict, third.Code)
+	require.NotContains(third.Body.String(), "no token for", "that reason was about an older edit")
+	require.True(reloaded().Valid)
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	onDisk, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(onDisk.AirplaneMode)
+	require.True(onDisk.SearchByMeaningOff)
 }
 
 func TestConfigReload_MalformedTomlDoesNotCrash(t *testing.T) {

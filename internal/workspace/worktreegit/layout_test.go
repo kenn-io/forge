@@ -63,7 +63,7 @@ func TestWorktreeGitFingerprintFollowsLinkedWorktreeCommonDir(t *testing.T) {
 	primary := filepath.Join(t.TempDir(), "primary")
 	require.NoError(os.MkdirAll(primary, 0o755))
 	gitfixture.InitRepository(t, primary)
-	linked := filepath.Join(t.TempDir(), "linked")
+	linked := filepath.Join(gitfixture.ScratchDir(t), "linked")
 	gitfixture.Run(t, primary, "worktree", "add", "-b", "linked", linked)
 
 	base, err := Fingerprint(linked)

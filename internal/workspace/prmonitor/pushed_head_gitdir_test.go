@@ -37,7 +37,7 @@ type pushedHeadFixture struct {
 
 func newPushedHeadFixture(t *testing.T) pushedHeadFixture {
 	t.Helper()
-	dir := t.TempDir()
+	dir := gitfixture.ScratchDir(t)
 	gitfixture.Copy(t, dir, "pushed-head", func(dir string) {
 		remote, clone := filepath.Join(dir, "remote.git"), filepath.Join(dir, "clone")
 		gitfixture.Run(t, dir, "init", "--bare", "--initial-branch=main", remote)

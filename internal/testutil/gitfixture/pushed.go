@@ -66,7 +66,7 @@ func ForkPullRemote(
 	t *testing.T, branch string, prNumber int,
 ) (remote, pullSHA string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := ScratchDir(t)
 	work := filepath.Join(dir, "work")
 	remote = filepath.Join(dir, "remote.git")
 	Run(t, dir, "init", "--initial-branch=main", work)

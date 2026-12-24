@@ -458,7 +458,8 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string, rev
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	tip, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", "HEAD")
+	// Every later step names the branch, because HEAD can move to another one.
+	tip, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return PublishResponse{}, err
 	}

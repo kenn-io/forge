@@ -252,7 +252,6 @@
   }
 
   function blockContainsReviewThread(block: MarkdownRichPreviewBlock, thread: ReviewThread): boolean {
-    if (thread.line_type === "file" || versionPlacement(thread)) return false;
     const line = reviewThreadTargetLine(thread);
     if (reviewThreadTargetSide(thread) === "left") {
       return lineInMappedBlock(line, block.oldLines, block.oldStart, block.oldEnd);

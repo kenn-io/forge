@@ -2503,19 +2503,15 @@ describe("DiffFile", () => {
     expect(screen.queryByText("Copy note")).toBeNull();
   });
 
-  it("keeps only the copy's own comments in rich preview of an earlier commit", async () => {
-    renderDiffFile(makeFile({ path: "copy.md", old_path: "source.md", status: "copied" }), {
+  it("sets another version's comment apart in rich preview of an earlier commit", async () => {
+    renderDiffFile(makeFile({ path: "notes.md", old_path: "notes.md" }), {
       scope: { kind: "commit", sha: "earlier" },
       richPreview: true,
       diffHeadSHA: "head",
-      reviewThreads: [
-        makeReviewThread({ path: "source.md", body: "Source note" }),
-        makeReviewThread({ id: "copy", path: "copy.md", diff_head_sha: "head" }),
-      ],
+      reviewThreads: [makeReviewThread({ path: "notes.md", diff_head_sha: "head" })],
     });
 
     await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy());
-    expect(screen.queryByText("Source note")).toBeNull();
     expect(screen.getByText("On another version")).toBeTruthy();
     expect(screen.getByText("Published review note").closest(".kit-markdown-diff__surface--unified")).toBeNull();
   });

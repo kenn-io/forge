@@ -103,7 +103,6 @@ export function reviewThreadVersionPlacement(
   const shownHead = scope.kind === "commit" ? scope.sha : scope.toSha;
   if (
     reviewThreadTargetSide(thread) === "right" &&
-    reviewThreadStartSide(thread) === "right" &&
     (thread.diff_head_sha || diffHeadSHA) === shownHead
   )
     return null;

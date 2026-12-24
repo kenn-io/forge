@@ -363,6 +363,31 @@ describe("renderDocsMarkdown", () => {
   });
 });
 
+describe("task lists", () => {
+  function inputs(source: string): HTMLInputElement[] {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    return [...template.content.querySelectorAll("input")];
+  }
+
+  test("shows done and open tasks as disabled checkboxes", () => {
+    const boxes = inputs("- [x] ship release\n- [ ] write notes\n\n1. [X] loose\n\n2. plain");
+    expect(boxes.map((box) => [box.type, box.checked, box.disabled])).toEqual([
+      ["checkbox", true, true],
+      ["checkbox", false, true],
+      ["checkbox", true, true],
+    ]);
+  });
+
+  test("drops form controls written in HTML", () => {
+    expect(
+      inputs(
+        '<input type="image" src="https://evil.example/x.png"> <input type="checkbox" checked> <input autofocus onfocus="alert(1)" data-doc-image-token="x">',
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("hardened rendering", () => {
   test("renders GFM pipe tables into <table>/<thead>/<tbody>/<th>/<td>", () => {
     const source = ["| Name | Status |", "|------|--------|", "| Foo  | open   |", "| Bar  | done   |"].join("\n");

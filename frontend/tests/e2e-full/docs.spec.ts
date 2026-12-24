@@ -797,6 +797,33 @@ test.describe("docs workspace", () => {
     }
   });
 
+  test("shows task list state in the preview", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(
+      path.join(docsRoot, "tasks.md"),
+      ["# Tasks", "", "- [x] ship release", "- [ ] write notes", "  - [x] draft", "- plain item", ""].join("\n"),
+    );
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=tasks.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const done = rendered.getByRole("listitem").filter({ hasText: "ship release" }).getByRole("checkbox");
+      const open = rendered.getByRole("listitem").filter({ hasText: "write notes" }).getByRole("checkbox").first();
+      await expect(done).toBeVisible();
+      await expect(done).toBeChecked();
+      await expect(done).toBeDisabled();
+      await expect(open).not.toBeChecked();
+      await expect(rendered.getByRole("checkbox")).toHaveCount(3);
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("renders Mermaid fences from real markdown files", async ({ page }) => {
     const docsRoot = await createDocsFixture();
     await writeFile(

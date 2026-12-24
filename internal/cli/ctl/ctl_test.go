@@ -40,6 +40,7 @@ func TestDefaultServerComesFromForgeConfig(t *testing.T) {
 	require.NoError(os.WriteFile(configpkg.DefaultConfigPath(), []byte(`
 host = "127.0.0.1"
 port = 8123
+base_path = "/forge/"
 `), 0o600))
 	var got struct {
 		url string
@@ -56,7 +57,7 @@ port = 8123
 
 	require.NoError(cmd.Execute())
 
-	assert.Equal("http://127.0.0.1:8123/api/v1/repos", got.url)
+	assert.Equal("http://127.0.0.1:8123/forge/api/v1/repos", got.url)
 }
 
 func TestWorkspaceReads(t *testing.T) {

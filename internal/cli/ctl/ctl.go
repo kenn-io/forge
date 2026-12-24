@@ -255,15 +255,18 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 			return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
 		}
 	}
-	daemon, err := daemonclient.Discover(path, timeout)
-	if err == nil {
-		base, err := url.Parse(daemon.BaseURL)
-		if err != nil {
-			return cliConfig{}, err
+	forgeCfg, err := configpkg.Load(path)
+	if err != nil {
+		if server != "" {
+			return current, nil
 		}
-		if server == "" || server == daemon.BaseURL || server == base.Scheme+"://"+base.Host {
+		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
+	}
+	daemon, err := daemonclient.DiscoverConfig(forgeCfg, timeout)
+	if err == nil {
+		current.client = daemon.Client
+		if server == "" || matchesDaemon(server, daemon.BaseURL) {
 			current.server = daemon.BaseURL
-			current.client = daemon.Client
 		}
 		return current, nil
 	}
@@ -274,12 +277,19 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 	if !errors.Is(err, daemonclient.ErrNotRunning) {
 		return cliConfig{}, err
 	}
-	forgeCfg, err := configpkg.Load(path)
-	if err != nil {
-		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
-	}
 	current.server = "http://" + forgeCfg.ListenAddr() + strings.TrimSuffix(forgeCfg.BasePath, "/")
 	return current, nil
+}
+
+func matchesDaemon(server, baseURL string) bool {
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	base, err := url.Parse(baseURL)
+	return err == nil && u.Port() == base.Port() &&
+		(strings.EqualFold(u.Hostname(), base.Hostname()) || strings.EqualFold(u.Hostname(), "localhost")) &&
+		(u.Path == "" || u.Path == base.Path)
 }
 
 // APIURL scopes a relative request path to the Forge API under the server base URL.

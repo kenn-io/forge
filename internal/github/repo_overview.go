@@ -295,39 +295,31 @@ func displayTags(
 	return out
 }
 
-// Keep recent releases in publication order, but compare every listed version.
-// Fall back to publication order if stable tags cannot all be compared.
+// Keep recent releases in publication order. If the newest stable tag is a
+// version, use the highest stable version for the comparison.
 func displayPlatformReleases(releases []platform.Release, limit int) ([]platform.Release, platform.Release) {
 	if limit < 1 {
 		limit = 1
 	}
 	out := make([]platform.Release, 0, limit)
-	var newestStable, latest platform.Release
+	var latest platform.Release
 	var highest string
-	var unversioned bool
 	for _, release := range releases {
 		if release.TagName == "" {
 			continue
 		}
-		version := "v" + strings.TrimPrefix(release.TagName, "v")
 		if len(out) < limit {
 			out = append(out, release)
 		}
-		if release.Prerelease || semver.Prerelease(version) != "" {
+		if release.Prerelease {
 			continue
 		}
-		if newestStable.TagName == "" {
-			newestStable = release
-		}
-		if !semver.IsValid(version) {
-			unversioned = true
-		} else if semver.Compare(version, highest) > 0 {
+		version := "v" + strings.TrimPrefix(release.TagName, "v")
+		if latest.TagName == "" || (semver.IsValid(highest) && semver.Compare(version, highest) > 0) {
 			latest, highest = release, version
 		}
 	}
-	if unversioned {
-		latest = newestStable
-	} else if latest.TagName == "" && len(out) > 0 {
+	if latest.TagName == "" && len(out) > 0 {
 		latest = out[0]
 	}
 	return out, latest

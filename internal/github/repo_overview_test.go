@@ -173,11 +173,12 @@ func TestDisplayPlatformReleasesStableFallback(t *testing.T) {
 		{[]string{"v3.0.0-rc1", "v2.9.1"}, "v2.9.1"},
 		{[]string{"v2.0.0-rc1", "v3.0.0-rc1"}, "v2.0.0-rc1"},
 		{[]string{"2027.01.05", "2026.12.1"}, "2027.01.05"},
-		{[]string{"v1", "spring", "v2"}, "v1"},
+		{[]string{"v1", "spring", "v2"}, "v2"},
+		{[]string{"v1.9.1-ee", "v2.0.0-ee", "v0.1.0"}, "v2.0.0-ee"},
 	} {
 		var releases []platform.Release
 		for _, tag := range tt.tags {
-			releases = append(releases, platform.Release{TagName: tag})
+			releases = append(releases, platform.Release{TagName: tag, Prerelease: strings.HasSuffix(tag, "-rc1")})
 		}
 		_, latest := displayPlatformReleases(releases, 3)
 		assert.Equal(t, tt.want, latest.TagName, tt.tags)

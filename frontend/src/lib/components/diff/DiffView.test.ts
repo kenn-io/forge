@@ -272,6 +272,23 @@ describe("DiffView", () => {
     },
   );
 
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Alt", { altKey: true }],
+  ])("leaves the diff in place for %s with j or k", async (_name, modifier) => {
+    const requestScrollToFile = vi.fn();
+    const diff = makeDiffStore({ requestScrollToFile });
+
+    renderDiffView(diff);
+    const notPrevented = await Promise.all(
+      ["j", "k"].map((key) => fireEvent.keyDown(window, { key, ...modifier })),
+    );
+
+    expect(requestScrollToFile).not.toHaveBeenCalled();
+    expect(notPrevented).toEqual([true, true]);
+  });
+
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();
     const diff = makeDiffStore({ requestScrollToFile });

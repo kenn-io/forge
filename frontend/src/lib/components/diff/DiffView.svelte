@@ -664,6 +664,7 @@
   function handleKeydown(e: KeyboardEvent): void {
     if (handlePageKeydown(e)) return;
     if (isTextEntryTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === "j" || e.key === "k") {
       if (!diff || navigationFiles.length === 0) return;
@@ -681,7 +682,6 @@
     }
 
     if (e.key === "[" || e.key === "]") {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       if (e.key === "[") {
         diffStore.stepPrev();

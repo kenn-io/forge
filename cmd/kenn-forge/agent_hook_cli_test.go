@@ -194,7 +194,13 @@ func TestAgentHookReportsWhatOnlyTheHookCanSeeAboutAnExternalAgent(t *testing.T)
 	})
 }
 
-func TestAgentHookRunNormalizesGeminiLifecyclePayload(t *testing.T) {
+func TestAgentHookRunRelaysCodexInterrupt(t *testing.T) {
+	const payload = `{"session_id":"codex-1","cwd":"/tmp/worktree","turn_id":"turn-1","hook_event_name":"Interrupt"}`
+	assert.JSONEq(t, payload, runLifecycleHook(t, "codex", payload))
+}
+
+func runLifecycleHook(t *testing.T, agent, payload string) string {
+	t.Helper()
 	assert := assert.New(t)
 	require := require.New(t)
 	var receivedPath string
@@ -222,6 +228,19 @@ func TestAgentHookRunNormalizesGeminiLifecyclePayload(t *testing.T) {
 	require.NoError(lock.WriteMetadata(runtimelock.Metadata{
 		ListenAddr: strings.TrimPrefix(daemon.URL, "http://"),
 	}))
+	var stdout bytes.Buffer
+
+	require.NoError(runAgentHookCLI([]string{
+		"run", "--agent", agent, "--config", configPath,
+		"--source", "kenn-forge-agent-activity",
+	}, strings.NewReader(payload), &stdout))
+
+	assert.Equal("/api/v1/agent-hooks/"+agent, receivedPath)
+	assert.JSONEq(`{}`, stdout.String())
+	return string(receivedPayload)
+}
+
+func TestAgentHookRunNormalizesGeminiLifecyclePayload(t *testing.T) {
 	payload := `{
   "session_id":"gemini-1",
   "cwd":"/tmp/worktree",
@@ -229,22 +248,14 @@ func TestAgentHookRunNormalizesGeminiLifecyclePayload(t *testing.T) {
   "tool_name":"run_shell_command",
   "tool_input":{"command":"true"}
 }`
-	var stdout bytes.Buffer
-
-	require.NoError(runAgentHookCLI([]string{
-		"run", "--agent", "gemini", "--config", configPath,
-		"--source", "kenn-forge-agent-activity",
-	}, strings.NewReader(payload), &stdout))
-
-	assert.JSONEq(`{
+	receivedPayload := runLifecycleHook(t, "gemini", payload)
+	assert.JSONEq(t, `{
   "session_id":"gemini-1",
   "cwd":"/tmp/worktree",
   "hook_event_name":"PreToolUse",
   "tool_name":"Bash",
   "tool_input":{"command":"true"}
-}`, string(receivedPayload))
-	assert.Equal("/api/v1/agent-hooks/gemini", receivedPath)
-	assert.JSONEq(`{}`, stdout.String())
+}`, receivedPayload)
 }
 
 func TestAgentHookInstallDefaultsToEveryKitProfile(t *testing.T) {
@@ -528,6 +539,7 @@ func TestAgentHookCodexNames(t *testing.T) {
 		"PostToolUse":       "Forge after tool use",
 		"PermissionRequest": "Forge permission request",
 		"Stop":              "Forge stop",
+		"Interrupt":         "Forge interrupt",
 		"SessionEnd":        "Forge session end",
 	} {
 		groups := settings.Hooks[event]

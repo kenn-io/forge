@@ -285,7 +285,8 @@
   function threadMatchesFile(thread: ReviewThread): boolean {
     if (thread.path === file.path) return true;
     const scope = diffStore.getScope();
-    if (scope.kind !== "head" && !reviewThreadVersionPlacement(thread, diffHeadSHA, scope)) return false;
+    // At the selected commit both sides name one destination, and copies share its old path.
+    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope)) return false;
     return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 

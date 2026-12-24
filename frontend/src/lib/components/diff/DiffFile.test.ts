@@ -2494,6 +2494,16 @@ describe("DiffFile", () => {
       diffHeadSHA: "head",
       reviewThreads: [
         makeReviewThread({ path: "b.ts", old_path: "a.ts", diff_head_sha: "head", body: "Copy note" }),
+        makeReviewThread({
+          id: "removed",
+          path: "b.ts",
+          old_path: "a.ts",
+          diff_head_sha: "head",
+          side: "left",
+          old_line: 2,
+          line_type: "delete",
+          body: "Removed copy note",
+        }),
         makeReviewThread({ id: "rename", path: "c.ts", diff_head_sha: "head" }),
       ],
     });
@@ -2501,6 +2511,7 @@ describe("DiffFile", () => {
     const note = await screen.findByText("Published review note");
     expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
     expect(screen.queryByText("Copy note")).toBeNull();
+    expect(screen.queryByText("Removed copy note")).toBeNull();
   });
 
   it("sets another version's comment apart in rich preview of an earlier commit", async () => {

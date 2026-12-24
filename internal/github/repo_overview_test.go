@@ -150,12 +150,22 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 		{"id":1,"tag_name":"v1"}]`}
 	known := []string{"v0"}
 	for _, tt := range []struct {
-		name      string
-		kind      platform.Kind
-		responses map[string]string
-		want      []string
-		wantURL   string
+		name       string
+		kind       platform.Kind
+		responses  map[string]string
+		want       []string
+		wantURL    string
+		wantLatest string
 	}{
+		{
+			name: "gitea backports fill recent history", kind: platform.KindGitea,
+			want: []string{"v1.9.3", "v1.9.2", "v1.9.1"}, wantLatest: "1.10.0",
+			responses: map[string]string{"/api/v1/repos/team/widgets/releases": `[
+ {"id":4,"tag_name":"v1.9.3"},
+ {"id":3,"tag_name":"v1.9.2"},
+ {"id":2,"tag_name":"v1.9.1"},
+ {"id":1,"tag_name":"1.10.0"}]`},
+		},
 		{name: "gitea draft", kind: platform.KindGitea, responses: giteaReleases, want: []string{"v2", "v1"}},
 		{name: "forgejo draft", kind: platform.KindForgejo, responses: giteaReleases, want: []string{"v2", "v1"}},
 		{
@@ -250,7 +260,11 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 				return
 			}
 			require.NotNil(overview.LatestRelease)
-			assert.Equal(t, tt.want[0], overview.LatestRelease.TagName)
+			wantLatest := tt.wantLatest
+			if wantLatest == "" {
+				wantLatest = tt.want[0]
+			}
+			assert.Equal(t, wantLatest, overview.LatestRelease.TagName)
 			assert.Equal(t, tt.wantURL, overview.LatestRelease.URL)
 		})
 	}

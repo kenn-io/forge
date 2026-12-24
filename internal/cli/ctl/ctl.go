@@ -287,8 +287,7 @@ func matchesDaemon(server, baseURL string) bool {
 		return false
 	}
 	base, err := url.Parse(baseURL)
-	return err == nil && u.Port() == base.Port() &&
-		(strings.EqualFold(u.Hostname(), base.Hostname()) || strings.EqualFold(u.Hostname(), "localhost")) &&
+	return err == nil && strings.EqualFold(u.Host, base.Host) &&
 		(u.Path == "" || u.Path == base.Path)
 }
 

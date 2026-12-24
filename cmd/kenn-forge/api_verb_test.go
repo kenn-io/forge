@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,12 +68,10 @@ func TestControlCommandsDiscoverLocalDaemon(t *testing.T) {
 		require.NoError(t, cmd.ExecuteContext(t.Context()))
 		return stdout.String()
 	}
-	localhost := strings.Replace(daemon.URL, "127.0.0.1", "localhost", 1)
-	run("--server", localhost, "pulls")
 	run("--server", daemon.URL, "pulls")
 	run("pulls")
 	assert.Contains(t, run("quickstart"), daemon.URL+"/forge/api/v1")
-	t.Setenv("KENN_FORGE_SERVER", localhost+"/forge/")
+	t.Setenv("KENN_FORGE_SERVER", daemon.URL+"/forge/")
 	assert.Contains(t, run("api", "GET", "/pulls", "--output", "yaml"), "[]")
 
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -797,6 +797,61 @@ test.describe("docs workspace", () => {
     }
   });
 
+  test("follows links, anchors, and images written in HTML", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
+    await writeFile(
+      path.join(docsRoot, "html.md"),
+      [
+        '<h1 align="center">HTML Fixture</h1>',
+        "",
+        '<p align="center"><img src="assets/logo.png" alt="HTML logo" width="40"></p>',
+        '<img src="https://images.example/raw.png" alt="remote">',
+        "",
+        '<a href="Projects/roadmap.md">Roadmap link</a> [Usage link](#usage) [Setup link](#setup-on-linux)',
+        "",
+        ...filler,
+        '<h2 align="center">Usage</h2>',
+        "",
+        ...filler,
+        '<a name="setup-on-linux"></a>Setup section',
+        "",
+        ...filler,
+      ].join("\n"),
+    );
+    const remoteRequests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).host === "images.example") remoteRequests.push(request.url());
+    });
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=html.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const logo = rendered.getByRole("img", { name: "HTML logo" });
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+      expect((await logo.boundingBox())?.width).toBe(40);
+      await expect(rendered.locator("img")).toHaveCount(1);
+      expect(remoteRequests).toEqual([]);
+
+      await rendered.getByRole("link", { name: "Usage link" }).click();
+      await expect(rendered.getByRole("heading", { name: "Usage" })).toBeInViewport();
+      await rendered.getByRole("link", { name: "Setup link" }).click();
+      await expect(rendered.getByText("Setup section")).toBeInViewport();
+
+      await rendered.getByRole("link", { name: "Roadmap link" }).click();
+      await expect(page).toHaveURL(/folder=notes&doc=Projects(%2F|\/)roadmap\.md/);
+      await expect(page.getByRole("heading", { name: "Roadmap", level: 1 })).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("renders Mermaid fences from real markdown files", async ({ page }) => {
     const docsRoot = await createDocsFixture();
     await writeFile(

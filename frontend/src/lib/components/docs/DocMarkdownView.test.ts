@@ -74,6 +74,28 @@ describe("DocMarkdownView", () => {
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");
   });
 
+  test("opens HTML links in place and scrolls to HTML headings and anchors", async () => {
+    const scrolled: string[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    try {
+      const onSelectDoc = vi.fn();
+      const source =
+        '<a href="docs/quickstart.md">Quick Start</a>\n\n<h2 align="center">Install</h2>\n\n<a name="setup-on-linux"></a>';
+      renderMarkdownView({ source, options: options(), onSelectDoc });
+      expect(await fireEvent.click(screen.getByText("Quick Start"))).toBe(false);
+      expect(onSelectDoc).toHaveBeenCalledWith("docs/quickstart.md", undefined);
+
+      renderMarkdownView({ source: `${source}\n\n[install](#install) [setup](#setup-on-linux)`, options: options() });
+      await fireEvent.click(screen.getByText("install"));
+      await fireEvent.click(screen.getByText("setup"));
+      expect(scrolled).toEqual(["install", "setup-on-linux"]);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   test("renders safe links with noreferrer and neutralizes unsafe protocols", () => {
     const { container } = renderMarkdownView({
       source:

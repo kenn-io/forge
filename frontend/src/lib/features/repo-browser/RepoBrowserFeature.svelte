@@ -594,6 +594,7 @@
       buildBlobURL: (_folderID: string, relPath: string) => assetURL(relPath),
       allowExternalImages: false,
       repoContext: repoRef(route),
+      documentURL: buildForgeHref(repoRef(route), selectedRef, path),
     };
   }
 

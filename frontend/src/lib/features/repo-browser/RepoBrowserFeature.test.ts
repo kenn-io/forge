@@ -255,6 +255,20 @@ describe("RepoBrowserFeature", () => {
     expect(issueLink.getAttribute("data-external-url")).toBe("https://github.com/acme/widgets/issues/12");
   });
 
+  it("opens links that leave the repository on the provider", async () => {
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ readme: "[Releases](../../releases)" }),
+        route,
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    const releases = await screen.findByRole("link", { name: "Releases" });
+    expect(releases.getAttribute("href")).toBe("https://github.com/acme/widgets/releases");
+    expect(releases.getAttribute("target")).toBe("_blank");
+  });
+
   it("hides zero-count file category filters", async () => {
     render(RepoBrowserFeature, {
       props: {

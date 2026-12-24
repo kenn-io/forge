@@ -19,7 +19,7 @@ import { codeFenceLanguage, escapeHtml } from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
 import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
-import { itemReferenceAnchorAttributes, parseProviderItemURL } from "../../utils/item-reference.js";
+import { buildItemReferenceLink, parseProviderItemURL } from "../../utils/item-reference.js";
 import {
   joinFolderPath,
   parseWikilink,
@@ -53,6 +53,9 @@ export interface DocsMarkdownOptions {
   // issue/PR comments instead of Docs/Kata short-id links, and so relative
   // links open any repository file or folder instead of only Markdown.
   repoContext?: RepoContext | undefined;
+  // Provider page of the current document. Links that leave the repository,
+  // such as ../../releases, resolve against it.
+  documentURL?: string | null | undefined;
 }
 
 export interface FrontmatterSplit {
@@ -138,6 +141,7 @@ const ALLOWED_ATTR = [
   "src",
   "target",
   "title",
+  "width",
 ];
 
 export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions): string {
@@ -160,7 +164,8 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   // Without it, raw `<img src="data:image/svg+xml,...">` in markdown would
   // bypass our renderer-side isUnsafeUri filter and be preserved by
   // DOMPurify's default data-URI image allowance.
-  DOMPurify.addHook("uponSanitizeElement", dropUntrustedImages(imageToken));
+  DOMPurify.addHook("uponSanitizeElement", resolveHTMLImages(options, imageToken));
+  DOMPurify.addHook("uponSanitizeElement", resolveDocElements(options, imageToken));
   DOMPurify.addHook("uponSanitizeAttribute", sanitizeDocAttribute);
   try {
     const sanitized = DOMPurify.sanitize(rawHtml, {
@@ -170,25 +175,127 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
     return stripImageTokenAttrs(sanitized);
   } finally {
     DOMPurify.removeHook("uponSanitizeElement");
+    DOMPurify.removeHook("uponSanitizeElement");
     DOMPurify.removeHook("uponSanitizeAttribute");
   }
 }
 
 function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEvent): void {
   if (data.attrName === "data-doc-link") data.forceKeepAttr = true;
-  // Headings need IDs like "links" even when they name document properties.
-  if (data.attrName === "id" && /^H[1-6]$/.test(node.tagName)) data.forceKeepAttr = true;
+  // Headings and anchors need IDs like "links" even when they name document properties.
+  if (data.attrName === "id" && /^(?:A|H[1-6])$/.test(node.tagName)) data.forceKeepAttr = true;
+  if (data.attrName === "width" && node.tagName !== "IMG") data.keepAttr = false;
   if (data.attrName !== "src" && data.attrName !== "href") return;
   if (isUnsafeUri(data.attrValue)) data.keepAttr = false;
 }
 
-function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
+// An image written in HTML loads like a Markdown image when it names a file
+// beside the document. Any other source is dropped, so raw HTML can't make the
+// browser fetch an address of the author's choice.
+function resolveHTMLImages(options: DocsMarkdownOptions, imageToken: string): UponSanitizeElementHook {
   return (node: Node, data: UponSanitizeElementHookEvent): void => {
     if (data.tagName !== "img") return;
     if (!(node instanceof Element)) return;
     if (node.getAttribute("data-doc-image-token") === imageToken) return;
-    node.parentNode?.removeChild(node);
+    const src = cleanURIForScheme(node.getAttribute("src") ?? "");
+    const url = isExternal(src) || isUnsafeUri(src) ? null : localImageURL(src, options);
+    if (url === null) {
+      node.parentNode?.removeChild(node);
+      return;
+    }
+    node.setAttribute("src", url);
+    node.setAttribute("loading", "lazy");
+    node.setAttribute("decoding", "async");
   };
+}
+
+// Links, headings, and anchors get their targets here rather than in the
+// marked renderer so ones written in HTML work like Markdown ones. Attributes
+// set here still pass through DOMPurify's checks and sanitizeDocAttribute.
+function resolveDocElements(options: DocsMarkdownOptions, imageToken: string): UponSanitizeElementHook {
+  const headings = new GithubSlugger();
+  return (node: Node, data: UponSanitizeElementHookEvent): void => {
+    if (!(node instanceof Element)) return;
+    if (/^h[1-6]$/.test(data.tagName)) {
+      const visible = node.cloneNode(true) as Element;
+      for (const image of visible.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
+      const text = visible.textContent ?? "";
+      // HTML headings often put their text on its own indented line.
+      const id = headings.slug(text.includes("\n") ? text.trim() : text);
+      if (!node.id) node.setAttribute("id", id);
+    } else if (data.tagName === "a") {
+      const name = node.getAttribute("name");
+      if (name && !node.id) node.setAttribute("id", name);
+      resolveLink(node, options);
+    }
+  };
+}
+
+// Anchors that other renderers already pointed at their target.
+const RESOLVED_LINK = "[data-wikilink],[data-kata-link],[data-number],[data-doc-image-token]";
+
+function resolveLink(link: Element, options: DocsMarkdownOptions): void {
+  if (!link.hasAttribute("href") || link.matches(RESOLVED_LINK)) return;
+  const href = cleanURIForScheme(link.getAttribute("href") ?? "");
+  // sanitizeDocAttribute drops the unsafe address.
+  if (isUnsafeUri(href)) return;
+  const attributes = linkAttributes(href, options);
+  link.removeAttribute("href");
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== undefined) link.setAttribute(name, value);
+  }
+}
+
+function linkAttributes(href: string, options: DocsMarkdownOptions): Record<string, string | undefined> {
+  // A same-host PR or issue URL stays in-app, matching how `#12` renders
+  // when the document belongs to a repository.
+  const itemRef = options.repoContext ? parseProviderItemURL(href, options.repoContext) : null;
+  if (itemRef) {
+    const item = buildItemReferenceLink(itemRef);
+    return { class: "item-ref", href: item.href, ...item.dataAttributes };
+  }
+  if (isExternal(href)) return { href, target: "_blank", rel: "noreferrer" };
+  // In-page anchor — pass through. The viewer wires up scroll behavior.
+  if (href.startsWith("#")) return { href, "data-anchor-link": "true" };
+  // Split off an optional fragment before checking for a .md target.
+  // Without this, `other.md#heading` fails the `.md` suffix check in
+  // resolveRelativeDocPath and falls through to the generic anchor.
+  const [rawPath, rawAnchor] = splitAnchor(href);
+  const bare = decodePath(rawPath);
+  const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
+  const path = joinFolderPath(options.currentDocPath, bare);
+  if (path === null) {
+    // The link leaves the root, so only the provider can show its target.
+    return options.documentURL ? linkAttributes(new URL(href, options.documentURL).href, options) : {};
+  }
+  // Image links open the raw asset through the blob endpoint.
+  if (isAssetRef(bare)) {
+    return { href: options.buildBlobURL(options.folderID, path), target: "_blank", rel: "noreferrer" };
+  }
+  // In a repository, a query-only link points at the current file.
+  const finalPath = options.repoContext
+    ? bare
+      ? path
+      : options.currentDocPath
+    : resolveRelativeDocPath(options.currentDocPath, bare);
+  if (finalPath === null) return { href };
+  // The repository root is "".
+  return {
+    class: "doc-link",
+    href: options.buildDocURL(options.folderID, finalPath, anchor),
+    "data-doc-link": finalPath,
+    "data-folder": options.folderID,
+    ...(anchor ? { "data-anchor": anchor } : {}),
+  };
+}
+
+// Blob URL of an image file in the folder, or null when href names no such file.
+function localImageURL(href: string, options: DocsMarkdownOptions): string | null {
+  const [rawPath] = splitAnchor(href);
+  const bare = decodePath(rawPath);
+  if (!isAssetRef(bare)) return null;
+  const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
+  return options.buildBlobURL(options.folderID, path);
 }
 
 function newImageToken(): string {
@@ -415,8 +522,6 @@ function wikilinkAnchor(
 }
 
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
-  const headings = new GithubSlugger();
-  const heading = document.createElement("template");
   return {
     code(token: Tokens.Code): string | false {
       return mermaidCodeFence(token.text, codeFenceLanguage(token.lang)) ?? false;
@@ -437,47 +542,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         return `<a href="#" data-kata-link="issue"` + ` data-kata-uid="${escapeHtml(uid)}"${title}>${inner}</a>`;
       }
       if (isUnsafeUri(href)) return `<span>${inner}</span>`;
-      // A same-host PR or issue URL stays in-app, matching how `#12` renders
-      // when the document belongs to a repository.
-      const itemRef = options.repoContext ? parseProviderItemURL(href, options.repoContext) : null;
-      if (itemRef) return `<a ${itemReferenceAnchorAttributes(itemRef)}${title}>${inner}</a>`;
-      if (isExternal(href)) {
-        const externalHref = cleanURIForScheme(href);
-        return `<a href="${escapeHtml(externalHref)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
-      }
-      if (href.startsWith("#")) {
-        // In-page anchor — pass through. The viewer wires up scroll behavior.
-        return `<a href="${escapeHtml(href)}" data-anchor-link="true"${title}>${inner}</a>`;
-      }
-      // Split off an optional fragment before checking for a .md target.
-      // Without this, `other.md#heading` fails the `.md` suffix check in
-      // resolveRelativeDocPath and falls through to the generic anchor.
-      const [rawPath, rawAnchor] = splitAnchor(href);
-      const bare = decodePath(rawPath);
-      const anchor = rawAnchor && decodeURIComponentSafe(rawAnchor);
-      // Image links open the raw asset through the blob endpoint.
-      if (isAssetRef(bare)) {
-        const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
-        const url = options.buildBlobURL(options.folderID, path);
-        return `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"${title}>${inner}</a>`;
-      }
-      // In a repository, a query-only link points at the current file.
-      const finalPath = options.repoContext
-        ? bare
-          ? joinFolderPath(options.currentDocPath, bare)
-          : options.currentDocPath
-        : resolveRelativeDocPath(options.currentDocPath, bare);
-      // The repository root is "".
-      if (finalPath !== null) {
-        const url = options.buildDocURL(options.folderID, finalPath, anchor);
-        return (
-          `<a class="doc-link" href="${escapeHtml(url)}"` +
-          ` data-doc-link="${escapeHtml(finalPath)}"` +
-          ` data-folder="${escapeHtml(options.folderID)}"` +
-          (anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "") +
-          `${title}>${inner}</a>`
-        );
-      }
+      // resolveDocElements points the link at its target.
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
     },
     image(token: Tokens.Image) {
@@ -501,22 +566,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
         }
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(externalHref)}" alt="${alt}" ${imgAttrs}${title}>`;
       }
-      const [rawPath] = splitAnchor(href);
-      const bare = decodePath(rawPath);
-      if (!isAssetRef(bare)) {
-        return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(href)}" alt="${alt}" ${imgAttrs}${title}>`;
-      }
-      const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
-      const url = options.buildBlobURL(options.folderID, path);
+      const url = localImageURL(href, options) ?? href;
       return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(url)}" alt="${alt}" ${imgAttrs}${title}>`;
-    },
-    heading(this: { parser: { parseInline: (tokens: Tokens.Generic[]) => string } }, token: Tokens.Heading) {
-      const inner = this.parser.parseInline(token.tokens ?? []);
-      heading.innerHTML = inner;
-      for (const image of heading.content.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
-      const id = headings.slug(heading.content.textContent ?? "");
-      const level = Math.min(Math.max(token.depth, 1), 6);
-      return `<h${level} id="${escapeHtml(id)}">${inner}</h${level}>`;
     },
   };
 }

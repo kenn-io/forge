@@ -36,7 +36,18 @@ async function createTallAnchorDocsFixture(h1: string): Promise<string> {
   const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
   await writeFile(
     path.join(dir, "README.md"),
-    [`# ${h1}`, "", ...filler, "## Architecture", "", "Architecture section body.", ""].join("\n"),
+    [
+      `# ${h1}`,
+      "",
+      ...filler.slice(0, -22),
+      "## Nearby",
+      "",
+      ...filler.slice(-22),
+      "## Architecture",
+      "",
+      "Architecture section body.",
+      "",
+    ].join("\n"),
   );
   return dir;
 }
@@ -179,6 +190,30 @@ test.describe("docs workspace", () => {
       await page.waitForTimeout(300);
       expect(await docScrollTop(page)).toBe(0);
       await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeInViewport();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("outline follows scrolling again after selecting the last heading", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md`);
+      const outline = page.getByRole("complementary", { name: "Document outline" });
+      await outline.getByRole("button", { name: "Architecture" }).click();
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      // The jump leaves "Nearby" in the top quarter of the view.
+      // Let the jump reach the observer before checking the selection survives it.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const active = outline.locator(".active");
+      await expect(active).toHaveText("Architecture");
+      await page.locator(".doc-scroll").evaluate((el) => el.scrollTo(0, 0));
+      await expect(active).toHaveText("Alpha Home");
     } finally {
       await server.stop();
     }

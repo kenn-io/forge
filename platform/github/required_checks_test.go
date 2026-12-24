@@ -52,6 +52,29 @@ func TestGetRequiredChecksCombinesRulesetsAndBranchProtection(t *testing.T) {
 	assert.Equal([]string{".github/workflows/gate.yml"}, required.WorkflowPaths)
 }
 
+// Rulesets can require files of one path from several repositories, and several
+// rulesets can require the same file.
+func TestGetRequiredChecksCountsAWorkflowOncePerDefiningRepository(t *testing.T) {
+	client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/repos/acme/widgets/rules/branches/main" {
+			_, _ = w.Write([]byte(`{"name":"main"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[
+			{"type":"workflows","ruleset_id":1,"parameters":{"workflows":[
+				{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":7},
+				{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":8}]}},
+			{"type":"workflows","ruleset_id":2,"parameters":{"workflows":[
+				{"path":".github/workflows/gate.yml","ref":"refs/heads/main","repository_id":7}]}}
+		]`))
+	})
+
+	required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{".github/workflows/gate.yml", ".github/workflows/gate.yml"}, required.WorkflowPaths)
+}
+
 func TestGetRequiredChecksTreatsARefusedSourceAsUnknown(t *testing.T) {
 	require := require.New(t)
 	client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +117,13 @@ func TestWithBlockingChecks(t *testing.T) {
 			Name: &name, Path: &path, Status: new("completed"), Conclusion: &conclusion,
 			HTMLURL: new("https://example.test/runs/1"),
 		}
+	}
+
+	// Live runs name no defining repository; only the workflow URL tells a run that
+	// a ruleset enforces from one of the repository's own workflow files.
+	workflowAt := func(kind string, run *gh.WorkflowRun) *gh.WorkflowRun {
+		run.WorkflowURL = new("https://api.github.com/repos/acme/widgets/actions/" + kind + "/20")
+		return run
 	}
 
 	type row struct {
@@ -339,6 +369,38 @@ func TestWithBlockingChecks(t *testing.T) {
 				16, 20, 1600, "pull_request", "Gate", "octo-org/policy/.github/workflows/gate.yml@refs/heads/main", "success",
 			)},
 			want: []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+		},
+		{
+			name:     "a run from one repository does not satisfy the same path required from another",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml", ".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{
+				workflowAt("required_workflows", workflowRun(20, 20, 2000, "pull_request", "Gate", ".github/workflows/gate.yml", "success")),
+				workflowAt("required_workflows", workflowRun(21, 20, 2100, "merge_group", "Gate", ".github/workflows/gate.yml", "success")),
+			},
+			want: []row{
+				{Name: ".github/workflows/gate.yml", Status: "expected", Origin: "required_rule", Required: true},
+				{Name: "build", Status: "completed", Conclusion: "success"},
+			},
+		},
+		{
+			name:     "the same path required from two repositories adds nothing once both passed",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml", ".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{
+				workflowAt("required_workflows", workflowRun(20, 20, 2000, "pull_request", "Gate", ".github/workflows/gate.yml", "success")),
+				workflowAt("required_workflows", workflowRun(21, 21, 2100, "pull_request", "Gate", ".github/workflows/gate.yml", "success")),
+			},
+			want: []row{{Name: "build", Status: "completed", Conclusion: "success"}},
+		},
+		{
+			name:     "the repository's own workflow does not satisfy a rule that requires the same path",
+			required: RequiredChecks{WorkflowPaths: []string{".github/workflows/gate.yml"}},
+			runs: []*gh.WorkflowRun{
+				workflowAt("workflows", workflowRun(22, 22, 2200, "pull_request", "Gate", ".github/workflows/gate.yml", "success")),
+			},
+			want: []row{
+				{Name: ".github/workflows/gate.yml", Status: "expected", Origin: "required_rule", Required: true},
+				{Name: "build", Status: "completed", Conclusion: "success"},
+			},
 		},
 		{
 			name:     "required workflow whose file name contains .yml@ adds nothing once it passed",

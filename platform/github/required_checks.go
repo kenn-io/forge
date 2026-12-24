@@ -17,7 +17,8 @@ import (
 type RequiredChecks struct {
 	// Contexts are check run names or commit status contexts.
 	Contexts []string
-	// WorkflowPaths are workflow files that must run on the pull request.
+	// WorkflowPaths are workflow files that must run on the pull request. A path
+	// appears once for each repository whose file of that path is required.
 	WorkflowPaths []string
 }
 
@@ -27,6 +28,11 @@ type RequiredChecks struct {
 // state still reports the block.
 func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch string) (RequiredChecks, error) {
 	var required RequiredChecks
+	type workflowFile struct {
+		repositoryID int64
+		path         string
+	}
+	workflows := make(map[workflowFile]bool)
 	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
 		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
 		if err != nil {
@@ -45,9 +51,12 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		}
 		for _, rule := range page.Workflows {
 			for _, workflow := range rule.Parameters.Workflows {
-				required.WorkflowPaths = append(required.WorkflowPaths, workflow.Path)
+				workflows[workflowFile{workflow.GetRepositoryID(), workflow.Path}] = true
 			}
 		}
+	}
+	for workflow := range workflows {
+		required.WorkflowPaths = append(required.WorkflowPaths, workflow.path)
 	}
 
 	protection, err := c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
@@ -68,7 +77,6 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	slices.Sort(required.Contexts)
 	required.Contexts = slices.Compact(required.Contexts)
 	slices.Sort(required.WorkflowPaths)
-	required.WorkflowPaths = slices.Compact(required.WorkflowPaths)
 	return required, nil
 }
 
@@ -150,11 +158,18 @@ func WithBlockingChecks(
 			suitesShowingFailure[suiteID] = true
 		}
 	}
-	ran := make(map[string]bool, len(workflowRuns))
+	// GitHub does not say which repository a run's workflow comes from, but gives
+	// each repository's file its own workflow ID.
+	ran := make(map[string]map[int64]bool, len(required.WorkflowPaths))
 	for _, run := range latestWorkflowRuns(workflowRuns) {
 		path := requiredWorkflowPath(run.GetPath(), required.WorkflowPaths)
-		ran[path] = true
-		runRequired := slices.Contains(required.WorkflowPaths, path)
+		runRequired := slices.Contains(required.WorkflowPaths, path) && !runsOwnWorkflow(run)
+		if runRequired {
+			if ran[path] == nil {
+				ran[path] = make(map[int64]bool)
+			}
+			ran[path][run.GetWorkflowID()] = true
+		}
 		if !workflowRunFailed(run) && (!runRequired || !workflowRunUnresolved(run)) {
 			continue
 		}
@@ -180,8 +195,9 @@ func WithBlockingChecks(
 			Origin:     platform.CICheckOriginWorkflowRun,
 		})
 	}
-	for _, path := range required.WorkflowPaths {
-		if !ran[path] {
+	for i, path := range required.WorkflowPaths {
+		// Of the entries for one path, as many are met as workflows ran.
+		if i-slices.Index(required.WorkflowPaths, path) >= len(ran[path]) {
 			checks = append(checks, platform.CICheck{
 				Name:     path,
 				Status:   platform.CICheckStatusExpected,
@@ -194,6 +210,16 @@ func WithBlockingChecks(
 
 	sortCIChecksByName(checks)
 	return checks
+}
+
+// runsOwnWorkflow reports a run of one of the repository's own workflow files,
+// which meets no rule even when its path is the one a rule names. GitHub gives a
+// run that a ruleset enforces another workflow URL, under
+// "/actions/required_workflows/", also in the repository that defines the file.
+// GitHub does not document this; it was read from live runs. A run without a URL
+// counts as enforced.
+func runsOwnWorkflow(run *gh.WorkflowRun) bool {
+	return strings.Contains(run.GetWorkflowURL(), "/actions/workflows/")
 }
 
 // workflowFilePath reduces a run's full workflow path, such as

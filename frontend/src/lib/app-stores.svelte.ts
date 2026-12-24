@@ -313,14 +313,9 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
   }
 
   function reconcileProviderState() {
-    const detail =
-      gp() === "activity" || gp() === "mobile-activity"
-        ? refreshSelectedActivityDetail()
-        : detailStore.refreshActiveDetailEffect();
     return Effect.all(
       [
-        refreshVisibleData(false),
-        observeHubFailure(detail),
+        refreshVisibleData(),
         refreshRetainedActivity(),
         issuesStore.refreshActiveIssueDetailEffect(),
         syncStore.reconcileSyncStatusEffect,

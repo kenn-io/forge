@@ -488,6 +488,36 @@ it.layer(ProviderEventsTest)("provider event checkpoint monotonicity", (it) => {
   );
 });
 
+it.layer(ProviderEventsTest)("background tab catch-up", (it) => {
+  it.effect("keeps reading hub availability after a background tab fails to catch up", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const events = yield* Queue.unbounded<ProviderEvent>();
+      const unavailable = new ApiProblemError({
+        operation: "refresh after reconnect",
+        problem: { code: "hubUnavailable", detail: "hub unavailable", title: "Hub unavailable", type: "about:blank" },
+      });
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          waitedForVisibility: true,
+          onEvent: (event) =>
+            Queue.offer(events, event).pipe(
+              Effect.andThen(event.type === "reconnect.stale" ? Effect.fail(unavailable) : Effect.void),
+            ),
+        }),
+      );
+      const source = yield* probe.awaitSource;
+      emitOpen(source);
+      assert.strictEqual((yield* Queue.take(events)).type, "reconnect.stale");
+      emitFrame(source, "hub_connection_changed", { connected: false }, "4");
+      assert.strictEqual((yield* Queue.take(events)).type, "hub_connection_changed");
+      assert.isFalse(source.closed);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+});
+
 it.layer(ProviderEventsTest)("provider event consequence recovery", (it) => {
   it.effect("replays hub unavailability before advancing its checkpoint", () =>
     Effect.gen(function* () {

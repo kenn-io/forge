@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { PREvent } from "../../api/types.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
-import { buildRoborevTimeline, localReviewEntry, providerReviewEntry } from "./pr-review-timeline.js";
+import {
+  buildRoborevTimeline,
+  hasProviderReviews,
+  localReviewEntry,
+  providerReviewEntry,
+} from "./pr-review-timeline.js";
 
 const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 
@@ -98,6 +103,30 @@ describe("providerReviewEntry", () => {
         HEAD,
       ),
     ).toBeNull();
+  });
+
+  const CLEAN_REVIEW =
+    "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No issues found.\n";
+
+  it.each([
+    ["another account", "mallory", ""],
+    ["another bot", "other-ci[bot]", '{"actor_account_type":"bot"}'],
+    ["a user who owns the bare login", "roborev-ci", '{"actor_account_type":"user"}'],
+    ["the bare login without an account type", "roborev-ci", ""],
+    ["the bare login with unreadable metadata", "roborev-ci", "{"],
+  ])("ignores a copied review from %s", (_, author, metadata) => {
+    const event = { ...comment(16, CLEAN_REVIEW), Author: author, MetadataJSON: metadata };
+    expect(providerReviewEntry(event, HEAD)).toBeNull();
+    expect(hasProviderReviews([event])).toBe(false);
+  });
+
+  it.each([
+    ["Roborev-CI[bot]", ""],
+    ["roborev-ci", '{"actor_account_type":"bot"}'],
+  ])("reads a review published by %s with metadata %s", (author, metadata) => {
+    const event = { ...comment(16, CLEAN_REVIEW), Author: author, MetadataJSON: metadata };
+    expect(providerReviewEntry(event, HEAD)).toMatchObject({ verdict: "clean", state: "current" });
+    expect(hasProviderReviews([event])).toBe(true);
   });
 
   it("drops the marker from the rendered body", () => {

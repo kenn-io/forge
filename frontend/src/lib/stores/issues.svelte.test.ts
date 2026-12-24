@@ -1417,7 +1417,7 @@ describe("createIssuesStore", () => {
   });
 
   it.each([
-    ["drops a refused tick even when the follow-up sync fails", false],
+    ["drops a refused tick even when the follow-up read fails", false],
     ["shows the provider's description when a task-list save is refused", true],
   ])("%s", async (_name, synced) => {
     for (const item of getFlashes()) dismissFlash(item.id);
@@ -1428,13 +1428,15 @@ describe("createIssuesStore", () => {
     const patch = vi.fn().mockResolvedValue({
       error: { code: "conflict", title: "Conflict", detail: "description changed", details: { reason: "stale_state" } },
     });
-    const post = vi
+    const get = vi
       .fn()
+      .mockResolvedValueOnce({ data: initial })
       .mockResolvedValue(
-        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Sync failed" } },
+        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Read failed" } },
       );
+    const post = vi.fn();
     const store = createIssuesStore({
-      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
+      client: mockClient({ GET: get, PATCH: patch, POST: post }),
     });
     const routeRef = {
       provider: "github",
@@ -1449,7 +1451,8 @@ describe("createIssuesStore", () => {
     store.saveIssueBodyInBackground("acme", "widget", 7, "ticked", routeRef, base);
 
     await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
-    expect(post).toHaveBeenCalled();
+    // A provider sync could fail; the refusal already stored the description.
+    expect(post).not.toHaveBeenCalled();
     expect(store.getIssueDetail()?.issue.Body).toBe(synced ? "their edit" : "initial");
     expect(store.hasUnsavedLocalBody()).toBe(false);
   });

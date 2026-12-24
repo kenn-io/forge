@@ -1854,7 +1854,8 @@ func TestAPIEditIssueBodyExpectedBody(t *testing.T) {
 			require.Equal(httpapi.CodeConflict, problem.Code)
 			require.Equal("stale_state", problem.Details["reason"])
 			require.Zero(writes.Load())
-			require.Empty(issue.Body)
+			// The refusal stores the description it read, so a stored read shows it.
+			require.Equal(tt.provider, issue.Body)
 		})
 	}
 }

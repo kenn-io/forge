@@ -1961,15 +1961,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       });
       const refreshOnStale = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
-        return executeGeneratedApiRequest("sync issue after stale body mutation", (client, signal) =>
-          providerUsesHostRoute(ref)
-            ? client.IssuesService.syncIssueOnHost({ ...providerHostRouteParams(ref), number: number }, undefined, {
-                signal,
-              })
-            : client.IssuesService.syncIssue({ ...providerRouteParams(ref), number: number }, undefined, { signal }),
-        ).pipe(
-          Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
-          // The refused edit must not stay on screen, even if this sync fails.
+        // A stored read, not a sync: the server stored the description it refused
+        // over, and a sync can fail while that read still works.
+        return readIssueDetail(ref, "GET issue after stale body mutation").pipe(
+          // The refused edit must not stay on screen, even if this read fails.
           Effect.ensuring(
             Effect.sync(() => {
               if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;

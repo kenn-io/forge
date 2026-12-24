@@ -3927,7 +3927,12 @@ func TestAPIEditPRBodyExpectedBody(t *testing.T) {
 			require.Equal("stale_state", problem.Details["reason"])
 			require.Contains(problem.Detail, "The description changed")
 			require.Zero(writes.Load())
-			require.Equal("test body", mr.Body)
+			if tt.writeErr != nil {
+				require.Equal("test body", mr.Body) // the read matched, so there is nothing new to store
+				return
+			}
+			// The refusal stores the description it read, so a stored read shows it.
+			require.Equal(tt.provider, mr.Body)
 		})
 	}
 }

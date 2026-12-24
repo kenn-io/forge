@@ -2148,7 +2148,7 @@ describe("PullDetail pending mutations across selections", () => {
     expect(notice()).toBeNull();
     await fireEvent.click(save());
     await waitFor(() => expect(sent()).toHaveLength(1));
-    await refuse("- [ ] their task");
+    await refuse("- [ ] their task <!-- keep -->");
     expect(editor().value).toBe("My edit");
     expect(save().disabled).toBe(true);
     expect(latest()).toBeNull();
@@ -2156,8 +2156,8 @@ describe("PullDetail pending mutations across selections", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Show latest" }));
     expect(notice()).toBeNull();
-    expect(latest()?.textContent).toContain("their task");
-    expect(latest()?.querySelector<HTMLInputElement>("input[type='checkbox']")?.disabled).toBe(true);
+    // The source, so nothing Save would erase is hidden.
+    expect(latest()?.textContent).toContain("- [ ] their task <!-- keep -->");
     expect(editor().value).toBe("My edit");
     expect(save().disabled).toBe(false);
 
@@ -2172,7 +2172,7 @@ describe("PullDetail pending mutations across selections", () => {
 
     view.nextMutation(1);
     await fireEvent.click(save());
-    await waitFor(() => expect(sent()).toEqual([{ body: "My edit", expected_body: "- [ ] their task" }]));
+    await waitFor(() => expect(sent()).toEqual([{ body: "My edit", expected_body: "- [ ] their task <!-- keep -->" }]));
     await refuse("Their second edit");
     expect(latest()).toBeNull();
     expect(save().disabled).toBe(true);

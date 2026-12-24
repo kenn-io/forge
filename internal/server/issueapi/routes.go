@@ -1,6 +1,7 @@
 package issueapi
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -315,6 +316,14 @@ func (s *Handler) editIssueContent(ctx context.Context, input *editIssueContentI
 		}
 		defer release()
 		if live.Body != *input.Body.ExpectedBody {
+			// Stored so the editor can show it without another provider request.
+			updatedAt := issue.UpdatedAt
+			if !live.UpdatedAt.IsZero() {
+				updatedAt = live.UpdatedAt.UTC()
+			}
+			if err := s.db.UpdateIssueTitleBody(ctx, issue.ID, cmp.Or(live.Title, issue.Title), live.Body, updatedAt); err != nil {
+				return nil, httpapi.Internal("update title/body failed")
+			}
 			return nil, httpapi.DescriptionChangedConflict()
 		}
 	}

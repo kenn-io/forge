@@ -1,6 +1,7 @@
 package pullapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -1059,6 +1060,14 @@ func (s *Handler) editPRContent(
 		}
 		defer release()
 		if live.Body != *input.Body.ExpectedBody {
+			// Stored so the editor can show it without another provider request.
+			updatedAt := mr.UpdatedAt
+			if !live.UpdatedAt.IsZero() {
+				updatedAt = live.UpdatedAt.UTC()
+			}
+			if err := s.db.UpdateMRTitleBody(ctx, mr.ID, cmp.Or(live.Title, mr.Title), live.Body, updatedAt); err != nil {
+				return nil, httpapi.Internal("update title/body failed")
+			}
 			return nil, httpapi.DescriptionChangedConflict()
 		}
 	}

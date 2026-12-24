@@ -4148,13 +4148,8 @@
               <section class="body-latest" aria-label="Latest description">
                 <span class="body-latest__label">Latest description</span>
                 {#if bodyBase}
-                  <div class="body-latest__text markdown-body">
-                    <MarkdownHtml
-                      raw={bodyBase}
-                      repo={{ provider, platformHost, owner, name, repoPath }}
-                      options={{ interactiveTasks: false, collapseSingleLineBreaks: true }}
-                    />
-                  </div>
+                  <!-- Source, not Markdown: rendering hides comments and link targets that Save would erase. -->
+                  <div class="body-latest__text">{bodyBase}</div>
                 {:else}
                   <span class="body-latest__empty">The description is empty.</span>
                 {/if}
@@ -5209,17 +5204,11 @@
   .body-latest__text {
     max-height: 320px;
     overflow-y: auto;
-    font-size: var(--font-size-root);
-    line-height: 1.6;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+    white-space: pre-wrap;
     word-break: break-word;
-  }
-
-  .body-latest__text > :global(:first-child) {
-    margin-top: 0;
-  }
-
-  .body-latest__text > :global(:last-child) {
-    margin-bottom: 0;
   }
 
   .body-latest__empty {
@@ -5329,6 +5318,7 @@
 
     .inset-box__content,
     .body-edit-textarea,
+    .body-latest__text,
     .title-edit-input,
     .title-edit-save,
     .title-edit-cancel,

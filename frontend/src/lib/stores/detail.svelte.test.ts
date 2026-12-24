@@ -2465,7 +2465,7 @@ describe("createDetailStore", () => {
   });
 
   it.each([
-    ["drops a refused tick even when the follow-up sync fails", false],
+    ["drops a refused tick even when the follow-up read fails", false],
     ["shows the provider's description and settles a queued save when a task-list save is refused", true],
   ])("%s", async (_name, synced) => {
     for (const item of getFlashes()) dismissFlash(item.id);
@@ -2475,13 +2475,15 @@ describe("createDetailStore", () => {
     theirs.merge_request.Body = "their edit";
     const refusal = deferred<{ error: ProblemBody }>();
     const patch = vi.fn<RouteMethod>(() => refusal.promise);
-    const post = vi
+    const get = vi
       .fn()
+      .mockResolvedValueOnce({ data: initial })
       .mockResolvedValue(
-        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Sync failed" } },
+        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Read failed" } },
       );
+    const post = vi.fn();
     const store = createDetailStore({
-      client: mockClient({ GET: vi.fn().mockResolvedValue({ data: initial }), PATCH: patch, POST: post }),
+      client: mockClient({ GET: get, PATCH: patch, POST: post }),
     });
     const routeRef = {
       provider: "github",
@@ -2509,7 +2511,8 @@ describe("createDetailStore", () => {
       expect(onFailure).toHaveBeenCalledTimes(1);
       expect(patch).toHaveBeenCalledTimes(1);
     }
-    expect(post).toHaveBeenCalled();
+    // A provider sync could fail; the refusal already stored the description.
+    expect(post).not.toHaveBeenCalled();
     expect(store.getDetail()?.merge_request.Body).toBe(synced ? "their edit" : "initial");
     expect(store.hasUnsavedLocalBody()).toBe(false);
   });

@@ -2205,13 +2205,15 @@ export function createDetailStore(opts: DetailStoreOptions) {
       });
       const refreshOnStale = Effect.suspend(() => {
         const refreshTick = nextWorkspaceLifecycleTick();
-        return executeGeneratedApiRequest("sync pull request after stale content mutation", (client, signal) =>
+        // A stored read, not a sync: the server stored the description it refused
+        // over, and a sync can fail while that read still works.
+        return executeGeneratedApiRequest("GET pull request after stale content mutation", (client, signal) =>
           providerUsesHostRoute(ref)
-            ? client.PullRequestsService.syncPullOnHost({ ...providerHostRouteParams(ref), number: number }, { signal })
-            : client.PullRequestsService.syncPull({ ...providerRouteParams(ref), number: number }, { signal }),
+            ? client.PullRequestsService.getPullOnHost({ ...providerHostRouteParams(ref), number: number }, { signal })
+            : client.PullRequestsService.getPull({ ...providerRouteParams(ref), number: number }, { signal }),
         ).pipe(
           Effect.map((response): PullDetail => ({ ...response, events: response.events ?? [] })),
-          // The refused edit must not stay on screen, even if this sync fails.
+          // The refused edit must not stay on screen, even if this read fails.
           Effect.ensuring(
             Effect.sync(() => {
               if (sentBase !== undefined && unsavedLocalBody?.base === sentBase) unsavedLocalBody = null;

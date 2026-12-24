@@ -1746,7 +1746,7 @@ describe("PullDetail pending mutations across selections", () => {
       mutation.mockClear();
       commands.mockClear();
     };
-    return { ...view, pulls, reloads, mutation, nextMutation, finishMutation, selectCachedPull };
+    return { ...view, store, pulls, reloads, mutation, nextMutation, finishMutation, selectCachedPull };
   }
 
   it.each([
@@ -2276,6 +2276,28 @@ describe("PullDetail pending mutations across selections", () => {
     });
 
     await waitFor(() => expect(getFlashes()).toHaveLength(1));
+  });
+
+  it("warns again for a draft typed after showing the latest description", async () => {
+    const view = renderPendingMutations();
+    const editor = () => view.container.querySelector<HTMLTextAreaElement>(".body-edit-textarea")!;
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    await fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-body-btn")!);
+    view.pulls[0].merge_request = { ...view.pulls[0].merge_request, Body: "Their edit" };
+    view.reloads.set(1, Promise.resolve({ data: { ...view.pulls[0] } }));
+    await view.store.refreshDetailOnly("acme", "widget", 1, {
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widget",
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Show latest" }));
+    await fireEvent.input(editor(), { target: { value: "My edit" } });
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await waitFor(() => expect(editor()?.value).toBe("My edit"));
+    await waitFor(() => expect(screen.getByText("The description changed since you started editing.")).toBeTruthy());
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
   });
 
   it("asks before saving a restored description draft that kept no original", async () => {

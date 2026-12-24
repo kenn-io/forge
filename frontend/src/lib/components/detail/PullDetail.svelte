@@ -1051,11 +1051,16 @@
       .some((el) => el.dataset.bodyDraft === key);
   }
 
+  // Stores the typed text and, the first time, the description it started from.
+  function keepBodyDraft(text: string): void {
+    if (bodyBase !== undefined && readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
+    writePRDraft(prDraftKey(mutationRef, number, "body"), text);
+  }
+
   // Lets Save replace the current description. Not stored, so a restored draft warns again.
   function showLatestBody(): void {
-    const mr = currentPR();
-    if (!mr) return;
-    bodyBase = mr.Body;
+    keepBodyDraft(bodyDraft);
+    bodyBase = currentPR()?.Body;
     bodyLatestShown = true;
   }
 
@@ -4169,10 +4174,7 @@
               class="body-edit-textarea"
               data-body-draft={visible ? prDraftKey(mutationRef, number, "body") : undefined}
               bind:value={bodyDraft}
-              oninput={(event) => {
-                if (bodyBase !== undefined && readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
-                writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value);
-              }}
+              oninput={(event) => keepBodyDraft(event.currentTarget.value)}
               onkeydown={onBodyKeydown}
               disabled={savingBody}
               autofocus

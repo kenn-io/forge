@@ -103,7 +103,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
-	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to kenn-forge config host/port)")
+	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to the running local daemon, then the configured host, port, and base path)")
 	root.PersistentFlags().StringP("output", "o", "json", "response format: json, yaml, or jsonl")
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "HTTP request timeout")
 	mustBind(cfg, root.PersistentFlags().Lookup("server"), "server")

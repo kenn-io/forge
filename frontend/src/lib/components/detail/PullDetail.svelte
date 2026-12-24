@@ -1664,6 +1664,10 @@
   const labels = $derived(detailStore.getDetail()?.merge_request?.labels ?? []);
   const prAssignees = $derived(detailStore.getDetail()?.merge_request?.assignees ?? []);
   const prReviewers = $derived(detailStore.getDetail()?.merge_request?.requested_reviewers ?? []);
+  const prTeamReviewers = $derived.by(() => {
+    const detail = detailStore.getDetail();
+    return (detail?.merge_request?.requested_teams ?? []).map((slug) => `${detail?.repo_owner}/${slug}`);
+  });
   let labelPickerOpen = $state(false);
   let labelCatalog = $state<Label[]>([]);
   let labelCatalogSyncing = $state(false);
@@ -3098,7 +3102,6 @@
           canEdit={capabilities.reviewer_mutation}
           disabled={stalePR || reviewerGate.unavailable}
           disabledReason={reviewerGate.unavailable ? reviewerGate.reason : undefined}
-          tooltipNote="User review requests only; team requests are not shown"
           loadCandidates={loadUserCandidates}
           avatarUrlForUser={userAvatarURL}
           onchange={(next, callbacks) => detailStore.setPullReviewers(owner, name, number, next, callbacks)}
@@ -3108,6 +3111,17 @@
           {/snippet}
         </UserListEditor>
         {/key}
+        <UserListEditor
+          label="Team reviewers"
+          users={prTeamReviewers}
+          canEdit={false}
+          loadCandidates={loadUserCandidates}
+          onchange={() => {}}
+        >
+          {#snippet icon()}
+            <UserCheckIcon size={12} aria-hidden="true" />
+          {/snippet}
+        </UserListEditor>
         {#if labelPickerOpen}
           {#snippet labelPicker()}
             <LabelPicker

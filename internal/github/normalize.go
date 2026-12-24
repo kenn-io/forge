@@ -107,8 +107,10 @@ func NormalizePR(repoID int64, ghPR *gh.PullRequest) (*db.MergeRequest, error) {
 	mr.Labels = dbLabels(platformMR.Labels, itemLabelUpdatedAt(mr.UpdatedAt, mr.CreatedAt))
 	mr.Assignees = platformMR.Assignees
 	mr.RequestedReviewers = platformMR.RequestedReviewers
+	mr.RequestedTeams = platformMR.RequestedTeams
 	mr.AssigneesJSON = platformdb.MarshalUserNamesJSON(platformMR.Assignees)
 	mr.ReviewersJSON = platformdb.MarshalUserNamesJSON(platformMR.RequestedReviewers)
+	mr.RequestedTeamsJSON = platformdb.MarshalUserNamesJSON(platformMR.RequestedTeams)
 
 	return mr, nil
 }

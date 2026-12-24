@@ -86,13 +86,19 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 	mr.Labels = normalizeLabels(repo, ghPR.Labels)
 	mr.Assignees = normalizeUserLogins(ghPR.Assignees)
 	mr.RequestedReviewers = normalizeUserLogins(ghPR.RequestedReviewers)
+	if ghPR.RequestedTeams != nil {
+		mr.RequestedTeams = make([]string, 0, len(ghPR.RequestedTeams))
+		for _, team := range ghPR.RequestedTeams {
+			if slug := team.GetSlug(); slug != "" {
+				mr.RequestedTeams = append(mr.RequestedTeams, slug)
+			}
+		}
+	}
 	return mr, nil
 }
 
 // normalizeUserLogins preserves the distinction between a provider
 // response without the field (nil, unknown) and an explicit empty list.
-// GitHub team review requests are intentionally not represented here;
-// only user logins are tracked.
 func normalizeUserLogins(users []*gh.User) []string {
 	if users == nil {
 		return nil

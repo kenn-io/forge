@@ -255,6 +255,13 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 								partialCause = retainSyncFailureCause(partialCause, err)
 							}
 						}
+						for _, mr := range openMRs {
+							if err := s.db.UpdateMergeRequestTeamsFromList(detailCtx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt); err != nil {
+								failedScope |= failMR
+								partialCause = retainSyncFailureCause(partialCause, err)
+								break
+							}
+						}
 						for _, row := range unread {
 							s.queuePRCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}

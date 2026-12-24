@@ -317,6 +317,12 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 	providerPR := providerClient.PRs["acme/widget"][0]
 	providerPR.Assignees = []*gh.User{{Login: new("erin")}}
 	providerPR.RequestedReviewers = []*gh.User{{Login: new("frank")}}
+	teamPR := *providerPR
+	teamPR.ID, teamPR.Number = new(int64(102)), new(2)
+	teamPR.RequestedReviewers = []*gh.User{}
+	teamPR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
+	providerClient.PRs["acme/widget"] = append(providerClient.PRs["acme/widget"], &teamPR)
+	providerClient.OpenPRs["acme/widget"] = providerClient.PRs["acme/widget"]
 	providerIssue := providerClient.Issues["acme/widget"][0]
 	providerIssue.Assignees = []*gh.User{{Login: new("grace")}}
 
@@ -333,6 +339,26 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &prDetail))
 	assert.Equal([]string{"erin"}, prDetail.MergeRequest.Assignees)
 	assert.Equal([]string{"frank"}, prDetail.MergeRequest.RequestedReviewers)
+
+	const teamPath = "/api/v1/pulls/github/acme/widget/2"
+	checkTeam := func() {
+		t.Helper()
+		rr := doLabelAPIRequest(t, srv, http.MethodGet, teamPath, nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var detail struct {
+			MergeRequest struct {
+				RequestedReviewers []string `json:"requested_reviewers"`
+				RequestedTeams     []string `json:"requested_teams"`
+			} `json:"merge_request"`
+		}
+		require.NoError(json.Unmarshal(rr.Body.Bytes(), &detail))
+		assert.Equal([]string{}, detail.MergeRequest.RequestedReviewers)
+		assert.Equal([]string{"core"}, detail.MergeRequest.RequestedTeams)
+	}
+	checkTeam()
+	rr = doLabelAPIRequest(t, srv, http.MethodPut, teamPath+"/reviewers", map[string][]string{"reviewers": {}})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	checkTeam()
 
 	rr = doLabelAPIRequest(t, srv, http.MethodGet, "/api/v1/issues/github/acme/widget/7", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())

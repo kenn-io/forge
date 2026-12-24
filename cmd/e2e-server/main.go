@@ -1054,6 +1054,9 @@ func seedAssigneeReviewerFixture(
 		if err := database.UpdateMergeRequestReviewers(ctx, repo.ID, pr.ID, []string{"carol"}); err != nil {
 			return fmt.Errorf("seed pr reviewers: %w", err)
 		}
+		if err := database.UpdateMergeRequestTeamsFromList(ctx, repo.ID, pr.Number, []string{"core"}, pr.UpdatedAt); err != nil {
+			return fmt.Errorf("seed pr team reviewers: %w", err)
+		}
 	}
 	if fc == nil {
 		return nil
@@ -1066,6 +1069,7 @@ func seedAssigneeReviewerFixture(
 			if fixturePR.GetNumber() == 1 {
 				fixturePR.Assignees = []*gh.User{{Login: new("alice")}}
 				fixturePR.RequestedReviewers = []*gh.User{{Login: new("carol")}}
+				fixturePR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 			}
 		}
 	}

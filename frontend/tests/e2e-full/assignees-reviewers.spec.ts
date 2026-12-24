@@ -109,6 +109,25 @@ test.describe("assignee and reviewer editing", () => {
     }
   });
 
+  test("pull detail shows requested teams read-only, apart from the reviewer picker", async ({ page }) => {
+    let isolatedServer: IsolatedE2EServer | null = null;
+    try {
+      await stubGitHubAvatarRequests(page);
+      isolatedServer = await startIsolatedE2EServer();
+
+      await page.goto(`${isolatedServer.info.base_url}/pulls/github/acme/widgets/1`);
+      const teams = page.locator("[data-user-list-editor='team-reviewers']");
+      await expect(teams).toHaveText("acme/core");
+      await expect(teams.getByRole("button")).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Edit reviewers" }).click();
+      await expect(page.getByRole("menuitemcheckbox", { name: /carol/i })).toBeVisible();
+      await expect(page.getByRole("menuitemcheckbox", { name: /core/i })).toHaveCount(0);
+    } finally {
+      await isolatedServer?.stop();
+    }
+  });
+
   test("pull detail searches candidates server-side and assigns a typed username", async ({ page }) => {
     let isolatedServer: IsolatedE2EServer | null = null;
     try {

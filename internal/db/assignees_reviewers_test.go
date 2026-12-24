@@ -164,3 +164,32 @@ func TestUpdateIssueAssigneesPersistsMutationResults(t *testing.T) {
 	require.NotNil(issue)
 	assert.Equal([]string{"dana"}, issue.Assignees)
 }
+
+func TestMergeRequestRequestedTeams(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, _ := seedAssigneeTestMR(t, d, time.Now().UTC(), "", `["carol"]`)
+	mr, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	require.Nil(t, mr.RequestedTeams)
+	save := func(raw string, want []string) string {
+		t.Helper()
+		mr.RequestedTeamsJSON = raw
+		_, err := d.UpsertMergeRequest(ctx, mr)
+		require.NoError(t, err)
+		stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+		require.NoError(t, err)
+		require.NotNil(t, stored)
+		assert.Equal(t, want, stored.RequestedTeams)
+		assert.Equal(t, []string{"carol"}, stored.RequestedReviewers)
+		snapshot, err := d.DetailChangeSnapshot(ctx, repoID, 1)
+		require.NoError(t, err)
+		return snapshot
+	}
+	before := save(`["core"]`, []string{"core"})
+	require.NoError(t, d.UpdateMergeRequestTeamsFromList(ctx, repoID, 1, []string{}, mr.UpdatedAt.Add(-time.Second)))
+	assert.Equal(t, before, save("", []string{"core"}))
+	assert.NotEqual(t, before, save("[]", []string{}))
+}

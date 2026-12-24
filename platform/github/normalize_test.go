@@ -430,3 +430,20 @@ func TestNormalizeCommentAndReviewRetainActorType(t *testing.T) {
 	reviewComment := NormalizeReviewCommentEvent(platform.RepoRef{}, 1, &gh.PullRequestComment{User: &gh.User{Type: new("User")}})
 	assert.JSONEq(t, `{"actor_account_type":"user"}`, reviewComment.MetadataJSON)
 }
+
+func TestNormalizePullRequestRequestedTeams(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		teams []*gh.Team
+		want  []string
+	}{
+		{nil, nil},
+		{[]*gh.Team{}, []string{}},
+		{[]*gh.Team{{Name: new("Core developers"), Slug: new("core")}}, []string{"core"}},
+	} {
+		mr, err := NormalizePullRequest(platform.RepoRef{}, &gh.PullRequest{RequestedTeams: tc.teams})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, mr.RequestedTeams)
+		assert.Nil(t, mr.RequestedReviewers)
+	}
+}

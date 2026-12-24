@@ -367,6 +367,18 @@ describe("ACPWorkspace elicitations", () => {
     expect(onHoldingChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("releases the chat when restored picks match defaults listed in a different order", async () => {
+    const onHoldingChange = vi.fn();
+    const tags = { ...deployForm.schema.properties.tags, default: ["beta", "alpha"] };
+    const form = { ...deployForm, schema: { properties: { tags } } };
+    await openChat({ elicitations: [form] }, { onHoldingChange });
+    const alpha = screen.getByRole("checkbox", { name: "alpha" });
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("holds a chat across disconnect until its edited question disappears", async () => {
     const onHoldingChange = vi.fn();
     await openChat({ elicitations: [deployForm] }, { onHoldingChange });

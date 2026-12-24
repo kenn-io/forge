@@ -124,6 +124,7 @@ import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
 import type { ReviewThread } from "./review-thread-context.js";
+import { prEvent } from "../../testing/api-fixtures.js";
 
 type LoadFilePreview = (
   owner: string,
@@ -1447,6 +1448,32 @@ describe("DiffFile", () => {
 
     await waitFor(() => expect(screen.getByText("Second").tagName).toBe("STRONG"));
     expect(screen.queryByText("First")).toBeNull();
+  });
+
+  it("shows a reply added to a mounted review thread", async () => {
+    const view = renderDiffFile(makeFile(), {
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread()],
+    });
+    await waitFor(() => expect(screen.getByText("Published review note")).toBeTruthy());
+
+    const reply = prEvent({
+      ID: 2,
+      EventType: "review_comment",
+      MergeRequestID: 42,
+      PlatformID: null,
+      PlatformExternalID: "note-2",
+      DedupeKey: "note-2",
+      Author: "colleague",
+      Body: "Not yet, this blocks the release",
+      Summary: "",
+      MetadataJSON: "",
+      CreatedAt: "2026-03-30T14:02:00Z",
+    });
+    await view.rerender({ reviewThreads: [makeReviewThread({ replies: [reply] })] });
+
+    await waitFor(() => expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy());
   });
 
   it("releases a mounted review thread when the diff surface unmounts", async () => {

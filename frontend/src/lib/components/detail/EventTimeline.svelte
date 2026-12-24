@@ -73,6 +73,14 @@
     type ReviewThread,
   } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
+  import {
+    compareEventsAscending,
+    eventDiffThread,
+    eventSortValue,
+    isThreadedComment,
+    shouldRenderMarkdown,
+    timelineThreadID,
+  } from "../../utils/comment-threads.js";
   import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
@@ -265,10 +273,6 @@
 
   const mergedCloseCoalesceWindowMs = 60_000;
 
-  function shouldRenderMarkdown(eventType: string): boolean {
-    return eventType === "issue_comment" || eventType === "review" || eventType === "review_comment";
-  }
-
   type TimelineEntry = {
     key: string;
     event: PREvent | IssueEvent;
@@ -287,25 +291,6 @@
     reviewedHeadSHA: string;
     request: ApplySuggestionRequest["suggestions"][number];
   };
-
-  function threadID(event: PREvent | IssueEvent): string | null {
-    return typeof event.ThreadID === "string" && event.ThreadID.length > 0
-      ? event.ThreadID
-      : null;
-  }
-
-  function timelineThreadID(event: PREvent | IssueEvent): string | null {
-    return threadID(event) ?? reviewThreadFor(event)?.thread.id ?? null;
-  }
-
-  function isThreadedComment(event: PREvent | IssueEvent): boolean {
-    return shouldRenderMarkdown(event.EventType) && timelineThreadID(event) !== null;
-  }
-
-  function eventSortValue(event: PREvent | IssueEvent): number {
-    const timestamp = Date.parse(event.CreatedAt);
-    return Number.isFinite(timestamp) ? timestamp : 0;
-  }
 
   function lifecyclePreferenceScore(event: PREvent | IssueEvent): number {
     return (
@@ -381,10 +366,6 @@
         return true;
       })
       .map((event) => (event.ID === mergedEvent.ID ? displayMergedEvent : event));
-  }
-
-  function compareEventsAscending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
-    return eventSortValue(a) - eventSortValue(b) || a.ID - b.ID;
   }
 
   function compareEventsDescending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
@@ -1177,11 +1158,6 @@
       };
     }
     return sourceUrl ? { href: sourceUrl, internal: false } : null;
-  }
-
-  function eventDiffThread(event: PREvent | IssueEvent): ReviewThread | null {
-    if (!("diff_thread" in event)) return null;
-    return (event.diff_thread as ReviewThread | undefined) ?? null;
   }
 
   function reviewThreadFor(event: PREvent | IssueEvent): TimelineReviewThread | null {

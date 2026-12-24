@@ -207,7 +207,7 @@
   {#if !hiddenState || expanded}
     <div
       class="review-thread-body markdown-body"
-      class:review-thread-body--with-idle-reply={last && canReply && !thread.resolved && !replying}
+      class:review-thread-body--with-idle-reply={last && rootVisible && canReply && !thread.resolved && !replying}
     >
       <MarkdownHtml raw={body} {repo} options={markdownOptions} />
     </div>
@@ -238,19 +238,17 @@
     {/if}
   </div>
   {@render comment(0, thread.author_login, thread.body, thread.metadata_json, !replies?.length)}
-  {#if rootVisible}
-    {#each replies ?? [] as reply, index (reply.ID)}
-      <div class="review-thread-comment-reply">
-        {@render comment(
-          reply.ID,
-          reply.AuthorDisplayName || reply.Author,
-          reply.Body,
-          reply.MetadataJSON,
-          index === (replies?.length ?? 0) - 1,
-        )}
-      </div>
-    {/each}
-  {/if}
+  {#each replies ?? [] as reply, index (reply.ID)}
+    <div class="review-thread-comment-reply">
+      {@render comment(
+        reply.ID,
+        reply.AuthorDisplayName || reply.Author,
+        reply.Body,
+        reply.MetadataJSON,
+        index === (replies?.length ?? 0) - 1,
+      )}
+    </div>
+  {/each}
   {#if rootVisible && canReply && !thread.resolved}
     {#if replying}
       <div class="review-thread-reply">

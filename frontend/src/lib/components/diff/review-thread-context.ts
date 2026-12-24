@@ -1,5 +1,6 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
+import { compareEventsAscending, isThreadedComment, timelineThreadID } from "../../utils/comment-threads.js";
 
 // The thread record holds only the first comment; replies are separate events.
 export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
@@ -58,24 +59,23 @@ export function reviewThreadProviderHiddenState(thread: {
 
 export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): ReviewThread[] {
   const threads = new Map<string, ReviewThread>();
-  const byProviderThreadID = new Map<string, ReviewThread>();
+  const byTimelineThreadID = new Map<string, ReviewThread>();
 
   for (const event of events ?? []) {
     const record = event.diff_thread ?? (event as PREvent & { DiffThread?: ReviewThread }).DiffThread;
     if (!record) continue;
     const thread = threads.get(record.id) ?? { ...record };
     threads.set(record.id, thread);
-    if (event.ThreadID) byProviderThreadID.set(event.ThreadID, thread);
+    const threadID = timelineThreadID(event);
+    if (threadID) byTimelineThreadID.set(threadID, thread);
   }
 
-  const oldestFirst = [...(events ?? [])].sort(
-    (a, b) => Date.parse(a.CreatedAt) - Date.parse(b.CreatedAt) || a.ID - b.ID,
-  );
-  for (const event of oldestFirst) {
-    // GitLab stores a reply as an ordinary comment that shares the thread's ID.
-    if (event.EventType !== "review_comment" && event.EventType !== "issue_comment") continue;
-    const thread = byProviderThreadID.get(event.ThreadID ?? "");
-    if (!thread || event.PlatformExternalID === thread.provider_comment_id) continue;
+  // GitLab stores a reply as an ordinary comment that shares the thread's ID.
+  const replies = (events ?? []).flatMap((event) => {
+    const thread = isThreadedComment(event) ? byTimelineThreadID.get(timelineThreadID(event) ?? "") : undefined;
+    return thread && event.PlatformExternalID !== thread.provider_comment_id ? [{ thread, event }] : [];
+  });
+  for (const { thread, event } of replies.sort((a, b) => compareEventsAscending(a.event, b.event))) {
     (thread.replies ??= []).push(event);
   }
 

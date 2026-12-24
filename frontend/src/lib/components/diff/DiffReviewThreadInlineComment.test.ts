@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineCommentRuntimeHarness.svelte";
+import { prEvent } from "../../testing/api-fixtures.js";
 import type { ReviewThread } from "./review-thread-context.js";
 
 type GlobalWithResizeObserver = { ResizeObserver?: unknown };
@@ -30,6 +31,22 @@ function makeReviewThread(overrides: Partial<ReviewThread> = {}): ReviewThread {
     updated_at: "2026-03-30T14:01:00Z",
     ...overrides,
   };
+}
+
+function makeReply(ID: number, Author: string, Body: string, MetadataJSON = "") {
+  return prEvent({
+    ID,
+    Author,
+    Body,
+    MetadataJSON,
+    EventType: "review_comment",
+    MergeRequestID: 42,
+    PlatformID: null,
+    PlatformExternalID: `note-${ID}`,
+    DedupeKey: `note-${ID}`,
+    Summary: "",
+    CreatedAt: "2026-03-30T14:02:00Z",
+  });
 }
 
 describe("DiffReviewThreadInlineComment", () => {
@@ -85,17 +102,20 @@ describe("DiffReviewThreadInlineComment", () => {
     render(DiffReviewThreadInlineComment, {
       props: {
         thread: makeReviewThread({
+          metadata_json: '{"provider_hidden":true}',
           replies: [
-            { ID: 2, Author: "colleague", Body: "Not yet, this blocks the release", MetadataJSON: "" },
-            { ID: 3, Author: "hidden-author", Body: "Spam", MetadataJSON: '{"provider_hidden":true}' },
-          ] as NonNullable<ReviewThread["replies"]>,
+            makeReply(2, "colleague", "Not yet, this blocks the release"),
+            makeReply(3, "hidden-author", "Spam", '{"provider_hidden":true}'),
+          ],
         }),
       },
     });
 
     expect(screen.getByText("colleague")).toBeTruthy();
     expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Show comment" })).toBeTruthy();
+    // The first comment and the second reply are hidden on the provider; the other reply still shows.
+    expect(screen.getAllByRole("button", { name: "Show comment" })).toHaveLength(2);
+    expect(screen.queryByText("Published review note")).toBeNull();
     expect(screen.queryByText("Spam")).toBeNull();
   });
 

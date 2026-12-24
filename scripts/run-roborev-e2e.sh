@@ -85,6 +85,10 @@ echo "--- verify managed-clone init ---"
 cd "$REPO_ROOT/tests/integration"
 (
   # Keep the host's Git settings, such as commit signing, out of the fixture.
+  # A Git hook sets variables such as GIT_DIR, which would point these commands
+  # at the caller's checkout.
+  # shellcheck disable=SC2046 # one variable name per line
+  unset $(git rev-parse --local-env-vars)
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   source="$FIXTURE_DIR/source"
   clone="$FIXTURE_DIR/clone.git"

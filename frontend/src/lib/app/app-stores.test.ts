@@ -294,14 +294,17 @@ describe("app store composition", () => {
   it("finishes the list refresh when the open pull disappears during catch-up", async () => {
     const api = createMockApiFetch();
     let missing = false;
+    let pullGone = () => {};
+    const pullRead = new Promise<void>((resolve) => (pullGone = resolve));
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
       if (missing && url.pathname.endsWith("/pulls/github/acme/widgets/42")) {
         const headers = { "content-type": "application/problem+json" };
+        setTimeout(pullGone, 50);
         return Response.json({ code: "notFound", title: "Not Found", status: 404 }, { status: 404, headers });
       }
       if (missing && url.pathname === "/api/v1/pulls") {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await pullRead;
         return Response.json([]);
       }
       return api.fetch(input, init);

@@ -4671,9 +4671,10 @@
                   ) {
                     return;
                   }
-                  if (hiddenSinceDiffReady && signal.version !== lastDiffSnapshotVersion) diffRefreshToken += 1;
-                  hiddenSinceDiffReady = false;
+                  if (signal.version === lastDiffSnapshotVersion) return;
                   lastDiffSnapshotVersion = signal.version;
+                  if (hiddenSinceDiffReady) diffRefreshToken += 1;
+                  hiddenSinceDiffReady = false;
                 });
               case "DiffChanged":
                 return Effect.sync(() => {

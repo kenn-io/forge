@@ -511,6 +511,7 @@ describe("app store event wiring", () => {
     });
     expect(setProviderAvailable).not.toHaveBeenCalledWith(false);
     expect(setProviderAvailable).toHaveBeenLastCalledWith(true);
+    expect(getSettings).toHaveBeenCalled();
   });
 
   it("retries a diff when the repository finished downloading outside the replay window", async () => {

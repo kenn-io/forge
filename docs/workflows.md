@@ -74,7 +74,7 @@ or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
 GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
-the same browser, while free-text search stays session-only.
+the same browser. So does the text you type in a list's search box.
 
 You can comment, react to GitHub comments with emoji, approve, mark ready,
 convert to draft, close, reopen, or merge when the provider and your credential

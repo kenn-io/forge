@@ -613,11 +613,12 @@
   {@const agentState = agentStatePresentation(workspace)}
   {@const sortTimestamp = workspaceListSortTimestamp(workspace, sortMode)}
   {@const localRepository = localRepositoryLabel(workspace)}
+  {@const showPath = showRepository && localRepository !== null && localRepository !== workspace.repo_name}
   <article class="mobile-workspace-row">
     <button
       class="mobile-workspace-row__main"
       type="button"
-      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
+      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${showPath ? `, ${localRepository}` : ""}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
       disabled={!workspaceOperationAvailable(workspace, "workspaceRead") || !workspaceOperationAvailable(workspace, "terminalAttach")}
       onclick={() => openWorkspace(workspace)}
     >
@@ -634,7 +635,7 @@
           >{agentState.label}</span>
         {/if}
       </span>
-      <span class={["mobile-workspace-row__meta", { "mobile-workspace-row__meta--path": showRepository && localRepository !== null && localRepository !== workspace.repo_name }]}>
+      <span class={["mobile-workspace-row__meta", { "mobile-workspace-row__meta--path": showPath }]}>
         {#if workspace.fleet_host_key}<em>{workspace.fleet_host_key}</em>{/if}
         {#if showRepository}
           <span>{localRepository ?? (displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name)}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>

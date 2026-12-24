@@ -180,6 +180,7 @@ describe("MobileWorkspaceList", () => {
     expect(screen.queryByRole("heading", { name: /site/ })).toBeNull();
     expect(screen.getByText("site · /business/site")).toBeTruthy();
     expect(screen.getByText("notes")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Open workspace .*, site · \/personal\/site$/ })).toBeTruthy();
 
     await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
       target: { value: "/personal/site" },

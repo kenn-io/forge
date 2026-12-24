@@ -158,6 +158,17 @@ linters:
             enabled: true
           errtext:
             include-tests: false
+          enable: [packagesize]
+          # Packages above the limit of 30,000 lines. Lower a ceiling when a package shrinks; do not raise it.
+          packagesize:
+            ceilings:
+              - go.kenn.io/forge/cmd/kenn-forge=32000
+              - go.kenn.io/forge/internal/db=64000
+              - go.kenn.io/forge/internal/github=87000
+              - go.kenn.io/forge/internal/server=47000
+              - go.kenn.io/forge/internal/server/workspaceapi=40000
+              - go.kenn.io/forge/internal/workspace=36000
+              - go.kenn.io/forge/internal/workspace/localruntime=37000
           # Schema CHECK constraints are an intentional SQLite invariant
           # (context/db-migrations.md). Historical migrations are immutable.
           disable: [sqlcheck]

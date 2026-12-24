@@ -464,6 +464,9 @@
   let targetsRefreshToken = $state(0);
   let diffRefreshToken = $state(0);
   let lastDiffSnapshotVersion = "";
+  // The server can drop its copy of the diff while this tab is hidden, and then
+  // says only that a new copy is ready, not that the files changed.
+  let hiddenSinceDiffReady = false;
   let forcePromptMessage = $state<string | null>(null);
   let forcePromptForId = $state<string | null>(null);
   let forcePromptHostKey = $state<string | undefined>(undefined);
@@ -4538,6 +4541,7 @@
     retryingSetup = false;
     refreshingWorkspace = false;
     lastDiffSnapshotVersion = "";
+    hiddenSinceDiffReady = false;
 
     // Errors/transient flags from the prior workspace should not
     // bleed across — clear them but don't touch workspace/runtime.
@@ -4667,6 +4671,8 @@
                   ) {
                     return;
                   }
+                  if (hiddenSinceDiffReady && signal.version !== lastDiffSnapshotVersion) diffRefreshToken += 1;
+                  hiddenSinceDiffReady = false;
                   lastDiffSnapshotVersion = signal.version;
                 });
               case "DiffChanged":
@@ -4894,6 +4900,8 @@
     });
   });
 </script>
+
+<svelte:document onvisibilitychange={() => (hiddenSinceDiffReady ||= document.visibilityState === "hidden")} />
 
 <div
   class="terminal-view"

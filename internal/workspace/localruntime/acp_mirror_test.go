@@ -146,6 +146,7 @@ func TestMirrorClaudeTaskNotification(t *testing.T) {
 func TestMirrorClaudeShellCommands(t *testing.T) {
 	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
 {"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stderr>Command failed: working directory does not exist</bash-stderr>"}}
 {"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})

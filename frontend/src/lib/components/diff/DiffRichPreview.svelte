@@ -13,7 +13,7 @@
   } from "../../utils/markdown-rich-preview.js";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
   import {
-    reviewThreadSnapshotState,
+    reviewThreadIsOutdated,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
     type ReviewThread,
@@ -178,7 +178,7 @@
   ): AnchoredMarkdownPreview {
     const anchorTargets: MarkdownAnchorTarget[] = [];
     for (const thread of threads) {
-      if (thread.line_type === "file" || reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") continue;
+      if (thread.line_type === "file" || isOutdated(thread)) continue;
       anchorTargets.push({
         side: reviewThreadTargetSide(thread) === "left" ? "old" : "new",
         line: reviewThreadTargetLine(thread),
@@ -197,12 +197,11 @@
     }));
     const fallbackReviewThreads: ReviewThreadPlacement[] = [];
     for (const thread of threads) {
-      const snapshotState = reviewThreadSnapshotState(thread, diffHeadSHA);
       if (thread.line_type === "file") {
         fallbackReviewThreads.push({ thread, placement: "file" });
         continue;
       }
-      if (snapshotState === "stale") {
+      if (isOutdated(thread)) {
         fallbackReviewThreads.push({ thread, placement: "outdated" });
         continue;
       }
@@ -252,7 +251,7 @@
   }
 
   function blockContainsReviewThread(block: MarkdownRichPreviewBlock, thread: ReviewThread): boolean {
-    if (thread.line_type === "file" || reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return false;
+    if (thread.line_type === "file" || isOutdated(thread)) return false;
     const line = reviewThreadTargetLine(thread);
     if (reviewThreadTargetSide(thread) === "left") {
       return lineInMappedBlock(line, block.oldLines, block.oldStart, block.oldEnd);
@@ -278,9 +277,13 @@
     return start != null && end != null && line >= start && line <= end;
   }
 
+  function isOutdated(thread: ReviewThread): boolean {
+    return reviewThreadIsOutdated(thread, diffHeadSHA, diffStore.getScope());
+  }
+
   function reviewThreadFallbackPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
-    return reviewThreadSnapshotState(thread, diffHeadSHA) === "stale" ? "outdated" : "unavailable";
+    return isOutdated(thread) ? "outdated" : "unavailable";
   }
 </script>
 

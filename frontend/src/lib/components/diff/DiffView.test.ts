@@ -8,7 +8,6 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import {
   createDiffStore,
   repositoryDownloadingMessage,
-  type DiffScope,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -157,35 +156,6 @@ describe("DiffView", () => {
     vi.useRealTimers();
     cleanup();
     if (runtime !== undefined) await Effect.runPromise(runtime.disposeEffect);
-  });
-
-  it.each([
-    { kind: "commit", sha: "earlier" },
-    { kind: "range", fromSha: "base", toSha: "earlier" },
-    { kind: "head" },
-  ] satisfies DiffScope[])("only shows PR line comments on the full diff: $kind", async (scope) => {
-    const view = renderDiffView(makeDiffStore({ getScope: () => scope }));
-    await view.rerender({
-      reviewThreads: [
-        {
-          id: "thread-1",
-          provider_comment_id: "comment-1",
-          path: "a.ts",
-          side: "right",
-          line: 2,
-          line_type: "add",
-          body: "Check the token",
-          author_login: "reviewer",
-          resolved: false,
-          can_resolve: false,
-          created_at: "2026-03-30T14:01:00Z",
-          updated_at: "2026-03-30T14:01:00Z",
-        },
-      ],
-    });
-
-    expect(screen.getByText("a.ts")).toBeTruthy();
-    expect(!!screen.queryByText("Check the token")).toBe(scope.kind === "head");
   });
 
   it("loads the diff again from Retry after a failed load", async () => {

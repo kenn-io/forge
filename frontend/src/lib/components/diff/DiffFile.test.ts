@@ -119,7 +119,7 @@ import DiffFile from "./DiffFileRuntimeHarness.svelte";
 import type { DiffFile as DiffFileType, FilePreview } from "../../api/types.js";
 import { STORES_KEY } from "../../context.js";
 import type { DiffReviewDraftComment, DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
-import type { FilePreviewCallbacks } from "../../stores/diff.svelte.js";
+import type { DiffScope, FilePreviewCallbacks } from "../../stores/diff.svelte.js";
 import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
@@ -285,6 +285,7 @@ function renderDiffFile(
     richPreviewEnabled?: boolean;
     contextExpansionEnabled?: boolean;
     reviewEnabled?: boolean;
+    scope?: DiffScope;
     diffHeadSHA?: string;
     nativeMultilineRanges?: boolean;
     owner?: string;
@@ -306,6 +307,7 @@ function renderDiffFile(
   } = {},
 ) {
   const diff = createDiffStore({ runtime });
+  if (options.scope) vi.spyOn(diff, "getScope").mockReturnValue(options.scope);
   if (options.richPreview) diff.setRichPreview(true);
   if (options.viewMode) diff.setViewMode(options.viewMode);
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
@@ -2442,6 +2444,38 @@ describe("DiffFile", () => {
     expect(comment?.closest("[slot^='annotation-']")).toBeNull();
     expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it.each([
+    [{ kind: "commit", sha: "earlier" }, false],
+    [{ kind: "range", fromSha: "first", toSha: "earlier" }, false],
+    [{ kind: "commit", sha: "head" }, true],
+    [{ kind: "range", fromSha: "earlier", toSha: "head" }, true],
+  ] satisfies [DiffScope, boolean][])(
+    "places review comments against the displayed revisions: %j",
+    async (scope, atHead) => {
+      renderDiffFile(makeFile(), {
+        scope,
+        diffHeadSHA: "head",
+        reviewThreads: [
+          makeReviewThread({ diff_head_sha: "head" }),
+          makeReviewThread({
+            id: "removed",
+            diff_head_sha: "head",
+            side: "left",
+            old_line: 2,
+            line_type: "delete",
+            body: "Removed line",
+          }),
+        ],
+      });
+
+      const added = await screen.findByText("Published review note");
+      const removed = screen.getByText("Removed line");
+      expect(!!added.closest("[slot='annotation-additions-2']")).toBe(atHead);
+      expect(removed.closest("[slot^='annotation-']")).toBeNull();
+      expect(screen.getAllByText("Outdated")).toHaveLength(atHead ? 1 : 2);
+    },
+  );
 
   it("keeps a stale review thread detached when its numeric line still exists", async () => {
     renderDiffFile(makeFile(), {

@@ -1,5 +1,6 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
+import type { DiffScope } from "../../stores/diff.svelte.js";
 import { compareEventsAscending, eventDiffThread, groupCommentThreads } from "../../utils/comment-threads.js";
 
 // The thread record holds only the first comment; replies are separate events.
@@ -89,6 +90,18 @@ export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
   return thread.start_side?.toLowerCase() === "left" ? "left" : reviewThreadTargetSide(thread);
+}
+
+export function reviewThreadIsOutdated(
+  thread: ReviewThread,
+  diffHeadSHA: string | undefined,
+  scope: DiffScope,
+): boolean {
+  if (scope.kind === "head") return reviewThreadSnapshotState(thread, diffHeadSHA) === "stale";
+  // Removed lines refer to the PR base, not the parent of the selected commits.
+  if (reviewThreadTargetSide(thread) === "left" || reviewThreadStartSide(thread) === "left") return true;
+  const shownHead = scope.kind === "commit" ? scope.sha : scope.toSha;
+  return (thread.diff_head_sha || thread.commit_sha) !== shownHead;
 }
 
 export function reviewThreadTargetLine(thread: ReviewThread): number {

@@ -21,6 +21,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
     reviewSideFromValue,
+    reviewThreadIsOutdated,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -326,7 +327,7 @@
 
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
-    if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+    if (reviewThreadIsOutdated(thread, diffHeadSHA, diffStore.getScope())) return "outdated";
     if (hasRenderedReviewThread(thread)) return "inline";
     if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";

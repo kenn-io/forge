@@ -882,7 +882,9 @@ func TestCreateAdHocReusePushedKataBranch(t *testing.T) {
 	mgr.SetTmuxCommand([]string{script})
 	task, err := mgr.CreateKataTask(t.Context(), "github", host, "acme", "widget", meta)
 	require.NoError(t, err)
-	require.ErrorContains(t, mgr.Setup(t.Context(), task), "Use pushed branch")
+	err = mgr.Setup(t.Context(), task)
+	require.ErrorContains(t, err, branch)
+	require.NotContains(t, err.Error(), "New workspace")
 
 	opts := CreateAdHocOptions{BranchName: task.GitHeadRef}
 	_, err = mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)

@@ -216,7 +216,6 @@ var (
 	ErrWorkspaceInvalidState         = errors.New("workspace invalid state")
 	ErrRepositoryHasNoCommits        = errors.New("repository has no commits")
 	errWorkspaceOwnershipMarker      = errors.New("workspace ownership marker failed")
-	ErrBranchGone                    = errors.New("branch no longer exists locally or on the remote")
 
 	// ErrInvalidBranchName lets HTTP handlers map a rejected branch to a
 	// validation response with errors.Is instead of matching on the git
@@ -1324,9 +1323,6 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 		return "", fmt.Errorf("inspect local branch: %w", err)
 	}
 	if !exists {
-		if reuse && !pushed {
-			return "", fmt.Errorf("cannot reuse branch %q: %w", branch, ErrBranchGone)
-		}
 		// Choosing a name only reads refs; creation re-checks it under the
 		// repository lock, so this request does not wait for another setup.
 		available, err := m.branchNameAvailable(ctx, dir, branch)
@@ -3486,7 +3482,7 @@ func (m *Manager) addIssueWorktree(
 			return "", err
 		}
 		if pushed {
-			return "", fmt.Errorf("cannot create task workspace: branch %q already exists on %s. Start a New workspace in this repository with that branch name and choose \"Use pushed branch\".", ws.GitHeadRef, gitDir.remote)
+			return "", fmt.Errorf("cannot create task workspace: branch %q already exists on %s", ws.GitHeadRef, gitDir.remote)
 		}
 	}
 	startRef := workspaceStartRef(ws, gitDir.remote)

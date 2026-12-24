@@ -398,9 +398,6 @@ func issueBranchConflictProblem(branchConflict *workspace.WorkspaceBranchConflic
 }
 
 func workspaceLaunchSpecProblem(err error) error {
-	if errors.Is(err, workspace.ErrBranchGone) {
-		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)
-	}
 	if conflict, ok := errors.AsType[*workspace.WorkspaceBranchConflictError](err); ok {
 		return issueBranchConflictProblem(conflict)
 	}
@@ -821,9 +818,6 @@ func (s *Handler) createIssueWorkspaceRouteCore(
 				details,
 			)
 		}
-		if errors.Is(err, workspace.ErrBranchGone) {
-			return nil, httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)
-		}
 		if branchConflict, ok := errors.AsType[*workspace.WorkspaceBranchConflictError](err); ok {
 			return nil, issueBranchConflictProblem(branchConflict)
 		}
@@ -1096,10 +1090,10 @@ func (s *Handler) adHocWorkspaceCreateError(
 		return nil, problem
 	}
 	msg := err.Error()
-	if errors.Is(err, workspace.ErrBranchGone) {
-		return nil, httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)
-	}
 	if branchConflict, ok := errors.AsType[*workspace.WorkspaceBranchConflictError](err); ok {
+		if sourceRevision != "" {
+			return nil, httpapi.Conflict(httpapi.CodeConflict, "source_revision requires a new branch. Choose another branch name.", nil)
+		}
 		conflict := httpapi.NewProblem(
 			http.StatusConflict,
 			httpapi.CodeBranchConflict,

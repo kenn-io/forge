@@ -283,10 +283,10 @@
   }
 
   function threadMatchesFile(thread: ReviewThread): boolean {
-    if (file.status === "copied" && diffStore.getScope().kind !== "head") return thread.path === file.path;
-    return thread.path === file.path ||
-      thread.path === file.old_path ||
-      (!!thread.old_path && !!file.old_path && thread.old_path === file.old_path);
+    if (thread.path === file.path) return true;
+    const scope = diffStore.getScope();
+    if (scope.kind !== "head" && (file.status === "copied" || !reviewThreadVersionPlacement(thread, diffHeadSHA, scope))) return false;
+    return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 
   function lineMatchesReviewThread(

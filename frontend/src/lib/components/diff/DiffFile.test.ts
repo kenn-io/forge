@@ -2488,6 +2488,21 @@ describe("DiffFile", () => {
     expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
   });
 
+  it("keeps comments off a different rename destination in the selected commit", async () => {
+    renderDiffFile(makeFile({ path: "c.ts", old_path: "a.ts", status: "renamed" }), {
+      scope: { kind: "commit", sha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [
+        makeReviewThread({ path: "b.ts", old_path: "a.ts", diff_head_sha: "head", body: "Copy note" }),
+        makeReviewThread({ id: "rename", path: "c.ts", diff_head_sha: "head" }),
+      ],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+    expect(screen.queryByText("Copy note")).toBeNull();
+  });
+
   it("keeps only the copy's own comments in rich preview of an earlier commit", async () => {
     renderDiffFile(makeFile({ path: "copy.md", old_path: "source.md", status: "copied" }), {
       scope: { kind: "commit", sha: "earlier" },

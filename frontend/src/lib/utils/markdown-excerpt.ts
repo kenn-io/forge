@@ -1,6 +1,6 @@
 // Matches inline code before tags so `Result<Error>` is not taken for one. Code
 // ends at as many backticks as opened it and cannot cross a blank line.
-const codeOrTag = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])+?(?<!`)\1(?!`)|<\/?[a-z][^>]*>/gi;
+const codeOrTag = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t\r]*\n)[\s\S])+?(?<!`)\1(?!`)|<\/?[a-z][^>]*>/gi;
 
 // Converts a markdown PR or issue body into a compact plain-text excerpt
 // suitable for a hover preview card. Strips comments, fenced code blocks,

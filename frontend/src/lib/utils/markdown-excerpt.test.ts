@@ -43,12 +43,14 @@ describe("summarizeMarkdownBody", () => {
     expect(summarizeMarkdownBody("Return ``Result<Error>`` early")).toContain("Result<Error>");
   });
 
-  it.each(["A stray ` tick\n\n<b>bold</b> and `code`", "\\`<b>not code</b>\\`", "`` <b>unmatched</b> `"])(
-    "still removes tags outside code: %j",
-    (raw) => {
-      expect(summarizeMarkdownBody(raw)).not.toContain("<");
-    },
-  );
+  it.each([
+    "A stray ` tick\n\n<b>bold</b> and `code`",
+    "A stray ` tick\r\n\r\n<b>bold</b> and `code`",
+    "\\`<b>not code</b>\\`",
+    "`` <b>unmatched</b> `",
+  ])("still removes tags outside code: %j", (raw) => {
+    expect(summarizeMarkdownBody(raw)).not.toContain("<");
+  });
 
   it("truncates cleanly at a word boundary with an ellipsis", () => {
     const raw =

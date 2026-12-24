@@ -446,7 +446,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'pr', p.number, p.title, p.url, p.state,
 			       e.author, p.author, e.created_at,
 			       p.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -487,7 +487,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'issue', i.number, i.title, i.url, i.state,
 			       e.author, i.author, e.created_at,
 			       i.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -862,7 +862,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, body_preview,
+		       created_at, parent_id, substr(body_preview, 1, 200) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,
@@ -1326,7 +1326,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author")) +
+				return subjectTerm(contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author")) +
 					" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + contains(activityPRCommitIdentitySQL()) + ")"
 			}, argsPerTerm+4); cond != "" {
 				evConds = append(evConds, cond)
@@ -1349,7 +1349,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author"))
+				return subjectTerm(contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author"))
 			}, argsPerTerm+3); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)

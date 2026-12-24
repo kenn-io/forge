@@ -89,6 +89,7 @@
     orderingEvents?: Array<PREvent | IssueEvent> | undefined;
     provider?: string | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     repoOwner?: string;
     repoName?: string;
@@ -143,6 +144,7 @@
     orderingEvents = events,
     provider,
     platformHost,
+    itemURL,
     repositoryKey,
     repoOwner,
     repoName,
@@ -1464,7 +1466,7 @@
 
   const markdownRepo = $derived(
     provider && repoOwner && repoName && repoPath
-      ? { provider, platformHost, owner: repoOwner, name: repoName, repoPath }
+      ? { provider, platformHost, itemURL, owner: repoOwner, name: repoName, repoPath }
       : undefined,
   );
 

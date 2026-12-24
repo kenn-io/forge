@@ -355,6 +355,54 @@ describe("ACPWorkspace elicitations", () => {
     },
   };
 
+  it("releases the chat when the last edited form returns to its defaults", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({ elicitations: [deployForm, { ...deployForm, id: "second" }] }, { onHoldingChange });
+    const [first, second] = screen.getAllByLabelText(/Project name/);
+    await fireEvent.input(first!, { target: { value: "Atlas" } });
+    await fireEvent.input(second!, { target: { value: "Orbit" } });
+    await fireEvent.input(first!, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.input(second!, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("holds the chat when a new pick replaces a duplicate default", async () => {
+    const onHoldingChange = vi.fn();
+    const tags = { ...deployForm.schema.properties.tags, default: ["alpha", "alpha"] };
+    const form = { ...deployForm, schema: { properties: { tags } } };
+    await openChat({ elicitations: [form] }, { onHoldingChange });
+    await fireEvent.click(screen.getByRole("checkbox", { name: "beta" }));
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("releases the chat when restored picks match defaults listed in a different order", async () => {
+    const onHoldingChange = vi.fn();
+    const tags = { ...deployForm.schema.properties.tags, default: ["beta", "alpha"] };
+    const form = { ...deployForm, schema: { properties: { tags } } };
+    await openChat({ elicitations: [form] }, { onHoldingChange });
+    const alpha = screen.getByRole("checkbox", { name: "alpha" });
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.click(alpha);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("holds a chat across disconnect until its edited question disappears", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({ elicitations: [deployForm] }, { onHoldingChange });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+    await fireEvent.input(screen.getByLabelText(/Project name/), { target: { value: "Atlas" } });
+    socket.options!.onDisconnected?.();
+    await tick();
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    socket.options!.onOpen?.();
+    await push({ elicitations: [deployForm] });
+    expect((screen.getByLabelText(/Project name/) as HTMLInputElement).value).toBe("Atlas");
+    await push({ elicitations: [] });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("renders one labelled field per schema property with defaults", async () => {
     await openChat({ elicitations: [deployForm] });
 
@@ -994,9 +1042,7 @@ describe("ACPWorkspace busy composer", () => {
       expect(composer().value).toBe("Describe this image");
     });
 
-    // Once the owner removes it, the chat holds its only copy, so a released
-    // pane must stay until the removal is confirmed.
-    it("keeps the chat held while a removal awaits confirmation across a reconnect", async () => {
+    it("keeps the chat held as a pending removal becomes a draft across a reconnect", async () => {
       const onHoldingChange = vi.fn();
       await openChat(state, { onHoldingChange });
       expect(onHoldingChange).toHaveBeenLastCalledWith(false);
@@ -1006,7 +1052,7 @@ describe("ACPWorkspace busy composer", () => {
       socket.options!.onOpen?.();
       await push({ ...state, queue: [{ id: "q2", text: "Run the full suite" }], withdrawn: ["q1"] });
       expect(composer().value).toBe("Describe this image");
-      expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+      expect(onHoldingChange).toHaveBeenLastCalledWith(true);
     });
 
     // Its message can be outside the transcript the chat loaded, so only the
@@ -2517,6 +2563,16 @@ describe("ACPWorkspace transcript paging", () => {
     expect(prompts()).toEqual(["Older", "Older", "Newer"]);
   });
 
+  it("holds the chat until the unsent draft is cleared", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({}, { onHoldingChange });
+    const input = screen.getByRole("textbox", { name: "Message agent" });
+    await fireEvent.input(input, { target: { value: "Check the parser" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.input(input, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("marks unsent prompts not sent once the connection stops for good", async () => {
     const onHoldingChange = vi.fn();
     const composer = () => screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
@@ -2542,7 +2598,7 @@ describe("ACPWorkspace transcript paging", () => {
 
     await fireEvent.click(within(bubble).getByRole("button", { name: "Edit" }));
     expect(composer().value).toBe("Never delivered\n\nAnother");
-    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
   });
 
   it("sends again once a replacement connection recovers the chat", async () => {
@@ -2643,12 +2699,15 @@ describe("ACPWorkspace click to focus composer", () => {
 
 describe("ACPWorkspace pasted images", () => {
   it("stages a removable image and sends an image-only prompt", async () => {
-    await openChat(baseState);
+    const onHoldingChange = vi.fn();
+    await openChat(baseState, { onHoldingChange });
     const input = screen.getByRole("textbox", { name: "Message agent" });
     const file = new File(["clipboard image"], "screenshot.png", { type: "image/png" });
     await fireEvent.paste(input, { clipboardData: { files: [file] } });
     await waitFor(() => expect(screen.getByRole("img", { name: "screenshot.png" })).toBeTruthy());
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
     await fireEvent.click(screen.getByRole("button", { name: "Remove screenshot.png" }));
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole("img", { name: "screenshot.png" })).toBeNull();
     await fireEvent.paste(input, { clipboardData: { files: [file] } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false));

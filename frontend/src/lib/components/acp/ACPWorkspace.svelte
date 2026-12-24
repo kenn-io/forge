@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Data, Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Square from "@lucide/svelte/icons/square";
   import Settings from "@lucide/svelte/icons/settings-2";
@@ -36,7 +37,7 @@
     sessionKey?: string;
     label?: string; status?: string; active?: boolean; disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
-    /** Whether the outbox or a pending edit holds prompts; their text exists nowhere else. */
+    /** Whether the chat holds a draft, an unsent prompt, or an edited answer that would be lost on unmount. */
     onHoldingChange?: (holding: boolean) => void;
     onExit?: (code: number) => void;
   } = $props();
@@ -284,9 +285,15 @@
     if (!chatState) return;
     if (scroll && active && follow) scroll.scrollTop = scroll.scrollHeight;
   });
+  const answerDrafts = new SvelteSet<string>();
+  function holdAnswer(id: string) {
+    answerDrafts.add(id);
+    return () => answerDrafts.delete(id);
+  }
+  const holding = $derived(answerDrafts.size > 0 || draft.length > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0);
   $effect(() => {
-    const holding = outbox.length > 0 || editing.length > 0;
-    untrack(() => onHoldingChange?.(holding));
+    const value = holding;
+    untrack(() => onHoldingChange?.(value));
   });
   // Older messages are inserted above what the reader is looking at. Pin the
   // first row still in view to its on-screen position once they render (and
@@ -651,7 +658,7 @@
            right after the message that asked them. -->
       {#each elicitations as elicitation (elicitation.id)}
         <Card level="default" padding="md" class="request request--question">
-          <ChatElicitation {elicitation} disabled={!connected || disabled} onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })} />
+          <ChatElicitation {elicitation} onDraft={holdAnswer} disabled={!connected || disabled} onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })} />
         </Card>
       {/each}
       {#each chatState?.permissions ?? [] as permission (permission.id)}

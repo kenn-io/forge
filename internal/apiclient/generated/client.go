@@ -73159,30 +73159,34 @@ type EditIssueCommentInputBody struct {
 
 type EditIssueContentHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditIssueContentInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditPRContentHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditPRContentInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type Enrollment struct {

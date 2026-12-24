@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
@@ -94,6 +94,24 @@ describe("DocMarkdownView", () => {
     } finally {
       scroll.mockRestore();
     }
+  });
+
+  test("lists HTML headings that carry other attributes in the outline", async () => {
+    const onState = vi.fn();
+    renderMarkdownView({
+      source: '<h2 class="top" title="Start here">Install</h2>\n\n## Usage',
+      options: options(),
+      onState,
+    });
+    await waitFor(() =>
+      expect(onState).toHaveBeenCalledWith({
+        activeId: "install",
+        headings: [
+          { id: "install", level: 2, text: "Install" },
+          { id: "usage", level: 2, text: "Usage" },
+        ],
+      }),
+    );
   });
 
   test("renders safe links with noreferrer and neutralizes unsafe protocols", () => {

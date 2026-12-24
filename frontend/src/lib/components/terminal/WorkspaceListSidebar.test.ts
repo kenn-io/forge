@@ -30,7 +30,7 @@ let workspaceEventsSubscriber: ((event: unknown) => void) | undefined;
 let detailStore: Pick<ReturnType<typeof createDetailStore>, "isPullMerging">;
 let quickActions: { label: string; agent: string; prompt: string }[] = [];
 const helperTargets = [{ key: "helper", label: "Helper", kind: "agent", source: "config", available: true }];
-let launchTargets = helperTargets;
+let launchTargets: ((typeof helperTargets)[number] & { disabled_reason?: string })[] = helperTargets;
 
 vi.mock("../../context.js", () => ({
   getStores: () => ({
@@ -4163,6 +4163,11 @@ describe("WorkspaceListSidebar", () => {
     quickActions = [
       { label: "triage-pr", agent: "helper", prompt: "/triage-pr helper" },
       { label: "triage-pr", agent: "other", prompt: "/triage-pr other" },
+      { label: "triage-pr", agent: "paused", prompt: "/triage-pr paused" },
+    ];
+    launchTargets = [
+      ...helperTargets,
+      { ...helperTargets[0]!, key: "paused", label: "Paused", available: false, disabled_reason: "disabled by config" },
     ];
     mockGet.mockResolvedValue({ data: { workspaces: sortFixtures() } });
     mockPost.mockResolvedValue({
@@ -4179,6 +4184,7 @@ describe("WorkspaceListSidebar", () => {
     expect(items.map((item) => item.textContent?.replace(/\s+/g, " ").trim())).toEqual([
       "triage-pr Helper",
       'triage-pr Agent "other" is not configured',
+      "triage-pr Paused · disabled by config",
     ]);
     expect(items[1]?.getAttribute("aria-disabled")).toBe("true");
     await fireEvent.click(items[0]!);

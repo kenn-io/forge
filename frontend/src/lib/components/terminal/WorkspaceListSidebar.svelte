@@ -58,6 +58,7 @@
   import type { QuickAction } from "../../api/types.js";
   import { runQuickActionOnWorkspaces } from "../../stores/bulk-quick-action.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason,
     quickActionKey,
     quickActionTarget,
@@ -2244,7 +2245,7 @@
       {@const agent = quickActionAgentLabel(action)}
       <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
-        {#snippet trailing()}{reason || agent}{/snippet}
+        {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
         {selectedCount === 1
           ? action.label
           : eligible.length === selectedCount

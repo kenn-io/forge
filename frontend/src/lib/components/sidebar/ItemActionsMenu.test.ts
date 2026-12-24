@@ -676,6 +676,24 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
       expect(chat().textContent).not.toContain("server is not running");
     });
 
+    it("names the agent and why it cannot run on this machine", async () => {
+      renderWithDefault(withoutWorkspace(pullOnGitHub), "self", (settings) => {
+        settings.setLaunchTargets([
+          {
+            key: "t3code",
+            label: "T3 Code",
+            kind: "t3code",
+            source: "builtin",
+            available: false,
+            disabled_reason: "disabled by config",
+          },
+        ]);
+        settings.setQuickActions([{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }]);
+      });
+      await waitFor(() => expect(chat().getAttribute("aria-disabled")).toBe("true"));
+      expect(chat().textContent).toContain("T3 Code · disabled by config");
+    });
+
     it("offers it when the default names this machine", async () => {
       renderWithDefault(withoutWorkspace(pullOnGitHub), "self", withT3Code);
       await waitFor(() => expect(getSnapshot).toHaveBeenCalled());

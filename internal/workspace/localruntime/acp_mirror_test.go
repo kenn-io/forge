@@ -134,23 +134,25 @@ func TestMirrorClaudeQueuedPrompt(t *testing.T) {
 func TestMirrorClaudeTaskNotification(t *testing.T) {
 	const records = `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}
 {"type":"user","message":{"content":"<task-notification>example</task-notification>"}}
-{"type":"user","origin":{"kind":"human"},"message":{"content":"<bash-input>example</bash-input>"}}
+{"type":"user","origin":{"kind":"human"},"message":{"content":"<command-name>/review</command-name><command-args>changes</command-args>"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
 	require.Len(t, messages, 2)
 	assert.Equal(t, "<task-notification>example</task-notification>", messages[0].Text)
-	assert.Equal(t, "<bash-input>example</bash-input>", messages[1].Text)
+	assert.Equal(t, "/review changes", messages[1].Text)
 }
 
 func TestMirrorClaudeShellCommands(t *testing.T) {
 	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
 {"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
 {"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stderr>Command failed: working directory missing</bash-stderr>"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 2)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Command failed: working directory missing", messages[2].Text)
 	assert.Equal(t, "!echo hello", messages[0].Text)
 	assert.Equal(t, "<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>", messages[1].Text)
 }

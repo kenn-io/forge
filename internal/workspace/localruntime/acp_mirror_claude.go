@@ -58,16 +58,13 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 	transcript.createdAt = parsed.Timestamp
 	switch parsed.Type {
 	case "user":
-		switch parsed.Origin.Kind {
-		case "":
-			applyClaudeUser(offset, parsed.Message.Content, false, transcript)
-		case "human":
-			applyClaudeUser(offset, parsed.Message.Content, true, transcript)
+		if parsed.Origin.Kind == "" || parsed.Origin.Kind == "human" {
+			applyClaudeUser(offset, parsed.Message.Content, transcript)
 		}
 	case "attachment":
 		a := parsed.Attachment
 		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt" {
-			applyClaudeUser(offset, a.Prompt, true, transcript)
+			applyClaudeUser(offset, a.Prompt, transcript)
 		}
 	case "assistant":
 		applyClaudeAssistant(offset, parsed.Message.ID, parsed.Message.Content, transcript)
@@ -86,7 +83,7 @@ func claudeBlocks(content jsontext.Value) ([]claudeContentBlock, string) {
 	return blocks, ""
 }
 
-func applyClaudeUser(offset int64, content jsontext.Value, literal bool, transcript *acpMirrorTranscript) {
+func applyClaudeUser(offset int64, content jsontext.Value, transcript *acpMirrorTranscript) {
 	blocks, text := claudeBlocks(content)
 	var textBuilder strings.Builder
 	textBuilder.WriteString(text)
@@ -101,28 +98,22 @@ func applyClaudeUser(offset int64, content jsontext.Value, literal bool, transcr
 			transcript.finishTool(block.ToolUseID, block.IsError, claudeToolResultText(block.Content))
 		}
 	}
-	text = textBuilder.String()
-	if !literal {
-		text = claudeUserText(text)
-	}
+	text = claudeUserText(textBuilder.String())
 	if text == "" && len(images) == 0 {
 		return
 	}
 	transcript.add(acpTranscriptEntryID(offset, 0), ACPMessage{Role: "user", Text: text, Images: images})
 }
 
-// Claude Code stores command wrappers without an origin. Explicit human
-// prompts can contain the same tags as literal text.
 func claudeUserText(text string) string {
-	if strings.HasPrefix(text, "<local-command-stdout>") {
+	switch {
+	case strings.HasPrefix(text, "<local-command-stdout>"):
 		return ""
-	}
-	if command, ok := strings.CutPrefix(text, "<bash-input>"); ok {
-		if command, ok = strings.CutSuffix(command, "</bash-input>"); ok {
-			return "!" + command
-		}
-	}
-	if strings.HasPrefix(text, "<bash-stdout>") && strings.Contains(text, "</bash-stdout><bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
+	case strings.HasPrefix(text, "<bash-input>") && strings.HasSuffix(text, "</bash-input>"):
+		return "!" + strings.TrimSuffix(strings.TrimPrefix(text, "<bash-input>"), "</bash-input>")
+	case strings.HasPrefix(text, "<bash-stderr>Command failed: ") && strings.HasSuffix(text, "</bash-stderr>"):
+		return strings.TrimSuffix(strings.TrimPrefix(text, "<bash-stderr>"), "</bash-stderr>")
+	case strings.HasPrefix(text, "<bash-stdout>") && strings.Contains(text, "</bash-stdout><bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>"):
 		return ""
 	}
 	name, ok := claudeTagged(text, "command-name")

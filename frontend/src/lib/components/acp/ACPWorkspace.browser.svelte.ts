@@ -56,7 +56,7 @@ const gutterMessages = [
 async function renderChat(
   width: number,
   props: { active?: boolean } = {},
-  messages: { role: string; text: string; createdAt?: string; title?: string }[] = gutterMessages,
+  messages: { role: string; text: string; createdAt?: string }[] = gutterMessages,
 ) {
   const host = document.createElement("div");
   // Mirrors the pooled session host: a full-size flex column.
@@ -1371,12 +1371,9 @@ describe("ACPWorkspace following late layout (browser)", () => {
     expect(conversation.scrollTop).toBe(0);
   });
 
-  it("keeps a tool group under the pointer when it opens at the end", async () => {
-    const tools = Array.from({ length: 12 }, (_, index) => ({
-      role: "tool",
-      text: "",
-      title: `Read file-${index}.ts`,
-    }));
+  // One tool call adds less than the distance that counts as near the end.
+  it.each([1, 12])("keeps a %i-tool group under the pointer when it opens at the end", async (count) => {
+    const tools = Array.from({ length: count }, (_, index) => ({ role: "tool", text: `Read file-${index}.ts` }));
     const { host } = await renderChat(900, {}, [
       { role: "assistant", text: "Reading the files.\n\n".repeat(30) },
       ...tools,

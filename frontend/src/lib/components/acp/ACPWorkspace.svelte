@@ -304,7 +304,8 @@
   function holdOnDisclosure(event: MouseEvent) {
     if (!(event.target as Element).closest("[aria-expanded], summary")) return;
     follow = false;
-    requestAnimationFrame(() => { if (scroll) follow = atEnd(scroll); });
+    // Following again within the atEnd margin would move the clicked row.
+    requestAnimationFrame(() => { if (scroll) follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 1; });
   }
   const answerDrafts = new SvelteSet<string>();
   function holdAnswer(id: string) {

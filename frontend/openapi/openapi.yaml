@@ -7149,6 +7149,10 @@ components:
           items:
             $ref: "#/components/schemas/Node"
           type: array
+        images:
+          items:
+            type: string
+          type: array
         is_dir:
           type: boolean
         name:

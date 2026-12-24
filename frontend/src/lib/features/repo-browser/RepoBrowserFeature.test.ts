@@ -117,6 +117,19 @@ describe("RepoBrowserFeature", () => {
     });
   });
 
+  it("shows an image embed found elsewhere in the repository", async () => {
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ readme: "![[logo.png]]", sourceFile: { path: "assets/logo.png", content: "" } }),
+        route,
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    const image = await screen.findByRole("img", { name: "logo.png" });
+    expect(new URL(image.getAttribute("src") ?? "").searchParams.get("path")).toBe("assets/logo.png");
+  });
+
   // An HTML parser replaces NUL in an attribute, so such a path in a rendered
   // link could name another file.
   it("keeps names that are not UTF-8 out of rendered note links", async () => {

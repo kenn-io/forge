@@ -352,6 +352,9 @@ type Node struct {
 	IsDir    bool   `json:"is_dir"`
 	Size     int64  `json:"size,omitempty"`
 	Children []Node `json:"children,omitempty"`
+	// Images lists every image the blob endpoint serves from the folder. Only
+	// the root has it, so image files do not show up as tree entries.
+	Images []string `json:"images,omitempty"`
 }
 
 // Tree returns the recursive markdown file tree for a folder. Empty
@@ -365,16 +368,18 @@ func (r *Registry) Tree(folderID string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	root, err := buildTree(v.Path, v.Path, ig)
+	var images []string
+	root, err := buildTree(v.Path, v.Path, ig, &images)
 	if err != nil {
 		return Node{}, err
 	}
 	root.Name = v.Name
 	root.RelPath = ""
+	root.Images = images
 	return root, nil
 }
 
-func buildTree(root, dir string, ig *folderIgnore) (Node, error) {
+func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return Node{}, err
@@ -395,7 +400,7 @@ func buildTree(root, dir string, ig *folderIgnore) (Node, error) {
 			continue
 		}
 		if entry.IsDir() {
-			child, err := buildTree(root, full, ig)
+			child, err := buildTree(root, full, ig, images)
 			if err != nil {
 				return Node{}, err
 			}
@@ -405,6 +410,12 @@ func buildTree(root, dir string, ig *folderIgnore) (Node, error) {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(name))
+		if _, ok := imageExts[ext]; ok {
+			if isServableImage(root, full) {
+				*images = append(*images, rel)
+			}
+			continue
+		}
 		if _, ok := markdownExts[ext]; !ok {
 			continue
 		}
@@ -436,6 +447,16 @@ func buildTree(root, dir string, ig *folderIgnore) (Node, error) {
 		})
 	}
 	return node, nil
+}
+
+// isServableImage applies the checks ReadBlob makes once the path is resolved.
+func isServableImage(root, path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || !pathWithin(root, resolved) {
+		return false
+	}
+	_, ok := imageExts[strings.ToLower(filepath.Ext(resolved))]
+	return ok && ensureRegularFile(resolved) == nil
 }
 
 func relPath(root, target string) string {

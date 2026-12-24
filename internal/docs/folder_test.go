@@ -86,6 +86,36 @@ func TestTreeAndSearchSkipNonRegularMarkdownEntries(t *testing.T) {
 	assert.Equal("notes/regular-link.md", hits[0].RelPath)
 }
 
+func TestTreeListsServableImagesAtTheRoot(t *testing.T) {
+	require := require.New(t)
+	r, root := newTestRegistry(t)
+	write := func(rel string) {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(os.WriteFile(full, []byte("image"), 0o644))
+	}
+	write("assets/Logo.WEBP")
+	write("assets/diagram.svg")
+	write("node_modules/foo/hidden.png")
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	require.NoError(os.WriteFile(outside, []byte("secret"), 0o644))
+	if err := os.Symlink(outside, filepath.Join(root, "escape.png")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	require.NoError(os.Symlink(filepath.Join(root, "assets", "diagram.svg"), filepath.Join(root, "script.png")))
+	require.NoError(os.Symlink("loop.png", filepath.Join(root, "loop.png")))
+
+	tree, err := r.Tree("notes")
+	require.NoError(err)
+	assert := assert.New(t)
+	assert.Equal([]string{"assets/Logo.WEBP", "notes/image.png"}, tree.Images)
+	assert.NotContains(walkNames(tree), "assets")
+	for _, image := range tree.Images {
+		_, err := r.ReadBlob("notes", image)
+		assert.NoError(err, image)
+	}
+}
+
 func TestTreeUnknownFolder(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	_, err := r.Tree("missing")

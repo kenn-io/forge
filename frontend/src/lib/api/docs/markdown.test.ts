@@ -334,6 +334,36 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/alt="logo alt"/);
   });
 
+  test.each([
+    ["Projects/plan.md", "![[chart.png]]", "Projects/chart.png"],
+    ["Projects/plan.md", "![[Chart.PNG]]", "Projects/chart.png"],
+    ["Projects/plan.md", "![[img/chart.png]]", "Projects/img/chart.png"],
+    ["Projects/plan.md", "![[assets/logo.png]]", "assets/logo.png"],
+    ["Projects/plan.md", "![[photo.webp]]", "assets/photo.webp"],
+    ["Projects/plan.md", "![[root.png]]", "root.png"],
+    ["README.md", "![[Chart.png]]", "Chart.png"],
+    ["Projects/plan.md", "![[new.png]]", "new.png"],
+  ])("in %s, %s shows %s", (currentDocPath, source, path) => {
+    const images = [
+      "Archive/root.png",
+      "Chart.png",
+      "Projects/chart.png",
+      "Projects/img/chart.png",
+      "assets/logo.png",
+      "assets/photo.webp",
+      "root.png",
+    ];
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, {
+      ...baseOptions,
+      currentDocPath,
+      index: buildFolderIndex({ ...tree, images }),
+    });
+    expect(template.content.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/v1/docs/folders/notes/blob?path=${encodeURIComponent(path)}`,
+    );
+  });
+
   test("does not rewrite SVG wikilink embeds to the blob endpoint", () => {
     const html = renderDocsMarkdown("![[assets/diagram.svg]]", baseOptions);
     expect(html).not.toContain("/api/v1/docs/folders/notes/blob");

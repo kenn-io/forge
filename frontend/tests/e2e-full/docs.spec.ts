@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -89,6 +89,29 @@ test.describe("docs workspace", () => {
       );
       await dialog.getByRole("button", { name: "Close expanded view" }).click();
       await expect(dialog).toBeHidden();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows image embeds from beside the note and from another folder", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(path.join(docsRoot, "Projects", "plan.md"), "# Plan\n\n![[chart.png]]\n\n![[logo.png]]\n");
+    await copyFile(path.join(docsRoot, "assets", "logo.png"), path.join(docsRoot, "Projects", "chart.png"));
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/plan.md`);
+
+      for (const name of ["chart.png", "logo.png"]) {
+        const image = page.locator(".doc-markdown").getByRole("img", { name });
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+      }
+      await expect(page.getByRole("treeitem", { name: "roadmap.md" })).toBeVisible();
+      await expect(page.getByRole("treeitem", { name: "chart.png" })).toHaveCount(0);
     } finally {
       await server.stop();
     }

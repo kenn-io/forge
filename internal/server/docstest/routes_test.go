@@ -395,7 +395,9 @@ func TestDocsTreeEndpointListsMarkdownOnly(t *testing.T) {
 	assert.Equal("Notes", body.Name)
 	assert.Contains(raw, `"rel_path":"README.md"`)
 	assert.Contains(raw, `"rel_path":"notes/daily.md"`)
-	assert.NotContains(raw, "image.png")
+	// Images are listed for ![[image.png]] lookups, not as tree entries.
+	assert.NotContains(raw, `"name":"image.png"`)
+	assert.Equal([]string{"notes/image.png"}, body.Images)
 }
 
 func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {

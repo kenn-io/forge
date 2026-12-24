@@ -834,6 +834,7 @@
       ws.repo_owner,
       ws.repo_name,
       ws.repo?.repo_path,
+      ws.project_path,
       `${ws.repo_owner}/${ws.repo_name}`,
       `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`,
     ];

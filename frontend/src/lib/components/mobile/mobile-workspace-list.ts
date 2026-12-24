@@ -1,4 +1,4 @@
-import { createRepoLabelFormatter, repoIdentityKey } from "../../utils/repo-label.js";
+import { createRepoLabelFormatter, repoIdentityKey, type RepoLabelIdentity } from "../../utils/repo-label.js";
 import {
   isEmptySearchQuery,
   matchesSearchQuery,
@@ -76,6 +76,7 @@ export function workspaceMatchesMobileSearch(
     workspace.repo_owner,
     workspace.repo_name,
     workspace.repo?.repo_path,
+    workspace.project_path,
     `${workspace.repo_owner}/${workspace.repo_name}`,
     workspace.fleet_host_key,
     workspace.kata?.short_id,
@@ -123,33 +124,59 @@ export function sortMobileWorkspaces(
   return [...workspaces].sort((left, right) => stamp(right) - stamp(left) || left.id.localeCompare(right.id));
 }
 
-export function groupMobileWorkspaces(
-  workspaces: readonly WorkspaceListItem[],
-  showOrgNames: boolean,
-): MobileWorkspaceGroup[] {
-  const identities = workspaces.map((workspace) => ({
+function repositoryIdentity(workspace: WorkspaceListItem): RepoLabelIdentity {
+  return {
     provider: workspace.repo?.provider ?? "",
     platformHost: workspace.platform_host,
     owner: workspace.repo_owner,
     name: workspace.repo_name,
     repoPath: workspace.repo?.repo_path,
-  }));
-  const formatter = createRepoLabelFormatter(identities, { showOrgNames });
+  };
+}
+
+function repositoryGroupKey(workspace: WorkspaceListItem): string {
+  return workspace.project_id
+    ? `project:${workspace.fleet_host_key ?? "self"}:${workspace.project_id}`
+    : repoIdentityKey(repositoryIdentity(workspace));
+}
+
+/**
+ * Names local repositories, with the path when another repository has the same
+ * name. Pass every workspace, not only the filtered ones, so a search does not
+ * drop the path. Repositories from a provider get null.
+ */
+export function createLocalRepositoryLabel(
+  workspaces: readonly WorkspaceListItem[],
+): (workspace: WorkspaceListItem) => string | null {
+  const keysByName = new Map<string, Set<string>>();
+  for (const workspace of workspaces) {
+    const keys = keysByName.get(workspace.repo_name) ?? new Set();
+    keysByName.set(workspace.repo_name, keys.add(repositoryGroupKey(workspace)));
+  }
+  return (workspace) => {
+    if (!workspace.project_id) return null;
+    const shared = (keysByName.get(workspace.repo_name)?.size ?? 0) > 1;
+    return shared && workspace.project_path
+      ? `${workspace.repo_name} · ${workspace.project_path}`
+      : workspace.repo_name;
+  };
+}
+
+export function groupMobileWorkspaces(
+  workspaces: readonly WorkspaceListItem[],
+  showOrgNames: boolean,
+  localLabel = createLocalRepositoryLabel(workspaces),
+): MobileWorkspaceGroup[] {
+  const formatter = createRepoLabelFormatter(workspaces.map(repositoryIdentity), { showOrgNames });
   const groups = new Map<string, MobileWorkspaceGroup>();
   for (const workspace of workspaces) {
-    const identity = {
-      provider: workspace.repo?.provider ?? "",
-      platformHost: workspace.platform_host,
-      owner: workspace.repo_owner,
-      name: workspace.repo_name,
-      repoPath: workspace.repo?.repo_path,
-    };
-    const key = repoIdentityKey(identity);
+    const key = repositoryGroupKey(workspace);
     const existing = groups.get(key);
     if (existing) {
       existing.items.push(workspace);
     } else {
-      groups.set(key, { key, label: formatter.format(identity), items: [workspace] });
+      const label = localLabel(workspace) ?? formatter.format(repositoryIdentity(workspace));
+      groups.set(key, { key, label, items: [workspace] });
     }
   }
   return Array.from(groups.values());

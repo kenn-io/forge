@@ -665,7 +665,7 @@ func (m *Manager) CreateIssueFromLaunchSpec(
 	if directoryErr == nil {
 		if !opts.ReuseExistingDirectory {
 			suggested, err := m.nextAvailableBranchName(
-				ctx, ws.WorktreePath, existingDirectoryBranch,
+				ctx, workspaceGitDir{path: ws.WorktreePath}, existingDirectoryBranch, nil,
 			)
 			if err != nil {
 				return nil, fmt.Errorf("suggest branch name: %w", err)
@@ -1306,15 +1306,16 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 ) (string, error) {
 	dir := gitDir.path
 	pushed := false
+	var run networkedBranchGit
 	if gitDir.remote != "" {
-		run := m.branchSyncGit(repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, false)
+		run = m.branchSyncGit(repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, false)
 		var err error
 		pushed, err = remoteBranchExists(ctx, run, dir, branchUpstream{remote: gitDir.remote, branch: branch})
 		if err != nil {
 			return "", err
 		}
 		if pushed && !reuse {
-			return "", m.workspaceBranchConflict(ctx, dir, branch, true)
+			return "", m.workspaceBranchConflict(ctx, gitDir, run, branch, true)
 		}
 	}
 	exists, err := localBranchExists(ctx, dir, branch)
@@ -1322,6 +1323,9 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 		return "", fmt.Errorf("inspect local branch: %w", err)
 	}
 	if !exists {
+		if reuse && !pushed {
+			return "", fmt.Errorf("cannot reuse branch %q: it no longer exists locally or on the remote", branch)
+		}
 		// Choosing a name only reads refs; creation re-checks it under the
 		// repository lock, so this request does not wait for another setup.
 		available, err := m.branchNameAvailable(ctx, dir, branch)
@@ -1334,7 +1338,7 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 			}
 			return branch, nil
 		}
-		return "", m.workspaceBranchConflict(ctx, dir, branch, false)
+		return "", m.workspaceBranchConflict(ctx, gitDir, run, branch, false)
 	}
 	if reuse {
 		checkedOut, err := localBranchCheckedOut(ctx, dir, branch)
@@ -1345,7 +1349,7 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 			return "", nil
 		}
 	}
-	return "", m.workspaceBranchConflict(ctx, dir, branch, false)
+	return "", m.workspaceBranchConflict(ctx, gitDir, run, branch, false)
 }
 
 func (m *Manager) branchNameAvailable(ctx context.Context, dir, branch string) (bool, error) {
@@ -1361,9 +1365,9 @@ func (m *Manager) branchNameAvailable(ctx context.Context, dir, branch string) (
 }
 
 func (m *Manager) workspaceBranchConflict(
-	ctx context.Context, dir, branch string, remote bool,
+	ctx context.Context, gitDir workspaceGitDir, run networkedBranchGit, branch string, remote bool,
 ) error {
-	suggested, err := m.nextAvailableBranchName(ctx, dir, branch)
+	suggested, err := m.nextAvailableBranchName(ctx, gitDir, branch, run)
 	if err != nil {
 		return fmt.Errorf("suggest branch name: %w", err)
 	}
@@ -3472,8 +3476,17 @@ func (m *Manager) addIssueWorktree(
 		}
 		return workspaceBranch, nil
 	}
-	if exists && ws.WorkspaceBranch == workspaceBranchUnknown {
-		return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
+	if ws.WorkspaceBranch == workspaceBranchUnknown {
+		if exists {
+			return "", fmt.Errorf("local branch %q already exists and may hold commits from an earlier workspace; rename it, then retry setup", workspaceBranch)
+		}
+		pushed, err := branchUpstreamExists(ctx, gitDir.path, branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef})
+		if err != nil {
+			return "", err
+		}
+		if pushed {
+			return "", fmt.Errorf("cannot create task workspace: branch %q already exists on %s", ws.GitHeadRef, gitDir.remote)
+		}
 	}
 	startRef := workspaceStartRef(ws, gitDir.remote)
 	if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, BaseRef: startRef, Mode: managed.CheckoutNewBranch}, nil); err != nil {
@@ -6476,9 +6489,23 @@ func workspaceGitCommand(
 	return runner.Command(ctx, dir, args...)
 }
 
-func (m *Manager) nextAvailableBranchName(ctx context.Context, dir, branch string) (string, error) {
-	result, err := m.selectWorkspaceBranch(ctx, dir, worktree.BranchNameRequest{Branch: branch, Suffixes: numberedBranchSuffixes()})
-	return result.Branch, err
+func (m *Manager) nextAvailableBranchName(ctx context.Context, gitDir workspaceGitDir, branch string, run networkedBranchGit) (string, error) {
+	req := worktree.BranchNameRequest{Branch: branch, Suffixes: numberedBranchSuffixes()}
+	for req.Start < len(req.Suffixes) {
+		result, err := m.selectWorkspaceBranch(ctx, gitDir.path, req)
+		if err != nil || run == nil {
+			return result.Branch, err
+		}
+		pushed, err := remoteBranchExists(ctx, run, gitDir.path, branchUpstream{remote: gitDir.remote, branch: result.Branch})
+		if err != nil {
+			return "", err
+		}
+		if !pushed {
+			return result.Branch, nil
+		}
+		req.Start = result.Next
+	}
+	return "", fmt.Errorf("no available name derived from %q", branch)
 }
 
 // numberedBranchSuffixes are the -2 through -999 suffixes Forge tries when a

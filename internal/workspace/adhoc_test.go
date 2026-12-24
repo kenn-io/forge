@@ -868,3 +868,28 @@ func TestCreateAdHocReusePushedBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateAdHocPushedBranchDeletedBeforeConfirmation(t *testing.T) {
+	t.Parallel()
+	const branch = "topic/work"
+	d := openTestDB(t)
+	repo, remote, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
+	seedRepo(t, d, host, "acme", "widget")
+	mgr := newWorkspaceTestManager(t, d, t.TempDir())
+	mgr.SetWorktreeBasePathResolver(staticBaseResolver(repo))
+	runWorkspaceTestGit(t, remote, "branch", branch+"-2", "HEAD")
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	opts := CreateAdHocOptions{BranchName: branch}
+	_, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)
+	var conflict *WorkspaceBranchConflictError
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, branch+"-3", conflict.SuggestedBranch)
+
+	runWorkspaceTestGit(t, remote, "branch", "-D", branch)
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	opts.ReuseExistingBranch = true
+	ws, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", opts)
+	require.ErrorContains(t, err, "no longer exists")
+	require.ErrorContains(t, err, branch)
+	require.Nil(t, ws)
+}

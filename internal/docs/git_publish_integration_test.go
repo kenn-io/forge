@@ -316,6 +316,7 @@ func TestIntegrationGitPublishDoesNotPushCommitMadeAfterItsOwn(t *testing.T) {
 // history alone cannot tell its commit from Publish's own.
 func TestIntegrationGitPublishDoesNotPushAnotherBranchAfterASwitch(t *testing.T) {
 	setup := func(t *testing.T, trigger string) (g *gitRepo, remoteBefore string) {
+		t.Helper()
 		g = newGitRepo(t)
 		gitfixture.Run(t, g.Dir, "checkout", "-b", "other")
 		gitfixture.Run(t, g.Dir, "commit", "--allow-empty", "-m", "private")

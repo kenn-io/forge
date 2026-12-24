@@ -125,7 +125,7 @@ func claudeUserText(text string) string {
 	if strings.HasPrefix(text, "<bash-stdout>") && strings.Contains(text, "</bash-stdout><bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
 		return ""
 	}
-	if strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
+	if strings.HasPrefix(text, "<bash-stderr>Command failed: ") && strings.HasSuffix(text, "</bash-stderr>") {
 		return ""
 	}
 	name, ok := claudeTagged(text, "command-name")

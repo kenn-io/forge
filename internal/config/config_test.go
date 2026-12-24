@@ -2326,6 +2326,19 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabPipelinesURL(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/group/project-owner/widgets/-/pipelines"
+`))
+	require.NoError(t, err)
+	require.Len(t, cfg.Repos, 1)
+	assert.Equal(t, "group/project-owner", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
+}
+
 func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [[repos]]

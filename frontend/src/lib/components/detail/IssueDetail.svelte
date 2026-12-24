@@ -1851,7 +1851,7 @@
               >
                 <MarkdownHtml
                   raw={issue.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath }}
+                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: issue.URL }}
                   options={{
                     interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                     collapseSingleLineBreaks: true,
@@ -1901,6 +1901,7 @@
             events={detail.events ?? []}
             {provider}
             {platformHost}
+            itemURL={issue.URL}
             {repositoryKey}
             repoOwner={owner}
             repoName={name}

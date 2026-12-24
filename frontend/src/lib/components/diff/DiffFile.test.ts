@@ -279,6 +279,7 @@ function uniqueOwner(): string {
 function renderDiffFile(
   file: DiffFileType,
   options: {
+    repository?: { provider: string; platformHost: string; itemURL: string };
     previousFilePath?: string;
     nextFilePath?: string;
     richPreview?: boolean;
@@ -329,6 +330,7 @@ function renderDiffFile(
       nextFilePath: options.nextFilePath,
       provider: "github",
       platformHost: "github.com",
+      ...options.repository,
       owner,
       name: "n",
       repoPath: `${owner}/n`,
@@ -549,6 +551,33 @@ describe("DiffFile", () => {
       expect(screen.queryByLabelText("After markdown preview")).toBeNull();
       expect(document.querySelector(".kit-markdown-diff__surface--unified del")?.textContent).toBe("old");
       expect(document.querySelector(".kit-markdown-diff__surface--unified ins")?.textContent).toBe("new");
+    });
+  });
+
+  it("uses the pull request origin for attachments in markdown rich preview", async () => {
+    renderDiffFile(
+      makeFile({
+        path: "README.md",
+        old_path: "README.md",
+        hunks: [
+          {
+            old_start: 1,
+            old_count: 0,
+            new_start: 1,
+            new_count: 1,
+            lines: [{ type: "add", content: "[log](/attachments/u1) ![shot](/attachments/u2)", new_num: 1 }],
+          },
+        ],
+      }),
+      {
+        richPreview: true,
+        repository: { provider: "forgejo", platformHost: "git.example", itemURL: "http://git.example/group/n/pulls/1" },
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("log").getAttribute("href")).toBe("http://git.example/attachments/u1");
+      expect(screen.getByAltText("shot").getAttribute("src")).toBe("http://git.example/attachments/u2");
     });
   });
 
@@ -1414,6 +1443,20 @@ describe("DiffFile", () => {
       expect(screen.getByPlaceholderText("Leave a comment")).toBeTruthy();
     });
     expect(screen.getByText("Existing draft on this line")).toBeTruthy();
+  });
+
+  it("uses the pull request origin for review attachments", async () => {
+    renderDiffFile(makeFile(), {
+      repository: { provider: "forgejo", platformHost: "git.example", itemURL: "http://git.example/group/n/pulls/1" },
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread({ body: "[log](/attachments/u1) ![shot](/attachments/u2)" })],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("log").getAttribute("href")).toBe("http://git.example/attachments/u1");
+      expect(screen.getByAltText("shot").getAttribute("src")).toBe("http://git.example/attachments/u2");
+    });
   });
 
   it("renders published review threads under their matching diff line", async () => {

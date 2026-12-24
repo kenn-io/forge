@@ -41,6 +41,7 @@
     provider: string;
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
@@ -72,6 +73,7 @@
     provider,
     repositoryKey,
     platformHost,
+    itemURL,
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
@@ -798,6 +800,7 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {itemURL}
                 {owner}
                 {name}
                 {repoPath}

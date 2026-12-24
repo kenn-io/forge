@@ -42,6 +42,7 @@ import {
   type ProviderMutationService,
   type VersionedCommand,
 } from "./ordered-mutations.js";
+import { membershipChange } from "./membership.js";
 import { providerItemKey } from "./provider-key.js";
 import { SettingsWorkflow, settingsErrorMessage } from "./settings-workflow.js";
 import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js";
@@ -1377,6 +1378,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     labels: Label[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(
+      (issueDetail?.issue.labels ?? []).map((label) => label.name),
+      labels.map((label) => label.name),
+    );
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentIssueDetailRef(owner, name, number),
@@ -1391,18 +1396,12 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       })}\u0000labels`;
       const previousLabels = issueDetail?.issue.labels ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT issue labels", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH issue labels", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.IssuesService.setIssueLabelsOnHost(
-              { ...providerHostRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
-              { signal },
-            )
-          : client.IssuesService.setIssueLabels(
-              { ...providerRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
-              { signal },
-            ),
+          ? client.IssuesService.updateIssueLabelsOnHost({ ...providerHostRouteParams(ref), number: number }, change, {
+              signal,
+            })
+          : client.IssuesService.updateIssueLabels({ ...providerRouteParams(ref), number: number }, change, { signal }),
       ).pipe(Effect.map((response) => response.labels ?? []));
       const refreshOnStale = executeGeneratedApiRequest("sync issue after stale label mutation", (client, signal) =>
         providerUsesHostRoute(ref)
@@ -1456,6 +1455,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     assignees: string[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(issueDetail?.issue.assignees ?? [], assignees);
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentIssueDetailRef(owner, name, number),
@@ -1470,18 +1470,16 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       })}\u0000assignees`;
       const previousAssignees = issueDetail?.issue.assignees ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT issue assignees", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH issue assignees", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.IssuesService.setIssueAssigneesOnHost(
+          ? client.IssuesService.updateIssueAssigneesOnHost(
               { ...providerHostRouteParams(ref), number: number },
-              { assignees },
+              change,
               { signal },
             )
-          : client.IssuesService.setIssueAssignees(
-              { ...providerRouteParams(ref), number: number },
-              { assignees },
-              { signal },
-            ),
+          : client.IssuesService.updateIssueAssignees({ ...providerRouteParams(ref), number: number }, change, {
+              signal,
+            }),
       ).pipe(Effect.map((response) => response.assignees ?? []));
       const refreshOnStale = executeGeneratedApiRequest("sync issue after stale assignee mutation", (client, signal) =>
         providerUsesHostRoute(ref)

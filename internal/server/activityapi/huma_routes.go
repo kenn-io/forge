@@ -978,7 +978,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				hubSubjects[identity] = struct{}{}
 			}
 			items := input.ActivityItemFilterInput
-			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred
+			parentFiltered := len(httpapi.TrimNames(items.Labels)) > 0 || len(httpapi.TrimNames(items.ExcludeLabels)) > 0 || items.Starred
 			pullsFiltered := input.Attributes != "" || parentFiltered
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot

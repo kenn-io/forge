@@ -1651,7 +1651,7 @@ describe("PullDetail pending mutations across selections", () => {
         if (path === "/pulls/{provider}/{owner}/{name}/{number}") return { data: selectedDetail };
         return { data: {} };
       }),
-      PUT: mutation,
+      PATCH: mutation,
     });
     const store = createDetailStore({ runtime: detailRuntime });
     const view = renderPullDetail(oldDetail, undefined, undefined, {
@@ -1699,7 +1699,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: nextName, number: 1 } },
-          body: { labels: ["priority"] },
+          body: { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1726,7 +1726,7 @@ describe("PullDetail pending mutations across selections", () => {
             "/pulls/{provider}/{owner}/{name}/{number}/assignees",
             expect.objectContaining({
               params: { path: { provider: "github", owner: "acme", name: "widget", number } },
-              body: { assignees: action === "toggle" ? ["alice", "bob"] : [] },
+              body: action === "toggle" ? { add: ["bob"], remove: [] } : { add: [], remove: ["alice"] },
             }),
           ),
         );
@@ -1835,7 +1835,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 1 } },
-          body: { labels: action === "toggle" ? ["bug", "enhancement"] : [] },
+          body: action === "toggle" ? { add: ["enhancement"], remove: [] } : { add: [], remove: ["bug"] },
         }),
       ),
     );
@@ -1849,7 +1849,7 @@ describe("PullDetail pending mutations across selections", () => {
         "/pulls/{provider}/{owner}/{name}/{number}/labels",
         expect.objectContaining({
           params: { path: { provider: "github", owner: "acme", name: "widget", number: 2 } },
-          body: { labels: ["bug", "enhancement"] },
+          body: { add: ["enhancement"], remove: [] },
         }),
       ),
     );

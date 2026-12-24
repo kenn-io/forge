@@ -894,8 +894,8 @@ func ApplyActivityFilters(opts *db.ListActivityOpts, input *ListActivityInput) e
 	}
 	opts.PullAttributes = attributes
 	opts.ActivityItemFilters = db.ActivityItemFilters{
-		Labels:                httpapi.LabelNames(input.Labels),
-		ExcludeLabels:         httpapi.LabelNames(input.ExcludeLabels),
+		Labels:                httpapi.TrimNames(input.Labels),
+		ExcludeLabels:         httpapi.TrimNames(input.ExcludeLabels),
 		HideBotAuthoredIssues: input.HideBotAuthoredIssues,
 		Starred:               input.Starred,
 		ReferencedByPR:        input.ReferencedByPR && !input.NotReferencedByPR,

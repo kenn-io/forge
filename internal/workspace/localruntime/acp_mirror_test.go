@@ -35,6 +35,7 @@ const codexTranscriptFixture = `{"timestamp":"2026-01-02T03:04:05Z","type":"resp
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"m1","server":"forge","tool":"list_prs","arguments":{"state":"open"},"status":"completed","result":{"content":[]}}}}
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e1","changes":{"/auth/login_test.go":{"type":"update","move_path":"/auth/session_test.go"},"/auth/login.go":{"type":"update","unified_diff":"@@ -1 +1 @@","move_path":null}},"status":"completed"}}}
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e2","changes":{"/auth/old.go":{"type":"delete","content":"package auth"}},"stderr":"Permission denied","status":"failed"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e3","changes":{"/auth/session.go":{"type":"delete","content":"package auth"}},"status":"declined"}}}
 {"timestamp":"2026-01-02T03:04:09Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Fixed."}]}}}
 `
 
@@ -113,7 +114,7 @@ func TestMirrorShowsWhatAClaudeSessionShowsItsUser(t *testing.T) {
 func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.T) {
 	_, chat, _, _ := newMirrorFixture(t, "codex", codexTranscriptFixture, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 7)
+	require.Len(t, messages, 8)
 	assert := assert.New(t)
 	assert.Equal("user", messages[0].Role)
 	assert.Equal("Fix the login bug", messages[0].Text)
@@ -131,7 +132,8 @@ func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.
 	assert.Equal("Edit /auth/old.go", messages[5].Text)
 	assert.Equal("failed", messages[5].Status)
 	assert.Equal("Permission denied", messages[5].ToolContent[0].Content.Text)
-	assert.Equal("Fixed.", messages[6].Text)
+	assert.Equal("failed", messages[6].Status)
+	assert.Equal("Fixed.", messages[7].Text)
 }
 
 func TestMirrorKeepsEntryIdentityAcrossReads(t *testing.T) {

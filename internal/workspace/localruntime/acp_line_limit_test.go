@@ -248,7 +248,7 @@ func acpNestedPayloadTestMessage() []byte {
 	key := strings.Repeat("k", 1000)
 	const depth = 2000
 	var payload strings.Builder
-	for range depth {
+	for range depth { //nolint:kennlint // benchtest: the payload has to outgrow the buffer limit
 		payload.WriteString(`{"` + key + `":`)
 	}
 	payload.WriteString(`"x \" } ] { [ \\"`)

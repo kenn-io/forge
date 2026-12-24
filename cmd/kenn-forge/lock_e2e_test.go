@@ -1262,7 +1262,7 @@ var nextTestPort atomic.Uint32
 func reserveFreePort(t *testing.T) int {
 	t.Helper()
 	const first, count = 20000, 12000
-	for range count {
+	for range count { //nolint:kennlint // benchtest: port search, stops at the first free one
 		port := first + (os.Getpid()*61+int(nextTestPort.Add(1)))%count
 		ln, err := (&net.ListenConfig{}).Listen(
 			t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),

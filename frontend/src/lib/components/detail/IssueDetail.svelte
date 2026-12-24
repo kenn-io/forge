@@ -1144,7 +1144,7 @@
         if (conflict) {
           if (options.fromConflictDialog && options.reuseExistingBranch && branchConflict) {
             branchConflict.error =
-              "This branch is already checked out in another worktree. Create a new branch instead.";
+              "This branch is checked out in another worktree or clashes with a local branch name.";
             return;
           }
           branchConflict = conflict;
@@ -2450,11 +2450,6 @@
 
     .inset-box__content {
       padding: var(--detail-mobile-space-sm) var(--detail-mobile-space-md);
-    }
-
-    /* Beside its copy, the option's button truncates its label. */
-    .branch-conflict-option {
-      flex-direction: column;
     }
 
     :global(.markdown-body pre),

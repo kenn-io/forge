@@ -216,7 +216,6 @@ var (
 	ErrWorkspaceInvalidState         = errors.New("workspace invalid state")
 	ErrRepositoryHasNoCommits        = errors.New("repository has no commits")
 	errWorkspaceOwnershipMarker      = errors.New("workspace ownership marker failed")
-
 	// ErrInvalidBranchName lets HTTP handlers map a rejected branch to a
 	// validation response with errors.Is instead of matching on the git
 	// message this error carries.
@@ -3475,7 +3474,7 @@ func (m *Manager) addIssueWorktree(
 	}
 	if ws.WorkspaceBranch == workspaceBranchUnknown {
 		if exists {
-			return "", fmt.Errorf("local branch %q already exists and may hold commits from an earlier workspace; rename it, then retry setup", workspaceBranch)
+			return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
 		}
 		pushed, err := branchUpstreamExists(ctx, gitDir.path, branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef})
 		if err != nil {

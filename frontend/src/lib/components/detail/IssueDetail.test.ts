@@ -1142,7 +1142,7 @@ describe("IssueDetail inline workspace handoff", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Use Existing Branch" }));
 
     expect(
-      await screen.findByText("This branch is already checked out in another worktree. Create a new branch instead."),
+      await screen.findByText("This branch is checked out in another worktree or clashes with a local branch name."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Use Existing Directory" })).toBeNull();
     if (!launch) expect(telemetry).not.toHaveBeenCalled();

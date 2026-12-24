@@ -89,9 +89,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 	if ghPR.RequestedTeams != nil {
 		mr.RequestedTeams = make([]string, 0, len(ghPR.RequestedTeams))
 		for _, team := range ghPR.RequestedTeams {
-			if slug := team.GetSlug(); slug != "" {
-				mr.RequestedTeams = append(mr.RequestedTeams, slug)
-			}
+			mr.RequestedTeams = append(mr.RequestedTeams, team.GetSlug())
 		}
 	}
 	return mr, nil

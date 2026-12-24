@@ -886,17 +886,7 @@ func clonePullRequests(prs []*gh.PullRequest) []*gh.PullRequest {
 }
 
 func clonePullRequest(pr *gh.PullRequest) *gh.PullRequest {
-	cloned := cloneFixtureValue(pr)
-	// go-github's omitempty tags drop explicit empty arrays during the JSON round trip.
-	if cloned != nil {
-		if pr.RequestedReviewers != nil && len(pr.RequestedReviewers) == 0 {
-			cloned.RequestedReviewers = []*gh.User{}
-		}
-		if pr.RequestedTeams != nil && len(pr.RequestedTeams) == 0 {
-			cloned.RequestedTeams = []*gh.Team{}
-		}
-	}
-	return cloned
+	return cloneFixtureValue(pr)
 }
 
 func cloneCheckRuns(runs []*gh.CheckRun) []*gh.CheckRun {

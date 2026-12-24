@@ -319,7 +319,7 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 	providerPR.RequestedReviewers = []*gh.User{{Login: new("frank")}}
 	teamPR := *providerPR
 	teamPR.ID, teamPR.Number = new(int64(102)), new(2)
-	teamPR.RequestedReviewers = []*gh.User{}
+	teamPR.RequestedReviewers = nil
 	teamPR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 	providerClient.PRs["acme/widget"] = append(providerClient.PRs["acme/widget"], &teamPR)
 	providerClient.OpenPRs["acme/widget"] = providerClient.PRs["acme/widget"]
@@ -352,7 +352,7 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 			} `json:"merge_request"`
 		}
 		require.NoError(json.Unmarshal(rr.Body.Bytes(), &detail))
-		assert.Equal([]string{}, detail.MergeRequest.RequestedReviewers)
+		assert.Empty(detail.MergeRequest.RequestedReviewers)
 		assert.Equal([]string{"core"}, detail.MergeRequest.RequestedTeams)
 	}
 	checkTeam()

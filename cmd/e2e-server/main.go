@@ -1069,7 +1069,6 @@ func seedAssigneeReviewerFixture(
 			if fixturePR.GetNumber() == 1 {
 				fixturePR.Assignees = []*gh.User{{Login: new("alice")}}
 				fixturePR.RequestedReviewers = []*gh.User{{Login: new("carol")}}
-				fixturePR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 			}
 		}
 	}

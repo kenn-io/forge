@@ -2473,9 +2473,37 @@ describe("DiffFile", () => {
       const removed = screen.getByText("Removed line");
       expect(!!added.closest("[slot='annotation-additions-2']")).toBe(atHead);
       expect(removed.closest("[slot^='annotation-']")).toBeNull();
-      expect(screen.getAllByText("Outdated")).toHaveLength(atHead ? 1 : 2);
+      expect(screen.getAllByText("On another version")).toHaveLength(atHead ? 1 : 2);
     },
   );
+
+  it("uses the latest head for a range when the provider supplies no diff head", async () => {
+    renderDiffFile(makeFile(), {
+      scope: { kind: "range", fromSha: "first", toSha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [makeReviewThread({ commit_sha: "other" })],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+  });
+
+  it("keeps only the copy's own comments in rich preview of an earlier commit", async () => {
+    renderDiffFile(makeFile({ path: "copy.md", old_path: "source.md", status: "copied" }), {
+      scope: { kind: "commit", sha: "earlier" },
+      richPreview: true,
+      diffHeadSHA: "head",
+      reviewThreads: [
+        makeReviewThread({ path: "source.md", body: "Source note" }),
+        makeReviewThread({ id: "copy", path: "copy.md", diff_head_sha: "head" }),
+      ],
+    });
+
+    await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy());
+    expect(screen.queryByText("Source note")).toBeNull();
+    expect(screen.getByText("On another version")).toBeTruthy();
+    expect(screen.getByText("Published review note").closest(".kit-markdown-diff__surface--unified")).toBeNull();
+  });
 
   it("keeps a stale review thread detached when its numeric line still exists", async () => {
     renderDiffFile(makeFile(), {

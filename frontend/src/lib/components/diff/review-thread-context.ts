@@ -8,7 +8,7 @@ export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
 
 export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 
-export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "unavailable";
+export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "another-version" | "unavailable";
 
 export function reviewThreadSnapshotState(
   thread: Pick<ReviewThread, "diff_head_sha">,
@@ -92,16 +92,22 @@ export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
   return thread.start_side?.toLowerCase() === "left" ? "left" : reviewThreadTargetSide(thread);
 }
 
-export function reviewThreadIsOutdated(
+export function reviewThreadVersionPlacement(
   thread: ReviewThread,
   diffHeadSHA: string | undefined,
   scope: DiffScope,
-): boolean {
-  if (scope.kind === "head") return reviewThreadSnapshotState(thread, diffHeadSHA) === "stale";
+): "outdated" | "another-version" | null {
+  const stale = reviewThreadSnapshotState(thread, diffHeadSHA) === "stale";
+  if (scope.kind === "head") return stale ? "outdated" : null;
   // Removed lines refer to the PR base, not the parent of the selected commits.
-  if (reviewThreadTargetSide(thread) === "left" || reviewThreadStartSide(thread) === "left") return true;
   const shownHead = scope.kind === "commit" ? scope.sha : scope.toSha;
-  return (thread.diff_head_sha || thread.commit_sha) !== shownHead;
+  if (
+    reviewThreadTargetSide(thread) === "right" &&
+    reviewThreadStartSide(thread) === "right" &&
+    (thread.diff_head_sha || diffHeadSHA) === shownHead
+  )
+    return null;
+  return stale ? "outdated" : "another-version";
 }
 
 export function reviewThreadTargetLine(thread: ReviewThread): number {

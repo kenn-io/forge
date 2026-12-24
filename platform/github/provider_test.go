@@ -21,3 +21,17 @@ func TestListMergeRequestReviewThreadsUsesPublishedComments(t *testing.T) {
 	require.Equal(t, "PRRC_2", threads[0].ProviderCommentID)
 	require.Equal(t, time.Date(2026, 5, 27, 17, 0, 0, 0, time.UTC), threads[0].CreatedAt)
 }
+
+func TestGithubReviewLineRangeUsesMatchingCommit(t *testing.T) {
+	thread := PullRequestReviewThread{Line: 17, OriginalLine: 11}
+	comment := PullRequestReviewThreadComment{CommitID: "head", OriginalCommitID: "original"}
+	current := GithubReviewLineRange(thread, comment)
+	require.Equal(t, 17, current.Line)
+	require.Equal(t, "head", current.DiffHeadSHA)
+
+	thread.Line = 0
+	original := GithubReviewLineRange(thread, comment)
+	require.Equal(t, 11, original.Line)
+	require.Equal(t, "original", original.DiffHeadSHA)
+	require.Equal(t, "original", original.CommitSHA)
+}

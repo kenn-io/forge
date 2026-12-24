@@ -1,0 +1,77 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { STORES_KEY } from "../../context.js";
+import ResponseList from "./ResponseList.svelte";
+
+interface Callbacks {
+  readonly onSuccess: () => void;
+  readonly onFailure: () => void;
+}
+
+describe("Roborev comment box", () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  // The drawer removes this box on the Log and Prompt tabs and mounts it again on Review.
+  function openReview(jobId: number, addComment = vi.fn()) {
+    cleanup();
+    render(ResponseList, {
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            roborevReview: {
+              getSelectedJobId: () => jobId,
+              getResponses: () => [],
+              isClosed: () => false,
+              addComment,
+            },
+          },
+        ],
+      ]),
+    });
+    return addComment;
+  }
+
+  const box = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Add a comment...");
+  const type = (value: string) => fireEvent.input(box(), { target: { value } });
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+  it("keeps each job's unsent text when the box is removed or another job is opened", async () => {
+    openReview(7);
+    await type("about job 7");
+
+    openReview(8);
+    expect(box().value).toBe("");
+    await type("about job 8");
+
+    openReview(7);
+    expect(box().value).toBe("about job 7");
+    openReview(8);
+    expect(box().value).toBe("about job 8");
+  });
+
+  it("puts a failed comment back and clears a sent one, even if the box was removed meanwhile", async () => {
+    const addComment = openReview(7);
+    await type("  please check this  ");
+    await send();
+    expect(addComment).toHaveBeenCalledWith(7, "please check this", expect.anything());
+    expect(box().disabled).toBe(true);
+
+    openReview(7, addComment);
+    expect(box().disabled).toBe(true);
+    (addComment.mock.calls[0]![2] as Callbacks).onFailure();
+    await waitFor(() => expect(box().value).toBe("  please check this  "));
+    expect(box().disabled).toBe(false);
+
+    await send();
+    (addComment.mock.calls[1]![2] as Callbacks).onSuccess();
+    await waitFor(() => expect(box().disabled).toBe(false));
+    expect(box().value).toBe("");
+    openReview(7);
+    expect(box().value).toBe("");
+  });
+});

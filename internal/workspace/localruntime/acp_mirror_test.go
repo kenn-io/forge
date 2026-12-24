@@ -146,13 +146,13 @@ func TestMirrorClaudeTaskNotification(t *testing.T) {
 func TestMirrorClaudeShellCommands(t *testing.T) {
 	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
 {"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
-{"type":"attachment","attachment":{"type":"queued_command","commandMode":"bash","origin":{"kind":"human"},"prompt":"pwd"}}
+{"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
 	require.Len(t, messages, 2)
 	assert.Equal(t, "!echo hello", messages[0].Text)
-	assert.Equal(t, "!pwd", messages[1].Text)
+	assert.Equal(t, "<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>", messages[1].Text)
 }
 
 func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.T) {

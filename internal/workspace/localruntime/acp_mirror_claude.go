@@ -60,14 +60,14 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 	case "user":
 		switch parsed.Origin.Kind {
 		case "":
-			applyClaudeUser(offset, parsed.Message.Content, "", transcript)
+			applyClaudeUser(offset, parsed.Message.Content, false, transcript)
 		case "human":
-			applyClaudeUser(offset, parsed.Message.Content, "prompt", transcript)
+			applyClaudeUser(offset, parsed.Message.Content, true, transcript)
 		}
 	case "attachment":
 		a := parsed.Attachment
-		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && (a.CommandMode == "prompt" || a.CommandMode == "bash") {
-			applyClaudeUser(offset, a.Prompt, a.CommandMode, transcript)
+		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt" {
+			applyClaudeUser(offset, a.Prompt, true, transcript)
 		}
 	case "assistant":
 		applyClaudeAssistant(offset, parsed.Message.ID, parsed.Message.Content, transcript)
@@ -86,7 +86,7 @@ func claudeBlocks(content jsontext.Value) ([]claudeContentBlock, string) {
 	return blocks, ""
 }
 
-func applyClaudeUser(offset int64, content jsontext.Value, mode string, transcript *acpMirrorTranscript) {
+func applyClaudeUser(offset int64, content jsontext.Value, literal bool, transcript *acpMirrorTranscript) {
 	blocks, text := claudeBlocks(content)
 	var textBuilder strings.Builder
 	textBuilder.WriteString(text)
@@ -102,13 +102,8 @@ func applyClaudeUser(offset int64, content jsontext.Value, mode string, transcri
 		}
 	}
 	text = textBuilder.String()
-	switch mode {
-	case "":
+	if !literal {
 		text = claudeUserText(text)
-	case "bash":
-		if text != "" {
-			text = "!" + text
-		}
 	}
 	if text == "" && len(images) == 0 {
 		return
@@ -127,8 +122,7 @@ func claudeUserText(text string) string {
 			return "!" + command
 		}
 	}
-	if strings.HasPrefix(text, "<bash-stdout>") && (strings.HasSuffix(text, "</bash-stdout>") || strings.HasSuffix(text, "</bash-stderr>")) ||
-		strings.HasPrefix(text, "<bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
+	if strings.HasPrefix(text, "<bash-stdout>") && strings.Contains(text, "</bash-stdout><bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>") {
 		return ""
 	}
 	name, ok := claudeTagged(text, "command-name")

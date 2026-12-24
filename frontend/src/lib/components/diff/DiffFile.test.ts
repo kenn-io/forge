@@ -636,6 +636,20 @@ describe("DiffFile", () => {
     }
   });
 
+  it("shows markdown front matter as YAML, not as a rule and a heading", async () => {
+    const page = "---\ntitle: Deploy\nweight: 2\n---\n\nBody.\n";
+    renderDiffFile(makeFile({ path: "docs/deploy.md", old_path: "docs/deploy.md" }), {
+      richPreview: true,
+      documents: { before: page, after: page },
+    });
+
+    await waitFor(() => {
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
+      expect(preview?.querySelector("pre")?.textContent).toContain("title: Deploy\nweight: 2");
+      expect(preview?.querySelector("hr, h2")).toBeNull();
+    });
+  });
+
   it("previews an added markdown file that has no old side", async () => {
     renderDiffFile(makeFile({ path: "NEW.md", old_path: "NEW.md", status: "added" }), {
       richPreview: true,

@@ -1844,7 +1844,6 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        if (mutationRef !== undefined && isIssueDetailShowingRef(mutationRef)) detailError = message;
         const details = providerMutationFailureDetails(failure);
         showFailure(message, details);
         invokeMutationFailure(callbacks.onFailure, message, details);

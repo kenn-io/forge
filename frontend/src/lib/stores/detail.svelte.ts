@@ -2801,7 +2801,6 @@ export function createDetailStore(opts: DetailStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        if (mutationRef !== undefined && isDetailShowingRef(mutationRef)) storeError = message;
         const details = providerMutationFailureDetails(failure);
         showFailure(message, details);
         invokeMutationFailure(callbacks.onFailure, message, details);

@@ -6,14 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
-	"golang.org/x/mod/semver"
 )
 
 const repoOverviewTimelineLimit = 30
@@ -112,7 +110,6 @@ func (s *Syncer) syncProviderRepoOverview(
 	cloneFetchOK bool,
 ) {
 	var selectedReleases []platform.Release
-	var latest platform.Release
 	releaseReader, err := s.releaseReaderFor(repo)
 	switch {
 	case err == nil:
@@ -123,7 +120,7 @@ func (s *Syncer) syncProviderRepoOverview(
 			)
 			return
 		}
-		selectedReleases, latest = displayPlatformReleases(releases, 3)
+		selectedReleases = displayPlatformReleases(releases, 3)
 	case !errors.Is(err, platform.ErrUnsupportedCapability):
 		slog.Warn("resolve repo release reader failed",
 			"repo", repo.Owner+"/"+repo.Name, "err", err,
@@ -136,8 +133,7 @@ func (s *Syncer) syncProviderRepoOverview(
 		overview.Releases = append(overview.Releases, repoReleaseFromPlatform(release))
 	}
 	if len(overview.Releases) > 0 {
-		release := repoReleaseFromPlatform(latest)
-		overview.LatestRelease = &release
+		overview.LatestRelease = &overview.Releases[0]
 	}
 
 	timelineTags := make([]string, 0, len(selectedReleases))
@@ -295,34 +291,21 @@ func displayTags(
 	return out
 }
 
-// Keep recent releases in publication order. If the newest stable tag is a
-// version, use the highest stable version for the comparison.
-func displayPlatformReleases(releases []platform.Release, limit int) ([]platform.Release, platform.Release) {
+func displayPlatformReleases(releases []platform.Release, limit int) []platform.Release {
 	if limit < 1 {
 		limit = 1
 	}
 	out := make([]platform.Release, 0, limit)
-	var latest platform.Release
-	var highest string
 	for _, release := range releases {
 		if release.TagName == "" {
 			continue
 		}
-		if len(out) < limit {
-			out = append(out, release)
-		}
-		if release.Prerelease {
-			continue
-		}
-		version := "v" + strings.TrimPrefix(release.TagName, "v")
-		if latest.TagName == "" || (semver.IsValid(highest) && semver.Compare(version, highest) > 0) {
-			latest, highest = release, version
+		out = append(out, release)
+		if len(out) == limit {
+			return out
 		}
 	}
-	if latest.TagName == "" && len(out) > 0 {
-		latest = out[0]
-	}
-	return out, latest
+	return out
 }
 
 func displayPlatformTags(tags []platform.Tag, limit int) []platform.Tag {

@@ -164,27 +164,6 @@ func TestSyncRepoOverviewDropsUnsafeGitHubLink(t *testing.T) {
 	assert.Equal(t, "https://github.com/owner/repo/releases/tag/v1", overview.Releases[1].URL)
 }
 
-func TestDisplayPlatformReleasesStableFallback(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		tags []string
-		want string
-	}{
-		{[]string{"v3.0.0-rc1", "v2.9.1"}, "v2.9.1"},
-		{[]string{"v2.0.0-rc1", "v3.0.0-rc1"}, "v2.0.0-rc1"},
-		{[]string{"2027.01.05", "2026.12.1"}, "2027.01.05"},
-		{[]string{"v1", "spring", "v2"}, "v2"},
-		{[]string{"v1.9.1-ee", "v2.0.0-ee", "v0.1.0"}, "v2.0.0-ee"},
-	} {
-		var releases []platform.Release
-		for _, tag := range tt.tags {
-			releases = append(releases, platform.Release{TagName: tag, Prerelease: strings.HasSuffix(tag, "-rc1")})
-		}
-		_, latest := displayPlatformReleases(releases, 3)
-		assert.Equal(t, tt.want, latest.TagName, tt.tags)
-	}
-}
-
 func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 	t.Parallel()
 	giteaReleases := map[string]string{"/api/v1/repos/team/widgets/releases": `[
@@ -193,24 +172,14 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 		{"id":1,"tag_name":"v1"}]`}
 	known := []string{"v0"}
 	for _, tt := range []struct {
-		name       string
-		kind       platform.Kind
-		responses  map[string]string
-		want       []string
-		wantURL    string
-		wantLatest string
+		name      string
+		kind      platform.Kind
+		responses map[string]string
+		want      []string
+		wantURL   string
 	}{
-		{
-			name: "gitea backports fill recent history", kind: platform.KindGitea,
-			want: []string{"v1.9.3", "v1.9.2", "v1.9.1"}, wantLatest: "1.10.0",
-			responses: map[string]string{"/api/v1/repos/team/widgets/releases": `[
- {"id":4,"tag_name":"v1.9.3"},
- {"id":3,"tag_name":"v1.9.2"},
- {"id":2,"tag_name":"v1.9.1"},
- {"id":1,"tag_name":"1.10.0"}]`},
-		},
-		{name: "gitea draft", kind: platform.KindGitea, responses: giteaReleases, want: []string{"v2", "v1"}, wantLatest: "v1"},
-		{name: "forgejo draft", kind: platform.KindForgejo, responses: giteaReleases, want: []string{"v2", "v1"}, wantLatest: "v1"},
+		{name: "gitea draft", kind: platform.KindGitea, responses: giteaReleases, want: []string{"v2", "v1"}},
+		{name: "forgejo draft", kind: platform.KindForgejo, responses: giteaReleases, want: []string{"v2", "v1"}},
 		{
 			name: "gitea tags fail", kind: platform.KindGitea, want: known,
 			responses: map[string]string{"/api/v1/repos/team/widgets/releases": `[]`},
@@ -303,11 +272,7 @@ func TestSyncProviderRepoOverviewVersions(t *testing.T) {
 				return
 			}
 			require.NotNil(overview.LatestRelease)
-			wantLatest := tt.wantLatest
-			if wantLatest == "" {
-				wantLatest = tt.want[0]
-			}
-			assert.Equal(t, wantLatest, overview.LatestRelease.TagName)
+			assert.Equal(t, tt.want[0], overview.LatestRelease.TagName)
 			assert.Equal(t, tt.wantURL, overview.LatestRelease.URL)
 		})
 	}

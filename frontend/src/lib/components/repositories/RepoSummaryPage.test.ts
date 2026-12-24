@@ -177,16 +177,16 @@ describe("RepoSummaryPage", () => {
             url: "https://github.com/acme/widgets/releases/tag/v2.8.1",
             target_commitish: "main",
             prerelease: false,
-            published_at: "2026-04-01T12:00:00Z",
+            published_at: "2026-04-15T12:00:00Z",
           },
           releases: [
             {
-              tag_name: "v2.7.1",
-              name: "Version 2.7.1",
-              url: "https://github.com/acme/widgets/releases/tag/v2.7.1",
+              tag_name: "v2.8.1",
+              name: "Version 2.8.1",
+              url: "https://github.com/acme/widgets/releases/tag/v2.8.1",
               target_commitish: "main",
               prerelease: false,
-              published_at: "2026-04-16T12:00:00Z",
+              published_at: "2026-04-15T12:00:00Z",
             },
             {
               tag_name: "v2.8.0",
@@ -245,13 +245,12 @@ describe("RepoSummaryPage", () => {
     expect(repoLink.getAttribute("href")).toBe("https://github.com/acme/widgets");
     expect(repoLink.getAttribute("target")).toBe("_blank");
     expect(screen.getAllByText("Open PRs").length).toBeGreaterThan(1);
-    expect(screen.getAllByText("v2.8.1")).toHaveLength(2);
+    expect(screen.getByText("v2.8.1")).toBeTruthy();
     expect(screen.getByText("8 commits")).toBeTruthy();
     expect(screen.getByText("Investigate repo summary card")).toBeTruthy();
     expect(screen.getByTitle("alice").querySelector("img")?.getAttribute("src")).toContain(
       "https://github.com/alice.png?size=40",
     );
-    expect(screen.getByRole("button", { name: "Release v2.8.1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Release v2.8.0" })).toBeTruthy();
 
     const commitDot = screen.getByRole("button", {

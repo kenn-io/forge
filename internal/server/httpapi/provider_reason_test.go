@@ -171,13 +171,15 @@ func TestProviderRateLimitRefusals(t *testing.T) {
 
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://api.github.com/repos/o/r/issues", nil)
 	resp := &http.Response{Request: req, StatusCode: http.StatusForbidden}
+	retryAfter := time.Hour
 	for _, err := range []error{
-		&gh.RateLimitError{Response: resp, Message: "API rate limit of 60 still exceeded until noon, not making remote request."},
-		&gh.AbuseRateLimitError{Response: resp, Message: "API secondary rate limit exceeded until noon, not making remote request."},
+		&gh.RateLimitError{Response: resp, Rate: gh.Rate{Reset: gh.Timestamp{Time: time.Now().Add(retryAfter)}}, Message: "API rate limit of 60 still exceeded until noon, not making remote request."},
+		&gh.AbuseRateLimitError{Response: resp, RetryAfter: &retryAfter, Message: "API secondary rate limit exceeded until noon, not making remote request."},
 	} {
 		assert.Empty(t, ProviderReason(err))
 		p := ProviderMutationProblem(err, "github", "github.com", "the merge").(*ProblemError)
-		assert.NotEqual(t, CodeMutationOutcomeUnknown, p.Code)
+		assert.Equal(t, CodeRateLimited, p.Code)
+		assert.NotEmpty(t, p.Details["retryAfter"])
 		assert.Equal(t, "The merge failed because GitHub's rate limit was reached. Wait before trying again.", p.Detail)
 		assert.Equal(t, err.Error(), p.Details["providerError"])
 	}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"github.com/ktrysmt/go-bitbucket"
@@ -102,6 +103,17 @@ func githubRateLimited(err error) bool {
 	}
 	_, ok := errors.AsType[*gh.AbuseRateLimitError](err)
 	return ok
+}
+
+func githubRetryAt(err error) *time.Time {
+	if e, ok := errors.AsType[*gh.RateLimitError](err); ok && !e.Rate.Reset.IsZero() {
+		return &e.Rate.Reset.Time
+	}
+	if e, ok := errors.AsType[*gh.AbuseRateLimitError](err); ok && e.RetryAfter != nil {
+		retryAt := time.Now().Add(*e.RetryAfter)
+		return &retryAt
+	}
+	return nil
 }
 
 func githubRateLimitReason(resp *http.Response, message string) string {

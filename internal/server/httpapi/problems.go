@@ -692,6 +692,9 @@ func ProviderCallProblemWithDetail(
 			return mapped
 		}
 	}
+	if githubRateLimited(err) {
+		return RateLimited(provider, host, githubRetryAt(err))
+	}
 	if detail == "" {
 		detail = err.Error()
 	}

@@ -51,8 +51,17 @@ func TestRoborevHeadVerdictFiltersAndRows(t *testing.T) {
 			{eventType: "issue_comment", body: combined("**Reviewers:** reviewer completed.\n\n**Verdict:** Changes require fixes before merge.")},
 		}, want: "findings"},
 		{name: "mixed individual reviews", comments: []comment{
-			{eventType: "issue_comment", body: combined("> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (pass)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (fail)\n\n**Verdict:** Changes require fixes before merge.")},
-		}, want: "findings"},
+			{eventType: "issue_comment", body: combined("> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\n**Verdict:** Changes require fixes before merge.")},
+		}},
+		{name: "failed individual review", comments: []comment{
+			{eventType: "issue_comment", body: combined("> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (failed)\n\nReview failed.")},
+		}},
+		{name: "plain individual finding", comments: []comment{
+			{eventType: "issue_comment", body: combined("> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\nMissing input validation.")},
+		}},
+		{name: "code block in passing review", comments: []comment{
+			{eventType: "issue_comment", body: combined("**Verdict:** No fixes needed before merge.\n\n### Low\n\n- Example:\n\n```\n**Verdict:** Changes require fixes before merge.\n```")},
+		}, want: "clean"},
 		{name: "mid-line quote", comments: []comment{
 			{eventType: "issue_comment", body: combined("- The parser reads **Verdict:** Changes require fixes before merge.")},
 		}},

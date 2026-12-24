@@ -63,20 +63,20 @@ function providerVerdict(
   title: string,
   body: string,
 ): Pick<ProviderTimelineEntry, "verdict" | "findings" | "verdictStated"> {
-  if (/^\*\*Verdict:\*\* Changes require fixes before merge\./m.test(body)) {
+  const line = /^(?:### |\*\*Verdict:\*\*).*/m.exec(body)?.[0] ?? "";
+  if (/^\*\*Verdict:\*\* Changes require fixes before merge\./.test(line)) {
     return { verdict: "findings", findings: null, verdictStated: true };
   }
-  const findings = FINDINGS_VERDICT.exec(body);
+  const findings = FINDINGS_VERDICT.exec(line);
   if (findings) {
     const omitted = OMITTED_FINDINGS.exec(body);
-    // The verdict line counts only the findings shown, so omitted ones make the totals differ.
     return {
       verdict: "findings",
       findings: Number(findings[1]) + (omitted ? Number(omitted[1]) : 0),
       verdictStated: omitted === null,
     };
   }
-  if (CLEAN_VERDICT.test(body)) return { verdict: "clean", findings: 0, verdictStated: true };
+  if (CLEAN_VERDICT.test(line)) return { verdict: "clean", findings: 0, verdictStated: true };
   if (title === "Pass" || title.startsWith("Review Passed")) {
     return { verdict: "clean", findings: 0, verdictStated: false };
   }

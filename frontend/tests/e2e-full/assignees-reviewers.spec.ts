@@ -51,7 +51,7 @@ test.describe("assignee and reviewer editing", () => {
 
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/assignees`,
       );
       await page.getByRole("menuitemcheckbox", { name: /bob/i }).click();
@@ -86,10 +86,9 @@ test.describe("assignee and reviewer editing", () => {
         "https://github.com/carol.png?size=40",
       );
 
-      // Removing the only requested reviewer issues a PUT with an empty set.
       const removeResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/reviewers`,
       );
       await page.getByRole("menuitemcheckbox", { name: /carol/i }).click();
@@ -99,7 +98,7 @@ test.describe("assignee and reviewer editing", () => {
       // Requesting a fresh reviewer adds them to the set.
       const requestResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/reviewers`,
       );
       await page.getByRole("menuitemcheckbox", { name: /bob/i }).click();
@@ -138,7 +137,7 @@ test.describe("assignee and reviewer editing", () => {
       // entry; the provider accepts it and the chip reflects it.
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/assignees`,
       );
       await page.getByRole("menuitemcheckbox", { name: /add .zed./i }).click();
@@ -158,7 +157,7 @@ test.describe("assignee and reviewer editing", () => {
 
       const reviewerUpdateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/reviewers`,
       );
       await page.getByRole("menuitemcheckbox", { name: /add .quill./i }).click();
@@ -190,7 +189,7 @@ test.describe("assignee and reviewer editing", () => {
 
       const failedUpdate = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/pulls/github/acme/widgets/1/assignees`,
       );
       await page.getByRole("menuitemcheckbox", { name: /add .ghost./i }).click();
@@ -219,7 +218,7 @@ test.describe("assignee and reviewer editing", () => {
 
       const mutationRequests: string[] = [];
       page.on("request", (request) => {
-        if (request.method() === "PUT" && /\/(assignees|reviewers)$/.test(request.url())) {
+        if (request.method() === "PATCH" && /\/(assignees|reviewers)$/.test(request.url())) {
           mutationRequests.push(request.url());
         }
       });
@@ -289,7 +288,7 @@ test.describe("assignee and reviewer editing", () => {
 
       const updateResponse = page.waitForResponse(
         (response) =>
-          response.request().method() === "PUT" &&
+          response.request().method() === "PATCH" &&
           response.url() === `${baseURL}/api/v1/issues/github/acme/widgets/10/assignees`,
       );
       await page.getByRole("menuitemcheckbox", { name: /alice/i }).click();

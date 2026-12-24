@@ -35,7 +35,7 @@ import (
 // TestACPHostHelper runs a shared agent host for the tests below, which also
 // share its fixture agent.
 func TestACPHostHelper(t *testing.T) {
-	if os.Getenv("KENN_FORGE_ACP_HOST_FIXTURE") != "1" {
+	if !helperInvocation("^TestACPHostHelper$") {
 		return
 	}
 	acpSharedAgents = append(acpSharedAgents, "forge-shared-fixture")
@@ -176,7 +176,7 @@ func TestACPSharedAgentHelper(t *testing.T) {
 }
 
 // sharedACPChats launches a chat per worktree on an agent that shares hosts.
-func sharedACPChats(t *testing.T, worktrees ...string) (*Manager, string, map[string]SessionInfo, chan SessionInfo) {
+func sharedACPChats(t *testing.T, env map[string]string, worktrees ...string) (*Manager, string, map[string]SessionInfo, chan SessionInfo) {
 	t.Helper()
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -184,7 +184,7 @@ func sharedACPChats(t *testing.T, worktrees ...string) (*Manager, string, map[st
 	// macOS temp dirs sit under the /var -> /private/var symlink.
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	manager, exits := sharedACPManager(t, dir, executable, executable)
+	manager, exits := sharedACPManager(t, dir, executable, executable, env)
 	chats := make(map[string]SessionInfo)
 	for _, name := range worktrees {
 		chats[name] = launchSharedACPChat(t, manager, dir, name)
@@ -194,11 +194,14 @@ func sharedACPChats(t *testing.T, worktrees ...string) (*Manager, string, map[st
 
 // sharedACPManager runs shared hosts from the test binary at host and the
 // fixture agent from the test binary at agent.
-func sharedACPManager(t *testing.T, dir, host, agent string) (*Manager, chan SessionInfo) {
+func sharedACPManager(t *testing.T, dir, host, agent string, env map[string]string) (*Manager, chan SessionInfo) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_ACP_SHARED_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_HOST_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
+	if env == nil {
+		env = make(map[string]string)
+	}
+	env["KENN_FORGE_ACP_SHARED_FIXTURE"] = "1"
+	env["KENN_FORGE_LOCALRUNTIME_HELPER"] = "1"
+	env["KENN_FORGE_ACP_CONTINUE_DIR"] = dir
 	exits := make(chan SessionInfo, 8)
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir:     filepath.Join(dir, "state", "acp"),
@@ -206,7 +209,7 @@ func sharedACPManager(t *testing.T, dir, host, agent string) (*Manager, chan Ses
 		ACPHostCommand:     []string{host, "-test.run=^TestACPHostHelper$", "--"},
 		ACPHostIdleTimeout: 200 * time.Millisecond, //nolint:kennlint // deadlinetest: TestACPChatsShareOneAgentHost asserts the host exits after the idle timeout.
 		OnSessionExit:      func(info SessionInfo) { exits <- info },
-		Targets:            ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{agent, "-test.run=^TestACPSharedAgentHelper$"}}}, nil, nil),
+		Targets:            ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: env, Command: []string{agent, "-test.run=^TestACPSharedAgentHelper$"}}}, nil, nil),
 	})
 	return manager, exits
 }
@@ -254,7 +257,8 @@ func askACPChat(t *testing.T, manager *Manager, info SessionInfo) string {
 // worktree. Stopping a chat closes only its session; losing the agent parks
 // the other chat, which reloads its session on a new host.
 func TestACPChatsShareOneAgentHost(t *testing.T) {
-	manager, dir, chats, exits := sharedACPChats(t, "alpha", "bravo")
+	t.Parallel()
+	manager, dir, chats, exits := sharedACPChats(t, nil, "alpha", "bravo")
 	assert := assert.New(t)
 	assert.Len(agentLogLines(t, dir, "start "), 1, "both chats share one agent process")
 	for name, info := range chats {
@@ -289,6 +293,8 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(SessionStatusParked, parked.Status, "losing the shared agent parks its chats")
 	assert.False(manager.Exited(chats["bravo"].Key))
+	saved := savedACPSession(t, manager, parked.Key)
+	assert.Contains(saved.State.AgentExit, "signal: killed")
 
 	bravo := chats["bravo"]
 	require.Eventually(t, func() bool {
@@ -310,8 +316,8 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 
 // An agent not known to keep sessions apart serves one chat per process.
 func TestACPUnsharedAgentRunsAProcessPerChat(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_SHARED_NAME", "unknown-agent")
-	manager, dir, chats, _ := sharedACPChats(t, "alpha", "bravo")
+	t.Parallel()
+	manager, dir, chats, _ := sharedACPChats(t, map[string]string{"KENN_FORGE_ACP_SHARED_NAME": "unknown-agent"}, "alpha", "bravo")
 	// Session IDs name the agent process that created them.
 	created := agentLogLines(t, dir, "new ")
 	require.Len(t, created, 2)
@@ -328,13 +334,14 @@ func TestACPUnsharedAgentRunsAProcessPerChat(t *testing.T) {
 // Hosts outlive the daemon, so a rebuilt Forge keeps the warm host: only a
 // new host protocol or a changed agent starts another.
 func TestACPHostOutlivesForgeRebuildsButNotProtocolOrAgentChanges(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	dir := t.TempDir()
 	host, agent := filepath.Join(dir, "forge"), filepath.Join(dir, "agent")
 	copyExecutable(t, executable, host)
 	copyExecutable(t, executable, agent)
-	manager, _ := sharedACPManager(t, dir, host, agent)
+	manager, _ := sharedACPManager(t, dir, host, agent, nil)
 	launchSharedACPChat(t, manager, dir, "alpha")
 	require.Len(t, agentLogLines(t, dir, "start "), 1)
 
@@ -618,15 +625,15 @@ func TestACPHostClosesASessionCreatedForADisconnectedChat(t *testing.T) {
 // no session open in the agent, so its next start loads the same session
 // instead of finding it in use.
 func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_SHARED_LOAD_DELAY", "1s")
-	manager, dir, _, _ := sharedACPChats(t)
-	executable, err := os.Executable()
+	t.Parallel()
+	manager, dir, _, _ := sharedACPChats(t, map[string]string{"KENN_FORGE_ACP_SHARED_LOAD_DELAY": "1s"})
+	target, err := manager.target("chat")
 	require.NoError(t, err)
-	command := []string{executable, "-test.run=^TestACPSharedAgentHelper$"}
+	command, env := target.Command, target.Env
 	strip := manager.currentStripEnvVars()
 	// An idle chat keeps the host running, so the abandoned start below
 	// spends its time on the load alone.
-	idle, _, err := manager.dialACPHost(t.Context(), command, strip, nil)
+	idle, _, err := manager.dialACPHost(t.Context(), command, strip, env)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = idle.Close() })
 	saved := &acpSavedSession{SessionID: "saved", LoadSession: true}
@@ -636,7 +643,7 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 	defer cancel()
 	failed := make(chan error, 1)
 	go func() {
-		_, err := manager.startACPAgent(abandoned, command, dir, strip, nil, saved, nil)
+		_, err := manager.startACPAgent(abandoned, command, dir, strip, env, saved, nil)
 		failed <- err
 	}()
 	require.Eventually(t, func() bool { return len(agentLogLines(t, dir, "load ")) == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -644,7 +651,7 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 	require.ErrorIs(t, <-failed, context.Canceled)
 	require.Empty(t, agentLogLines(t, dir, "loaded "), "the start gave up during its load")
 
-	retry, err := manager.startACPAgent(t.Context(), command, dir, strip, nil, saved, nil)
+	retry, err := manager.startACPAgent(t.Context(), command, dir, strip, env, saved, nil)
 	require.NoError(t, err, "agent log: %v", agentLog(t, dir))
 	require.Len(t, agentLogLines(t, dir, "start "), 1, "the retry loads the session on the shared host, not in an agent of its own")
 	var pid int
@@ -688,12 +695,48 @@ func TestACPHostDisconnectKeepsAReloadedSession(t *testing.T) {
 	assert.Empty(t, toAgent.String(), "the session is neither cancelled nor closed")
 }
 
+// A chat that stopped reading holds up neither the other chats' exit notice
+// nor the closing of their connections.
+func TestACPHostAgentExitSkipsAChatThatStoppedReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &acpHost{owners: make(map[*acpHostOwner]struct{})}
+		stuckChat, stuckHost := net.Pipe()
+		healthyChat, healthyHost := net.Pipe()
+		host.owners[&acpHostOwner{conn: stuckHost}] = struct{}{}
+		host.owners[&acpHostOwner{conn: healthyHost}] = struct{}{}
+		received := make(chan string, 1)
+		go func() {
+			data, _ := io.ReadAll(healthyChat)
+			received <- string(data)
+		}()
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			host.agentExited("exit status 1")
+		}()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case <-exited:
+		default:
+			assert.Fail(t, "the exit notice is still blocked on the chat that stopped reading")
+			// Unblock it so the bubble can end.
+			_ = stuckChat.Close()
+			<-exited
+		}
+		_, err := stuckHost.Write([]byte("x"))
+		require.ErrorIs(t, err, io.ErrClosedPipe, "the stuck chat's connection closes")
+		assert.Contains(t, <-received, "exit status 1", "the healthy chat gets its notice and then EOF")
+		_ = stuckChat.Close()
+	})
+}
+
 // An agent's configured environment reaches its process over Forge's
 // credential stripping, and agents that differ only in environment never
 // share a host.
 func TestACPAgentEnvReachesTheAgentAndKeepsHostsApart(t *testing.T) {
 	t.Setenv("KENN_FORGE_ACP_SHARED_FIXTURE", "1")
-	t.Setenv("KENN_FORGE_ACP_HOST_FIXTURE", "1")
 	t.Setenv("GITHUB_TOKEN", "inherited")
 	dir := t.TempDir()
 	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)

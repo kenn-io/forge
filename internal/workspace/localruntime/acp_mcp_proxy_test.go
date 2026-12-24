@@ -18,10 +18,8 @@ import (
 )
 
 func TestACPMCPRebindsAfterDaemonRestart(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	firstUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +32,7 @@ func TestACPMCPRebindsAfterDaemonRestart(t *testing.T) {
 		_, _ = io.WriteString(w, "first daemon")
 	}))
 	t.Cleanup(firstUpstream.Close)
-	options := withTestPtyOwnerRuntime(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), AgentMCPURL: firstUpstream.URL + "/agent-mcp", AgentMCPToken: "first-token", Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)})
+	options := withTestPtyOwnerRuntime(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), AgentMCPURL: firstUpstream.URL + "/agent-mcp", AgentMCPToken: "first-token", Targets: ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)})
 	first := newACPTestManager(t, options)
 	info, err := first.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)
@@ -99,14 +97,12 @@ func TestACPMCPRebindsAfterDaemonRestart(t *testing.T) {
 }
 
 func TestACPWithoutForgeToolsDoesNotReceiveCredentials(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(err)
-	options := withTestPtyOwnerRuntime(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), ParkedDir: filepath.Join(dir, "parked"), AgentMCPURL: "http://127.0.0.1:1/mcp", AgentMCPToken: "must-not-reach-agent", Targets: ResolveLaunchTargets([]config.Agent{{Key: "limited", Protocol: "acp", DisableForgeTools: true, Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)})
+	options := withTestPtyOwnerRuntime(t, Options{ACPSessionsDir: filepath.Join(dir, "acp"), ParkedDir: filepath.Join(dir, "parked"), AgentMCPURL: "http://127.0.0.1:1/mcp", AgentMCPToken: "must-not-reach-agent", Targets: ResolveLaunchTargets([]config.Agent{{Key: "limited", Protocol: "acp", Env: acpFixtureEnv(dir, nil), DisableForgeTools: true, Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil)})
 	first := newACPTestManager(t, options)
 	info, err := first.Launch(t.Context(), "workspace", dir, "limited")
 	require.NoError(err)

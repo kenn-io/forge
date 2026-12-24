@@ -459,8 +459,8 @@ export function createJobsStore(opts: JobsStoreOptions) {
   }
 
   function setRepoBranchFilter(repo: string | undefined, branch: string | undefined): void {
-    filterRepo = repo;
-    filterBranch = branch;
+    if (filterBranch !== branch) [jobs, selectedJobId] = [[], undefined];
+    [filterRepo, filterBranch] = [repo, branch];
   }
 
   function setSortColumn(col: SortColumn): void {

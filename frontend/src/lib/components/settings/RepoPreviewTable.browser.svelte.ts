@@ -16,10 +16,31 @@ const rows: RepoImportRow[] = ["api", "web", "worker"].map((name) => ({
   private: false,
   fork: false,
   pushed_at: "2026-07-15T12:00:00Z",
+  never_pushed: false,
   already_configured: false,
 }));
 
 const sort: SortState = { field: "name", direction: "asc" };
+
+function tableProps(rows: RepoImportRow[]) {
+  return {
+    rows,
+    selected: new Set<string>(),
+    filterText: "",
+    statusFilter: "all" as const,
+    hideForks: false,
+    hidePrivate: false,
+    sort,
+    onFilterText: () => {},
+    onStatusFilter: () => {},
+    onHideForks: () => {},
+    onHidePrivate: () => {},
+    onSort: () => {},
+    onToggle: () => {},
+    onSelectVisible: () => {},
+    onDeselectVisible: () => {},
+  };
+}
 
 describe("RepoPreviewTable (browser)", () => {
   it("forwards Shift-click so the caller can select the visible range", async () => {
@@ -27,18 +48,8 @@ describe("RepoPreviewTable (browser)", () => {
     let anchorKey: string | null = null;
 
     const props = () => ({
-      rows,
+      ...tableProps(rows),
       selected,
-      filterText: "",
-      statusFilter: "all" as const,
-      hideForks: false,
-      hidePrivate: false,
-      sort,
-      onFilterText: () => {},
-      onStatusFilter: () => {},
-      onHideForks: () => {},
-      onHidePrivate: () => {},
-      onSort: () => {},
       onToggle: (row: RepoImportRow, checked: boolean, shiftKey: boolean) => {
         const clickedKey = rowKey(row);
         if (shiftKey) {
@@ -52,8 +63,6 @@ describe("RepoPreviewTable (browser)", () => {
         else selected.delete(clickedKey);
         anchorKey = clickedKey;
       },
-      onSelectVisible: () => {},
-      onDeselectVisible: () => {},
     });
 
     const { rerender } = await render(RepoPreviewTable, { props: props() });
@@ -70,5 +79,26 @@ describe("RepoPreviewTable (browser)", () => {
     for (const row of rows) {
       await expect.element(page.getByRole("checkbox", { name: `Select ${row.repo_path}` })).toBeChecked();
     }
+  });
+
+  it("labels only private repositories", async () => {
+    const previewRows: RepoImportRow[] = rows.slice(0, 2).map((row) => ({
+      ...row,
+      provider: "gitlab",
+      platform_host: "gitlab.com",
+      private: row.name === "web",
+      pushed_at: null,
+      never_pushed: row.name === "api",
+    }));
+    await render(RepoPreviewTable, { props: tableProps(previewRows) });
+
+    await expect.element(page.getByRole("row", { name: /acme\/web/ }).getByText("Private")).toBeVisible();
+    await expect
+      .element(page.getByRole("row", { name: /acme\/api/ }).getByText(/Public|Private/))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("row", { name: /acme\/api/ }).getByText("Never pushed")).toBeVisible();
+    await expect
+      .element(page.getByRole("row", { name: /acme\/web/ }).getByText("Never pushed"))
+      .not.toBeInTheDocument();
   });
 });

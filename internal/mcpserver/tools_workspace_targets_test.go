@@ -17,6 +17,7 @@ import (
 )
 
 func TestWorkspaceTargetUsesACPScopeOverHTTP(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	calls := 0
 	var lookups atomic.Int32
@@ -64,6 +65,7 @@ func TestWorkspaceTargetUsesACPScopeOverHTTP(t *testing.T) {
 }
 
 func TestWorkspaceTargetAcceptsTerminalWorkspaceID(t *testing.T) {
+	t.Parallel()
 	repo := testRepository()
 	repo.Provider = "bitbucket"
 	repo.PlatformHost = "bitbucket.org"
@@ -88,6 +90,7 @@ func TestWorkspaceTargetAcceptsTerminalWorkspaceID(t *testing.T) {
 }
 
 func TestWorkspaceTargetsListPreservesRepositoryKeys(t *testing.T) {
+	t.Parallel()
 	cloudRepo := testRepository()
 	cloudRepo.Provider = "bitbucket"
 	cloudRepo.PlatformHost = "bitbucket.org"
@@ -112,6 +115,7 @@ func TestWorkspaceTargetsListPreservesRepositoryKeys(t *testing.T) {
 }
 
 func TestWorkspaceKataToolFollowsAvailabilityOverHTTP(t *testing.T) {
+	t.Parallel()
 	var available atomic.Bool
 	calls := 0
 	s := newMCPTestServer(t, &fakeBackend{
@@ -153,6 +157,7 @@ func TestWorkspaceKataToolFollowsAvailabilityOverHTTP(t *testing.T) {
 }
 
 func TestWorkspaceLookupMCP(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	const tool = "kenn_forge_list_workspace_targets"

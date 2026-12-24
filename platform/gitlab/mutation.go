@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 	"go.kenn.io/forge/platform"
@@ -432,9 +431,8 @@ func (c *Client) EditIssueContent(
 // race window remains between the check and the note).
 //
 // GitLab approvals carry no body, so a non-empty body is posted as a
-// regular MR note before approving; the synthesized approval event keeps
-// an empty body because the note is synced into the timeline as its own
-// comment. If approval fails after the note was posted, the error says so
+// regular MR note before approving. Sync imports both notes from GitLab.
+// If approval fails after the note was posted, the error says so
 // explicitly — a retry repeats the comment, which is preferable to
 // re-approving first since GitLab rejects duplicate approvals by the same
 // user. GitLab has no native "request changes" review state, so only
@@ -446,13 +444,13 @@ func (c *Client) ApproveMergeRequest(
 	body string,
 	expectedHeadSHA string,
 ) (platform.MergeRequestEvent, error) {
-	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
+	pid, _, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
 
-	comment := strings.TrimSpace(body)
-	if expectedHeadSHA != "" && comment != "" {
+	hasComment := strings.TrimSpace(body) != ""
+	if expectedHeadSHA != "" && hasComment {
 		current, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
 		if err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request", err)
@@ -468,11 +466,11 @@ func (c *Client) ApproveMergeRequest(
 	}
 
 	notePosted := false
-	if comment != "" {
+	if hasComment {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
 			int64(number),
-			&gitlab.CreateMergeRequestNoteOptions{Body: &comment},
+			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
 			gitlab.WithContext(ctx),
 		); err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request_comment", err)
@@ -480,14 +478,7 @@ func (c *Client) ApproveMergeRequest(
 		notePosted = true
 	}
 
-	approvals, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
-		pid,
-		int64(number),
-		&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(expectedHeadSHA)},
-		gitlab.WithContext(ctx),
-	)
-	if err != nil {
-		mapped := mapGitLabMutationError(c.host, "approve_merge_request", expectedHeadSHA, err)
+	if mapped := c.approve(ctx, pid, number, expectedHeadSHA); mapped != nil {
 		if notePosted {
 			// The note side effect must survive problem mapping so the
 			// client knows a retry repeats the comment.
@@ -495,39 +486,33 @@ func (c *Client) ApproveMergeRequest(
 				platformErr.Hint = "the review comment was already posted; retrying will repeat it"
 			}
 			return platform.MergeRequestEvent{}, fmt.Errorf(
-				"review comment was posted but the approval failed; retrying will repeat the comment: %w",
+				"review comment was posted, then the approve request returned an error; retrying will repeat the comment: %w",
 				mapped,
 			)
 		}
 		return platform.MergeRequestEvent{}, mapped
 	}
 
-	author := c.currentUsername(ctx)
-	createdAt := time.Now().UTC()
-	if approvals != nil && approvals.UpdatedAt != nil {
-		createdAt = approvals.UpdatedAt.UTC()
-	}
-	return platform.MergeRequestEvent{
-		Repo:               normalizedRef,
-		MergeRequestNumber: number,
-		EventType:          "review",
-		Author:             author,
-		Summary:            "approved",
-		CreatedAt:          createdAt,
-		DedupeKey:          noteDedupeKey(normalizedRef, "mr", number, "approval", author),
-	}, nil
+	return platform.MergeRequestEvent{}, nil
 }
 
-// currentUsername resolves the token's user for attribution of synthesized
-// approval events. Attribution is best effort: the approval itself has
-// already succeeded, so lookup failures degrade to an empty author rather
-// than failing the mutation.
-func (c *Client) currentUsername(ctx context.Context) string {
-	user, _, err := c.api.Users.CurrentUser(gitlab.WithContext(ctx))
-	if err != nil || user == nil {
-		return ""
+func (c *Client) approve(ctx context.Context, pid any, number int, sha string) error {
+	_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
+		pid, int64(number), &gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(sha)}, gitlab.WithContext(ctx),
+	)
+	if err == nil {
+		return nil
 	}
-	return user.Username
+	if gitlab.StatusCode(err) == http.StatusUnauthorized {
+		approvals, _, lookupErr := c.api.MergeRequestApprovals.GetConfiguration(pid, int64(number), gitlab.WithContext(ctx))
+		if lookupErr == nil && approvals != nil && approvals.UserHasApproved {
+			return &platform.Error{
+				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
+				Err: errors.New("you already approved this merge request"),
+			}
+		}
+	}
+	return mapGitLabMutationError(c.host, "approve_merge_request", sha, err)
 }
 
 func gitlabStateEvent(state string) (string, error) {

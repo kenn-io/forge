@@ -114,6 +114,8 @@ type publishDiffReviewDraftHostInput struct {
 	Body         struct {
 		Body   string `json:"body,omitempty"`
 		Action string `json:"action"`
+		// ExpectedHeadSHA: see publishDiffReviewDraftInput.
+		ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
 	}
 }
 

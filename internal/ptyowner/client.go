@@ -120,6 +120,9 @@ func (c *Client) Ensure(ctx context.Context, session, cwd string) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
+		return err
+	}
 	unlock, err := acquireStartLock(ctx, paths)
 	if err != nil {
 		return err
@@ -190,13 +193,12 @@ func (c *Client) Ensure(ctx context.Context, session, cwd string) error {
 	return c.waitReady(ctx, session, exited, &stdout, &stderr)
 }
 
+// acquireStartLock serializes starting an owner for the session with removing
+// the previous owner's files. The root directory must exist.
 func acquireStartLock(
 	ctx context.Context,
 	paths SessionPaths,
 ) (func(), error) {
-	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
-		return nil, err
-	}
 	lockPath := startLockPath(paths)
 	for {
 		file, err := os.OpenFile(

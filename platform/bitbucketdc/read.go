@@ -138,17 +138,23 @@ func (c *Client) ListMergeRequestEvents(context.Context, platform.RepoRef, int) 
 	return nil, platform.UnsupportedCapability(c.Platform(), c.host, "comments")
 }
 
+// ListTags returns up to the newest three tags for the repo overview.
 func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
 	path, err := c.repoPath(ref)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pages[branch](ctx, c, path+"/tags")
+	// MODIFICATION sorts by change, newest first. It is not documented as the
+	// time a tag was created, so a new tag on an old commit can sort low.
+	tags, err := request[page[branch]](ctx, c, http.MethodGet, path+"/tags?orderBy=MODIFICATION&limit=3", nil)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]platform.Tag, 0, len(rows))
-	for _, r := range rows {
+	if tags.Last == nil {
+		return nil, platform.ProviderContract(c.Platform(), c.host, "isLastPage", errors.New("missing page completion flag"))
+	}
+	out := make([]platform.Tag, 0, len(tags.Values))
+	for _, r := range tags.Values {
 		out = append(out, platform.Tag{Repo: ref, PlatformExternalID: r.ID, Name: r.DisplayID, SHA: r.LatestCommit})
 	}
 	return out, nil

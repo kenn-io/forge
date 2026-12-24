@@ -59,6 +59,8 @@ func NormalizeProject(host string, p *gitlab.Project) (platform.Repository, erro
 	return platform.Repository{
 		Ref:         ref,
 		Description: p.Description,
+		Fork:        p.ForkedFromProject != nil,
+		Empty:       p.EmptyRepo,
 		Private:     gitLabProjectPrivate(p.Visibility),
 		Archived:    p.Archived,
 		Features: platform.RepositoryFeatures{
@@ -168,7 +170,22 @@ func NormalizeDetailedMergeRequest(repo platform.RepoRef, mr *gitlab.MergeReques
 		out.HeadSHA = mr.DiffRefs.HeadSha
 	}
 	out.BaseSHA = mr.DiffRefs.BaseSha
+	// Storage keeps the last known count when a response has none, so only the
+	// final count is safe to record: a push could make an earlier one unknown.
+	if out.State == "merged" {
+		out.FilesChanged = exactChangesCount(mr.ChangesCount)
+	}
 	return out
+}
+
+// exactChangesCount returns nil for a count GitLab has not computed yet ("")
+// or has capped ("1000+").
+func exactChangesCount(raw string) *int {
+	count, err := strconv.ParseUint(raw, 10, 31)
+	if err != nil {
+		return nil
+	}
+	return new(int(count))
 }
 
 func detailedMRWorkInProgress(mr *gitlab.MergeRequest) bool {
@@ -292,6 +309,9 @@ func NormalizeIssue(repo platform.RepoRef, issue *gitlab.Issue) platform.Issue {
 		t := issue.ClosedAt.UTC()
 		out.ClosedAt = &t
 	}
+	if issue.ClosedBy != nil {
+		out.ClosedBy = issue.ClosedBy.Username
+	}
 	return out
 }
 
@@ -337,10 +357,7 @@ func NormalizeMergeRequestDiscussions(
 				continue
 			}
 			if note.System {
-				event, ok := normalizeMergeRequestSystemNote(repo, mrNumber, note)
-				if ok {
-					events = append(events, event)
-				}
+				events = append(events, normalizeMergeRequestSystemNote(repo, mrNumber, note)...)
 				continue
 			}
 			if note == root {
@@ -436,19 +453,20 @@ func NormalizeIssueRelatedMergeRequests(
 			observedAt = timeValue(mr.CreatedAt)
 		}
 		externalID := strconv.FormatInt(mr.ID, 10)
+		reference := fmt.Sprintf("%s!%d", sourcePath, mr.IID)
 		events = append(events, platform.IssueEvent{
 			Repo:               repo,
 			PlatformID:         mr.ID,
 			PlatformExternalID: externalID,
 			IssueNumber:        issueNumber,
 			EventType:          "cross_referenced",
-			Summary:            fmt.Sprintf("Referenced from %s#%d", sourcePath, mr.IID),
+			Summary:            "Referenced from " + reference,
 			MetadataJSON:       string(metadata),
 			CreatedAt:          observedAt,
 			DirectURL:          mr.WebURL,
 			DedupeKey: noteDedupeKey(
 				repo, "issue", issueNumber, "cross_reference",
-				fmt.Sprintf("%s!%d", sourcePath, mr.IID),
+				reference,
 			),
 		})
 	}
@@ -533,26 +551,51 @@ func normalizeMergeRequestSystemNote(
 	repo platform.RepoRef,
 	mrNumber int,
 	note *gitlab.Note,
-) (platform.MergeRequestEvent, bool) {
-	eventType, ok := gitLabAssignmentEventType(note.Body)
-	if !ok {
-		eventType, ok = gitLabLifecycleEventType(note.Body)
-		if !ok {
-			return platform.MergeRequestEvent{}, false
-		}
-	}
+) []platform.MergeRequestEvent {
 	externalID := strconv.FormatInt(note.ID, 10)
-	return platform.MergeRequestEvent{
+	event := platform.MergeRequestEvent{
 		Repo:               repo,
 		PlatformID:         note.ID,
 		PlatformExternalID: externalID,
 		MergeRequestNumber: mrNumber,
-		EventType:          eventType,
+		EventType:          "review",
 		Author:             note.Author.Username,
 		Summary:            strings.TrimSpace(note.Body),
 		CreatedAt:          timeValue(note.CreatedAt),
 		DedupeKey:          noteDedupeKey(repo, "mr", mrNumber, "system_note", externalID),
-	}, true
+	}
+	switch body := strings.ToLower(event.Summary); {
+	case body == "approved this merge request":
+		event.Summary = "approved"
+	case body == "unapproved this merge request":
+		event.Summary = "DISMISSED"
+	case strings.HasPrefix(body, "reset approvals from "):
+		// One note dismisses several reviews. Only the per-reviewer key is unique.
+		// Nobody submits a reset, so it isn't a review in activity or reports.
+		event.PlatformID = 0
+		event.EventType = "approval_reset"
+		event.Summary = ""
+		var events []platform.MergeRequestEvent
+		for _, field := range strings.FieldsFunc(note.Body, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if author, ok := strings.CutPrefix(field, "@"); ok && author != "" {
+				event.Author = author
+				event.PlatformExternalID = externalID + ":" + author
+				event.DedupeKey = noteDedupeKey(repo, "mr", mrNumber, "system_note", event.PlatformExternalID)
+				events = append(events, event)
+			}
+		}
+		return events
+	default:
+		eventType, ok := gitLabAssignmentEventType(note.Body)
+		if !ok {
+			eventType, ok = gitLabLifecycleEventType(note.Body)
+			if !ok {
+				return nil
+			}
+		}
+		event.EventType = eventType
+	}
+	return []platform.MergeRequestEvent{event}
 }
 
 func noteDirectURL(parentURL string, noteID int64) string {
@@ -661,6 +704,7 @@ func NormalizeRelease(repo platform.RepoRef, release *gitlab.Release) platform.R
 		PlatformExternalID: release.TagName,
 		TagName:            release.TagName,
 		Name:               release.Name,
+		URL:                release.Links.Self,
 		TargetCommitish:    release.Commit.ID,
 		CreatedAt:          timeValue(release.CreatedAt),
 	}

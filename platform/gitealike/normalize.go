@@ -40,6 +40,8 @@ func NormalizeRepository(
 	return platform.Repository{
 		Ref:         ref,
 		Description: repo.Description,
+		Fork:        repo.Fork,
+		Empty:       repo.Empty,
 		Private:     new(repo.Private),
 		Archived:    repo.Archived,
 		Features: platform.RepositoryFeatures{
@@ -272,6 +274,15 @@ func NormalizeMergeRequestEvents(
 		if review.State == "REQUEST_REVIEW" || review.State == "PENDING" {
 			continue
 		}
+		summary := review.State
+		switch {
+		case review.Dismissed:
+			summary = "DISMISSED"
+		case review.State == "REQUEST_CHANGES":
+			summary = "CHANGES_REQUESTED"
+		case review.State == "COMMENT":
+			summary = "COMMENTED"
+		}
 		externalID := strconv.FormatInt(review.ID, 10)
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
@@ -280,7 +291,7 @@ func NormalizeMergeRequestEvents(
 			MergeRequestNumber: number,
 			EventType:          "review",
 			Author:             review.User.UserName,
-			Summary:            review.State,
+			Summary:            summary,
 			Body:               review.Body,
 			CreatedAt:          review.Submitted.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "review", externalID),
@@ -736,4 +747,32 @@ func timePtr(t time.Time) *time.Time {
 	}
 	utc := t.UTC()
 	return &utc
+}
+
+// Reviews arrive oldest first. A new request clears the previous vote
+// unless the server still counts a rejection as official.
+func reviewDecision(reviews []ReviewDTO) string {
+	latest := make(map[string]ReviewDTO)
+	for _, review := range reviews {
+		switch user := review.User.UserName; review.State {
+		case "APPROVED", "REQUEST_CHANGES":
+			latest[user] = review
+		case "REQUEST_REVIEW":
+			if vote := latest[user]; !vote.Official || vote.State != "REQUEST_CHANGES" {
+				delete(latest, user)
+			}
+		}
+	}
+	decision := ""
+	for user, review := range latest {
+		switch {
+		case user == "" || review.Dismissed:
+			continue
+		case review.State == "REQUEST_CHANGES":
+			return "changes_requested"
+		case review.State == "APPROVED":
+			decision = "approved"
+		}
+	}
+	return decision
 }

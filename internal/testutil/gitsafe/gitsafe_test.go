@@ -75,6 +75,21 @@ func TestRunIsolatedMainKeepsGoDirectoriesOutOfIsolatedHome(t *testing.T) {
 
 // If a test that writes global Git config shares the package config, parallel
 // tests can observe or overwrite that setting.
+func TestPinGoDirectoriesRunsNoGoCommandOncePinned(t *testing.T) {
+	for _, name := range []string{"GOENV", "GOPATH", "GOMODCACHE", "GOCACHE"} {
+		require.NotEmpty(t, os.Getenv(name), "TestMain pins %s", name)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	require.NoError(t, PinGoDirectories())
+
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a go command writes telemetry under HOME")
+}
+
 func TestMutableRunnerKeepsGlobalWritesPrivate(t *testing.T) {
 	require := require.New(t)
 

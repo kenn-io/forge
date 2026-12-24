@@ -164,6 +164,7 @@ func (s *Syncer) launchClaimedRun(
 // worker pool. Extracted into a struct so runWorker can be a
 // directly testable method instead of an inline closure.
 type runState struct {
+	archived                []repoObservation // protected by errMu until workers finish
 	completed               *atomic.Int32
 	maxShown                *atomic.Int32
 	errMu                   *sync.Mutex
@@ -320,9 +321,10 @@ func (s *Syncer) runWorker(
 		slog.Info("syncing repo", "repo", repoName)
 		nativeResultKey := repoFailKey(repo)
 		s.nativeStackResults.Delete(nativeResultKey)
-		resolved := repo
+		observation := repoObservation{resolved: repo}
 		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
-		err := s.syncRepoResolving(repoCtx, repo, &resolved)
+		err := s.syncRepoResolving(repoCtx, repo, &observation)
+		resolved := observation.resolved
 		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
 			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
 		}
@@ -348,13 +350,11 @@ func (s *Syncer) runWorker(
 			}
 			s.recordRunError(state, repo, err, errStr)
 			recordWorkerTimeout(repoCtx, err)
-			// Each index is written by exactly one worker. The partial
-			// typing requires the whole error to be the partial failure:
-			// a partial joined with any other failure is hard.
-			state.results[item.index].Error = errStr
-			if partial, ok := ExclusivePartialSyncFailure(err); ok {
-				state.results[item.index].PartialFailure = partial
-			}
+			state.results[item.index].setError(err)
+		} else if resolved.Archived {
+			state.errMu.Lock()
+			state.archived = append(state.archived, observation)
+			state.errMu.Unlock()
 		}
 		// Latch the canceled flag if ctx was canceled during
 		// syncRepo. A misbehaving Client implementation can
@@ -392,6 +392,11 @@ func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 			s.onRepoSynced(result)
 		})
 	})
+}
+
+func (result *RepoSyncResult) setError(err error) {
+	result.Error = err.Error()
+	result.PartialFailure, _ = ExclusivePartialSyncFailure(err)
 }
 
 func syncErrorCodeFor(err error) SyncErrorCode {
@@ -666,7 +671,7 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
-	repos = s.reconcileArchivedRepos(
+	repos, archived := s.reconcileArchivedRepos(
 		ctx,
 		repos,
 		archivedEligibility,
@@ -845,6 +850,10 @@ dispatch:
 	}
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)
+		for _, repo := range append(archived, state.archived...) {
+			s.finishArchivedRepo(ctx, repo, state)
+		}
+		results = state.results
 		s.finishSyncPass(pass)
 	}
 
@@ -1053,6 +1062,9 @@ func prioritizeRepos(repos, priorityRepos []RepoRef) []RepoRef {
 	return out
 }
 
+// excludeArchivedRepos drops provider-archived repositories from a live sync
+// pass. Archived repos stay tracked in s.repos for archive collection and
+// API surfaces; only live polling skips them.
 func excludeArchivedRepos(repos []RepoRef) []RepoRef {
 	live := make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)

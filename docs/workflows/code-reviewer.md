@@ -83,7 +83,8 @@ In **Files**, select a line to draft an inline comment. When the provider
 supports native multiline ranges, you can also select a contiguous range.
 Drafts stay local until you publish the review. If the pull request head
 changes after you start a draft, Forge rejects the draft so comments cannot
-land on the wrong revision.
+land on the wrong revision. Text you had not added yet comes back when you
+select the same line number again, marked as written before the latest push.
 
 Unsent pull request title and body edits and review messages also stay saved
 per pull request across navigation and browser reloads once Forge has loaded

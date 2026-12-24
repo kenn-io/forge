@@ -72,8 +72,8 @@ type WorklistItemState struct {
 	CommentCount   int
 	CIStatus       string
 	ReviewDecision string
-	// LastActivityAt is provider time. A snapshot also covers the newest
-	// comment or reopen stored by then, which can be ahead of the row.
+	// LastActivityAt includes the latest stored issue comment, inline comment,
+	// written review, or reopen, even if the provider row is older.
 	LastActivityAt *time.Time
 	// MergeQueued reports that an open pull request is in its provider merge
 	// queue. Only live state sets it; a queued item counts as merged until
@@ -298,6 +298,12 @@ func worklistHandledMarksTx(
 	return marks, nil
 }
 
+// Match strings.TrimSpace's Unicode White_Space set in SQLite.
+const worklistWhitespace = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+const worklistPRReplySQL = `(e.event_type IN ('issue_comment', 'review_comment') OR
+    (e.event_type = 'review' AND trim(e.body, '` + worklistWhitespace + `') <> ''))`
+
 func insertWorklistItemTx(
 	ctx context.Context, tx *sql.Tx, worklistID int64, position int,
 	item WorklistItemParams, now time.Time, handledAt *time.Time,
@@ -310,7 +316,7 @@ func insertWorklistItemTx(
 		       p.review_decision,
 		       MAX(p.last_activity_at, COALESCE((
 		           SELECT MAX(e.created_at) FROM forge_mr_events e
-		            WHERE e.merge_request_id = p.id AND e.event_type IN ('issue_comment', 'reopened')
+		            WHERE e.merge_request_id = p.id AND (e.event_type = 'reopened' OR ` + worklistPRReplySQL + `)
 		       ), p.last_activity_at)), ?
 		  FROM forge_merge_requests p
 		 WHERE p.repo_id = ? AND p.number = ?
@@ -635,7 +641,7 @@ func (d *DB) listWorklistItems(
 		             WHERE e.issue_id = i.id AND e.event_type = 'reopened'
 		               AND e.created_at > wi.snap_last_activity_at)) AS reopened,
 		       (SELECT COUNT(*) FROM forge_mr_events e
-		         WHERE e.merge_request_id = p.id AND e.event_type = 'issue_comment'
+		         WHERE e.merge_request_id = p.id AND `+worklistPRReplySQL+`
 		           AND e.created_at > wi.snap_last_activity_at)
 		       + (SELECT COUNT(*) FROM forge_issue_events e
 		           WHERE e.issue_id = i.id AND e.event_type = 'issue_comment'

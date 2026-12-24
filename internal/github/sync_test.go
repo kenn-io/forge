@@ -313,7 +313,7 @@ func TestArchiveItemSyncCostIncludesProviderConfirmationAndAuthRetry(t *testing.
 		want     int
 	}{
 		{name: "GitHub pull request", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeMergeRequest, want: 26},
-		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
+		{name: "GitLab pull request", kind: platform.KindGitLab, itemType: db.ArchiveItemTypeMergeRequest, want: 24},
 		{name: "Gitea pull request", kind: platform.KindGitea, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "Forgejo pull request", kind: platform.KindForgejo, itemType: db.ArchiveItemTypeMergeRequest, want: 22},
 		{name: "GitHub issue", kind: platform.KindGitHub, itemType: db.ArchiveItemTypeIssue, want: 4},
@@ -756,6 +756,84 @@ func TestSyncRepoResumesDefaultBranchActivityAfterCloneReplacement(t *testing.T)
 	assert.Empty(syncActivityForcePushes(t, fixture.DB))
 }
 
+type delayedCloneRoutes struct {
+	recordingCloneRoutes
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *delayedCloneRoutes) ReadSourceForRepo(_, _, _, _ string) tokenauth.Source {
+	r.once.Do(func() {
+		close(r.started)
+		<-r.release
+	})
+	return nil
+}
+
+func TestSyncRepoListsDuringInitialClone(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	base := syncActivityCommitAndPush(t, f.Work, "file", "old\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "new\n", "change", "topic")
+	f.Provider.mergeRequests = []platform.MergeRequest{{
+		PlatformID: 12, Number: 1, Title: "change", State: "open",
+		BaseSHA: base, HeadSHA: head, UpdatedAt: time.Now().UTC(),
+	}}
+	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
+	f.Syncer.clones = gitclone.New(t.TempDir(), routes)
+	refresh := make(chan struct{}, 2)
+	f.Syncer.SetOnInitialMRList(func() { refresh <- struct{}{} })
+	done := make(chan error, 1)
+	go func() { done <- f.Syncer.syncRepo(t.Context(), f.Repo) }()
+	finish := sync.OnceFunc(func() { close(routes.release); require.NoError(t, <-done) })
+	defer finish()
+	select {
+	case <-routes.started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "clone did not start")
+	}
+	select {
+	case <-refresh:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "list was not published during clone")
+	}
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	get := func() *db.MergeRequest {
+		row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		return row
+	}
+	row := get()
+	require.Equal(t, "change", row.Title)
+	require.Empty(t, row.MergeBaseSHA)
+	finish()
+	row = get()
+	require.Equal(t, base, row.MergeBaseSHA)
+	require.Equal(t, head, row.DiffHeadSHA)
+	require.NotEmpty(t, syncActivityBranchCommits(t, f.DB))
+	require.EqualValues(t, 1, f.Provider.listMRCalls.Load())
+
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	require.Empty(t, refresh, "an existing clone needs no early refresh")
+	require.EqualValues(t, 2, f.Provider.listMRCalls.Load())
+}
+
+func TestSyncRepoListsWhenInitialCloneFails(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	require.NoError(t, os.Rename(f.Remote, f.Remote+".offline"))
+	f.Provider.mergeRequests = []platform.MergeRequest{{PlatformID: 12, Number: 1, Title: "change", State: "open", UpdatedAt: time.Now().UTC()}}
+	require.NoError(t, f.Syncer.syncRepo(t.Context(), f.Repo))
+	id := requireSyncActivityRepoRow(t, f.DB).ID
+	row, err := f.DB.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 1)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Empty(t, row.MergeBaseSHA)
+	require.Empty(t, syncActivityBranchCommits(t, f.DB))
+}
+
 func TestSyncRepoSkipsBranchActivityWhenCloneFetchFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -979,9 +1057,11 @@ type mockClient struct {
 	authenticatedViewerLoginFn      func(context.Context) (string, error)
 	authenticatedViewerCalls        atomic.Int32
 	listReposByOwnerFn              func(context.Context, string) ([]*gh.Repository, error)
+	latestRelease                   *gh.RepositoryRelease
+	latestReleaseErr                error
 	listReleases                    []*gh.RepositoryRelease
 	listReleasesErr                 error
-	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	listReleasesFn                  func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	listTags                        []*gh.RepositoryTag
 	listTagsErr                     error
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
@@ -1469,17 +1549,21 @@ func (m *mockClient) ListRepositoriesByOwner(
 	return nil, nil
 }
 
+func (m *mockClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return m.latestRelease, m.latestReleaseErr
+}
+
 func (m *mockClient) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	m.trackCall()
 	if m.listReleasesFn != nil {
 		return m.listReleasesFn(ctx, owner, repo, perPage)
 	}
 	if m.listReleasesErr != nil {
-		return nil, m.listReleasesErr
+		return nil, false, m.listReleasesErr
 	}
-	return m.listReleases, nil
+	return m.listReleases, false, nil
 }
 
 func (m *mockClient) ListTags(
@@ -1691,7 +1775,7 @@ func (m *mockClient) recordRepository(
 }
 
 func (m *mockClient) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.getRepositoryByIDFn != nil {
 		m.trackCall()
@@ -5267,7 +5351,7 @@ func TestSyncRepoOverviewUsesTagsWhenRepoHasNoReleases(t *testing.T) {
 	assert.False(overview.LatestRelease.Prerelease)
 }
 
-func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
+func TestSyncRepoOverviewKeepsVersionsWhenTagReadFails(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -5326,10 +5410,13 @@ func TestSyncRepoOverviewClearsReleasesWhenTagFallbackFails(t *testing.T) {
 	require.Len(summaries, 1)
 	overview := summaries[0].Overview
 
-	assert.Nil(overview.LatestRelease)
-	assert.Empty(overview.Releases)
-	assert.Nil(overview.CommitsSinceRelease)
-	assert.Empty(overview.CommitTimeline)
+	require.NotNil(overview.LatestRelease)
+	require.NotNil(overview.CommitsSinceRelease)
+	require.Len(overview.CommitTimeline, 1)
+	assert.Equal("v1.0.0", overview.LatestRelease.TagName)
+	assert.Equal([]string{"v1.0.0"}, overviewVersions(overview))
+	assert.Equal(commitsSince, *overview.CommitsSinceRelease)
+	assert.Equal("abc123", overview.CommitTimeline[0].SHA)
 }
 
 func TestSyncStoresForcePushEvent(t *testing.T) {
@@ -12308,6 +12395,296 @@ func TestDetailDrainWarnsOncePerRepositoryResolutionFailure(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "detail drain: verify repo identity failed"))
 }
 
+func TestArchivedItemsRetryThenStopPolling(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	issue, err := NormalizeIssue(repoID, buildOpenIssue(2, now))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	deleted, err := NormalizeIssue(repoID, buildOpenIssue(3, now))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, deleted)
+	require.NoError(t, err)
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			if number == 3 {
+				return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Not Found"}
+			}
+			if reads.Add(1) == 1 {
+				return nil, errors.New("temporary failure")
+			}
+			result := buildOpenIssue(2, now.Add(time.Hour))
+			if reads.Load() == 3 {
+				result.State = new("closed")
+			}
+			return result, nil
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	for range 3 {
+		syncer.runOnce(ctx, true, nil, nil)
+	}
+	deleted, err = d.GetIssueByRepoIDAndNumber(ctx, repoID, 3)
+	require.NoError(t, err)
+	require.Equal(t, "closed", deleted.State)
+	require.NoError(t, syncer.SyncIssueOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 2, IssueSyncOptions{Background: true}))
+	require.Equal(t, int32(2), reads.Load())
+	require.NoError(t, syncer.SyncIssueOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 2))
+	stored, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, 2)
+	require.NoError(t, err)
+	require.Equal(t, "closed", stored.State)
+}
+
+func TestArchivedPRReconciliationAndRefresh(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for _, number := range []int{7, 8} {
+		pr, err := NormalizePR(repoID, buildOpenPR(number, now))
+		require.NoError(t, err)
+		_, err = d.UpsertMergeRequest(ctx, pr)
+		require.NoError(t, err)
+	}
+	var removedReads atomic.Int32
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			if number == 8 {
+				removedReads.Add(1)
+				return nil, errors.New("temporary failure")
+			}
+			pr := buildOpenPR(number, now.Add(time.Duration(reads.Add(1))*time.Hour))
+			pr.State = new("closed")
+			if reads.Load() == 2 {
+				pr.Title = new("refreshed")
+			}
+			return pr, nil
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.runOnce(ctx, true, nil, nil)
+	stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(t, err)
+	require.Equal(t, db.MergeRequestState("closed"), stored.State)
+	require.NoError(t, d.RecordRemovedMergeRequest(ctx, repoID, 8, "deleted", now))
+	syncer.runOnce(ctx, true, nil, nil)
+	require.Equal(t, int32(1), removedReads.Load())
+	require.Equal(t, int32(1), reads.Load())
+
+	require.NoError(t, syncer.SyncMROnProvider(ctx, platform.KindGitHub, "github.com", "owner", "repo", 7))
+	stored, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(t, err)
+	require.Equal(t, "refreshed", stored.Title)
+}
+
+func TestRunOnceStopsReadingDisabledArchivedIssues(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	for _, number := range []int{2, 3} {
+		issue, err := NormalizeIssue(repoID, buildOpenIssue(number, time.Now().UTC()))
+		require.NoError(t, err)
+		_, err = d.UpsertIssue(ctx, issue)
+		require.NoError(t, err)
+	}
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+			reads.Add(1)
+			return nil, platform.RepositoryFeatureDisabled(platform.KindGitHub, "github.com", platform.RepositoryFeatureIssues, errors.New("issues disabled"))
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	for range 2 {
+		syncer.runOnce(ctx, true, nil, nil)
+		assert.Empty(t, syncer.Status().LastError)
+		assert.Equal(t, int32(1), reads.Load())
+	}
+}
+
+func TestRunOnceReportsNewlyArchivedPRFailureOnce(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	pr, err := NormalizePR(repoID, buildOpenPR(7, time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, pr)
+	require.NoError(t, err)
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return nil, errors.New("temporary PR failure")
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+
+	syncer.runOnce(ctx, true, nil, nil)
+
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Error, "temporary PR failure")
+}
+
+func TestRunOnceConfirmsArchivedRepoNativeStacks(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	pr, err := NormalizePR(repoID, buildOpenPR(7, time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, pr)
+	require.NoError(t, err)
+	require.NoError(t, d.ReplaceGitHubNativeStack(ctx, db.GitHubNativeStack{
+		RepoID: repoID, Number: 3, IsOpen: true, BaseRef: "main", Size: 2, LastObservedAt: time.Now().UTC(),
+		Members: []db.GitHubNativeStackMember{{Position: 1, PullRequestNumber: 7}, {Position: 2, PullRequestNumber: 8}},
+	}))
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return buildOpenPR(7, time.Now().UTC()), nil
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer.SetPreferGitHubNativeStacks(true)
+	var results []RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+
+	syncer.runOnce(ctx, true, nil, nil)
+
+	require.Len(t, results, 1)
+	require.NotNil(t, results[0].GitHubNativeStacks)
+	require.Equal(t, []int{3}, results[0].GitHubNativeStacks.ConfirmedNumbers)
+}
+
+func TestRunOnceReportsArchivedItemReadFailure(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	issue, err := NormalizeIssue(repoID, buildOpenIssue(2, time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+			return nil, errors.New("temporary failure")
+		},
+	}
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com", Archived: true}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	syncer.runOnce(ctx, true, nil, nil)
+
+	require.Contains(t, syncer.Status().LastError, "temporary failure")
+}
+
+func TestRunOnceReadsArchivedItemsAfterLiveRepos(t *testing.T) {
+	for _, mode := range []string{"known", "workspace", "discovered", "reserve"} {
+		t.Run(mode, func(t *testing.T) { checkArchivedReadOrder(t, mode) })
+	}
+}
+
+func checkArchivedReadOrder(t *testing.T, mode string) {
+	t.Helper()
+	ctx := t.Context()
+	var syncer *Syncer
+	d := openTestDB(t)
+	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "frozen"))
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	pr, err := NormalizePR(repoID, buildOpenPR(7, now))
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, pr)
+	require.NoError(t, err)
+	var mu sync.Mutex
+	var calls []string
+	record := func(call string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call)
+	}
+	tracker := NewRateTracker(d, "github.com", "host", "rest")
+	tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 5000, Reset: now.Add(time.Hour)})
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "frozen")}, nil
+		},
+		listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
+			record("live list")
+			if mode == "reserve" {
+				tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: now.Add(time.Hour)})
+				syncer.invalidateReserveVerdicts("github.com")
+			}
+			return nil, nil
+		},
+		getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			record("archived read")
+			result := buildOpenPR(number, now.Add(time.Hour))
+			result.State = new("closed")
+			return result, nil
+		},
+	}
+	syncer = NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{
+		{Owner: "owner", Name: "frozen", PlatformHost: "github.com", Archived: mode != "discovered"},
+		{Owner: "owner", Name: "live", PlatformHost: "github.com"},
+	}, time.Minute, map[string]*RateTracker{"github.com": tracker}, nil)
+	syncer.SetQuotaRegistry(NewQuotaRegistry())
+	syncer.SetParallelism(1)
+	syncer.SetOnSyncCompleted(func([]RepoSyncResult) {
+		if mode != "reserve" {
+			stored, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			assert.Equal(t, db.MergeRequestState("closed"), stored.State)
+		}
+		record("complete")
+	})
+	if mode == "workspace" {
+		require.NoError(t, syncer.SyncRepoOnProvider(ctx, platform.KindGitHub, "github.com", "owner", "frozen"))
+		require.Empty(t, calls)
+	}
+
+	syncer.runOnce(ctx, true, nil, nil)
+
+	want := []string{"live list"}
+	if mode != "reserve" {
+		want = append(want, "archived read")
+	}
+	require.Equal(t, append(want, "complete"), calls)
+}
+
 func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -12338,6 +12715,7 @@ func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 	require.NoError(err)
 
 	mc := &detailTrackingClient{}
+	mc.singlePR = buildOpenPR(1, seededAt.Add(time.Hour))
 	mc.openPRs = []*gh.PullRequest{}
 	mc.comments = []*gh.IssueComment{}
 	mc.reviews = []*gh.PullRequestReview{}
@@ -12363,8 +12741,8 @@ func TestDetailDrainSkipsRepoArchivedMidPass(t *testing.T) {
 
 	syncer.RunOnce(ctx)
 
-	assert.Zero(int(mc.getPRCalls.Load()),
-		"detail drain must not fetch details for a repo that archived mid-pass")
+	assert.Equal(int32(1), mc.getPRCalls.Load(),
+		"only the final parent refresh should run, not the detail drain")
 	tracked := syncer.TrackedRepos()
 	require.Len(tracked, 1)
 	assert.True(tracked[0].Archived)
@@ -17815,6 +18193,30 @@ func TestSyncerIssuesOnlyRepoDisablesMergeRequestFeature(t *testing.T) {
 		"deferred merge-request feature must not re-probe next cycle")
 }
 
+func TestClosedIssueLookupDuringRepositoryRename(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	identity := verifiedGitHubRepoIdentity("github.com", "acme", "widget")
+	id, err := reposeed.Seed(ctx, d, identity)
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, &db.Issue{
+		RepoID: id, PlatformID: 777, Number: 7, State: "open",
+		URL: "https://github.com/acme/widget/issues/7", Title: "before rename",
+	})
+	require.NoError(t, err)
+	repo := RepoRef{Owner: identity.Owner, Name: identity.Name, PlatformHost: identity.PlatformHost, Key: identity.Key, RepoID: id}
+	mc := &mockClient{}
+	mc.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {
+		return &gh.Issue{Number: new(7), RepositoryURL: new("https://api.github.com/repos/Acme/Renamed")}, nil
+	}
+	mc.getRepositoryByIDFn = func(_ context.Context, owner string, id int64) (*gh.Repository, error) {
+		return &gh.Repository{ID: &id, Owner: &gh.User{Login: &owner}, Name: new("renamed")}, nil
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.ErrorIs(t, syncer.fetchAndUpdateClosedIssue(ctx, repo, id, 7), platform.ErrNotFound)
+}
+
 // TestSyncerRemovedIssueTombstonedInsteadOfFailing verifies that an issue
 // deleted upstream (open in a previous cycle, absent from the open list,
 // direct lookup classified not_found) is closed locally instead of failing
@@ -18404,7 +18806,7 @@ func TestSyncerEssentialIdentityReadKeepsArchiveSeedingOptional(t *testing.T) {
 			if preflight {
 				bucket, err := syncer.bucketKeyForRepo(repos[0], false)
 				require.NoError(t, err)
-				live := syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil)
+				live, _ := syncer.reconcileArchivedRepos(t.Context(), repos, map[string]bool{bucket: true}, nil, nil)
 				assert.Equal(repos[1:], live)
 			} else {
 				require.NoError(t, syncer.syncRepo(t.Context(), repos[0]))
@@ -24187,3 +24589,33 @@ var (
 	_ platform.RepositoryReader               = (*syncTestReadProvider)(nil)
 	_ platform.RepositoryReader               = (*syncTestRepositoryReadProvider)(nil)
 )
+
+func TestForgejoClosePreservesReviewDecision(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repo := RepoRef{Platform: platform.KindForgejo, PlatformHost: "codeberg.org", Owner: "acme", Name: "widgets", RepoPath: "acme/widgets", Key: platform.RepositoryIDKey(42)}
+	ref := platformRepoRef(repo)
+	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(ref))
+	require.NoError(err)
+	now := time.Now().UTC()
+	mr := platform.MergeRequest{Repo: ref, PlatformID: 101, PlatformExternalID: "101", Number: 1, State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	stored := platformdb.DBMergeRequest(repoID, mr)
+	stored.ReviewDecision = "approved"
+	_, err = d.UpsertMergeRequest(ctx, stored)
+	require.NoError(err)
+	mr.State = "closed"
+	mr.ReviewDecisionUnknown = true
+	mr.UpdatedAt = now.Add(time.Minute)
+	provider := &syncTestReadProvider{kind: repo.Platform, host: repo.PlatformHost, mergeRequests: []platform.MergeRequest{mr}}
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	require.NoError(syncer.fetchAndUpdateClosedMergeRequest(ctx, provider, repo, repoID, 1, false))
+	closed, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal(db.MergeRequestStateClosed, closed.State)
+	require.Equal("approved", closed.ReviewDecision)
+}

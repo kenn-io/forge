@@ -6566,6 +6566,39 @@ func (o *GetPrReviewerAccountsOnHostRequestOptions) GetHeader() (map[string]stri
 	return nil, nil
 }
 
+// UpdatePrReviewersOnHostRequestOptions is the options needed to make a request to UpdatePrReviewersOnHost.
+type UpdatePrReviewersOnHostRequestOptions struct {
+	PathParams *UpdatePrReviewersOnHostPath
+	Body       *UpdatePrReviewersOnHostBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *UpdatePrReviewersOnHostRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *UpdatePrReviewersOnHostRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *UpdatePrReviewersOnHostRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *UpdatePrReviewersOnHostRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SetPrReviewersOnHostRequestOptions is the options needed to make a request to SetPrReviewersOnHost.
 type SetPrReviewersOnHostRequestOptions struct {
 	PathParams *SetPrReviewersOnHostPath
@@ -10477,6 +10510,39 @@ func (o *GetPrReviewerAccountsRequestOptions) GetHeader() (map[string]string, er
 	return nil, nil
 }
 
+// UpdatePrReviewersRequestOptions is the options needed to make a request to UpdatePrReviewers.
+type UpdatePrReviewersRequestOptions struct {
+	PathParams *UpdatePrReviewersPath
+	Body       *UpdatePrReviewersBody
+}
+
+// GetPathParams returns the path params as a map.
+func (o *UpdatePrReviewersRequestOptions) GetPathParams() (map[string]any, error) {
+	params, err := paramcodec.Map(o.PathParams)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range params {
+		params[key] = url.PathEscape(fmt.Sprint(value))
+	}
+	return params, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *UpdatePrReviewersRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *UpdatePrReviewersRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *UpdatePrReviewersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SetPrReviewersRequestOptions is the options needed to make a request to SetPrReviewers.
 type SetPrReviewersRequestOptions struct {
 	PathParams *SetPrReviewersPath
@@ -14055,6 +14121,7 @@ type ClientInterface interface {
 	ResolvePrReviewThreadOnHostWithResponse(ctx context.Context, options *ResolvePrReviewThreadOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ResolvePrReviewThreadOnHostResp, error)
 	UnresolvePrReviewThreadOnHostWithResponse(ctx context.Context, options *UnresolvePrReviewThreadOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnresolvePrReviewThreadOnHostResp, error)
 	GetPrReviewerAccountsOnHostWithResponse(ctx context.Context, options *GetPrReviewerAccountsOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPrReviewerAccountsOnHostResp, error)
+	UpdatePrReviewersOnHostWithResponse(ctx context.Context, options *UpdatePrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdatePrReviewersOnHostResp, error)
 	SetPrReviewersOnHostWithResponse(ctx context.Context, options *SetPrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetPrReviewersOnHostResp, error)
 	GetPullStackOnHostWithResponse(ctx context.Context, options *GetPullStackOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPullStackOnHostResp, error)
 	SyncPullOnHostWithResponse(ctx context.Context, options *SyncPullOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SyncPullOnHostResp, error)
@@ -14182,6 +14249,7 @@ type ClientInterface interface {
 	ResolvePrReviewThreadWithResponse(ctx context.Context, options *ResolvePrReviewThreadRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ResolvePrReviewThreadResp, error)
 	UnresolvePrReviewThreadWithResponse(ctx context.Context, options *UnresolvePrReviewThreadRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UnresolvePrReviewThreadResp, error)
 	GetPrReviewerAccountsWithResponse(ctx context.Context, options *GetPrReviewerAccountsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPrReviewerAccountsResp, error)
+	UpdatePrReviewersWithResponse(ctx context.Context, options *UpdatePrReviewersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdatePrReviewersResp, error)
 	SetPrReviewersWithResponse(ctx context.Context, options *SetPrReviewersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetPrReviewersResp, error)
 	GetPullStackWithResponse(ctx context.Context, options *GetPullStackRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPullStackResp, error)
 	SyncPullWithResponse(ctx context.Context, options *SyncPullRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SyncPullResp, error)
@@ -28199,6 +28267,75 @@ func (c *Client) GetPrReviewerAccountsOnHostWithResponse(ctx context.Context, op
 	}
 }
 
+// UpdatePrReviewersOnHost Add and remove pull request reviewers
+func (c *Client) UpdatePrReviewersOnHostWithResponse(ctx context.Context, options *UpdatePrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdatePrReviewersOnHostResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &UpdatePrReviewersOnHostResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(UpdatePrReviewersOnHostErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(UpdatePrReviewersOnHostResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "UpdatePrReviewersOnHostResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(UpdatePrReviewersOnHostErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "UpdatePrReviewersOnHostErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // SetPrReviewersOnHost Set pull request reviewers
 func (c *Client) SetPrReviewersOnHostWithResponse(ctx context.Context, options *SetPrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SetPrReviewersOnHostResp, error) {
 	var err error
@@ -29173,9 +29310,11 @@ func (c *Client) GetCommentAutocompleteOnHostWithResponse(ctx context.Context, o
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -36722,6 +36861,75 @@ func (c *Client) GetPrReviewerAccountsWithResponse(ctx context.Context, options 
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetPrReviewerAccountsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// UpdatePrReviewers Add and remove pull request reviewers
+func (c *Client) UpdatePrReviewersWithResponse(ctx context.Context, options *UpdatePrReviewersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdatePrReviewersResp, error) {
+	var err error
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/pulls/{provider}/{owner}/{name}/{number}/reviewers")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &UpdatePrReviewersResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+	if resp.StatusCode >= 400 && len(resp.Content) > 0 {
+		problem := new(UpdatePrReviewersErrorResponse)
+		if err := json.Unmarshal(resp.Content, problem); err != nil {
+			return out, fmt.Errorf("decode API error response: %w", err)
+		}
+		out.Error = problem
+	}
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(UpdatePrReviewersResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "UpdatePrReviewersResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	default:
+		out.ApplicationProblemPlusJSONDefault = new(UpdatePrReviewersErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.ApplicationProblemPlusJSONDefault); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "UpdatePrReviewersErrorResponse",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -48768,6 +48976,22 @@ func (c *Client) GetPrReviewerAccountsOnHostRaw(ctx context.Context, httpClient 
 	return httpClient.Do(req)
 }
 
+// UpdatePrReviewersOnHostRaw returns an unread response. The caller must close its body.
+func (c *Client) UpdatePrReviewersOnHostRaw(ctx context.Context, httpClient *http.Client, options *UpdatePrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
 // SetPrReviewersOnHostRaw returns an unread response. The caller must close its body.
 func (c *Client) SetPrReviewersOnHostRaw(ctx context.Context, httpClient *http.Client, options *SetPrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
@@ -49035,9 +49259,11 @@ func (c *Client) ListRepoBrowserTreeOnHostRaw(ctx context.Context, httpClient *h
 func (c *Client) GetCommentAutocompleteOnHostRaw(ctx context.Context, httpClient *http.Client, options *GetCommentAutocompleteOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -50886,6 +51112,22 @@ func (c *Client) GetPrReviewerAccountsRaw(ctx context.Context, httpClient *http.
 		RequestURL: c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/reviewer-accounts",
 		Method:     "GET",
 		Options:    options,
+	}
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return httpClient.Do(req)
+}
+
+// UpdatePrReviewersRaw returns an unread response. The caller must close its body.
+func (c *Client) UpdatePrReviewersRaw(ctx context.Context, httpClient *http.Client, options *UpdatePrReviewersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 	if err != nil {
@@ -56810,6 +57052,23 @@ func NewGetPrReviewerAccountsOnHostRequest(ctx context.Context, baseURL string, 
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
 
+// NewUpdatePrReviewersOnHostRequest constructs a typed request for a caller-owned transport.
+func NewUpdatePrReviewersOnHostRequest(ctx context.Context, baseURL string, options *UpdatePrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
 // NewSetPrReviewersOnHostRequest constructs a typed request for a caller-owned transport.
 func NewSetPrReviewersOnHostRequest(ctx context.Context, baseURL string, options *SetPrReviewersOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
 	apiClient, err := runtime.NewAPIClient(baseURL)
@@ -57096,9 +57355,11 @@ func NewGetCommentAutocompleteOnHostRequest(ctx context.Context, baseURL string,
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"limit":   {Style: "form", Explode: &[]bool{false}[0]},
-		"q":       {Style: "form", Explode: &[]bool{false}[0]},
-		"trigger": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_number": {Style: "form", Explode: &[]bool{false}[0]},
+		"item_type":   {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
+		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"trigger":     {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/comment-autocomplete",
@@ -59059,6 +59320,23 @@ func NewGetPrReviewerAccountsRequest(ctx context.Context, baseURL string, option
 		RequestURL: c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/reviewer-accounts",
 		Method:     "GET",
 		Options:    options,
+	}
+	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+}
+
+// NewUpdatePrReviewersRequest constructs a typed request for a caller-owned transport.
+func NewUpdatePrReviewersRequest(ctx context.Context, baseURL string, options *UpdatePrReviewersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Request, error) {
+	apiClient, err := runtime.NewAPIClient(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(apiClient)
+
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/reviewers",
+		Method:      "PATCH",
+		Options:     options,
+		ContentType: "application/json",
 	}
 	return apiClient.CreateRequest(ctx, reqParams, reqEditors...)
 }
@@ -62043,6 +62321,14 @@ const (
 	GetPullFilePreviewOnHostQuerySideOld GetPullFilePreviewOnHostQuerySide = "old"
 )
 
+// GetCommentAutocompleteOnHostQueryItemType Optional item the comment targets; requires item_number.
+type GetCommentAutocompleteOnHostQueryItemType string
+
+const (
+	GetCommentAutocompleteOnHostQueryItemTypeIssue GetCommentAutocompleteOnHostQueryItemType = "issue"
+	GetCommentAutocompleteOnHostQueryItemTypePr    GetCommentAutocompleteOnHostQueryItemType = "pr"
+)
+
 // ResolveRepoItemOnHostQueryItemType Optional item type hint for providers whose issues and merge requests have separate number spaces.
 type ResolveRepoItemOnHostQueryItemType string
 
@@ -63230,6 +63516,14 @@ type GetPrReviewerAccountsOnHostPath struct {
 	Number       int64  `json:"number"`
 }
 
+type UpdatePrReviewersOnHostPath struct {
+	Provider     string `json:"provider"`
+	PlatformHost string `json:"platform_host"`
+	Owner        string `json:"owner"`
+	Name         string `json:"name"`
+	Number       int64  `json:"number"`
+}
+
 type SetPrReviewersOnHostPath struct {
 	Provider     string `json:"provider"`
 	PlatformHost string `json:"platform_host"`
@@ -63967,6 +64261,13 @@ type GetPrReviewerAccountsPath struct {
 	Number   int64  `json:"number"`
 }
 
+type UpdatePrReviewersPath struct {
+	Provider string `json:"provider"`
+	Owner    string `json:"owner"`
+	Name     string `json:"name"`
+	Number   int64  `json:"number"`
+}
+
 type SetPrReviewersPath struct {
 	Provider string `json:"provider"`
 	Owner    string `json:"owner"`
@@ -64525,6 +64826,8 @@ type PublishPrReviewDraftOnHostBody = PublishDiffReviewDraftHostInputBody
 
 type ApplyPrReviewSuggestionsOnHostBody = ApplyReviewSuggestionHostInputBody
 
+type UpdatePrReviewersOnHostBody = UpdateMembershipRequest
+
 type SetPrReviewersOnHostBody = SetReviewersRequest
 
 type UpdatePullBranchOnHostBody = UpdateBranchBody
@@ -64632,6 +64935,8 @@ type EditPrReviewDraftCommentBody = EditDiffReviewDraftCommentInputBody
 type PublishPrReviewDraftBody = PublishDiffReviewDraftInputBody
 
 type ApplyPrReviewSuggestionsBody = ApplyReviewSuggestionInputBody
+
+type UpdatePrReviewersBody = UpdateMembershipRequest
 
 type SetPrReviewersBody = SetReviewersRequest
 
@@ -65254,6 +65559,12 @@ type GetCommentAutocompleteOnHostQuery struct {
 	Trigger *string `json:"trigger,omitempty"`
 	Q       *string `json:"q,omitempty"`
 	Limit   *int64  `json:"limit,omitempty"`
+
+	// ItemType Optional item the comment targets; requires item_number.
+	ItemType *GetCommentAutocompleteOnHostQueryItemType `json:"item_type,omitempty"`
+
+	// ItemNumber Optional item number the comment targets; requires item_type.
+	ItemNumber *int64 `json:"item_number,omitempty"`
 }
 
 type GetRepoCommitDiffOnHostQuery struct {
@@ -66474,6 +66785,10 @@ type GetPrReviewerAccountsOnHostResponse = ReviewerAccounts
 
 type GetPrReviewerAccountsOnHostErrorResponse = ProblemError
 
+type UpdatePrReviewersOnHostResponse = ItemReviewersResponse
+
+type UpdatePrReviewersOnHostErrorResponse = ProblemError
+
 type SetPrReviewersOnHostResponse = ItemReviewersResponse
 
 type SetPrReviewersOnHostErrorResponse = ProblemError
@@ -66941,6 +67256,10 @@ type UnresolvePrReviewThreadErrorResponse = ProblemError
 type GetPrReviewerAccountsResponse = ReviewerAccounts
 
 type GetPrReviewerAccountsErrorResponse = ProblemError
+
+type UpdatePrReviewersResponse = ItemReviewersResponse
+
+type UpdatePrReviewersErrorResponse = ProblemError
 
 type SetPrReviewersResponse = ItemReviewersResponse
 
@@ -69267,6 +69586,15 @@ type GetPrReviewerAccountsOnHostResp struct {
 	ApplicationProblemPlusJSONDefault *GetPrReviewerAccountsOnHostErrorResponse
 }
 
+type UpdatePrReviewersOnHostResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *UpdatePrReviewersOnHostErrorResponse
+	JSON200                           *UpdatePrReviewersOnHostResponse
+	ApplicationProblemPlusJSONDefault *UpdatePrReviewersOnHostErrorResponse
+}
+
 type SetPrReviewersOnHostResp struct {
 	HTTPResponse                      *http.Response
 	Body                              []byte
@@ -70405,6 +70733,15 @@ type GetPrReviewerAccountsResp struct {
 	Error                             *GetPrReviewerAccountsErrorResponse
 	JSON200                           *GetPrReviewerAccountsResponse
 	ApplicationProblemPlusJSONDefault *GetPrReviewerAccountsErrorResponse
+}
+
+type UpdatePrReviewersResp struct {
+	HTTPResponse                      *http.Response
+	Body                              []byte
+	StatusCode                        int
+	Error                             *UpdatePrReviewersErrorResponse
+	JSON200                           *UpdatePrReviewersResponse
+	ApplicationProblemPlusJSONDefault *UpdatePrReviewersErrorResponse
 }
 
 type SetPrReviewersResp struct {
@@ -71710,9 +72047,10 @@ type Activity struct {
 
 type ActivityAuthorsResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                         *string  `json:"$schema,omitempty"`
-	Authors                        []string `json:"authors"`
-	UseWorkspaceActivityForRecency bool     `json:"use_workspace_activity_for_recency"`
+	Schema                         *string           `json:"$schema,omitempty"`
+	Authors                        []string          `json:"authors"`
+	DisplayNames                   map[string]string `json:"display_names,omitempty"`
+	UseWorkspaceActivityForRecency bool              `json:"use_workspace_activity_for_recency"`
 }
 
 type ActivityItemResponse struct {
@@ -72209,7 +72547,7 @@ type Capabilities struct {
 }
 
 type ChangeObservation struct {
-	// Branch Current local branch. Omitted for detached HEAD or unavailable observations.
+	// Branch Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
 	Branch     *string   `json:"branch,omitempty"`
 	Head       *string   `json:"head,omitempty"`
 	ObservedAt time.Time `json:"observed_at"`
@@ -72551,6 +72889,11 @@ type DeferMergePRBody struct {
 	Status        string  `json:"status"`
 }
 
+type DeferredMergeFailure struct {
+	HeadSha string `json:"head_sha"`
+	Message string `json:"message"`
+}
+
 type DependencyCapabilities struct {
 	Gh   bool `json:"gh"`
 	Git  bool `json:"git"`
@@ -72706,6 +73049,7 @@ type DocsCreateFileInputBody struct {
 type DocsFileWriteBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
+	Digest  string  `json:"digest"`
 	RelPath string  `json:"rel_path"`
 	Size    int64   `json:"size"`
 }
@@ -72731,9 +73075,11 @@ type DocsGitPublishInputBody struct {
 
 type DocsReadFileOutputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content string  `json:"content"`
-	RelPath string  `json:"rel_path"`
+	Schema    *string `json:"$schema,omitempty"`
+	Content   string  `json:"content"`
+	Digest    string  `json:"digest"`
+	RelPath   string  `json:"rel_path"`
+	ValidUTF8 bool    `json:"valid_utf8"`
 }
 
 type DocsRenameFileInputBody struct {
@@ -72768,8 +73114,9 @@ type DocsSearchOutputBody struct {
 
 type DocsWriteFileInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema  *string `json:"$schema,omitempty"`
-	Content *string `json:"content,omitempty"`
+	Schema     *string `json:"$schema,omitempty"`
+	BaseDigest string  `json:"base_digest"`
+	Content    *string `json:"content,omitempty"`
 }
 
 type EditCommentHostInputBody struct {
@@ -73019,6 +73366,7 @@ type FederationWorklistPutItem struct {
 type FederationWorkspaceProviderState struct {
 	ID                     string        `json:"id"`
 	ItemAuthor             *string       `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string       `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string       `json:"item_last_activity_at,omitempty"`
 	MrAdditions            *int64        `json:"mr_additions,omitempty"`
 	MrAutoMergeEnabled     *bool         `json:"mr_auto_merge_enabled,omitempty"`
@@ -73625,6 +73973,7 @@ type IssueResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema                  *string         `json:"$schema,omitempty"`
 	Author                  string          `json:"Author"`
+	AuthorAccountID         *string         `json:"AuthorAccountID,omitempty"`
 	Body                    string          `json:"Body"`
 	ClosedAt                *time.Time      `json:"ClosedAt"`
 	CommentCount            int64           `json:"CommentCount"`
@@ -74218,6 +74567,7 @@ type MergeRequestDetailResponse struct {
 	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
 	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
 	Checks               []CICheck                              `json:"checks,omitempty"`
+	DeferredMergeFailure *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
 	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
 	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
 	DetailLoaded         bool                                   `json:"detail_loaded"`
@@ -74247,6 +74597,7 @@ type MergeRequestEventResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema             *string                   `json:"$schema,omitempty"`
 	Author             string                    `json:"Author"`
+	AuthorDisplayName  *string                   `json:"AuthorDisplayName,omitempty"`
 	Body               string                    `json:"Body"`
 	CreatedAt          time.Time                 `json:"CreatedAt"`
 	DedupeKey          string                    `json:"DedupeKey"`
@@ -74815,16 +75166,18 @@ type PublishChange struct {
 
 type PublishDiffReviewDraftHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishDiffReviewDraftInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Action string  `json:"action"`
-	Body   *string `json:"body,omitempty"`
+	Schema          *string `json:"$schema,omitempty"`
+	Action          string  `json:"action"`
+	Body            *string `json:"body,omitempty"`
+	ExpectedHeadSha *string `json:"expected_head_sha,omitempty"`
 }
 
 type PublishResponse struct {
@@ -75365,6 +75718,7 @@ type RepoPreviewRow struct {
 	Description       *string `json:"description"`
 	Fork              bool    `json:"fork"`
 	Name              string  `json:"name"`
+	NeverPushed       bool    `json:"never_pushed"`
 	Owner             string  `json:"owner"`
 	PlatformHost      string  `json:"platform_host"`
 	Private           bool    `json:"private"`
@@ -76831,19 +77185,22 @@ type WorkspaceAgentSessionResponse struct {
 
 type WorkspaceChat struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema        *string           `json:"$schema,omitempty"`
-	Background    *bool             `json:"background,omitempty"`
-	Blocked       *bool             `json:"blocked,omitempty"`
-	Busy          *bool             `json:"busy,omitempty"`
-	Commands      []ACPCommandInfo  `json:"commands,omitempty"`
-	ConfigOptions []ACPConfigOption `json:"configOptions,omitempty"`
-	Configuring   *bool             `json:"configuring,omitempty"`
-	Connected     *bool             `json:"connected,omitempty"`
-	Dormant       *bool             `json:"dormant,omitempty"`
-	Elicitations  []ACPElicitation  `json:"elicitations,omitempty"`
-	ErrorData     *string           `json:"error,omitempty"`
-	ErrorCode     *int64            `json:"errorCode,omitempty"`
-	ErrorData1    *string           `json:"errorData,omitempty"`
+	Schema          *string           `json:"$schema,omitempty"`
+	AgentExit       *string           `json:"agentExit,omitempty"`
+	AgentExitOutput *string           `json:"agentExitOutput,omitempty"`
+	AgentNoRestart  *bool             `json:"agentNoRestart,omitempty"`
+	Background      *bool             `json:"background,omitempty"`
+	Blocked         *bool             `json:"blocked,omitempty"`
+	Busy            *bool             `json:"busy,omitempty"`
+	Commands        []ACPCommandInfo  `json:"commands,omitempty"`
+	ConfigOptions   []ACPConfigOption `json:"configOptions,omitempty"`
+	Configuring     *bool             `json:"configuring,omitempty"`
+	Connected       *bool             `json:"connected,omitempty"`
+	Dormant         *bool             `json:"dormant,omitempty"`
+	Elicitations    []ACPElicitation  `json:"elicitations,omitempty"`
+	ErrorData       *string           `json:"error,omitempty"`
+	ErrorCode       *int64            `json:"errorCode,omitempty"`
+	ErrorData1      *string           `json:"errorData,omitempty"`
 
 	// Exited The chat's agent has exited; no other field is present.
 	Exited                bool                   `json:"exited"`
@@ -77106,6 +77463,9 @@ type WorkspaceResponse struct {
 	TmuxPaneTitle      *string                          `json:"tmux_pane_title,omitempty"`
 	TmuxSession        string                           `json:"tmux_session"`
 	TmuxWorking        bool                             `json:"tmux_working"`
+
+	// WorkspaceBranch Branch Forge checked out when it created the workspace, when recorded.
+	WorkspaceBranch *string `json:"workspace_branch,omitempty"`
 
 	// WorktreeDirty True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
 	WorktreeDirty *bool  `json:"worktree_dirty,omitempty"`

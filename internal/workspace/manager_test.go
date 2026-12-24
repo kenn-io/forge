@@ -182,6 +182,7 @@ func recordRuntimeTmuxSessionForTest(
 }
 
 func TestCreate(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -272,6 +273,7 @@ func TestWorkspaceSummaryCacheDoesNotResurrectDeletedWorkspace(t *testing.T) {
 }
 
 func TestCreatePRHeadRepoClassification(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		provider       string
@@ -324,6 +326,7 @@ func TestCreatePRHeadRepoClassification(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			d := openTestDB(t)
@@ -382,6 +385,7 @@ func TestCreatePRHeadRepoClassification(t *testing.T) {
 }
 
 func TestRefreshWorkspaceHeadRepo(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		cloneURL    string
@@ -405,6 +409,7 @@ func TestRefreshWorkspaceHeadRepo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			d := openTestDB(t)
@@ -439,6 +444,7 @@ func TestRefreshWorkspaceHeadRepo(t *testing.T) {
 }
 
 func TestRefreshWorkspaceHeadRepoRejectsPersistedWorkspaceWithoutRepositoryID(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	ws := &Workspace{
@@ -578,6 +584,7 @@ func TestRefreshWorkspaceHeadRepoRejectsReplacementAtInactiveRepositoryRoute(
 }
 
 func TestRefreshWorkspaceHeadRepoRejectsLegacyWorkspaceWhenRouteAppearsLater(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	ws := &Workspace{
@@ -617,6 +624,7 @@ func TestRefreshWorkspaceHeadRepoRejectsLegacyWorkspaceWhenRouteAppearsLater(t *
 }
 
 func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRevisionChange(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -684,6 +692,7 @@ func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRevisionChange(t *testing.T
 }
 
 func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRemoval(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -743,6 +752,7 @@ func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRemoval(t *testing.T) {
 }
 
 func TestCreateIssueDefaultBranchSluggified(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		title     string
@@ -777,6 +787,7 @@ func TestCreateIssueDefaultBranchSluggified(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 
@@ -802,6 +813,7 @@ func TestCreateIssueDefaultBranchSluggified(t *testing.T) {
 }
 
 func TestCreateIssueExplicitGitHeadRefBypassesSlug(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -822,6 +834,7 @@ func TestCreateIssueExplicitGitHeadRefBypassesSlug(t *testing.T) {
 }
 
 func TestCreateKataTaskDoesNotRequireProviderIssue(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -898,6 +911,7 @@ func TestCreateKataTaskNormalizesRelativeWorktreeDir(t *testing.T) {
 }
 
 func TestCreateKataTaskScopesItemKeyByDaemonAndProject(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -936,6 +950,7 @@ func TestCreateKataTaskScopesItemKeyByDaemonAndProject(t *testing.T) {
 }
 
 func TestCreateIssueReuseLocalBaseBranchCheckedOutReturnsConflict(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -969,6 +984,7 @@ func TestCreateIssueReuseLocalBaseBranchCheckedOutReturnsConflict(t *testing.T) 
 }
 
 func TestCreateIssueRecoversExpectedExistingDirectory(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1086,6 +1102,7 @@ func TestIssueWorkspaceBranchDoesNotCollideWithRecoveryState(t *testing.T) {
 }
 
 func TestCreateIssueRecoveryRejectsInvalidExpectedDirectory(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		prepare    func(t *testing.T, localRepo, expectedPath, branch string)
@@ -1146,6 +1163,7 @@ func TestCreateIssueRecoveryRejectsInvalidExpectedDirectory(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 
@@ -1189,6 +1207,7 @@ func TestCreateIssueRecoveryRejectsInvalidExpectedDirectory(t *testing.T) {
 }
 
 func TestCreateIssueRecoveryRejectsManagedCloneWithWrongOrigin(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1241,6 +1260,7 @@ func TestCreateIssueRecoveryRejectsManagedCloneWithWrongOrigin(t *testing.T) {
 }
 
 func TestSetupRecoveryRejectsManagedCloneWhoseOriginChanged(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1297,8 +1317,10 @@ func TestSetupRecoveryRejectsManagedCloneWhoseOriginChanged(t *testing.T) {
 }
 
 func TestSetupReusesIdentityManagedCloneAfterRepositoryRename(t *testing.T) {
+	t.Parallel()
 	for _, pinned := range []bool{false, true} {
 		t.Run(strconv.FormatBool(pinned), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			database := openTestDB(t)
 			worktreeRoot := t.TempDir()
@@ -1406,6 +1428,7 @@ func TestSetupReusesIdentityManagedCloneAfterRepositoryRename(t *testing.T) {
 }
 
 func TestManagedClonePathsIncludeEveryCloneInIdentityNamespace(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	entry, err := database.ObserveRepository(t.Context(), db.RepoIdentity{
@@ -1450,6 +1473,7 @@ func TestManagedClonePathsIncludeEveryCloneInIdentityNamespace(t *testing.T) {
 }
 
 func TestCreateIssueReportsRecoverableDirectoryBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1491,6 +1515,7 @@ func TestCreateIssueReportsRecoverableDirectoryBranch(t *testing.T) {
 }
 
 func TestSetupDirectoryRecoveryNeverCreatesReplacement(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1545,6 +1570,7 @@ func TestSetupDirectoryRecoveryNeverCreatesReplacement(t *testing.T) {
 }
 
 func TestRetryDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1604,6 +1630,7 @@ func TestRetryDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
 }
 
 func TestDeletePendingDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -1655,6 +1682,7 @@ func TestDeletePendingDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
 }
 
 func TestCreateRepoNotTracked(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
 
@@ -1666,6 +1694,7 @@ func TestCreateRepoNotTracked(t *testing.T) {
 }
 
 func TestCreateKataTaskRepoNotTracked(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
 
@@ -1679,6 +1708,7 @@ func TestCreateKataTaskRepoNotTracked(t *testing.T) {
 }
 
 func TestCreateDuplicate(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	ctx := t.Context()
@@ -1707,6 +1737,7 @@ func TestCreateDuplicate(t *testing.T) {
 }
 
 func TestCreateMRNotSynced(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 
 	seedRepo(t, d, "github.com", "acme", "widget")
@@ -1721,6 +1752,7 @@ func TestCreateMRNotSynced(t *testing.T) {
 }
 
 func TestSetupFailurePersistsStatusWhenContextCanceled(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -1823,6 +1855,7 @@ func TestSetupUsesConfiguredWorktreeBasePath(t *testing.T) {
 }
 
 func TestSetupCreatesPRWorktreeFromForkStyleWorktreeBase(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2128,6 +2161,7 @@ chmod +x "$hooks/post-commit" "$hooks/post-rewrite"
 }
 
 func TestSetupReusesExistingWorkspaceWorktree(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2183,6 +2217,7 @@ func TestSetupReusesExistingWorkspaceWorktree(t *testing.T) {
 }
 
 func TestReuseExistingWorkspaceWorktreeRechecksSymlinkAfterLock(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2260,6 +2295,7 @@ func TestReuseExistingWorkspaceWorktreeRechecksSymlinkAfterLock(t *testing.T) {
 // otherwise the workspace whose first attempt hit a name collision can never be
 // set up again.
 func TestSetupReusesExistingUniquifiedSyntheticPRWorktree(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2295,6 +2331,7 @@ func TestSetupReusesExistingUniquifiedSyntheticPRWorktree(t *testing.T) {
 }
 
 func TestSetupDoesNotReuseUnconfiguredMatchingOriginWorktree(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2332,6 +2369,7 @@ func TestSetupDoesNotReuseUnconfiguredMatchingOriginWorktree(t *testing.T) {
 }
 
 func TestSetupRejectsExistingLocalBaseWorktreeWithExecutableConfig(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2375,6 +2413,7 @@ func TestSetupRejectsExistingLocalBaseWorktreeWithExecutableConfig(t *testing.T)
 }
 
 func TestSetupRejectsExistingSyntheticPRWorktreeOnStaleHead(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2431,6 +2470,7 @@ func TestSetupRejectsExistingSyntheticPRWorktreeOnStaleHead(t *testing.T) {
 }
 
 func TestSetupReusesExistingLocalBasePRHeadBranchWithoutManagingIt(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2474,6 +2514,7 @@ func TestSetupReusesExistingLocalBasePRHeadBranchWithoutManagingIt(t *testing.T)
 }
 
 func TestSetupRejectsOrphanedWorkspacePathBeforeCreatingBranches(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2519,6 +2560,7 @@ func TestSetupRejectsOrphanedWorkspacePathBeforeCreatingBranches(t *testing.T) {
 }
 
 func TestSetupRejectsExistingPRWorktreeOnUnexpectedBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -2584,6 +2626,7 @@ func TestValidateWorktreeBasePathRejectsLocalRemotes(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathResolvesCanonicalRemoteByIdentity(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2620,6 +2663,7 @@ func TestValidateWorktreeBasePathExpandsHomeDirectory(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathRejectsAmbiguousCanonicalRemotes(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2641,6 +2685,7 @@ func TestValidateWorktreeBasePathRejectsAmbiguousCanonicalRemotes(t *testing.T) 
 }
 
 func TestValidateWorktreeBasePathRejectsMissingCanonicalRemote(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2659,6 +2704,7 @@ func TestValidateWorktreeBasePathRejectsMissingCanonicalRemote(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathRejectsForeignRemoteWritingBaseNamespace(t *testing.T) {
+	t.Parallel()
 	for _, refspec := range []string{
 		"+refs/heads/*:refs/remotes/upstream/*",
 		"+refs/tags/*:refs/remotes/upstream/tags/*",
@@ -2668,6 +2714,7 @@ func TestValidateWorktreeBasePathRejectsForeignRemoteWritingBaseNamespace(t *tes
 		"+refs/heads/*:refs/remotes/upstr*",
 	} {
 		t.Run(refspec, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2690,6 +2737,7 @@ func TestValidateWorktreeBasePathRejectsForeignRemoteWritingBaseNamespace(t *tes
 }
 
 func TestValidateWorktreeBasePathAllowsForeignRemoteWithSimilarNamespace(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2709,6 +2757,7 @@ func TestValidateWorktreeBasePathAllowsForeignRemoteWithSimilarNamespace(t *test
 }
 
 func TestValidateWorktreeBasePathRejectsUnsafeCanonicalRemoteName(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -2729,6 +2778,7 @@ func TestValidateWorktreeBasePathRejectsUnsafeCanonicalRemoteName(t *testing.T) 
 }
 
 func TestValidateWorktreeBasePathAllowsUnsafeUnrelatedRemoteName(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
@@ -2798,6 +2848,7 @@ func TestValidateWorktreeBasePathRejectsExecutableLocalConfig(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathAcceptsConfiguredHooksPath(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -2872,6 +2923,7 @@ func TestValidateWorktreeBasePathRejectsUnsafeBaseRemoteSchemes(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathAcceptsLoopbackHTTPOrigin(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
@@ -2890,6 +2942,7 @@ func TestValidateWorktreeBasePathAcceptsLoopbackHTTPOrigin(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathAcceptsExplicitlyAllowedHTTPOrigin(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
@@ -2909,6 +2962,7 @@ func TestValidateWorktreeBasePathAcceptsExplicitlyAllowedHTTPOrigin(t *testing.T
 }
 
 func TestValidateWorktreeBasePathAcceptsSCPStyleSSHOrigin(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
@@ -2964,6 +3018,7 @@ func TestValidateWorktreeBasePathCanonicalizesSymlinkPath(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathRejectsAdditionalBaseRemoteURLs(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -2982,6 +3037,7 @@ func TestValidateWorktreeBasePathRejectsAdditionalBaseRemoteURLs(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathRejectsUnsafeBaseFetchRefspec(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3006,6 +3062,7 @@ func TestValidateWorktreeBasePathRejectsUnsafeBaseFetchRefspec(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathAcceptsSingleBranchBaseFetchRefspec(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
@@ -3029,6 +3086,7 @@ func TestValidateWorktreeBasePathAcceptsSingleBranchBaseFetchRefspec(t *testing.
 }
 
 func TestValidateWorktreeBasePathRejectsBareRepositories(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3049,6 +3107,7 @@ func TestValidateWorktreeBasePathRejectsBareRepositories(t *testing.T) {
 }
 
 func TestValidateWorktreeBasePathRejectsExecutableWorktreeConfig(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3069,6 +3128,7 @@ func TestValidateWorktreeBasePathRejectsExecutableWorktreeConfig(t *testing.T) {
 }
 
 func TestCreateIssueUsesProviderQualifiedRepo(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3104,6 +3164,7 @@ func TestCreateIssueUsesProviderQualifiedRepo(t *testing.T) {
 }
 
 func TestCreateIssueUsesProviderCloneURLForNamespacedManagedClone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3155,6 +3216,7 @@ func TestCreateIssueUsesProviderCloneURLForNamespacedManagedClone(t *testing.T) 
 }
 
 func TestCreateIssueClonesExplicitlyAllowedGiteaHTTPRemote(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3204,6 +3266,7 @@ func TestCreateIssueClonesExplicitlyAllowedGiteaHTTPRemote(t *testing.T) {
 }
 
 func TestBranchInspectionPartitionsManagedCloneByProviderIdentity(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -3236,6 +3299,7 @@ func TestBranchInspectionPartitionsManagedCloneByProviderIdentity(t *testing.T) 
 }
 
 func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -3293,6 +3357,7 @@ func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
 }
 
 func TestCreateUsesProviderQualifiedRepo(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3336,6 +3401,7 @@ func TestCreateUsesProviderQualifiedRepo(t *testing.T) {
 }
 
 func TestSetupUsesManagedCloneForForkPRWithConfiguredWorktreeBasePath(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3421,6 +3487,7 @@ func TestSetupUsesManagedCloneForForkPRWithConfiguredWorktreeBasePath(t *testing
 }
 
 func TestSetupFetchesConfiguredWorktreeBasePathBeforeAdd(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3464,6 +3531,7 @@ func TestSetupFetchesConfiguredWorktreeBasePathBeforeAdd(t *testing.T) {
 }
 
 func TestSetupRefreshesConfiguredWorktreeBaseOriginHead(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -3499,6 +3567,7 @@ func TestSetupRefreshesConfiguredWorktreeBaseOriginHead(t *testing.T) {
 }
 
 func TestFetchWorkspaceBaseRequiresOriginHeadOnlyForIssueWorkspaces(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	const branch = "feature/no-head"
@@ -3538,6 +3607,7 @@ func TestFetchWorkspaceBaseRequiresOriginHeadOnlyForIssueWorkspaces(t *testing.T
 }
 
 func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3595,6 +3665,7 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 }
 
 func TestAddAndRefreshPRWorktreeRecoversForcePushedBaseAndFetchLocks(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	const branch = "feature/base-sync"
@@ -3674,6 +3745,7 @@ func TestAddAndRefreshPRWorktreeRecoversForcePushedBaseAndFetchLocks(t *testing.
 }
 
 func TestFetchWorkspaceBaseConstrainsNegotiationTips(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3694,6 +3766,7 @@ func TestFetchWorkspaceBaseConstrainsNegotiationTips(t *testing.T) {
 }
 
 func TestFetchWorkspaceBaseDisablesGitHooks(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3718,6 +3791,7 @@ func TestFetchWorkspaceBaseDisablesGitHooks(t *testing.T) {
 }
 
 func TestFetchWorkspaceBaseUsesResolvedRemoteNamespace(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var calls [][]string
@@ -3737,8 +3811,10 @@ func TestFetchWorkspaceBaseUsesResolvedRemoteNamespace(t *testing.T) {
 }
 
 func TestDeleteLocalProjectWorkspaceWithMissingCheckout(t *testing.T) {
+	t.Parallel()
 	for _, worktreePresent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("worktree-present-%t", worktreePresent), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			repo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "main")
 			worktreePath := filepath.Join(t.TempDir(), "workspace")
@@ -3782,6 +3858,7 @@ func TestDeleteLocalProjectWorkspaceWithMissingCheckout(t *testing.T) {
 }
 
 func TestCleanupPreservesExistingWorktreeWhenConfiguredBaseChanges(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3821,6 +3898,7 @@ func TestCleanupPreservesExistingWorktreeWhenConfiguredBaseChanges(t *testing.T)
 }
 
 func TestCleanupDeletesLiveRegisteredWorktreeWithoutOwnershipMarker(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	const branch = "kenn-forge/pr-42"
@@ -3854,6 +3932,7 @@ func TestCleanupDeletesLiveRegisteredWorktreeWithoutOwnershipMarker(t *testing.T
 }
 
 func TestCleanupFindsManagedCloneAfterRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	const branch = "kenn-forge/pr-42"
@@ -3882,6 +3961,7 @@ func TestCleanupFindsManagedCloneAfterRepositoryRename(t *testing.T) {
 }
 
 func TestCleanupFindsMissingIdentityManagedWorktreeAfterRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	identity := db.RepoIdentity{
@@ -3939,6 +4019,7 @@ func TestCleanupFindsMissingIdentityManagedWorktreeAfterRepositoryRename(t *test
 }
 
 func TestCleanupDoesNotTrustReplacementCloneAtWorkspacePath(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -3977,6 +4058,7 @@ func TestCleanupDoesNotTrustReplacementCloneAtWorkspacePath(t *testing.T) {
 }
 
 func TestCleanupDoesNotTrustStaleLocalBaseRegistrationForReplacementClone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4025,6 +4107,7 @@ func TestCleanupDoesNotTrustStaleLocalBaseRegistrationForReplacementClone(t *tes
 }
 
 func TestCleanupIgnoresInvalidConfiguredBaseWhenWorktreeAbsent(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	mgr := newTestManager(t, openTestDB(t), t.TempDir())
@@ -4046,6 +4129,7 @@ func TestCleanupIgnoresInvalidConfiguredBaseWhenWorktreeAbsent(t *testing.T) {
 }
 
 func TestCleanupSucceedsWhenWorkspacePathReplacedByNonGitDirectory(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		corrupt func(t *testing.T, worktreePath string)
@@ -4074,6 +4158,7 @@ func TestCleanupSucceedsWhenWorkspacePathReplacedByNonGitDirectory(t *testing.T)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 
@@ -4117,6 +4202,7 @@ func TestCleanupSucceedsWhenWorkspacePathReplacedByNonGitDirectory(t *testing.T)
 }
 
 func TestQuarantineOrphanedWorkspacePathPreservesSymlinkToFile(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4143,6 +4229,7 @@ func TestQuarantineOrphanedWorkspacePathPreservesSymlinkToFile(t *testing.T) {
 }
 
 func TestQuarantineOrphanedWorkspacePathPreservesBareRepository(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4159,6 +4246,7 @@ func TestQuarantineOrphanedWorkspacePathPreservesBareRepository(t *testing.T) {
 }
 
 func TestCleanupQuarantinesPlainWorkspaceNestedInRepository(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4201,6 +4289,7 @@ func TestCleanupQuarantinesPlainWorkspaceNestedInRepository(t *testing.T) {
 }
 
 func TestNextWorkspaceRecoveryPathAvoidsCollisions(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4219,6 +4308,7 @@ func TestNextWorkspaceRecoveryPathAvoidsCollisions(t *testing.T) {
 }
 
 func TestCleanupFallsBackToManagedCloneWhenConfiguredBaseInvalid(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4263,6 +4353,7 @@ func TestCleanupFallsBackToManagedCloneWhenConfiguredBaseInvalid(t *testing.T) {
 }
 
 func TestCleanupUsesProviderScopedManagedClone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4309,6 +4400,7 @@ func TestCleanupUsesProviderScopedManagedClone(t *testing.T) {
 }
 
 func TestCleanupSkipsReplacedWorktreeFromWrongRepo(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4423,6 +4515,7 @@ func TestFailSetupRespectsParentDeadline(t *testing.T) {
 }
 
 func TestAddPreferredWorktreeRejectsUnsafeBranchName(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	cloneDir := setupBareCloneForWorkspaceGitTest(t)
@@ -4443,6 +4536,7 @@ func TestAddPreferredWorktreeRejectsUnsafeBranchName(t *testing.T) {
 }
 
 func TestValidateLocalBranchNameIgnoresBrokenWorkingTreeCwd(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	if os.Getenv("KENN_FORGE_TEST_VALIDATE_BRANCH_CWD") == "1" {
 		require.NoError(validateLocalBranchName(
@@ -4472,6 +4566,7 @@ func TestValidateLocalBranchNameIgnoresBrokenWorkingTreeCwd(t *testing.T) {
 }
 
 func TestAddWorktreeUsesFallbackWhenLocalBasePreferredBranchCheckedOut(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4506,8 +4601,10 @@ func TestAddWorktreeUsesFallbackWhenLocalBasePreferredBranchCheckedOut(t *testin
 }
 
 func TestAddWorktreeTracksSelectedLocalBaseRemote(t *testing.T) {
+	t.Parallel()
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			const headBranch = "feature/thing"
@@ -4540,6 +4637,7 @@ func TestAddWorktreeTracksSelectedLocalBaseRemote(t *testing.T) {
 }
 
 func TestAddWorktreeFallbackBranchTracksPRHeadBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4732,6 +4830,7 @@ func TestAddWorktreeFallbackContinuesPastNonCollisionFailures(t *testing.T) {
 }
 
 func TestAddWorktreeLockedRecordsOwnershipBeforeReturning(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	cloneDir := setupBareCloneForWorkspaceGitTest(t)
 	const (
@@ -4847,6 +4946,7 @@ func divergentCommitForWorkspaceGitTest(
 // used to leave workspace creation with no usable branch name at all, and the
 // maintainer with a permanent error and nothing to retry into.
 func TestAddWorktreeUniquifiesFallbackBranchWhenSyntheticNameTaken(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -4977,6 +5077,7 @@ func TestAddWorktreeFallsBackToDetachedWorktreeWhenBranchNamesExhausted(
 }
 
 func TestAddWorktreeUnknownHeadRepoDoesNotTrackMatchingOriginBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5018,6 +5119,7 @@ func TestAddWorktreeUnknownHeadRepoDoesNotTrackMatchingOriginBranch(t *testing.T
 }
 
 func TestAddWorktreeLocalBaseFetchesPullRefWhenHeadBranchDeleted(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5073,6 +5175,7 @@ func TestAddWorktreeLocalBaseFetchesPullRefWhenHeadBranchDeleted(t *testing.T) {
 }
 
 func TestAddWorktreeLocalBaseIgnoresStalePullRefWhenFetchFails(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5126,6 +5229,7 @@ func TestAddWorktreeLocalBaseIgnoresStalePullRefWhenFetchFails(t *testing.T) {
 }
 
 func TestLocalBaseExistingPRBranchIsNotDeletedOnCleanup(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5163,6 +5267,7 @@ func TestLocalBaseExistingPRBranchIsNotDeletedOnCleanup(t *testing.T) {
 }
 
 func TestLocalBaseExistingPRBranchPreservesUpstream(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5313,6 +5418,7 @@ func TestAddPreferredWorktreeHeadRepoRouting(t *testing.T) {
 }
 
 func TestAddWorktreeGitLabForkMRFetchesHeadBeforePreferredBranch(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5470,6 +5576,7 @@ func TestAddWorktreeGitLabMRUsesMergeRequestRefWhenHeadBranchDeleted(
 }
 
 func TestAddWorktreeGitLabMRFetchesSpecificMergeRequestRef(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5523,6 +5630,7 @@ func TestAddWorktreeGitLabMRFetchesSpecificMergeRequestRef(t *testing.T) {
 }
 
 func TestRollbackWorktreeDeletesBranchWhenContextCanceled(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5554,6 +5662,7 @@ func TestRollbackWorktreeDeletesBranchWhenContextCanceled(t *testing.T) {
 }
 
 func TestRollbackWorktreePreservesReplacementWithoutOwnershipMarker(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -5616,6 +5725,7 @@ func TestLocalBranchExistsIgnoresInheritedGitEnv(t *testing.T) {
 }
 
 func TestCleanupContextRespectsParentDeadline(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	parent, cancel := context.WithTimeout(
@@ -5635,59 +5745,20 @@ func TestCleanupContextRespectsParentDeadline(t *testing.T) {
 func setupBareCloneForWorkspaceGitTest(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
-	cloneDir := filepath.Join(dir, "clone.git")
-
-	runWorkspaceTestGit(
-		t, dir, "init", "--bare", "--initial-branch=main", remote,
-	)
-	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(
-		t, work, "config", "user.email", "test@test.com",
-	)
-	runWorkspaceTestGit(
-		t, work, "config", "user.name", "Test",
-	)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
-	runWorkspaceTestGit(t, dir, "clone", "--bare", remote, cloneDir)
-	runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
-
-	return cloneDir
+	gitfixture.Copy(t, dir, "bare-clone", func(dir string) {
+		cloneDir := filepath.Join(dir, "clone.git")
+		buildPushedRepository(t, dir)
+		runWorkspaceTestGit(t, dir, "clone", "--bare", filepath.Join(dir, "remote.git"), cloneDir)
+		runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
+		runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
+	})
+	return filepath.Join(dir, "clone.git")
 }
 
 func seedWorkspaceBareCloneAt(t *testing.T, cloneDir string) {
 	t.Helper()
-	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
-
-	runWorkspaceTestGit(
-		t, dir, "init", "--bare", "--initial-branch=main", remote,
-	)
-	runWorkspaceTestGit(t, dir, "clone", remote, work)
-	runWorkspaceTestGit(
-		t, work, "config", "user.email", "test@test.com",
-	)
-	runWorkspaceTestGit(
-		t, work, "config", "user.name", "Test",
-	)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cloneDir), 0o755))
-	runWorkspaceTestGit(t, dir, "clone", "--bare", remote, cloneDir)
-	runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
+	require.NoError(t, os.Rename(setupBareCloneForWorkspaceGitTest(t), cloneDir))
 }
 
 func configureOriginHeadForIssueWorkspace(t *testing.T, cloneDir string) {
@@ -5759,37 +5830,29 @@ func setupHTTPWorktreeBaseForWorkspaceGitTest(
 	root := gitfixture.ScratchDir(t)
 	remote = filepath.Join(root, "acme", "widget.git")
 	repo = filepath.Join(root, "repo")
-	require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))
-	runWorkspaceTestGit(
-		t, root, "init", "--bare", "--initial-branch=main", remote,
-	)
+	gitfixture.Copy(t, root, "http-base "+branch, func(root string) {
+		remote, repo := filepath.Join(root, "acme", "widget.git"), filepath.Join(root, "repo")
+		require.NoError(t, os.MkdirAll(filepath.Dir(remote), 0o755))
+		runWorkspaceTestGit(t, root, "init", "--bare", "--initial-branch=main", remote)
+		runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
+		runWorkspaceTestGit(t, repo, "config", "user.email", "test@test.com")
+		runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
+		runWorkspaceTestGit(t, repo, "remote", "add", "origin", remote)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644))
+		runWorkspaceTestGit(t, repo, "add", ".")
+		runWorkspaceTestGit(t, repo, "commit", "-m", "base commit")
+		runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/"+branch)
+		runWorkspaceTestGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
+		runWorkspaceTestGit(t, remote, "update-server-info")
+		runWorkspaceTestGit(t, repo, "fetch", "--prune", "origin")
+		runWorkspaceTestGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	})
 	server := httptest.NewServer(http.FileServer(http.Dir(root)))
 	t.Cleanup(server.Close)
-	remoteURL := server.URL + "/acme/widget.git"
 	parsed, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	platformHost = parsed.Host
-
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
-	runWorkspaceTestGit(t, repo, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
-	runWorkspaceTestGit(t, repo, "remote", "add", "origin", remote)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, repo, "add", ".")
-	runWorkspaceTestGit(t, repo, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/main")
-	runWorkspaceTestGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
-	runWorkspaceTestGit(t, repo, "push", "origin", "HEAD:refs/heads/"+branch)
-	runWorkspaceTestGit(t, remote, "update-server-info")
-	runWorkspaceTestGit(t, repo, "remote", "set-url", "origin", remoteURL)
-	runWorkspaceTestGit(t, repo, "fetch", "--prune", "origin")
-	runWorkspaceTestGit(
-		t, repo, "symbolic-ref",
-		"refs/remotes/origin/HEAD", "refs/remotes/origin/main",
-	)
-	return repo, remote, platformHost
+	runWorkspaceTestGit(t, repo, "remote", "set-url", "origin", server.URL+"/acme/widget.git")
+	return repo, remote, parsed.Host
 }
 
 func setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
@@ -5918,6 +5981,7 @@ func runWorkspaceTestGit(t *testing.T, dir string, args ...string) []byte {
 }
 
 func TestShellFromPasswdLine(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		line string
@@ -5972,6 +6036,7 @@ func TestShellFromPasswdLine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := shellFromPasswdLine(tt.line)
 			require.Equal(t, tt.want, got)
 		})
@@ -6046,6 +6111,7 @@ func normalizeRecordedTmuxArg(arg string) string {
 }
 
 func TestManagerEnsureTmuxHasSessionPrefix(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 
 	script, record := writeRecorderScript(t)
@@ -6133,6 +6199,7 @@ func TestManagerApplyTmuxGraphicsDisablesDedicatedServer(t *testing.T) {
 }
 
 func TestManagerApplyTmuxGraphicsEnablesEveryOwnedCustomPane(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	dir := t.TempDir()
@@ -6183,6 +6250,7 @@ func TestManagerApplyTmuxGraphicsAttemptsEveryPaneAfterFailure(t *testing.T) {
 }
 
 func TestManagerApplyTmuxGraphicsDoesNotMutateCustomServer(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	script, record := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
@@ -6194,6 +6262,7 @@ func TestManagerApplyTmuxGraphicsDoesNotMutateCustomServer(t *testing.T) {
 }
 
 func TestManagerApplyTmuxMouseDoesNotMutateCustomServer(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	script, record := writeRecorderScript(t)
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
@@ -6205,6 +6274,7 @@ func TestManagerApplyTmuxMouseDoesNotMutateCustomServer(t *testing.T) {
 }
 
 func TestManagerEnsureTerminalUsesPtyOwnerWhenConfigured(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6228,6 +6298,7 @@ func TestManagerEnsureTerminalUsesPtyOwnerWhenConfigured(t *testing.T) {
 }
 
 func TestManagerStopPtyOwnerTerminalRejectsCorruptOwnerState(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	client := &ptyowner.Client{Root: t.TempDir()}
 	mgr := newTestManager(t, nil, t.TempDir())
@@ -6247,6 +6318,7 @@ func TestManagerStopPtyOwnerTerminalRejectsCorruptOwnerState(t *testing.T) {
 }
 
 func TestManagerTerminalPaneSnapshotIncludesPtyOwnerTitle(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -6272,6 +6344,7 @@ func TestManagerTerminalPaneSnapshotIncludesPtyOwnerTitle(t *testing.T) {
 }
 
 func TestManagerCleanupTerminalUsesPtyOwnerForBaseSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6297,6 +6370,7 @@ func TestManagerCleanupTerminalUsesPtyOwnerForBaseSession(t *testing.T) {
 }
 
 func TestManagerCleanupPtyOwnerWorkspaceStopsStoredRuntimeTmuxSessions(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6335,6 +6409,7 @@ func TestManagerCleanupPtyOwnerWorkspaceStopsStoredRuntimeTmuxSessions(t *testin
 }
 
 func TestManagerDeleteUsesTmuxPrefix(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 
 	script, record := writeRecorderScript(t)
@@ -6369,6 +6444,7 @@ func TestManagerDeleteUsesTmuxPrefix(t *testing.T) {
 }
 
 func TestManagerDeleteAllowsMissingTmuxSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6443,6 +6519,7 @@ func TestManagerEnsureTmuxSurvivesRemovedDaemonShell(t *testing.T) {
 }
 
 func TestManagerDeleteWithEmptyTmuxServer(t *testing.T) {
+	t.Parallel()
 	if privateTmuxOwner == nil {
 		t.Skip("private tmux servers are unavailable")
 	}
@@ -6476,6 +6553,7 @@ func TestManagerDeleteWithEmptyTmuxServer(t *testing.T) {
 }
 
 func TestManagerDeleteFailsWhenTmuxKillFails(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6526,6 +6604,7 @@ func TestManagerDeleteFailsWhenTmuxKillFails(t *testing.T) {
 }
 
 func TestManagerDeleteStopsBeforeTeardownWhenAdmissionFails(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6558,6 +6637,7 @@ func TestManagerDeleteStopsBeforeTeardownWhenAdmissionFails(t *testing.T) {
 }
 
 func TestManagerDeleteTreatsTmuxServerExitDuringKillAsGone(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6605,6 +6685,7 @@ func TestManagerDeleteTreatsTmuxServerExitDuringKillAsGone(t *testing.T) {
 }
 
 func TestManagerDeleteAllowsErroredWorkspaceWhenTmuxUnavailable(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6640,6 +6721,7 @@ func TestManagerDeleteAllowsErroredWorkspaceWhenTmuxUnavailable(t *testing.T) {
 }
 
 func TestManagerReapOrphanTmuxSessionsIgnoresUnavailableTmux(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	d := openTestDB(t)
@@ -6650,6 +6732,7 @@ func TestManagerReapOrphanTmuxSessionsIgnoresUnavailableTmux(t *testing.T) {
 }
 
 func TestManagerReapOrphanTmuxSessionsKillsUnknownManagedSessions(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -6950,6 +7033,7 @@ func TestManagerPruneMissingTmuxSessionsRemovesStaleRecords(
 // tmux 3.6 does, including the tab-to-underscore substitution, so this
 // fails if the list format ever reverts to a control-character separator.
 func TestManagerTmuxSessionListSurvivesTmux36Sanitization(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7021,6 +7105,7 @@ func TestManagerTmuxSessionListSurvivesTmux36Sanitization(t *testing.T) {
 // format on real servers while fake-script tests kept passing; running
 // against the installed binary catches any future sanitization drift.
 func TestManagerListTmuxSessionInfosRealTmux(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("real tmux listing test uses Unix tmux")
 	}
@@ -7405,6 +7490,7 @@ func TestManagerForgetRuntimeSessionAfterExitKeepsLiveTmuxSession(
 }
 
 func TestManagerRequestRetrySkipsGitCleanupWhenCloneMissing(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7458,6 +7544,7 @@ func TestManagerRequestRetrySkipsGitCleanupWhenCloneMissing(t *testing.T) {
 }
 
 func TestManagerRequestRetryQueuesWhileCreatingAndStartsIfErrored(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7509,6 +7596,7 @@ func TestManagerRequestRetryQueuesWhileCreatingAndStartsIfErrored(t *testing.T) 
 }
 
 func TestManagerRequestRetryPreservesReusedIssueBranchSentinel(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7549,6 +7637,7 @@ func TestManagerRequestRetryPreservesReusedIssueBranchSentinel(t *testing.T) {
 }
 
 func TestManagerRequestRetryStartsWhenSetupFailedBeforeQueue(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7594,6 +7683,7 @@ func TestManagerRequestRetryStartsWhenSetupFailedBeforeQueue(t *testing.T) {
 }
 
 func TestManagerRequestRetryDiscardsQueuedRetryWhenSetupSucceeds(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -7635,6 +7725,7 @@ func TestManagerRequestRetryDiscardsQueuedRetryWhenSetupSucceeds(t *testing.T) {
 }
 
 func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -7708,6 +7799,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 }
 
 func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -7770,6 +7862,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
 // same broken wrapper and the error would only surface on the second
 // exec, masking the real cause.
 func TestManagerEnsureTmuxPropagatesBinaryError(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -7793,6 +7886,7 @@ func TestManagerEnsureTmuxPropagatesBinaryError(t *testing.T) {
 // because the old check matched any *exec.ExitError. Now it must
 // propagate to the caller so misconfiguration surfaces cleanly.
 func TestManagerEnsureTmuxPropagatesNon1ExitCode(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-tmux")
@@ -7818,6 +7912,7 @@ func TestManagerEnsureTmuxPropagatesNon1ExitCode(t *testing.T) {
 // absent" would mask the wrapper bug by immediately trying
 // new-session through the same broken wrapper.
 func TestManagerEnsureTmuxPropagatesExit1NonTmuxError(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-tmux")
@@ -7841,6 +7936,7 @@ func TestManagerEnsureTmuxPropagatesExit1NonTmuxError(t *testing.T) {
 // unrelated reasons) must NOT be treated as session-absent — only
 // stderr carries the authoritative tmux signal.
 func TestManagerEnsureTmuxIgnoresAbsencePhraseOnStdout(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-tmux")
@@ -7918,6 +8014,7 @@ func (f *fakePtyOwnerClient) Snapshot(
 }
 
 func TestWorkspaceBranchCandidatesDoesNotIncludeBareForSluggedWorkspace(t *testing.T) {
+	t.Parallel()
 	// Slug-style issue workspace whose bare-form branch name might
 	// be a user-owned local branch unrelated to kenn-forge. Cleanup
 	// must return only the persisted GitHeadRef so the unrelated
@@ -7933,6 +8030,7 @@ func TestWorkspaceBranchCandidatesDoesNotIncludeBareForSluggedWorkspace(t *testi
 }
 
 func TestWorkspaceBranchCandidatesUsesBareFallbackOnlyForLegacyWorkspace(t *testing.T) {
+	t.Parallel()
 	// Pre-feature issue workspaces have no recorded GitHeadRef.
 	// Cleanup must still find the bare kenn-forge/issue-<n> branch
 	// those workspaces actually use.
@@ -7947,6 +8045,7 @@ func TestWorkspaceBranchCandidatesUsesBareFallbackOnlyForLegacyWorkspace(t *test
 }
 
 func TestManagerAddWorktreeAcquiresRepoLock(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	cloneDir := setupBareCloneForWorkspaceGitTest(t)
 	configureSameRepoPRRefs(t, cloneDir, "feature/lock-probe", 7)
@@ -7987,6 +8086,7 @@ func TestManagerAddWorktreeAcquiresRepoLock(t *testing.T) {
 }
 
 func TestManagerAddWorktreeRechecksOccupiedPathAfterWaitingForLock(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	cloneDir := setupBareCloneForWorkspaceGitTest(t)
@@ -8044,6 +8144,7 @@ func TestManagerAddWorktreeRechecksOccupiedPathAfterWaitingForLock(t *testing.T)
 }
 
 func TestAddPreferredWorktreeRemovesBranchCreatedByFailedAdd(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	cloneDir := setupBareCloneForWorkspaceGitTest(t)
@@ -8121,6 +8222,7 @@ exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 }
 
 func TestManagerCleanupForDeleteAcquiresRepoLock(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
 	host, owner, name := "github.com", "acme", "widget"
@@ -8179,6 +8281,7 @@ func TestManagerCleanupForDeleteAcquiresRepoLock(t *testing.T) {
 // chokepoint for every code-fetching path, including retries — refuses to
 // operate when a workspace's stable repository no longer owns its route.
 func TestSetupFailsClosedWhenRepositoryRouteReused(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
@@ -8232,11 +8335,13 @@ func TestSetupFailsClosedWhenRepositoryRouteReused(t *testing.T) {
 }
 
 func TestSetupFailsBeforeGitWhenSourceItemWasRemovedUpstream(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{
 		db.WorkspaceItemTypePullRequest,
 		db.WorkspaceItemTypeIssue,
 	} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			d := openTestDB(t)
 			repoID := seedRepo(t, d, "github.com", "acme", "widget")
@@ -8306,6 +8411,7 @@ func TestSetupFailsBeforeGitWhenSourceItemWasRemovedUpstream(t *testing.T) {
 }
 
 func TestBitbucketDataCenterWorktreeBase(t *testing.T) {
+	t.Parallel()
 	for _, remote := range []string{"https://code.example.test:8443/scm/PROJECT/repo.git", "ssh://git@code.example.test:7999/PROJECT/repo.git"} {
 		localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "topic")
 		runWorkspaceTestGit(t, localRepo, "remote", "set-url", "origin", remote)

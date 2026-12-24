@@ -26,6 +26,15 @@ func botAuthorCondition(authorExpr, providerExpr string) string {
 		" OR (" + providerExpr + " = 'gitlab' AND (" + strings.Join(gitlab, " OR ") + ")))"
 }
 
+// loginKeySQL returns the text that identifies loginExpr's account. GitHub, GitLab, Forgejo, and
+// Gitea never give two accounts names that differ only in case. Bitbucket Cloud logins are UUIDs,
+// and Data Center can combine user directories, so those compare exactly. Only ASCII is lowered:
+// logins are ASCII there, while commit events can store a git author name in any script.
+// loginExpr appears twice in the result.
+func loginKeySQL(loginExpr, platformExpr string) string {
+	return "CASE WHEN " + platformExpr + " IN ('github', 'gitlab', 'forgejo', 'gitea') THEN LOWER(" + loginExpr + ") ELSE " + loginExpr + " END"
+}
+
 // labelConditions returns, for each name, a condition matching the pull request or issue whose
 // id is idExpr when it carries a label of that name, ignoring case under full Unicode case
 // folding, so the same label in different repositories is one choice.

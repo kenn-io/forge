@@ -31,6 +31,25 @@ describe("summarizeMarkdownBody", () => {
     );
   });
 
+  it.each([
+    ["Replace `Result<Error>` with `Result<Value>`.", "Replace Result<Error> with Result<Value>."],
+    ["Use `<Button>` not `<a>`", "Use <Button> not <a>"],
+    ["<b>It's</b> `Vec<T>` and <i>more</i>", "It's Vec<T> and more"],
+  ])("keeps types and tags inside code: %s", (raw, expected) => {
+    expect(summarizeMarkdownBody(raw)).toBe(expected);
+  });
+
+  it("keeps types inside code marked with several backticks", () => {
+    expect(summarizeMarkdownBody("Return ``Result<Error>`` early")).toContain("Result<Error>");
+  });
+
+  it.each(["A stray ` tick\n\n<b>bold</b> and `code`", "\\`<b>not code</b>\\`", "`` <b>unmatched</b> `"])(
+    "still removes tags outside code: %j",
+    (raw) => {
+      expect(summarizeMarkdownBody(raw)).not.toContain("<");
+    },
+  );
+
   it("truncates cleanly at a word boundary with an ellipsis", () => {
     const raw =
       "First sentence describes the architecture change in detail so the hover card stays compact and readable.";

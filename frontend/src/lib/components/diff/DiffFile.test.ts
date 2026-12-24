@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
@@ -878,6 +878,80 @@ describe("DiffFile", () => {
     await waitFor(() => expect(screen.getByText("About a line")).toBeTruthy());
     expect(screen.getByText("About the whole file")).toBeTruthy();
     expect(screen.getByText("About an earlier version")).toBeTruthy();
+  });
+
+  it("keeps each comment card and its unsent reply when the Markdown preview falls back to the text diff", async () => {
+    let failDocuments = () => {};
+    const replyToDiscussion = vi.fn((_owner, _name, _number, _discussionID, _body, callbacks) => {
+      callbacks.onSuccess?.();
+      callbacks.onSettled?.();
+    });
+    const thread = (id: string, body: string, overrides: Partial<ReviewThread>) =>
+      makeReviewThread({ id, body, path: "README.md", old_path: "README.md", diff_head_sha: "head", ...overrides });
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      diffHeadSHA: "head",
+      canReplyToThreads: true,
+      replyToDiscussion,
+      loadFileContextPreviews: (_owner, _name, _number, _source, callbacks) => {
+        failDocuments = () => {
+          callbacks?.onFailure?.("file preview is too large");
+          callbacks?.onSettled?.();
+        };
+      },
+      reviewThreads: [
+        thread("file", "About the whole file", { line_type: "file" }),
+        thread("old", "About an earlier version", { diff_head_sha: "earlier-head" }),
+        thread("line", "About a line", { line: 40, new_line: 40 }),
+      ],
+    });
+    const card = (id: string) => document.querySelector<HTMLElement>(`[data-review-thread-id='${id}']`)!;
+
+    await waitFor(() => expect(screen.getByText("Loading preview")).toBeTruthy());
+    const typed = [];
+    for (const id of ["file", "old"]) {
+      await fireEvent.click(within(card(id)).getByRole("button", { name: "Reply" }));
+      const textarea = within(card(id)).getByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+      await fireEvent.input(textarea, { target: { value: `Unsent reply to ${id}` } });
+      typed.push({ id, textarea });
+    }
+
+    failDocuments();
+    await expectPierreDiffText(/old linenew line/);
+    for (const { id, textarea } of typed) {
+      expect(within(card(id)).getByPlaceholderText("Reply to thread")).toBe(textarea);
+      expect(textarea.value).toBe(`Unsent reply to ${id}`);
+    }
+    for (const body of ["About the whole file", "About an earlier version", "About a line"]) {
+      expect(screen.getAllByText(body)).toHaveLength(1);
+    }
+
+    await fireEvent.click(within(card("line")).getByRole("button", { name: "Reply" }));
+    await fireEvent.input(within(card("line")).getByPlaceholderText("Reply to thread"), {
+      target: { value: "Reply from the text diff" },
+    });
+    await fireEvent.click(within(card("line")).getByRole("button", { name: "Reply" }));
+    expect(replyToDiscussion).toHaveBeenCalledWith(
+      expect.any(String),
+      "n",
+      1,
+      "line",
+      "Reply from the text diff",
+      expect.anything(),
+    );
+  });
+
+  it("offers Reply on the text diff's file-level and outdated cards", async () => {
+    renderDiffFile(makeFile(), {
+      diffHeadSHA: "head",
+      canReplyToThreads: true,
+      reviewThreads: [
+        makeReviewThread({ id: "file", line_type: "file", diff_head_sha: "head" }),
+        makeReviewThread({ id: "old", diff_head_sha: "earlier-head" }),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Reply" })).toHaveLength(2));
   });
 
   // The whole files are read at the newest stored head, which a diff left on screen can be behind.

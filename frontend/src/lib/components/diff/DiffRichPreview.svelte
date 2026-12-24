@@ -42,8 +42,9 @@
     /** The pull request has moved past the shown diff, so a whole file read now may not match it. */
     diffBehindHead?: boolean;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
-    /** The line-by-line diff, shown when a Markdown file cannot be previewed whole. */
-    textDiff: Snippet;
+    /** The line-by-line diff, shown when a Markdown file cannot be previewed whole.
+     * `fileCardsShown` keeps it from repeating the file-level and outdated cards shown here. */
+    textDiff: Snippet<[fileCardsShown: boolean]>;
     loadFileContext: NonNullable<ComponentProps<typeof PierreFileDiff>["loadFileContext"]>;
   }
 
@@ -116,12 +117,10 @@
   const displayText = $derived(formatText(file.path, text));
   const fallbackReviewThreads = $derived<ReviewThreadPlacement[]>(
     markdownPreview?.fallbackReviewThreads ??
-      // The text diff has its own cards. A Markdown line thread waits for the block it belongs beside.
-      (showTextDiff
-        ? []
-        : reviewThreads
-            .map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))
-            .filter(({ placement }) => !isMarkdownFile || placement !== "unavailable")),
+      // A Markdown line thread waits for its block, or for its line in the text diff.
+      reviewThreads
+        .map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))
+        .filter(({ placement }) => !isMarkdownFile || placement !== "unavailable"),
   );
   const fileHeaderReviewThreads = $derived(
     fallbackReviewThreads.filter(({ placement }) => placement === "file"),
@@ -345,16 +344,6 @@
 </script>
 
 <div class="preview-shell">
-  {#each fileHeaderReviewThreads as placement (placement.thread.id)}
-    <DiffReviewThreadInlineComment
-      repo={repoContext}
-      {runtime}
-      thread={placement.thread}
-      placement={placement.placement}
-      canReply={canReplyToThreads}
-      {onreply}
-    />
-  {/each}
   {#if showTextDiff}
     <Notice
       variant="inline"
@@ -366,7 +355,19 @@
     >
       {#snippet icon()}<Info />{/snippet}
     </Notice>
-    {@render textDiff()}
+  {/if}
+  {#each fileHeaderReviewThreads as placement (placement.thread.id)}
+    <DiffReviewThreadInlineComment
+      repo={repoContext}
+      {runtime}
+      thread={placement.thread}
+      placement={placement.placement}
+      canReply={canReplyToThreads}
+      {onreply}
+    />
+  {/each}
+  {#if showTextDiff}
+    {@render textDiff(true)}
   {:else if isMarkdownFile}
     {#if markdownPreview}
       <MarkdownDiff preview={markdownPreview} {viewMode}>

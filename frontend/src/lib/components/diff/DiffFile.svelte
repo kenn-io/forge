@@ -742,9 +742,16 @@
   {#if !collapsed}
     <!-- A far file is off screen, so it skips scrollbar setup. -->
     <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
-      {#snippet textDiff()}
-        {#each fileHeaderReviewThreads as thread (thread.id)}
-          <DiffReviewThreadInlineComment {runtime} {thread} repo={repoContext} placement="file" />
+      {#snippet textDiff(fileCardsShown = false)}
+        {#each fileCardsShown ? [] : fileHeaderReviewThreads as thread (thread.id)}
+          <DiffReviewThreadInlineComment
+            {runtime}
+            {thread}
+            repo={repoContext}
+            placement="file"
+            canReply={canReplyToThreads}
+            onreply={replyToThread}
+          />
         {/each}
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
@@ -774,12 +781,14 @@
             {/if}
           </div>
         {/if}
-        {#each detachedReviewThreads as thread (thread.id)}
+        {#each detachedReviewThreads.filter((item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable") as thread (thread.id)}
           <DiffReviewThreadInlineComment
             {runtime}
             {thread}
             repo={repoContext}
             placement={reviewThreadPlacement(thread)}
+            canReply={canReplyToThreads}
+            onreply={replyToThread}
           />
         {/each}
       {/snippet}

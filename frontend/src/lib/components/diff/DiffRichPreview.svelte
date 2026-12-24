@@ -189,7 +189,7 @@
     const splitLines = resolveMarkdownAnchorSplitLines(source, anchorTargets);
     const blocks: AnchoredMarkdownBlock[] = buildMarkdownRichPreview(
       source,
-      { provider, platformHost, owner, name, repoPath },
+      repoContext,
       splitLines,
     ).blocks.map((block) => ({
       ...block,

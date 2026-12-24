@@ -12,9 +12,9 @@ import {
 
 describe("renderMarkdown task lists", () => {
   it.each([
-    ["gitea", "group/project/issues/42", "/attachments/u1", "/attachments/u1"],
-    ["forgejo", "group/project/pulls/42", "/attachments/u1", "/attachments/u1"],
-  ])("opens %s attachment links on the provider", (provider, item, path, expected) => {
+    ["gitea", "group/project/issues/42", "/attachments/u1"],
+    ["forgejo", "group/project/pulls/42", "/attachments/u1"],
+  ])("opens %s attachment links on the provider", (provider, item, path) => {
     const html = renderMarkdownSync(`[file](${path}?download=1#log) [other](/docs/readme)`, {
       provider,
       platformHost: "git.example",
@@ -24,7 +24,7 @@ describe("renderMarkdown task lists", () => {
       repoPath: "group/project",
     });
 
-    expect(html).toContain(`href="http://git.example${expected}?download=1#log"`);
+    expect(html).toContain(`href="http://git.example${path}?download=1#log"`);
     expect(html).toContain('href="/docs/readme"');
   });
 

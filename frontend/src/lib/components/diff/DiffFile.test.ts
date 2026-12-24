@@ -553,6 +553,33 @@ describe("DiffFile", () => {
     });
   });
 
+  it("uses the pull request origin for attachments in markdown rich preview", async () => {
+    renderDiffFile(
+      makeFile({
+        path: "README.md",
+        old_path: "README.md",
+        hunks: [
+          {
+            old_start: 1,
+            old_count: 0,
+            new_start: 1,
+            new_count: 1,
+            lines: [{ type: "add", content: "[log](/attachments/u1) ![shot](/attachments/u2)", new_num: 1 }],
+          },
+        ],
+      }),
+      {
+        richPreview: true,
+        repository: { provider: "forgejo", platformHost: "git.example", itemURL: "http://git.example/group/n/pulls/1" },
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("log").getAttribute("href")).toBe("http://git.example/attachments/u1");
+      expect(screen.getByAltText("shot").getAttribute("src")).toBe("http://git.example/attachments/u2");
+    });
+  });
+
   it("does not classify inactive markdown review threads as unavailable", async () => {
     const visibleObserver = (globalThis as GlobalWithIO).IntersectionObserver;
     class InactiveIntersectionObserverStub {

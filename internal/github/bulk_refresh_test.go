@@ -72,6 +72,9 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 								updated = now
 							}
 							listed := buildOpenPR(number, updated)
+							if mode == "changed" && number == 2 {
+								listed.RequestedTeams = []*gh.Team{{Slug: new("core")}, {Slug: new("docs")}}
+							}
 							if mode == "cold" && number == 1 {
 								listed.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 							}
@@ -147,6 +150,15 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 						return
 					}
 					queries = append(queries, request.Query)
+					if !issue && mode == "changed" {
+						row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)
+						if !assert.NoError(err) {
+							return
+						}
+						row.RequestedTeamsJSON = "[]"
+						_, err = d.UpsertMergeRequest(ctx, row)
+						assert.NoError(err)
+					}
 					ids := request.Variables.IDs
 					var nodes []any
 					if ids != nil {
@@ -253,6 +265,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 						row, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)
 						require.NoError(err)
 						assert.Equal("Stored PR", row.Title)
+						assert.Equal([]string{}, row.RequestedTeams)
 					}
 					if mode == "closed" {
 						row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)

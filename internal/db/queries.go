@@ -1590,15 +1590,15 @@ func (d *DB) UpdateMergeRequestReviewers(ctx context.Context, repoID, mrID int64
 }
 
 // UpdateMergeRequestTeamsFromList fills in teams omitted by GraphQL without replacing newer detail.
-func (d *DB) UpdateMergeRequestTeamsFromList(ctx context.Context, repoID int64, number int, teams []string, listedUpdatedAt time.Time) error {
+func (d *DB) UpdateMergeRequestTeamsFromList(ctx context.Context, repoID int64, number int, teams []string, listedUpdatedAt time.Time, onlyUnset bool) error {
 	if teams == nil {
 		return nil
 	}
 	raw := marshalUserNamesJSON(teams)
 	_, err := d.execContext(ctx,
 		`UPDATE forge_merge_requests SET requested_teams_json = ?
-		WHERE repo_id = ? AND number = ? AND updated_at <= ? AND requested_teams_json <> ?`,
-		raw, repoID, number, canonicalUTCTime(listedUpdatedAt), raw,
+		WHERE repo_id = ? AND number = ? AND updated_at <= ? AND requested_teams_json <> ? AND (NOT ? OR requested_teams_json = '')`,
+		raw, repoID, number, canonicalUTCTime(listedUpdatedAt), raw, onlyUnset,
 	)
 	if err != nil {
 		return fmt.Errorf("update merge request teams: %w", err)

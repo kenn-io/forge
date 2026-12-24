@@ -38,6 +38,19 @@ func (s *Syncer) publishInitialMRList(ctx context.Context, repo RepoRef, repoID 
 	}
 }
 
+// fillListedTeams writes the pull list's team requests, which GraphQL omits.
+// It runs as soon as the list is read, and again with onlyUnset for rows the
+// bulk fetch created, so it never undoes a refresh that landed in between.
+func (s *Syncer) fillListedTeams(ctx context.Context, repoID int64, mrs []platform.MergeRequest, onlyUnset bool, failed *failScope, cause *error) {
+	for _, mr := range mrs {
+		if err := s.db.UpdateMergeRequestTeamsFromList(ctx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt, onlyUnset); err != nil {
+			*failed |= failMR
+			*cause = retainSyncFailureCause(*cause, err)
+			return
+		}
+	}
+}
+
 // indexSyncRepo performs the cheap index scan: list endpoints only,
 // upserting basic data without detail fetches. This runs every cycle.
 func (s *Syncer) indexSyncRepo(
@@ -180,6 +193,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			// already have indexed rows, keep the refresh incremental:
 			// the list phase updates timestamps and the detail drain
 			// conditionally fetches individual stale PRs.
+			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
 			graphQLDone := false
 			fetcher := s.fetcherForContext(ctx, repo)
 			useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
@@ -255,13 +269,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 								partialCause = retainSyncFailureCause(partialCause, err)
 							}
 						}
-						for _, mr := range openMRs {
-							if err := s.db.UpdateMergeRequestTeamsFromList(detailCtx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt); err != nil {
-								failedScope |= failMR
-								partialCause = retainSyncFailureCause(partialCause, err)
-								break
-							}
-						}
+						s.fillListedTeams(detailCtx, repoID, openMRs, true, &failedScope, &partialCause)
 						for _, row := range unread {
 							s.queuePRCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}

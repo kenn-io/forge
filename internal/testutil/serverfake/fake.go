@@ -934,7 +934,7 @@ func (p *IssueMutatorGitLabProvider) EditMergeRequestContent(
 	_ context.Context,
 	_ platform.RepoRef,
 	_ int,
-	_, _ *string,
+	_, _, _ *string,
 ) (platform.MergeRequest, error) {
 	return platform.MergeRequest{}, p.ProviderErr
 }

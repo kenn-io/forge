@@ -2114,6 +2114,8 @@ describe("IssueDetail task body saves", () => {
     const detail = issueDetail();
     detail.issue.Body = "- [ ] ship the change";
     const view = renderIssueDetail(detail);
+    const base = { body: "- [ ] ship the change" };
+    view.issuesStore.setLocalIssueBody.mockReturnValue(base);
     const checkbox = await waitFor(() => {
       const found = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
       if (found === null) throw new Error("task list checkbox not rendered");
@@ -2136,6 +2138,7 @@ describe("IssueDetail task body saves", () => {
         platformHost: "github.com",
         repoPath: "acme/widget",
       },
+      base,
     );
   });
 });

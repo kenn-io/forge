@@ -3380,6 +3380,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3394,6 +3396,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3410,6 +3414,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3424,6 +3430,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string

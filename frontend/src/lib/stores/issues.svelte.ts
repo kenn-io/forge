@@ -41,6 +41,7 @@ import {
   type ProviderMutationFailure,
   type ProviderMutationService,
   type VersionedCommand,
+  type BodyBase,
 } from "./ordered-mutations.js";
 import { membershipChange } from "./membership.js";
 import { providerItemKey } from "./provider-key.js";
@@ -216,6 +217,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     name: string;
     number: number;
     body: string;
+    base: BodyBase;
   };
   let unsavedLocalBody = $state<UnsavedIssueTarget | null>(null);
   let issueSyncGeneration = 0;
@@ -1847,7 +1849,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // with saveIssueBodyInBackground for instant-feedback edits like
   // task-list checkbox clicks. Marks the body as unsaved so a
   // background refresh can't revert it before the debounced PATCH
-  // lands.
+  // lands. Returns the description the unsaved edits started from, for the
+  // save to send as expected_body.
   function setLocalIssueBody(
     provider: string,
     platformHost: string | undefined,
@@ -1855,29 +1858,39 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     name: string,
     number: number,
     body: string,
-  ): void {
-    if (!issueDetail) return;
+  ): BodyBase | undefined {
+    if (!issueDetail) return undefined;
     if (
       !sameBodyTarget(issueDetail.repo?.provider, issueDetail.repo?.platform_host, provider, platformHost) ||
       issueDetail.repo_owner !== owner ||
       issueDetail.repo_name !== name ||
       issueDetail.issue.Number !== number
     ) {
-      return;
+      return undefined;
     }
+    const repositoryKey = repositoryKeyFromWire(issueDetail.repo);
+    const sameUnsavedItem =
+      unsavedLocalBody !== null &&
+      sameRepositoryKey(unsavedLocalBody.repositoryKey, repositoryKey) &&
+      sameBodyTarget(unsavedLocalBody.provider, unsavedLocalBody.platformHost, provider, platformHost) &&
+      unsavedLocalBody.owner === owner &&
+      unsavedLocalBody.name === name &&
+      unsavedLocalBody.number === number;
     unsavedLocalBody = {
       provider,
       platformHost,
-      repositoryKey: repositoryKeyFromWire(issueDetail.repo),
+      repositoryKey,
       owner,
       name,
       number,
       body,
+      base: sameUnsavedItem ? unsavedLocalBody!.base : { body: issueDetail.issue.Body },
     };
     issueDetail = {
       ...issueDetail,
       issue: { ...issueDetail.issue, Body: body },
     };
+    return unsavedLocalBody.base;
   }
 
   function issueBodyUpdate(
@@ -1890,6 +1903,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       platformHost?: string | undefined;
       repoPath: string;
     },
+    base?: BodyBase,
   ): {
     readonly ref: IssueDetailRequestRef;
     readonly program: Effect.Effect<void, ProviderMutationFailure, ProviderMutations>;
@@ -1906,23 +1920,23 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       const mutations = yield* ProviderMutations;
       const commit = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
+        const request = { body, ...(base !== undefined && { expected_body: base.body }) };
         return executeGeneratedApiRequest("PATCH issue body", (client, signal) =>
           providerUsesHostRoute(ref)
             ? client.IssuesService.editIssueContentOnHost(
                 { ...providerHostRouteParams(ref), number: number },
-                { body },
+                request,
                 { signal },
               )
-            : client.IssuesService.editIssueContent(
-                { ...providerRouteParams(ref), number: number },
-                { body },
-                { signal },
-              ),
+            : client.IssuesService.editIssueContent({ ...providerRouteParams(ref), number: number }, request, {
+                signal,
+              }),
         ).pipe(
           Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
           Effect.tap((detail) =>
             Effect.sync(() => {
               confirmed = { detail, envelopeTick };
+              if (base !== undefined) base.body = detail.issue.Body;
               if (
                 unsavedLocalBody !== null &&
                 unsavedLocalBody.body === body &&
@@ -1947,14 +1961,15 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       });
       const refreshOnStale = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
-        return executeGeneratedApiRequest("sync issue after stale body mutation", (client, signal) =>
-          providerUsesHostRoute(ref)
-            ? client.IssuesService.syncIssueOnHost({ ...providerHostRouteParams(ref), number: number }, undefined, {
-                signal,
-              })
-            : client.IssuesService.syncIssue({ ...providerRouteParams(ref), number: number }, undefined, { signal }),
-        ).pipe(
-          Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
+        // A stored read, not a sync: the server stored the description it refused
+        // over, and a sync can fail while that read still works.
+        return readIssueDetail(ref, "GET issue after stale body mutation").pipe(
+          // The refused edit must not stay on screen, even if this read fails.
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;
+            }),
+          ),
           Effect.tap((detail) =>
             rebaseIssueMutations(ref, detail, envelopeTick, () => {
               if (!isIssueDetailShowingRef(ref)) return false;
@@ -1972,7 +1987,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       }).pipe(Effect.provideService(ProviderMutations, mutations));
       yield* submitDetailMutation(mutations, ref, {
         key: issueMutationKey(ref, "body"),
-        baseline,
+        baseline: base?.body ?? baseline, // a failed save shows the last confirmed text
         optimistic: body,
         apply: (nextBody) => applyIssueBody(ref, nextBody),
         commit,
@@ -2018,8 +2033,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       platformHost?: string | undefined;
       repoPath: string;
     },
+    base?: BodyBase,
   ): void {
-    const update = issueBodyUpdate(owner, name, number, body, routeRef);
+    const update = issueBodyUpdate(owner, name, number, body, routeRef, base);
     const program = Effect.gen(function* () {
       const workflow = yield* IssuesWorkflow;
       const mutations = yield* ProviderMutations;

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,8 +45,10 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfake"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucketdc"
 	"go.kenn.io/forge/platform/gitealike"
 
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -3900,6 +3904,202 @@ func TestAPIEditPRBodyOnly(t *testing.T) {
 	require.NoError(err)
 	require.Equal("Test PR #1", mr.Title)
 	require.Equal("new body", mr.Body)
+}
+
+// An edit that names the description it started from must not erase what
+// someone else has added on the provider since.
+func TestAPIEditPRBodyExpectedBody(t *testing.T) {
+	const teammate = "- [ ] write notes\n- [x] tag release\nannounce in chat"
+	tests := []struct {
+		name     string
+		path     string
+		provider string
+		expected string
+		status   int
+		writeErr error
+	}{
+		{"provider changed", "/api/v1/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict, nil},
+		{"provider changed, host route", "/api/v1/host/github.com/pulls/gh/acme/widget/1", teammate, "test body", http.StatusConflict, nil},
+		{"unchanged", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusOK, nil},
+		{"started empty", "/api/v1/pulls/gh/acme/widget/1", "", "", http.StatusOK, nil},
+		{"write refused as stale", "/api/v1/pulls/gh/acme/widget/1", teammate, teammate, http.StatusConflict, platform.ErrStaleState},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			var writes atomic.Int32
+			mock := &serverfake.MockGH{
+				GetPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+					return &gh.PullRequest{ID: new(int64(1000)), Number: new(number), Body: new(tt.provider)}, nil
+				},
+				EditPullRequestFn: func(
+					_ context.Context, _, _ string, _ int, opts platformgithub.EditPullRequestOpts,
+				) (*gh.PullRequest, error) {
+					if tt.writeErr != nil {
+						return nil, tt.writeErr
+					}
+					writes.Add(1)
+					return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+				},
+			}
+			srv, database := servertest.SetupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+			rr := testutil.DoJSON(t, srv, http.MethodPatch, tt.path,
+				map[string]string{"body": "new body", "expected_body": tt.expected})
+
+			require.Equal(tt.status, rr.Code, rr.Body.String())
+			mr, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
+			require.NoError(err)
+			if tt.status == http.StatusOK {
+				require.Equal(int32(1), writes.Load())
+				require.Equal("new body", mr.Body)
+				return
+			}
+			problem := serverfake.DecodeProblem(t, rr.Result())
+			require.Equal(httpapi.CodeConflict, problem.Code)
+			require.Equal("stale_state", problem.Details["reason"])
+			require.Contains(problem.Detail, "The description changed")
+			require.Zero(writes.Load())
+			if tt.writeErr != nil {
+				require.Equal("test body", mr.Body) // the read matched, so there is nothing new to store
+				return
+			}
+			// The refusal stores the description it read, so a stored read shows it.
+			require.Equal(tt.provider, mr.Body)
+		})
+	}
+}
+
+// A save that names no starting description must still wait for a tick in
+// progress, or the tick's write erases what was saved.
+func TestAPIEditPRBodyWithoutExpectedBodyWaitsForTick(t *testing.T) {
+	require := require.New(t)
+	var srv *server.Server
+	var mu sync.Mutex
+	provider := "- [ ] task"
+	saved := make(chan int, 1)
+	save := func(body string, extra map[string]string) int {
+		fields := map[string]string{"body": body}
+		maps.Copy(fields, extra)
+		return testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/pulls/gh/acme/widget/1", fields).Code
+	}
+	mock := &serverfake.MockGH{
+		GetPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return &gh.PullRequest{ID: new(int64(1000)), Number: new(number), Body: new(provider)}, nil
+		},
+		EditPullRequestFn: func(
+			_ context.Context, _, _ string, _ int, opts platformgithub.EditPullRequestOpts,
+		) (*gh.PullRequest, error) {
+			if *opts.Body == "- [x] task" { // the tick, between its read and its write
+				go func() { saved <- save("saved text", nil) }()
+				assert.Never(t, func() bool { return len(saved) != 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			provider = *opts.Body
+			return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+	require.Equal(http.StatusOK, save("- [x] task", map[string]string{"expected_body": "- [ ] task"}))
+	require.Equal(http.StatusOK, <-saved)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal("saved text", provider)
+}
+
+// Bitbucket Data Center reads again before writing. Text added between the two
+// reads must be stored, so the editor can offer it after the refusal.
+func TestAPIEditPRBodyStoresDescriptionChangedBeforeTheWrite(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	var reads, writes atomic.Int32
+	transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		description := "teammate added a line"
+		if r.Method != http.MethodGet {
+			writes.Add(1)
+		} else if reads.Add(1) == 1 {
+			description = "test body"
+		}
+		body := `{"id":1,"version":4,"state":"OPEN","title":"Test PR #1","updatedDate":1893456000000,"description":"` + description + `"}`
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	client, err := bitbucketdc.NewClient("bitbucket.example.com", tokenauthtest.Source("user:token"), transport, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	ref := platform.RepoRef{
+		Platform: platform.KindBitbucket, Host: "bitbucket.example.com",
+		Owner: "PROJECT", Name: "widgets", RepoPath: "PROJECT/widgets",
+		Key: platform.RepositoryIDKey(42),
+	}
+	repoID, err := reposeed.Seed(ctx, database, platformdb.DBRepoIdentity(ref))
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: ref.Platform, PlatformHost: ref.Host, Owner: ref.Owner, Name: ref.Name,
+		RepoPath: ref.RepoPath, Key: ref.Key,
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	now := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	_, err = database.UpsertMergeRequest(ctx, &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Test PR #1", Body: "test body",
+		State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch,
+		"/api/v1/host/bitbucket.example.com/pulls/bitbucket/PROJECT/widgets/1",
+		map[string]string{"body": "new body", "expected_body": "test body"})
+
+	require.Equal(http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal("stale_state", serverfake.DecodeProblem(t, rr.Result()).Details["reason"])
+	require.Zero(writes.Load())
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+	require.NoError(err)
+	require.Equal("teammate added a line", mr.Body)
+}
+
+// A queued edit starts from the response, so the response must not carry text
+// a sync stored during the write.
+func TestAPIEditPRBodyRespondsWithWrittenBody(t *testing.T) {
+	require := require.New(t)
+	var database *db.DB
+	mock := &serverfake.MockGH{
+		EditPullRequestFn: func(
+			ctx context.Context, _, _ string, number int, opts platformgithub.EditPullRequestOpts,
+		) (*gh.PullRequest, error) {
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", number)
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now().UTC()
+			if err := database.UpdateMRTitleBody(ctx, mr.ID, mr.Title, "teammate added a line", now.Add(time.Hour)); err != nil {
+				return nil, err
+			}
+			return &gh.PullRequest{Body: opts.Body, UpdatedAt: &gh.Timestamp{Time: now}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/pulls/gh/acme/widget/1",
+		map[string]string{"body": "new body"})
+
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var response struct {
+		MergeRequest struct{ Body string } `json:"merge_request"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &response))
+	require.Equal("new body", response.MergeRequest.Body)
 }
 
 func TestAPIEditPRClearBody(t *testing.T) {

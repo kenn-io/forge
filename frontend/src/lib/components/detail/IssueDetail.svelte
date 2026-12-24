@@ -21,6 +21,7 @@
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { RoutableItemRef } from "../../stores/router.svelte.js";
+  import type { BodyBase } from "../../stores/ordered-mutations.js";
   import { openAfterAdd } from "./open-after-add.js";
   import {
     runReturnedWorkspaceQuickAction,
@@ -1179,6 +1180,7 @@
     name: string;
     number: number;
     body: string;
+    base: BodyBase | undefined;
     provider: string;
     platformHost?: string | undefined;
     repoPath: string;
@@ -1187,9 +1189,9 @@
   let pendingBodySave: PendingBodySave | null = null;
   const BODY_SAVE_DEBOUNCE_MS = 400;
 
-  function scheduleBodySave(body: string): void {
+  function scheduleBodySave(body: string, base: BodyBase | undefined): void {
     pendingBodySave = {
-      owner, name, number, body,
+      owner, name, number, body, base,
       provider, platformHost, repoPath,
     };
     bodySaveExecution?.interrupt();
@@ -1227,6 +1229,7 @@
         platformHost: target.platformHost,
         repoPath: target.repoPath,
       },
+      target.base,
     );
   }
 
@@ -1248,10 +1251,10 @@
     const newBody = toggleTaskListItem(detail.issue.Body, index);
     if (newBody === detail.issue.Body) return;
     event.preventDefault();
-    issues.setLocalIssueBody(
+    const base = issues.setLocalIssueBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   // Drag-to-reorder for task-list items. See PullDetail.svelte for the
@@ -1346,10 +1349,10 @@
     if (!detail || detail.issue.Body !== dragSourceBody) return;
     const newBody = moveTaskListItem(detail.issue.Body, from, to, side);
     if (newBody === detail.issue.Body) return;
-    issues.setLocalIssueBody(
+    const base = issues.setLocalIssueBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   function onBodyDragEnd(event: DragEvent): void {

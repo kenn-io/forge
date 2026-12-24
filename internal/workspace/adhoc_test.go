@@ -833,6 +833,24 @@ func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
 	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "HEAD"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
 }
 
+func TestAdHocSetupRefusesBranchPushedAfterCreation(t *testing.T) {
+	t.Parallel()
+	repo, remote, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "other")
+	d := openTestDB(t)
+	seedRepo(t, d, host, "acme", "widget")
+	mgr := newWorkspaceTestManager(t, d, t.TempDir())
+	mgr.SetWorktreeBasePathResolver(staticBaseResolver(repo))
+	script, _ := writeRecorderScript(t)
+	mgr.SetTmuxCommand([]string{script})
+	ws, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", CreateAdHocOptions{BranchName: "topic/work"})
+	require.NoError(t, err)
+
+	runWorkspaceTestGit(t, remote, "branch", "topic/work", "main")
+	runWorkspaceTestGit(t, remote, "update-server-info")
+	require.ErrorContains(t, mgr.Setup(t.Context(), ws), `branch "topic/work" already exists on origin`)
+	require.NoDirExists(t, ws.WorktreePath)
+}
+
 func TestCreateAdHocReusePushedBranch(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{"checked out", "blocked", "ahead"} {

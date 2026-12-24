@@ -3472,17 +3472,15 @@ func (m *Manager) addIssueWorktree(
 		}
 		return workspaceBranch, nil
 	}
-	if ws.WorkspaceBranch == workspaceBranchUnknown {
-		if exists {
-			return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
-		}
-		pushed, err := branchUpstreamExists(ctx, gitDir.path, branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef})
-		if err != nil {
-			return "", err
-		}
-		if pushed {
-			return "", fmt.Errorf("cannot create task workspace: branch %q already exists on %s", ws.GitHeadRef, gitDir.remote)
-		}
+	if ws.WorkspaceBranch == workspaceBranchUnknown && exists {
+		return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
+	}
+	pushed, err := branchUpstreamExists(ctx, gitDir.path, branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef})
+	if err != nil {
+		return "", err
+	}
+	if pushed {
+		return "", fmt.Errorf("cannot create workspace: branch %q already exists on %s", ws.GitHeadRef, gitDir.remote)
 	}
 	startRef := workspaceStartRef(ws, gitDir.remote)
 	if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: workspaceBranch, BaseRef: startRef, Mode: managed.CheckoutNewBranch}, nil); err != nil {

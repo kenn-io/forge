@@ -437,7 +437,7 @@ func TestKataReferencesRouteFailsClosedWhenOpenResultsExceedDaemonWindow(t *test
 	problem := decodeProblem(t, rr)
 	assert.Equal(httpapi.CodeValidationError, problem.Code)
 	assert.Equal("query.q", problem.Details["field"])
-	assert.Equal("Too many Kata issues match, including closed ones. Type more of the title or reference.", problem.Detail)
+	assert.Equal("Too many Kata issues match. Type more of the title or reference.", problem.Detail)
 }
 
 func TestKataUnknownDaemonErrorListsConfiguredIDs(t *testing.T) {

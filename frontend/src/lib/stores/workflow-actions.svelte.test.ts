@@ -417,21 +417,49 @@ describe("workflow actions store", () => {
     expect(snapshot?.jobs).toEqual({});
   });
 
-  it.each([{ jobs: [] }, { jobs: [{ id: "job-1", name: "Build", status: "in_progress", conclusion: "", steps: [] }] }])(
-    "reuses successful job responses, including empty results: %j",
-    async ({ jobs }) => {
-      api = createMockApiFetch([
-        (request) => (request.url.pathname.endsWith("/runs/run-1/jobs") ? jsonResponse({ repo, items: jobs }) : null),
-      ]);
-      globalThis.fetch = api.fetch;
-      store.loadJobs(ref, "run-1");
-      await settle();
-      expect(store.getJobs(ref, "run-1")).toEqual(jobs);
-      store.loadJobs(ref, "run-1");
-      await settle();
-      expect(api.requests).toHaveLength(1);
-    },
-  );
+  it.each(["in_progress", "completed", "empty"])("refreshes %s jobs when a run fails", async (initial) => {
+    let failed = false;
+    api = createMockApiFetch([
+      ({ url }) => {
+        if (url.pathname.endsWith("/runs")) {
+          const item = failed ? run("run-1", "completed", "failure") : run("run-1", "in_progress");
+          return jsonResponse({ repo, items: [item], exhausted: true });
+        }
+        if (!url.pathname.endsWith("/jobs")) return null;
+        const status = failed ? "completed" : initial;
+        const conclusion = failed ? "failure" : "";
+        const steps = [{ number: 1, name: "Run tests", status, conclusion }];
+        const job = { id: "job-1", name: "Verify", status, conclusion, steps };
+        return jsonResponse({ repo, items: status === "empty" ? [] : [job] });
+      },
+      routes(fixture),
+    ]);
+    globalThis.fetch = api.fetch;
+    await openDeploy();
+    store.loadJobs(ref, "run-1");
+    await settle();
+    expect(store.getJobs(ref, "run-1")[0]?.status).toBe(initial === "empty" ? undefined : initial);
+    failed = true;
+    store.refreshRuns(ref);
+    await settle();
+    store.loadJobs(ref, "run-1");
+    await settle();
+    expect(store.getJobs(ref, "run-1")[0]).toMatchObject({ conclusion: "failure", steps: [{ conclusion: "failure" }] });
+  });
+
+  it("reads a run's jobs again on a second open", async () => {
+    const job = { id: "job-1", name: "Build", status: "completed", conclusion: "success", steps: [] };
+    api = createMockApiFetch([() => jsonResponse({ repo, items: [job] })]);
+    globalThis.fetch = api.fetch;
+    store.loadJobs(ref, "run-1");
+    await settle();
+    store.loadJobs(ref, "run-1");
+    expect(store.getJobs(ref, "run-1")).toEqual([job]);
+    expect(store.getLoading(ref).jobs).toEqual(["run-1"]);
+    await settle();
+    expect(api.requests).toHaveLength(2);
+    expect(store.getLoading(ref).jobs).toEqual([]);
+  });
 
   it("clears the initial catalog error after a successful retry", async () => {
     api = createMockApiFetch([
@@ -477,7 +505,6 @@ describe("workflow actions store", () => {
     store.loadJobs(ref, "run-1");
     await settle();
     store.selectWorkflow(ref, null);
-    store.loadJobs(ref, "run-1");
     expect(store.getLoading(ref).jobs).toEqual(["run-1"]);
     responseReady.resolve();
     await settle();
@@ -491,8 +518,6 @@ describe("workflow actions store", () => {
     }
     expect(store.getJobs(ref, "run-1")).toEqual(jobs);
     store.selectWorkflow(ref, "deploy.yml");
-    await settle();
-    store.loadJobs(ref, "run-1");
     await settle();
     expect(jobReads).toBe(fail ? 2 : 1);
     expect(store.getJobs(ref, "run-1")).toEqual(jobs);

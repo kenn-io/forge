@@ -112,6 +112,55 @@ describe("WorkflowDispatchForm", () => {
     });
   });
 
+  it("keeps the line break of a multi-line string default when it is edited", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([
+        { name: "services", type: "string", required: false, has_default: true, default: "api\nworker" },
+      ]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    const field = screen.getByRole("textbox", { name: "services" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("api\nworker");
+    await fireEvent.input(field, { target: { value: `${field.value}\ncanary` } });
+    expect(field.rows).toBe(2);
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(onsubmit).toHaveBeenCalledWith({ ref: "main", inputs: { services: "api\nworker\ncanary" } });
+  });
+
+  it("validates the Git ref independently of a required input named ref", async () => {
+    const onsubmit = vi.fn();
+    render(WorkflowDispatchForm, {
+      workflow: workflow([{ name: "ref", type: "string", required: true, has_default: false }]),
+      environments,
+      initialRef: "main",
+      operation: available,
+      state: { kind: "idle" },
+      onsubmit,
+    });
+
+    const gitRef = screen.getByRole("textbox", { name: "Git ref" });
+    const input = screen.getByRole("textbox", { name: "ref" });
+    const run = screen.getByRole("button", { name: "Run workflow" });
+    await fireEvent.click(run);
+    expect(gitRef.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("ref is required.");
+
+    await fireEvent.input(input, { target: { value: "v1" } });
+    await fireEvent.input(gitRef, { target: { value: "" } });
+    await fireEvent.click(run);
+    expect(gitRef.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("Git ref is required.");
+    expect(onsubmit).not.toHaveBeenCalled();
+  });
+
   it("validates required inputs and editable ref, then submits one normalized request", async () => {
     const onsubmit = vi.fn();
     render(WorkflowDispatchForm, {

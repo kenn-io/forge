@@ -526,6 +526,9 @@
               <div class="workflow-data-error" role="alert">
                 <strong>Workflow data may be stale.</strong>
                 <span>{workflowActionsErrorMessage(snapshot.error, "Workflow data could not be refreshed.")}</span>
+                {#if !snapshot.loading.runs && selectedRef && selectedWorkflow}
+                  <Button size="sm" surface="soft" onclick={() => workflowActions.refreshRuns(selectedRef)}>Retry</Button>
+                {/if}
               </div>
             {/if}
             {#if snapshot?.loading.runs && snapshot.runs.length === 0}
@@ -808,14 +811,19 @@
 
   .workflow-data-error {
     display: grid;
+    justify-items: start;
     gap: var(--space-1);
     margin: var(--space-4) var(--space-5);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4);
     border: 1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border-default));
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent-red) 8%, var(--bg-surface));
     color: var(--accent-red);
     font-size: var(--font-size-sm);
+  }
+
+  .workflow-data-error :global(.kit-button) {
+    margin-block-start: var(--space-2);
   }
 
   /* Below the split threshold the panes stack, so the dividers stand down. */

@@ -464,9 +464,10 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
   }
 
   function loadJobs(ref: WorkflowRepositoryRef, runId: string): void {
-    if (!enabled || snapshotFor(ref).jobs[runId] !== undefined || snapshotFor(ref).loading.jobs.includes(runId)) return;
+    if (!enabled) return;
     update(ref, (snapshot) => ({
       ...snapshot,
+      jobErrors: { ...snapshot.jobErrors, [runId]: undefined },
       loading: {
         ...snapshot.loading,
         jobs: snapshot.loading.jobs.includes(runId) ? snapshot.loading.jobs : [...snapshot.loading.jobs, runId],

@@ -21,6 +21,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
     reviewSideFromValue,
+    reviewThreadVersionPlacement,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -284,9 +285,11 @@
   }
 
   function threadMatchesFile(thread: ReviewThread): boolean {
-    return thread.path === file.path ||
-      thread.path === file.old_path ||
-      (!!thread.old_path && !!file.old_path && thread.old_path === file.old_path);
+    if (thread.path === file.path) return true;
+    const scope = diffStore.getScope();
+    // At the selected commit both sides name one destination, and copies share its old path.
+    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope)) return false;
+    return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 
   function lineMatchesReviewThread(
@@ -328,7 +331,8 @@
 
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
-    if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+    const version = reviewThreadVersionPlacement(thread, diffHeadSHA, diffStore.getScope());
+    if (version) return version;
     if (hasRenderedReviewThread(thread)) return "inline";
     if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";
@@ -340,7 +344,7 @@
   const detachedReviewThreads = $derived(
     fileReviewThreads.filter((thread) => {
       const placement = reviewThreadPlacement(thread);
-      return placement === "outdated" || placement === "unavailable";
+      return placement !== "file" && placement !== "inline";
     }),
   );
 

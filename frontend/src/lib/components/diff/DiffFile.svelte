@@ -793,6 +793,7 @@
             {diffHeadSHA}
             onreply={replyToThread}
             {textDiff}
+            loadFileContext={loadDiffContext}
           />
         {/key}
       {:else}

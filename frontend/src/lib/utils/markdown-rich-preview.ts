@@ -27,11 +27,11 @@ const FORGE_MARKDOWN_DATA_ATTRS = [
 ];
 
 export function buildMarkdownRichPreview(
-  source: DiffFile | { readonly before: string; readonly after: string },
+  sides: { readonly before: string; readonly after: string },
   repo: RepoContext,
   options: MarkdownRichPreviewOptions = {},
 ): MarkdownRichPreview {
-  return buildKitMarkdownRichPreview(source, {
+  return buildKitMarkdownRichPreview(sides, {
     renderer: {
       renderBlocks: (raw) => renderMarkdownBlocks(raw, repo),
       extractDefinitionLines: (raw) => extractMarkdownDefinitionLines(raw, repo),

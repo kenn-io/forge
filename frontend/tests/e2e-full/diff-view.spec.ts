@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import type { DiffFile, DiffLine, DiffResult, FilesResult } from "../../src/lib/api/types.js";
+import { hunkText } from "../../src/lib/testing/hunk-text";
 import { startIsolatedE2EServer } from "./support/e2eServer";
 
 type DiffFixtureFile = Omit<DiffFile, "patch"> & {
@@ -1421,11 +1422,6 @@ async function mockDiffApi(
       await route.fallback();
       return;
     }
-    const lines: string[] = [];
-    for (const line of (file.hunks ?? []).flatMap((hunk) => hunk.lines ?? [])) {
-      const number = url.searchParams.get("side") === "old" ? line.old_num : line.new_num;
-      if (number != null) lines[number - 1] = line.content;
-    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -1433,7 +1429,9 @@ async function mockDiffApi(
         path,
         media_type: "text/markdown; charset=utf-8",
         encoding: "base64",
-        content: Buffer.from(Array.from(lines, (line) => line ?? "").join("\n"), "utf8").toString("base64"),
+        content: Buffer.from(hunkText(file, url.searchParams.get("side") === "old" ? "old" : "new"), "utf8").toString(
+          "base64",
+        ),
       }),
     });
   });

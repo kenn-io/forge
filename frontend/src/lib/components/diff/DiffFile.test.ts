@@ -125,6 +125,7 @@ import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
 import type { ReviewThread } from "./review-thread-context.js";
 import { reviewComment } from "../../testing/api-fixtures.js";
+import { hunkText } from "../../testing/hunk-text.js";
 
 type LoadFilePreview = (
   owner: string,
@@ -396,16 +397,6 @@ function renderDiffFile(
   return { ...result, diff };
 }
 
-// The file as its hunks show it, with blank lines where the diff leaves gaps.
-function hunkText(file: DiffFileType, side: "old" | "new"): string {
-  const lines: string[] = [];
-  for (const line of (file.hunks ?? []).flatMap((hunk) => hunk.lines ?? [])) {
-    const number = side === "old" ? line.old_num : line.new_num;
-    if (number != null) lines[number - 1] = line.content;
-  }
-  return Array.from(lines, (line) => line ?? "").join("\n");
-}
-
 function textPreview(path: string, text: string): FilePreview {
   return {
     path,
@@ -622,6 +613,25 @@ describe("DiffFile", () => {
       expect(preview?.querySelector("p")?.textContent).toBe("Check the logs.");
       expect(preview?.querySelector("ins")?.textContent).toBe("5");
     });
+  });
+
+  it("keeps the built markdown rich preview when its file scrolls away", async () => {
+    const observer = controlIntersections();
+    try {
+      renderDiffFile(docsFile(), { richPreview: true, documents: { before: docsText(3), after: docsText(5) } });
+      observer.report(true);
+      await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified table")).toBeTruthy());
+      const table = document.querySelector(".kit-markdown-diff__surface--unified table");
+
+      observer.report(false);
+      await Promise.resolve();
+      observer.report(true);
+      await Promise.resolve();
+
+      expect(document.querySelector(".kit-markdown-diff__surface--unified table")).toBe(table);
+    } finally {
+      observer.restore();
+    }
   });
 
   it("previews an added markdown file that has no old side", async () => {

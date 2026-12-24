@@ -15,7 +15,7 @@ import (
 // worktree on which whole-branch diff totals can be measured against main.
 func setupDiffTotalsRepo(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	remote := filepath.Join(root, "remote.git")
 	work := filepath.Join(root, "work")
 
@@ -91,7 +91,7 @@ func TestWorktreeDiffTotalsNoDefaultBranchCountsWorkingTreeOnly(t *testing.T) {
 func TestWorktreeDiffTotalsUnrelatedHistoryUsesEmptyTree(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	work := filepath.Join(root, "work")
 	gitfixture.Run(t, root, "init", "--initial-branch=main", work)
 	gitfixture.Run(t, work, "config", "user.email", "t@test.com")

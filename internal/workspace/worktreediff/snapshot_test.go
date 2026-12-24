@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestResolveDiffSnapshotSpec(t *testing.T) {
@@ -292,4 +293,31 @@ func TestPrepareDiffSnapshotUsesResolvedInputs(t *testing.T) {
 	assert.Equal("f.txt", diff.Files[0].Path)
 	assert.True(diff.Files[0].IsWhitespaceOnly)
 	assert.Equal(1, diff.WhitespaceOnlyCount)
+}
+
+// Branch sync keeps the tracking ref of a branch that the saved fetch
+// configuration does not cover, where Git cannot resolve @{upstream}.
+func TestPushedDiffAndUnpushedCommitsUseStoredRefOutsideFetchMapping(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	gitfixture.Run(t, work, "config", "branch.feature.remote", "origin")
+	gitfixture.Run(t, work, "config", "branch.feature.merge", "refs/heads/feature")
+	gitfixture.Run(t, work, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	gitfixture.Run(
+		t, work, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"commit", "--allow-empty", "-m", "feature change",
+	)
+	stored := gitfixture.SHA(t, work, "HEAD~1")
+	gitfixture.Run(t, work, "update-ref", "refs/remotes/origin/feature", stored)
+
+	snapshot, ok, err := ResolveSnapshotSpec(t.Context(), SnapshotSpec{WorktreePath: work, Base: BasePushed})
+	require.NoError(err)
+	require.True(ok)
+	require.Equal(stored, snapshot.BaseOID)
+
+	unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
+	require.NoError(err)
+	require.True(ok)
+	require.Equal(map[string]struct{}{gitfixture.SHA(t, work, "HEAD"): {}}, unpushed)
 }

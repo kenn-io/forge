@@ -560,7 +560,7 @@ func TestWorktreeDiffAgainstMergeTargetUsesMergeBase(t *testing.T) {
 func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	work := filepath.Join(root, "work")
 	gitfixture.Run(t, root, "init", "--initial-branch=main", work)
 	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
@@ -623,7 +623,7 @@ func TestWorktreeDiffRendersUntrackedSymlinkTarget(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	work := filepath.Join(root, "work")
 	secret := filepath.Join(root, "secret.txt")
 	gitfixture.Run(t, root, "init", "--initial-branch=main", work)

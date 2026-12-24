@@ -124,7 +124,7 @@ func TestClassifyWhitespaceOnlyMatchesGit(t *testing.T) {
 			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
-			work := t.TempDir()
+			work := gitfixture.ScratchDir(t)
 			path := filepath.Join(work, "fixture.txt")
 
 			gitfixture.Run(t, work, "init", "--initial-branch=main")
@@ -153,7 +153,7 @@ func TestClassifyWorkspaceWhitespaceOnlyChecksWholeFileAcrossHunks(t *testing.T)
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	work := t.TempDir()
+	work := gitfixture.ScratchDir(t)
 	path := filepath.Join(work, "fixture.txt")
 	oldContent := "first\n value\nmiddle\nlast\n"
 	newContent := "first\n\tvalue\nmiddle\nlast\n"

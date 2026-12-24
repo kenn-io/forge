@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfake"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/tokenauth"
-	"go.kenn.io/forge/internal/workspace/worktreediff"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
@@ -474,23 +473,6 @@ fi
 
 		require.Equal(gitfixture.SHA(t, work, "feature"), gitfixture.SHA(t, remoteDir, "refs/heads/feature"))
 		require.Equal(newer, gitfixture.SHA(t, work, "refs/remotes/origin/feature"))
-	})
-
-	t.Run("pushed diff and unpushed commits use the stored ref", func(t *testing.T) {
-		require := require.New(t)
-		work, _ := aheadWithBackup(t)
-		stored := gitfixture.SHA(t, work, "HEAD~1")
-		runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", stored)
-
-		snapshot, ok, err := worktreediff.ResolveSnapshotSpec(t.Context(), worktreediff.SnapshotSpec{WorktreePath: work, Base: worktreediff.BasePushed})
-		require.NoError(err)
-		require.True(ok)
-		require.Equal(stored, snapshot.BaseOID)
-
-		unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
-		require.NoError(err)
-		require.True(ok)
-		require.Equal(map[string]struct{}{gitfixture.SHA(t, work, "HEAD"): {}}, unpushed)
 	})
 
 	t.Run("counts do not depend on the language of Git", func(t *testing.T) {

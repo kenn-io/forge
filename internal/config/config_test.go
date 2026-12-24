@@ -2497,6 +2497,8 @@ func TestLoadRejectsGitLabGroupPage(t *testing.T) {
 		{`owner = "ignored"
 name = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
 		{`owner = "ignored"
+name = "https://gitlab.com/Groups/acme/-/epics"`, "Groups/acme"},
+		{`owner = "ignored"
 name = "https://gitlab.com/groups/acme/team/-/issues"`, "groups/acme/team"},
 		{`owner = "ignored"
 name = "https://gitlab.com/groups/acme"`, "groups/acme"},

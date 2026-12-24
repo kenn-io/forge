@@ -757,7 +757,7 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 		)
 	}
 	// GitLab reserves the top-level path "groups" for group pages.
-	if parts[0] == "groups" {
+	if strings.EqualFold(parts[0], "groups") {
 		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
 	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil

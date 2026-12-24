@@ -1747,3 +1747,152 @@ describe("ACPWorkspace prompt recall (browser)", () => {
     await expect.poll(() => composer.value).toBe("");
   });
 });
+
+describe("ACPWorkspace agent questions (browser)", () => {
+  // The shape claude-agent-acp sends: each question is a choice list paired
+  // with an "Other" box, and none is required.
+  const question = (title: string) =>
+    [
+      { type: "string", title, oneOf: [{ const: `${title} A`, title: `${title} A` }] },
+      { type: "string", title: "Other" },
+    ] as const;
+  const [cache, cacheOther] = question("Cache");
+  const [queue, queueOther] = question("Queue");
+
+  async function ask(schema: object) {
+    await renderChat(900);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: gutterMessages,
+        messageOffset: 0,
+        messageCount: gutterMessages.length,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [],
+        elicitations: [{ id: "ask", message: "Please answer the following questions.", schema }],
+      }),
+    );
+    await expect.element(page.getByRole("button", { name: "Submit" })).toBeVisible();
+    socket.sent.length = 0;
+  }
+  const questions = {
+    properties: {
+      question_0: cache,
+      question_0_custom: cacheOther,
+      question_1: queue,
+      question_1_custom: queueOther,
+    },
+  };
+
+  it("holds the form on Enter until every question has an answer", async () => {
+    await ask(questions);
+    const others = () => page.getByRole("textbox", { name: "Other" }).elements() as HTMLInputElement[];
+    await expect.poll(() => others().length).toBe(2);
+
+    await userEvent.fill(others()[0]!, "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    const queueChoice = page.getByRole("radio", { name: "Queue A" }).element();
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(queueChoice);
+
+    await userEvent.fill(others()[1]!, "Kafka");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        {
+          type: "elicitation",
+          id: "ask",
+          action: "accept",
+          content: { question_0_custom: "DuckDB", question_1_custom: "Kafka" },
+        },
+      ]);
+  });
+
+  it("wraps back to a skipped question on Enter in a choice", async () => {
+    await ask(questions);
+    await userEvent.click(page.getByRole("radio", { name: "Queue A" }));
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
+  it("counts fields that only share a `_custom` suffix as separate questions", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, name_custom: { type: "string", title: "Nickname" } },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  it("does not pair a `question_<n>_custom` box with a text question", async () => {
+    await ask({
+      properties: {
+        question_0: { type: "string", title: "Name" },
+        question_0_custom: { type: "string", title: "Nickname" },
+      },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  it("does not pair a number named `question_<n>_custom` with a choice", async () => {
+    await ask({ properties: { question_0: cache, question_0_custom: { type: "integer", title: "Retries" } } });
+    await userEvent.fill(page.getByLabelText("Retries"), "3");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
+  // The shape codex-acp sends: a question with an optional note box beside it.
+  const codexQuestion = (id: string) => ({
+    [id]: { type: "string", title: id, oneOf: [{ const: `${id} A`, title: `${id} A` }] },
+    [`${id}_note`]: {
+      type: "string",
+      title: `${id} note`,
+      _meta: { codex: { questionId: id, role: "user_note", isSecret: false } },
+    },
+  });
+
+  it("sends a Codex form on Enter once each question or its note is answered", async () => {
+    await ask({ properties: { ...codexQuestion("cache"), ...codexQuestion("queue") } });
+    await userEvent.fill(page.getByRole("textbox", { name: "cache note" }), "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "queue A" }).element());
+
+    await userEvent.click(page.getByRole("radio", { name: "queue A" }));
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        { type: "elicitation", id: "ask", action: "accept", content: { cache_note: "DuckDB", queue: "queue A" } },
+      ]);
+  });
+
+  it("leaves the form alone on the Enter that confirms IME input in Safari", async () => {
+    await ask(questions);
+    const other = page.getByRole("textbox", { name: "Other" }).first().element() as HTMLInputElement;
+    other.focus();
+    other.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("says a required field is empty on Enter", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, note: { type: "string", title: "Note" } },
+      required: ["name"],
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Note" }), "Later");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Enter a value.")).toBeVisible();
+    expect(socket.sent).toEqual([]);
+  });
+});

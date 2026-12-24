@@ -329,6 +329,11 @@ commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
 upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
 Claude hooks.
 
+With Codex 0.150.0 or later, also rerun
+`kenn-forge agent-hook install --agent codex` after upgrading Forge, then trust
+the new "Forge interrupt" hook in Codex's `/hooks`. Until you do, a turn you
+stop with Esc keeps showing as working.
+
 Codex hooks installed before Forge named them stay unnamed when you rerun
 `install`, unless their command changes, such as with a different `--config`. To
 name them all, run `kenn-forge agent-hook uninstall --agent codex`, then

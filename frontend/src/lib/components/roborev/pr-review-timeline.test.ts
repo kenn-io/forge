@@ -51,6 +51,12 @@ describe("providerReviewEntry", () => {
     expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({ verdict, findings, verdictStated: true });
   });
 
+  it("ignores a failing verdict quoted in a folded nit", () => {
+    const body =
+      "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No fixes needed before merge.\n\n<details><summary>Nits</summary>\n\n> **Verdict:** Changes require fixes before merge.\n\n</details>";
+    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({ verdict: "clean", findings: 0, verdictStated: true });
+  });
+
   it("reads a clean combined review", () => {
     const entry = providerReviewEntry(
       comment(

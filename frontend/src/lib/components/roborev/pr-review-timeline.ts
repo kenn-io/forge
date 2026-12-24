@@ -42,10 +42,10 @@ export interface ProviderTimelineEntry extends TimelineEntryBase {
 export type RoborevTimelineEntry = LocalTimelineEntry | ProviderTimelineEntry;
 
 const HEADING = /^## roborev: (.+?)(?: \(`([0-9a-f]{7,40})`\))?\s*$/m;
-const FINDINGS_VERDICT = /\*\*Verdict:\*\* Changes require fixes for (\d+) findings?\./;
+const FINDINGS_VERDICT = /^\*\*Verdict:\*\* Changes require fixes for (\d+) findings?\./;
 const OMITTED_FINDINGS = /^(\d+) more findings? in the full review/m;
 const CLEAN_VERDICT =
-  /\*\*Verdict:\*\* No (?:issues found|fixes needed before merge|findings at or above \w+ severity)\./;
+  /^\*\*Verdict:\*\* No (?:issues found|fixes needed before merge|findings at or above \w+ severity)\./;
 
 function sameCommit(a: string, b: string): boolean {
   const left = a.toLowerCase();
@@ -63,7 +63,7 @@ function providerVerdict(
   title: string,
   body: string,
 ): Pick<ProviderTimelineEntry, "verdict" | "findings" | "verdictStated"> {
-  if (body.includes("**Verdict:** Changes require fixes before merge.")) {
+  if (body.startsWith("**Verdict:** Changes require fixes before merge.")) {
     return { verdict: "findings", findings: null, verdictStated: true };
   }
   const findings = FINDINGS_VERDICT.exec(body);
@@ -106,7 +106,7 @@ export function providerReviewEntry(event: PREvent, headSha: string): ProviderTi
     key: providerKey(event),
     at: event.CreatedAt,
     commit,
-    ...providerVerdict(heading[1] ?? "", event.Body),
+    ...providerVerdict(heading[1] ?? "", event.Body.slice(heading.index + heading[0].length).trimStart()),
     state: reviewState(commit, headSha, false),
     author: event.Author,
     body: event.Body.replace(ROBOREV_PR_COMMENT_MARKER, "").trim(),

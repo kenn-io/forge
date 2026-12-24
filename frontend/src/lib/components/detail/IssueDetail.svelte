@@ -758,6 +758,7 @@
     suggestedBranch: string;
     branchInput: string;
     existingDirectory: boolean;
+    remote: boolean;
     error: string | null;
   };
 
@@ -887,6 +888,7 @@
         || `${existingBranch || issueWorkspaceBranch()}-2`,
       existingDirectory:
         error.details?.existingDirectory === true,
+      remote: error.details?.remote === true,
       error: null,
     };
   }
@@ -1954,7 +1956,7 @@
               </p>
             {:else}
               <p class="modal-copy">
-                The branch <code>{conflict.existingBranch}</code> already exists locally.
+                The branch <code>{conflict.existingBranch}</code> already exists {conflict.remote ? "on the server" : "locally"}.
               </p>
             {/if}
 
@@ -1962,10 +1964,12 @@
               <div class="branch-conflict-option">
                 <div>
                   <div class="branch-conflict-heading">
-                    Reuse the existing branch
+                    {conflict.remote ? "Use the pushed branch" : "Reuse the existing branch"}
                   </div>
                   <div class="branch-conflict-copy">
-                    Reopen the workspace on the branch that is already present in the local clone.
+                    {conflict.remote
+                      ? "Open the workspace on its commits and track it."
+                      : "Reopen the workspace on the branch that is already present in the local clone."}
                   </div>
                 </div>
                 <Button
@@ -1980,7 +1984,7 @@
                   surface="outline"
                   size="sm"
                 >
-                  {workspaceCreating ? "Creating..." : "Use Existing Branch"}
+                  {workspaceCreating ? "Creating..." : conflict.remote ? "Use Pushed Branch" : "Use Existing Branch"}
                 </Button>
               </div>
             {/if}
@@ -2446,6 +2450,11 @@
 
     .inset-box__content {
       padding: var(--detail-mobile-space-sm) var(--detail-mobile-space-md);
+    }
+
+    /* Beside its copy, the option's button truncates its label. */
+    .branch-conflict-option {
+      flex-direction: column;
     }
 
     :global(.markdown-body pre),

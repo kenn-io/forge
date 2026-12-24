@@ -1026,6 +1026,31 @@ describe("IssueDetail inline workspace handoff", () => {
     expect(contextClient.POST).not.toHaveBeenCalled();
   });
 
+  it("opens the workspace on a branch already on the server", async () => {
+    const controller = createTestController("split");
+    const apiClient = {
+      GET: vi.fn(),
+      POST: vi
+        .fn()
+        .mockResolvedValueOnce({ error: { ...workspaceBranchConflict(), details: { remote: true } } })
+        .mockResolvedValueOnce({ data: { id: "ws-pushed", status: "provisioning" } }),
+    };
+    renderIssueDetail(issueDetail(), undefined, { inlineWorkspace: controller }, apiClient);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create Workspace" }));
+    const usePushedBranch = await screen.findByRole("button", { name: "Use Pushed Branch" });
+    expect(screen.getByText("Use the pushed branch")).toBeTruthy();
+    expect(screen.getByText("Open the workspace on its commits and track it.")).toBeTruthy();
+    expect(screen.getByText(/already exists on the server\./)).toBeTruthy();
+    await fireEvent.click(usePushedBranch);
+
+    await vi.waitFor(() =>
+      expect(apiClient.POST.mock.calls[1]?.[1]).toMatchObject({
+        body: { git_head_ref: "kenn-forge/issue-7-original-title", reuse_existing_branch: true },
+      }),
+    );
+  });
+
   it("recovers the expected existing workspace directory", async () => {
     const controller = createTestController("split");
     const conflict = workspaceBranchConflict("kenn-forge/issue-7-original-title", true);

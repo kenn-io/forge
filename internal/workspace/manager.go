@@ -1336,9 +1336,6 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 		}
 		return "", m.workspaceBranchConflict(ctx, dir, branch, false)
 	}
-	if reuse && !gitDir.localBase {
-		return "", nil
-	}
 	if reuse {
 		checkedOut, err := localBranchCheckedOut(ctx, dir, branch)
 		if err != nil {

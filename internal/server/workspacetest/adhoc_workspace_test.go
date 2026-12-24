@@ -504,6 +504,16 @@ func TestCreateAdHocWorkspacePushedBranch(t *testing.T) {
 			ready := waitForWorkspaceReady(t, t.Context(), fixture.client, response.JSON202.ID)
 			require.Equal(t, tip, gitfixture.SHA(t, ready.WorktreePath, "HEAD"))
 			require.Equal(t, "origin/"+branch, strings.TrimSpace(string(gitfixture.Run(t, ready.WorktreePath, "rev-parse", "--abbrev-ref", "@{upstream}"))))
+
+			// A pushed branch that another worktree has checked out cannot be reused.
+			parked := "spike/parked"
+			gitfixture.Run(t, fixture.remote, "update-ref", "refs/heads/"+parked, tip)
+			gitfixture.Run(t, ready.WorktreePath, "switch", "-c", parked)
+			options.Body.Branch = &parked
+			response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+			require.Error(t, err)
+			require.Equal(t, http.StatusConflict, response.StatusCode, string(response.Body))
+			require.Equal(t, false, response.Error.Details["remote"])
 		})
 	}
 }

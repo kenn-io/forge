@@ -116,6 +116,8 @@
   let submitting = $state(false);
   let error = $state<string | null>(null);
   let suggestedBranch = $state<string | null>(null);
+  // The requested branch, when it is already on the server.
+  let pushedBranch = $state<string | null>(null);
   let pendingLaunchTargetKey = $state<string | null>(null);
   let workspaceHosts = $state.raw<HostSummary[]>([]);
   let workspaceHostsLoaded = $state(false);
@@ -330,8 +332,7 @@
     activeSession = session;
     source = requestedSource;
     branch = "";
-    error = null;
-    suggestedBranch = null;
+    clearError();
     pendingLaunchTargetKey = null;
     workspaceHosts = [];
     workspaceHostsLoaded = false;
@@ -374,8 +375,7 @@
     resetKataSelection();
     source = nextSource;
     branch = "";
-    error = null;
-    suggestedBranch = null;
+    clearError();
     repos = [];
     selectedKey = "";
     reposError = null;
@@ -546,15 +546,21 @@
     }
   }
 
+  function clearError(): void {
+    error = null;
+    suggestedBranch = null;
+    pushedBranch = null;
+  }
+
   // Branch conflicts are recognized by the stable problem code and read from
   // typed `details`, never from prose or the per-field huma error array.
-  function suggestedBranchFrom(requestError: ProblemBody | undefined): string | null {
+  function conflictBranch(requestError: ProblemBody | undefined, detail: "branch" | "suggestedBranch"): string | null {
     if (requestError?.code !== "branchConflict") return null;
-    const value = requestError.details?.["suggestedBranch"];
+    const value = requestError.details?.[detail];
     return typeof value === "string" && value ? value : null;
   }
 
-  function submit(selectedTargetKey?: string): void {
+  function submit(selectedTargetKey?: string, reuseBranch?: string): void {
     if (selectedTargetKey !== undefined) {
       pendingLaunchTargetKey = selectedTargetKey;
     }
@@ -577,7 +583,7 @@
       error = "Pick a Kata issue.";
       return;
     }
-    const requested = branch.trim();
+    const requested = reuseBranch ?? branch.trim();
     // Escape and backdrop clicks dismiss the dialog even mid-request, and a
     // reopen starts a new form; either way this create must stop influencing
     // the UI once its own dialog session is gone.
@@ -598,8 +604,7 @@
       }
       if (!beginKataWorkspaceCreate(kataWorkspaceIdentity)) return;
     }
-    error = null;
-    suggestedBranch = null;
+    clearError();
     submitting = true;
     const createProgram = requestedSource === "repository" && repo
       ? (() => {
@@ -612,7 +617,11 @@
             repoPath: `${repo.owner}/${repo.name}`,
           };
           const routeParams = providerRouteParams(ref);
-          const body = { ...repositoryKeyToWire(repo.repositoryKey), ...(requested ? { branch: requested } : {}) };
+          const body = {
+            ...repositoryKeyToWire(repo.repositoryKey),
+            ...(requested ? { branch: requested } : {}),
+            ...(reuseBranch ? { reuse_existing_branch: true } : {}),
+          };
           if (remoteWorkspaceHostKey?.startsWith("devbox:")) {
             return executeGeneratedApiRequest("create devbox workspace", (client, signal) =>
               client.DevboxesService.createDevboxWorkspace(
@@ -720,7 +729,12 @@
       onFailure: (failure) => {
         if (!open || activeSession !== session) return;
         if (failure instanceof ApiProblemError) {
-          suggestedBranch = suggestedBranchFrom(failure.problem);
+          suggestedBranch = conflictBranch(failure.problem, "suggestedBranch");
+          if (reuseBranch && failure.problem.code === "branchConflict") {
+            error = "This branch is checked out in another worktree or clashes with a local branch name.";
+            return;
+          }
+          pushedBranch = failure.problem.details?.["remote"] === true ? conflictBranch(failure.problem, "branch") : null;
           error = apiErrorMessage(failure.problem, "Could not create workspace");
           return;
         }
@@ -736,8 +750,7 @@
   function useSuggestedBranch(): void {
     if (!suggestedBranch) return;
     branch = suggestedBranch;
-    suggestedBranch = null;
-    error = null;
+    clearError();
   }
 </script>
 
@@ -785,6 +798,7 @@
           disabled={submitting}
           onselect={(value) => {
             clearPendingLaunch();
+            clearError();
             selectedKey = value;
             reposError = null;
           }}
@@ -925,8 +939,13 @@
       {#if pendingLaunchTargetKey && !submitting}
         <ErrorShown kind="workspace_opened" scope="new-workspace" />
       {/if}
-      <p class="form-error" role="alert">
+      <p class={["form-error", { "form-error--conflict": suggestedBranch }]} role="alert">
         <UnbrokenFlags text={error} />
+        {#if pushedBranch}
+          <Button size="sm" onclick={() => submit(undefined, pushedBranch ?? undefined)}>
+            Use pushed branch
+          </Button>
+        {/if}
         {#if suggestedBranch}
           <Button size="sm" onclick={useSuggestedBranch}>
             Use {suggestedBranch}
@@ -1093,6 +1112,15 @@
     color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
+  }
+
+  .form-error--conflict {
+    flex-wrap: wrap;
+  }
+
+  /* A long suggested branch name truncates inside the row. */
+  .form-error--conflict :global(.kit-button) {
+    max-width: 100%;
   }
 
   .form-actions {

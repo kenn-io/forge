@@ -478,14 +478,7 @@ func (c *Client) ApproveMergeRequest(
 		notePosted = true
 	}
 
-	_, _, err = c.api.MergeRequestApprovals.ApproveMergeRequest(
-		pid,
-		int64(number),
-		&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(expectedHeadSHA)},
-		gitlab.WithContext(ctx),
-	)
-	if err != nil {
-		mapped := mapGitLabMutationError(c.host, "approve_merge_request", expectedHeadSHA, err)
+	if mapped := c.approve(ctx, pid, number, expectedHeadSHA); mapped != nil {
 		if notePosted {
 			// The note side effect must survive problem mapping so the
 			// client knows a retry repeats the comment.
@@ -493,7 +486,7 @@ func (c *Client) ApproveMergeRequest(
 				platformErr.Hint = "the review comment was already posted; retrying will repeat it"
 			}
 			return platform.MergeRequestEvent{}, fmt.Errorf(
-				"review comment was posted but the approval failed; retrying will repeat the comment: %w",
+				"review comment was posted, then the approve request returned an error; retrying will repeat the comment: %w",
 				mapped,
 			)
 		}
@@ -501,6 +494,25 @@ func (c *Client) ApproveMergeRequest(
 	}
 
 	return platform.MergeRequestEvent{}, nil
+}
+
+func (c *Client) approve(ctx context.Context, pid any, number int, sha string) error {
+	_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
+		pid, int64(number), &gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(sha)}, gitlab.WithContext(ctx),
+	)
+	if err == nil {
+		return nil
+	}
+	if gitlab.StatusCode(err) == http.StatusUnauthorized {
+		approvals, _, lookupErr := c.api.MergeRequestApprovals.GetConfiguration(pid, int64(number), gitlab.WithContext(ctx))
+		if lookupErr == nil && approvals != nil && approvals.UserHasApproved {
+			return &platform.Error{
+				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
+				Err: errors.New("you already approved this merge request"),
+			}
+		}
+	}
+	return mapGitLabMutationError(c.host, "approve_merge_request", sha, err)
 }
 
 func gitlabStateEvent(state string) (string, error) {

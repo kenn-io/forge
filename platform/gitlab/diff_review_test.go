@@ -325,6 +325,20 @@ func TestGitLabPublishDiffReviewDraftReturnsPartialStaleErrorWhenApproveHeadMove
 	assert.False(result.SubmittedAt.IsZero())
 }
 
+func TestGitLabPublishDiffReviewDraftAlreadyApproved(t *testing.T) {
+	server := newApproval401Server(t, true, false, false)
+	defer server.Close()
+
+	result, err := newTestClient(t, server.URL).PublishDiffReviewDraft(t.Context(), projectRef(), 7, platform.PublishDiffReviewDraftInput{
+		Action:  platform.ReviewActionApprove,
+		HeadSHA: "head",
+	})
+	require.Nil(t, result)
+	var platformErr *platform.Error
+	require.ErrorAs(t, err, &platformErr)
+	assert.Equal(t, platform.ErrCodeConflict, platformErr.Code)
+}
+
 func TestGitLabPublishDiffReviewDraftKeepsSummaryUnsentWhenApproveHeadMoves(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

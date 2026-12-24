@@ -292,12 +292,10 @@
     scroll.scrollTop = scroll.scrollHeight;
     lastTop = scroll.scrollTop;
   }
-  // Once the reader uses the chat, growth is theirs to read, so rows stay put.
-  let clicked = false;
   // Markdown, highlighted code, tables, and images grow the conversation after
   // the state that added them.
   function followGrowth(messages: HTMLElement) {
-    const observer = new ResizeObserver(() => { if (!clicked) followEnd(); });
+    const observer = new ResizeObserver(followEnd);
     observer.observe(messages);
     return () => observer.disconnect();
   }
@@ -631,7 +629,7 @@
   <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" {@attach followGrowth} onclickcapture={() => { clicked = true; }} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div class="messages" {@attach followGrowth} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
           <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>

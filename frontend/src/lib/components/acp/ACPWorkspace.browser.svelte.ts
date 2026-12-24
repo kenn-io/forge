@@ -1367,21 +1367,29 @@ describe("ACPWorkspace following late layout (browser)", () => {
     expect(conversation.scrollTop).toBe(0);
   });
 
-  // One tool call adds less than the distance that counts as near the end.
-  it("keeps a tool group under the pointer when it opens at the end", async () => {
-    const { host } = await renderChat(900, {}, [
-      { ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) },
-      { ...gutterMessages[1]!, role: "tool", text: "Read file.ts" },
-    ]);
+  it("follows a reply that renders late after a click in the chat", async () => {
+    const { host } = await renderChat(900, {}, [{ ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) }]);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
     await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await userEvent.click(host.querySelector("article p:last-of-type")!);
 
-    const group = host.querySelector<HTMLButtonElement>('.messages button[aria-expanded="false"]')!;
-    const top = group.getBoundingClientRect().top;
-    await userEvent.click(group);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: [{ ...gutterMessages[1]!, text: "```ts\n" + "const total = 1;\n".repeat(30) + "```" }],
+        messageOffset: 1,
+        messageCount: 2,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [],
+      }),
+    );
+    await expect.poll(() => host.querySelector("pre.shiki")).not.toBeNull();
     await nextFrame();
     await nextFrame();
-    expect(Math.abs(group.getBoundingClientRect().top - top)).toBeLessThan(2);
+    expect(gap(conversation)).toBeLessThan(2);
   });
 });
 

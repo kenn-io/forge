@@ -684,6 +684,11 @@
     ),
   );
 
+  // Messages always name the owner, since they appear away from the list.
+  const repoPathFormatter = $derived(
+    createRepoLabelFormatter(workspaces.map(workspaceRepoIdentity), { showOrgNames: true }),
+  );
+
   const showProviderIcons = $derived.by(() => {
     const providers: string[] = [];
     for (const ws of workspaces) {
@@ -762,7 +767,10 @@
 
   function workspaceActionLabel(ws: Workspace): string {
     if (ws.project_id) return [ws.repo_name, ws.project_path, ws.git_head_ref].filter(Boolean).join(" · ");
-    return displayName(ws);
+    const number = itemBubbleNumber(ws);
+    return [repoPathFormatter.format(workspaceRepoIdentity(ws)), number ? `#${number}` : "", displayName(ws)]
+      .filter(Boolean)
+      .join(" ");
   }
 
   function workspaceActionFailure(ws: Workspace, message: string): string {

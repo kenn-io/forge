@@ -3710,7 +3710,7 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
 
     const dialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
-    expect(dialog.textContent).toContain('Delete workspace "Delete me"?');
+    expect(dialog.textContent).toContain('Delete workspace "kenn-io/kenn-forge #10 Delete me"?');
     await waitFor(() =>
       expect(dialog.textContent).toContain("This removes its managed worktree and runtime sessions."),
     );
@@ -3871,7 +3871,9 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.contextMenu(await row("Oldest without activity"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
     const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
-    expect(dialog.textContent).toContain('Delete "Newest created", "Oldest without activity"?');
+    expect(dialog.textContent).toContain(
+      'Delete "kenn-io/kenn-forge #3 Newest created", "kenn-io/kenn-forge #1 Oldest without activity"?',
+    );
     await fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 workspaces" }));
 
     await waitFor(() => expect(screen.queryByText("Newest created", { selector: ".ws-name" })).toBeNull());
@@ -3883,11 +3885,49 @@ describe("WorkspaceListSidebar", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/workspaces");
     await waitFor(() => {
       expect(getFlashes().map((flash) => flash.message)).toContainEqual(
-        expect.stringContaining("Could not delete 1 of 2 workspaces. Oldest without activity:"),
+        expect.stringContaining("Could not delete 1 of 2 workspaces. kenn-io/kenn-forge #1 Oldest without activity:"),
       );
     });
     expect(screen.queryByRole("dialog", { name: "Delete 2 workspaces?" })).toBeNull();
     expect(selectedTitles()).toEqual([]);
+  });
+
+  it("names the repository and pull request when a bulk delete fails for equal titles", async () => {
+    const update = (id: string, name: string, number: number) =>
+      workspaceFixture({
+        id,
+        provider: "github",
+        platformHost: "github.com",
+        owner: "demo",
+        name,
+        number,
+        title: "Update dependencies",
+      });
+    mockGet.mockResolvedValue({ data: { workspaces: [update("ws-api", "api", 31), update("ws-web", "web", 12)] } });
+    mockDelete.mockImplementation((_path: string, options: { params: { path: { id: string } } }) =>
+      Promise.resolve({
+        error: { detail: options.params.path.id === "ws-api" ? "unsaved changes" : "workspace is busy" },
+        response: new Response(null, { status: 409 }),
+      }),
+    );
+    const { container } = render(WorkspaceListSidebar, { props: { selectedId: "ws-api" } });
+    await waitFor(() => expect(container.querySelectorAll(".ws-row")).toHaveLength(2));
+    const other = container.querySelectorAll(".ws-row")[1]!;
+    await fireEvent.click(other, { ctrlKey: true });
+    await fireEvent.contextMenu(other);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
+    expect(dialog.textContent).toContain(
+      'Delete "demo/api #31 Update dependencies", "demo/web #12 Update dependencies"?',
+    );
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 workspaces" }));
+    await waitFor(() => {
+      expect(getFlashes().map((flash) => flash.message)).toContainEqual(
+        "Could not delete 2 of 2 workspaces. demo/api #31 Update dependencies: unsaved changes " +
+          "demo/web #12 Update dependencies: workspace is busy",
+      );
+    });
   });
 
   it("counts commits across a bulk delete, leaving out workspaces with uncommitted changes", async () => {
@@ -4096,7 +4136,7 @@ describe("WorkspaceListSidebar", () => {
     pending.get("ws-old")!(409);
     await waitFor(() => {
       expect(getFlashes().map((flash) => flash.message)).toContainEqual(
-        "Oldest without activity: worktree has uncommitted changes: a.txt",
+        "kenn-io/kenn-forge #1 Oldest without activity: worktree has uncommitted changes: a.txt",
       );
     });
     expect(screen.queryByRole("dialog", { name: "Force delete workspace?" })).toBeNull();
@@ -4108,7 +4148,7 @@ describe("WorkspaceListSidebar", () => {
     pending.get("ws-mid")!(409);
 
     const forceDialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
-    expect(forceDialog.textContent).toContain('Delete workspace "Most recently active"?');
+    expect(forceDialog.textContent).toContain('Delete workspace "kenn-io/agentsview #2 Most recently active"?');
     expect(forceDialog.textContent).toContain("worktree has uncommitted changes: a.txt");
     await fireEvent.click(within(forceDialog).getByRole("button", { name: "Force delete workspace" }));
     await waitFor(() => expect(pending.has("ws-mid:force")).toBe(true));
@@ -4353,7 +4393,7 @@ describe("WorkspaceListSidebar", () => {
 
     await waitFor(() =>
       expect(getFlashes().map((flash) => flash.message)).toContainEqual(
-        "Pulled 1 of 3 workspaces; 1 already up to date. 1 skipped: Most recently active: has uncommitted changes.",
+        "Pulled 1 of 3 workspaces; 1 already up to date. 1 skipped: kenn-io/agentsview #2 Most recently active: has uncommitted changes.",
       ),
     );
     expect(
@@ -4397,7 +4437,9 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.contextMenu(await row("Oldest without activity"));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Stop sessions in 2 workspaces..." }));
     const dialog = await screen.findByRole("dialog", { name: "Stop sessions in 2 workspaces?" });
-    expect(dialog.textContent).toContain('Stop every session in "Newest created", "Oldest without activity"?');
+    expect(dialog.textContent).toContain(
+      'Stop every session in "kenn-io/kenn-forge #3 Newest created", "kenn-io/kenn-forge #1 Oldest without activity"?',
+    );
     expect(mockDelete).not.toHaveBeenCalled();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Stop sessions in 2 workspaces" }));
 

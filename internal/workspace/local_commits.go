@@ -45,7 +45,7 @@ func (m *Manager) LocalOnlyCommits(
 
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
-		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces, "")
+		shas, err := m.localOnlyRepositoryCommits(ctx, repository, workspaces, "")
 		if err != nil {
 			return 0, err
 		}
@@ -91,13 +91,13 @@ func (m *Manager) keepBranchOnDelete(
 	head := m.storedPullHead(ctx, repository, ws)
 	// The stash is shared, and popping it drops its hold on the commit below.
 	const noStash = "--exclude=refs/stash"
-	lost, err := localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head, noStash)
+	lost, err := m.localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head, noStash)
 	if err == nil && len(lost) == 0 {
 		return false, nil
 	}
 	branchKept := *ws
 	branchKept.WorkspaceBranch = ""
-	lost, err = localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head, noStash)
+	lost, err = m.localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head, noStash)
 	if err != nil {
 		return false, fmt.Errorf("check the workspace for commits held nowhere else: %w", err)
 	}
@@ -152,9 +152,10 @@ func (m *Manager) storedPullHead(ctx context.Context, repository string, ws *Wor
 
 // localOnlyRepositoryCommits lists the commits that only the workspaces'
 // checkouts and removable branches hold. Commits reachable from pullHead, if
-// set, count as held elsewhere. extraExcludes are --exclude options for refs
-// that must not count.
-func localOnlyRepositoryCommits(
+// set, count as held elsewhere. Another workspace that is being deleted holds
+// nothing: its own check may have counted on these workspaces. extraExcludes
+// are --exclude options for refs that must not count.
+func (m *Manager) localOnlyRepositoryCommits(
 	ctx context.Context, repository string, workspaces []*Workspace, pullHead string, extraExcludes ...string,
 ) ([]string, error) {
 	checkouts := map[string]bool{}
@@ -168,6 +169,30 @@ func localOnlyRepositoryCommits(
 		checkouts[path] = true
 		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
 			branches[branch.Name] = true
+		}
+	}
+
+	excludes := slices.Clone(extraExcludes)
+	leaving := map[string]bool{}
+	all, err := m.db.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		ws := &all[i]
+		if ws.Status != "deleting" || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) ||
+			slices.ContainsFunc(workspaces, func(own *Workspace) bool { return own.ID == ws.ID }) {
+			continue
+		}
+		path, err := canonicalWorktreeListPath(ws.WorktreePath)
+		if err != nil {
+			return nil, err
+		}
+		leaving[path] = true
+		// Not limited to this repository: a branch of the same name in another
+		// one can only make the count too high.
+		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+			excludes = append(excludes, "--exclude=refs/heads/"+branch.Name)
 		}
 	}
 
@@ -191,13 +216,13 @@ func localOnlyRepositoryCommits(
 		switch {
 		case checkouts[path]:
 			tips = append(tips, entry.Head)
+		case leaving[path]:
 		// Git keeps a branch that another checkout has out.
 		case !entry.Prunable || entry.Branch != "":
 			held = append(held, entry.Head)
 		}
 	}
 
-	excludes := slices.Clone(extraExcludes)
 	for branch := range branches {
 		sha, ok, err := gitRefSHA(ctx, repository, "refs/heads/"+branch)
 		if err != nil {

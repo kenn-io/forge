@@ -149,6 +149,59 @@ func TestLocalOnlyCommitsCountsSharedCommitOnce(t *testing.T) {
 	assert.Equal(2, f.count(t, false, first.ID, second.ID))
 }
 
+func TestLocalOnlyCommitsCountsCommitSharedWithWorkspaceBeingDeleted(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	leaving := f.workspace(t, "leaving")
+	commitFiles(t, leaving.WorktreePath, "shared")
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "reset", "--hard", "leaving")
+	require.Equal(0, f.count(t, false, ws.ID), "the other workspace keeps the shared commit")
+
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+	require.Equal(1, f.count(t, false, ws.ID), "the other workspace is going away")
+
+	require.NoError(f.database.FailWorkspaceDeletion(t.Context(), leaving.ID, "refused"))
+	require.Equal(0, f.count(t, false, ws.ID), "a refused delete keeps the other workspace")
+
+	leaving.ID, leaving.ItemKey = "attached", db.AdHocWorkspaceItemKey("attached")
+	require.NoError(f.database.DeleteWorkspace(t.Context(), "leaving"))
+	leaving.Status, leaving.ExternalWorktree = "deleting", true
+	require.NoError(f.database.InsertWorkspace(t.Context(), leaving))
+	require.Equal(0, f.count(t, false, ws.ID), "deleting a workspace on an external checkout keeps the checkout")
+}
+
+// Both deletes were allowed while the other workspace still held the commit, so
+// only the check under the repository lock can save it.
+func TestDeleteKeepingCommitsDuringAnotherDelete(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	first := f.workspace(t, "first")
+	commitFiles(t, first.WorktreePath, "shared")
+	tip := gitfixture.SHA(t, first.WorktreePath, "HEAD")
+	second := f.workspace(t, "second")
+	gitfixture.Run(t, second.WorktreePath, "reset", "--hard", "first")
+
+	blockers, err := f.manager.DeleteWithOptions(t.Context(), second.ID, workspace.DeleteOptions{KeepCommits: true},
+		func(ctx context.Context) error {
+			started, err := f.database.BeginWorkspaceDeletion(ctx, first.ID)
+			require.True(started)
+			return err
+		})
+	require.NoError(err)
+	require.Empty(blockers)
+	blockers, err = f.manager.Delete(t.Context(), first.ID, false, nil)
+	require.NoError(err)
+	require.Empty(blockers)
+
+	require.NoDirExists(first.WorktreePath)
+	require.NoDirExists(second.WorktreePath)
+	require.Equal("refs/heads/second", strings.TrimSpace(string(
+		gitfixture.Run(t, f.repo, "for-each-ref", "--format=%(refname)", "--contains", tip))))
+}
+
 func TestLocalOnlyCommitsCountsMissingDetachedCheckoutHead(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")

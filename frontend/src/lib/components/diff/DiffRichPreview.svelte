@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { ImagePreview, MarkdownDiff, resolveMarkdownAnchorSplitLines } from "@kenn-io/kit-ui";
+  import { ImagePreview, MarkdownDiff, Notice, resolveMarkdownAnchorSplitLines } from "@kenn-io/kit-ui";
   import type { MarkdownAnchorTarget } from "@kenn-io/kit-ui";
+  import Info from "@lucide/svelte/icons/info";
+  import type { ComponentProps, Snippet } from "svelte";
   import type { AppRuntime } from "../../app/runtime.js";
   import type { DiffFile, FilePreview } from "../../api/types.js";
   import { getStores } from "../../context.js";
@@ -9,9 +11,11 @@
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import {
     buildMarkdownRichPreview,
+    withUnchangedCounterparts,
     type MarkdownRichPreviewBlock,
   } from "../../utils/markdown-rich-preview.js";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
+  import type PierreFileDiff from "./PierreFileDiff.svelte";
   import {
     reviewThreadVersionPlacement,
     reviewThreadTargetLine,
@@ -35,7 +39,13 @@
     reviewThreads?: ReviewThread[];
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    /** The pull request has moved past the shown diff, so a whole file read now may not match it. */
+    diffBehindHead?: boolean;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
+    /** The line-by-line diff, shown when a Markdown file cannot be previewed whole.
+     * `fileCardsShown` keeps it from repeating the file-level and outdated cards shown here. */
+    textDiff: Snippet<[fileCardsShown: boolean]>;
+    loadFileContext: NonNullable<ComponentProps<typeof PierreFileDiff>["loadFileContext"]>;
   }
 
   const {
@@ -53,7 +63,10 @@
     reviewThreads = [],
     canReplyToThreads = false,
     diffHeadSHA,
+    diffBehindHead = false,
     onreply,
+    textDiff,
+    loadFileContext,
   }: Props = $props();
   const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
   const { diff: diffStore } = getStores();
@@ -77,20 +90,37 @@
   let error = $state<string | null>(null);
   let preview = $state<FilePreview | null>(null);
   let requestVersion = 0;
+  // Parsing hunks as Markdown breaks tables and code blocks, so both whole files are loaded.
+  let documents = $state.raw<{ before: string; after: string } | null>(null);
+  let documentsFailed = $state(false);
+  let documentsSource: DiffFile | null = null;
+  let documentsVersion = 0;
 
   const isMarkdownFile = $derived(isMarkdownPath(file.path));
-  const markdownPreview = $derived.by(() =>
-    active && isMarkdownFile ? buildAnchoredMarkdownPreview(file, reviewThreads) : null,
+  const showTextDiff = $derived(isMarkdownFile && (documentsFailed || (diffBehindHead && !documents)));
+  // Building parses the whole file. Each step depends on the last by value, so a
+  // reply or resolve that leaves the anchored lines alone only re-places threads.
+  const anchorSplitLines = $derived(documents ? JSON.stringify(resolveAnchorSplitLines(file, reviewThreads)) : null);
+  const documentBlocks = $derived(
+    documents && anchorSplitLines !== null
+      ? buildMarkdownRichPreview(
+          documents,
+          repoContext,
+          JSON.parse(anchorSplitLines),
+        ).blocks
+      : null,
   );
+  const markdownPreview = $derived(documentBlocks ? anchorReviewThreads(documentBlocks, reviewThreads) : null);
   const text = $derived(preview ? decodeText(preview.content) : "");
   const dataURL = $derived(preview ? `data:${preview.media_type};base64,${preview.content}` : "");
   const kind = $derived(previewKind(file.path, preview?.media_type ?? ""));
   const displayText = $derived(formatText(file.path, text));
   const fallbackReviewThreads = $derived<ReviewThreadPlacement[]>(
     markdownPreview?.fallbackReviewThreads ??
-      (isMarkdownFile
-        ? []
-        : reviewThreads.map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))),
+      // A Markdown line thread waits for its block, or for its line in the text diff.
+      reviewThreads
+        .map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))
+        .filter(({ placement }) => !isMarkdownFile || placement !== "unavailable"),
   );
   const fileHeaderReviewThreads = $derived(
     fallbackReviewThreads.filter(({ placement }) => placement === "file"),
@@ -123,6 +153,31 @@
       onSettled: () => {
         if (version === requestVersion) loading = false;
       },
+    });
+  });
+
+  $effect(() => {
+    const sourceFile = file;
+    if (!active || !isMarkdownFile || diffBehindHead || documentsSource === sourceFile) return;
+    documentsSource = sourceFile;
+    const version = ++documentsVersion;
+    documentsFailed = false;
+    loadFileContext({
+      onSuccess: ({ oldText, newText }) => {
+        if (version !== documentsVersion) return;
+        // The head moved during the read. Drop it and read again once the diff is current.
+        if (diffBehindHead) {
+          documentsSource = null;
+          return;
+        }
+        documents = { before: oldText, after: newText };
+      },
+      onFailure: () => {
+        if (version !== documentsVersion) return;
+        documents = null;
+        documentsFailed = true;
+      },
+      onSettled: () => {},
     });
   });
 
@@ -174,10 +229,7 @@
     }
   }
 
-  function buildAnchoredMarkdownPreview(
-    source: DiffFile,
-    threads: ReviewThread[],
-  ): AnchoredMarkdownPreview {
+  function resolveAnchorSplitLines(source: DiffFile, threads: ReviewThread[]) {
     const anchorTargets: MarkdownAnchorTarget[] = [];
     for (const thread of threads) {
       if (thread.line_type === "file" || versionPlacement(thread)) continue;
@@ -186,12 +238,14 @@
         line: reviewThreadTargetLine(thread),
       });
     }
-    const splitLines = resolveMarkdownAnchorSplitLines(source, anchorTargets);
-    const blocks: AnchoredMarkdownBlock[] = buildMarkdownRichPreview(
-      source,
-      repoContext,
-      splitLines,
-    ).blocks.map((block) => ({
+    return resolveMarkdownAnchorSplitLines(source, withUnchangedCounterparts(source.hunks, anchorTargets));
+  }
+
+  function anchorReviewThreads(
+    built: MarkdownRichPreviewBlock[],
+    threads: ReviewThread[],
+  ): AnchoredMarkdownPreview {
+    const blocks: AnchoredMarkdownBlock[] = built.map((block) => ({
       ...block,
       leftReviewThreads: [],
       rightReviewThreads: [],
@@ -290,6 +344,18 @@
 </script>
 
 <div class="preview-shell">
+  {#if showTextDiff}
+    <Notice
+      variant="inline"
+      live={false}
+      class="rich-preview-fallback"
+      message={documentsFailed
+        ? "Couldn't load the full file for a rich preview, so here are the line-by-line changes."
+        : "Reload to get a rich preview. Until then, here are the line-by-line changes."}
+    >
+      {#snippet icon()}<Info />{/snippet}
+    </Notice>
+  {/if}
   {#each fileHeaderReviewThreads as placement (placement.thread.id)}
     <DiffReviewThreadInlineComment
       repo={repoContext}
@@ -300,7 +366,9 @@
       {onreply}
     />
   {/each}
-  {#if isMarkdownFile}
+  {#if showTextDiff}
+    {@render textDiff(true)}
+  {:else if isMarkdownFile}
     {#if markdownPreview}
       <MarkdownDiff preview={markdownPreview} {viewMode}>
         {#snippet afterBlock({ block })}
@@ -387,6 +455,13 @@
   .preview-shell {
     min-height: 140px;
     background: var(--bg-surface);
+  }
+
+  /* A full-width strip under the filename bar, its icon in line with the bar's chevron. */
+  .preview-shell > :global(.kit-notice.rich-preview-fallback) {
+    padding-left: 14px;
+    border-radius: 0;
+    border-bottom: 1px solid var(--diff-border);
   }
 
   .preview-state {

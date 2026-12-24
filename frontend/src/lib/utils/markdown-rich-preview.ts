@@ -1,5 +1,6 @@
 import {
   buildMarkdownRichPreview as buildKitMarkdownRichPreview,
+  type MarkdownAnchorTarget,
   type MarkdownRichPreview,
   type MarkdownRichPreviewBlock,
 } from "@kenn-io/kit-ui/utils/markdown-rich-preview";
@@ -26,11 +27,11 @@ const FORGE_MARKDOWN_DATA_ATTRS = [
 ];
 
 export function buildMarkdownRichPreview(
-  source: DiffFile,
+  sides: { readonly before: string; readonly after: string },
   repo: RepoContext,
   options: MarkdownRichPreviewOptions = {},
 ): MarkdownRichPreview {
-  return buildKitMarkdownRichPreview(source, {
+  return buildKitMarkdownRichPreview(sides, {
     renderer: {
       renderBlocks: (raw) => renderMarkdownBlocks(raw, repo),
       extractDefinitionLines: (raw) => extractMarkdownDefinitionLines(raw, repo),
@@ -38,5 +39,23 @@ export function buildMarkdownRichPreview(
     allowedAttributes: FORGE_MARKDOWN_DATA_ATTRS,
     splitOldLines: options.splitOldLines,
     splitNewLines: options.splitNewLines,
+  });
+}
+
+// A line outside every hunk is unchanged, so it sits on both sides. A comment there
+// has to split a list on both, or the unchanged list reads as changed.
+export function withUnchangedCounterparts(
+  hunks: DiffFile["hunks"] | null,
+  targets: readonly MarkdownAnchorTarget[],
+): MarkdownAnchorTarget[] {
+  return targets.flatMap((target) => {
+    const old = target.side === "old";
+    let shift = 0;
+    for (const hunk of hunks ?? []) {
+      if (hunk.lines?.some((line) => (old ? line.old_num : line.new_num) === target.line)) return [target];
+      const end = old ? hunk.old_start + hunk.old_count : hunk.new_start + hunk.new_count;
+      if (end <= target.line) shift += hunk.new_count - hunk.old_count;
+    }
+    return [target, { side: old ? "new" : "old", line: old ? target.line + shift : target.line - shift }];
   });
 }

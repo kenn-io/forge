@@ -53,6 +53,7 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    diffBehindHead?: boolean;
     lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
@@ -76,6 +77,7 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    diffBehindHead = false,
     lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
@@ -740,29 +742,16 @@
   {#if !collapsed}
     <!-- A far file is off screen, so it skips scrollbar setup. -->
     <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
-      {#if showRichPreview}
-        {#key richPreviewKey}
-          <DiffRichPreview
+      {#snippet textDiff(fileCardsShown = false)}
+        {#each fileCardsShown ? [] : fileHeaderReviewThreads as thread (thread.id)}
+          <DiffReviewThreadInlineComment
             {runtime}
-            {file}
-            {provider}
-            {platformHost}
-            {itemURL}
-            {owner}
-            {name}
-            {repoPath}
-            {number}
-            active={inViewport}
-            {viewMode}
-            reviewThreads={fileReviewThreads}
-            {canReplyToThreads}
-            {diffHeadSHA}
+            {thread}
+            repo={repoContext}
+            placement="file"
+            canReply={canReplyToThreads}
             onreply={replyToThread}
           />
-        {/key}
-      {:else}
-        {#each fileHeaderReviewThreads as thread (thread.id)}
-          <DiffReviewThreadInlineComment {runtime} {thread} repo={repoContext} placement="file" />
         {/each}
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
@@ -792,14 +781,42 @@
             {/if}
           </div>
         {/if}
-        {#each detachedReviewThreads as thread (thread.id)}
+        {#each detachedReviewThreads.filter((item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable") as thread (thread.id)}
           <DiffReviewThreadInlineComment
             {runtime}
             {thread}
             repo={repoContext}
             placement={reviewThreadPlacement(thread)}
+            canReply={canReplyToThreads}
+            onreply={replyToThread}
           />
         {/each}
+      {/snippet}
+      {#if showRichPreview}
+        {#key richPreviewKey}
+          <DiffRichPreview
+            {runtime}
+            {file}
+            {provider}
+            {platformHost}
+            {itemURL}
+            {owner}
+            {name}
+            {repoPath}
+            {number}
+            active={inViewport}
+            {viewMode}
+            reviewThreads={fileReviewThreads}
+            {canReplyToThreads}
+            {diffHeadSHA}
+            {diffBehindHead}
+            onreply={replyToThread}
+            {textDiff}
+            loadFileContext={loadDiffContext}
+          />
+        {/key}
+      {:else}
+        {@render textDiff()}
       {/if}
     </div>
   {/if}

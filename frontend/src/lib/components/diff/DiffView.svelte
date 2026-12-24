@@ -810,6 +810,7 @@
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
                 diffHeadSHA={reviewHeadSHA}
+                diffBehindHead={behindHead}
                 lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
                 {reviewThreads}

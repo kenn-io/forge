@@ -209,8 +209,8 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 	require.NoError(database.InsertWorkspace(t.Context(), workspace))
 	require.NoError(database.PutWorkspaceLaunchSpec(t.Context(), workspace.ID, spec))
 	fakeGitDir := t.TempDir()
-	require.NoError(os.WriteFile(
-		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"), 0o755,
+	require.NoError(writeExecutable(
+		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"),
 	))
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	manager := newWorkspaceTestManager(t, database, t.TempDir())

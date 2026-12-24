@@ -8,7 +8,19 @@ import (
 
 type claudeTranscriptReader struct{}
 
+type claudeOrigin struct {
+	Kind string `json:"kind"`
+}
+
 type claudeTranscriptRecord struct {
+	Origin     claudeOrigin `json:"origin"`
+	Attachment struct {
+		Type        string         `json:"type"`
+		CommandMode string         `json:"commandMode"`
+		Origin      *claudeOrigin  `json:"origin"`
+		IsMeta      bool           `json:"isMeta"`
+		Prompt      jsontext.Value `json:"prompt"`
+	} `json:"attachment"`
 	Type             string `json:"type"`
 	Timestamp        string `json:"timestamp"`
 	IsMeta           bool   `json:"isMeta"`
@@ -46,7 +58,14 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 	transcript.createdAt = parsed.Timestamp
 	switch parsed.Type {
 	case "user":
-		applyClaudeUser(offset, parsed.Message.Content, transcript)
+		if parsed.Origin.Kind == "" || parsed.Origin.Kind == "human" {
+			applyClaudeUser(offset, parsed.Message.Content, transcript)
+		}
+	case "attachment":
+		a := parsed.Attachment
+		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt" {
+			applyClaudeUser(offset, a.Prompt, transcript)
+		}
 	case "assistant":
 		applyClaudeAssistant(offset, parsed.Message.ID, parsed.Message.Content, transcript)
 	}
@@ -86,10 +105,15 @@ func applyClaudeUser(offset int64, content jsontext.Value, transcript *acpMirror
 	transcript.add(acpTranscriptEntryID(offset, 0), ACPMessage{Role: "user", Text: text, Images: images})
 }
 
-// claudeUserText undoes how Claude Code stores a slash command, and drops the
-// output of a local command, which is not something the person said.
 func claudeUserText(text string) string {
-	if strings.HasPrefix(text, "<local-command-stdout>") {
+	switch {
+	case strings.HasPrefix(text, "<local-command-stdout>"):
+		return ""
+	case strings.HasPrefix(text, "<bash-input>") && strings.HasSuffix(text, "</bash-input>"):
+		return "!" + strings.TrimSuffix(strings.TrimPrefix(text, "<bash-input>"), "</bash-input>")
+	case strings.HasPrefix(text, "<bash-stderr>Command failed: ") && strings.HasSuffix(text, "</bash-stderr>"):
+		return strings.TrimSuffix(strings.TrimPrefix(text, "<bash-stderr>"), "</bash-stderr>")
+	case strings.HasPrefix(text, "<bash-stdout>") && strings.Contains(text, "</bash-stdout><bash-stderr>") && strings.HasSuffix(text, "</bash-stderr>"):
 		return ""
 	}
 	name, ok := claudeTagged(text, "command-name")

@@ -39,6 +39,7 @@ server errors. Retry and scheduling policy lives in
   tracker or platform error exposes one.
 - `branchConflict` puts branch names in top-level `details`; when the occupied
   deterministic path discriminator is true, clients must not offer an alternate branch.
+  When `details.remote` is true, offer to track the pushed branch.
 - `resyncRequired` means a provider item lacks stable external identity for a safe
   mutation; clients must get a successful resync before retrying.
 - `unsupportedMediaType` is the only media rejection that proves an asset is not a

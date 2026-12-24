@@ -141,11 +141,12 @@ type CreateAdHocOptions struct {
 }
 
 // WorkspaceBranchConflictError reports that the requested workspace branch
-// already exists locally. ExistingDirectory means the deterministic workspace
+// already exists locally or on the server. ExistingDirectory means the deterministic workspace
 // path is occupied, so choosing another branch cannot resolve the conflict.
 type WorkspaceBranchConflictError struct {
 	Branch            string
 	SuggestedBranch   string
+	Remote            bool
 	ExistingDirectory bool
 }
 
@@ -692,20 +693,20 @@ func (m *Manager) CreateIssueFromLaunchSpec(
 	}
 
 	if !opts.ReuseExistingDirectory {
-		branchDir, ok, localBase, err := m.branchInspectionDir(ctx, workspaceRepoRef{
+		repoRef := workspaceRepoRef{
 			ID: repo.ID, Platform: spec.Repository.Provider,
 			PlatformHost: spec.Repository.PlatformHost,
 			Key:          spec.Repository.Key,
 			Owner:        spec.Repository.Owner, Name: spec.Repository.Name,
 			RemoteURL: spec.Repository.CloneURL,
-		})
+		}
+		branchDir, err := m.branchInspectionDir(ctx, repoRef)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		if branchDir.path != "" {
 			branch, err := m.workspaceBranchForExistingLocalBranch(
-				ctx, branchDir, gitHeadRef, opts.ReuseExistingBranch,
-				localBase,
+				ctx, repoRef, branchDir, gitHeadRef, opts.ReuseExistingBranch,
 			)
 			if err != nil {
 				return nil, err
@@ -932,14 +933,11 @@ func (m *Manager) CreateAdHoc(
 	if err != nil {
 		return nil, err
 	}
-	branchDir, ok, localBase, err := m.branchInspectionDir(ctx, repoRef)
+	branchDir, err := m.branchInspectionDir(ctx, repoRef)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		branchDir = ""
-	}
-	gitHeadRef, workspaceBranch, requestedBranch, nextHashAttempt, err := m.pickAdHocBranch(ctx, branchDir, opts.BranchName, id, opts.ReuseExistingBranch, localBase)
+	gitHeadRef, workspaceBranch, requestedBranch, nextHashAttempt, err := m.pickAdHocBranch(ctx, repoRef, branchDir, opts.BranchName, id, opts.ReuseExistingBranch)
 	if err != nil {
 		return nil, err
 	}
@@ -967,7 +965,7 @@ func (m *Manager) CreateAdHoc(
 		}
 	}
 	if err := m.persistAdHocWorkspace(
-		ctx, ws, repoDir, branchDir, requestedBranch, nextHashAttempt, spec,
+		ctx, ws, repoDir, branchDir.path, requestedBranch, nextHashAttempt, spec,
 	); err != nil {
 		return nil, fmt.Errorf("insert workspace: %w", err)
 	}
@@ -989,7 +987,7 @@ func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Pr
 	if err != nil {
 		return nil, err
 	}
-	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, project.LocalPath, branchName, id, false, true)
+	branch, _, requested, attempt, err := m.pickAdHocBranch(ctx, workspaceRepoRef{}, workspaceGitDir{path: project.LocalPath, localBase: true}, branchName, id, false)
 	if err != nil {
 		if errors.Is(err, ErrInvalidBranchName) {
 			return nil, err
@@ -1026,9 +1024,11 @@ func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Pr
 	return ws, nil
 }
 
-func (m *Manager) pickAdHocBranch(ctx context.Context, dir, requested, id string, reuse, localBase bool) (string, string, string, int, error) {
+func (m *Manager) pickAdHocBranch(ctx context.Context, repo workspaceRepoRef, gitDir workspaceGitDir, requested, id string, reuse bool) (string, string, string, int, error) {
+	dir := gitDir.path
 	branch := strings.TrimSpace(requested)
 	if branch == "" {
+		gitDir.remote = ""
 		branch = adHocWorkspaceBranch(id)
 	}
 	requested = branch
@@ -1038,9 +1038,9 @@ func (m *Manager) pickAdHocBranch(ctx context.Context, dir, requested, id string
 	managed, attempt := branch, 0
 	if dir != "" {
 		var err error
-		managed, err = m.workspaceBranchForExistingLocalBranch(ctx, dir, branch, reuse, localBase)
+		managed, err = m.workspaceBranchForExistingLocalBranch(ctx, repo, gitDir, branch, reuse)
 		if err != nil {
-			if _, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok {
+			if conflict, ok := errors.AsType[*WorkspaceBranchConflictError](err); !ok || conflict.Remote || reuse {
 				return "", "", "", 0, err
 			}
 			managed, attempt, err = m.nextAvailableAdHocBranchName(ctx, dir, requested, id, 0)
@@ -1266,12 +1266,12 @@ func (r workspaceRepoRef) providerIdentity() platform.RepositoryIdentity {
 
 func (m *Manager) branchInspectionDir(
 	ctx context.Context, repo workspaceRepoRef,
-) (dir string, ok bool, localBase bool, err error) {
+) (workspaceGitDir, error) {
 	if base, ok, err := m.localWorktreeBaseDir(ctx, repo); err != nil || ok {
-		return base.Path, ok, ok, err
+		return workspaceGitDir{path: base.Path, remote: base.Remote, localBase: ok}, err
 	}
 	if m.clones == nil {
-		return "", false, false, nil
+		return workspaceGitDir{}, nil
 	}
 
 	cloneCtx := gitclone.WithRepositoryIdentity(ctx, repo.providerIdentity())
@@ -1279,15 +1279,15 @@ func (m *Manager) branchInspectionDir(
 		cloneCtx, repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, repo.RemoteURL,
 		nil,
 	); err != nil {
-		return "", false, false, fmt.Errorf("ensure clone: %w", err)
+		return workspaceGitDir{}, fmt.Errorf("ensure clone: %w", err)
 	}
 	cloneDir, err := m.clones.ClonePathForContext(
 		cloneCtx, repo.Platform, repo.PlatformHost, repo.Owner, repo.Name,
 	)
 	if err != nil {
-		return "", false, false, err
+		return workspaceGitDir{}, err
 	}
-	return cloneDir, true, false, nil
+	return workspaceGitDir{path: cloneDir, remote: originRemoteName}, nil
 }
 
 func workspaceCloneRemoteURL(
@@ -1302,8 +1302,21 @@ func workspaceCloneRemoteURL(
 }
 
 func (m *Manager) workspaceBranchForExistingLocalBranch(
-	ctx context.Context, dir, branch string, reuse, localBase bool,
+	ctx context.Context, repo workspaceRepoRef, gitDir workspaceGitDir, branch string, reuse bool,
 ) (string, error) {
+	dir := gitDir.path
+	pushed := false
+	if gitDir.remote != "" {
+		run := m.branchSyncGit(repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, false)
+		var err error
+		pushed, err = remoteBranchExists(ctx, run, dir, branchUpstream{remote: gitDir.remote, branch: branch})
+		if err != nil {
+			return "", err
+		}
+		if pushed && !reuse {
+			return "", m.workspaceBranchConflict(ctx, dir, branch, true)
+		}
+	}
 	exists, err := localBranchExists(ctx, dir, branch)
 	if err != nil {
 		return "", fmt.Errorf("inspect local branch: %w", err)
@@ -1316,11 +1329,14 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 			return "", fmt.Errorf("inspect local branch namespace: %w", err)
 		}
 		if available {
+			if pushed {
+				return "", nil
+			}
 			return branch, nil
 		}
-		return "", m.workspaceBranchConflict(ctx, dir, branch)
+		return "", m.workspaceBranchConflict(ctx, dir, branch, false)
 	}
-	if reuse && !localBase {
+	if reuse && !gitDir.localBase {
 		return "", nil
 	}
 	if reuse {
@@ -1332,7 +1348,7 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 			return "", nil
 		}
 	}
-	return "", m.workspaceBranchConflict(ctx, dir, branch)
+	return "", m.workspaceBranchConflict(ctx, dir, branch, false)
 }
 
 func (m *Manager) branchNameAvailable(ctx context.Context, dir, branch string) (bool, error) {
@@ -1348,7 +1364,7 @@ func (m *Manager) branchNameAvailable(ctx context.Context, dir, branch string) (
 }
 
 func (m *Manager) workspaceBranchConflict(
-	ctx context.Context, dir, branch string,
+	ctx context.Context, dir, branch string, remote bool,
 ) error {
 	suggested, err := m.nextAvailableBranchName(ctx, dir, branch)
 	if err != nil {
@@ -1357,6 +1373,7 @@ func (m *Manager) workspaceBranchConflict(
 	return &WorkspaceBranchConflictError{
 		Branch:          branch,
 		SuggestedBranch: suggested,
+		Remote:          remote,
 	}
 }
 
@@ -3427,8 +3444,24 @@ func (m *Manager) addIssueWorktree(
 		workspaceBranch = ws.GitHeadRef
 	}
 	if workspaceBranch == "" {
-		if _, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: ws.GitHeadRef, Mode: managed.CheckoutExistingBranch}, nil); err != nil {
+		upstream := branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef}
+		track, err := branchUpstreamExists(ctx, gitDir.path, upstream)
+		if err != nil {
 			return "", err
+		}
+		if track {
+			if err := scope.SyncBase(ctx, worktree.BaseSyncRequest{Branch: ws.GitHeadRef, SourceRef: upstream.trackingRef()}); err != nil {
+				return "", err
+			}
+		}
+		result, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: ws.GitHeadRef, Mode: managed.CheckoutExistingBranch}, nil)
+		if err != nil {
+			return "", err
+		}
+		if track {
+			if err := scope.SetUpstream(ctx, managed.WorktreeUpstreamOptions{Path: ws.WorktreePath, Policy: managed.UpstreamPolicy{Action: managed.UpstreamTrack, Scope: managed.UpstreamRepository, Remote: gitDir.remote, Ref: "refs/heads/" + ws.GitHeadRef}}); err != nil {
+				return "", rollbackWorkspaceCheckout(ctx, scope, result, fmt.Errorf("configure branch upstream: %w", err))
+			}
 		}
 		return "", nil
 	}

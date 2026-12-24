@@ -356,7 +356,51 @@ func (s *Handler) createPullWorkspaceRouteCore(
 	}, nil
 }
 
+func branchConflictDetail(conflict *workspace.WorkspaceBranchConflictError) string {
+	if conflict.Remote {
+		return "A branch with the requested name already exists on the server."
+	}
+	return "A local branch with the requested name already exists."
+}
+
+func issueBranchConflictProblem(branchConflict *workspace.WorkspaceBranchConflictError) *httpapi.ProblemError {
+	// Branch-conflict gets the typed problem envelope with
+	// Type carrying the URN and Details carrying the conflicting
+	// branch + suggested alternative. The legacy Errors[]
+	// entries are populated for callers still introspecting
+	// per-field huma error details.
+	conflict := httpapi.NewProblem(
+		http.StatusConflict,
+		httpapi.CodeBranchConflict,
+		branchConflictDetail(branchConflict),
+		map[string]any{
+			"remote":            branchConflict.Remote,
+			"branch":            branchConflict.Branch,
+			"suggestedBranch":   branchConflict.SuggestedBranch,
+			"existingDirectory": branchConflict.ExistingDirectory,
+		},
+	)
+	conflict.Type = issueWorkspaceBranchConflictType
+	conflict.Title = "Issue workspace branch conflict"
+	conflict.Errors = []*huma.ErrorDetail{
+		{
+			Message:  "Requested branch already exists",
+			Location: "body.git_head_ref",
+			Value:    branchConflict.Branch,
+		},
+		{
+			Message:  "Suggested alternative branch name",
+			Location: "body.suggested_git_head_ref",
+			Value:    branchConflict.SuggestedBranch,
+		},
+	}
+	return conflict
+}
+
 func workspaceLaunchSpecProblem(err error) error {
+	if conflict, ok := errors.AsType[*workspace.WorkspaceBranchConflictError](err); ok {
+		return issueBranchConflictProblem(conflict)
+	}
 	if problem, ok := errors.AsType[*httpapi.ProblemError](err); ok {
 		return problem
 	}
@@ -775,36 +819,7 @@ func (s *Handler) createIssueWorkspaceRouteCore(
 			)
 		}
 		if branchConflict, ok := errors.AsType[*workspace.WorkspaceBranchConflictError](err); ok {
-			// Branch-conflict gets the typed problem envelope with
-			// Type carrying the URN and Details carrying the conflicting
-			// branch + suggested alternative. The legacy Errors[]
-			// entries are populated for callers still introspecting
-			// per-field huma error details.
-			conflict := httpapi.NewProblem(
-				http.StatusConflict,
-				httpapi.CodeBranchConflict,
-				"A local branch with the requested name already exists.",
-				map[string]any{
-					"branch":            branchConflict.Branch,
-					"suggestedBranch":   branchConflict.SuggestedBranch,
-					"existingDirectory": branchConflict.ExistingDirectory,
-				},
-			)
-			conflict.Type = issueWorkspaceBranchConflictType
-			conflict.Title = "Issue workspace branch conflict"
-			conflict.Errors = []*huma.ErrorDetail{
-				{
-					Message:  "Requested branch already exists",
-					Location: "body.git_head_ref",
-					Value:    branchConflict.Branch,
-				},
-				{
-					Message:  "Suggested alternative branch name",
-					Location: "body.suggested_git_head_ref",
-					Value:    branchConflict.SuggestedBranch,
-				},
-			}
-			return nil, conflict
+			return nil, issueBranchConflictProblem(branchConflict)
 		}
 		if strings.Contains(msg, "not tracked") {
 			return nil, httpapi.NotFound(httpapi.CodeNotFound, msg, nil)
@@ -1079,8 +1094,9 @@ func (s *Handler) adHocWorkspaceCreateError(
 		conflict := httpapi.NewProblem(
 			http.StatusConflict,
 			httpapi.CodeBranchConflict,
-			"A local branch with the requested name already exists.",
+			branchConflictDetail(branchConflict),
 			map[string]any{
+				"remote":          branchConflict.Remote,
 				"branch":          branchConflict.Branch,
 				"suggestedBranch": branchConflict.SuggestedBranch,
 			},

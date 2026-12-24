@@ -37,6 +37,8 @@ name you choose. When multiple local repositories
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 
+If an issue or ad-hoc branch name already exists on the server, choose whether to track the pushed branch or use another name.
+
 In a workspace for a same-repository pull request, `git push` over HTTP(S) can
 use Forge's token when your own Git sign-ins give none. This fallback needs Git
 2.46 or newer. A workspace built from your own checkout doesn't get it, and

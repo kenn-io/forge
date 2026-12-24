@@ -194,16 +194,16 @@ func TestCreateAdHocExistingLocalBranchIsUniquified(t *testing.T) {
 	require := require.New(t)
 
 	const branch = "spike/thing"
-	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/other")
+	localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/other")
 	runWorkspaceTestGit(t, localRepo, "branch", branch)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	seedRepo(t, d, host, "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
 
 	ws, err := mgr.CreateAdHoc(
-		t.Context(), "github", "github.com", "acme", "widget",
+		t.Context(), "github", host, "acme", "widget",
 		CreateAdHocOptions{BranchName: branch},
 	)
 
@@ -362,16 +362,16 @@ func TestCreateAdHocReuseExistingLocalBranch(t *testing.T) {
 	require := require.New(t)
 
 	const branch = "spike/thing"
-	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/other")
+	localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/other")
 	runWorkspaceTestGit(t, localRepo, "branch", branch)
 
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	seedRepo(t, d, host, "acme", "widget")
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
 
 	ws, err := mgr.CreateAdHoc(
-		t.Context(), "github", "github.com", "acme", "widget",
+		t.Context(), "github", host, "acme", "widget",
 		CreateAdHocOptions{BranchName: branch, ReuseExistingBranch: true},
 	)
 	require.NoError(err)
@@ -470,7 +470,7 @@ func TestPinnedAdHocWorkspaceUsesCapturedCommitAfterReload(t *testing.T) {
 	assert.False(state.Clean, "ignored submodule changes still invalidate a reproducible checkout")
 }
 
-func TestSetupAdHocWorkspaceLeavesMatchingRemoteUntracked(t *testing.T) {
+func TestSetupAdHocWorkspaceTracksMatchingRemoteOnlyAfterReuse(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
@@ -490,14 +490,19 @@ func TestSetupAdHocWorkspaceLeavesMatchingRemoteUntracked(t *testing.T) {
 		t.Context(), "github", platformHost, "acme", "widget",
 		CreateAdHocOptions{BranchName: branch},
 	)
+	var conflict *WorkspaceBranchConflictError
+	require.ErrorAs(err, &conflict)
+	require.True(conflict.Remote)
+	require.Nil(ws)
+	ws, err = mgr.CreateAdHoc(t.Context(), "github", platformHost, "acme", "widget", CreateAdHocOptions{BranchName: branch, ReuseExistingBranch: true})
 	require.NoError(err)
 	require.Equal(branch, ws.GitHeadRef)
-	require.Equal(branch, ws.WorkspaceBranch)
+	require.Empty(ws.WorkspaceBranch)
 	require.NoError(mgr.Setup(t.Context(), ws))
 
 	assert.Equal(branch, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "branch", "--show-current"))))
 	assert.Equal(headSHA, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
-	assert.Empty(strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch))))
+	assert.Equal("refs/remotes/origin/"+branch, strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch))))
 }
 
 func TestSetupAdHocWorkspaceUsesHashedBranchForPrefixConflict(t *testing.T) {
@@ -826,4 +831,40 @@ func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
 	require.NoError(err)
 	require.NoError(manager.Setup(t.Context(), ws))
 	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "HEAD"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
+}
+
+func TestCreateAdHocReusePushedBranch(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"checked out", "blocked", "ahead"} {
+		t.Run(state, func(t *testing.T) {
+			const branch = "topic/work"
+			d := openTestDB(t)
+			repo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, branch)
+			seedRepo(t, d, host, "acme", "widget")
+			mgr := newWorkspaceTestManager(t, d, t.TempDir())
+			mgr.SetWorktreeBasePathResolver(staticBaseResolver(repo))
+			if state == "blocked" {
+				runWorkspaceTestGit(t, repo, "branch", "topic")
+			} else {
+				runWorkspaceTestGit(t, repo, "switch", "-c", branch)
+				if state == "ahead" {
+					runWorkspaceTestGit(t, repo, "commit", "--allow-empty", "-m", "local work")
+					runWorkspaceTestGit(t, repo, "switch", "main")
+				}
+			}
+			ws, err := mgr.CreateAdHoc(t.Context(), "github", host, "acme", "widget", CreateAdHocOptions{BranchName: branch, ReuseExistingBranch: true})
+			if state != "ahead" {
+				var conflict *WorkspaceBranchConflictError
+				require.ErrorAs(t, err, &conflict)
+				require.False(t, conflict.Remote)
+				return
+			}
+			require.NoError(t, err)
+			head := gitfixture.SHA(t, repo, branch)
+			script, _ := writeRecorderScript(t)
+			mgr.SetTmuxCommand([]string{script})
+			require.NoError(t, mgr.Setup(t.Context(), ws))
+			require.Equal(t, head, gitfixture.SHA(t, ws.WorktreePath, "HEAD"))
+		})
+	}
 }

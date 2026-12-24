@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { getStores } from "../../context.js";
   import KbdBadge from "./KbdBadge.svelte";
   import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
@@ -49,8 +50,10 @@
       : getAllActions(),
   );
 
-  const allCheatsheetEntries = $derived<CheatsheetEntry[]>(
-    getAllCheatsheetEntries(),
+  // Read once per opening: this list's modal switches some view keys off, and
+  // their owners then withdraw their rows.
+  const allCheatsheetEntries = $derived.by<CheatsheetEntry[]>(() =>
+    isCheatsheetOpen() ? untrack(getAllCheatsheetEntries) : [],
   );
 
   function matchesFilter(label: string): boolean {

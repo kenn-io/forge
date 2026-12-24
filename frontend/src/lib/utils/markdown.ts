@@ -587,8 +587,15 @@ function attachmentURL(source: string, repo: RepoContext): string | null {
   if (provider !== "gitea" && provider !== "forgejo") return null;
   if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
   const host = resolvedPlatformHost(provider, repo.platformHost);
-  const item = repo.itemURL ? URL.parse(repo.itemURL) : null;
-  const origin = item && (item.protocol === "http:" || item.protocol === "https:") ? item.origin : `https://${host}`;
+  let origin = `https://${host}`;
+  if (repo.itemURL) {
+    try {
+      const item = new URL(repo.itemURL);
+      if (item.protocol === "http:" || item.protocol === "https:") origin = item.origin;
+    } catch {
+      // Keep the platform host when the item URL is malformed.
+    }
+  }
   return source.startsWith("/") ? origin + source : `${origin}/${repo.repoPath}/${source}`;
 }
 

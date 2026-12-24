@@ -825,6 +825,25 @@ describe("markdown video", () => {
     expect(videos(html)[0]?.getAttribute("src")).toBe("http://git.example:3000/attachments/u2");
   });
 
+  it("falls back to HTTPS for a malformed Gitea item URL without URL.parse", () => {
+    class LegacyURL extends URL {}
+    Object.defineProperty(LegacyURL, "parse", { value: undefined });
+    vi.stubGlobal("URL", LegacyURL);
+    try {
+      const html = renderMarkdownSync("![image](/attachments/u1)", {
+        provider: "gitea",
+        platformHost: "git.example",
+        itemURL: "invalid",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+      });
+      expect(html).toContain('src="https://git.example/attachments/u1"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resolves a Gitea repository attachment against the repository", () => {
     const html = renderMarkdownSync('<video src="attachments/u1" controls></video>', {
       provider: "gitea",

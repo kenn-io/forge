@@ -13,10 +13,11 @@ const { showFlash } = vi.hoisted(() => ({ showFlash: vi.fn() }));
 
 vi.mock("../../stores/flash.svelte.js", () => ({
   showFlash,
-  showFailure: (message: string) => showFlash(message, { tone: "danger" }),
+  showFailure: (message: string, details?: string) =>
+    showFlash(message, { tone: "danger", ...(details !== undefined && { details }) }),
 }));
 
-type PostResult = { error?: ProblemBody };
+type PostResult = { error?: ProblemBody; details?: string };
 type PostAction = (path: string, request: { body: unknown }) => Promise<PostResult>;
 
 function detailActions(post: PostAction) {
@@ -24,7 +25,7 @@ function detailActions(post: PostAction) {
     post(path, { body }).then((result) => {
       if (result.error !== undefined) {
         callbacks.onProblem?.(result.error);
-        callbacks.onFailure?.(result.error.detail ?? result.error.title ?? "provider action failed");
+        callbacks.onFailure?.(result.error.detail ?? result.error.title ?? "provider action failed", result.details);
       } else {
         callbacks.onSuccess?.();
       }
@@ -414,6 +415,42 @@ describe("ApproveButton", () => {
     expect(screen.queryByRole("dialog", { name: "Submit pull request review" })).toBeNull();
     expect(showFlash).not.toHaveBeenCalled();
   });
+
+  it.each(["Approve", "Request changes"] as const)(
+    "keeps the provider details when %s is refused for a moved head",
+    async (action) => {
+      const post = vi.fn<PostAction>().mockResolvedValue({
+        error: { code: "conflict", detail: "head changed", details: { reason: "head_unknown" } },
+        details: "provider said no",
+      });
+      const onheadconflict = vi.fn();
+      render(ApproveButton, {
+        props: {
+          owner: "acme",
+          name: "widget",
+          number: 7,
+          provider: "github",
+          repoPath: "acme/widget",
+          expectedHeadSha: "reviewed-sha",
+          supportedReviewActions: ["comment", "request_changes"],
+          repositoryKey: { kind: "id", id: action === "Approve" ? 7102 : 7103 },
+          onheadconflict,
+        },
+        context: new Map<symbol, unknown>([
+          [STORES_KEY, { detail: detailActions(post), pulls: { loadPulls: vi.fn() } }],
+        ]),
+      });
+
+      await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Please revise this." } });
+      await fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: action }));
+
+      await waitFor(() =>
+        expect(showFlash).toHaveBeenCalledWith("head changed", { tone: "danger", details: "provider said no" }),
+      );
+      expect(onheadconflict).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("approves without the draft comment on double-click", async () => {
     const post = vi.fn<PostAction>().mockResolvedValue({});

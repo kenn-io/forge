@@ -204,7 +204,7 @@
           oncompleted?.();
         },
         onError: (message, details) => {
-          if (!handledHeadConflict) showFailure(message, details);
+          if (!handledHeadConflict || details !== undefined) showFailure(message, details);
         },
         onSettled: () => {
           if (!acknowledged && sendsComment) {
@@ -270,7 +270,7 @@
           oncompleted?.();
         },
         onFailure: (message, details) => {
-          if (!handledHeadConflict) showFailure(message, details);
+          if (!handledHeadConflict || details !== undefined) showFailure(message, details);
         },
         onSettled: () => {
           if (!acknowledged) {

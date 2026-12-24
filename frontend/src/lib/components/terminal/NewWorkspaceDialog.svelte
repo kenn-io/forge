@@ -1118,9 +1118,19 @@
     flex-wrap: wrap;
   }
 
-  /* A long suggested branch name truncates inside the row. */
+  /* A long suggested branch name wraps: its suffix is what sets it apart. */
   .form-error--conflict :global(.kit-button) {
     max-width: 100%;
+    padding-block: 6px;
+  }
+
+  .form-error--conflict :global(.kit-button__children) {
+    block-size: auto;
+  }
+
+  .form-error--conflict :global(.kit-button__children-text) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .form-actions {

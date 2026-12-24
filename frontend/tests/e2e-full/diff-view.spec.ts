@@ -2392,7 +2392,9 @@ test.describe("diff view", () => {
     await expectPierreDiffFirstVisible(handlerFile, diffAdditionsSelector);
     await expect(handlerFile.locator(".diff-text-preview")).toHaveCount(0);
 
-    await clickTreeFileItem(page, "assets/logo.png");
+    const logoItem = treeFileItem(page, "assets/logo.png");
+    await logoItem.click();
+    await expect(logoItem).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".kit-image-preview img[alt='assets/logo.png']")).toBeVisible();
   });
 
@@ -4337,7 +4339,8 @@ test.describe("diff view (git-backed)", () => {
       };
       page.on("request", capturePreviewRequest);
       try {
-        await clickPierreContextExpander(page, handlerFile, 0, "[data-expand-button]", { shiftKey: true });
+        // The numbered filler is between the two hunks, after the leading context gap.
+        await clickPierreContextExpander(page, handlerFile, 1, "[data-expand-button]", { shiftKey: true });
 
         await expect
           .poll(

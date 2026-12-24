@@ -111,9 +111,6 @@
   const contentScroll: ContentScrollPositions = new Map();
   let rawOpen = $state<Record<string, { input?: boolean; output?: boolean }>>({});
   function setRawOpen(id: string, field: "input" | "output", open: boolean) {
-    // A panel reports again after the click that opened it, and on remount.
-    if (!!rawOpen[id]?.[field] === open) return;
-    readerToggled = true;
     rawOpen[id] = { ...rawOpen[id], [field]: open };
   }
   function setActivityOpen(messages: readonly ChatMessage[], open: boolean) {
@@ -127,17 +124,8 @@
     readerToggled = false;
     follow = true;
   }
-  function toggleThought(id: string) {
-    readerToggled = true;
-    expandedThoughts[id] = !expandedThoughts[id];
-  }
-  function toggleTool(id: string) {
-    readerToggled = true;
-    expandedTools[id] = !expandedTools[id];
-  }
-  function toggleGroup(messages: readonly ChatMessage[], open: boolean) {
-    readerToggled = true;
-    setActivityOpen(messages, open);
+  function noteToggle(event: MouseEvent) {
+    readerToggled ||= !!(event.target as Element).closest("summary, [aria-expanded]");
   }
   // Nothing in flight blocks the composer: prompts sent while busy steer the
   // turn or queue behind it on the host, and a prompt sent while the socket is
@@ -658,7 +646,7 @@
   <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" {@attach followGrowth} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div class="messages" {@attach followGrowth} onclickcapture={noteToggle} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
       {#if firstLoaded > 0}
         <div class="earlier">
           <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>
@@ -672,8 +660,8 @@
       {/if}
       {#if chatState && rows.length === 0}<p class="empty">Send a message to start working in this workspace.</p>{/if}
       {#each rows as row (row.key)}
-        {#if row.kind === "tools"}<ChatToolGroup messages={row.messages} anchorId={row.key} openEntries={activityOpen} expanded={expandedTools} {expandedThoughts} {rawOpen} {contentScroll} onToggleThought={toggleThought} onRawToggle={setRawOpen} onToggleGroup={toggleGroup} onToggleTool={toggleTool} {childCounts} streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)} />
-        {:else}<ChatMessageView message={row.message} thoughtOpen={!!expandedThoughts[row.message.id]} onThoughtToggle={() => toggleThought(row.message.id)} streaming={!!chatState?.busy && row.id === lastIndex} />{/if}
+        {#if row.kind === "tools"}<ChatToolGroup messages={row.messages} anchorId={row.key} openEntries={activityOpen} expanded={expandedTools} {expandedThoughts} {rawOpen} {contentScroll} onToggleThought={(id) => { expandedThoughts[id] = !expandedThoughts[id]; }} onRawToggle={setRawOpen} onToggleGroup={setActivityOpen} onToggleTool={(id) => { expandedTools[id] = !expandedTools[id]; }} {childCounts} streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)} />
+        {:else}<ChatMessageView message={row.message} thoughtOpen={!!expandedThoughts[row.message.id]} onThoughtToggle={() => { expandedThoughts[row.message.id] = !expandedThoughts[row.message.id]; }} streaming={!!chatState?.busy && row.id === lastIndex} />{/if}
       {/each}
       <!-- Prompts the agent has not received yet follow the transcript. -->
       {#each steers as steer (steer.id)}

@@ -1386,7 +1386,12 @@ describe("ACPWorkspace following late layout (browser)", () => {
       toolContent: [{ type: "content", content: { type: "text", text: lines } }],
     };
     const thought = { role: "thought", text: "Considering.\n\n".repeat(20) };
-    const { host } = await renderChat(900, {}, [longReply, ...tools, thought] as typeof gutterMessages);
+    const attached = {
+      role: "assistant",
+      text: "",
+      content: { type: "resource", title: "Attached notes", name: "notes.txt", text: lines },
+    };
+    const { host } = await renderChat(900, {}, [longReply, ...tools, thought, attached] as typeof gutterMessages);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
 
     for (const target of [
@@ -1395,7 +1400,10 @@ describe("ACPWorkspace following late layout (browser)", () => {
       page.getByText("Raw input", { exact: true }),
       page.getByText("Raw output", { exact: true }),
       page.getByRole("button", { name: "Thinking", exact: true }),
+      page.getByText("Attached notes", { exact: true }),
     ]) {
+      // Asking for the latest messages follows again, so each step stands alone.
+      host.querySelector<HTMLElement>(".latest")?.click();
       conversation.scrollTop = conversation.scrollHeight;
       await expect.poll(() => host.querySelector(".latest")).toBeNull();
       const button = target.element();
@@ -1408,7 +1416,8 @@ describe("ACPWorkspace following late layout (browser)", () => {
       await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
       await nextFrame();
       await nextFrame();
-      expect(button.getBoundingClientRect().top).toBeCloseTo(top, 0);
+      // Chromium may snap the scroll offset by a pixel as the content grows.
+      expect(Math.abs(button.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
     }
   });
 

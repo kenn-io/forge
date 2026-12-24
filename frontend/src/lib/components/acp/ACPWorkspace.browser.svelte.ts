@@ -1367,17 +1367,64 @@ describe("ACPWorkspace following late layout (browser)", () => {
     expect(conversation.scrollTop).toBe(0);
   });
 
-  it("follows a reply that renders late after a click in the chat", async () => {
-    const { host } = await renderChat(900, {}, [{ ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) }]);
+  const longReply = { ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) };
+
+  it("keeps what a reader opens at the end in place", async () => {
+    const lines = "line\n".repeat(30);
+    const tools = Array.from({ length: 30 }, (_, index) => ({
+      role: "tool",
+      text: `Inspect ${index + 1}`,
+      status: "completed",
+      detailsOmitted: index === 29,
+    }));
+    // The host sends a tool call's details once the reader opens it.
+    const details = {
+      ...tools[29]!,
+      detailsOmitted: false,
+      rawInput: lines,
+      rawOutput: lines,
+      toolContent: [{ type: "content", content: { type: "text", text: lines } }],
+    };
+    const thought = { role: "thought", text: "Considering.\n\n".repeat(20) };
+    const { host } = await renderChat(900, {}, [longReply, ...tools, thought] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+
+    for (const target of [
+      page.getByRole("button", { name: "30 tools · 1 thought" }),
+      page.getByRole("button", { name: /Inspect 30/ }),
+      page.getByText("Raw input", { exact: true }),
+      page.getByText("Raw output", { exact: true }),
+      page.getByRole("button", { name: "Thinking", exact: true }),
+    ]) {
+      conversation.scrollTop = conversation.scrollHeight;
+      await expect.poll(() => host.querySelector(".latest")).toBeNull();
+      const button = target.element();
+      const top = button.getBoundingClientRect().top;
+      await userEvent.click(button);
+      if (button.textContent?.includes("Inspect 30")) {
+        await expect.poll(() => socket.sent.length).toBe(1);
+        socket.options!.onMessage(JSON.stringify({ toolDetails: fixtureMessages([details], 30)[0] }));
+      }
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await nextFrame();
+      await nextFrame();
+      expect(button.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    }
+  });
+
+  it("follows a reply that renders late after a small expansion and a click in the chat", async () => {
+    const thought = { role: "thought", text: "Considering." };
+    const { host } = await renderChat(900, {}, [longReply, thought] as typeof gutterMessages);
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
     await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await page.getByRole("button", { name: "1 thought" }).click();
     await userEvent.click(host.querySelector("article p:last-of-type")!);
 
     socket.options!.onMessage(
       encodeFixture({
         messages: [{ ...gutterMessages[1]!, text: "```ts\n" + "const total = 1;\n".repeat(30) + "```" }],
-        messageOffset: 1,
-        messageCount: 2,
+        messageOffset: 2,
+        messageCount: 3,
         connected: true,
         configOptions: [],
         configuring: false,

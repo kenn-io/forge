@@ -29,6 +29,15 @@
     const parts = path.split(windows ? /[\\/]/ : "/").filter(Boolean);
     return parts.length > 3 ? `…${separator}${parts.slice(-3).join(separator)}` : path;
   }
+
+  // The native toggle event can arrive after the chat's size watcher has
+  // already scrolled to the opened panel, so the click reports it first.
+  const toggleOnClick = (field: "input" | "output", open: boolean) => ({
+    onclick: (event: MouseEvent) => {
+      event.preventDefault();
+      onRawToggle(field, !open);
+    },
+  });
 </script>
 
 <div class="details" {id}>
@@ -78,10 +87,10 @@
     {/if}
   {/each}
   {#if message.rawInput}
-    <Disclosure variant="plain" class="raw" title="Raw input" open={rawInputOpen} ontoggle={(open) => onRawToggle("input", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawInput}</pre></Disclosure>
+    <Disclosure variant="plain" class="raw" title="Raw input" open={rawInputOpen} summaryAttributes={toggleOnClick("input", rawInputOpen)} ontoggle={(open) => onRawToggle("input", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawInput}</pre></Disclosure>
   {/if}
   {#if message.rawOutput}
-    <Disclosure variant="plain" class="raw" title="Raw output" open={rawOutputOpen} ontoggle={(open) => onRawToggle("output", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawOutput}</pre></Disclosure>
+    <Disclosure variant="plain" class="raw" title="Raw output" open={rawOutputOpen} summaryAttributes={toggleOnClick("output", rawOutputOpen)} ontoggle={(open) => onRawToggle("output", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawOutput}</pre></Disclosure>
   {/if}
 </div>
 

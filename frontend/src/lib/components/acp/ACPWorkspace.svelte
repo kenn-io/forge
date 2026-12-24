@@ -111,10 +111,33 @@
   const contentScroll: ContentScrollPositions = new Map();
   let rawOpen = $state<Record<string, { input?: boolean; output?: boolean }>>({});
   function setRawOpen(id: string, field: "input" | "output", open: boolean) {
+    // A panel reports again after the click that opened it, and on remount.
+    if (!!rawOpen[id]?.[field] === open) return;
+    readerToggled = true;
     rawOpen[id] = { ...rawOpen[id], [field]: open };
   }
   function setActivityOpen(messages: readonly ChatMessage[], open: boolean) {
     for (const message of messages) activityOpen[message.id] = open;
+  }
+  // Set from a reader opening or closing something until the chat next
+  // changes or they ask for the end. What grows in between is theirs, so the
+  // view does not follow it.
+  let readerToggled = false;
+  function followAgain() {
+    readerToggled = false;
+    follow = true;
+  }
+  function toggleThought(id: string) {
+    readerToggled = true;
+    expandedThoughts[id] = !expandedThoughts[id];
+  }
+  function toggleTool(id: string) {
+    readerToggled = true;
+    expandedTools[id] = !expandedTools[id];
+  }
+  function toggleGroup(messages: readonly ChatMessage[], open: boolean) {
+    readerToggled = true;
+    setActivityOpen(messages, open);
   }
   // Nothing in flight blocks the composer: prompts sent while busy steer the
   // turn or queue behind it on the host, and a prompt sent while the socket is
@@ -210,6 +233,8 @@
             }
           }
           rows = chatRows(next.messages, next.messageOffset, rows);
+          // Details arriving for an opened tool call are part of what was opened.
+          readerToggled &&= next.messages.some((message) => !message.detailsOmitted && detailsRequested.has(message.id));
           const exited = !next.connected && !next.dormant && (!chatState || chatState.connected || !!chatState.dormant);
           chatState = next;
           settingPending = false;
@@ -289,6 +314,10 @@
   let lastTop = 0;
   function followEnd() {
     if (!scroll || !active || !follow) return;
+    if (readerToggled) {
+      follow = atEnd(scroll);
+      return;
+    }
     scroll.scrollTop = scroll.scrollHeight;
     lastTop = scroll.scrollTop;
   }
@@ -392,7 +421,7 @@
     const prompt: Outgoing = { id, ...outgoing };
     outbox = [...outbox, prompt];
     error = "";
-    follow = true;
+    followAgain();
     // After a reconnect, the first snapshot resends the outbox oldest first;
     // sending before it could overtake an older prompt.
     if (!resyncPending) connection?.send(promptCommand(prompt));
@@ -643,8 +672,8 @@
       {/if}
       {#if chatState && rows.length === 0}<p class="empty">Send a message to start working in this workspace.</p>{/if}
       {#each rows as row (row.key)}
-        {#if row.kind === "tools"}<ChatToolGroup messages={row.messages} anchorId={row.key} openEntries={activityOpen} expanded={expandedTools} {expandedThoughts} {rawOpen} {contentScroll} onToggleThought={(id) => { expandedThoughts[id] = !expandedThoughts[id]; }} onRawToggle={setRawOpen} onToggleGroup={setActivityOpen} onToggleTool={(id) => { expandedTools[id] = !expandedTools[id]; }} {childCounts} streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)} />
-        {:else}<ChatMessageView message={row.message} thoughtOpen={!!expandedThoughts[row.message.id]} onThoughtToggle={() => { expandedThoughts[row.message.id] = !expandedThoughts[row.message.id]; }} streaming={!!chatState?.busy && row.id === lastIndex} />{/if}
+        {#if row.kind === "tools"}<ChatToolGroup messages={row.messages} anchorId={row.key} openEntries={activityOpen} expanded={expandedTools} {expandedThoughts} {rawOpen} {contentScroll} onToggleThought={toggleThought} onRawToggle={setRawOpen} onToggleGroup={toggleGroup} onToggleTool={toggleTool} {childCounts} streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)} />
+        {:else}<ChatMessageView message={row.message} thoughtOpen={!!expandedThoughts[row.message.id]} onThoughtToggle={() => toggleThought(row.message.id)} streaming={!!chatState?.busy && row.id === lastIndex} />{/if}
       {/each}
       <!-- Prompts the agent has not received yet follow the transcript. -->
       {#each steers as steer (steer.id)}
@@ -693,7 +722,7 @@
   </div>
   <div class="kit-sr-only" role="status" aria-atomic="true">{refusalAnnouncement}</div>
   <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
-  {#if !follow}<button class="latest" type="button" onclick={() => { follow = true; }}>Latest messages</button>{/if}
+  {#if !follow}<button class="latest" type="button" onclick={followAgain}>Latest messages</button>{/if}
   {#if chatState?.agentExit && !chatState.starting}
     <div class="error agent-exit" role="alert">
       <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}It can't be restarted.{/if}</p>

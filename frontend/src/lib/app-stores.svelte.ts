@@ -312,6 +312,12 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       : Effect.void;
   }
 
+  // A diff that failed mid-clone has no poll of its own.
+  const retryFailedDiff = Effect.sync(() => {
+    if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+    else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
+  });
+
   function reconcileProviderState() {
     return Effect.all(
       [
@@ -319,6 +325,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
         refreshRetainedActivity(),
         issuesStore.refreshActiveIssueDetailEffect(),
         syncStore.reconcileSyncStatusEffect,
+        retryFailedDiff,
         refreshWorkspaceItemSearch(),
         refreshWorklistSummaries(),
       ],
@@ -358,11 +365,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),
             refreshWorklistSummaries(),
-            // A diff that failed, say mid-clone, has no poll of its own.
-            Effect.sync(() => {
-              if (diffStore.getDiffError() !== null) diffStore.retryDiff();
-              else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
-            }),
+            retryFailedDiff,
           ],
           {
             concurrency: "unbounded",

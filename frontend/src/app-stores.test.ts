@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { repositoryDownloadingMessage } from "./lib/stores/diff.svelte.js";
 import type { EventsStoreOptions } from "./lib/stores/events.svelte.js";
 import type { DetailStoreOptions } from "./lib/stores/detail.svelte.js";
 import type { IssuesStoreOptions } from "./lib/stores/issues.svelte.js";
@@ -167,6 +168,8 @@ vi.mock("./lib/stores/diff.svelte.js", async (original) => ({
   ...(await original<typeof import("./lib/stores/diff.svelte.js")>()),
   createDiffStore: () => ({
     loadDiff: vi.fn(),
+    retryDiff: vi.fn(),
+    loadCommits: vi.fn(),
     getDiff: () => null,
     getDiffError: () => null,
     getCommitsError: () => null,
@@ -508,6 +511,25 @@ describe("app store event wiring", () => {
     });
     expect(setProviderAvailable).not.toHaveBeenCalledWith(false);
     expect(setProviderAvailable).toHaveBeenLastCalledWith(true);
+  });
+
+  it("retries a diff when the repository finished downloading outside the replay window", async () => {
+    const { diff } = compose().stores;
+    vi.spyOn(diff, "getDiffError").mockReturnValue(repositoryDownloadingMessage);
+
+    await acceptEvent(captured.store?.options.onReconnectStale?.({}));
+
+    expect(diff.retryDiff).toHaveBeenCalledOnce();
+  });
+
+  it("reloads only commits when the diff already recovered before a stale reconnect", async () => {
+    const { diff } = compose().stores;
+    vi.spyOn(diff, "getCommitsError").mockReturnValue(repositoryDownloadingMessage);
+
+    await acceptEvent(captured.store?.options.onReconnectStale?.({}));
+
+    expect(diff.loadCommits).toHaveBeenCalledOnce();
+    expect(diff.retryDiff).not.toHaveBeenCalled();
   });
 
   it("keeps provider projections unavailable after a stale reconnect during hub outage", async () => {

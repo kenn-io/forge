@@ -1410,6 +1410,77 @@ describe("RepoSummaryPage", () => {
     });
   });
 
+  describe("a half-written issue", () => {
+    const issueBody = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Describe the problem, context, or follow-up work",
+      });
+    const issueTitle = () => screen.getByPlaceholderText<HTMLInputElement>("Issue title");
+    const createButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Create issue" });
+
+    async function openNewIssue(platformRepoID: number) {
+      const summary = repoSummaryFixture({
+        provider: "github",
+        platformHost: "github.com",
+        owner: "acme",
+        name: "widgets",
+      });
+      mockGet.mockResolvedValue({
+        data: [{ ...summary, repo: { ...summary.repo, platform_repo_id: platformRepoID } }],
+        error: undefined,
+      });
+      const page = render(RepoSummaryPage);
+      await fireEvent.click(await screen.findByRole("button", { name: "New issue" }));
+      return page;
+    }
+
+    async function writeIssue(): Promise<void> {
+      await fireEvent.input(issueTitle(), { target: { value: "Half a title" } });
+      await fireEvent.input(issueBody(), { target: { value: "Half a body" } });
+    }
+
+    it("comes back for its own repository after leaving the page", async () => {
+      const page = await openNewIssue(42);
+      await writeIssue();
+      page.unmount();
+
+      const replacement = await openNewIssue(43);
+      expect([issueTitle().value, issueBody().value]).toEqual(["", ""]);
+      replacement.unmount();
+
+      await openNewIssue(42);
+      expect([issueTitle().value, issueBody().value]).toEqual(["Half a title", "Half a body"]);
+    });
+
+    it("stays after a rejected request and is gone once created, even with the page closed", async () => {
+      mockPost.mockResolvedValueOnce({
+        error: { code: "upstreamError", detail: "provider rejected the issue", status: 502, type: "about:blank" },
+        response: new Response(null, { status: 502 }),
+      });
+      const rejected = await openNewIssue(42);
+      await writeIssue();
+      await fireEvent.submit(createButton());
+      await waitFor(() => expect(flash.getFlash()).toMatchObject({ message: "provider rejected the issue" }));
+      rejected.unmount();
+
+      const creation = Promise.withResolvers<{ data: { Number: number }; error: undefined }>();
+      mockPost.mockReturnValueOnce(creation.promise);
+      const accepted = await openNewIssue(42);
+      expect([issueTitle().value, issueBody().value]).toEqual(["Half a title", "Half a body"]);
+      await fireEvent.submit(createButton());
+      await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+      accepted.unmount();
+      creation.resolve({ data: { Number: 27 }, error: undefined });
+      await waitFor(() => expect(Object.values(localStorage).join()).not.toContain("Half a title"));
+
+      // A new runtime stands for a reload: only the saved text could survive it.
+      await Effect.runPromise(runtimeCapture.current!.disposeEffect);
+      runtimeCapture.current = makeAppRuntime();
+      await openNewIssue(42);
+      expect([issueTitle().value, issueBody().value]).toEqual(["", ""]);
+    });
+  });
+
   it("retains modal issue drafts when dismissed", async () => {
     mockGet.mockResolvedValue({
       data: [

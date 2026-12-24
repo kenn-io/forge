@@ -6,6 +6,8 @@
   import { Chip, FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
+  import { repositoryKeyFromWire } from "../../api/repository-key.js";
+  import { discardNewIssueDraft, readNewIssueDraft, writeNewIssueDraft } from "../../stores/new-issue-drafts.svelte.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -304,6 +306,7 @@
       owner: summary.repo.owner,
       name: summary.repo.name,
       repoPath: summary.repo.repo_path,
+      repositoryKey: repositoryKeyFromWire(summary.repo),
     };
   }
 
@@ -556,12 +559,17 @@
     const key = issueStateKey(summary);
     composerSummary = summary;
     if (!issueOutcomeUnknownByRepo[key]) issueErrorByRepo[key] = null;
-    if (issueTitleByRepo[key] === undefined) {
-      issueTitleByRepo[key] = "";
-    }
-    if (issueBodyByRepo[key] === undefined) {
-      issueBodyByRepo[key] = "";
-    }
+    const kept = readNewIssueDraft(repoIssueRef(summary));
+    issueTitleByRepo[key] ??= kept?.title ?? "";
+    issueBodyByRepo[key] ??= kept?.body ?? "";
+  }
+
+  function keepIssueDraft(key: string): void {
+    if (!composerSummary) return;
+    writeNewIssueDraft(repoIssueRef(composerSummary), {
+      title: issueTitleByRepo[key] ?? "",
+      body: issueBodyByRepo[key] ?? "",
+    });
   }
 
   function closeComposer(key: string): void {
@@ -576,10 +584,12 @@
     title: string,
   ): void {
     issueTitleByRepo[key] = title;
+    keepIssueDraft(key);
   }
 
   function updateIssueBody(key: string, body: string): void {
     issueBodyByRepo[key] = body;
+    keepIssueDraft(key);
   }
 
   function submitIssue(
@@ -598,14 +608,16 @@
 
     issueSubmittingByRepo[key] = true;
     issueErrorByRepo[key] = null;
+    const ref = repoIssueRef(summary);
 
     appRuntime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* RepoSummaryWorkflow;
         yield* workflow.createIssue({
-          ref: repoIssueRef(summary),
+          ref,
           title,
           body: issueBodyByRepo[key] ?? "",
+          onCreated: () => discardNewIssueDraft(ref),
         });
       }),
       {

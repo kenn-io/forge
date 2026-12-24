@@ -66,10 +66,8 @@ const slotVisible = $state<Record<SessionHostKey, boolean>>({});
 let mounted = $state<readonly MountedSession[]>([]);
 const claimed = $state<Record<SessionHostKey, boolean>>({});
 const connected = new Map<SessionHostKey, boolean>();
-// Chats holding prompts the host has not accepted, or edited prompts whose
-// removal it has not confirmed. Their text exists only in the component, so a
-// released one stays mounted, and keeps reconnecting to settle them, until
-// none are left.
+// Keep released chats mounted while only the component holds a draft,
+// an unaccepted prompt, or an edit awaiting confirmation.
 const holding = new Set<SessionHostKey>();
 interface SessionInputSender {
   send: (data: string) => boolean;

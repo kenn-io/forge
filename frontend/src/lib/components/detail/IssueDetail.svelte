@@ -2320,6 +2320,7 @@
   .branch-conflict-option {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
     padding: 12px;
     border: 1px solid var(--border-muted);
@@ -2455,6 +2456,7 @@
     /* Beside its copy, the option's button truncates its label. */
     .branch-conflict-option {
       flex-direction: column;
+      align-items: stretch;
     }
 
     :global(.markdown-body pre),

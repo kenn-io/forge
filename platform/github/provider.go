@@ -1574,7 +1574,7 @@ func GithubReviewLineRange(
 	if line <= 0 {
 		line = FirstPositive(thread.OriginalLine, comment.Line, comment.OriginalLine)
 		if thread.OriginalLine > 0 || (comment.Line <= 0 && comment.OriginalLine > 0) {
-			commitSHA = comment.OriginalCommitID
+			commitSHA = FirstNonEmpty(comment.OriginalCommitID, comment.CommitID)
 		}
 	}
 	startLine := thread.StartLine

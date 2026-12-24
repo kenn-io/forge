@@ -32,12 +32,13 @@
   const {
     runtime,
     thread,
-    replies = thread.replies,
+    replies: separateReplies,
     placement = "inline",
     canReply = false,
     repo = undefined,
     onreply,
   }: Props = $props();
+  const replies = $derived(separateReplies ?? thread.replies);
   const stores = getStores() as StoreInstances | undefined;
   // Review comments follow the same line-break setting as the timeline.
   const markdownOptions = $derived({

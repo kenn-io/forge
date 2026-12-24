@@ -103,6 +103,23 @@ describe("DiffReviewThreadInlineComment", () => {
     expect(screen.queryByText("Spam")).toBeNull();
   });
 
+  it("shows a reply added to the thread and keeps the open draft", async () => {
+    const first = reviewComment(2, { Body: "First answer" });
+    const view = render(DiffReviewThreadInlineComment, {
+      props: { thread: makeReviewThread({ replies: [first] }), canReply: true },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await fireEvent.input(screen.getByPlaceholderText("Reply to thread"), { target: { value: "My draft" } });
+    await view.rerender({
+      thread: makeReviewThread({ replies: [first, reviewComment(3, { Body: "Second answer" })] }),
+      canReply: true,
+    });
+
+    expect(await screen.findByText("Second answer")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("My draft");
+  });
+
   it("keeps a failed reply open without adding a duplicate inline action error", async () => {
     const onreply = vi.fn((_thread, _body, callbacks) => callbacks.onSettled?.());
     render(DiffReviewThreadInlineComment, {

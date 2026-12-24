@@ -76,7 +76,7 @@ export function reviewThreadsFromEvents(events: PREvent[] | null | undefined): R
   }
   for (const thread of threads.values()) thread.replies?.sort(compareEventsAscending);
 
-  return [...threads.values()];
+  return [...threads.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 
 export function reviewSideFromValue(side: string): "left" | "right" {

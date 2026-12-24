@@ -99,6 +99,16 @@ describe("reviewThreadContext", () => {
     ]);
   });
 
+  it("keeps threads in the same order when a reply moves one to the front of the events", () => {
+    const older = makeThread();
+    const newer = makeThread({ id: "thread-2", created_at: "2026-03-30T14:02:00Z" });
+    const roots = [newer, older].map((thread, index) => reviewComment(2 - index, { diff_thread: thread }));
+    const reply = reviewComment(3, { diff_thread: older });
+    const ids = (events: PREvent[]) => reviewThreadsFromEvents(events).map((thread) => thread.id);
+
+    expect(ids([reply, ...roots])).toEqual(ids(roots));
+  });
+
   it("does not match added files only because old paths are empty", () => {
     const context = reviewThreadContext(makeDiff(), makeThread());
 

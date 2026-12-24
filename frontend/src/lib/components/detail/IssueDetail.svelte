@@ -1956,7 +1956,7 @@
               </p>
             {:else}
               <p class="modal-copy">
-                The branch <code>{conflict.existingBranch}</code> already exists {conflict.remote ? "on the server" : "locally"}.
+                The branch <code>{conflict.existingBranch}</code> {conflict.remote ? "has already been pushed" : "already exists locally"}.
               </p>
             {/if}
 
@@ -1968,7 +1968,7 @@
                   </div>
                   <div class="branch-conflict-copy">
                     {conflict.remote
-                      ? "Open the workspace on its commits and track it."
+                      ? "Start from its commits and push to the same branch."
                       : "Reopen the workspace on the branch that is already present in the local clone."}
                   </div>
                 </div>

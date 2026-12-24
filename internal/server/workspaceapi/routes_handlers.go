@@ -358,7 +358,7 @@ func (s *Handler) createPullWorkspaceRouteCore(
 
 func branchConflictDetail(conflict *workspace.WorkspaceBranchConflictError) string {
 	if conflict.Remote {
-		return "A branch with the requested name already exists on the server."
+		return "A pushed branch with the requested name already exists."
 	}
 	return "A local branch with the requested name already exists."
 }

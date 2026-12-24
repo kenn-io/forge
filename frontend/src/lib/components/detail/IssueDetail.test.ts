@@ -1040,8 +1040,8 @@ describe("IssueDetail inline workspace handoff", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create Workspace" }));
     const usePushedBranch = await screen.findByRole("button", { name: "Use Pushed Branch" });
     expect(screen.getByText("Use the pushed branch")).toBeTruthy();
-    expect(screen.getByText("Open the workspace on its commits and track it.")).toBeTruthy();
-    expect(screen.getByText(/already exists on the server\./)).toBeTruthy();
+    expect(screen.getByText("Start from its commits and push to the same branch.")).toBeTruthy();
+    expect(screen.getByText(/has already been pushed\./)).toBeTruthy();
     await fireEvent.click(usePushedBranch);
 
     await vi.waitFor(() =>

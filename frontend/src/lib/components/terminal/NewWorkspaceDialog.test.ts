@@ -1456,7 +1456,7 @@ describe("NewWorkspaceDialog", () => {
       .mockResolvedValueOnce({
         error: {
           code: "branchConflict",
-          detail: "A branch with the requested name already exists on the server.",
+          detail: "A pushed branch with the requested name already exists.",
           details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
         },
       })
@@ -1467,7 +1467,7 @@ describe("NewWorkspaceDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Codex" }));
 
-    expect(await screen.findByText("A branch with the requested name already exists on the server.")).toBeTruthy();
+    expect(await screen.findByText("A pushed branch with the requested name already exists.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Use pushed branch" }));
 
@@ -1480,7 +1480,7 @@ describe("NewWorkspaceDialog", () => {
   it("offers only another name when the pushed branch cannot be used", async () => {
     const conflict = {
       code: "branchConflict",
-      detail: "A branch with the requested name already exists on the server.",
+      detail: "A pushed branch with the requested name already exists.",
       details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
     };
     mockPost.mockResolvedValue({ error: conflict });

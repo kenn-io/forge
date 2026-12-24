@@ -5,7 +5,6 @@ import {
   type MarkdownRichPreviewBlock,
 } from "@kenn-io/kit-ui/utils/markdown-rich-preview";
 import type { DiffFile } from "../api/types.js";
-import { splitFrontmatter } from "../api/docs/markdown.js";
 import { extractMarkdownDefinitionLines, renderMarkdownBlocks, type RepoContext } from "./markdown.js";
 
 export type { MarkdownRichPreview, MarkdownRichPreviewBlock };
@@ -32,7 +31,7 @@ export function buildMarkdownRichPreview(
   repo: RepoContext,
   options: MarkdownRichPreviewOptions = {},
 ): MarkdownRichPreview {
-  return buildKitMarkdownRichPreview(fenceFrontmatter(sides), {
+  return buildKitMarkdownRichPreview(sides, {
     renderer: {
       renderBlocks: (raw) => renderMarkdownBlocks(raw, repo),
       extractDefinitionLines: (raw) => extractMarkdownDefinitionLines(raw, repo),
@@ -41,16 +40,6 @@ export function buildMarkdownRichPreview(
     splitOldLines: options.splitOldLines,
     splitNewLines: options.splitNewLines,
   });
-}
-
-// Markdown reads front matter as a rule and a heading. Fencing it line for line
-// keeps its changes visible and the comment anchors in place.
-function fenceFrontmatter(sides: { readonly before: string; readonly after: string }) {
-  const fence = (source: string) => {
-    const { frontmatter, body } = splitFrontmatter(source);
-    return frontmatter === null ? source : `~~~yaml\n${frontmatter}\n~~~\n${body}`;
-  };
-  return { before: fence(sides.before), after: fence(sides.after) };
 }
 
 // A line outside every hunk is unchanged, so it sits on both sides. A comment there

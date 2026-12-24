@@ -116,6 +116,7 @@ afterAll(() => {
 });
 
 import DiffFile from "./DiffFileRuntimeHarness.svelte";
+import DiffView from "./DiffViewRuntimeHarness.svelte";
 import type { DiffFile as DiffFileType, FilePreview } from "../../api/types.js";
 import { STORES_KEY } from "../../context.js";
 import type { DiffReviewDraftComment, DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
@@ -297,6 +298,7 @@ function renderDiffFile(
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
+    loadFileContextPreviews?: ReturnType<typeof createDiffStore>["loadFileContextPreviews"];
     /** Whole-file text for Markdown rich preview; defaults to the hunks' lines, `null` fails the load. */
     documents?: { before: string | null; after: string | null } | null;
     replyToDiscussion?: (
@@ -326,6 +328,9 @@ function renderDiffFile(
       }
       callbacks?.onSettled?.();
     });
+  }
+  if (options.loadFileContextPreviews) {
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation(options.loadFileContextPreviews);
   }
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
   const diffReviewDraft = {
@@ -636,8 +641,8 @@ describe("DiffFile", () => {
     }
   });
 
-  it("shows markdown front matter as YAML, not as a rule and a heading", async () => {
-    const page = "---\ntitle: Deploy\nweight: 2\n---\n\nBody.\n";
+  it("keeps the Markdown between a leading rule and a later one", async () => {
+    const page = "---\n\nName | Value\n---|---\nalpha | 1\n\nBetween the rules.\n\n---\n\nAfter.\n";
     renderDiffFile(makeFile({ path: "docs/deploy.md", old_path: "docs/deploy.md" }), {
       richPreview: true,
       documents: { before: page, after: page },
@@ -645,8 +650,9 @@ describe("DiffFile", () => {
 
     await waitFor(() => {
       const preview = document.querySelector(".kit-markdown-diff__surface--unified");
-      expect(preview?.querySelector("pre")?.textContent).toContain("title: Deploy\nweight: 2");
-      expect(preview?.querySelector("hr, h2")).toBeNull();
+      expect(preview?.querySelectorAll("table")).toHaveLength(1);
+      expect(preview?.querySelectorAll("hr")).toHaveLength(2);
+      expect(preview?.querySelector("pre")).toBeNull();
     });
   });
 
@@ -838,6 +844,101 @@ describe("DiffFile", () => {
       expect(afterPreview?.querySelector("del")).toBeNull();
       expect(afterPreview?.querySelector("ins")?.textContent).toBe("new");
     });
+  });
+
+  it("keeps Markdown file and outdated review cards visible while the whole file loads", async () => {
+    let resolveDocuments = () => {};
+    const thread = (id: string, body: string, overrides: Partial<ReviewThread>) =>
+      makeReviewThread({ id, body, path: "README.md", old_path: "README.md", diff_head_sha: "head", ...overrides });
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      diffHeadSHA: "head",
+      loadFileContextPreviews: (_owner, _name, _number, source, callbacks) => {
+        resolveDocuments = () => {
+          const page = textPreview(source.path, "# Title\n");
+          callbacks?.onSuccess?.({ old: page, new: page });
+          callbacks?.onSettled?.();
+        };
+      },
+      reviewThreads: [
+        thread("file", "About the whole file", { line_type: "file" }),
+        thread("old", "About an earlier version", { diff_head_sha: "earlier-head" }),
+        thread("line", "About a line", { line: 40, new_line: 40 }),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByText("Loading preview")).toBeTruthy());
+    expect(screen.getByText("About the whole file")).toBeTruthy();
+    expect(screen.getByText("About an earlier version")).toBeTruthy();
+    expect(screen.queryByText("About a line")).toBeNull();
+
+    resolveDocuments();
+    await waitFor(() => expect(screen.getByText("About a line")).toBeTruthy());
+    expect(screen.getByText("About the whole file")).toBeTruthy();
+    expect(screen.getByText("About an earlier version")).toBeTruthy();
+  });
+
+  // The whole files are read at the newest stored head, which a diff left on screen can be behind.
+  it.each([
+    ["before its preview is opened", "head-b"],
+    ["while the whole file is loading", "head-a"],
+  ])("shows the diff's own lines when the pull request moves on %s", async (_when, openedAtHead) => {
+    const notice = "Reload to get a rich preview. Until then, here are the line-by-line changes.";
+    const file = makeFile({ path: "README.md", old_path: "README.md" });
+    const diff = createDiffStore({ runtime });
+    diff.setRichPreview(true);
+    vi.spyOn(diff, "getDiff").mockReturnValue({
+      stale: false,
+      whitespace_only_count: 0,
+      files: [file],
+      diff_head_sha: "head-a",
+    });
+    vi.spyOn(diff, "getVisibleDiffFiles").mockReturnValue([file]);
+    const answers: (() => void)[] = [];
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation((_owner, _name, _number, source, callbacks) => {
+      answers.push(() => {
+        const page = textPreview(source.path, "# Newer title\n");
+        callbacks?.onSuccess?.({ old: page, new: page });
+        callbacks?.onSettled?.();
+      });
+    });
+    const props = {
+      runtime,
+      provider: "github",
+      platformHost: "github.com",
+      owner: uniqueOwner(),
+      name: "n",
+      repoPath: "acme/n",
+      number: 1,
+      loadOnMount: false,
+    };
+    const view = render(DiffView, {
+      props: { ...props, currentHeadSHA: openedAtHead },
+      context: new Map([[STORES_KEY, { diff }]]),
+    });
+
+    if (openedAtHead === "head-a") {
+      await waitFor(() => expect(answers).toHaveLength(1));
+      await view.rerender({ ...props, currentHeadSHA: "head-b" });
+    }
+    answers.forEach((answer) => answer());
+
+    await expectPierreDiffText(/old linenew line/);
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.queryByText("Newer title")).toBeNull();
+    expect(answers).toHaveLength(openedAtHead === "head-a" ? 1 : 0);
+
+    // Once the shown diff is current again, the preview loads.
+    await view.rerender({ ...props, currentHeadSHA: "head-a" });
+    await waitFor(() => expect(answers.length).toBeGreaterThan(openedAtHead === "head-a" ? 1 : 0));
+    answers.at(-1)!();
+    await waitFor(() => expect(screen.getByText("Newer title")).toBeTruthy());
+    expect(screen.queryByText(notice)).toBeNull();
+
+    // A preview already on screen matches its diff, so a later push leaves it alone.
+    await view.rerender({ ...props, currentHeadSHA: "head-b" });
+    expect(screen.getByText("Newer title")).toBeTruthy();
+    expect(screen.queryByText(notice)).toBeNull();
   });
 
   it("keeps non-Markdown rich preview review cards visible while loading", async () => {

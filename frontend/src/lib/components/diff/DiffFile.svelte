@@ -52,6 +52,7 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    diffBehindHead?: boolean;
     lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
@@ -75,6 +76,7 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    diffBehindHead = false,
     lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
@@ -794,6 +796,7 @@
             reviewThreads={fileReviewThreads}
             {canReplyToThreads}
             {diffHeadSHA}
+            {diffBehindHead}
             onreply={replyToThread}
             {textDiff}
             loadFileContext={loadDiffContext}

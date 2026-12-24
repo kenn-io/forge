@@ -39,8 +39,10 @@
     reviewThreads?: ReviewThread[];
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    /** The pull request has moved past the shown diff, so a whole file read now may not match it. */
+    diffBehindHead?: boolean;
     onreply?: ((thread: ReviewThread, body: string, callbacks: MutationCallbacks) => void) | undefined;
-    /** The line-by-line diff, shown when a Markdown file cannot be loaded whole. */
+    /** The line-by-line diff, shown when a Markdown file cannot be previewed whole. */
     textDiff: Snippet;
     loadFileContext: NonNullable<ComponentProps<typeof PierreFileDiff>["loadFileContext"]>;
   }
@@ -60,6 +62,7 @@
     reviewThreads = [],
     canReplyToThreads = false,
     diffHeadSHA,
+    diffBehindHead = false,
     onreply,
     textDiff,
     loadFileContext,
@@ -93,6 +96,7 @@
   let documentsVersion = 0;
 
   const isMarkdownFile = $derived(isMarkdownPath(file.path));
+  const showTextDiff = $derived(isMarkdownFile && (documentsFailed || (diffBehindHead && !documents)));
   // Building parses the whole file. Each step depends on the last by value, so a
   // reply or resolve that leaves the anchored lines alone only re-places threads.
   const anchorSplitLines = $derived(documents ? JSON.stringify(resolveAnchorSplitLines(file, reviewThreads)) : null);
@@ -112,9 +116,12 @@
   const displayText = $derived(formatText(file.path, text));
   const fallbackReviewThreads = $derived<ReviewThreadPlacement[]>(
     markdownPreview?.fallbackReviewThreads ??
-      (isMarkdownFile
+      // The text diff has its own cards. A Markdown line thread waits for the block it belongs beside.
+      (showTextDiff
         ? []
-        : reviewThreads.map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))),
+        : reviewThreads
+            .map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))
+            .filter(({ placement }) => !isMarkdownFile || placement !== "unavailable")),
   );
   const fileHeaderReviewThreads = $derived(
     fallbackReviewThreads.filter(({ placement }) => placement === "file"),
@@ -152,13 +159,18 @@
 
   $effect(() => {
     const sourceFile = file;
-    if (!active || !isMarkdownFile || documentsSource === sourceFile) return;
+    if (!active || !isMarkdownFile || diffBehindHead || documentsSource === sourceFile) return;
     documentsSource = sourceFile;
     const version = ++documentsVersion;
     documentsFailed = false;
     loadFileContext({
       onSuccess: ({ oldText, newText }) => {
         if (version !== documentsVersion) return;
+        // The head moved during the read. Drop it and read again once the diff is current.
+        if (diffBehindHead) {
+          documentsSource = null;
+          return;
+        }
         documents = { before: oldText, after: newText };
       },
       onFailure: () => {
@@ -340,12 +352,14 @@
       {onreply}
     />
   {/each}
-  {#if isMarkdownFile && documentsFailed}
+  {#if showTextDiff}
     <Notice
       variant="inline"
       live={false}
       class="rich-preview-fallback"
-      message="Couldn't load the full file for a rich preview, so here are the line-by-line changes."
+      message={documentsFailed
+        ? "Couldn't load the full file for a rich preview, so here are the line-by-line changes."
+        : "Reload to get a rich preview. Until then, here are the line-by-line changes."}
     >
       {#snippet icon()}<Info />{/snippet}
     </Notice>

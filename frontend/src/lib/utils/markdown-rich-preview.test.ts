@@ -25,6 +25,15 @@ function documents(lines: DiffFile["hunks"][number]["lines"]) {
 describe("buildMarkdownRichPreview", () => {
   const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
 
+  it("keeps a table under a leading rule at its source lines", () => {
+    const page = "---\n\nName | Value\n---|---\nalpha | 1\n\nAfter the table\n";
+    const preview = buildMarkdownRichPreview({ before: page, after: page }, repo);
+
+    const table = preview.blocks.find((block) => block.unifiedHtml.includes("<table"));
+    expect(table?.newStart).toBe(3);
+    expect(preview.blocks.find((block) => block.unifiedHtml.includes("After the table"))?.newStart).toBe(7);
+  });
+
   it("preserves reference context without splitting untargeted list blocks", () => {
     const preview = buildMarkdownRichPreview(
       documents([

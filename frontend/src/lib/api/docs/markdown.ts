@@ -60,7 +60,8 @@ export interface FrontmatterSplit {
   body: string;
 }
 
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+// The closing delimiter is a whole line, so a table separator such as ---|--- is not one.
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
 export function splitFrontmatter(source: string): FrontmatterSplit {
   const match = FRONTMATTER_RE.exec(source);

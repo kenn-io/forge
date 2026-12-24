@@ -1572,6 +1572,7 @@
     const requestGeneration = mutationRouteGeneration;
     const headSha = detailHeadSha.trim();
     const commit = defaultMergeCommit({
+      provider: ref.provider,
       number: requestNumber,
       title: p.Title,
       body: p.Body,

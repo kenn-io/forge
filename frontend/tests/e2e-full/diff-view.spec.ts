@@ -4337,7 +4337,8 @@ test.describe("diff view (git-backed)", () => {
       };
       page.on("request", capturePreviewRequest);
       try {
-        await clickPierreContextExpander(page, handlerFile, 0, "[data-expand-button]", { shiftKey: true });
+        // The first control hides only line 1, so expand the gap between the two hunks.
+        await clickPierreContextExpander(page, handlerFile, 1, "[data-expand-button]", { shiftKey: true });
 
         await expect
           .poll(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DiffResult, PREvent } from "../../api/types.js";
+import { reviewComment } from "../../testing/api-fixtures.js";
 import {
   reviewThreadContext,
   reviewThreadSnapshotState,
@@ -76,6 +77,36 @@ describe("reviewThreadContext", () => {
     const event = { DiffThread: thread } as unknown as PREvent;
 
     expect(reviewThreadsFromEvents([event])).toEqual([thread]);
+  });
+
+  it("collects a thread's replies oldest first, without repeating its first comment", () => {
+    const thread = makeThread();
+    const comment = (ID: number, EventType: string, minute: number, extra: Partial<PREvent> = {}): PREvent =>
+      reviewComment(ID, {
+        EventType,
+        ThreadID: "discussion-1",
+        CreatedAt: `2026-03-30T14:0${minute}:00Z`,
+        ...extra,
+      });
+    // The API lists events newest first; only GitHub and Bitbucket replies carry the thread.
+    const later = comment(3, "issue_comment", 3);
+    const earlier = comment(2, "review_comment", 2, { diff_thread: thread });
+    const root = comment(1, "review_comment", 1, { PlatformExternalID: "comment-1", diff_thread: thread });
+    const elsewhere = comment(4, "issue_comment", 4, { ThreadID: "discussion-2" });
+
+    expect(reviewThreadsFromEvents([elsewhere, later, earlier, root])).toEqual([
+      { ...thread, replies: [earlier, later] },
+    ]);
+  });
+
+  it("keeps threads in the same order when a reply moves one to the front of the events", () => {
+    const older = makeThread();
+    const newer = makeThread({ id: "thread-2", created_at: "2026-03-30T14:02:00Z" });
+    const roots = [newer, older].map((thread, index) => reviewComment(2 - index, { diff_thread: thread }));
+    const reply = reviewComment(3, { diff_thread: older });
+    const ids = (events: PREvent[]) => reviewThreadsFromEvents(events).map((thread) => thread.id);
+
+    expect(ids([reply, ...roots])).toEqual(ids(roots));
   });
 
   it("does not match added files only because old paths are empty", () => {

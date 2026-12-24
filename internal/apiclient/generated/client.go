@@ -74562,6 +74562,7 @@ type MergeRequest struct {
 	PlatformBaseSha          *string           `json:"platform_base_sha,omitempty"`
 	PlatformHeadSha          *string           `json:"platform_head_sha,omitempty"`
 	RequestedReviewers       []string          `json:"requested_reviewers,omitempty"`
+	RequestedTeams           []string          `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time        `json:"review_decision_observed_at,omitempty"`
 }
 
@@ -74675,6 +74676,7 @@ type MergeRequestResponse struct {
 	RepoName                 string                           `json:"repo_name"`
 	RepoOwner                string                           `json:"repo_owner"`
 	RequestedReviewers       []string                         `json:"requested_reviewers,omitempty"`
+	RequestedTeams           []string                         `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time                       `json:"review_decision_observed_at,omitempty"`
 
 	// RoborevVerdict Verdict of the newest roborev comment that reviews the current head: findings or clean. Omitted when no comment reviews the current head (no review yet, the head's review still pending or running, or a review of a commit sync has not stored as the head) and when that review has no verdict line (failed, skipped, or unstructured).

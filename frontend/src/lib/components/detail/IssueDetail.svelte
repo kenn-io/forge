@@ -759,6 +759,7 @@
     suggestedBranch: string;
     branchInput: string;
     existingDirectory: boolean;
+    remote: boolean;
     error: string | null;
   };
 
@@ -888,6 +889,7 @@
         || `${existingBranch || issueWorkspaceBranch()}-2`,
       existingDirectory:
         error.details?.existingDirectory === true,
+      remote: error.details?.remote === true,
       error: null,
     };
   }
@@ -1143,7 +1145,7 @@
         if (conflict) {
           if (options.fromConflictDialog && options.reuseExistingBranch && branchConflict) {
             branchConflict.error =
-              "This branch is already checked out in another worktree. Create a new branch instead.";
+              "This branch is checked out in another worktree or clashes with a local branch name.";
             return;
           }
           branchConflict = conflict;
@@ -1854,7 +1856,7 @@
               >
                 <MarkdownHtml
                   raw={issue.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath }}
+                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: issue.URL }}
                   options={{
                     interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                     collapseSingleLineBreaks: true,
@@ -1904,6 +1906,7 @@
             events={detail.events ?? []}
             {provider}
             {platformHost}
+            itemURL={issue.URL}
             {repositoryKey}
             repoOwner={owner}
             repoName={name}
@@ -1957,7 +1960,7 @@
               </p>
             {:else}
               <p class="modal-copy">
-                The branch <code>{conflict.existingBranch}</code> already exists locally.
+                The branch <code>{conflict.existingBranch}</code> {conflict.remote ? "has already been pushed" : "already exists locally"}.
               </p>
             {/if}
 
@@ -1965,10 +1968,12 @@
               <div class="branch-conflict-option">
                 <div>
                   <div class="branch-conflict-heading">
-                    Reuse the existing branch
+                    {conflict.remote ? "Use the pushed branch" : "Reuse the existing branch"}
                   </div>
                   <div class="branch-conflict-copy">
-                    Reopen the workspace on the branch that is already present in the local clone.
+                    {conflict.remote
+                      ? "Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."
+                      : "Reopen the workspace on the branch that is already present in the local clone."}
                   </div>
                 </div>
                 <Button
@@ -1983,7 +1988,7 @@
                   surface="outline"
                   size="sm"
                 >
-                  {workspaceCreating ? "Creating..." : "Use Existing Branch"}
+                  {workspaceCreating ? "Creating..." : conflict.remote ? "Use Pushed Branch" : "Use Existing Branch"}
                 </Button>
               </div>
             {/if}
@@ -2319,6 +2324,7 @@
   .branch-conflict-option {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
     padding: 12px;
     border: 1px solid var(--border-muted);
@@ -2449,6 +2455,12 @@
 
     .inset-box__content {
       padding: var(--detail-mobile-space-sm) var(--detail-mobile-space-md);
+    }
+
+    /* Beside its copy, the option's button truncates its label. */
+    .branch-conflict-option {
+      flex-direction: column;
+      align-items: stretch;
     }
 
     :global(.markdown-body pre),

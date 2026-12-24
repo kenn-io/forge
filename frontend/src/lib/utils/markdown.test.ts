@@ -11,6 +11,23 @@ import {
 } from "./markdown.js";
 
 describe("renderMarkdown task lists", () => {
+  it.each([
+    ["gitea", "group/project/issues/42", "/attachments/u1"],
+    ["forgejo", "group/project/pulls/42", "/attachments/u1"],
+  ])("opens %s attachment links on the provider", (provider, item, path) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log) [other](/docs/readme)`, {
+      provider,
+      platformHost: "git.example",
+      itemURL: `http://git.example/${item}`,
+      owner: "group",
+      name: "project",
+      repoPath: "group/project",
+    });
+
+    expect(html).toContain(`href="http://git.example${path}?download=1#log"`);
+    expect(html).toContain('href="/docs/readme"');
+  });
+
   it("proxies private GitHub attachment images through the repo-scoped API", async () => {
     const source = "https://github.com/user-attachments/assets/11111111-2222-3333-4444-555555555555";
     const html = await renderMarkdown(`<img width="1440" height="1000" alt="Project list" src="${source}" />`, {
@@ -616,6 +633,14 @@ describe("markdown video", () => {
     return [...container.querySelectorAll("video")];
   }
 
+  it.each([
+    ["/uploads/abc/build.log", "/group/project/uploads/abc/build.log"],
+    ["/-/project/42/uploads/abc/build.log", "/-/project/42/uploads/abc/build.log"],
+  ])("opens GitLab upload links at %s", (path, expected) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log)`, gitlabRepo);
+    expect(html).toContain(`href="https://gitlab.com${expected}?download=1#log"`);
+  });
+
   it("keeps a raw GitHub attachment video as a proxied player without autoplay", () => {
     const html = renderMarkdownSync(`<video src="${attachment}" autoplay></video>`, githubRepo);
 
@@ -784,6 +809,39 @@ describe("markdown video", () => {
     );
 
     expect(videos(html)).toHaveLength(0);
+  });
+
+  it.each(["gitea", "forgejo"])("uses the %s item's HTTP origin for pasted images and videos", (provider) => {
+    const html = renderMarkdownSync('![image](/attachments/u1)\n\n<video src="/attachments/u2"></video>', {
+      provider,
+      platformHost: "git.example:3000",
+      itemURL: "http://git.example:3000/acme/widgets/pulls/42",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+    });
+
+    expect(html).toContain('src="http://git.example:3000/attachments/u1"');
+    expect(videos(html)[0]?.getAttribute("src")).toBe("http://git.example:3000/attachments/u2");
+  });
+
+  it("falls back to HTTPS for a malformed Gitea item URL without URL.parse", () => {
+    class LegacyURL extends URL {}
+    Object.defineProperty(LegacyURL, "parse", { value: undefined });
+    vi.stubGlobal("URL", LegacyURL);
+    try {
+      const html = renderMarkdownSync("![image](/attachments/u1)", {
+        provider: "gitea",
+        platformHost: "git.example",
+        itemURL: "invalid",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+      });
+      expect(html).toContain('src="https://git.example/attachments/u1"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("resolves a Gitea repository attachment against the repository", () => {

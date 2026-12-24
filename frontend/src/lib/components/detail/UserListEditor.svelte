@@ -31,8 +31,6 @@
     /// reason (missing write credential, rate limit) the server
     /// reported for this operation.
     disabledReason?: string | undefined;
-    /// Extra context appended to the chip tooltip, e.g. provider caveats.
-    tooltipNote?: string;
     /// Returns candidate usernames matching the filter query. Called
     /// with "" when the picker opens and again as the user types, so
     /// candidates beyond the first page stay reachable by searching.
@@ -49,7 +47,6 @@
     canEdit = false,
     disabled = false,
     disabledReason = undefined,
-    tooltipNote = undefined,
     loadCandidates,
     loadAccounts = undefined,
     avatarUrlForUser = undefined,
@@ -83,8 +80,7 @@
   const visibleNames = $derived(users.map(labelForUser).join(", "));
   const chipTitle = $derived.by(() => {
     if (disabled && disabledReason !== undefined) return disabledReason;
-    const base = users.length > 0 ? `${label}: ${visibleNames}` : `Add ${label.toLowerCase()}`;
-    return tooltipNote ? `${base}\n${tooltipNote}` : base;
+    return users.length > 0 ? `${label}: ${visibleNames}` : `Add ${label.toLowerCase()}`;
   });
 
   let candidateExecution: AppExecution<void, Error> | null = null;

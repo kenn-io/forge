@@ -283,6 +283,9 @@ func (p *ApiTestGitLabProvider) PublishDiffReviewDraft(
 	input platform.PublishDiffReviewDraftInput,
 ) (*platform.PublishedDiffReview, error) {
 	p.PublishedReviews = append(p.PublishedReviews, input)
+	if p.OnPublishReview != nil {
+		p.OnPublishReview()
+	}
 	return &platform.PublishedDiffReview{SubmittedAt: time.Now().UTC()}, p.PublishReviewErr
 }
 
@@ -323,6 +326,7 @@ type ApiTestGitLabProvider struct {
 	ReviewThreadsErr                 error
 	ReviewThreadsFn                  func(context.Context, platform.RepoRef, int) ([]platform.MergeRequestReviewThread, error)
 	PublishedReviews                 []platform.PublishDiffReviewDraftInput
+	OnPublishReview                  func()
 	PublishReviewErr                 error
 	AppliedSuggestions               []platform.ApplyReviewSuggestionsInput
 	ApplySuggestionsErr              error
@@ -1449,6 +1453,10 @@ func (m *MockGH) ListPullRequestsPage(
 		return m.ListPullRequestsPageFn(ctx, owner, repo, state, page)
 	}
 	return nil, false, nil
+}
+
+func (m *MockGH) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
 }
 
 func (m *MockGH) ListReleases(

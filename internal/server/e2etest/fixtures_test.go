@@ -217,6 +217,10 @@ func (m *mockGH) GetPullRequest(ctx context.Context, owner, repo string, number 
 	return nil, nil
 }
 func (m *mockGH) GetUser(context.Context, string) (*gh.User, error) { return nil, nil }
+func (m *mockGH) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (m *mockGH) ListReleases(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error) {
 	return nil, false, nil
 }

@@ -6,6 +6,17 @@ and release notes are published on
 
 ## Unreleased
 
+### Breaking changes and upgrade notes
+
+- **The container image is distroless.** It is built on distroless Debian 13
+  and no longer includes `apt`, `curl`, `tar`, or Perl. The user (uid 1000),
+  paths, ports, and volumes are unchanged. Before you upgrade, replace a custom
+  health check that runs `curl` with `kenn-forge healthcheck --host IP --port PORT`,
+  and change derived images that run `apt-get` to copy files from a Debian 13
+  image. Agent CLIs already in `/home/forge/.local/bin` keep working unless they
+  need a program the image no longer has. See
+  [Add agent CLIs to the container](configuration.md#add-agent-clis-to-the-container).
+
 ### New features
 
 - **Pinned query filters across list views.** Save reusable search queries

@@ -379,6 +379,34 @@ func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
 	}
 }
 
+// TestServeStoppedDuringStartupExitsCleanlyE2E protects service managers and
+// scripts, which treat a non-zero exit after a requested stop as a crash.
+func TestServeStoppedDuringStartupExitsCleanlyE2E(t *testing.T) {
+	require := require.New(t)
+	gatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
+	require.NoError(os.WriteFile(gatePath, []byte("hold\n"), 0o600))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{ServeGatePath: gatePath}))
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+
+	serve := procutil.Command(fixture.bin, "serve", "--config", fixture.configPath)
+	var stderr bytes.Buffer
+	serve.Stderr = &stderr
+	require.NoError(serve.Start())
+	t.Cleanup(func() {
+		if serve.ProcessState == nil {
+			_ = serve.Process.Kill()
+			_ = serve.Wait()
+		}
+	})
+
+	// The gate holds startup, so the signal always arrives before it finishes.
+	waitForFile(t, gatePath+".ready", 10*time.Second)
+	require.NoError(serve.Process.Signal(syscall.SIGTERM))
+	require.NoError(serve.Wait(), stderr.String())
+	require.NoFileExists(runtimelock.MetadataPath(dataDir))
+}
+
 // TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E protects
 // background startup readiness. If authenticated publication alone counts as
 // success, daemon start can report a running daemon before a later startup
@@ -1262,7 +1290,7 @@ var nextTestPort atomic.Uint32
 func reserveFreePort(t *testing.T) int {
 	t.Helper()
 	const first, count = 20000, 12000
-	for range count {
+	for range count { //nolint:kennlint // benchtest: port search, stops at the first free one
 		port := first + (os.Getpid()*61+int(nextTestPort.Add(1)))%count
 		ln, err := (&net.ListenConfig{}).Listen(
 			t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),

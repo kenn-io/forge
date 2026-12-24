@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft, readPRDraftBase } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -883,27 +883,30 @@
     labelCatalog = [];
   });
 
-  // Reopen the editors for unsent title and body edits when a PR is selected
-  // or its repository key resolves after load.
+  // Reopen each editor for its unsent edit when a PR is selected, its repository
+  // key resolves after load, or its stored draft changes.
+  const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
+  const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
+  const storedTitle = $derived(readTitleDraft(titleDraftKey));
+  const storedBody = $derived(readPRDraft(bodyDraftKey));
+
   $effect(() => {
-    const titleKey = prDraftKey(mutationRef, number, "title");
-    const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readPRDraft(titleKey);
-    const storedBody = readPRDraft(bodyKey);
-    untrack(() => {
-      if (!editingTitle && storedTitle !== undefined) {
-        titleDraft = storedTitle;
-        editingTitle = true;
-      }
-      if (!editingBody && storedBody !== undefined) {
-        bodyDraft = storedBody;
-        bodyBase = readPRDraft(prDraftKey(mutationRef, number, "body-base"));
-        bodyLatestShown = false;
-        editingBody = true;
-      }
-    });
+    const key = titleDraftKey;
+    const stored = storedTitle;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    titleDraft = stored;
+    editingTitle = true;
   });
 
+  $effect(() => {
+    const key = bodyDraftKey;
+    const stored = storedBody;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    untrack(() => loadBodyDraft(stored, readPRDraftBase(key)));
+    editingBody = true;
+  });
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;
@@ -947,6 +950,29 @@
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
+  // Joined title drafts hold a line break, which the one-line title box would drop.
+  function readTitleDraft(key: string | undefined): string | undefined {
+    return readPRDraft(key)?.replace(/\n/g, " ");
+  }
+
+  // base is the description the text was typed against, for description edits.
+  function saveEdit(
+    key: string | undefined,
+    text: string,
+    stored: string | undefined,
+    base: string | null | undefined,
+    save: () => Promise<void>,
+  ) {
+    const other = stored === text ? undefined : readPRDraft(key);
+    const otherBase = readPRDraftBase(key);
+    writePRDraft(key, text, base);
+    return sendPRDraft(key, () => {
+      // Sending takes this tab's text. Put the other tab's edit back immediately.
+      if (other !== undefined) writePRDraft(key, other, otherBase);
+      return save();
+    });
+  }
+
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
@@ -956,7 +982,7 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
@@ -979,14 +1005,16 @@
     const mr = currentPR();
     const trimmed = titleDraft.trim();
     if (!trimmed) return;
+    const key = prDraftKey(mutationRef, number, "title");
     if (trimmed === mr?.Title) {
-      cancelEditTitle();
+      if (readTitleDraft(key) === titleDraft) takePRDraft(key);
+      editingTitle = false;
+      titleDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, titleDraft, readTitleDraft(key), undefined, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
           resolve();
@@ -1000,7 +1028,10 @@
           savingTitle = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "title") === key) titleDraft = readTitleDraft(key) ?? titleDraft;
+    });
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -1016,9 +1047,12 @@
   let editingBody = $state(false);
   let bodyDraft = $state("");
   let savingBody = $state(false);
-  // The description the editor's text started from, kept with the draft.
-  // Unknown for a draft stored without one.
-  let bodyBase = $state<string | undefined>();
+  // The description the editor's text was typed against, stored with the draft.
+  // Unknown for a draft stored without one; null for one joined from text typed
+  // against different descriptions, which matches none.
+  let bodyOrigin = $state<string | null | undefined>();
+  // The description Save expects to replace: bodyOrigin until "Show latest".
+  let bodyBase = $state<string | null | undefined>();
   // Whether bodyBase is printed above the text box, after "Show latest".
   let bodyLatestShown = $state(false);
   // The cached description a refused save left behind when the re-read failed.
@@ -1030,16 +1064,21 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    const stored = readPRDraft(prDraftKey(mutationRef, number, "body"));
-    bodyDraft = stored ?? mr.Body;
-    bodyBase = stored === undefined ? mr.Body : readPRDraft(prDraftKey(mutationRef, number, "body-base"));
-    bodyLatestShown = false;
+    const key = prDraftKey(mutationRef, number, "body");
+    const stored = readPRDraft(key);
+    loadBodyDraft(stored ?? mr.Body, stored === undefined ? mr.Body : readPRDraftBase(key));
     editingBody = true;
+  }
+
+  function loadBodyDraft(text: string, base: string | null | undefined): void {
+    bodyDraft = text;
+    bodyOrigin = base;
+    bodyBase = base;
+    bodyLatestShown = false;
   }
 
   function cancelEditBody(): void {
     takePRDraft(prDraftKey(mutationRef, number, "body"));
-    takePRDraft(prDraftKey(mutationRef, number, "body-base"));
     editingBody = false;
     bodyDraft = "";
   }
@@ -1051,15 +1090,15 @@
       .some((el) => el.dataset.bodyDraft === key);
   }
 
-  // Stores the typed text and, the first time, the description it started from.
+  // Stores the typed text with the description it was typed against.
   function keepBodyDraft(text: string): void {
-    if (bodyBase !== undefined && readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) writePRDraft(prDraftKey(mutationRef, number, "body-base"), bodyBase);
-    writePRDraft(prDraftKey(mutationRef, number, "body"), text);
+    writePRDraft(prDraftKey(mutationRef, number, "body"), text, bodyOrigin);
   }
 
   // Lets Save replace the current description. Not stored, so a restored draft warns again.
   function showLatestBody(): void {
-    keepBodyDraft(bodyDraft);
+    // Keeps untyped text across navigation; a stored draft may be another tab's.
+    if (readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) keepBodyDraft(bodyDraft);
     bodyBase = currentPR()?.Body;
     bodyLatestShown = true;
   }
@@ -1069,23 +1108,23 @@
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
+    const key = prDraftKey(mutationRef, number, "body");
     if (!overwrite && bodyDraft === mr?.Body) {
-      cancelEditBody();
+      if (readPRDraft(key) === bodyDraft) takePRDraft(key);
+      editingBody = false;
+      bodyDraft = "";
       return;
     }
     const expected = overwrite ? {} : { expected_body: bodyBase! }; // Save is disabled without one
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "body");
-    const baseKey = prDraftKey(mutationRef, number, "body-base");
     // The text printed as latest is stale by now if this overwrites a newer one.
     if (overwrite) bodyLatestShown = false;
     savingBody = true;
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, bodyDraft, readPRDraft(key), bodyOrigin, () => new Promise<void>((resolve, reject) => {
       flushBodySave(); // a tick still waiting to send would otherwise overwrite this save
       detailStore.updatePRContent(routeRef, number, { body: bodyDraft, ...expected }, {
         onSuccess: () => {
           resolve();
-          if (readPRDraft(key) === undefined) takePRDraft(baseKey);
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           editingBody = false;
           bodyDraft = "";
@@ -1098,7 +1137,14 @@
           savingBody = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "body") !== key) return;
+      const text = readPRDraft(key);
+      const base = readPRDraftBase(key);
+      // Text from another tab is checked against what it was typed against, not what this one was.
+      if (text !== undefined && (text !== bodyDraft || base !== bodyOrigin)) loadBodyDraft(text, base);
+    });
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
@@ -1707,6 +1753,10 @@
   const labels = $derived(detailStore.getDetail()?.merge_request?.labels ?? []);
   const prAssignees = $derived(detailStore.getDetail()?.merge_request?.assignees ?? []);
   const prReviewers = $derived(detailStore.getDetail()?.merge_request?.requested_reviewers ?? []);
+  const prTeamReviewers = $derived.by(() => {
+    const detail = detailStore.getDetail();
+    return (detail?.merge_request?.requested_teams ?? []).map((slug) => `${detail?.repo_owner}/${slug}`);
+  });
   let labelPickerOpen = $state(false);
   let labelCatalog = $state<Label[]>([]);
   let labelCatalogSyncing = $state(false);
@@ -2845,6 +2895,7 @@
         <DiffFilesLayout
           {provider}
           {platformHost}
+          itemURL={pr.URL}
           {owner}
           {name}
           {repoPath}
@@ -3146,7 +3197,6 @@
           canEdit={capabilities.reviewer_mutation}
           disabled={stalePR || reviewerGate.unavailable}
           disabledReason={reviewerGate.unavailable ? reviewerGate.reason : undefined}
-          tooltipNote="User review requests only; team requests are not shown"
           loadCandidates={loadUserCandidates}
           avatarUrlForUser={userAvatarURL}
           onchange={(next, callbacks) => detailStore.setPullReviewers(owner, name, number, next, callbacks)}
@@ -3156,6 +3206,17 @@
           {/snippet}
         </UserListEditor>
         {/key}
+        <UserListEditor
+          label="Team reviewers"
+          users={prTeamReviewers}
+          canEdit={false}
+          loadCandidates={loadUserCandidates}
+          onchange={() => {}}
+        >
+          {#snippet icon()}
+            <UserCheckIcon size={12} aria-hidden="true" />
+          {/snippet}
+        </UserListEditor>
         {#if labelPickerOpen}
           {#snippet labelPicker()}
             <LabelPicker
@@ -4252,7 +4313,7 @@
               >
                 <MarkdownHtml
                   raw={pr.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath }}
+                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: pr.URL }}
                   options={{
                     interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                     collapseSingleLineBreaks: true,
@@ -4333,6 +4394,7 @@
             orderingEvents={timelineEvents}
             {provider}
             {platformHost}
+            itemURL={pr.URL}
             {repositoryKey}
             repoOwner={owner}
             repoName={name}

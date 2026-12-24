@@ -56,6 +56,13 @@ async function docScrollTop(page: Page): Promise<number> {
   return page.locator(".doc-scroll").evaluate((el) => el.scrollTop);
 }
 
+async function resizeDocsWorkspace(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 844 });
+  // The header applies its width class after a debounced resize. Wait for that
+  // layout change so it cannot move a file row between mouse down and mouse up.
+  await expect(page.locator("#app")).toHaveClass(width < 500 ? /container-narrow/ : /container-medium/);
+}
+
 test.describe("docs workspace", () => {
   test("opens the configured folder, navigates tree rows, outline entries, wikilinks, and blobs", async ({ page }) => {
     const server = await startDocsServer(page);
@@ -236,7 +243,7 @@ test.describe("docs workspace", () => {
       await new DocsPane(page).fileActionsTrigger().focus();
       await expect(new DocsPane(page).fileActionsTrigger()).toBeInViewport({ ratio: 1 });
       expect(await page.locator(".docs-workspace").evaluate((el) => el.scrollLeft)).toBe(0);
-      await page.setViewportSize({ width: 641, height: 844 });
+      await resizeDocsWorkspace(page, 641);
       await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
     } finally {
       await server.stop();
@@ -290,7 +297,7 @@ test.describe("docs workspace", () => {
       await expect(roadmapHeading).toBeVisible();
       await back.press("Enter");
 
-      await page.setViewportSize({ width: 900, height: 844 });
+      await resizeDocsWorkspace(page, 900);
       await inbox.click();
       await expect(inboxHeading).toBeVisible();
       await expect(inbox).toBeVisible();
@@ -325,20 +332,20 @@ test.describe("docs workspace", () => {
       await expect(back).toHaveCount(0);
 
       // Widening doesn't open the landing page after the fact.
-      await page.setViewportSize({ width: 900, height: 844 });
+      await resizeDocsWorkspace(page, 900);
       await expect(page.getByText("Select a document")).toBeVisible();
       await expect(page).not.toHaveURL(/doc=/);
 
-      await page.setViewportSize({ width: 390, height: 844 });
+      await resizeDocsWorkspace(page, 390);
       await readme.click();
       await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeVisible();
 
       // A folder switched in a wide window is the one Back to files lists.
-      await page.setViewportSize({ width: 900, height: 844 });
+      await resizeDocsWorkspace(page, 900);
       await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
       await page.getByRole("option", { name: /Notes/ }).click();
       await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
-      await page.setViewportSize({ width: 390, height: 844 });
+      await resizeDocsWorkspace(page, 390);
       await back.click();
       await expect(inbox).toBeVisible();
       await expect(page).toHaveURL(/folder=notes/);

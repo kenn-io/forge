@@ -479,19 +479,14 @@
         else if (state.kind === "succeeded") {
           launchingTarget = null;
           launchSheetOpen = false;
-          const current = runtime;
-          if (current) {
-            applyRuntime(
-              {
-                ...current,
-                sessions: [...current.sessions.filter((session) => session.key !== state.session.key), state.session],
-              },
-              { authoritative: false, launchedKey: state.session.key },
-            );
-          } else {
-            selectedSessionKey = state.session.key;
-            saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
-          }
+          const current = runtime ?? { launch_targets: [], sessions: [] };
+          applyRuntime(
+            {
+              ...current,
+              sessions: [...current.sessions.filter((session) => session.key !== state.session.key), state.session],
+            },
+            { authoritative: false, launchedKey: state.session.key },
+          );
           requestRuntimeRefresh();
         } else if (state.kind === "failed" || state.kind === "uncertain") {
           launchingTarget = null;
@@ -581,11 +576,13 @@
   function selectSession(sessionKey: string): void {
     provisionalSelection = false;
     sessionSelectionExplicit = true;
+    if (sessionKey !== selectedSessionKey) {
+      composedInput = "";
+      inputError = null;
+      composerOpen = false;
+      specialKeysOpen = false;
+    }
     selectedSessionKey = sessionKey;
-    composedInput = "";
-    inputError = null;
-    composerOpen = false;
-    specialKeysOpen = false;
     quickActionsSheetOpen = false;
     terminalOptionsOpen = false;
     saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);

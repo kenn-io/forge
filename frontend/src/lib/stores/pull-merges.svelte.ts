@@ -1,16 +1,5 @@
-import { Effect } from "effect";
-import { executeGeneratedApiRequest } from "../api/generated-api.js";
-import type { PullRequestRouteRef } from "../routes.js";
-import { providerItemKey } from "./provider-key.js";
 import { SvelteSet } from "svelte/reactivity";
-import {
-  canonicalProvider,
-  providerHostRouteParams,
-  providerRouteParams,
-  providerUsesHostRoute,
-  resolvedPlatformHost,
-  type ProviderRouteRef,
-} from "../api/provider-routes.js";
+import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "../api/provider-routes.js";
 import { repositoryKeyString } from "../api/repository-key.js";
 
 // Pull requests with a merge request in flight, whichever surface started it
@@ -47,41 +36,4 @@ export function startPullMerge(key: string): boolean {
 
 export function finishPullMerge(key: string): void {
   merging.delete(key);
-}
-
-// A deferred merge can outlive both its view and the server's event history.
-const deferred = new Map<string, PullRequestRouteRef>();
-
-export function trackDeferredMerge(ref: PullRequestRouteRef): void {
-  deferred.set(providerItemKey({ ...ref, platformHost: ref.platformHost ?? "" }), ref);
-}
-
-export function forgetDeferredMerge(ref: PullRequestRouteRef): void {
-  deferred.delete(providerItemKey({ ...ref, platformHost: ref.platformHost ?? "" }));
-}
-
-export function reconcileDeferredMerges(
-  report: (ref: PullRequestRouteRef, status: "failed" | "merged" | "queued", error?: string) => void,
-) {
-  return Effect.forEach(
-    [...deferred],
-    ([key, ref]) =>
-      executeGeneratedApiRequest("GET deferred merge outcome", (client, signal) =>
-        providerUsesHostRoute(ref)
-          ? client.PullRequestsService.getPullOnHost(
-              { ...providerHostRouteParams(ref), number: ref.number },
-              { signal },
-            )
-          : client.PullRequestsService.getPull({ ...providerRouteParams(ref), number: ref.number }, { signal }),
-      ).pipe(
-        Effect.map((detail) => {
-          if (detail.deferred_merge_pending || deferred.get(key) !== ref) return;
-          deferred.delete(key);
-          if (detail.deferred_merge_failure) report(ref, "failed", detail.deferred_merge_failure.message);
-          else if (detail.merge_request.State === "merged") report(ref, "merged");
-          else if (detail.merge_queue) report(ref, "queued");
-        }),
-      ),
-    { discard: true },
-  );
 }

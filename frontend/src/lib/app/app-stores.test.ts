@@ -1,7 +1,6 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type AppServices, type OwnedAppRuntime } from "./runtime.js";
-import { trackDeferredMerge } from "../stores/pull-merges.svelte.js";
 import { createAppStores } from "../app-stores.svelte.js";
 import type { Issue, IssueDetail, PullDetail, PullRequest } from "../api/types.js";
 import { createMockApiFetch, mockLaunchTargets, mockSettings } from "../../test/mockApiFetch.js";
@@ -205,45 +204,6 @@ describe("app store composition", () => {
     stores.workspaceItemSearch.ensureLoaded();
     await vi.waitFor(() => expect(stores.workspaceItemSearch.search("#55").pulls).toEqual([]));
     expect(pullReads).toBe(2);
-  });
-
-  it("reports a deferred merge failure once when replay misses the completion", async () => {
-    const ref = {
-      provider: "github",
-      platformHost: "github.com",
-      owner: "acme",
-      name: "widgets",
-      repoPath: "acme/widgets",
-      number: 42,
-    };
-    const api = createMockApiFetch([
-      ({ url }) =>
-        url.pathname === "/api/v1/pulls/github/acme/widgets/42"
-          ? Response.json({
-              deferred_merge_pending: false,
-              deferred_merge_failure: { head_sha: "abc", message: "CI failed" },
-            })
-          : undefined,
-    ]);
-    vi.stubGlobal("fetch", api.fetch);
-    const onError = vi.fn();
-    const { stores } = createAppStores({ runtime, getPage: () => "settings", onError });
-    trackDeferredMerge(ref);
-    runtime.runCommand(stores.events.streamEffect, {
-      operation: "test missed merge completion",
-      safeContext: {},
-      onFailure: () => {},
-    });
-    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
-    emit(eventSources[0]!, "reconnect.stale", {});
-    await vi.waitFor(() =>
-      expect(onError).toHaveBeenCalledWith("Deferred merge for acme/widgets#42 failed: CI failed", ref),
-    );
-    emit(eventSources[0]!, "reconnect.stale", {});
-    await vi.waitFor(() =>
-      expect(api.requests.filter(({ url }) => url.pathname === "/api/v1/worklists")).toHaveLength(2),
-    );
-    expect(onError).toHaveBeenCalledOnce();
   });
 
   it.each([

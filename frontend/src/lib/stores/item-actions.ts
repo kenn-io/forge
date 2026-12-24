@@ -19,7 +19,6 @@ import { showFlash } from "./flash.svelte.js";
 import { ProviderMutations, providerMutationFailureMessage, asSentence } from "./ordered-mutations.js";
 import { providerMutationKey } from "./provider-key.js";
 import {
-  trackDeferredMerge,
   finishPullMerge,
   isPullMerging,
   pullMergeKey,
@@ -310,7 +309,6 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
             ? client.PullRequestsService.deferMergePullOnHost(route.params, params, { signal })
             : client.PullRequestsService.deferMergePull(route.params, params, { signal }),
         ).pipe(
-          Effect.tap(() => Effect.sync(() => trackDeferredMerge({ ...routeRef(target), number: target.item.Number }))),
           Effect.as<MergeOutcome>({ kind: "deferred" }),
           // A merge already waiting for this PR's CI is still scheduled, with
           // the choices it was made with.

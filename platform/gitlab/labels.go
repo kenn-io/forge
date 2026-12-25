@@ -112,11 +112,9 @@ func (c *Client) validateAssignableLabelNames(names []string) error {
 	for _, name := range names {
 		if strings.Contains(name, ",") {
 			return &platform.Error{
-				Code:         platform.ErrCodeInvalidArgument,
-				Provider:     platform.KindGitLab,
-				PlatformHost: c.host,
-				Capability:   "label_mutation",
-				Field:        "labels",
+				Code: platform.ErrCodeInvalidArgument, Provider: platform.KindGitLab,
+				PlatformHost: c.host, Capability: "label_mutation", Field: "labels",
+				Hint: fmt.Sprintf("label %q contains a comma; GitLab can't assign it", name),
 				Err: fmt.Errorf(
 					"label %q contains a comma; GitLab's labels parameter is comma-separated and cannot assign it",
 					name,

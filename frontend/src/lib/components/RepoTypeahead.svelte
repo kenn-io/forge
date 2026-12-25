@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Button, highlightSegments, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -486,6 +486,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (isComposingKey(e)) return;
     const fixedRowCount = repoPresets.length + 1;
     const total = rows.length + fixedRowCount;
     if (e.key === "ArrowDown") {
@@ -550,23 +551,6 @@
 
   function handleInput() {
     highlightIndex = 0;
-  }
-
-  function highlightSegments(
-    text: string, q: string,
-  ): { text: string; match: boolean }[] {
-    if (!q) return [{ text, match: false }];
-    const idx = text.toLowerCase().indexOf(q.toLowerCase());
-    if (idx === -1) return [{ text, match: false }];
-    return [
-      ...(idx > 0
-        ? [{ text: text.slice(0, idx), match: false }]
-        : []),
-      { text: text.slice(idx, idx + q.length), match: true },
-      ...(idx + q.length < text.length
-        ? [{ text: text.slice(idx + q.length), match: false }]
-        : []),
-    ];
   }
 
   function handleBlur(e: FocusEvent) {
@@ -734,7 +718,7 @@
             selectionState={nodeSelectionState(row.node, selectedSet)}
             highlighted={i + repoPresets.length + 1 === highlightIndex}
             segments={query !== "" && row.node.kind === "repo"
-              ? highlightSegments(row.displayLabel ?? row.node.label, query)
+              ? highlightSegments(row.displayLabel ?? row.node.label, query.trim())
               : undefined}
             onToggleExpand={() => toggleRowExpand(row)}
             onToggleSelect={() => toggleRowSelect(row)}

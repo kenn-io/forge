@@ -1,6 +1,6 @@
 <script lang="ts">
   import CheckIcon from "@lucide/svelte/icons/check";
-  import { SearchInput, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { SearchInput, type TypeaheadOption, foldText } from "@kenn-io/kit-ui";
 
   interface Props {
     options: TypeaheadOption[];
@@ -23,10 +23,10 @@
   );
 
   const visibleOptions = $derived.by(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return allOptions;
     return allOptions.filter(
-      (option) => option.label.toLowerCase().includes(needle) || option.name.toLowerCase().includes(needle),
+      (option) => foldText(option.label).includes(needle) || foldText(option.name).includes(needle),
     );
   });
 </script>

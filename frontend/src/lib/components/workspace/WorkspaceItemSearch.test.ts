@@ -81,6 +81,17 @@ it("reopens and filters cached search results", async () => {
   expect(api.requests).toHaveLength(requestCount);
 });
 
+it("leaves the Enter that confirms input method text alone", async () => {
+  vi.stubGlobal("fetch", createMockApiFetch().fetch);
+  const { props, context } = setupSearch();
+  render(WorkspaceItemSearch, { props, context });
+  await screen.findByRole("option", { name: /#55.*Refactor theme system/ });
+
+  await fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", keyCode: 229 });
+
+  expect(props.onselect).not.toHaveBeenCalled();
+});
+
 it("recovers failed open searches", async () => {
   const api = createMockApiFetch();
   let firstPullUnavailable = true;

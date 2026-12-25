@@ -89,7 +89,7 @@ func TestBranchNameSelectionDoesNotWaitForRepositoryLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
-	branch, err := manager.workspaceBranchForExistingLocalBranch(ctx, root, "kenn-forge/new-work", false, true)
+	branch, err := manager.workspaceBranchForExistingLocalBranch(ctx, workspaceRepoRef{}, workspaceGitDir{path: root, localBase: true}, "kenn-forge/new-work", false)
 	require.NoError(err)
 	require.Equal("kenn-forge/new-work", branch)
 	_, _, err = manager.nextAvailableAdHocBranchName(ctx, root, "feature/topic", "ws-new", 0)

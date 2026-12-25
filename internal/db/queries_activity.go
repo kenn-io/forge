@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // activityPullAttributeClause keeps rows whose pull request matches every selected PR filter.
@@ -446,7 +448,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'pr', p.number, p.title, p.url, p.state,
 			       e.author, p.author, e.created_at,
 			       p.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -487,7 +489,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'issue', i.number, i.title, i.url, i.state,
 			       e.author, i.author, e.created_at,
 			       i.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -513,7 +515,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '', '',
 			       substr(bc.author_name, 1, %[1]d), '', bc.committed_at,
 			       NULL,
-			       substr(bc.subject, 1, 200),
+			       substr(bc.subject, 1, 201),
 			       bc.branch_name, bc.commit_sha, '', '',
 			       substr(bc.author_name, 1, %[1]d),
 			       substr(bc.author_email, 1, %[1]d),
@@ -862,7 +864,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, body_preview,
+		       created_at, parent_id, substr(body_preview, 1, 201) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,
@@ -927,6 +929,8 @@ func queryActivityWithQueryer(
 		); err != nil {
 			return nil, fmt.Errorf("scan activity item: %w", err)
 		}
+		// The query reads one code point past the preview, so the cut sees it.
+		it.BodyPreview = textcut.PrefixRunes(it.BodyPreview, 200)
 		t, err := parseDBTime(createdAtStr)
 		if err != nil {
 			return nil, fmt.Errorf(
@@ -1326,7 +1330,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author")) +
+				return subjectTerm(contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author")) +
 					" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + contains(activityPRCommitIdentitySQL()) + ")"
 			}, argsPerTerm+4); cond != "" {
 				evConds = append(evConds, cond)
@@ -1349,7 +1353,7 @@ func activitySubjectArmSearchCondition(
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
 			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author"))
+				return subjectTerm(contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author"))
 			}, argsPerTerm+3); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
@@ -1759,10 +1763,6 @@ func DecodeCursor(cursor string) (
 			fmt.Errorf("invalid cursor source_id: %w", err)
 	}
 	return time.Unix(seconds, nanoseconds).UTC(), parts[2], sourceID, nil
-}
-
-func lowerLikePattern(term string) string {
-	return "%" + strings.ToLower(term) + "%"
 }
 
 // The cached author records original authorship even when the actor is a committer.

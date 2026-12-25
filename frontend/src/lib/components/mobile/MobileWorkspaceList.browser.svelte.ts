@@ -9,7 +9,9 @@ const mockPost = vi.fn();
 const mockDelete = vi.fn();
 const detailStore = { isPullMerging: () => false };
 
-vi.mock("../../context.js", () => ({ getStores: () => ({ detail: detailStore }) }));
+vi.mock("../../context.js", () => ({
+  getStores: () => ({ detail: detailStore, events: { subscribeWorkspaceEvents: () => () => {} } }),
+}));
 
 vi.mock("../../app/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../app/runtime.js")>();
@@ -21,12 +23,6 @@ vi.mock("../../app/runtime.js", async (importOriginal) => {
   };
   return { ...actual, makeAppRuntime: () => actual.makeAppRuntime(makeGeneratedClientFromRouteMocks(client)) };
 });
-
-class MockEventSource {
-  addEventListener = vi.fn();
-  removeEventListener = vi.fn();
-  close = vi.fn();
-}
 
 const fixture = {
   id: "ws-1",
@@ -57,13 +53,11 @@ const fixture = {
 };
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 it("colors mobile PR badges by lifecycle state using the desktop palette", async () => {
   localStorage.clear();
-  vi.stubGlobal("EventSource", MockEventSource);
   await page.viewport(390, 844);
   mockGet.mockImplementation((path: string) =>
     Promise.resolve({

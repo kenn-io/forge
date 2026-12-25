@@ -26,6 +26,13 @@ describe("lineDiff", () => {
     ]);
   });
 
+  it("marks no hidden lines when nothing is left of the file", () => {
+    expect(lineDiff("first\nsecond\n", "")).toEqual([
+      { kind: "removed", text: "first" },
+      { kind: "removed", text: "second" },
+    ]);
+  });
+
   it("diffs large files without falling back to a whole-file replacement", () => {
     const before = Array.from({ length: 5000 }, (_, index) => `line ${index}`).join("\n");
     const after = before.replace("line 2500\n", "changed 2500\n");

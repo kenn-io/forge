@@ -1129,9 +1129,10 @@ func (d *DB) ListWorkspaceSubjectsMatchingFilters(
 		return nil, fmt.Errorf("encode workspace subjects: %w", err)
 	}
 	args := []any{string(keysJSON)}
-	clauses := opts.clauses(&args)
+	parents := activityParents{subjects: true}
+	clauses := opts.clauses(parents, &args)
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
+		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, parents, &args,
 	); cond != "" {
 		clauses = append(clauses, cond)
 	}

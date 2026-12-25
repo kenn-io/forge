@@ -144,6 +144,76 @@ describe("ACPWorkspace request cards under host themes (browser)", () => {
   });
 });
 
+describe("ACPWorkspace permission card diff (browser)", () => {
+  it("wraps long changed lines beside their signs and still scrolls", async () => {
+    const long = (verb: string) => `${verb} ${"one more word on the same line ".repeat(3)}end`;
+    await page.viewport(1400, 800);
+    const { host } = await renderChat(1400);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: gutterMessages,
+        messageOffset: 0,
+        messageCount: gutterMessages.length,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [
+          {
+            id: "permission",
+            title: "Edit file",
+            options: [],
+            toolContent: [
+              {
+                type: "diff",
+                path: "/r/a.ts",
+                oldText: long("removed"),
+                newText: long("added") + "\nfiller".repeat(40),
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await expect.poll(() => host.querySelector(".diff li.added")).not.toBeNull();
+    const diff = host.querySelector<HTMLElement>(".diff ol")!;
+
+    for (const { width, wraps } of [
+      { width: 1400, wraps: false },
+      { width: 420, wraps: true },
+    ]) {
+      await page.viewport(width, 800);
+      host.style.width = `${width}px`;
+      await nextFrame();
+      diff.scrollTop = 0;
+      const visibleRight = diff.getBoundingClientRect().left + diff.clientLeft + diff.clientWidth;
+      for (const kind of ["removed", "added"]) {
+        const line = diff.querySelector<HTMLElement>(`li.${kind}`)!;
+        const sign = line.querySelector(".sign")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(line.lastChild!);
+        const rects = [...range.getClientRects()];
+        // A wrapped row can report its trailing space as a second rect, so group by row.
+        const rows = Map.groupBy(rects, (rect) => rect.top);
+        if (wraps) expect(rows.size).toBeGreaterThan(1);
+        else expect(rows.size).toBe(1);
+        for (const row of rows.values()) {
+          expect(Math.abs(Math.min(...row.map((rect) => rect.left)) - sign.right)).toBeLessThanOrEqual(1);
+          expect(Math.max(...row.map((rect) => rect.right))).toBeLessThanOrEqual(visibleRight + 1);
+        }
+      }
+      // The overlay scrollbar inside the diff moves a frame or two after a resize.
+      await expect.poll(() => diff.scrollWidth - diff.clientWidth).toBeLessThanOrEqual(0);
+      expect(diff.scrollHeight).toBeGreaterThan(diff.clientHeight);
+      diff.scrollTop = diff.scrollHeight;
+      expect(gap(diff)).toBeLessThanOrEqual(1);
+      const last = [...diff.querySelectorAll("li")].at(-1)!.getBoundingClientRect();
+      expect(last.bottom).toBeLessThanOrEqual(diff.getBoundingClientRect().bottom);
+    }
+  });
+});
+
 describe("ACPWorkspace message gutter (browser)", () => {
   it("reveals time and copy left of the message on hover and focus without reflow", async () => {
     const { host, article, cell, gutter } = await renderChat(900);

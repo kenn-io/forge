@@ -1,6 +1,6 @@
 // Parses a roborev job's token_usage JSON blob into the fields the UI shows.
 // The blob is a serialized session usage payload; it is never rendered raw.
-import { formatTokenCount } from "@kenn-io/kit-ui/utils/format";
+import { formatCost, formatTokenCount } from "@kenn-io/kit-ui/utils/format";
 
 export interface JobTokenUsage {
   inputTokens: number | null;
@@ -46,11 +46,18 @@ export function parseCostUsd(tokenUsage: string | undefined): number | null {
   return parseTokenUsage(tokenUsage)?.costUsd ?? null;
 }
 
+// Estimated job cost. "<$0.01" is already a bound, so it takes no "~".
+export function formatJobCost(costUsd: number): string {
+  // Above that, keep the cents: formatCost drops them from $100.
+  const cost = formatCost(costUsd);
+  return cost.startsWith("<") ? cost : `~$${costUsd.toFixed(2)}`;
+}
+
 // Compact footer stats: short labels with abbreviated counts.
 export function tokenUsageStats(usage: JobTokenUsage): TokenUsageStat[] {
   const stats: TokenUsageStat[] = [];
   if (usage.costUsd !== null) {
-    stats.push({ label: "cost", value: `~$${usage.costUsd.toFixed(2)}` });
+    stats.push({ label: "cost", value: formatJobCost(usage.costUsd) });
   }
   if (usage.inputTokens !== null) {
     stats.push({ label: "in", value: formatTokenCount(usage.inputTokens) });

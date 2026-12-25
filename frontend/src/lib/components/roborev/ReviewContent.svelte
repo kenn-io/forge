@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts">
-  import { Markdown } from "@kenn-io/kit-ui";
+  import { LoadError, Markdown } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   interface Props {
     /** Review markdown to render instead of the selected local review. */
@@ -19,10 +19,16 @@
   let { output: givenOutput }: Props = $props();
   const stores = getStores();
 
+  const loadFailure = $derived(
+    givenOutput === undefined ? stores.roborevReview?.getError() : undefined,
+  );
+
   const output = $derived(givenOutput ?? stores.roborevReview?.getOutput() ?? "");
 </script>
 
-{#if givenOutput === undefined && stores.roborevReview?.isLoading()}
+{#if loadFailure}
+  <LoadError {...loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
+{:else if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}
   <div class="review-pending">

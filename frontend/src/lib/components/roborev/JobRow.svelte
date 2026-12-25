@@ -6,6 +6,7 @@
     panelElapsedStart,
     panelStatusLabel,
   } from "../../utils/roborev-panel.js";
+  import { formatJobCost } from "../../utils/roborev-usage.js";
   import { formatRelativeTime } from "@kenn-io/kit-ui";
   import StatusBadge from "./StatusBadge.svelte";
   import VerdictBadge from "./VerdictBadge.svelte";
@@ -37,13 +38,20 @@
 
   const panelStatus = $derived(panelStatusLabel(job));
 
-  function formatElapsed(j: ReviewJob): string {
-    const startedAt = panelElapsedStart(j, members);
+  const startedAt = $derived(panelElapsedStart(job, members));
+  let now = $state(Date.now());
+
+  $effect(() => {
+    if (!startedAt || job.finished_at) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+
+  function formatElapsed(): string {
     if (!startedAt) return "--";
     const start = new Date(startedAt).getTime();
-    const end = j.finished_at
-      ? new Date(j.finished_at).getTime()
-      : Date.now();
+    const end = job.finished_at ? new Date(job.finished_at).getTime() : now;
     const secs = Math.floor((end - start) / 1000);
     if (secs < 60) return `${secs}s`;
     const mins = Math.floor(secs / 60);
@@ -57,7 +65,7 @@
   function formatCost(j: ReviewJob): string {
     const cost = panelCostUsd(j, members);
     if (cost === null) return "--";
-    return `~$${cost.toFixed(2)}`;
+    return formatJobCost(cost);
   }
 
   function shortRef(ref: string): string {
@@ -135,7 +143,7 @@
     <VerdictBadge verdict={job.verdict} />
   </td>
   <td class="col-elapsed mono">
-    {formatElapsed(job)}
+    {formatElapsed()}
   </td>
   <td class="col-cost mono">
     {formatCost(job)}

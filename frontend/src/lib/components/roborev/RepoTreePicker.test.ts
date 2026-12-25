@@ -92,7 +92,11 @@ describe("RepoTreePicker", () => {
   });
 
   it.each(["rejected", "interrupted", "replaced"])("offers a retry when a branch read is %s", async (failure) => {
-    client.GET.mockResolvedValueOnce({ data: { repos: [{ root_path: "/work/example", name: "example", count: 4 }] } });
+    client.GET.mockResolvedValue({ data: { repos: [{ root_path: "/work/example", name: "example", count: 4 }] } });
+    render(RepoTreePicker);
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(1));
+    await fireEvent.click(screen.getByRole("button", { name: /all repos/i }));
+    await screen.findByText("example");
     const first = Promise.withResolvers<unknown>();
     const second = Promise.withResolvers<unknown>();
     if (failure === "replaced") {
@@ -107,9 +111,6 @@ describe("RepoTreePicker", () => {
       client.GET.mockRejectedValueOnce(new Error("offline"));
     }
     client.GET.mockResolvedValueOnce({ data: { branches: [{ name: "main", count: 2 }] } });
-    render(RepoTreePicker);
-    await fireEvent.click(screen.getByRole("button", { name: /all repos/i }));
-    await screen.findByText("example");
     await fireEvent.click(screen.getByTitle("Show branches"));
     if (failure === "interrupted") {
       await screen.findByText("Loading...");
@@ -121,16 +122,67 @@ describe("RepoTreePicker", () => {
       await fireEvent.click(screen.getByTitle("Show branches"));
       await fireEvent.click(screen.getByTitle("Show branches"));
       first.resolve({ data: { branches: [{ name: "stale", count: 1 }] } });
-      await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4));
       expect(screen.getByText("Loading...")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       second.reject(new Error("offline"));
     }
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(client.GET).toHaveBeenCalledTimes(failure === "rejected" ? 2 : 3);
+    expect(client.GET).toHaveBeenCalledTimes(failure === "rejected" ? 3 : 4);
     expect(screen.queryByText("No branches")).toBeNull();
     expect(screen.queryByText("stale")).toBeNull();
     await fireEvent.click(retry);
     expect(await screen.findByText("main")).toBeTruthy();
+  });
+
+  it("shows the paths of repositories that share a name", async () => {
+    client.GET.mockResolvedValue({
+      data: {
+        repos: [
+          { root_path: "/work/a/widgets", name: "widgets", count: 1 },
+          { root_path: "/work/b/widgets", name: "widgets", count: 2 },
+        ],
+      },
+    });
+    state.repo = "/work/b/widgets";
+    render(RepoTreePicker);
+    const picker = screen.getByTitle("Filter by repository");
+    await vi.waitFor(() => expect(picker.textContent?.trim()).toBe("widgets (/work/b/widgets)"));
+
+    await fireEvent.click(picker);
+    expect(screen.getByText("/work/a/widgets")).toBeTruthy();
+  });
+
+  it.each(["Alpha", "Álpha"])("filters repositories by path for the folder %s", async (folder) => {
+    client.GET.mockResolvedValue({
+      data: {
+        repos: [
+          { root_path: `/work/${folder}/widgets`, name: "widgets", count: 1 },
+          { root_path: "/work/beta/widgets", name: "widgets", count: 2 },
+        ],
+      },
+    });
+    render(RepoTreePicker);
+    await fireEvent.click(screen.getByTitle("Filter by repository"));
+    await screen.findByText("/work/beta/widgets");
+
+    await fireEvent.input(screen.getByPlaceholderText("Filter repos..."), { target: { value: "alpha" } });
+
+    expect(screen.getByText(`/work/${folder}/widgets`)).toBeTruthy();
+    expect(screen.queryByText("/work/beta/widgets")).toBeNull();
+  });
+
+  it.each([
+    [undefined, "/work/gone/widgets"],
+    ["main", "main (/work/gone/widgets)"],
+  ])("shows the path of a selected repository missing from the list with branch %s", async (branch, label) => {
+    state.repo = "/work/gone/widgets";
+    state.branch = branch;
+    render(RepoTreePicker);
+    const picker = screen.getByTitle("Filter by repository");
+    await fireEvent.click(picker);
+    await screen.findByText("kenn-forge");
+
+    expect(picker.textContent?.trim()).toBe(label);
   });
 });

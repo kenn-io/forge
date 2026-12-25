@@ -252,6 +252,11 @@ type ACPPermission struct {
 	ID      string                `json:"id"`
 	Title   string                `json:"title"`
 	Options []ACPPermissionOption `json:"options"`
+	// Tool call details. Published state fills what the request left out from
+	// the transcript's entry for the call.
+	ToolContent []ACPToolContent  `json:"toolContent,omitempty"`
+	Locations   []ACPToolLocation `json:"locations,omitempty"`
+	RawInput    string            `json:"rawInput,omitempty"`
 	// toolCallID is the tool call the agent asks to run.
 	toolCallID string
 }

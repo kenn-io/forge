@@ -81,7 +81,7 @@
   const selectedWorkflow = $derived(snapshot?.selectedWorkflow ?? null);
   // One derived value, so the poll timer restarts only when this changes, not with every snapshot.
   const polledRef = $derived(
-    !snapshot?.error && !snapshot?.runsPage.problem && snapshot?.runs.some((run) => run.status !== "completed") ? selectedRef : null,
+    !snapshot?.error && snapshot?.runs.some((run) => run.status !== "completed") ? selectedRef : null,
   );
   let runsViewport = $state<HTMLDivElement>();
   $effect(() => {

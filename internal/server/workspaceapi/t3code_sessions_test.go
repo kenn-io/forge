@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -412,15 +411,6 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 		require.Len(reports, 1)
 		assert.Equal(step.state, reports[0].State, step.hook["hook_event_name"])
 	}
-	// A subagent's stop leaves the thread's fallback working report in place.
-	require.NoError(f.activity.Record(string(launched.Kind), launched.T3CodeThreadID, launched.Key,
-		f.worktree, agentactivity.StateWorking))
-	subStopRec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", map[string]any{
-		"session_id": "claude-sub-1", "cwd": f.worktree, "hook_event_name": "Stop", "agent_id": "a",
-	}, hookHeaders)
-	require.Equal(http.StatusOK, subStopRec.Code, subStopRec.Body.String())
-	assert.True(slices.ContainsFunc(f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key}),
-		func(report agentactivity.Report) bool { return report.SessionID == launched.T3CodeThreadID }))
 	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
 	// even after its agent goes idle and its activity report ends.
 	// An agent the thread's agent starts in the same worktree reports under

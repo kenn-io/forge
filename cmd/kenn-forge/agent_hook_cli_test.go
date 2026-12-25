@@ -90,16 +90,17 @@ func TestAgentHookRunRelaysLifecyclePayloadToDaemon(t *testing.T) {
 	assert.JSONEq(payload, string(receivedPayload))
 }
 
-// Two integers one apart are the same float64, so a result for one call must
-// not answer a permission request for the other.
+// The relay must not round a large integer, or calls one apart would reach the
+// daemon looking the same.
 func TestAgentHookRunKeepsLargeToolInputNumbersExact(t *testing.T) {
 	require := require.New(t)
-	store := agentactivity.NewStore(t.TempDir())
-	workspace := t.TempDir()
+	var received []byte
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.NoError(t, store.HandleHook(r.Context(), "claude", r.Body, "runtime-1"))
+		var err error
+		received, err = io.ReadAll(r.Body)
+		assert.NoError(t, err)
 		w.Header().Set("Content-Type", "application/json")
-		_, err := io.WriteString(w, `{}`)
+		_, err = io.WriteString(w, `{}`)
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(daemon.Close)
@@ -113,28 +114,14 @@ func TestAgentHookRunKeepsLargeToolInputNumbersExact(t *testing.T) {
 	t.Setenv(agentactivity.RuntimeSessionKeyEnv, "runtime-1")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
 	t.Setenv("ROBOREV_AGENT_HOOK_SUPPRESS", "")
+	payload := `{"session_id":"agent-1","cwd":"/tmp/worktree","hook_event_name":"PermissionRequest",` +
+		`"tool_name":"mcp__db__delete","tool_input":{"id":9007199254740993}}`
 
-	cwd, err := json.Marshal(workspace)
-	require.NoError(err)
-	hook := func(fields string) agentactivity.State {
-		payload := fmt.Sprintf(`{"session_id":"chat","cwd":%s,%s}`, cwd, fields)
-		require.NoError(runAgentHookCLI([]string{
-			"run", "--agent", "claude", "--config", configPath, "--source", "kenn-forge-agent-activity",
-		}, strings.NewReader(payload), io.Discard))
-		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime-1"})
-		require.True(ok)
-		return snapshot.State
-	}
-	call := func(event, id string) string {
-		return fmt.Sprintf(`"hook_event_name":%q,"agent_id":"a","tool_name":"mcp__db__delete","tool_input":{"id":%s},"tool_response":{}`, event, id)
-	}
+	require.NoError(runAgentHookCLI([]string{
+		"run", "--agent", "claude", "--config", configPath, "--source", "kenn-forge-agent-activity",
+	}, strings.NewReader(payload), io.Discard))
 
-	hook(`"hook_event_name":"UserPromptSubmit","prompt":"clean up"`)
-	hook(call("PermissionRequest", "9007199254740993"))
-	assert.Equal(t, agentactivity.StateApproval,
-		hook(`"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"`))
-	assert.Equal(t, agentactivity.StateApproval, hook(call("PostToolUse", "9007199254740992")))
-	assert.Equal(t, agentactivity.StateWorking, hook(call("PostToolUse", "9007199254740993")))
+	assert.Contains(t, string(received), `"id":9007199254740993`)
 }
 
 func TestAgentHookRunStaysQuietInsideRoborevAgents(t *testing.T) {

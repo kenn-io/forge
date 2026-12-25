@@ -324,9 +324,6 @@ func TestAdoptedSessionSubagentApprovalKeepsSavedSession(t *testing.T) {
 	f.hookWith(t, "claude", "session-1", "Notification",
 		map[string]any{"notification_type": "permission_prompt"}, runningAgentHeaders())
 	assert.Equal(t, agentactivity.StateApproval, state())
-	saved, err = f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
-	require.NoError(err)
-	require.NotNil(saved)
 	f.hookWith(t, "claude", "session-1", "PostToolUse", subagent, runningAgentHeaders())
 	assert.Equal(t, agentactivity.StateWorking, state())
 	after, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")

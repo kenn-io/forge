@@ -316,7 +316,7 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 	main := func(event string, want State) step {
 		return step{map[string]any{"hook_event_name": event, "tool_name": "Read"}, want}
 	}
-	sub := func(event, command string, want State) step {
+	sub := func(event string, command any, want State) step {
 		return step{map[string]any{
 			"hook_event_name": event, "agent_id": "a",
 			"tool_name": "Bash", "tool_input": map[string]any{"command": command},
@@ -331,18 +331,15 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 	prompt := main("UserPromptSubmit", StateWorking)
 
 	for name, steps := range map[string][]step{
-		"an approved command finishes": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			sub("PostToolUse", "lint", StateWorking),
-		},
 		"an approved command fails": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			sub("PostToolUseFailure", "lint", StateWorking),
 		},
 		"a parallel call finishes first": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			sub("PostToolUse", "fetch", StateApproval), sub("PreToolUse", "lint", StateApproval),
-			sub("PostToolUse", "lint", StateWorking),
+			prompt, sub("PermissionRequest", int64(9007199254740993), StateWorking), notice(StateApproval),
+			sub("PostToolUse", int64(9007199254740992), StateApproval),
+			sub("PreToolUse", int64(9007199254740993), StateApproval),
+			sub("PostToolUse", int64(9007199254740993), StateWorking),
 		},
 		"two requests are open": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),

@@ -100,6 +100,7 @@ describe("local repositories", () => {
   it.each([
     ["/code/repo", "/code/repo"],
     ["~/code/repo", "~/code/repo"],
+    ["~\\code\\repo", "~\\code\\repo"],
     ["C:\\code\\repo", "C:\\code\\repo"],
     ["C:/code/repo", "C:/code/repo"],
     ["\\\\server\\share\\repo", "\\\\server\\share\\repo"],

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { sharedStoredText } from "../utils/stored-text.js";
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { providerItemKey } from "../stores/provider-key.js";
   import { getStackDepth } from "../stores/keyboard/modal-stack.svelte.js";
+  import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
   import ActivityFeed from "../components/ActivityFeed.svelte";
   import CommitDiffPanel from "../components/CommitDiffPanel.svelte";
   import { IconButton, SidebarToggle, SplitResizeHandle } from "@kenn-io/kit-ui";
@@ -511,6 +512,112 @@
     activityPaneCollapsed = false;
   }
 
+  let feed = $state<ActivityFeed>();
+  let activityPane = $state<HTMLElement>();
+  let detailSection = $state<HTMLElement>();
+
+  // A focused diff steps its own files with j and k, and a workspace pane's
+  // keys belong to the workspace.
+  function listOwnsLetterKeys(): boolean {
+    const pane = paneLayout.paneRender()?.activeInputTabKey ?? null;
+    return pane === null || pane === "conversation";
+  }
+
+  // In the detail, the arrows keep scrolling whatever has focus.
+  function listOwnsArrowKeys(): boolean {
+    const focused = document.activeElement;
+    return focused === null || focused === document.body || activityPane?.contains(focused) === true;
+  }
+
+  function focusActivityList(): void {
+    expandActivityPane();
+    void tick().then(() => feed?.focusList());
+  }
+
+  function focusActivityDetail(): void {
+    const onScreen = paneLayout.paneRender()?.onScreenTabs ?? [];
+    const pane = [commitDrawer ? "commit" : effectiveDetailTab, "conversation"].find((key) => onScreen.includes(key));
+    const body = pane ? detailSection?.querySelector(`[data-pane-key="${pane}"]`) : null;
+    const target =
+      body?.querySelector<HTMLElement>(".diff-area .kit-scrollbox__viewport")
+      ?? body?.querySelector<HTMLElement>(".kit-scrollbox__viewport")
+      // Still loading: the pane's tab holds its place.
+      ?? detailSection?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']");
+    target?.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    return registerScopedActions("activity-view", [
+      {
+        id: "activity.next",
+        label: "Next activity item",
+        scope: "view-activity",
+        binding: { key: "j" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity" && listOwnsLetterKeys(),
+        handler: () => feed?.step(1),
+      },
+      {
+        id: "activity.prev",
+        label: "Previous activity item",
+        scope: "view-activity",
+        binding: { key: "k" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity" && listOwnsLetterKeys(),
+        handler: () => feed?.step(-1),
+      },
+      {
+        id: "activity.next.arrow",
+        label: "Next activity item",
+        scope: "view-activity",
+        binding: { key: "ArrowDown" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity" && listOwnsArrowKeys(),
+        visible: () => false,
+        handler: () => feed?.step(1),
+      },
+      {
+        id: "activity.prev.arrow",
+        label: "Previous activity item",
+        scope: "view-activity",
+        binding: { key: "ArrowUp" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity" && listOwnsArrowKeys(),
+        visible: () => false,
+        handler: () => feed?.step(-1),
+      },
+      {
+        id: "activity.focus-detail",
+        label: "Focus activity detail",
+        scope: "view-activity",
+        binding: { key: "l" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity" && hasActiveDetail,
+        handler: focusActivityDetail,
+      },
+      {
+        id: "activity.focus-detail.enter",
+        label: "Focus activity detail",
+        scope: "view-activity",
+        binding: { key: "Enter" },
+        priority: 0,
+        // Enter still presses a focused button, in the list or anywhere else.
+        when: (ctx) => ctx.page === "activity" && hasActiveDetail && feed?.listIsFocused() === true,
+        visible: () => false,
+        handler: focusActivityDetail,
+      },
+      {
+        id: "activity.focus-list",
+        label: "Focus activity list",
+        scope: "view-activity",
+        binding: { key: "h" },
+        priority: 0,
+        when: (ctx) => ctx.page === "activity",
+        handler: focusActivityList,
+      },
+    ]);
+  });
+
   // Escape closes the active drawer when one is open. Mirrors the
   // behavior of the previous DetailDrawer the split view replaced.
   // Dialogs register on the modal stack and their kit-ui Escape handler
@@ -542,6 +649,7 @@
 >
   <section
     class="activity-pane"
+    bind:this={activityPane}
     class:activity-pane--collapsed={hasActiveDetail && activityPaneCollapsed}
     style:--activity-pane-width={`${activityPaneWidth}px`}
   >
@@ -567,6 +675,7 @@
     {/if}
     <div class="activity-feed-wrap" {@attach revealSelectedActivityRow}>
       <ActivityFeed
+        bind:this={feed}
         compact={phone || hasActiveDetail}
         selectedItem={activeDrawer}
         selectedBranchCommit={commitDrawer}
@@ -589,7 +698,7 @@
   {/if}
 
   {#if activeDrawer || commitDrawer}
-    <section class="activity-detail">
+    <section class="activity-detail" bind:this={detailSection}>
       <div class="activity-detail-header">
         <span>
           {#if commitDrawer}

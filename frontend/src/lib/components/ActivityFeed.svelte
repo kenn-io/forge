@@ -39,8 +39,14 @@
     isCollapsedActivityRow,
     collapseActivityRuns,
     activityAuthor,
+    currentActivityRowIndex,
+    isKeyboardActivityItem,
     notificationReasonLabel,
+    opensInDetailPane,
     shortSha,
+    stepActivityRow,
+    type ActivityKeyboardCursor,
+    type ActivityKeyboardRow,
   } from "./activityRows.js";
   import {
     localDateLabel,
@@ -65,6 +71,8 @@
   const { activity, settings, sync, grouping, issues } = getStores();
   let flatViewport = $state<HTMLDivElement>();
   let threadedViewport = $state<HTMLDivElement>();
+  let threaded = $state<ActivityThreaded>();
+  let keyboardCursor: ActivityKeyboardCursor | undefined;
   let mountedCount = $state(0);
   let totalEntryCount = $state(0);
   let pendingPosition = $state<ReturnType<typeof activity.getScrollPosition>>();
@@ -92,6 +100,7 @@
   });
   $effect(() => {
     void activity.getActivityScopeKey();
+    keyboardCursor = undefined;
     const viewport = activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
     if (viewport) showListTop(viewport);
   });
@@ -270,6 +279,48 @@
     rollUpNonCommitActivity: false,
   }));
 
+  const keyboardRows = $derived.by<ActivityKeyboardRow[]>(() => {
+    if (activity.getViewMode() === "threaded") return threaded?.getKeyboardRows() ?? [];
+    return flatRows.flatMap((row) => {
+      const item = isCollapsedActivityRow(row) ? row.representative : row;
+      if (!isKeyboardActivityItem(item)) return [];
+      return [{ key: row.id, selected: isSelectedActivityItem(item), open: () => handleRowClick(item) }];
+    });
+  });
+
+  // While loading, the rows shown may belong to the previous scope.
+  $effect(() => {
+    if (activity.isActivityLoading()) return;
+    const index = currentActivityRowIndex(keyboardRows, keyboardCursor);
+    const row = keyboardRows[index];
+    if (row) keyboardCursor = { key: row.key, index };
+  });
+
+  function listViewport(): HTMLDivElement | undefined {
+    return activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
+  }
+
+  export function focusList(): void {
+    listViewport()?.focus({ preventScroll: true });
+  }
+
+  export function listIsFocused(): boolean {
+    return document.activeElement !== null && document.activeElement === listViewport();
+  }
+
+  /** Opens the next or previous row beside the list and gives the list the keyboard. */
+  export function step(delta: 1 | -1): void {
+    const index = stepActivityRow(keyboardRows, keyboardCursor, delta);
+    const row = keyboardRows[index];
+    if (!row) return;
+    keyboardCursor = { key: row.key, index };
+    row.open();
+    focusList();
+    void tick().then(() => {
+      listViewport()?.querySelector(`[data-activity-key="${CSS.escape(row.key)}"]`)?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
   const viewEmpty = $derived(
     activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0,
   );
@@ -379,8 +430,10 @@
     onSelectItem?.(item);
   }
 
-  function opensInDetailPane(item: ActivityItem): boolean {
-    return (item.item_type === "pr" || item.item_type === "issue") && item.item_number > 0;
+  function handleFlatRowClick(key: string, item: ActivityItem): void {
+    const index = keyboardRows.findIndex((row) => row.key === key);
+    if (index !== -1) keyboardCursor = { key, index };
+    handleRowClick(item);
   }
 
   function isUnreadNotification(item: ActivityItem): boolean {
@@ -568,6 +621,7 @@
     </div>
   {:else if activity.getViewMode() === "threaded"}
     <ActivityThreaded
+      bind:this={threaded}
       bind:viewport={threadedViewport}
       bind:mountedCount
       bind:totalEntryCount
@@ -595,8 +649,9 @@
             {#if isCollapsedActivityRow(row)}
               <button
                 class="activity-compact-row collapsed-row"
+                data-activity-key={row.id}
                 class:selected={isSelectedActivityItem(row.representative)}
-                onclick={() => handleRowClick(row.representative)}
+                onclick={() => handleFlatRowClick(row.id, row.representative)}
                 type="button"
               >
                 <span class="compact-row-top">
@@ -640,9 +695,10 @@
               <div class="compact-row-slot">
                 <button
                   class="activity-compact-row"
+                  data-activity-key={row.id}
                   class:selected={isSelectedActivityItem(row)}
                   class:has-seen-action={unread}
-                  onclick={() => handleRowClick(row)}
+                  onclick={() => handleFlatRowClick(row.id, row)}
                   type="button"
                 >
                   <span class="compact-row-top">
@@ -718,7 +774,7 @@
             <div
               class="activity-row"
               class:collapsed-row={isCollapsedActivityRow(row)}
-              onclick={() => handleRowClick(rep)}
+              onclick={() => handleFlatRowClick(row.id, rep)}
             >
               <span class="cell cell--caret-spacer"></span>
               {#if isCollapsedActivityRow(row)}
@@ -856,6 +912,17 @@
     height: 100%;
     overflow: hidden;
     container-type: inline-size;
+  }
+
+  /* Shows that the list has the keyboard. Drawn over the rows because the scroll
+     box clips an outline and the sticky headers would cover an inset one. */
+  .activity-feed :global(.kit-scrollbox:has(> .kit-scrollbox__viewport:focus-visible))::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border: 2px solid var(--accent-blue);
+    pointer-events: none;
   }
 
   .loading-placeholder {

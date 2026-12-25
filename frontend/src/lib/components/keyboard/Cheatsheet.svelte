@@ -36,6 +36,7 @@
           if (ctx.page === "pulls") return "view-pulls";
           if (ctx.page === "issues") return "view-issues";
           if (ctx.page === "worklists") return "view-worklists";
+          if (ctx.page === "activity") return "view-activity";
           return null;
         })()
       : null,

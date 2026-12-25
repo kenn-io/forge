@@ -12,6 +12,7 @@ export type ScopeTag =
   | "view-pulls"
   | "view-issues"
   | "view-worklists"
+  | "view-activity"
   | "detail"
   | "detail-pr"
   | "detail-issue";

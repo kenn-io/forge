@@ -58,6 +58,60 @@ export function isClosedOrMergedActivity(item: ActivityItem): boolean {
   return state === "merged" || state === "closed";
 }
 
+// Rows for other subjects (discussions, releases, CI) have no in-app detail.
+export function opensInDetailPane(item: Pick<ActivityItem, "item_type" | "item_number">): boolean {
+  return (item.item_type === "pr" || item.item_type === "issue") && item.item_number > 0;
+}
+
+/** A feed row the keyboard can open beside the list. */
+export interface ActivityKeyboardRow {
+  key: string;
+  selected: boolean;
+  open: () => void;
+}
+
+/** The row the keyboard was last on, with its place in case it leaves the list. */
+export interface ActivityKeyboardCursor {
+  key: string;
+  index: number;
+}
+
+/** Whether stepping may open the row; the rest leave Forge for the provider's site. */
+export function isKeyboardActivityItem(item: ActivityItem): boolean {
+  if (isDefaultBranchActivity(item)) return isDefaultBranchCommitActivity(item) && Boolean(item.commit_sha);
+  return opensInDetailPane(item);
+}
+
+/** The open row, or the cursor's row when nothing listed is open. The flat feed
+ *  repeats an item once per event, so the cursor says which repeat is current. */
+export function currentActivityRowIndex(
+  rows: ActivityKeyboardRow[],
+  cursor: ActivityKeyboardCursor | undefined,
+): number {
+  const at = rows.findIndex((row) => row.key === cursor?.key);
+  if (rows[at]?.selected) return at;
+  const selectedAt = rows.findIndex((row) => row.selected);
+  return selectedAt === -1 ? at : selectedAt;
+}
+
+/** The index one step from the current row, passing repeats of the open item, or -1 at the end. */
+export function stepActivityRow(
+  rows: ActivityKeyboardRow[],
+  cursor: ActivityKeyboardCursor | undefined,
+  delta: 1 | -1,
+): number {
+  const at = currentActivityRowIndex(rows, cursor);
+  let next = 0;
+  if (at !== -1) {
+    next = at + delta;
+  } else if (cursor) {
+    // The current row left the list, as when its item was closed, and the row after it took its place.
+    next = Math.min(delta === 1 ? cursor.index : cursor.index - 1, rows.length - 1);
+  }
+  while (rows[next]?.selected) next += delta;
+  return rows[next] ? next : -1;
+}
+
 export function shortSha(sha: string | undefined): string {
   return sha ? sha.slice(0, 7) : "";
 }

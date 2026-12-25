@@ -94,6 +94,18 @@ Select a pull request or issue to open its detail beside Activity. You get the
 same conversation, files, and workspace actions as in the dedicated **PRs** or
 **Issues** view.
 
+Browse the queue from the keyboard:
+
+- `j`/`k` or `↓`/`↑` open the next or previous item and keep the keyboard on
+  the list.
+- `l` or `Enter` moves the keyboard to the open detail, where the arrow keys
+  scroll it.
+- `h` moves the keyboard back to the list.
+- `Escape` closes the detail. The next `j` or `k` continues from that item.
+
+`j` and `k` also work from the conversation. In a diff they move between files,
+so press `h` first to continue through the queue.
+
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the
 queue.

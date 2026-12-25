@@ -511,11 +511,15 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		}
 	}()
 
-	ctx, stopSignals := signal.NotifyContext(
-		parent,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-	)
+	shutdownSignals := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	// A closing terminal sends SIGHUP, unless nohup had it ignored.
+	if !signal.Ignored(syscall.SIGHUP) {
+		shutdownSignals = append(shutdownSignals, syscall.SIGHUP)
+		// It can arrive twice. Keep catching it after stopSignals so the
+		// second one doesn't cut shutdown short.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	ctx, stopSignals := signal.NotifyContext(parent, shutdownSignals...)
 	ctx, cancelRestart := context.WithCancelCause(ctx)
 	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)

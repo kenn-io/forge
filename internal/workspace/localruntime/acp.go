@@ -1162,6 +1162,8 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 	}
 	a.cancelling = false
+	// A prompt sent while a self-started turn stops is not itself stopping.
+	a.state.Stopping = false
 	// Status from here on describes this prompt, not an earlier takeover.
 	a.takeoverPending = false
 	a.releaseHeldTextLocked()

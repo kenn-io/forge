@@ -468,3 +468,39 @@ func TestACPPublishesAWakeupThatExpiresWithoutRunning(t *testing.T) {
 		assert.False(t, publishedACPState(t, agent).Background)
 	})
 }
+
+func TestACPStopOfASelfStartedTurnEndsWithThatTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, peer := newScriptedACP(t)
+		require.NoError(t, agent.Prompt("build, then deploy", ACPSender{Kind: ACPSenderUser}))
+		acpTurnCost(t, agent)
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+		asked := func() {
+			go func() {
+				_, _ = agent.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
+					ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "deploy"},
+					Options:  []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
+				})
+			}()
+			synctest.Wait()
+		}
+
+		acpText(t, agent, "Deploying now.")
+		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+		assert.True(t, publishedACPState(t, agent).Stopping)
+		asked()
+		assert.Empty(t, publishedACPState(t, agent).Permissions, "the turn is stopping")
+		acpTurnCost(t, agent)
+		assert.False(t, publishedACPState(t, agent).Stopping)
+
+		acpText(t, agent, "The wake-up fired.")
+		asked()
+		assert.Len(t, publishedACPState(t, agent).Permissions, 1, "an earlier stop refuses nothing here")
+		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+		require.NoError(t, agent.Prompt("try again", ACPSender{Kind: ACPSenderUser}))
+		assert.False(t, publishedACPState(t, agent).Stopping, "the new prompt was not stopped")
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+	})
+}

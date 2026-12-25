@@ -541,6 +541,15 @@ export function markdownMediaRequestPath(source: string, repo: RepoContext): str
     : getGetMarkdownMediaUrl(providerRouteParams(repo), params);
 }
 
+// For HTML another renderer drew with no repository, such as kit-ui's for reviews.
+export function normalizeRenderedVideos(html: string): string {
+  resetRenderState({});
+  // A parsed document is inert, so nothing loads or plays before the rules apply.
+  const { body } = new DOMParser().parseFromString(html, "text/html");
+  normalizeMarkdownVideos(body);
+  return body.innerHTML;
+}
+
 // Applies each provider's rule for <video> markup. Generated players carry
 // this render's nonce; anything else came from the source text.
 function normalizeMarkdownVideos(root: HTMLElement): void {

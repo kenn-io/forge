@@ -526,6 +526,10 @@ a:hover {
   padding-left: 1.5em;
   margin-bottom: 0.5em;
 }
+/* kit-ui-check-ignore: kit-ui's Markdown leaves task items unclassed; this hides the bullet, not styles the checkbox. */
+.markdown-body li:has(> input[type="checkbox"][disabled], > p:first-child > input[type="checkbox"][disabled]) {
+  list-style: none;
+}
 .markdown-body blockquote {
   border-left: 3px solid var(--border-default);
   padding-left: 10px;

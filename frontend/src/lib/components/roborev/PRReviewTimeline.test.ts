@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { PREvent } from "../../api/types.js";
@@ -256,6 +257,60 @@ describe("PRReviewTimeline", () => {
 
     expect(onRefresh).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(listings()).toBe(before + 1));
+  });
+
+  it("shows tags written in review text and keeps diagram blocks in both drawers", async () => {
+    stubServer({ daemonAvailable: true });
+    const written = "Run kata show <ref> on a Vec<u8>\n\n```mermaid\ngraph TD; A-->B\n```\n";
+    reviewOutput = `Local: ${written}`;
+    renderTimeline("ws-1", false, [{ ...providerComment, Body: `${providerComment.Body}\nProvider: ${written}` }]);
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+
+    for (const [index, source] of ["Provider", "Local"].entries()) {
+      await fireEvent.click(within(screen.getAllByRole("listitem")[index] as HTMLElement).getByRole("button"));
+      await waitFor(() => expect(screen.getByText(`${source}: Run kata show <ref> on a Vec<u8>`)).toBeTruthy());
+      expect(document.querySelector("pre.mermaid")?.textContent).toContain("graph TD; A-->B");
+    }
+  });
+
+  it("never shows the previous review under another review's header", async () => {
+    stubServer({ daemonAvailable: true });
+    const other: PREvent = {
+      ...providerComment,
+      ID: 32,
+      DedupeKey: "comment-32",
+      Author: "second-reviewer[bot]",
+      CreatedAt: "2026-11-10T20:00:00Z",
+      Body: providerComment.Body.replace("Leaks the connection", "Closes the pool twice"),
+    };
+    renderTimeline(null, false, [providerComment, other]);
+    const [first, second] = screen.getAllByRole("listitem");
+    const drawer = () => screen.getByRole("region", { name: "Review details" });
+    await fireEvent.click(within(first as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(within(drawer()).getByText("Leaks the connection", { exact: false })).toBeTruthy());
+
+    // Look before the new body finishes rendering, which a failed render never does.
+    within(second as HTMLElement)
+      .getByRole("button")
+      .click();
+    flushSync();
+
+    expect(within(drawer()).getByText("second-reviewer[bot]")).toBeTruthy();
+    expect(within(drawer()).queryByText("Leaks the connection", { exact: false })).toBeNull();
+    await waitFor(() => expect(within(drawer()).getByText("Closes the pool twice", { exact: false })).toBeTruthy());
+  });
+
+  it("never autoplays a video written in a review", async () => {
+    stubServer({ daemonAvailable: true });
+    const raw = `\n\n<video autoplay muted loop src="/x.mp4"></video>\n`;
+    renderTimeline(null, false, [{ ...providerComment, Body: `${providerComment.Body}${raw}` }]);
+    await fireEvent.click(within(screen.getByRole("listitem")).getByRole("button"));
+
+    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video.hasAttribute("autoplay")).toBe(false);
+    expect(video.hasAttribute("controls")).toBe(true);
+    expect(video.getAttribute("preload")).toBe("none");
   });
 
   it("shows the latest text of an open roborev-ci review after the comment is edited", async () => {

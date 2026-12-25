@@ -14,6 +14,7 @@ import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { TerminalSessionOptions } from "../terminal/terminal-session.js";
 import { fixtureMessages, fixtureState } from "./chat-test-fixtures.js";
 import ACPWorkspace from "./ACPWorkspace.svelte";
+import renderer from "../../../../../internal/mcpserver/app.html?raw";
 import CIStatus from "../detail/CIStatus.svelte";
 import EventTimeline from "../detail/EventTimeline.svelte";
 import type { PREvent } from "../../api/types.js";
@@ -1549,6 +1550,71 @@ describe("ACPWorkspace following late layout (browser)", () => {
     await nextFrame();
     await nextFrame();
     expect(gap(conversation)).toBeLessThan(2);
+  });
+
+  it("keeps a widget's opened section in place by mouse and keyboard", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const section = (label: string, height: number, extra = "") =>
+      // kit-ui-check-ignore: agent-authored widget HTML fixture
+      `<details ${extra}><summary${extra ? ' tabindex="-1"' : ""}>${label}</summary><div style="height: ${height}px"></div></details>`;
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({
+          kind: "kenn-forge://apps/generated",
+          title: "Attention",
+          html: `<style>
+            body { margin: 0; }
+            summary { display: block; height: 32px; line-height: 32px; }
+            #auto summary { height: 0; overflow: hidden; }
+          </style>
+          ${section("Auto", 360, 'id="auto"')}
+          ${section("First", 220)}
+          ${section("Second", 220)}
+          <script>setTimeout(() => document.querySelector("#auto summary").click(), 20);</script>`,
+        }),
+      },
+    };
+    try {
+      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+      const conversation = host.querySelector<HTMLElement>(".conversation")!;
+      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+      // Ensure the script's synthetic click grew the widget and still followed to the end.
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(420);
+      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+      expect(host.querySelector(".latest")).toBeNull();
+
+      const mouseTop = iframe.getBoundingClientRect().top;
+      await userEvent.click(iframe, { position: { x: 40, y: 376 } });
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(640);
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - mouseTop)).toBeLessThanOrEqual(1);
+
+      await userEvent.click(page.getByRole("button", { name: "Latest messages" }));
+      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+      await expect.poll(() => host.querySelector(".latest")).toBeNull();
+
+      const keyTop = iframe.getBoundingClientRect().top;
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(860);
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - keyTop)).toBeLessThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

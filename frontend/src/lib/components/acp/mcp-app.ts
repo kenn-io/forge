@@ -152,6 +152,11 @@ const bridgeApp = Effect.fn("McpApp.bridge")(function* (
     return {};
   };
   bridge.onsizechange = ({ height }) => update("Ready", Math.max(120, Math.min(height ?? 320, 900)));
+  bridge.fallbackNotificationHandler = async (notification) => {
+    if (notification.method === "kenn-forge/widget-interaction") {
+      frame.dispatchEvent(new CustomEvent("widget-interaction", { bubbles: true }));
+    }
+  };
   bridge.onsandboxready = () => {
     void run(
       sdkCall("load app sandbox", () =>

@@ -419,6 +419,16 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
 			main("PostToolUse", StateWorking),
 		},
+		"the main agent asks second and is answered first": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"codex main agent asks second and is answered first": {
+			prompt, sub("PermissionRequest", "lint", StateApproval),
+			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
 		"failed agent launch keeps approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			{map[string]any{"hook_event_name": "PostToolUseFailure", "tool_name": "Agent"}, StateApproval},

@@ -229,8 +229,8 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // but a notice that leaves the state alone, and a move among working, waiting,
 // and input, which also becomes the state to restore. UserPromptSubmit and a
 // completed Agent tool return clear them. While Approval is showing for open
-// requests, working, waiting, input, or a Codex Stop keeps Approval and updates
-// the state to restore.
+// requests, working, waiting, input, a main PermissionRequest, or a Codex Stop
+// keeps Approval and updates the state to restore.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting || state == StateInput }
 	var response struct {
@@ -242,7 +242,7 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	if hook.HookEventName == "UserPromptSubmit" || response.Status == "completed" {
 		return
 	}
-	openApproval := previous.State == StateApproval && (busy(r.State) || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
+	openApproval := previous.State == StateApproval && (busy(r.State) || hook.HookEventName == "PermissionRequest" || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
 	if len(previous.OpenRequests) > 0 && openApproval {
 		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
 		return

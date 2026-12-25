@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,13 +16,14 @@ import (
 )
 
 const (
-	backgroundStartTimeout = 90 * time.Second
-	expectedDataDirEnv     = "KENN_FORGE_EXPECTED_DATA_DIR"
-	backgroundLogName      = "forge.background.log"
-	backgroundLogTailBytes = 4096
+	expectedDataDirEnv = "KENN_FORGE_EXPECTED_DATA_DIR"
+	backgroundLogName  = "forge.background.log"
 )
 
-var backgroundReadinessGatePath string
+var (
+	backgroundStartTimeout      = 90 * time.Second
+	backgroundReadinessGatePath string
+)
 
 func ensureBackground(
 	ctx context.Context,
@@ -45,6 +44,12 @@ func ensureBackground(
 			"create data directory %s: %w", cfg.DataDir, err,
 		)
 	}
+	// Every launch appends to the same log, so only what follows its current
+	// size belongs to this attempt.
+	attempt := backgroundAttempt{logPath: filepath.Join(cfg.DataDir, backgroundLogName)}
+	if info, err := os.Stat(attempt.logPath); err == nil {
+		attempt.logOffset = info.Size()
+	}
 	store, err := daemonruntime.Store()
 	if err != nil {
 		return daemon.RuntimeRecord{}, err
@@ -61,7 +66,7 @@ func ensureBackground(
 					if status, statusErr := runtimelock.Read(cfg.DataDir); statusErr == nil && status.Running {
 						return
 					}
-					cancelEnsure(backgroundExitError(cfg.DataDir, err))
+					cancelEnsure(attempt.exited(err))
 				},
 			)
 		},
@@ -70,78 +75,75 @@ func ensureBackground(
 		return daemon.RuntimeRecord{}, err
 	}
 	record, _, err := manager.Ensure(ensureCtx, backgroundStartTimeout)
-	if err != nil {
-		if exitErr, ok := errors.AsType[*backgroundExitedError](context.Cause(ensureCtx)); ok {
-			return daemon.RuntimeRecord{}, exitErr
-		}
-		return daemon.RuntimeRecord{}, err
+	if err == nil {
+		err = waitForBackgroundReadiness(ensureCtx, record, cfg.DataDir, attempt)
 	}
-	if err := waitForBackgroundReadiness(ctx, record, cfg.DataDir); err != nil {
-		return daemon.RuntimeRecord{}, err
+	if err == nil {
+		return record, nil
 	}
-	return record, nil
+	if exitErr, ok := errors.AsType[*backgroundStartError](context.Cause(ensureCtx)); ok {
+		return daemon.RuntimeRecord{}, exitErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// The daemon is left running; it may still become ready.
+		return daemon.RuntimeRecord{}, attempt.failure(fmt.Sprintf(
+			"still waiting for the background daemon after %s", backgroundStartTimeout,
+		), err)
+	}
+	return daemon.RuntimeRecord{}, err
 }
 
-type backgroundExitedError struct {
+// backgroundStartError reports a failed start with the background log. err is
+// kept for errors.Is and errors.As; the message does not repeat it.
+type backgroundStartError struct {
 	err     error
+	summary string
 	logPath string
-	lastLog string
+	reason  string
 }
 
-func (e *backgroundExitedError) Error() string {
-	exit := "exited"
-	if e.err != nil {
-		exit = e.err.Error()
-	}
-	msg := fmt.Sprintf("background daemon exited before it was ready (%s); see %s", exit, e.logPath)
-	if e.lastLog != "" {
-		msg += ": " + e.lastLog
+func (e *backgroundStartError) Error() string {
+	msg := e.summary + "; see " + e.logPath
+	if e.reason != "" {
+		msg += ": " + e.reason
 	}
 	return msg
 }
 
-func (e *backgroundExitedError) Unwrap() error { return e.err }
+func (e *backgroundStartError) Unwrap() error { return e.err }
 
-func backgroundExitError(dataDir string, exitErr error) error {
-	logPath := filepath.Join(dataDir, backgroundLogName)
-	return &backgroundExitedError{
-		err:     exitErr,
-		logPath: logPath,
-		lastLog: lastBackgroundLogLine(logPath),
+// backgroundAttempt locates one start attempt's output in the background log.
+type backgroundAttempt struct {
+	logPath   string
+	logOffset int64
+}
+
+func (a backgroundAttempt) failure(summary string, err error) error {
+	// An unreadable log leaves the reason empty; the error still names the log.
+	reason, _ := daemon.StartupError(a.logPath, a.logOffset)
+	return &backgroundStartError{
+		err: err, summary: summary, logPath: a.logPath, reason: reason,
 	}
 }
 
-// lastBackgroundLogLine returns the final line the exited child wrote, which
-// holds its fatal error. The log is appended across launches, so only its tail
-// is read. Read failures leave the line empty; the error still names the log.
-func lastBackgroundLogLine(logPath string) string {
-	file, err := os.Open(logPath)
-	if err != nil {
-		return ""
+// exited reports a daemon that is gone. exitErr is nil when another command
+// launched it, so its exit status is unknown.
+func (a backgroundAttempt) exited(exitErr error) error {
+	summary := "background daemon exited before it was ready"
+	if exitErr != nil {
+		summary += " (" + exitErr.Error() + ")"
 	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return ""
-	}
-	offset := max(info.Size()-backgroundLogTailBytes, 0)
-	tail, err := io.ReadAll(io.NewSectionReader(file, offset, info.Size()-offset))
-	if err != nil {
-		return ""
-	}
-	tail = bytes.TrimSpace(tail)
-	if i := bytes.LastIndexByte(tail, '\n'); i >= 0 {
-		tail = tail[i+1:]
-	}
-	return string(bytes.TrimSpace(tail))
+	return a.failure(summary, exitErr)
 }
 
 func waitForBackgroundReadiness(
 	ctx context.Context,
 	record daemon.RuntimeRecord,
 	dataDir string,
+	attempt backgroundAttempt,
 ) error {
 	readinessGatePath := backgroundReadinessGatePath
+	gone := false
 	for {
 		ready, err := daemonruntime.IsVerifiedReady(ctx, record, dataDir)
 		if err != nil {
@@ -154,8 +156,15 @@ func waitForBackgroundReadiness(
 		if err != nil {
 			return fmt.Errorf("inspect daemon readiness: %w", err)
 		}
-		if !status.Running {
-			return errors.New("daemon exited before becoming ready")
+		// A failing daemon releases the lock before it logs why, so wait
+		// until its process is gone.
+		if !status.Running && !daemon.RuntimeProcessAlive(record) {
+			// For a daemon this command launched, the exit callback cancels
+			// ctx with the exit status just after the process goes.
+			if gone {
+				return attempt.exited(nil)
+			}
+			gone = true
 		}
 		if readinessGatePath != "" {
 			if err := waitForRuntimeGate(

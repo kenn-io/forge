@@ -409,50 +409,158 @@ func TestServeStoppedDuringStartupExitsCleanlyE2E(t *testing.T) {
 
 // TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E protects
 // background startup readiness. If authenticated publication alone counts as
-// success, daemon start can report a running daemon before a later startup
-// error terminates it.
+// success, daemon start or restart can report a running daemon before a later
+// startup error terminates it, or lose the reason for that error.
 func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T) {
 	t.Parallel()
+	for _, command := range []string{"start", "restart"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			gateDir := t.TempDir()
+			serveGatePath := filepath.Join(gateDir, "runtime-serve-gate")
+			readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
+			bin := forgeProgram(t, programSettings{
+				ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+			})
+			fixture := newDaemonLifecycleFixture(t, bin)
+			dataDir := fixture.dataDir("data")
+			fixture.writeConfig(dataDir)
+			if command == "restart" {
+				_, stderr, err := fixture.run("start")
+				require.NoError(err, stderr)
+			}
+			logPath := filepath.Join(dataDir, backgroundLogName)
+			appendStaleFatalLine(t, logPath)
+			require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
+			require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
+			t.Cleanup(func() {
+				_ = os.Remove(serveGatePath)
+				_ = os.Remove(readinessGatePath)
+			})
+
+			type commandResult struct {
+				stderr string
+				err    error
+			}
+			done := make(chan commandResult, 1)
+			go func() {
+				_, stderr, err := fixture.run(command)
+				done <- commandResult{stderr: stderr, err: err}
+			}()
+			waitForFile(t, serveGatePath+".ready", 10*time.Second)
+			waitForFile(t, readinessGatePath+".ready", 10*time.Second)
+
+			// The replacement has not opened the database yet.
+			dbPath := filepath.Join(dataDir, "forge.db")
+			require.NoError(os.RemoveAll(dbPath))
+			require.NoError(os.Mkdir(dbPath, 0o700))
+			require.NoError(os.Remove(serveGatePath))
+			select {
+			case result := <-done:
+				require.Error(result.err)
+				assert.Contains(result.stderr, "background daemon exited before it was ready")
+				assert.Contains(result.stderr, "see "+logPath)
+				assert.Contains(result.stderr, "open database")
+				assert.NotContains(result.stderr, staleFatalReason)
+			case <-time.After(10 * time.Second):
+				require.Fail("daemon " + command + " did not report the startup failure")
+			}
+		})
+	}
+}
+
+// TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E protects a slow
+// start: the daemon may still become ready, so the caller is told where to
+// look and is not shown an earlier attempt's error.
+func TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
 	require := require.New(t)
-	gateDir := t.TempDir()
-	serveGatePath := filepath.Join(gateDir, "runtime-serve-gate")
-	readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
+	serveGatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
 	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
-	require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
 	bin := forgeProgram(t, programSettings{
-		ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+		ServeGatePath: serveGatePath, StartTimeout: "3s",
 	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
-	require.NoError(os.Mkdir(filepath.Join(dataDir, "forge.db"), 0o700))
-	t.Cleanup(func() {
-		_ = os.Remove(serveGatePath)
-		_ = os.Remove(readinessGatePath)
-	})
+	logPath := filepath.Join(dataDir, backgroundLogName)
+	appendStaleFatalLine(t, logPath)
 
-	type commandResult struct {
-		stderr string
-		err    error
-	}
-	startDone := make(chan commandResult, 1)
-	go func() {
-		_, stderr, startErr := fixture.run("start")
-		startDone <- commandResult{stderr: stderr, err: startErr}
-	}()
+	_, stderr, err := fixture.run("start")
+
+	require.Error(err)
+	assert.Contains(stderr, "still waiting for the background daemon after 3s; see "+logPath)
+	assert.NotContains(stderr, staleFatalReason)
+	assert.NotContains(stderr, "failed to start")
 	waitForFile(t, serveGatePath+".ready", 10*time.Second)
-	waitForFile(t, readinessGatePath+".ready", 10*time.Second)
+	records, err := fixture.store.List()
+	require.NoError(err)
+	require.Len(records, 1)
+	assert.True(daemon.ProcessAlive(records[0].PID))
+}
 
-	require.NoError(os.Remove(serveGatePath))
-	waitForNoFile(t, serveGatePath+".ready", 10*time.Second)
-	require.NoError(os.Remove(readinessGatePath))
-	select {
-	case result := <-startDone:
-		require.Error(result.err)
-		require.Contains(result.stderr, "daemon exited before becoming ready")
-	case <-time.After(10 * time.Second):
-		require.Fail("daemon start did not report the startup failure")
+// TestDaemonStatusNamesLogAfterFailedWebRestartE2E protects the only trace of
+// a restart requested from the web page: no command is waiting for it.
+func TestDaemonStatusNamesLogAfterFailedWebRestartE2E(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	serveGatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
+	bin := forgeProgram(t, programSettings{ServeGatePath: serveGatePath})
+	fixture := newDaemonLifecycleFixture(t, bin)
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+	_, stderr, err := fixture.run("start")
+	require.NoError(err, stderr)
+	record := fixture.verifiedRuntime(dataDir)
+
+	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
+	t.Cleanup(func() { _ = os.Remove(serveGatePath) })
+	baseURL := "http://" + record.Address
+	req, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, baseURL+"/api/v1/settings/restart", nil,
+	)
+	require.NoError(err)
+	req.Header.Set("Origin", baseURL)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(err)
+	require.NoError(resp.Body.Close())
+	require.Equal(http.StatusAccepted, resp.StatusCode)
+
+	// The restarted server has closed the database and not yet reopened it.
+	waitForFile(t, serveGatePath+".ready", 30*time.Second)
+	dbPath := filepath.Join(dataDir, "forge.db")
+	for _, path := range []string{dbPath + "-wal", dbPath + "-shm"} {
+		require.NoError(os.RemoveAll(path))
 	}
+	require.NoError(os.WriteFile(dbPath, []byte("this is not a database\n"), 0o600))
+	require.NoError(os.Remove(serveGatePath))
+	require.Eventually(func() bool {
+		return !daemon.ProcessAlive(record.PID)
+	}, 30*time.Second, 50*time.Millisecond)
+
+	stdout, stderr, err := fixture.run("status")
+	require.NoError(err, stderr)
+	logPath := filepath.Join(dataDir, backgroundLogName)
+	require.Contains(stdout, "log file:     "+logPath)
+	body, err := os.ReadFile(logPath)
+	require.NoError(err)
+	require.Contains(string(body), "file is not a database")
+}
+
+const staleFatalReason = "failure from an earlier attempt"
+
+func appendStaleFatalLine(t *testing.T, logPath string) {
+	t.Helper()
+	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(file,
+		"time=2000-01-01T00:00:00Z level=ERROR msg=fatal err=%q\n", staleFatalReason)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
 }
 
 // TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E protects the

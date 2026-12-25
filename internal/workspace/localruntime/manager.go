@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 type SessionStatus string
@@ -1023,7 +1024,7 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	}
 	m.mu.Unlock()
 	for i := range targets {
-		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
+		targets[i] = refreshBuiltinAvailability(targets[i], pathenv.LookPath)
 	}
 	ApplyT3CodeAvailability(targets, m.t3CodeAvailable)
 	return targets
@@ -1637,13 +1638,12 @@ func (m *Manager) refreshTmuxSessionClients(
 
 // IsTmuxKillSessionGone reports whether kill-session succeeded or the session is already gone.
 func IsTmuxKillSessionGone(stderr []byte, err error) bool {
-	if err == nil || isTmuxSessionAbsent(stderr, err) {
-		return true
-	}
-	exitErr, ok := errors.AsType[*exec.ExitError](err)
-	return ok && exitErr.ExitCode() == 1 && strings.Contains(string(stderr), "server exited unexpectedly")
+	return err == nil || isTmuxSessionAbsent(stderr, err)
 }
 
+// isTmuxSessionAbsent reports whether a tmux command failed because its
+// session is gone. A tmux server exits with its last session and drops clients
+// it has not answered yet, which those report as "server exited unexpectedly".
 func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	if !ok || exitErr.ExitCode() != 1 {
@@ -1653,6 +1653,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	return strings.Contains(msg, "can't find session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "server exited unexpectedly") ||
 		(strings.Contains(msg, "error connecting to") &&
 			strings.Contains(msg, "No such file or directory"))
 }
@@ -2223,7 +2224,7 @@ func (m *Manager) target(key string) (LaunchTarget, error) {
 	if !ok {
 		return LaunchTarget{}, fmt.Errorf("target not found: %s", key)
 	}
-	target = refreshBuiltinAvailability(target, exec.LookPath)
+	target = refreshBuiltinAvailability(target, pathenv.LookPath)
 	target.Command = agentCommand(target.Command, target.Env)
 	return target, nil
 }
@@ -3296,7 +3297,7 @@ func resolveExecutable(name string) (string, error) {
 		path := procutil.ResolveBinary(name)
 		if path == name {
 			var err error
-			path, err = exec.LookPath(name)
+			path, err = pathenv.LookPath(name)
 			if err != nil {
 				return "", fmt.Errorf(
 					"resolve session command %q via PATH: %w",

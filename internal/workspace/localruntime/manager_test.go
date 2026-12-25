@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1473,6 +1474,34 @@ func TestIsTmuxKillSessionGone(t *testing.T) {
 	}
 	assert.True(t, IsTmuxKillSessionGone(nil, nil))
 	assert.False(t, IsTmuxKillSessionGone([]byte("server exited unexpectedly"), errors.New("wrapper failed")))
+}
+
+// A tmux server exits with its last session and drops a client it has not
+// answered yet. The real tmux client's report of that means the session is gone.
+func TestTmuxSessionIsGoneWhenTheServerExitsMidCheck(t *testing.T) {
+	t.Parallel()
+	if !testtmux.Supported() {
+		t.Skip("requires Unix tmux")
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	dir, err := os.MkdirTemp("/tmp", "forge-tmux-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	server, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		if client, err := server.Accept(); err == nil {
+			_ = client.Close()
+		}
+	}()
+
+	manager := NewTmuxRuntimeFixture(t, nil).NewManager([]string{tmux, "-S", socket}, Options{})
+	require.ErrorIs(t, manager.requireTmuxSession(t.Context(), "chat"), ErrSessionNotFound)
 }
 
 func TestManagerStopTreatsTmuxServerExitAsGone(t *testing.T) {

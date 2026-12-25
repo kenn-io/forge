@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 var ErrWorkspaceSetupInProgress = errors.New("workspace setup is still in progress")
@@ -47,8 +49,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	args := make([]any, 0, len(terms))
 	for _, term := range terms {
-		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
-		args = append(args, term)
+		contains, value := searchTermSQL(term)
+		parts = append(parts, contains(column))
+		args = append(args, value)
 	}
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }
@@ -1526,13 +1529,14 @@ func (d *DB) UpdateRepoViewerCanMerge(ctx context.Context, id int64, viewerCanMe
 // ID. Before writing, all timestamp fields are normalized to UTC so the raw
 // SQLite DATETIME text stays comparable in SQL.
 // On conflict (repo_id, number), stale snapshots are ignored wholesale.
-// parseMergeRequestUserLists fills the parsed Assignees and
-// RequestedReviewers slices from their JSON columns. "" (never reported) and
+// parseMergeRequestUserLists fills the assignee, reviewer, and team
+// slices from their JSON columns. "" (never reported) and
 // malformed JSON leave the slice nil; "[]" (confirmed empty) yields an empty
 // non-nil slice.
 func parseMergeRequestUserLists(mr *MergeRequest) {
 	mr.Assignees = ParseUserNamesJSON(mr.AssigneesJSON)
 	mr.RequestedReviewers = ParseUserNamesJSON(mr.ReviewersJSON)
+	mr.RequestedTeams = ParseUserNamesJSON(mr.RequestedTeamsJSON)
 	_ = json.Unmarshal([]byte(mr.DiffSizeHistoryJSON), &mr.DiffSizeHistory)
 }
 
@@ -1584,6 +1588,23 @@ func (d *DB) UpdateMergeRequestReviewers(ctx context.Context, repoID, mrID int64
 	)
 	if err != nil {
 		return fmt.Errorf("update merge request reviewers: %w", err)
+	}
+	return nil
+}
+
+// UpdateMergeRequestTeamsFromList fills in teams omitted by GraphQL without replacing newer detail.
+func (d *DB) UpdateMergeRequestTeamsFromList(ctx context.Context, repoID int64, number int, teams []string, listedUpdatedAt time.Time, onlyUnset bool) error {
+	if teams == nil {
+		return nil
+	}
+	raw := marshalUserNamesJSON(teams)
+	_, err := d.execContext(ctx,
+		`UPDATE forge_merge_requests SET requested_teams_json = ?
+		WHERE repo_id = ? AND number = ? AND updated_at <= ? AND requested_teams_json <> ? AND (NOT ? OR requested_teams_json = '')`,
+		raw, repoID, number, canonicalUTCTime(listedUpdatedAt), raw, onlyUnset,
+	)
+	if err != nil {
+		return fmt.Errorf("update merge request teams: %w", err)
 	}
 	return nil
 }
@@ -1727,9 +1748,9 @@ func upsertMergeRequestSnapshot(
 		     detail_fetched_at, ci_had_pending,
 		     created_at, updated_at,
 		     last_activity_at, merged_at, closed_at, mergeable_state, mergeable_state_observed_at,
-		     assignees_json, reviewers_json, auto_merge_enabled, auto_merge_enabled_by, head_repo_identity_stale,
+		     assignees_json, reviewers_json, requested_teams_json, auto_merge_enabled, auto_merge_enabled_by, head_repo_identity_stale,
 		     snapshot_revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
 		ON CONFLICT(repo_id, number) DO UPDATE SET
 		    platform_id          = excluded.platform_id,
 		    platform_external_id = COALESCE(NULLIF(excluded.platform_external_id, ''), forge_merge_requests.platform_external_id),
@@ -1797,6 +1818,9 @@ func upsertMergeRequestSnapshot(
 		    reviewers_json       = CASE WHEN excluded.reviewers_json = ''
 		                                THEN forge_merge_requests.reviewers_json
 		                                ELSE excluded.reviewers_json END,
+		    requested_teams_json = CASE WHEN excluded.requested_teams_json = ''
+		                                THEN forge_merge_requests.requested_teams_json
+		                                ELSE excluded.requested_teams_json END,
 		    snapshot_revision    = forge_merge_requests.snapshot_revision + 1
 		WHERE excluded.updated_at >= forge_merge_requests.updated_at`,
 		mr.RepoID, mr.PlatformID, mr.PlatformExternalID, mr.Number, mr.URL, mr.Title,
@@ -1809,7 +1833,7 @@ func upsertMergeRequestSnapshot(
 		mr.DetailFetchedAt, mr.CIHadPending,
 		mr.CreatedAt, mr.UpdatedAt,
 		mr.LastActivityAt, mr.MergedAt, mr.ClosedAt, mr.MergeableState, mr.MergeableStateObservedAt,
-		mr.AssigneesJSON, mr.ReviewersJSON, mr.AutoMergeEnabled, autoMergeEnabledBy,
+		mr.AssigneesJSON, mr.ReviewersJSON, mr.RequestedTeamsJSON, mr.AutoMergeEnabled, autoMergeEnabledBy,
 		mr.HeadRepoCloneURLUnknown,
 		mr.HeadRepoCloneURLUnknown,
 		mr.AdditionsKnown, mr.DeletionsKnown,
@@ -1932,7 +1956,7 @@ func (d *DB) GetMergeRequest(
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
-		       p.assignees_json, p.reviewers_json,
+		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
 		JOIN forge_repos r ON r.id = p.repo_id
@@ -1966,7 +1990,7 @@ func (d *DB) GetMergeRequest(
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
-		&mr.AssigneesJSON, &mr.ReviewersJSON,
+		&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 		&mr.Starred,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -2028,7 +2052,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
-		       p.assignees_json, p.reviewers_json,
+		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
 		LEFT JOIN forge_starred_items s
@@ -2051,7 +2075,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
-		&mr.AssigneesJSON, &mr.ReviewersJSON,
+		&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 		&mr.Starred,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -2309,7 +2333,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	if opts.Search != "" {
 		// Zero padding opts into an exact PR number before pagination, so old
 		// PRs remain reachable without changing ordinary substring searches.
-		numberText := strings.TrimPrefix(strings.TrimSpace(opts.Search), "#")
+		numberText := strings.TrimPrefix(textmatch.Fold(strings.TrimSpace(opts.Search)), "#")
 		number, err := strconv.ParseUint(numberText, 10, 63)
 		if err == nil && len(numberText) > 1 && numberText[0] == '0' {
 			conds = append(conds, "p.number = ?")
@@ -2407,7 +2431,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
 		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
-		       p.assignees_json, p.reviewers_json,
+		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		%s
 		%s
@@ -2441,7 +2465,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 			&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 			&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
 			&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
-			&mr.AssigneesJSON, &mr.ReviewersJSON,
+			&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 			&mr.Starred,
 		); err != nil {
 			return nil, fmt.Errorf("scan merge request: %w", err)
@@ -4872,6 +4896,7 @@ func (d *DB) listCommentAutocompleteReferences(
 	itemKind = strings.TrimSpace(itemKind)
 	contains, titleTerm := searchTermSQL(query)
 	titleMatches := contains("title")
+	numberTerm := textmatch.Fold(query)
 
 	// A row whose number does not match is here for its title, so ranking checks only the others.
 	querySQL := commentAutocompleteReferenceCandidatesSQL + `
@@ -4888,9 +4913,9 @@ func (d *DB) listCommentAutocompleteReferences(
 	args := []any{
 		platform, platformHost, owner, name,
 		itemKind, itemKind,
-		query, titleTerm,
-		query, query,
-		query, titleTerm,
+		numberTerm, titleTerm,
+		numberTerm, numberTerm,
+		numberTerm, titleTerm,
 		limit,
 	}
 	if query == "" {

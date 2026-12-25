@@ -11,6 +11,7 @@
     Spinner,
     StatusDot,
     formatRelativeTime,
+    foldText,
   } from "@kenn-io/kit-ui";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleDashedIcon from "@lucide/svelte/icons/circle-dashed";
@@ -133,10 +134,10 @@
   );
   const syncState = $derived(stores.sync.getSyncState());
   const visibleRepositories = $derived.by(() => {
-    const query = repositoryFilter.trim().toLowerCase();
+    const query = foldText(repositoryFilter.trim());
     if (!query) return repositories;
     return repositories.filter((repository) =>
-      repository.name_with_owner.toLowerCase().includes(query),
+      foldText(repository.name_with_owner).includes(query),
     );
   });
   const selectedRepositoryRows = $derived(

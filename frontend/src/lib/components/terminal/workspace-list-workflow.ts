@@ -15,6 +15,9 @@ export interface WorkspaceListSnapshot {
 export interface WorkspaceListWorkflowService {
   // Presentation survives sidebar unmounts; each mount still revalidates.
   snapshot: WorkspaceListSnapshot | undefined;
+  // Workspace IDs are never reused, so a deleted workspace stays out of every
+  // later snapshot, including one the server built before the delete finished.
+  readonly deleted: Set<string>;
   readonly claim: (owner: string, refresh: () => void) => Effect.Effect<void, never, Scope>;
   readonly request: () => void;
 }
@@ -23,19 +26,30 @@ export class WorkspaceListWorkflow extends Context.Service<WorkspaceListWorkflow
   "kenn-forge/WorkspaceListWorkflow",
 ) {}
 
+function deletedWorkspaceKey(workspaceId: string, hostKey?: string): string {
+  return `${hostKey ?? "self"}:${workspaceId}`;
+}
+
+export function publishWorkspaceListSnapshot(
+  workflow: WorkspaceListWorkflowService,
+  snapshot: WorkspaceListSnapshot,
+): WorkspaceListSnapshot {
+  workflow.snapshot = {
+    ...snapshot,
+    workspaces: snapshot.workspaces.filter(
+      (workspace) => !workflow.deleted.has(deletedWorkspaceKey(workspace.id, workspace.fleet_host_key)),
+    ),
+  };
+  return workflow.snapshot;
+}
+
 export const removeWorkspaceListEntry = Effect.fn("WorkspaceListWorkflow.remove")(function* (
   workspaceId: string,
   hostKey?: string,
 ) {
   const workflow = yield* WorkspaceListWorkflow;
-  if (workflow.snapshot) {
-    workflow.snapshot = {
-      ...workflow.snapshot,
-      workspaces: workflow.snapshot.workspaces.filter(
-        (workspace) => workspace.id !== workspaceId || workspace.fleet_host_key !== hostKey,
-      ),
-    };
-  }
+  workflow.deleted.add(deletedWorkspaceKey(workspaceId, hostKey));
+  if (workflow.snapshot) publishWorkspaceListSnapshot(workflow, workflow.snapshot);
 });
 
 export const makeWorkspaceListWorkflow = Effect.sync(() => {
@@ -44,6 +58,7 @@ export const makeWorkspaceListWorkflow = Effect.sync(() => {
 
   return {
     snapshot: undefined as WorkspaceListSnapshot | undefined,
+    deleted: new Set<string>(),
     claim: (owner: string, refresh: () => void) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -124,7 +139,7 @@ export function workspaceListLifecycle<WorkspaceR, FleetR, EventR>({
   WorkspaceR | FleetR | EventR | Scope
 > {
   // Timer polls pause while the document is hidden and refresh at once when
-  // it is shown again; workspaceEvents keeps refreshing regardless.
+  // it is shown again.
   const poll = (request: () => void, interval: Duration.Input) => pollWhileVisible(Effect.sync(request), interval);
   const sharedRefresh = refreshWorkspaces === (refreshFleet as unknown as WorkspaceRefreshHub<WorkspaceR>);
 

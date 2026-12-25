@@ -3754,6 +3754,19 @@ describe("EventTimeline", () => {
     },
   );
 
+  it("keeps the delete dialog's excerpt from splitting a character", async () => {
+    renderTimeline({
+      props: {
+        events: [makeEvent({ Body: `${"a".repeat(158)}👩‍💻 and more`, EventType: "issue_comment", PlatformID: 44 })],
+        onDeleteComment: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete comment?" });
+    expect(dialog.textContent).toContain(`${"a".repeat(158)}…`);
+  });
+
   it("confirms comment deletion with author and excerpt before calling the provider", async () => {
     const onDeleteComment = vi.fn().mockResolvedValue(null);
     renderTimeline({

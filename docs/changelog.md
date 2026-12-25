@@ -6,6 +6,22 @@ and release notes are published on
 
 ## Unreleased
 
+### Breaking changes and upgrade notes
+
+- **The container image is distroless.** It is built on distroless Debian 13
+  and no longer includes `apt`, `curl`, `tar`, or Perl. The user (uid 1000),
+  paths, ports, and volumes are unchanged. Before you upgrade, replace a custom
+  health check that runs `curl` with `kenn-forge healthcheck --host IP --port PORT`,
+  and change derived images that run `apt-get` to copy files from a Debian 13
+  image. Agent CLIs already in `/home/forge/.local/bin` keep working unless they
+  need a program the image no longer has. See
+  [Add agent CLIs to the container](configuration.md#add-agent-clis-to-the-container).
+- **A relative or `~` `data_dir` in `config.toml` can point to a new folder.** A
+  relative path now starts at the config file's real folder, after following any
+  links, and `~` is your home folder. Both used to start at the folder Forge was
+  started in. Before you upgrade, set `data_dir` to the full path of your current
+  data folder. Don't move the folder: workspaces store full paths and can break.
+
 ### New features
 
 - **Pinned query filters across list views.** Save reusable search queries

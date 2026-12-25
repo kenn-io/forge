@@ -148,3 +148,23 @@ func TestIssueWorkspaceCreateIgnoresBrokenCallerCwdForBranchValidation(t *testin
 	assert.Equal("ready", ready.Status)
 	assert.FileExists(filepath.Join(ready.WorktreePath, "base.txt"))
 }
+
+func TestIssueWorkspacePushedBranch(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	fixture := setupWorkspaceServerFixture(t, nil)
+	seedIssue(t, fixture.database, "acme", "widget", 7, "open")
+	branch := "kenn-forge/issue-7"
+	tip := gitfixture.SHA(t, fixture.remote, "refs/heads/feature")
+	gitfixture.Run(t, fixture.remote, "update-ref", "refs/heads/"+branch, tip)
+	options := &generated.CreateIssueWorkspaceRequestOptions{PathParams: &generated.CreateIssueWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget", Number: 7}, Body: &generated.CreateIssueWorkspaceInputBody{GitHeadRef: &branch}}
+	response, err := fixture.client.HTTP.CreateIssueWorkspaceWithResponse(t.Context(), options)
+	require.Error(t, err)
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(response.Body))
+	require.Equal(t, true, response.Error.Details["remote"])
+	options.Body.ReuseExistingBranch = new(true)
+	response, err = fixture.client.HTTP.CreateIssueWorkspaceWithResponse(t.Context(), options)
+	require.NoError(t, err)
+	ready := waitForWorkspaceReady(t, t.Context(), fixture.client, response.JSON202.ID)
+	require.Equal(t, tip, gitfixture.SHA(t, ready.WorktreePath, "HEAD"))
+	require.Equal(t, "origin/"+branch+"\n", string(gitfixture.Run(t, ready.WorktreePath, "rev-parse", "--abbrev-ref", "@{upstream}")))
+}

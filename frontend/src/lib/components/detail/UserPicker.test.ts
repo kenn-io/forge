@@ -54,6 +54,27 @@ describe("UserPicker", () => {
     }
   });
 
+  it("keeps a composing Escape from the popover when Safari has emptied the field", async () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["alice"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    const seenByPopover = vi.fn();
+    document.addEventListener("keydown", seenByPopover);
+    try {
+      await fireEvent.keyDown(screen.getByLabelText("Filter users"), { key: "Escape", keyCode: 229 });
+      expect(seenByPopover).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", seenByPopover);
+    }
+  });
+
   it("filters users by the query", async () => {
     render(UserPicker, {
       props: {
@@ -71,6 +92,23 @@ describe("UserPicker", () => {
 
     expect(screen.queryByRole("menuitemcheckbox", { name: /bob/i })).toBeNull();
     expect(screen.getByRole("menuitemcheckbox", { name: /alice/i })).toBeTruthy();
+  });
+
+  it("finds an accented user typed with plain letters", async () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["Müller", "bob"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    await fireEvent.input(screen.getByLabelText("Filter users"), { target: { value: "muller" } });
+
+    expect(screen.queryByRole("menuitemcheckbox", { name: /bob/i })).toBeNull();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Müller/ })).toBeTruthy();
   });
 
   it("dedupes selected users that also appear as candidates", () => {
@@ -106,6 +144,21 @@ describe("UserPicker", () => {
     expect(aliceAvatar?.getAttribute("alt")).toBe("");
 
     expect(screen.getByRole("menuitemcheckbox", { name: /manual-user/i }).textContent).toContain("M");
+  });
+
+  it("takes a whole character as the avatar initial", () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["👩‍💻dev"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    const row = screen.getByRole("menuitemcheckbox", { name: /dev/ });
+    expect(row.querySelector(".kit-avatar")?.textContent?.trim()).toBe("👩‍💻");
   });
 
   it("notifies query changes so callers can fetch matching candidates", async () => {

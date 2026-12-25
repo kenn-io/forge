@@ -1,3 +1,4 @@
+import { foldText } from "@kenn-io/kit-ui";
 import { Effect, Semaphore } from "effect";
 import { authorName } from "../utils/author-name.js";
 import { executeGeneratedApiRequest } from "../api/generated-api.js";
@@ -27,7 +28,7 @@ function searchTerms(query: string): RegExp[] {
   return terms.map(
     (value) =>
       new RegExp(
-        value
+        foldText(value)
           .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
           .replaceAll("%", ".*")
           .replaceAll("_", "."),
@@ -98,13 +99,13 @@ export function createWorkspaceItemSearchStore(runtime: AppRuntime) {
         item.repo.owner,
         item.repo.name,
         ...(item.labels ?? []).map((label) => label.name),
-      ];
+      ].map(foldText);
       return terms.every((term) => fields.some((field) => term.test(field)));
     };
-    const exactPRNumber = /^#?0\d+$/.test(query.trim()) ? Number(query.trim().replace(/^#/, "")) : undefined;
+    const exactPRNumber = /^#?(0\d+)$/.exec(foldText(query.trim()))?.[1];
     return {
       pulls: (items?.pulls ?? [])
-        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === exactPRNumber))
+        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === Number(exactPRNumber)))
         .slice(0, 30),
       issues: (items?.issues ?? []).filter(matches).slice(0, 30),
     };

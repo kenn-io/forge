@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/kit/textcut"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/forge/platform"
 )
@@ -250,13 +252,7 @@ func sanitizeDiffName(value string) string {
 }
 
 func truncateDiffNamePrefix(prefix string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return "diff"
-	}
-	if len(prefix) > maxBytes {
-		prefix = prefix[:maxBytes]
-	}
-	prefix = strings.Trim(prefix, "-_")
+	prefix = strings.Trim(textcut.PrefixBytes(prefix, maxBytes), "-_")
 	if prefix == "" {
 		return "diff"
 	}

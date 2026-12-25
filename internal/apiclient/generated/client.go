@@ -71918,9 +71918,12 @@ type ACPElicitationSchema struct {
 }
 
 type ACPPermission struct {
-	ID      string                `json:"id"`
-	Options []ACPPermissionOption `json:"options"`
-	Title   string                `json:"title"`
+	ID          string                `json:"id"`
+	Locations   []ACPToolLocation     `json:"locations,omitempty"`
+	Options     []ACPPermissionOption `json:"options"`
+	RawInput    *string               `json:"rawInput,omitempty"`
+	Title       string                `json:"title"`
+	ToolContent []ACPToolContent      `json:"toolContent,omitempty"`
 }
 
 type ACPPermissionOption struct {
@@ -71966,6 +71969,7 @@ type ACPSupervision struct {
 type ACPToolContent struct {
 	Content    *ACPContent `json:"content,omitempty"`
 	ExitCode   *int64      `json:"exitCode,omitempty"`
+	Kind       *string     `json:"kind,omitempty"`
 	NewText    *string     `json:"newText,omitempty"`
 	OldText    *string     `json:"oldText,omitempty"`
 	Output     *string     `json:"output,omitempty"`
@@ -72016,6 +72020,7 @@ type ActionStatusBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema        *string `json:"$schema,omitempty"`
 	ApprovedCount *int64  `json:"approved_count,omitempty"`
+	Reason        *string `json:"reason,omitempty"`
 	Status        string  `json:"status"`
 }
 
@@ -73159,30 +73164,34 @@ type EditIssueCommentInputBody struct {
 
 type EditIssueContentHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditIssueContentInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditPRContentHostInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type EditPRContentInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema *string `json:"$schema,omitempty"`
-	Body   *string `json:"body,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	Schema       *string `json:"$schema,omitempty"`
+	Body         *string `json:"body,omitempty"`
+	ExpectedBody *string `json:"expected_body,omitempty"`
+	Title        *string `json:"title,omitempty"`
 }
 
 type Enrollment struct {
@@ -73609,19 +73618,21 @@ type Hit struct {
 
 type HookEvent struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema               *string        `json:"$schema,omitempty"`
-	AgentID              *string        `json:"agent_id,omitempty"`
-	BackgroundTasks      *any           `json:"background_tasks,omitempty"`
-	Cwd                  string         `json:"cwd"`
-	HookEventName        string         `json:"hook_event_name"`
-	NotificationType     *string        `json:"notification_type,omitempty"`
-	Reason               *string        `json:"reason,omitempty"`
-	SessionCrons         *any           `json:"session_crons,omitempty"`
-	SessionID            string         `json:"session_id"`
-	Source               *string        `json:"source,omitempty"`
-	ToolName             *string        `json:"tool_name,omitempty"`
-	TranscriptPath       *string        `json:"transcript_path,omitempty"`
-	AdditionalProperties map[string]any `json:"-"`
+	Schema               *string         `json:"$schema,omitempty"`
+	AgentID              *string         `json:"agent_id,omitempty"`
+	BackgroundTasks      *any            `json:"background_tasks,omitempty"`
+	Cwd                  string          `json:"cwd"`
+	HookEventName        string          `json:"hook_event_name"`
+	Message              *string         `json:"message,omitempty"`
+	NotificationType     *string         `json:"notification_type,omitempty"`
+	Reason               *string         `json:"reason,omitempty"`
+	SessionCrons         *any            `json:"session_crons,omitempty"`
+	SessionID            string          `json:"session_id"`
+	Source               *string         `json:"source,omitempty"`
+	ToolInput            *jsontext.Value `json:"tool_input,omitempty"`
+	ToolName             *string         `json:"tool_name,omitempty"`
+	TranscriptPath       *string         `json:"transcript_path,omitempty"`
+	AdditionalProperties map[string]any  `json:"-"`
 }
 
 // Getter for additional properties for HookEvent. Returns the specified
@@ -73678,6 +73689,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "hook_event_name")
 	}
+	if raw, found := object["message"]; found {
+		if err := json.Unmarshal(raw, &h.Message); err != nil {
+			return fmt.Errorf("error reading 'message': %w", err)
+		}
+		delete(object, "message")
+	}
 	if raw, found := object["notification_type"]; found {
 		if err := json.Unmarshal(raw, &h.NotificationType); err != nil {
 			return fmt.Errorf("error reading 'notification_type': %w", err)
@@ -73707,6 +73724,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("error reading 'source': %w", err)
 		}
 		delete(object, "source")
+	}
+	if raw, found := object["tool_input"]; found {
+		if err := json.Unmarshal(raw, &h.ToolInput); err != nil {
+			return fmt.Errorf("error reading 'tool_input': %w", err)
+		}
+		delete(object, "tool_input")
 	}
 	if raw, found := object["tool_name"]; found {
 		if err := json.Unmarshal(raw, &h.ToolName); err != nil {
@@ -73767,6 +73790,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'hook_event_name': %w", err)
 	}
 
+	if h.Message != nil {
+		object["message"], err = json.Marshal(h.Message)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'message': %w", err)
+		}
+	}
 	if h.NotificationType != nil {
 		object["notification_type"], err = json.Marshal(h.NotificationType)
 		if err != nil {
@@ -73795,6 +73824,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		object["source"], err = json.Marshal(h.Source)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'source': %w", err)
+		}
+	}
+	if h.ToolInput != nil {
+		object["tool_input"], err = json.Marshal(h.ToolInput)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_input': %w", err)
 		}
 	}
 	if h.ToolName != nil {
@@ -74558,6 +74593,7 @@ type MergeRequest struct {
 	PlatformBaseSha          *string           `json:"platform_base_sha,omitempty"`
 	PlatformHeadSha          *string           `json:"platform_head_sha,omitempty"`
 	RequestedReviewers       []string          `json:"requested_reviewers,omitempty"`
+	RequestedTeams           []string          `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time        `json:"review_decision_observed_at,omitempty"`
 }
 
@@ -74671,6 +74707,7 @@ type MergeRequestResponse struct {
 	RepoName                 string                           `json:"repo_name"`
 	RepoOwner                string                           `json:"repo_owner"`
 	RequestedReviewers       []string                         `json:"requested_reviewers,omitempty"`
+	RequestedTeams           []string                         `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time                       `json:"review_decision_observed_at,omitempty"`
 
 	// RoborevVerdict Verdict of the newest roborev comment that reviews the current head: findings or clean. Omitted when no comment reviews the current head (no review yet, the head's review still pending or running, or a review of a commit sync has not stored as the head) and when that review has no verdict line (failed, skipped, or unstructured).
@@ -76550,7 +76587,7 @@ type SubmitInitialMessageInputBody struct {
 }
 
 type SyncSettingsResponse struct {
-	BudgetPerHour   int64  `json:"budget_per_hour"`
+	BudgetPerHour   *int64 `json:"budget_per_hour,omitempty"`
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
 }
@@ -77189,6 +77226,7 @@ type WorkspaceChat struct {
 	AgentExit       *string           `json:"agentExit,omitempty"`
 	AgentExitOutput *string           `json:"agentExitOutput,omitempty"`
 	AgentNoRestart  *bool             `json:"agentNoRestart,omitempty"`
+	AgentTurn       *bool             `json:"agentTurn,omitempty"`
 	Background      *bool             `json:"background,omitempty"`
 	Blocked         *bool             `json:"blocked,omitempty"`
 	Busy            *bool             `json:"busy,omitempty"`

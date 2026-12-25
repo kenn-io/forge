@@ -25,9 +25,11 @@ done
 for name in forge-aaaaaaaaaaaaaaaa forge-bbbbbbbbbbbbbbbb; do
   printf '%s\n' "$fmt" | sed -e "s|#{session_name}|$name|" -e 's|#{pid}|123|' -e 's|#{start_time}|456|' | tr '\t' '_'
 done
-`), 0o755))
+`), 0o600))
 	mgr := newWorkspaceTestManager(t, openTestDB(t), t.TempDir())
-	mgr.SetTmuxCommand([]string{script})
+	// Read the script through sh so a parallel fork holding its write descriptor
+	// cannot make the kernel reject it as a busy executable.
+	mgr.SetTmuxCommand([]string{"sh", script})
 
 	server, err := mgr.TmuxServerIDWithSession(t.Context(), "forge-bbbbbbbbbbbbbbbb")
 	require.NoError(err)

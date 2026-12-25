@@ -11,6 +11,7 @@ let runtime: OwnedAppRuntime;
 let reviewOutput: string;
 let jobStatus: string;
 let jobType: string;
+let otherJobs: object[];
 let streamCount: number;
 let closedStreamCount: number;
 let sendEvent: () => void;
@@ -92,7 +93,7 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
       case "/api/roborev/api/repos/resolve":
         return Response.json({ tracked: true, repo: { root_path: "/repos/widgets", identity: "", name: "widgets" } });
       case "/api/roborev/api/jobs":
-        return Response.json({ jobs: [localJob()], has_more: false });
+        return Response.json({ jobs: [localJob(), ...otherJobs], has_more: false });
       case "/api/roborev/api/job/cancel":
         jobStatus = "canceled";
         return Response.json({ success: true });
@@ -153,6 +154,7 @@ describe("PRReviewTimeline", () => {
     reviewOutput = "Local review found nothing";
     jobStatus = "done";
     jobType = "review";
+    otherJobs = [];
     streamCount = 0;
     closedStreamCount = 0;
     sendEvent = () => {};
@@ -271,6 +273,20 @@ describe("PRReviewTimeline", () => {
     await view.rerender({ panelShown: false });
     expect(closedStreamCount).toBe(0);
     await fireEvent.click(screen.getByRole("button", { name: "Close review details" }));
+
+    await waitFor(() => expect(closedStreamCount).toBe(1));
+  });
+
+  it("stops listening when the panel closes on a finished review while another is running", async () => {
+    stubServer({ daemonAvailable: true });
+    otherJobs = [{ ...localJob(), id: 9, status: "running", enqueued_at: "2026-11-10T21:00:00Z" }];
+    const view = renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
+    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
+    await waitFor(() => expect(streamCount).toBe(1));
+
+    await view.rerender({ panelShown: false });
 
     await waitFor(() => expect(closedStreamCount).toBe(1));
   });

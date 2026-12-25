@@ -177,8 +177,9 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     baseUrl,
     owner,
     getLocalJobs,
-    /** The local reviews on screen, in the panel or behind the open drawer. */
-    getWatchedJobs: (): ReviewJob[] => (panelShown || jobs.getSelectedJobId() !== undefined ? getLocalJobs() : []),
+    /** The local reviews on screen: the panel's list, or only the open drawer's review. */
+    getWatchedJobs: (): ReviewJob[] =>
+      panelShown ? getLocalJobs() : getLocalJobs().filter((job) => job.id === jobs.getSelectedJobId()),
     setPanelShown: (shown: boolean) => {
       panelShown = shown;
     },

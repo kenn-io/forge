@@ -9,12 +9,7 @@
   import ReviewContent from "./ReviewContent.svelte";
   import ReviewDrawer from "./ReviewDrawer.svelte";
   import type { PREvent } from "../../api/types.js";
-  import {
-    findProviderEntry,
-    localReviewEntry,
-    roborevVerdictLabel,
-    roborevVerdictTone,
-  } from "./pr-review-timeline.js";
+  import { findProviderEntry, isReviewJob, roborevVerdictLabel, roborevVerdictTone } from "./pr-review-timeline.js";
 
   interface Props {
     timeline: PRRoborevTimeline;
@@ -42,7 +37,7 @@
     owner: timeline.owner,
     baseUrl: timeline.baseUrl,
     // Fix and task jobs are not on the timeline, so they are not worth watching.
-    listedJobs: () => timeline.getWatchedJobs().filter((job) => localReviewEntry(job, "") !== null),
+    listedJobs: () => timeline.getWatchedJobs().filter(isReviewJob),
     isRefreshing: () => timeline.isLoading(),
     refreshCount: () => timeline.getRefreshCount(),
   }));

@@ -56,6 +56,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   );
   const showSelectedPath = $derived(
     selectedRepo &&
+      repos.length > 0 &&
       (!selectedRecord || duplicateNames.has(selectedRecord.name)),
   );
 
@@ -81,7 +82,12 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
 
   function repoDisplayName(rootPath: string): string {
     const repo = repos.find((r) => r.root_path === rootPath);
-    if (!repo) return rootPath;
+    // With no list yet, keep the folder name rather than the whole path.
+    if (!repo) {
+      return repos.length > 0
+        ? rootPath
+        : (rootPath.split("/").pop() ?? rootPath);
+    }
     return duplicateNames.has(repo.name)
       ? `${repo.name} (${rootPath})`
       : repo.name;

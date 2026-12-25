@@ -1,5 +1,6 @@
 <script lang="ts">
   import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
+  import { untrack } from "svelte";
   import { getStores } from "../../context.js";
 
   interface Props {
@@ -20,13 +21,20 @@
   const isStreaming = $derived(logStore?.isStreaming() ?? false);
   const followMode = $derived(logStore?.getFollowMode() ?? false);
 
+  // Restart only for another job, or one that enters or leaves the queue: a
+  // list refresh or a finishing job must keep the reader's place.
+  const logJobId = $derived(jobId);
+  const queued = $derived(jobStatus === "queued");
+
   $effect(() => {
     if (!logStore) return;
+    void queued;
+    const status = untrack(() => jobStatus);
     logStore.clear();
     const logOwner =
-      jobStatus === "running" || jobStatus === "queued"
-        ? logStore.startStreaming(jobId)
-        : logStore.loadSnapshot(jobId);
+      status === "running" || status === "queued"
+        ? logStore.startStreaming(logJobId)
+        : logStore.loadSnapshot(logJobId);
     return () => logStore.stopStreaming(logOwner);
   });
 

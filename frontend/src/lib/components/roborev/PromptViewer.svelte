@@ -1,12 +1,15 @@
 <script lang="ts">
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
+  import ReviewLoadError from "./ReviewLoadError.svelte";
   const stores = getStores();
 </script>
 
 <div class="prompt-viewer" {@attach overlayScrollbars({ axis: "y" })}>
   {#if stores.roborevReview?.getPrompt()}
     <pre class="prompt-text">{stores.roborevReview.getPrompt()}</pre>
+  {:else if stores.roborevReview?.getError()}
+    <ReviewLoadError />
   {:else}
     <div class="prompt-empty">
       No prompt available.

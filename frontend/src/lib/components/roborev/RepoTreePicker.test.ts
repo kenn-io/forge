@@ -126,6 +126,20 @@ describe("RepoTreePicker", () => {
     expect(await screen.findByText("main")).toBeTruthy();
   });
 
+  it.each([
+    ["loading", () => new Promise(() => {}), undefined, "example"],
+    ["failed", () => Promise.reject(new Error("offline")), undefined, "example"],
+    ["failed", () => Promise.reject(new Error("offline")), "main", "main"],
+  ])("keeps the short label while the repo list is %s", async (_, list, branch, label) => {
+    client.GET.mockImplementation(list);
+    state.repo = "/work/example";
+    state.branch = branch;
+    render(RepoTreePicker);
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalled());
+
+    expect(screen.getByTitle("Filter by repository").textContent?.trim()).toBe(label);
+  });
+
   it("shows the paths of repositories that share a name", async () => {
     client.GET.mockResolvedValue({
       data: {

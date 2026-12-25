@@ -281,6 +281,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
 
   function setSelectedJobId(jobId: number | undefined): void {
     selectedJobId = jobId;
+    storeError = null;
     if (jobId === undefined) {
       review = null;
       selectedJob = null;

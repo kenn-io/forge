@@ -467,9 +467,11 @@ describe("ACPWorkspace turn status (browser)", () => {
     // A turn the agent started itself has no Queue button, so its Stopping
     // text sits next to Stop.
     await pushTurn({ busy: false, background: true, agentTurn: true, steeringSupported: true, stopping: true });
+    const words = document.createRange();
+    words.selectNodeContents(status);
     const gap =
       page.getByRole("button", { name: "Stop reply" }).element().getBoundingClientRect().left -
-      status.getBoundingClientRect().right;
+      words.getBoundingClientRect().right;
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThanOrEqual(8);
 

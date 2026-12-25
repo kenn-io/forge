@@ -123,9 +123,11 @@
   <div
     class="user-picker__filter"
     onkeydowncapture={(event) => {
-      if (event.key === "Escape" && query !== "" && event.target instanceof HTMLInputElement && !isComposingKey(event)) {
-        event.preventDefault();
-      }
+      if (event.key !== "Escape") return;
+      // Safari has already emptied the field when a composing Escape arrives,
+      // so it would reach the popover and close it.
+      if (isComposingKey(event)) event.stopPropagation();
+      else if (query !== "" && event.target instanceof HTMLInputElement) event.preventDefault();
     }}
   >
     <SearchInput

@@ -30,6 +30,7 @@
     showListTop,
     SidebarToggle,
     StatusDot,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import type { Issue } from "../../api/types.js";
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
@@ -312,7 +313,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && issueSelection.active) {
+    if (event.key === "Escape" && !isComposingKey(event) && issueSelection.active) {
       event.preventDefault();
       issueSelection.clear();
     } else if (isSelectAllShortcut(event)) {

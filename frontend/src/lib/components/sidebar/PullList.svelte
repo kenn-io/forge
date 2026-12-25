@@ -18,6 +18,7 @@
     showListTop,
     SidebarToggle,
     StatusDot,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import DiffSidebar from "../diff/DiffSidebar.svelte";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
@@ -427,7 +428,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && pullSelection.active) {
+    if (event.key === "Escape" && !isComposingKey(event) && pullSelection.active) {
       event.preventDefault();
       pullSelection.clear();
     } else if (isSelectAllShortcut(event)) {

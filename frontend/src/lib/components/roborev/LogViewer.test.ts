@@ -23,12 +23,14 @@ describe("LogViewer", () => {
   });
 
   async function renderScrollingLog() {
-    const job = new SvelteMap([["selected", { id: 42, status: "running" }]]);
+    const job = new SvelteMap([["selected", { id: 42, status: "running", startedAt: "2026-07-15T00:00:00Z" }]]);
     let stream!: ReadableStreamDefaultController<Uint8Array>;
     const requests: string[] = [];
     // Forge's proxy refuses a stream request that does not name its media type.
     vi.stubGlobal("fetch", async (request: Request) => {
       requests.push(request.url);
+      // The saved log of a finished job.
+      if (!request.url.includes("stream=1")) return Response.json({ lines: [{ text: "one" }, { text: "saved" }] });
       if (request.headers.get("Accept") !== "application/x-ndjson") return new Response(null, { status: 406 });
       return new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (stream = controller) }));
     });
@@ -45,6 +47,9 @@ describe("LogViewer", () => {
       get jobStatus() {
         return job.get("selected")!.status;
       },
+      get startedAt() {
+        return job.get("selected")!.startedAt;
+      },
     };
     const { container } = render(LogViewer, { props });
     const log = container.querySelector<HTMLElement>(".log-container")!;
@@ -57,7 +62,9 @@ describe("LogViewer", () => {
     await screen.findByText("three");
     await vi.waitFor(() => expect(log.scrollTop).toBe(60));
 
-    return { job, log, send, append, requests };
+    const end = () => stream.close();
+
+    return { job, log, send, append, end, requests };
   }
 
   it("keeps earlier lines in view as new ones arrive, and Follow catches up", async () => {
@@ -84,12 +91,42 @@ describe("LogViewer", () => {
     log.scrollTop = 10;
     await fireEvent.scroll(log);
 
-    job.set("selected", { id: 42, status });
+    job.set("selected", { ...job.get("selected")!, status });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(requests).toHaveLength(1);
     expect(log.querySelectorAll(".log-line")).toHaveLength(3);
     expect(log.scrollTop).toBe(10);
+  });
+
+  it("streams the new run when a finished job starts again", async () => {
+    const { job, requests } = await renderScrollingLog();
+
+    job.set("selected", { id: 42, status: "running", startedAt: "2026-07-15T01:00:00Z" });
+
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+  });
+
+  it("shows the saved log when the stream ends", async () => {
+    const { send, end } = await renderScrollingLog();
+
+    send({ type: "complete", status: "done" });
+    end();
+
+    await screen.findByText("saved");
+  });
+
+  it("shows Follow as on when the next job's log fits without scrolling", async () => {
+    const { job, log, append } = await renderScrollingLog();
+    log.scrollTop = 0;
+    await fireEvent.scroll(log);
+
+    job.set("selected", { ...job.get("selected")!, id: 43 });
+    await vi.waitFor(() => expect(log.querySelectorAll(".log-line")).toHaveLength(0));
+    append("four");
+    await screen.findByText("four");
+
+    expect(screen.getByRole("button", { name: "Follow" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("does not show the stream's complete record as a line", async () => {

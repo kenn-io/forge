@@ -26,7 +26,7 @@ describe("ReviewContent", () => {
   it("says a review failed to load and offers Try again", async () => {
     render(ReviewContent);
 
-    expect(screen.getByRole("alert").textContent).toContain("Failed to load review");
+    expect(screen.getByText("Failed to load review")).toBeTruthy();
     expect(screen.queryByText("No review output available.")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadReview).toHaveBeenCalledWith(42);

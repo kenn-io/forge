@@ -6,8 +6,10 @@
   interface Props {
     jobId: number;
     jobStatus: string;
+    /** Changes when the job starts a new run. */
+    startedAt?: string | undefined;
   }
-  let { jobId, jobStatus }: Props = $props();
+  let { jobId, jobStatus, startedAt }: Props = $props();
 
   const stores = getStores();
   const logStore = stores.roborevLog;
@@ -21,14 +23,14 @@
   const isStreaming = $derived(logStore?.isStreaming() ?? false);
   const followMode = $derived(logStore?.getFollowMode() ?? false);
 
-  // Restart only for another job, or one that enters or leaves the queue: a
-  // list refresh or a finishing job must keep the reader's place.
+  // Restart only for another job or another run of it: a list refresh or a
+  // finishing job must keep the reader's place.
   const logJobId = $derived(jobId);
-  const queued = $derived(jobStatus === "queued");
+  const runStartedAt = $derived(startedAt);
 
   $effect(() => {
     if (!logStore) return;
-    void queued;
+    void runStartedAt;
     const status = untrack(() => jobStatus);
     logStore.clear();
     const logOwner =
@@ -49,9 +51,9 @@
   $effect(() => {
     void lines;
     void followMode;
-    if (scrollAfterRender && container) {
-      container.scrollTop = container.scrollHeight;
-    }
+    if (!container) return;
+    if (scrollAfterRender) container.scrollTop = container.scrollHeight;
+    atBottom = isAtBottom(container);
   });
 
   function isAtBottom(element: HTMLElement): boolean {

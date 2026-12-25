@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Effect } from "effect";
+  import { LoadError } from "@kenn-io/kit-ui";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
   import { renderMarkdownEffect, renderMarkdownSync } from "../../utils/markdown.js";
-  import ReviewLoadError from "./ReviewLoadError.svelte";
   interface Props {
     /** Review markdown to render instead of the selected local review. */
     output?: string;
@@ -46,7 +46,10 @@
 {#if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
 {:else if loadFailure}
-  <ReviewLoadError />
+  <LoadError
+    title={loadFailure}
+    onretry={() => stores.roborevReview?.loadReview(stores.roborevReview.getSelectedJobId()!)}
+  />
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}
   <div class="review-pending">
     Review in progress...

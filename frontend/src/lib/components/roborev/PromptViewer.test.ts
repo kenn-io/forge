@@ -22,7 +22,7 @@ describe("PromptViewer", () => {
   it("offers Try again when the review failed to load", async () => {
     render(PromptViewer);
 
-    expect(screen.getByRole("alert").textContent).toContain("Failed to load review");
+    expect(screen.getByText("Failed to load review")).toBeTruthy();
     expect(screen.queryByText("No prompt available.")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(loadReview).toHaveBeenCalledWith(42);

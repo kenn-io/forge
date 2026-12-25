@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { STORES_KEY } from "../../context.js";
 import ResponseList from "./ResponseList.svelte";
@@ -15,16 +16,20 @@ describe("Roborev comment box", () => {
     localStorage.clear();
   });
 
-  // The drawer removes this box on the Log and Prompt tabs and mounts it again on Review.
+  const selected = new SvelteMap<"job", number>();
+
+  // The drawer removes this box on the Log and Prompt tabs and mounts it again on
+  // Review. It keeps the box when another job is selected.
   function openReview(jobId: number, addComment = vi.fn()) {
     cleanup();
+    selected.set("job", jobId);
     render(ResponseList, {
       context: new Map([
         [
           STORES_KEY,
           {
             roborevReview: {
-              getSelectedJobId: () => jobId,
+              getSelectedJobId: () => selected.get("job"),
               getResponses: () => [],
               isClosed: () => false,
               addComment,
@@ -40,18 +45,20 @@ describe("Roborev comment box", () => {
   const type = (value: string) => fireEvent.input(box(), { target: { value } });
   const send = () => fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 
-  it("keeps each job's unsent text when the box is removed or another job is opened", async () => {
-    openReview(7);
+  it("keeps each job's unsent text when another job is selected or the box is removed", async () => {
+    const addComment = openReview(7);
     await type("about job 7");
 
-    openReview(8);
-    expect(box().value).toBe("");
+    selected.set("job", 8);
+    await waitFor(() => expect(box().value).toBe(""));
     await type("about job 8");
+    selected.set("job", 7);
+    await waitFor(() => expect(box().value).toBe("about job 7"));
 
-    openReview(7);
-    expect(box().value).toBe("about job 7");
-    openReview(8);
+    openReview(8, addComment);
     expect(box().value).toBe("about job 8");
+    await send();
+    expect(addComment).toHaveBeenCalledExactlyOnceWith(8, "about job 8", expect.anything());
   });
 
   it("puts a failed comment back and clears a sent one, even if the box was removed meanwhile", async () => {

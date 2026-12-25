@@ -51,20 +51,21 @@ type Report struct {
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
 	// ApprovalAgentIDs are the subagents whose permission prompts may still be
-	// open. A subagent's next tool call or result answers its prompt; a denied
-	// call has no result.
+	// open. A subagent's next tool call or result answers its prompt, except a
+	// question; a denied call has no result.
 	ApprovalAgentIDs []string  `json:"approval_agent_ids,omitempty"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // trackApproval applies a subagent's permission prompt, or what follows its
 // answer, and reports whether the report changed. The session keeps awaiting
-// approval until every prompting subagent has carried on.
+// approval until every prompting subagent has carried on. A subagent can't
+// take over a main-agent prompt or question.
 func (r *Report) trackApproval(agentID string, state State, now time.Time) bool {
 	i := slices.Index(r.ApprovalAgentIDs, agentID)
 	switch {
-	case i < 0 && (state != StateApproval || r.State == StateApproval && len(r.ApprovalAgentIDs) == 0):
-		return false // no prompt to answer, or the main agent's is open
+	case state == StateInput || i < 0 && (state != StateApproval || (r.State == StateApproval || r.State == StateInput) && len(r.ApprovalAgentIDs) == 0):
+		return false // a subagent's question, no prompt to answer, or the main agent is waiting
 	case state == StateApproval:
 		if i < 0 {
 			r.ApprovalAgentIDs = append(r.ApprovalAgentIDs, agentID)
@@ -236,8 +237,8 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			return nil
 		}
 		report.ApprovalAgentIDs = previous.ApprovalAgentIDs
-		// A main-agent request takes over; an ended turn drops denied prompts.
-		if hook.HookEventName == "PermissionRequest" || state == StateDone {
+		// A main-agent request or question takes over; an ended turn drops denied prompts.
+		if hook.HookEventName == "PermissionRequest" || state == StateInput || state == StateDone {
 			report.ApprovalAgentIDs = nil
 		}
 		report.UpdatedAt = s.now().UTC()

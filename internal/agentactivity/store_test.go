@@ -390,6 +390,42 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	assert.Equal(StateApproval, report("PostToolUse", "b"))
 }
 
+// A main-agent question stays open whatever a subagent does, and a subagent's
+// own question leaves its denied prompt tracked.
+func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	report := func(event, agentID, tool string) State {
+		reportAgentHook(t, store, "claude", "runtime", map[string]any{
+			"session_id": "chat", "cwd": workspace,
+			"hook_event_name": event, "agent_id": agentID, "tool_name": tool,
+			"notification_type": "permission_prompt",
+		})
+		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+		require.True(ok)
+		return snapshot.State
+	}
+
+	report("UserPromptSubmit", "", "")
+	report("PermissionRequest", "a", "Bash")
+	assert.Equal(StateApproval, report("PreToolUse", "a", "AskUserQuestion"))
+	assert.Equal(StateWorking, report("PostToolUse", "a", "AskUserQuestion"))
+
+	report("PreToolUse", "", "AskUserQuestion")
+	assert.Equal(StateInput, report("PermissionRequest", "a", "Bash"))
+	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
+
+	report("UserPromptSubmit", "", "")
+	report("PermissionRequest", "a", "Bash")
+	assert.Equal(StateInput, report("PreToolUse", "", "AskUserQuestion"))
+	// The subagent's permission notice arrives late.
+	assert.Equal(StateApproval, report("Notification", "", ""))
+	assert.Equal(StateApproval, report("PostToolUse", "a", "Bash"))
+}
+
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

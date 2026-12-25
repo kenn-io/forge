@@ -525,6 +525,46 @@ func TestLoadOrCreateRejectsBlankDataDirOverrideBeforeLegacyMove(t *testing.T) {
 	assert.NoFileExists(filepath.Join(sourceDir, forgeDatabaseFile))
 }
 
+func TestLoadOrCreateUsesDataDirOverrideWhenConfiguredDirCannotResolve(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	configPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(os.WriteFile(configPath, []byte("data_dir = \"~/state\"\n"), 0o600))
+	overrideDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(err)
+	t.Setenv("HOME", "")
+	t.Setenv("KENN_FORGE_HOME", "")
+	t.Setenv("KENN_FORGE_DATA_DIR", overrideDir)
+	t.Chdir(t.TempDir())
+
+	cfg, err := LoadOrCreate(configPath)
+	require.NoError(err)
+
+	assert.Equal(overrideDir, cfg.DataDir)
+}
+
+func TestLoadOrCreateMovesLegacyDefaultDatabaseWhenConfiguredDirCannotResolve(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	overrideDir := t.TempDir()
+	// Without a home folder the default config and old database sit under cwd.
+	t.Setenv("HOME", "")
+	t.Setenv("KENN_FORGE_HOME", "")
+	t.Setenv("KENN_FORGE_DATA_DIR", overrideDir)
+	t.Chdir(t.TempDir())
+	oldHome := filepath.Join(".config", "middleman")
+	require.NoError(os.MkdirAll(filepath.Dir(DefaultConfigPath()), 0o700))
+	require.NoError(os.WriteFile(DefaultConfigPath(), []byte("data_dir = \"~/state\"\n"), 0o600))
+	require.NoError(os.MkdirAll(oldHome, 0o700))
+	require.NoError(os.WriteFile(filepath.Join(oldHome, legacyDatabaseFile), []byte("database"), 0o600))
+
+	_, err := LoadOrCreate(DefaultConfigPath())
+	require.NoError(err)
+
+	assert.FileExists(filepath.Join(overrideDir, forgeDatabaseFile))
+	assert.NoFileExists(filepath.Join(oldHome, legacyDatabaseFile))
+}
+
 func TestLoadOrCreateRefusesDatabaseMoveWhileMiddlemanDaemonIsActive(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

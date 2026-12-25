@@ -9,7 +9,7 @@ export const ROBOREV_PR_COMMENT_MARKER = "<!-- roborev-pr-comment -->";
 
 // Job types that produce a review of code. Fix, task, insights, compact, and
 // classify jobs run on the same branch but are not reviews.
-const REVIEW_JOB_TYPES = new Set(["review", "range", "dirty", "synthesis"]);
+export const REVIEW_JOB_TYPES = new Set(["review", "range", "dirty", "synthesis"]);
 
 export type RoborevVerdict = "findings" | "clean" | "running" | "failed" | "unknown";
 export type RoborevReviewState = "current" | "superseded" | "addressed";
@@ -142,14 +142,9 @@ export function findProviderEntry(
   return null;
 }
 
-/** Whether a local roborev job belongs on the timeline. */
-export function isReviewJob(job: ReviewJob): boolean {
-  return REVIEW_JOB_TYPES.has(job.job_type);
-}
-
 /** Maps a local roborev job to a timeline entry, or null when the job is not a review. */
 export function localReviewEntry(job: ReviewJob, headSha: string): LocalTimelineEntry | null {
-  if (!isReviewJob(job)) return null;
+  if (!REVIEW_JOB_TYPES.has(job.job_type)) return null;
   const commit = jobCommit(job);
   return {
     source: "local",

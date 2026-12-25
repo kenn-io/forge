@@ -4,8 +4,10 @@ import { createRoborevClient } from "../../api/roborev/client.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import { configuredRoborevBasePath } from "../../api/runtime-base.js";
 import type { AppExecution, AppRuntime } from "../../app/runtime.js";
+import { REVIEW_JOB_TYPES } from "../../components/roborev/pr-review-timeline.js";
 import type { StoreInstances } from "../../types.js";
 import { createDaemonStore } from "./daemon.svelte.js";
+import { followRoborevReviews } from "./follow-reviews.svelte.js";
 import { createJobsStore } from "./jobs.svelte.js";
 import { createLogStore } from "./log.svelte.js";
 import { resolveRoborevRepoRoot } from "./resolve-repo.js";
@@ -42,7 +44,6 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
   // The open review is held by key so the drawer shows the comment's latest version.
   let openProviderKey = $state<string | null>(null);
   let panelShown = $state(false);
-  let refreshCount = $state(0);
   let execution: AppExecution<void, never> | null = null;
   let loadedWorkspaceId: string | null | undefined;
 
@@ -64,6 +65,21 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     roborevLog: log,
     roborevDaemon: daemon,
   };
+
+  const getLocalJobs = (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []);
+  const rereadSelectedReview = followRoborevReviews({
+    runtime,
+    jobs,
+    review,
+    owner,
+    baseUrl,
+    // The reviews on screen: the panel's list, or only the open drawer's review once the panel closes.
+    listedJobs: () =>
+      getLocalJobs().filter(
+        (job) => REVIEW_JOB_TYPES.has(job.job_type) && (panelShown || job.id === jobs.getSelectedJobId()),
+      ),
+    isRefreshing: () => loading,
+  });
 
   const loadLocalJobs = (workspaceId: string) =>
     Effect.gen(function* () {
@@ -106,7 +122,7 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
           }
           localLoaded = result.kind === "jobs";
           // The open review may have finished since it loaded; its row and the drawer must agree.
-          if (localLoaded) refreshCount += 1;
+          if (localLoaded) rereadSelectedReview();
           unavailable = result.kind === "unavailable" ? result.reason : null;
         });
       }).pipe(
@@ -168,22 +184,13 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     );
   }
 
-  const getLocalJobs = (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []);
-
   return {
     stores,
     review,
-    jobs,
-    baseUrl,
-    owner,
     getLocalJobs,
-    /** The local reviews on screen: the panel's list, or only the open drawer's review. */
-    getWatchedJobs: (): ReviewJob[] =>
-      panelShown ? getLocalJobs() : getLocalJobs().filter((job) => job.id === jobs.getSelectedJobId()),
     setPanelShown: (shown: boolean) => {
       panelShown = shown;
     },
-    getRefreshCount: () => refreshCount,
     isLoading: () => loading,
     getLoadError: () => loadError,
     getUnavailable: () => unavailable,

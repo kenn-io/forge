@@ -1,15 +1,12 @@
 <script lang="ts">
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { BottomDock, Chip } from "@kenn-io/kit-ui";
-  import { untrack } from "svelte";
-  import { getAppRuntime } from "../../app/runtime-context.js";
   import type { PRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
-  import { followRoborevReviews } from "../../stores/roborev/follow-reviews.svelte.js";
   import SidebarStoreScope from "../workspace/SidebarStoreScope.svelte";
   import ReviewContent from "./ReviewContent.svelte";
   import ReviewDrawer from "./ReviewDrawer.svelte";
   import type { PREvent } from "../../api/types.js";
-  import { findProviderEntry, isReviewJob, roborevVerdictLabel, roborevVerdictTone } from "./pr-review-timeline.js";
+  import { findProviderEntry, roborevVerdictLabel, roborevVerdictTone } from "./pr-review-timeline.js";
 
   interface Props {
     timeline: PRRoborevTimeline;
@@ -18,7 +15,6 @@
   }
 
   let { timeline, events, headSha }: Props = $props();
-  const runtime = getAppRuntime();
   let drawerTab = $state<"review" | "log" | "prompt">("review");
   const providerEntry = $derived.by(() => {
     const key = timeline.getOpenProviderKey();
@@ -29,18 +25,6 @@
     timeline.review.setSelectedJobId(timeline.getSelectedJobId());
     drawerTab = "review";
   });
-  // This stays mounted while the panel is closed, so an open drawer keeps following its review.
-  untrack(() => followRoborevReviews({
-    runtime,
-    jobs: timeline.jobs,
-    review: timeline.review,
-    owner: timeline.owner,
-    baseUrl: timeline.baseUrl,
-    // Fix and task jobs are not on the timeline, so they are not worth watching.
-    listedJobs: () => timeline.getWatchedJobs().filter(isReviewJob),
-    isRefreshing: () => timeline.isLoading(),
-    refreshCount: () => timeline.getRefreshCount(),
-  }));
 </script>
 
 <SidebarStoreScope stores={timeline.stores}>

@@ -44,7 +44,6 @@
   let resolutionError = $state<string | null>(null);
   let loading = $state(true);
   let refreshToken = $state(0);
-  let refreshedCount = $state(0);
   let drawerTab = $state<"review" | "log" | "prompt">("review");
 
   function refresh(): void {
@@ -76,8 +75,8 @@
           jobs.setRepoBranchFilter(jobs.getFilterRepo(), branch);
         }
         yield* jobs.loadJobsEffect();
-        // Refresh reads the selected review again, whatever its status.
-        yield* Effect.sync(() => { refreshedCount += 1; });
+        // Refresh reads the selected review again once loading ends, whatever its status.
+        yield* Effect.sync(rereadSelectedReview);
       }).pipe(
         Effect.catch(() => Effect.sync(() => {
           // Keep reviews already on screen when a later refresh fails.
@@ -97,12 +96,11 @@
     drawerTab = "review";
   });
 
-  followRoborevReviews({
+  const rereadSelectedReview = followRoborevReviews({
     runtime, jobs, review, owner,
     baseUrl: untrack(() => roborevBaseUrl),
     listedJobs: () => jobs.getVisibleJobs(),
     isRefreshing: () => loading,
-    refreshCount: () => refreshedCount,
   });
 
   const activeJobs = $derived(

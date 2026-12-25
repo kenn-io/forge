@@ -14,30 +14,30 @@ export interface FollowRoborevReviewsOptions {
   /** The jobs on screen; the daemon is watched only while one can still change. */
   listedJobs: () => ReadonlyArray<RoborevModels.ReviewJob>;
   isRefreshing: () => boolean;
-  /** Counts refreshes of the job list, each of which reads the selected review again. */
-  refreshCount: () => number;
 }
 
-/** Keeps listed local reviews and the selected one current. Call while a component initializes. */
-export function followRoborevReviews(opts: FollowRoborevReviewsOptions): void {
+/**
+ * Keeps listed local reviews and the selected one current. Call while a component initializes.
+ * Returns a function that a refresh calls to read the selected review again once it ends.
+ */
+export function followRoborevReviews(opts: FollowRoborevReviewsOptions): () => void {
   const { runtime, jobs, review, owner, baseUrl } = opts;
 
   // Load a newly selected review, and reload it when its row's status changes so a finished
   // review replaces the pending one. A row leaving the list counts only while its job was active,
   // and a status change during a refresh waits for the refresh's own reload.
-  let loaded: { id: number; status: string | undefined; refresh: number } | undefined;
+  let loaded: { id: number; status: string | undefined } | undefined;
   $effect(() => {
     const id = jobs.getSelectedJobId();
     const status = selectedJobRow(jobs)?.status;
-    const refresh = opts.refreshCount();
     const refreshing = opts.isRefreshing();
     if (id === undefined) {
       loaded = undefined;
       return;
     }
     const unchanged = status === loaded?.status || (status === undefined && !isActiveStatus(loaded?.status));
-    if (loaded?.id === id && loaded.refresh === refresh && (refreshing || unchanged)) return;
-    loaded = { id, status, refresh };
+    if (loaded?.id === id && (refreshing || unchanged)) return;
+    loaded = { id, status };
     // No teardown: the workflow replaces an earlier load, and deselecting stops it.
     untrack(() =>
       runtime.runCommand(review.loadReviewEffect(id), {
@@ -55,4 +55,8 @@ export function followRoborevReviews(opts: FollowRoborevReviewsOptions): void {
     const lease = untrack(() => jobs.connectEventStream(baseUrl));
     return () => jobs.disconnectEventStream(lease);
   });
+
+  return () => {
+    loaded = undefined;
+  };
 }

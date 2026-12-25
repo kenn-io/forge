@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
-	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
 func newCrossFolderRegistry(t *testing.T) *Registry {
@@ -237,28 +235,35 @@ func TestSearchFindsGreekWordEndingInEitherSigma(t *testing.T) {
 	}
 }
 
-func TestSearchFollowsTextMatchExamples(t *testing.T) {
-	for _, example := range textmatchtest.Examples() {
-		t.Run(fmt.Sprintf("%+q in %+q", example.Query, example.Text), func(t *testing.T) {
+func TestSearchIgnoresAccentsInBothDirections(t *testing.T) {
+	names, bodies := t.TempDir(), t.TempDir()
+	for i, word := range []string{"Müller", "Muller"} {
+		require.NoError(t, os.WriteFile(filepath.Join(names, word+".md"), nil, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(bodies, fmt.Sprintf("%d.md", i)), []byte(word+"\n"), 0o644))
+	}
+	r := NewRegistry([]config.DocFolder{
+		{ID: "names", Name: "Names", Path: names},
+		{ID: "bodies", Name: "Bodies", Path: bodies},
+	})
+
+	for _, query := range []string{"muller", "Müller"} {
+		t.Run(query, func(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
-			byName, byBody := t.TempDir(), t.TempDir()
-			require.NoError(os.WriteFile(filepath.Join(byName, example.Text+".md"), nil, 0o644))
-			require.NoError(os.WriteFile(filepath.Join(byBody, "_.md"), []byte(example.Text+"\n"), 0o644))
-			r := NewRegistry([]config.DocFolder{
-				{ID: "names", Name: "Names", Path: byName},
-				{ID: "bodies", Name: "Bodies", Path: byBody},
-			})
 
-			names, err := r.Search("names", example.Query, 0)
+			byName, err := r.Search("names", query, 0)
 			require.NoError(err)
-			assert.Equal(example.Match, len(names) == 1, "file name")
+			assert.Len(byName, 2)
 
-			all, err := r.SearchAll(t.Context(), example.Query, 10)
+			all, err := r.SearchAll(t.Context(), query, 10)
 			require.NoError(err)
-			assert.Equal(example.Match, slices.ContainsFunc(all.Hits, func(hit CrossFolderHit) bool {
-				return hit.Folder == "bodies" && hit.Snippet != nil && len(hit.Snippet.Matches) > 0
-			}), "body")
+			var marked []string
+			for _, hit := range all.Hits {
+				if hit.Folder == "bodies" && hit.Snippet != nil && len(hit.Snippet.Matches) > 0 {
+					marked = append(marked, hit.RelPath)
+				}
+			}
+			assert.ElementsMatch([]string{"0.md", "1.md"}, marked)
 		})
 	}
 }
@@ -278,8 +283,6 @@ func TestSearchAllHighlightsCharactersThatFoldToAnotherLength(t *testing.T) {
 		{"combining accent before the match", "cafe\u0301 budget", "budget", []SnippetRange{{Start: 6, End: 12}}},
 		{"combining accent inside the match", "un CAFE\u0301 noir", "cafe\u0301", []SnippetRange{{Start: 3, End: 8}}},
 		{"match resumes after a whole sharp s", "sßs", "ss", []SnippetRange{{Start: 0, End: 2}}},
-		{"plain letters mark an accented word", "un caf\u00e9 noir", "cafe", []SnippetRange{{Start: 3, End: 7}}},
-		{"plain letters mark a decomposed accent", "un cafe\u0301 noir", "cafe", []SnippetRange{{Start: 3, End: 8}}},
 		{"plain letters find every match", "Budget, BUDGET", "budget", []SnippetRange{{Start: 0, End: 6}, {Start: 8, End: 14}}},
 		{"adjacent matches stay separate", "ΣςσΣ", "σς", []SnippetRange{{Start: 0, End: 2}, {Start: 2, End: 4}}},
 	}

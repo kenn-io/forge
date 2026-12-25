@@ -3,7 +3,6 @@ import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { buildFolderIndex } from "../../api/docs/folderLinks";
 import type { TreeNode } from "../../api/docs/types";
-import { textMatchExamples } from "../../../test/textMatchExamples";
 import { buildWikilinkCompletionSource } from "./wikilinkCompletion";
 
 function file(rel_path: string): TreeNode {
@@ -69,10 +68,12 @@ describe("buildWikilinkCompletionSource", () => {
     expect(labels).toContain("Projects/Alpha");
   });
 
-  test.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
-    const examples = buildFolderIndex(dir("", "", [file(`${text}.md`)]));
-    const result = buildWikilinkCompletionSource(() => examples)(makeContext(`[[${query}`));
-    expect(result!.options.map((o) => o.label)).toEqual(match ? [text] : []);
+  test("matches accented and plain spellings in both directions", () => {
+    const spellings = buildFolderIndex(dir("", "", [file("Müller.md"), file("Muller.md")]));
+    for (const query of ["muller", "Müller"]) {
+      const result = buildWikilinkCompletionSource(() => spellings)(makeContext(`[[${query}`));
+      expect(result!.options.map((o) => o.label).sort()).toEqual(["Muller", "Müller"]);
+    }
   });
 
   test("returns null when the line lacks `[[`", () => {

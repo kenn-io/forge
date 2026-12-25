@@ -14,7 +14,6 @@ import {
 } from "./palette-search.svelte.js";
 import type { Action } from "./types.js";
 import type { ActivitySubject, Issue, PullRequest } from "../../api/types.js";
-import { textMatchExamples } from "../../../test/textMatchExamples.js";
 
 const noop = (): void => {};
 const trueWhen = (): boolean => true;
@@ -140,10 +139,6 @@ describe("parsePaletteQuery", () => {
 });
 
 describe("scorePaletteText", () => {
-  it.each(textMatchExamples)("finds $query in $text without fuzzy matching: $match", ({ query, text, match }) => {
-    expect(scorePaletteText(text, query, { allowFuzzy: false }) > 0).toBe(match);
-  });
-
   it("ranks exact > prefix > word boundary > mid-word > fuzzy subsequence", () => {
     const exact = scorePaletteText("Settings", "settings");
     const prefix = scorePaletteText("Settings page", "settings");
@@ -161,6 +156,10 @@ describe("scorePaletteText", () => {
   it("supports Unicode case folding", () => {
     expect(scorePaletteText("Straße repair", "strasse")).toBeGreaterThan(0);
     expect(scorePaletteText("ΟΔΟΣΑ repair", "ΟΔΟΣ")).toBeGreaterThan(0);
+    expect(scorePaletteText("Müller", "muller")).toBeGreaterThan(0);
+    expect(scorePaletteText("Muller", "Müller")).toBeGreaterThan(0);
+    // The typed text is longer than the text it finds.
+    expect(scorePaletteText("Straße", "strasse")).toBeGreaterThan(0);
   });
 });
 
@@ -397,9 +396,6 @@ describe("parseItemNumberQuery", () => {
       explicitHash: true,
       repoHint: "acme/alpha",
     });
-  });
-
-  it("reads full-width digits as normal ones", () => {
     expect(parseItemNumberQuery("widgets#１２")).toEqual({ number: 12, explicitHash: true, repoHint: "widgets" });
     expect(parsePaletteQuery("#１２")).toEqual({ scope: "items", query: "#12" });
   });

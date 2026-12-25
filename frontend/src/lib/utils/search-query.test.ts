@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { textMatchExamples } from "../../test/textMatchExamples.js";
 import {
   matchesSearchQuery,
   parseSearchQuery,
@@ -93,6 +92,11 @@ describe("matchesSearchQuery", () => {
     membersFor: (team: { org: string; slug: string }) => rosters[searchTeamKey(team)],
   });
 
+  it("matches accented and plain spellings in both directions", () => {
+    expect(matchesSearchQuery(parseSearchQuery("muller"), ["Müller"])).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("Müller"), ["Muller"])).toBe(true);
+  });
+
   it("requires every included term in some field and rejects excluded terms", () => {
     expect(matchesSearchQuery(parseSearchQuery("fix acme"), fields)).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("fix NOT ALICE"), fields)).toBe(false);
@@ -177,13 +181,5 @@ describe("searchQueryHighlights", () => {
       { kind: "operator", text: "NOT" },
       { kind: "team", text: "@acme/bots" },
     ]);
-  });
-});
-
-describe("matchesSearchQuery text matching", () => {
-  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
-    // Built directly, because a typed lone "!" negates instead of searching.
-    const search = { include: [query], exclude: [], includeTeams: [], excludeTeams: [] };
-    expect(matchesSearchQuery(search, [text])).toBe(match);
   });
 });

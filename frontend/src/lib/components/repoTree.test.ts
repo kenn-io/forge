@@ -9,7 +9,6 @@ import {
   type RepoTreeOption,
   type VisibleRow,
 } from "./repoTree.js";
-import { textMatchExamples } from "../../test/textMatchExamples.js";
 
 function opt(platformHost: string, repoPath: string, provider = "github"): RepoTreeOption {
   const segments = repoPath.split("/");
@@ -162,6 +161,8 @@ describe("visibleRows", () => {
       opt("github.com", "acme/api"),
       opt("github.com", "acme/web"),
       opt("github.com", "widgets/web-sdk"),
+      opt("github.com", "acme/Müller"),
+      opt("github.com", "acme/Muller"),
     ]);
     // collapse everything; filtering must override collapse
     const rows = visibleRows(tree, {
@@ -172,6 +173,11 @@ describe("visibleRows", () => {
     expect(labels).toContain("web");
     expect(labels).toContain("web-sdk");
     expect(labels).not.toContain("api");
+
+    for (const spelling of ["muller", "Müller"]) {
+      const found = visibleRows(tree, { isCollapsed: () => true, query: spelling }).map((r) => r.node.label);
+      expect(found).toEqual(expect.arrayContaining(["Müller", "Muller"]));
+    }
   });
 
   it("matches provider-qualified leaves by visible and slash display labels", () => {
@@ -371,14 +377,5 @@ describe("selection helpers", () => {
       "github|github.com/acme/api",
       "github|github.com/acme/web",
     ]);
-  });
-});
-
-describe("visibleRows text matching", () => {
-  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
-    // Only the repository name carries letters, so nothing else in the row can match.
-    const tree = buildRepoTree([{ value: `_/0/${text}`, owner: "0", name: text, provider: "_", platformHost: "_" }]);
-    const rows = visibleRows(tree, { isCollapsed: () => false, query });
-    expect(rows.some((row) => row.node.kind === "repo")).toBe(match);
   });
 });

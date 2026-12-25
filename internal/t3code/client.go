@@ -881,7 +881,11 @@ func (c *Client) ManagedWorktreePath(ctx context.Context, projectID, fromPath, b
 	// branch: two branches that share a prefix must not share a folder.
 	prefix := textcut.PrefixBytes(strings.ReplaceAll(branch, "/", "-"), 23)
 	sum := sha256.Sum256([]byte(filepath.Clean(fromPath) + "\x00" + branch))
-	base := filepath.Join(home, "worktrees", filepath.Base(root), prefix+"-"+hex.EncodeToString(sum[:8]))
+	name := hex.EncodeToString(sum[:8])
+	if prefix != "" { // the branch's first character alone can be over the cut
+		name = prefix + "-" + name
+	}
+	base := filepath.Join(home, "worktrees", filepath.Base(root), name)
 	target := base
 	for n := 2; ; n++ {
 		_, err := os.Lstat(target)

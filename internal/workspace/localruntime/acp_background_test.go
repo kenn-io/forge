@@ -381,6 +381,11 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 	cron := func(recurring bool) func(*testing.T, *ACP) {
 		return job("job", time.Hour, 24*time.Hour, recurring)
 	}
+	// ageless is a repeating job from a Claude that reports no maxAgeMs.
+	ageless := func(t *testing.T, agent *ACP) {
+		t.Helper()
+		acpToolResult(t, agent, "CronCreate", map[string]any{"id": "job", "recurring": true, "nextFireAt": acpIn(time.Hour)})
+	}
 	// turn is one Claude starts by itself.
 	turn := func(t *testing.T, agent *ACP) {
 		t.Helper()
@@ -426,6 +431,8 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 		{"a recurring job past twice its age", []func(*testing.T, *ACP){cron(true), after(49 * time.Hour)}, false},
 		{"a recurring job first run after twice its age", []func(*testing.T, *ACP){job("job", 72*time.Hour, 24*time.Hour, true), after(60 * time.Hour)}, true},
 		{"a recurring job with no end", []func(*testing.T, *ACP){job("job", time.Hour, 0, true), after(30 * 24 * time.Hour), turn}, true},
+		{"a recurring job with no reported age before twice 7 days", []func(*testing.T, *ACP){ageless, after(13 * 24 * time.Hour)}, true},
+		{"a recurring job with no reported age past twice 7 days", []func(*testing.T, *ACP){ageless, after(15 * 24 * time.Hour)}, false},
 		{"a one-shot job that just ran", []func(*testing.T, *ACP){cron(false), after(time.Hour), turn}, true},
 		{"a one-shot job that ran, past the slack", []func(*testing.T, *ACP){cron(false), after(time.Hour), turn, after(acpWakeupSlack)}, false},
 	}

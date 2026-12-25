@@ -1,6 +1,7 @@
 package localruntime
 
 import (
+	"cmp"
 	"maps"
 	"time"
 
@@ -87,6 +88,10 @@ func backgroundTaskID(meta map[string]any) string {
 // also starts turns for other reasons, such as a background command ending.
 const acpWakeupSlack = 5 * time.Minute
 
+// claudeCronMaxAge is when Claude ends a repeating job if its result has no
+// maxAgeMs, as before claude-agent-sdk 0.3.330.
+const claudeCronMaxAge = 7 * 24 * time.Hour
+
 // trackWakeupLocked follows Claude's scheduled prompts through its tool
 // results. A ScheduleWakeup result has no ID and each replaces the last, so it
 // is kept under the empty ID. A denied call and a progress report carry a
@@ -108,10 +113,10 @@ func (a *ACP) trackWakeupLocked(meta map[string]any) {
 		at, _ := response["nextFireAt"].(float64)
 		due := time.UnixMilli(int64(at))
 		if recurring, _ := response["recurring"].(bool); recurring {
-			// A job's last fire follows maxAgeMs, so keep it twice that long; 0 never ends.
-			if maxAge, _ := response["maxAgeMs"].(float64); maxAge == 0 {
+			// A job's last fire follows its max age, so keep it twice that long; a reported 0 never ends.
+			if maxAge, ok := response["maxAgeMs"].(float64); ok && maxAge == 0 {
 				due = time.Time{}
-			} else if end := time.Now().Add(2 * time.Duration(maxAge) * time.Millisecond); end.After(due) {
+			} else if end := time.Now().Add(2 * cmp.Or(time.Duration(maxAge)*time.Millisecond, claudeCronMaxAge)); end.After(due) {
 				due = end
 			}
 		}

@@ -124,3 +124,27 @@ func TestLoadResolvesDataDirFromLinkedConfigTarget(t *testing.T) {
 
 	assert.Equal(t, want, cfg.DataDir)
 }
+
+// TestLoadResolvesDataDirFromLinkedConfigFolder protects daemon identity when a
+// folder above the config file is a link: ".." must start at the same folder for
+// the given path and the canonical one.
+func TestLoadResolvesDataDirFromLinkedConfigFolder(t *testing.T) {
+	require := require.New(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "dotfiles", "forge")
+	require.NoError(os.MkdirAll(target, 0o700))
+	require.NoError(os.WriteFile(
+		filepath.Join(target, "config.toml"), []byte("data_dir = \"../data\"\n"), 0o600,
+	))
+	link := filepath.Join(root, "forge")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cfg, err := Load(filepath.Join(link, "config.toml"))
+	require.NoError(err)
+	want, err := CanonicalDataDir(filepath.Join(root, "dotfiles", "data"))
+	require.NoError(err)
+
+	assert.Equal(t, want, cfg.DataDir)
+}

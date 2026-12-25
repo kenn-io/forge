@@ -476,18 +476,8 @@ func (s *Handlers) WorkspaceActivityResponse(
 		if (opts.OnlyBots && !bot) || (opts.HideBots && bot) {
 			continue
 		}
-		if !searchQuery.Empty() {
-			fields := []string{
-				subject.Title, subject.Author, subject.AuthorID, subject.RepoOwner + "/" + subject.RepoName,
-				subject.RepoPath + "#" + strconv.Itoa(key.ItemNumber),
-			}
-			// Excluded terms always apply to the subject's own fields; a
-			// matching provider event only satisfies the included terms.
-			included := matchedProviderEvent ||
-				(db.SearchQuery{Include: searchQuery.Include}).Matches(fields...)
-			if !included || !(db.SearchQuery{Exclude: searchQuery.Exclude}).Matches(fields...) {
-				continue
-			}
+		if !searchQuery.Empty() && !workspaceSubjectMatchesSearch(searchQuery, subject, key.ItemNumber, matchedProviderEvent) {
+			continue
 		}
 		ref := activity.Workspace
 		result = append(result, WorkspaceActivitySubjectResponse{
@@ -513,6 +503,32 @@ func (s *Handlers) WorkspaceActivityResponse(
 		return left < right
 	})
 	return result
+}
+
+func workspaceSubjectMatchesSearch(
+	searchQuery db.SearchQuery, subject db.WorkspaceSubjectMetadata, itemNumber int, matchedProviderEvent bool,
+) bool {
+	num := strconv.Itoa(itemNumber)
+	baseFields := []string{
+		subject.Title, subject.Author, subject.AuthorID,
+		subject.RepoOwner + "/" + subject.RepoName, subject.RepoPath, "#" + num,
+	}
+	repoNumFields := append(slices.Clone(baseFields), subject.RepoPath+"#"+num)
+	matchesTerm := func(term string) bool {
+		fields := baseFields
+		if db.HasHashDigit(term) {
+			fields = repoNumFields
+		}
+		return (db.SearchQuery{Include: []string{term}}).Matches(fields...)
+	}
+	if !matchedProviderEvent {
+		for _, term := range searchQuery.Include {
+			if !matchesTerm(term) {
+				return false
+			}
+		}
+	}
+	return !slices.ContainsFunc(searchQuery.Exclude, matchesTerm)
 }
 
 // workspaceSubjectMergeQueued reports an open pull request in a merge queue,

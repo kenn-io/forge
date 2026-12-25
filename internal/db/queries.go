@@ -61,8 +61,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 // ParseSearchQuery) must match none of the searched fields. Within each term,
 // the title is searched as "#{number} {title}" so substring queries can match
 // the number, the title, or both at once (e.g. "278" hits "#278 fix bug").
-// Author, repository owner/name, and "{repo_path}#{number}" (which also covers
-// bare repository path queries) are matched separately. Labels are matched
+// Author, repository owner/name, and repository path (plus
+// "{repo_path}#{number}" for terms containing "#" followed by a digit) are
+// matched separately. Labels are matched
 // by name for list aliases with item-label join tables. The alias is the table
 // alias used in the surrounding query (e.g. "p" for merge requests, "i" for
 // issues), and the repository table must be joined as alias "r".
@@ -82,8 +83,8 @@ func listSearchCondition(alias, search string) (string, []any) {
 	if alias == "i" {
 		events, parent = "forge_issue_events", "issue_id"
 	}
-	termCondition := func(_ string, contains textContains) string {
-		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", "r.repo_path || '#' || "+alias+".number", alias+".author", "r.owner", "r.name")
+	termCondition := func(term string, contains textContains) string {
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", listSearchRepoExpr(term, alias), alias+".author", "r.owner", "r.name")
 		if alias == "i" {
 			cond += " OR " + issueAssigneeMatch(contains)
 		}
@@ -108,6 +109,13 @@ func listSearchCondition(alias, search string) (string, []any) {
 		return "", nil
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", args
+}
+
+func listSearchRepoExpr(term, alias string) string {
+	if HasHashDigit(term) {
+		return "r.repo_path || '#' || " + alias + ".number"
+	}
+	return "r.repo_path"
 }
 
 func appendLimitOffset(query string, args *[]any, limit, offset int) string {

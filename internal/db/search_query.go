@@ -242,6 +242,17 @@ func (q SearchQuery) Matches(fields ...string) bool {
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
 }
 
+// HasHashDigit reports whether term contains '#' followed by an ASCII digit,
+// indicating a possible repository-qualified item reference such as "repo#12".
+func HasHashDigit(term string) bool {
+	for i := 0; i+1 < len(term); i++ {
+		if term[i] == '#' && term[i+1] >= '0' && term[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 // likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 

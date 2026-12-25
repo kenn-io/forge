@@ -2388,6 +2388,29 @@ func TestListPullRequestsFilterBySearchRepoNumber(t *testing.T) {
 	}
 }
 
+func TestListPullRequestsFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestMR(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestMR(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(12, prs[0].Number)
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(13, prs[0].Number)
+}
+
 func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparallel // subtests share the seeded pull-request database and filter fixture.
 	t.Parallel()
 	d := openTestDB(t)
@@ -3797,6 +3820,29 @@ func TestListIssuesFilterBySearchRepoNumber(t *testing.T) {
 	for _, issue := range issues {
 		assert.False(issue.RepoID == widgetRepoID && issue.Number == 12)
 	}
+}
+
+func TestListIssuesFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestIssue(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestIssue(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(12, issues[0].Number)
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(13, issues[0].Number)
 }
 
 func TestListIssuesFilterBySearchLabel(t *testing.T) {

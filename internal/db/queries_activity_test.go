@@ -4515,14 +4515,7 @@ func TestListActivityAndSubjectsSearchRepoNumber(t *testing.T) {
 
 	subjectKeys := func(search string) []string {
 		t.Helper()
-		opts := ListActivityOpts{Search: search, Limit: 50}
-		subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, 50))
-		require.NoError(err, search)
-		keys := make([]string, 0, len(subjects))
-		for _, s := range subjects {
-			keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
-		}
-		return keys
+		return activitySubjectKeys(t, d, search)
 	}
 
 	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12", "other/gadget:pr:12"}, subjectKeys("#12"))
@@ -4594,14 +4587,7 @@ func TestListActivityAndSubjectsBareRepoAndMixedTerms(t *testing.T) {
 	}
 	subjectKeys := func(search string) []string {
 		t.Helper()
-		opts := ListActivityOpts{Search: search, Limit: 50}
-		subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, 50))
-		require.NoError(err, search)
-		keys := make([]string, 0, len(subjects))
-		for _, s := range subjects {
-			keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
-		}
-		return keys
+		return activitySubjectKeys(t, d, search)
 	}
 
 	all := []string{"acme/widget:pr:12", "acme/widget:issue:13", "other/gadget:pr:20"}
@@ -4629,4 +4615,85 @@ func TestListActivityAndSubjectsBareRepoAndMixedTerms(t *testing.T) {
 	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("alpha !acme/widget#12"))
 	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("!acme/widget#12 !widget"))
 	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("!acme/widget#12 !widget"))
+}
+
+func activitySubjectKeys(t *testing.T, d *DB, search string) []string {
+	t.Helper()
+	opts := ListActivityOpts{Search: search, Limit: 50}
+	subjects, err := d.ListActivitySubjects(t.Context(), ActivitySubjectsOpts(opts, nil, 50))
+	require.NoError(t, err, search)
+	keys := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+	}
+	return keys
+}
+
+func TestListActivityAndSubjectsTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+
+	insertTestMRWithOptions(t, d, testMR(grpcRepoID, 12,
+		withMRTitle("add C# bindings"), withMRActivity(now)))
+	unrelatedPRID := insertTestMRWithOptions(t, d, testMR(grpcRepoID, 13,
+		withMRTitle("unrelated"), withMRActivity(now.Add(-time.Minute))))
+	insertTestIssueWithOptions(t, d, testIssue(grpcRepoID, 14,
+		withIssueTitle("add C# bindings"), withIssueActivity(now.Add(-2*time.Minute))))
+	unrelatedIssueID := insertTestIssueWithOptions(t, d, testIssue(grpcRepoID, 15,
+		withIssueTitle("unrelated"), withIssueActivity(now.Add(-3*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: unrelatedPRID, EventType: "issue_comment", Author: "reviewer", Body: "unrelated-comment", CreatedAt: now, DedupeKey: "grpc-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: unrelatedIssueID, EventType: "issue_comment", Author: "reviewer", Body: "unrelated-issue-comment", CreatedAt: now, DedupeKey: "grpc-iss-c"},
+	}))
+	num13, num15 := 13, 15
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-grpc-pr-13",
+			RepoOwner: "acme", RepoName: "grpc", SubjectType: "PullRequest",
+			ItemNumber: &num13, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-grpc-issue-15",
+			RepoOwner: "acme", RepoName: "grpc", SubjectType: "Issue",
+			ItemNumber: &num15, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+
+	flatKeys := func(search string) []string {
+		t.Helper()
+		items, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		seen := map[string]bool{}
+		var keys []string
+		for _, it := range items {
+			k := fmt.Sprintf("%s:%s:%d", it.RepoPath, it.ItemType, it.ItemNumber)
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+
+	assert.ElementsMatch([]string{"acme/grpc:pr:12", "acme/grpc:issue:14"}, flatKeys("c#"))
+	assert.ElementsMatch([]string{"acme/grpc:pr:13", "acme/grpc:issue:15"}, flatKeys("!c#"))
+
+	assert.ElementsMatch([]string{"acme/grpc:pr:12", "acme/grpc:issue:14"}, activitySubjectKeys(t, d, "c#"))
+	assert.ElementsMatch([]string{"acme/grpc:pr:13", "acme/grpc:issue:15"}, activitySubjectKeys(t, d, "!c#"))
+
+	assert.Empty(activitySubjectKeys(t, d, "c# unrelated-comment"))
+	assert.Empty(activitySubjectKeys(t, d, "c# unrelated-issue-comment"))
+	assert.Empty(activitySubjectKeys(t, d, "c# review_requested"))
+	assert.Empty(activitySubjectKeys(t, d, "c# mention"))
 }

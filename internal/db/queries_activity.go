@@ -220,7 +220,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	}
 	if cond, condArgs := searchText.sqlCondition(func(term string, contains textContains) string {
 		itemMatch := contains("'#' || item_number || ' ' || item_title")
-		if strings.Contains(term, "#") {
+		if HasHashDigit(term) {
 			itemMatch = "(" + itemMatch + " OR " + contains("repo_path || '#' || item_number") + ")"
 		}
 		return "(item_type IN ('pr', 'issue') AND " + itemMatch + ") OR " +
@@ -1066,7 +1066,7 @@ func queryActivitySubjects(
 	if len(searchQuery.Exclude) > 0 {
 		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(term string, contains textContains) string {
 			cond := contains("'#' || item_number || ' ' || item_title", "item_title", "item_author", displayAccount("unified", "unified.item_author"))
-			if strings.Contains(term, "#") {
+			if HasHashDigit(term) {
 				cond += " OR " + contains("repo_path || '#' || item_number")
 			}
 			return cond + " OR " + activityAssigneeMatch(contains)
@@ -1310,7 +1310,7 @@ func activitySubjectArmSearchCondition(
 	}
 	subjectTerm := func(term string, contains textContains) string {
 		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author", displayAccount("r", alias+".author"))
-		if strings.Contains(term, "#") {
+		if HasHashDigit(term) {
 			cond += " OR " + contains("r.repo_path || '#' || "+alias+".number")
 		}
 		return cond + assigneeTerm(contains)
@@ -1396,7 +1396,7 @@ func activitySubjectArmSearchCondition(
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
 		if cond, condArgs := eventSearch.sqlCondition(func(term string, contains textContains) string {
 			cond := contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor))
-			if strings.Contains(term, "#") {
+			if HasHashDigit(term) {
 				cond += " OR " + contains("r.repo_path || '#' || "+alias+".number")
 			}
 			return cond + assigneeTerm(contains)

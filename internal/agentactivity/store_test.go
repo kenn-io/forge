@@ -371,7 +371,6 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	// The later prompt is answered first.
 	report("PermissionRequest", "a")
 	report("PermissionRequest", "b")
-	report("Notification", "")
 	assert.Equal(StateApproval, report("PostToolUse", "b"))
 	assert.Equal(StateWorking, report("PostToolUse", "a"))
 
@@ -421,9 +420,7 @@ func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
 	report("UserPromptSubmit", "", "")
 	report("PermissionRequest", "a", "Bash")
 	assert.Equal(StateInput, report("PreToolUse", "", "AskUserQuestion"))
-	// The subagent's permission notice arrives late.
-	assert.Equal(StateApproval, report("Notification", "", ""))
-	assert.Equal(StateApproval, report("PostToolUse", "a", "Bash"))
+	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
 }
 
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {

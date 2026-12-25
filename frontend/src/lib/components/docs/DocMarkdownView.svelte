@@ -65,8 +65,8 @@
   // theirs load, inside the `pre` elements on the page: replacing one would
   // break `{@html}`, which tracks its first and last nodes.
   $effect(() => {
-    void html;
-    if (!container?.querySelector("pre:not(.shiki) > code")) return;
+    void [html, source]; // a new fence language can leave the HTML the same
+    if (!container?.querySelector("pre > code")) return;
     const execution = untrack(() =>
       runtime.runCommand(
         Effect.tryPromise(() => renderHighlightedDocsMarkdown(source, options)).pipe(

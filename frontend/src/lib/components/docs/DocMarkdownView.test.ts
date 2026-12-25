@@ -108,6 +108,19 @@ describe("DocMarkdownView", () => {
     expect(onState).toHaveBeenLastCalledWith(expect.objectContaining({ activeId: "bottom" }));
   });
 
+  test("recolors code when only its fence language changes", async () => {
+    const source = (language: string) => `\`\`\`${language}\nx = 1 # note\n\`\`\``;
+    const { container, rerender } = renderMarkdownView({ source: source("nolang"), options: options() });
+    const colored = () => container.querySelector("pre.shiki > code")?.innerHTML;
+
+    await rerender({ componentProps: { source: source("python"), options: options() } });
+    await vi.waitFor(() => expect(colored()).toBeDefined());
+    const python = colored();
+
+    await rerender({ componentProps: { source: source("lua"), options: options() } });
+    await vi.waitFor(() => expect(colored()).not.toBe(python));
+  });
+
   test("strips dangerous raw HTML", () => {
     const { container } = renderMarkdownView({
       source: 'Before <img src=x onerror="alert(1)"><script>alert(1)</script> after',

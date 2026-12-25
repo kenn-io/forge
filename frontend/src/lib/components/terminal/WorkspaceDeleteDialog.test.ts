@@ -97,7 +97,7 @@ describe("WorkspaceDeleteDialog", () => {
       name: "one workspace",
       props: {},
       count: 1,
-      warning: "1 commit on this branch exists only in this workspace.",
+      warning: "1 commit exists only in this workspace.",
       secondTitle: "Delete 1 commit?",
       secondLabel: "Delete workspace and commits",
     },

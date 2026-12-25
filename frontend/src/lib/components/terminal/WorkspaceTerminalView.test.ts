@@ -6946,7 +6946,7 @@ describe("WorkspaceTerminalView", () => {
 
     await waitFor(() =>
       expect(dialog.textContent).toContain(
-        "3 commits on this branch exist only in this workspace. Uncommitted changes are refused and prompt again.",
+        "3 commits exist only in this workspace. Uncommitted changes are refused and prompt again.",
       ),
     );
     expect(dialog.textContent).not.toContain("nowhere but this worktree");

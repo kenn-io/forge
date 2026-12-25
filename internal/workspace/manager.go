@@ -3682,7 +3682,9 @@ type DeleteOptions struct {
 	// KeepCommits is for deletions nobody confirmed against the workspace's
 	// commits. The delete keeps a branch it would otherwise remove when that
 	// would leave commits unreachable. It fails, keeping the workspace, when a
-	// detached HEAD holds them or a rebase or merge is in progress.
+	// detached HEAD holds them, a rebase or merge is in progress, or a
+	// worktree-owned submodule has unpushed commits, stashed changes, or a
+	// rebase or merge in progress.
 	KeepCommits bool
 }
 
@@ -3703,12 +3705,14 @@ func (m *Manager) DeleteWithOptions(
 	var before map[string]string
 	if !force {
 		var refsErr error
-		before, refsErr = removedRefs(ctx, ws)
+		before, refsErr = m.removedRefs(ctx, ws, "")
 		if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
 			return files, nil
 		}
 		if refsErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
-			return nil, refsErr
+			// Surface ref-inspection failures (such as a damaged submodule
+			// gitdir) as a dirty blocker so the UI can offer force-delete.
+			return []string{fmt.Sprintf("(ref check failed: %v)", refsErr)}, nil
 		}
 	}
 	if opts.KeepCommits && !ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws) {
@@ -3759,9 +3763,10 @@ func (e *dirtyWorktreeError) Error() string {
 }
 
 // removedRefs returns the commits named by what deleting ws removes: the
-// checkout's HEAD and its branches. A missing ref maps to "". The map is never
+// checkout's HEAD, its branches, and the HEAD, local branches, and refs/stash
+// of any worktree-owned submodules. A missing ref maps to "". The map is never
 // nil.
-func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) {
+func (m *Manager) removedRefs(ctx context.Context, ws *Workspace, repository string) (map[string]string, error) {
 	refs := map[string]string{}
 	if ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
 		return refs, nil
@@ -3776,6 +3781,42 @@ func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) 
 			return refs, fmt.Errorf("read workspace %s: %w", name, err)
 		}
 		refs[name] = sha
+	}
+	if repository == "" {
+		var ok bool
+		var err error
+		repository, ok, err = m.workspaceRemovalRepository(ctx, ws)
+		if err != nil {
+			return refs, fmt.Errorf("find repository of workspace %s: %w", ws.ID, err)
+		}
+		if !ok {
+			return refs, nil
+		}
+	}
+	subs, err := m.workspaceSubmodules(ctx, repository, ws)
+	if err != nil {
+		return refs, err
+	}
+	for _, sub := range subs {
+		headSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "HEAD")
+		if err != nil {
+			return refs, fmt.Errorf("read submodule %s HEAD: %w", sub.label, err)
+		}
+		refs["submodule "+sub.label+":HEAD"] = headSHA
+		stashSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "refs/stash")
+		if err != nil {
+			return refs, fmt.Errorf("read submodule %s stash: %w", sub.label, err)
+		}
+		if stashSHA != "" {
+			refs["submodule "+sub.label+":refs/stash"] = stashSHA
+		}
+		branches, err := bareGitBranches(ctx, sub.gitDir)
+		if err != nil {
+			return refs, fmt.Errorf("read submodule %s branches: %w", sub.label, err)
+		}
+		for refName, sha := range branches {
+			refs["submodule "+sub.label+":"+refName] = sha
+		}
 	}
 	return refs, nil
 }
@@ -3975,12 +4016,12 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 				branches = nil
 			}
 		}
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, ws, before, branches)
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, gitDir, ws, before, branches)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
-	ctx context.Context, scope *worktree.Scope, ws *Workspace, before map[string]string,
+	ctx context.Context, scope *worktree.Scope, gitDir string, ws *Workspace, before map[string]string,
 	branches []managed.BranchRemoval,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
@@ -3997,9 +4038,9 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	if state.Live {
 		if before != nil {
 			files := m.unforcedDeleteBlockers(ctx, ws)
-			after, err := removedRefs(ctx, ws)
+			after, err := m.removedRefs(ctx, ws, gitDir)
 			if err != nil && len(files) == 0 {
-				return err
+				files = append(files, fmt.Sprintf("(ref check failed: %v)", err))
 			}
 			for _, ref := range slices.Sorted(maps.Keys(after)) {
 				// A renamed or deleted branch puts nothing at risk by itself.

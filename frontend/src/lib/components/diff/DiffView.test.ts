@@ -572,6 +572,44 @@ describe("DiffView", () => {
     expect(clearScrolling).toHaveBeenCalledOnce();
   });
 
+  it("follows the file at the top of a long diff without measuring every file", async () => {
+    const files = Array.from({ length: 1000 }, (_, index) => makeFile(`src/file-${index}.ts`));
+    const setActiveFile = vi.fn();
+    const { container } = renderDiffView(
+      makeDiffStore({
+        getDiff: () => ({ stale: false, whitespace_only_count: 0, files }),
+        getVisibleDiffFiles: () => files,
+        setActiveFile,
+      }),
+    );
+    const diffArea = container.querySelector<HTMLElement>(".diff-area .kit-scrollbox__viewport")!;
+    // Comments render HTML that people write, inside the file they belong to.
+    container.querySelector("[data-file-path='src/file-0.ts']")!.innerHTML = '<p data-file-path="999">quoted</p>';
+    let measured = 0;
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const path = (this as HTMLElement).dataset.filePath;
+      if (path === undefined) return new DOMRect(0, 40, 800, 600);
+      measured++;
+      return new DOMRect(0, 40 + Number(/\d+/.exec(path)![0]) * 200 - diffArea.scrollTop, 800, 200);
+    });
+    onTestFinished(() => rect.mockRestore());
+
+    // A file becomes current when its top is 60px or less below the top of the pane.
+    for (const [scrollTop, current] of [
+      [0, 0],
+      [139, 0],
+      [140, 1],
+      [100_000, 500],
+      [199_400, 997],
+      [60, 0],
+    ] as const) {
+      diffArea.scrollTop = scrollTop;
+      await fireEvent.scroll(diffArea);
+      expect(setActiveFile).toHaveBeenLastCalledWith(`src/file-${current}.ts`);
+    }
+    expect(measured).toBeLessThan(100);
+  });
+
   it("contains wheel overscroll at diff pane boundaries", async () => {
     const diff = makeDiffStore();
     const { container } = renderDiffView(diff);

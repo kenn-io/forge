@@ -17,6 +17,12 @@ describe("renderMarkdown kenn addresses", () => {
     expect(await renderMarkdown(source, repo)).not.toContain("<a");
     expect(renderMarkdownSync(source, repo)).not.toContain("<a");
   });
+
+  it("leaves a hand-written kenn link unclickable", async () => {
+    const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+
+    expect(await renderMarkdown('<a href="kenn://notes/abc">note</a>', repo)).not.toContain("href=");
+  });
 });
 
 describe("renderMarkdown task lists", () => {

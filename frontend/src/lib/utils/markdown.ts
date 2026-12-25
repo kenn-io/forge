@@ -256,7 +256,7 @@ function forgeRender(
     // both forms stay inside kenn-forge instead of opening the provider site.
     link(token) {
       const ref = repo ? parseProviderItemURL(token.href, repo) : null;
-      if (!ref) return /^kenn:/i.test(token.href) ? this.parser.parseInline(token.tokens) : false;
+      if (!ref) return false;
       const text = this.parser.parseInline(token.tokens);
       return `<a ${itemReferenceAnchorAttributes(ref)}>${text}</a>`;
     },
@@ -317,12 +317,20 @@ function forgeRender(
 
   return {
     renderer,
-    afterSanitize(root) {
-      if (repo) rewriteRepositoryURLs(root, repo);
-      nameTaskCheckboxes(root);
-      normalizeMarkdownVideos(root, repo, mediaNonce);
-    },
+    afterSanitize: (root) => finishDocument(root, repo, mediaNonce),
   };
+}
+
+function finishDocument(root: HTMLElement, repo: RepoContext | undefined, mediaNonce: string): void {
+  unlinkKennAddresses(root);
+  if (repo) rewriteRepositoryURLs(root, repo);
+  nameTaskCheckboxes(root);
+  normalizeMarkdownVideos(root, repo, mediaNonce);
+}
+
+// kit-ui keeps kenn:// links, typed as Markdown or as HTML; here they stay text.
+function unlinkKennAddresses(root: HTMLElement): void {
+  for (const link of root.querySelectorAll('a[href^="kenn:" i]')) link.replaceWith(...link.childNodes);
 }
 
 // kit-ui names every task box "Task", so clickable ones would sound alike.

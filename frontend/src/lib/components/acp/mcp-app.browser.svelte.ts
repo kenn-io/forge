@@ -243,6 +243,38 @@ it("reports trusted press, Enter, and Space inside a widget, and ignores Tab and
   }
 });
 
+it("reports in-page links but not links the host opens", async () => {
+  let interactions = 0;
+  let rendered = false;
+  await using app = await hostTestApp(
+    `<style>body { margin: 0; } a { display: block; height: 32px; width: 120px; }</style>
+      <a href="#section">Section</a>
+      <a href="https://example.com/"><span>External</span></a>
+      <script>
+        document.querySelector("a").addEventListener("click", (event) => event.preventDefault());
+        app.callServerTool({ name: "rendered", arguments: {} });
+      </script>`,
+    () => (rendered = true),
+  );
+  app.frame.addEventListener("widget-interaction", () => {
+    interactions += 1;
+  });
+  await expect.poll(() => rendered).toBe(true);
+
+  // Press and click both report.
+  await userEvent.click(app.frame, { position: { x: 40, y: 16 } });
+  await expect.poll(() => interactions).toBe(2);
+
+  await userEvent.click(app.frame, { position: { x: 20, y: 40 } });
+  await userEvent.keyboard("{Enter}");
+
+  // Keydown and click both report. Reports arrive in order, so none came from
+  // the external link.
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => interactions).toBe(4);
+});
+
 it("only promotes valid Forge app descriptors to executable widgets", () => {
   const content = {
     type: "text",

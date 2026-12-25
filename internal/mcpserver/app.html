@@ -40,18 +40,24 @@
     callServerTool: (params) => request("tools/call", params),
     openLink: (params) => request("ui/open-link", params),
   });
+  // The URL of the http(s) link at an event target, which the host opens.
+  function externalURL(target) {
+    const anchor = target instanceof Element ? target.closest("a[href]") : null;
+    if (!anchor || anchor.getAttribute("href").startsWith("#")) return null;
+    let url;
+    try { url = new URL(anchor.href); } catch { return null; }
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  }
+  // Opening a link shows a banner above the widget, which the chat should follow.
   for (const type of ["pointerdown", "click", "keydown"]) {
     document.addEventListener(type, (event) => {
-      if (event.isTrusted && (type !== "keydown" || event.key === "Enter" || event.key === " ")) send({method: "kenn-forge/widget-interaction", params: {}});
+      if (event.isTrusted && !externalURL(event.target) && (type !== "keydown" || event.key === "Enter" || event.key === " ")) send({method: "kenn-forge/widget-interaction", params: {}});
     }, true);
   }
   // Delegate so links added by generated code after rendering use the host too.
   document.addEventListener("click", (event) => {
-    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (!anchor || anchor.getAttribute("href").startsWith("#")) return;
-    let url;
-    try { url = new URL(anchor.href); } catch { return; }
-    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+    const url = externalURL(event.target);
+    if (!url) return;
     event.preventDefault();
     event.stopPropagation();
     window.app.openLink({url: url.href}).catch(showError);

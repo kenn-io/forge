@@ -1552,30 +1552,36 @@ describe("ACPWorkspace following late layout (browser)", () => {
     expect(gap(conversation)).toBeLessThan(2);
   });
 
-  it("keeps a widget's opened section in place", async () => {
+  /** A chat at its end whose last item is a ready widget showing `html`. */
+  async function renderWidgetChat(html: string) {
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
       return Response.json({ content: [] });
     });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({ kind: "kenn-forge://apps/generated", title: "Attention", html }),
+      },
+    };
+    const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+    await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    return { host, conversation, iframe };
+  }
+
+  it("keeps a widget's opened section in place", async () => {
     try {
-      const html =
+      const { host, conversation, iframe } = await renderWidgetChat(
         `<style>body { margin: 0; } summary { display: block; height: 32px; line-height: 32px; }</style>` +
-        // kit-ui-check-ignore: agent-authored widget HTML fixture
-        `<details><summary>First</summary><div style="height: 360px"></div></details>`;
-      const widget = {
-        role: "assistant",
-        text: "",
-        content: {
-          type: "text",
-          text: JSON.stringify({ kind: "kenn-forge://apps/generated", title: "Attention", html }),
-        },
-      };
-      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
-      const conversation = host.querySelector<HTMLElement>(".conversation")!;
-      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
-      await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+          // kit-ui-check-ignore: agent-authored widget HTML fixture
+          `<details><summary>First</summary><div style="height: 360px"></div></details>`,
+      );
       expect(host.querySelector(".latest")).toBeNull();
 
       const top = iframe.getBoundingClientRect().top;
@@ -1583,6 +1589,24 @@ describe("ACPWorkspace following late layout (browser)", () => {
       await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(360);
       await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
       await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a widget's external link in place when clicked", async () => {
+    try {
+      const { host, iframe } = await renderWidgetChat(
+        `<style>body { margin: 0; } a { display: block; height: 32px; line-height: 32px; }</style>` +
+          `<a href="https://example.com/pr/42"><span>Open pull request</span></a>`,
+      );
+
+      const top = iframe.getBoundingClientRect().top;
+      await userEvent.click(iframe, { position: { x: 40, y: 16 } });
+      await expect.poll(() => host.querySelector(".link-request")).not.toBeNull();
       await nextFrame();
       await nextFrame();
       expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);

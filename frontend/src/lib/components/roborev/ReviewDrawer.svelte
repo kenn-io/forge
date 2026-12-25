@@ -295,7 +295,7 @@
         />
       {:else if loadFailure}
         <LoadError
-          title={loadFailure}
+          {...loadFailure}
           onretry={() => stores.roborevReview?.retryLoad()}
         />
       {/if}

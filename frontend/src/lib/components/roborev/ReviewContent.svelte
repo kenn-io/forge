@@ -27,7 +27,7 @@
 </script>
 
 {#if loadFailure}
-  <LoadError title={loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
+  <LoadError {...loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
 {:else if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}

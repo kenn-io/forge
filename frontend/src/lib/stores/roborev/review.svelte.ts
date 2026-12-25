@@ -3,6 +3,7 @@ import { Clipboard } from "@effect/platform-browser";
 import { Effect, Option } from "effect";
 import type { AppRuntime } from "../../app/runtime.js";
 import { executeRoborevRequest, type RoborevClient } from "../../api/roborev/client.js";
+import type { TransientTransportError } from "../../api/effect-errors.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
 import {
   RoborevMutationError,
@@ -31,6 +32,25 @@ export interface ReviewStoreOptions {
   onClosedChanged?: () => void;
 }
 
+// What LoadError shows and what its Copy details carries.
+export interface ReviewLoadFailure {
+  readonly title: string;
+  readonly code?: number | undefined;
+  /** The server never answered. */
+  readonly unreachable: boolean;
+  readonly message: string;
+}
+
+function reviewLoadFailure(failure: RoborevResponseError | TransientTransportError): ReviewLoadFailure {
+  const title = "Failed to load review";
+  if (failure._tag === "RoborevResponseError") {
+    const { status, data } = failure.cause as { status: number; data: unknown };
+    return { title, code: status, unreachable: false, message: JSON.stringify(data) };
+  }
+  // A SyntaxError is an answer whose body was not JSON.
+  return { title, unreachable: !(failure.cause instanceof SyntaxError), message: String(failure.cause) };
+}
+
 export function createReviewStore(opts: ReviewStoreOptions) {
   const client = opts.client;
 
@@ -41,7 +61,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
   let loading = $state(false);
   let selectedJobId = $state<number | undefined>(undefined);
   let reviewNotFound = $state(false);
-  let storeError = $state<string | null>(null);
+  let storeError = $state.raw<ReviewLoadFailure | null>(null);
 
   const fetchReviewAuthority = Effect.fn("RoborevReview.fetchAuthority")(function* (jobId: number) {
     const result = yield* Effect.all(
@@ -65,7 +85,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
         RoborevResponseError.make({
           operation: "GET Roborev review",
           message: "Failed to load review",
-          cause: result.review.data,
+          cause: result.review,
         }),
       );
     }
@@ -74,7 +94,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
         RoborevResponseError.make({
           operation: "GET Roborev review comments",
           message: "Failed to load review comments",
-          cause: result.comments.data,
+          cause: result.comments,
         }),
       );
     }
@@ -122,10 +142,10 @@ export function createReviewStore(opts: ReviewStoreOptions) {
           const authority = yield* fetchReviewAuthority(jobId);
           yield* publishReviewAuthority(jobId, authority);
         }).pipe(
-          Effect.catch(() =>
+          Effect.catch((failure) =>
             Effect.sync(() => {
               if (selectedJobId !== jobId) return;
-              storeError = "Failed to load review";
+              storeError = reviewLoadFailure(failure);
               opts.onError?.("Failed to load review");
             }),
           ),
@@ -329,7 +349,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
   function isClosed(): boolean {
     return review?.closed ?? false;
   }
-  function getError(): string | null {
+  function getError(): ReviewLoadFailure | null {
     return storeError;
   }
   function getSelectedJob(): ReviewJob | null {

@@ -9,7 +9,7 @@ vi.mock("../../context.js", () => ({
   getStores: () => ({
     roborevReview: {
       getPrompt: () => "",
-      getError: () => "Failed to load review",
+      getError: () => ({ title: "Failed to load review" }),
       getSelectedJobId: () => 42,
       retryLoad,
     },

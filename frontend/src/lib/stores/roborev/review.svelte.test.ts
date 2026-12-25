@@ -14,7 +14,7 @@ describe("review store", () => {
     });
     store.setSelectedJobId(42);
     store.loadReview(42);
-    await vi.waitFor(() => expect(store.getError()).toBe("Failed to load review"));
+    await vi.waitFor(() => expect(store.getError()?.title).toBe("Failed to load review"));
 
     store.setSelectedJobId(next);
 
@@ -37,13 +37,13 @@ describe("review store", () => {
     });
     store.setSelectedJobId(42);
     store.loadReview(42);
-    await vi.waitFor(() => expect(store.getError()).toBe("Failed to load review"));
+    await vi.waitFor(() => expect(store.getError()?.title).toBe("Failed to load review"));
 
     fail = false;
     store.loadReview(42);
     await vi.waitFor(() => expect(retried).toBeGreaterThan(0));
 
-    expect(store.getError()).toBe("Failed to load review");
+    expect(store.getError()?.title).toBe("Failed to load review");
     await Effect.runPromise(runtime.disposeEffect);
   });
 });

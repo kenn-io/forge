@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
   closeReview: vi.fn(),
   copyOutput: vi.fn(),
   retryLoad: vi.fn(),
-  loadError: null as string | null,
+  loadError: null as { title: string } | null,
 }));
 
 type ReviewJob = RoborevModels.ReviewJob;
@@ -171,7 +171,7 @@ describe("ReviewDrawer", () => {
 
   it("says on the Log tab that a filtered-out job's review failed to load", async () => {
     state.selectedJobId = 43;
-    state.loadError = "Failed to load review";
+    state.loadError = { title: "Failed to load review" };
     render(ReviewDrawer, { props: { activeTab: "log" } });
 
     expect(screen.getByText("Failed to load review")).toBeTruthy();

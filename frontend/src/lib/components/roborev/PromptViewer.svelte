@@ -9,7 +9,7 @@
     <pre class="prompt-text">{stores.roborevReview.getPrompt()}</pre>
   {:else if stores.roborevReview?.getError()}
     <LoadError
-      title={stores.roborevReview.getError()!}
+      {...stores.roborevReview.getError()!}
       onretry={() => stores.roborevReview?.retryLoad()}
     />
   {:else}

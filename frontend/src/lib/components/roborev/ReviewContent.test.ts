@@ -13,7 +13,7 @@ vi.mock("../../context.js", () => ({
   getStores: () => ({
     roborevReview: live.store ?? {
       getOutput: () => "",
-      getError: () => "Failed to load review",
+      getError: () => ({ title: "Failed to load review" }),
       getSelectedJobId: () => 42,
       isLoading: () => false,
       isReviewNotFound: () => false,
@@ -62,6 +62,35 @@ describe("ReviewContent", () => {
 
     expect(screen.getByText("Failed to load review")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await Effect.runPromise(runtime.disposeEffect);
+  });
+
+  it.each([
+    [
+      "the status and body the server sent",
+      () => Promise.resolve(Response.json({ error: "roborev daemon is not reachable" }, { status: 502 })),
+      "Error code: 502",
+      'Failed to load review\nError code: 502\n{"error":"roborev daemon is not reachable"}',
+    ],
+    [
+      "that the server never answered",
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      "Couldn't reach the server. Error code: network",
+      "Failed to load review\nError code: network\nTypeError: Failed to fetch",
+    ],
+  ])("shows and copies %s", async (_name, client, description, details) => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const runtime = makeTestAppRuntime({} as never);
+    const store = createReviewStore({ client, runtime, owner: "review-test" });
+    live.store = store;
+    store.setSelectedJobId(42);
+    store.loadReview(42);
+    render(ReviewContent);
+
+    expect(await screen.findByText(description)).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /Copy details/ }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(details));
     await Effect.runPromise(runtime.disposeEffect);
   });
 });

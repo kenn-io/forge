@@ -462,6 +462,48 @@ describe("createJobsStore event stream", () => {
     store.disconnectEventStream(eventOwner);
   });
 
+  it("adds the rows Load more asked for when an event arrives before they do", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    const all = Array.from({ length: 60 }, (_, index) => makeJob(60 - index));
+    all[0]!.status = "running";
+    let answerLoadMore: (() => void) | undefined;
+    let lists = 0;
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number; before?: number } } }) => {
+        const { limit, before } = init.params.query;
+        const rows = all.filter((job) => before === undefined || job.id < before);
+        const jobs = (limit === 0 ? rows : rows.slice(0, limit)).map((job) => ({ ...job }));
+        const answer = { data: { jobs, has_more: jobs.length < rows.length, stats: { done: 0, closed: 0, open: 0 } } };
+        if (limit !== 0) lists += 1;
+        if (before !== undefined) await new Promise<void>((resolve) => (answerLoadMore = resolve));
+        return answer;
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(store.getJobs()).toHaveLength(50));
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+
+    store.loadMore();
+    await vi.waitFor(() => expect(answerLoadMore).toBeDefined());
+    all[0]!.status = "done";
+    body?.enqueue(
+      new TextEncoder().encode(
+        '{"type":"review.completed","ts":"2026-08-04T13:00:00Z","job_id":60,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    answerLoadMore?.();
+
+    await vi.waitFor(() => expect(store.getJobs()[0]?.status).toBe("done"));
+    expect(store.getJobs()).toHaveLength(60);
+    expect(lists).toBe(3); // first page, the added rows, then the event's reload
+    store.disconnectEventStream(eventOwner);
+  });
+
   it("reloads once per open and keeps the rows Load more added", async () => {
     vi.useFakeTimers();
     const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];

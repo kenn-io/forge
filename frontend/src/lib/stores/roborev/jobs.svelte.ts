@@ -96,6 +96,14 @@ function setBooleanFilterPreference(key: BooleanFilterKey, value: boolean, origi
   notifyBooleanFilterSubscribers(origin);
 }
 
+// Loads share one request slot and the newest wins it, so a background load waits its turn
+// instead of cancelling one the user asked for.
+const builtWhenIdle = <A>(wait: boolean, busy: () => boolean, build: () => A) =>
+  Effect.gen(function* () {
+    while (wait && busy()) yield* Effect.sleep("50 millis");
+    return build();
+  });
+
 export function createJobsStore(opts: JobsStoreOptions) {
   const client = opts.client;
   const filterOwner = Symbol(opts.owner);
@@ -332,7 +340,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
   const loadJobsRequestEffect = (live = false) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
-      const query = buildQuery();
+      const query = yield* builtWhenIdle(live, () => loading, buildQuery);
       // A limit of 0 already lists every job.
       if (live && query.limit) query.limit = Math.max(query.limit, jobs.length);
       return yield* workflow.jobs(

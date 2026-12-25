@@ -46,6 +46,7 @@ const listStatus = vi.hoisted(() => ({
   issueError: null as string | null,
   hasPulls: false,
   hasIssues: false,
+  issueRows: [] as object[],
 }));
 const navigate = vi.hoisted(() => vi.fn());
 const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
@@ -53,6 +54,7 @@ vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
   getNavigate: () => navigate,
   getStores: () => ({
+    activity: { getUseWorkspaceActivityForRecency: () => false },
     collapsedRepos: { isCollapsed: () => false, toggle: vi.fn() },
     grouping: {
       getGroupingMode: () => "flat",
@@ -72,7 +74,7 @@ vi.mock("../context.js", () => ({
       getHideBots: () => false,
       getIssueFilterState: () => "open",
       getIssues: () => (listStatus.hasIssues ? [{ ID: 1 }] : []),
-      getFilteredIssues: () => [],
+      getFilteredIssues: () => listStatus.issueRows,
       issuesByRepo: () => new Map(),
       getLabelFilters: () => new Map(),
       clearLabelFilters: vi.fn(),
@@ -149,6 +151,7 @@ vi.mock("../context.js", () => ({
       },
     },
     settings: {
+      getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }),
       getConfiguredRepos: () => [
         {
           provider: "github",
@@ -211,6 +214,7 @@ describe("FocusListView search", () => {
     listStatus.issueError = null;
     listStatus.hasPulls = false;
     listStatus.hasIssues = false;
+    listStatus.issueRows = [];
     setGlobalRepo(undefined);
   });
 
@@ -559,4 +563,35 @@ describe("FocusListView search", () => {
       expect(alert.textContent).toContain("The items below may be out of date or not match your search.");
     },
   );
+
+  it("keeps the multi-selection on a composing Escape from the emptied phone search box", async () => {
+    listStatus.hasIssues = true;
+    listStatus.issueRows = [
+      {
+        ID: 1,
+        Number: 7,
+        Title: "Fix the widget",
+        Author: "alice",
+        State: "open",
+        LastActivityAt: "2026-08-04T00:00:00Z",
+        repo: {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "one",
+          repo_path: "acme/one",
+        },
+      },
+    ];
+    render(FocusListView, { props: { listType: "issues", repo: "acme/one", phonePresentation: true } });
+    const row = screen.getByRole("button", { name: /Fix the widget/ });
+    await fireEvent.click(row, { ctrlKey: true });
+    const search = screen.getByLabelText("Search issues");
+
+    await fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
+    expect(row.classList.contains("multi-selected")).toBe(true);
+
+    await fireEvent.keyDown(search, { key: "Escape" });
+    expect(row.classList.contains("multi-selected")).toBe(false);
+  });
 });

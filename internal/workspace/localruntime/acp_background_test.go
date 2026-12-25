@@ -394,6 +394,10 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 			acpToolResult(t, agent, tool, response)
 		}
 	}
+	// denied is what claude-agent-acp sends for a call the user refused.
+	denied := func(tool string) func(*testing.T, *ACP) {
+		return result(tool, map[string]any{"decisionReasonType": "rule"})
+	}
 	after := func(delay time.Duration) func(*testing.T, *ACP) {
 		return func(*testing.T, *ACP) { advance(delay) }
 	}
@@ -403,6 +407,9 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 		pending bool
 	}{
 		{"a stopped loop", []func(*testing.T, *ACP){wakeup, result("ScheduleWakeup", map[string]any{"scheduledFor": float64(0), "stopped": true})}, false},
+		{"a wake-up after a denied wake-up", []func(*testing.T, *ACP){wakeup, denied("ScheduleWakeup")}, true},
+		{"a wake-up after a denied job", []func(*testing.T, *ACP){wakeup, denied("CronCreate")}, true},
+		{"a wake-up after a denied delete", []func(*testing.T, *ACP){wakeup, denied("CronDelete")}, true},
 		{"a wake-up that never ran", []func(*testing.T, *ACP){wakeup, after(2 * time.Hour)}, false},
 		{"a deleted job", []func(*testing.T, *ACP){cron(true), result("CronDelete", map[string]any{"id": "job"})}, false},
 		{"a wake-up deleted as a job", []func(*testing.T, *ACP){wakeup, result("CronDelete", map[string]any{"id": "loop", "endedLoopWakeup": true})}, false},

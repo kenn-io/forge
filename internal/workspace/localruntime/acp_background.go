@@ -89,21 +89,21 @@ const acpWakeupSlack = 5 * time.Minute
 
 // trackWakeupLocked follows Claude's scheduled prompts through its tool
 // results. A ScheduleWakeup result has no ID and each replaces the last, so it
-// is kept under the empty ID.
+// is kept under the empty ID. A denied call and a progress report carry a
+// response too, with no time or job ID, and change nothing.
 func (a *ACP) trackWakeupLocked(meta map[string]any) {
 	tool, response := claudeToolResult(meta)
-	if response == nil {
+	id, _ := response["id"].(string)
+	if tool != "ScheduleWakeup" && id == "" {
 		return
 	}
-	id, _ := response["id"].(string)
 	switch tool {
 	case "ScheduleWakeup":
 		if stopped, _ := response["stopped"].(bool); stopped {
 			delete(a.wakeups, "")
-			return
+		} else if at, _ := response["scheduledFor"].(float64); at > 0 {
+			a.setWakeupLocked("", time.UnixMilli(int64(at)))
 		}
-		at, _ := response["scheduledFor"].(float64)
-		a.setWakeupLocked("", time.UnixMilli(int64(at)))
 	case "CronCreate":
 		at, _ := response["nextFireAt"].(float64)
 		due := time.UnixMilli(int64(at))

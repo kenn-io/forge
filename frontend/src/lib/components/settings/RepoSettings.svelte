@@ -3,7 +3,7 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { Effect } from "effect";
   import { tick } from "svelte";
-  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import type { UntrackedRepoOpen } from "../../api/generated/index.js";
   import { getStores } from "../../context.js";
@@ -93,11 +93,11 @@
   }
 
   const filteredRepos = $derived.by(() => {
-    const query = repoFilter.trim().toLowerCase();
+    const query = foldText(repoFilter.trim());
     if (!query) return repos;
     return repos.filter((repo) =>
       [repoLabel(repo), repo.provider, repo.platform_host]
-        .some((field) => field.toLowerCase().includes(query)),
+        .some((field) => foldText(field).includes(query)),
     );
   });
 

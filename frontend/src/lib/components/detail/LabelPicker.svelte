@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -44,10 +44,10 @@
 
   const selectedNames = $derived(new Set(selectedLabels.map((label) => label.name)));
   const filteredLabels = $derived.by(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return catalogLabels;
     return catalogLabels.filter((label) =>
-      `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
+      foldText(`${label.name} ${label.description ?? ""}`).includes(needle),
     );
   });
 

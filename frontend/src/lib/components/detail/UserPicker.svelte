@@ -3,7 +3,7 @@
 </script>
 
 <script lang="ts">
-  import { Avatar, Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
+  import { Avatar, Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -67,9 +67,9 @@
       seen.add(key);
       users.push(name);
     }
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return users;
-    return users.filter((name) => labelForUser(name).toLowerCase().includes(needle));
+    return users.filter((name) => foldText(labelForUser(name)).includes(needle));
   });
   // The candidate source is synced history, so it cannot know every
   // valid provider username. Typing a name that matches no listed user

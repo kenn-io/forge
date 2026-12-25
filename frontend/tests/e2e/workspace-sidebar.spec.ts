@@ -7456,17 +7456,25 @@ test.describe("sidebar Reviews tab", () => {
     });
   }
 
-  for (const outcome of ["done", "failed"]) {
-    test(`updates a watched review when the running job is ${outcome}, then stops listening`, async ({ page }) => {
+  for (const { outcome, filter } of [
+    { outcome: "done", filter: "" },
+    { outcome: "failed", filter: "" },
+    { outcome: "done", filter: "Running" },
+  ]) {
+    const view = filter ? ` under the ${filter} filter` : "";
+    test(`updates a watched review when the running job is ${outcome}${view}, then stops listening`, async ({
+      page,
+    }) => {
       const running = { ...roborevJobs.jobs[0]!, status: "running", verdict: "" };
       let finished = false;
       await setupTerminalMocks(page);
       await page.route(
         (url) => url.pathname === "/api/roborev/api/jobs",
-        (route) =>
-          route.fulfill({
-            json: { ...roborevJobs, jobs: [finished ? { ...running, status: outcome, verdict: "" } : running] },
-          }),
+        (route) => {
+          const job = finished ? { ...running, status: outcome, verdict: "" } : running;
+          const status = new URL(route.request().url()).searchParams.get("status");
+          return route.fulfill({ json: { ...roborevJobs, jobs: !status || status === job.status ? [job] : [] } });
+        },
       );
       await page.route(
         (url) => url.pathname === "/api/roborev/api/review",
@@ -7493,6 +7501,10 @@ test.describe("sidebar Reviews tab", () => {
       await page.clock.install();
       await page.goto("/terminal/ws-123");
       await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+      if (filter) {
+        await page.getByTitle("Filter reviews by status").click();
+        await page.getByRole("button", { name: filter, exact: true }).click();
+      }
       await page.locator(".right-sidebar .job-row").click();
       const drawer = page.locator(".review-drawer");
       await expect(drawer.getByText("Review in progress...")).toBeVisible();
@@ -7505,6 +7517,7 @@ test.describe("sidebar Reviews tab", () => {
         drawer.getByText(outcome === "done" ? roborevReview.output : "No review output available."),
       ).toBeVisible();
       await expect(page.getByTitle("Active / max workers")).toHaveText(`Workers 0/${roborevStatus.max_workers}`);
+      await expect(page.locator(".right-sidebar .job-row")).toHaveCount(filter ? 0 : 1);
       await page.clock.fastForward("01:00");
       expect(streams).toBe(1);
     });

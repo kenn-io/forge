@@ -96,7 +96,7 @@
   });
 
   // Load a newly selected review, and reload it when its row's status changes so a finished
-  // review replaces the pending one. A row leaving the list is not a change.
+  // review replaces the pending one. A row leaving the list counts only while its job was active.
   let loadedSelection: { id: number; status: string | undefined } | undefined;
   $effect(() => {
     const id = jobs.getSelectedJobId();
@@ -105,7 +105,7 @@
       loadedSelection = undefined;
       return;
     }
-    if (loadedSelection?.id === id && (status === undefined || status === loadedSelection.status)) return;
+    if (loadedSelection?.id === id && (status === loadedSelection.status || (status === undefined && !isActiveStatus(loadedSelection.status)))) return;
     loadedSelection = { id, status };
     // No teardown: the workflow replaces an earlier load, and deselecting stops it.
     untrack(() => runtime.runCommand(review.loadReviewEffect(id), {

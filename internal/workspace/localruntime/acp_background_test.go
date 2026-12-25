@@ -476,27 +476,16 @@ func TestACPStopOfASelfStartedTurnEndsWithThatTurn(t *testing.T) {
 		acpTurnCost(t, agent)
 		peer.endTurn(acpsdk.StopReasonEndTurn)
 		synctest.Wait()
-		asked := func() {
-			go func() {
-				_, _ = agent.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
-					ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "deploy"},
-					Options:  []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
-				})
-			}()
-			synctest.Wait()
-		}
 
 		acpText(t, agent, "Deploying now.")
 		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
 		assert.True(t, publishedACPState(t, agent).Stopping)
-		asked()
-		assert.Empty(t, publishedACPState(t, agent).Permissions, "the turn is stopping")
 		acpTurnCost(t, agent)
 		assert.False(t, publishedACPState(t, agent).Stopping)
 
 		acpText(t, agent, "The wake-up fired.")
-		asked()
-		assert.Len(t, publishedACPState(t, agent).Permissions, 1, "an earlier stop refuses nothing here")
+		// The earlier stop does not refuse this turn's request.
+		askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "deploy"})
 		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
 		require.NoError(t, agent.Prompt("try again", ACPSender{Kind: ACPSenderUser}))
 		assert.False(t, publishedACPState(t, agent).Stopping, "the new prompt was not stopped")

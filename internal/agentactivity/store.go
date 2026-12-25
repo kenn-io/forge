@@ -79,6 +79,7 @@ type HookEvent struct {
 	ToolName       string `json:"tool_name,omitempty"`
 	// ToolInput stays raw: decoding it would round large integers.
 	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
+	ToolResponse     jsontext.Value `json:"tool_response,omitempty"`
 	NotificationType string         `json:"notification_type,omitempty"`
 	AgentID          string         `json:"agent_id,omitempty"`
 	Message          string         `json:"message,omitempty"`
@@ -194,6 +195,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			PendingWork:       pendingWork,
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+		if hook.Source == "compact" && len(previous.OpenRequests) > 0 {
+			return nil
+		}
 		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
@@ -224,18 +228,31 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // agent's next report. They survive the notice announcing one, any other hook
 // but a notice that leaves the state alone, and a move between working and
 // waiting, which also becomes the state to restore. While Approval is showing
-// for open requests, working, waiting, and a Codex Stop keep Approval and
-// update the state to restore, except on UserPromptSubmit or an Agent tool
-// return. The main agent's own request and any other notice, such as a network
-// prompt, drop them, so a subagent's result can't clear those.
+// for open requests, working, waiting, input, and a Codex Stop keep Approval
+// and update the state to restore, except on UserPromptSubmit or a non-async
+// Agent tool return. A main-agent PermissionRequest also carries open requests
+// with Approval as ResumeState, so answering either prompt leaves the other
+// showing. Any other notice, such as a network prompt, drops them, so a
+// subagent's result can't clear it.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
-	agentReturn := (hook.HookEventName == "PostToolUse" || hook.HookEventName == "PostToolUseFailure") && hook.ToolName == "Agent"
+	var response struct {
+		Status string `json:"status"`
+	}
+	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
+		_ = json.Unmarshal(hook.ToolResponse, &response)
+	}
+	agentReturn := (hook.HookEventName == "PostToolUse" || hook.HookEventName == "PostToolUseFailure") &&
+		hook.ToolName == "Agent" && response.Status != "async_launched"
 	held := previous.State == StateApproval && len(previous.OpenRequests) > 0 &&
 		hook.HookEventName != "UserPromptSubmit" && !agentReturn &&
-		(busy(r.State) || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
+		(busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
 	if held {
 		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
+		return
+	}
+	if hook.HookEventName == "PermissionRequest" && len(previous.OpenRequests) > 0 {
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, r.State
 		return
 	}
 	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
@@ -300,7 +317,7 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 // keeps a large input within the report's read limit.
 func requestKey(agent string, hook HookEvent) (string, error) {
 	input := hook.ToolInput
-	if agent == string(agenthook.AgentCodex) && len(input) > 0 {
+	if agent == string(agenthook.AgentCodex) {
 		var toolInput struct {
 			Command jsontext.Value `json:"command"`
 		}

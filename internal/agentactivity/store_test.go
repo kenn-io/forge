@@ -335,9 +335,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		agent string
 		steps []step
 	}
-	backgroundWant := func(want State) step {
-		return step{background.hook, want}
-	}
 	for _, tc := range []testCase{
 		{
 			name: "codex subagent permission request and result", agent: "codex",
@@ -380,7 +377,7 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			steps: []step{
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 				main("PreToolUse", StateApproval), main("PostToolUse", StateApproval),
-				backgroundWant(StateApproval), sub("PostToolUse", "lint", StateWaiting),
+				{background.hook, StateApproval}, sub("PostToolUse", "lint", StateWaiting),
 			},
 		},
 		{
@@ -388,6 +385,14 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			steps: []step{
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent"}, StateWorking},
+			},
+		},
+		{
+			name: "background agent launch keeps approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "async_launched"}}, StateApproval},
+				sub("PostToolUse", "lint", StateWorking),
 			},
 		},
 		{
@@ -492,6 +497,32 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			steps: []step{
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 				main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+				main("PostToolUse", StateWorking),
+			},
+		},
+		{
+			name: "the main agent asks second and answers first",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+				sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "main question keeps approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}, StateApproval},
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"}, StateApproval},
+				sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "compaction keeps approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "SessionStart", "source": "compact"}, StateApproval},
+				sub("PostToolUse", "lint", StateWorking),
 			},
 		},
 	} {

@@ -7,6 +7,15 @@ import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { TerminalSessionOptions } from "../terminal/terminal-session.js";
 import { fixtureMessages, fixtureState } from "./chat-test-fixtures.js";
 import ACPWorkspace from "./ACPWorkspace.svelte";
+import SessionTerminalPool from "../terminal/SessionTerminalPool.svelte";
+import {
+  mountedSessions,
+  noteSessionConnection,
+  noteSessionMounted,
+  noteSessionReleased,
+  resetSessionHostForTest,
+  setRetainedSessionLimit,
+} from "../../stores/session-host.svelte.js";
 import { STORES_KEY } from "../../context.js";
 import { getStackDepth, getTopFrame } from "../../stores/keyboard/modal-stack.svelte.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
@@ -99,6 +108,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  resetSessionHostForTest();
   localStorage.clear();
   vi.unstubAllGlobals();
   if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
@@ -113,10 +123,8 @@ describe("ACPWorkspace unsent text", () => {
   }
 
   it("is still there when the same chat is opened again", async () => {
-    const onHoldingChange = vi.fn();
-    await openChat({}, { sessionKey: "chat-a", onHoldingChange });
+    await openChat({}, { sessionKey: "chat-a" });
     await fireEvent.input(composerBox()!, { target: { value: "half typed" } });
-    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
 
     await reopenChat("chat-b");
     expect(composerBox()!.value).toBe("");
@@ -128,6 +136,27 @@ describe("ACPWorkspace unsent text", () => {
 
     await reopenChat("chat-a");
     expect(composerBox()!.value).toBe("");
+  });
+
+  it("is saved before a background chat over the limit is dropped", async () => {
+    vi.spyOn(settings, "getTerminalSettings").mockReturnValue({
+      ...settings.getTerminalSettings(),
+      retained_sessions: 0,
+    });
+    setRetainedSessionLimit(0);
+    noteSessionMounted({ hostKey: "chat-a", websocketPath: "/ws/chat", status: "running", kind: "acp" });
+    render(SessionTerminalPool, { context: new Map([[STORES_KEY, { settings }]]) });
+    await waitFor(() => expect(socket.options).toBeDefined());
+    socket.options!.onOpen?.();
+    noteSessionConnection("chat-a", true);
+    const queued = { queue: [{ id: "q1", text: "Describe this image", refused: "no images here" }] };
+    await push(queued);
+    await fireEvent.click(screen.getByRole("button", { name: "Edit", hidden: true }));
+    noteSessionReleased("chat-a");
+    await tick();
+
+    await push({ queue: [], withdrawn: ["q1"] });
+    expect(new Drafts("forge-chat").get("chat-a")).toBe("Describe this image");
   });
 
   it("keeps text another tab saved while this chat's box stays empty", async () => {
@@ -1083,7 +1112,7 @@ describe("ACPWorkspace busy composer", () => {
       expect(composer().value).toBe("Describe this image");
     });
 
-    it("holds the chat until a pending removal becomes a draft across a reconnect", async () => {
+    it("keeps the chat held as a pending removal becomes a draft across a reconnect", async () => {
       const onHoldingChange = vi.fn();
       await openChat(state, { onHoldingChange });
       expect(onHoldingChange).toHaveBeenLastCalledWith(false);
@@ -1093,7 +1122,7 @@ describe("ACPWorkspace busy composer", () => {
       socket.options!.onOpen?.();
       await push({ ...state, queue: [{ id: "q2", text: "Run the full suite" }], withdrawn: ["q1"] });
       expect(composer().value).toBe("Describe this image");
-      expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+      expect(onHoldingChange).toHaveBeenLastCalledWith(true);
     });
 
     // Its message can be outside the transcript the chat loaded, so only the
@@ -2604,6 +2633,16 @@ describe("ACPWorkspace transcript paging", () => {
     expect(prompts()).toEqual(["Older", "Older", "Newer"]);
   });
 
+  it("holds the chat until the unsent draft is cleared", async () => {
+    const onHoldingChange = vi.fn();
+    await openChat({}, { onHoldingChange });
+    const input = screen.getByRole("textbox", { name: "Message agent" });
+    await fireEvent.input(input, { target: { value: "Check the parser" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    await fireEvent.input(input, { target: { value: "" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("marks unsent prompts not sent once the connection stops for good", async () => {
     const onHoldingChange = vi.fn();
     const composer = () => screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
@@ -2629,7 +2668,7 @@ describe("ACPWorkspace transcript paging", () => {
 
     await fireEvent.click(within(bubble).getByRole("button", { name: "Edit" }));
     expect(composer().value).toBe("Never delivered\n\nAnother");
-    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
   });
 
   it("sends again once a replacement connection recovers the chat", async () => {

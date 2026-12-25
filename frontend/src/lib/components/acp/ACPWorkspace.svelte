@@ -43,7 +43,7 @@
     sessionKey?: string;
     label?: string; status?: string; active?: boolean; disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
-    /** Whether the chat holds an unsent prompt, or an edited answer that would be lost on unmount. */
+    /** Whether the chat holds a draft, an unsent prompt, or an edited answer that would be lost on unmount. */
     onHoldingChange?: (holding: boolean) => void;
     onExit?: (code: number) => void;
   } = $props();
@@ -328,7 +328,7 @@
     answerDrafts.add(id);
     return () => answerDrafts.delete(id);
   }
-  const holding = $derived(answerDrafts.size > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0);
+  const holding = $derived(answerDrafts.size > 0 || draft.length > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0);
   $effect(() => {
     const value = holding;
     untrack(() => onHoldingChange?.(value));

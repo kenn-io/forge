@@ -45,6 +45,29 @@ describe("ReviewContent", () => {
     expect(screen.getByText("No review output available.")).toBeTruthy();
   });
 
+  it("does not call a review in progress when nothing says its job is", async () => {
+    const runtime = makeTestAppRuntime({} as never);
+    const store = createReviewStore({
+      client: (url) => {
+        const path = new URL(String(url), "http://test").pathname;
+        if (path.endsWith("/api/jobs")) return Promise.reject(new TypeError("Failed to fetch"));
+        if (path.endsWith("/api/review")) return Promise.resolve(Response.json({}, { status: 404 }));
+        return Promise.resolve(Response.json({ responses: [] }));
+      },
+      runtime,
+      owner: "review-test",
+    });
+    live.store = store;
+    // The finished job has left a filtered list.
+    live.jobs = { getSelectedJobId: () => 42, getVisibleJobs: () => [] };
+    store.setSelectedJobId(42);
+    store.loadReview(42);
+    render(ReviewContent);
+
+    expect(await screen.findByText("No review output available.")).toBeTruthy();
+    await Effect.runPromise(runtime.disposeEffect);
+  });
+
   it("says a review failed to load and offers Try again", async () => {
     render(ReviewContent);
 

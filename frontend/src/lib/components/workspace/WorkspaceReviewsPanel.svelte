@@ -74,8 +74,8 @@
           jobs.setRepoBranchFilter(jobs.getFilterRepo(), branch);
         }
         yield* jobs.loadJobsEffect();
-        const selectedID = jobs.getSelectedJobId();
-        if (selectedID !== undefined) yield* review.loadReviewEffect(selectedID);
+        // Refresh reads the selected review again once loading ends, whatever its status.
+        yield* Effect.sync(() => { loadedSelection = undefined; });
       }).pipe(
         Effect.catch(() => Effect.sync(() => {
           // Keep reviews already on screen when a later refresh fails.
@@ -96,7 +96,8 @@
   });
 
   // Load a newly selected review, and reload it when its row's status changes so a finished
-  // review replaces the pending one. A row leaving the list counts only while its job was active.
+  // review replaces the pending one. A row leaving the list counts only while its job was active,
+  // and a status change during a refresh waits for the refresh's own reload.
   let loadedSelection: { id: number; status: string | undefined } | undefined;
   $effect(() => {
     const id = jobs.getSelectedJobId();
@@ -105,7 +106,7 @@
       loadedSelection = undefined;
       return;
     }
-    if (loadedSelection?.id === id && (status === loadedSelection.status || (status === undefined && !isActiveStatus(loadedSelection.status)))) return;
+    if ((loading || status === loadedSelection?.status || (status === undefined && !isActiveStatus(loadedSelection?.status))) && loadedSelection?.id === id) return;
     loadedSelection = { id, status };
     // No teardown: the workflow replaces an earlier load, and deselecting stops it.
     untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
@@ -114,7 +115,7 @@
   });
 
   const activeJobs = $derived(
-    jobs.getJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
+    jobs.getVisibleJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
   );
   // Listen to the daemon only while a listed job can still change.
   const hasActiveJob = $derived(activeJobs !== "");

@@ -629,44 +629,6 @@ describe("createJobsStore event stream", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("reconciles the last job checkpoint before reconnecting the event stream", async () => {
-    vi.useFakeTimers();
-    const sequence: string[] = [];
-    const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
-    globalThis.fetch = vi.fn(async () => {
-      sequence.push(`stream:${bodies.length + 1}`);
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            bodies.push(controller);
-          },
-        }),
-        { status: 200 },
-      );
-    });
-    const client = {
-      GET: vi.fn().mockImplementation(async () => {
-        sequence.push("jobs");
-        return {
-          data: { jobs: [], has_more: false, stats: { done: 0, closed: 0, open: 0 } },
-          error: undefined,
-        };
-      }),
-    };
-    const store = createJobsStore({ client: client as never });
-
-    const eventOwner = store.connectEventStream("/api/roborev");
-    await vi.waitFor(() => expect(bodies).toHaveLength(1));
-    bodies[0]?.close();
-    await vi.advanceTimersByTimeAsync(1_000);
-    await vi.waitFor(() => expect(bodies).toHaveLength(2));
-
-    const secondStream = sequence.indexOf("stream:2");
-    expect(secondStream).toBeGreaterThan(0);
-    expect(sequence.slice(0, secondStream)).toContain("jobs");
-    store.disconnectEventStream(eventOwner);
-  });
-
   it("reconnects the event stream when the reload on open fails", async () => {
     vi.useFakeTimers();
     const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];

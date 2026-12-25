@@ -7523,6 +7523,83 @@ test.describe("sidebar Reviews tab", () => {
     });
   }
 
+  test("updates a watched panel member that reruns under a finished panel", async ({ page }) => {
+    const parent = {
+      ...roborevJobs.jobs[0]!,
+      panel_run_uuid: "run-1",
+      panel_role: "synthesis",
+      panel_summary: { members_total: 1, members_terminal: 0 },
+    };
+    const member = { ...roborevJobs.jobs[0]!, id: 2, panel_run_uuid: "run-1", panel_role: "member" };
+    let status = "running";
+    await setupTerminalMocks(page);
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/jobs",
+      (route) => {
+        const jobs = new URL(route.request().url()).searchParams.has("panel_run") ? [{ ...member, status }] : [parent];
+        return route.fulfill({ json: { ...roborevJobs, jobs } });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/review",
+      (route) =>
+        status === "done"
+          ? route.fulfill({ json: roborevReview })
+          : route.fulfill({ status: 404, json: { error: "Review not found" } }),
+    );
+    let finish: () => void = () => {};
+    const release = new Promise<void>((resolve) => (finish = resolve));
+    await page.route("**/api/roborev/api/stream/events", async (route) => {
+      await release;
+      status = "done";
+      await route.fulfill({
+        contentType: "application/x-ndjson",
+        body: `${JSON.stringify({ type: "review.completed", ts: "2026-04-10T12:01:00Z", job_id: 2, repo: "/tmp/widgets", repo_name: "widgets", sha: "abc12345" })}\n`,
+      });
+    });
+    await page.goto("/terminal/ws-123");
+    await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+    await page.locator(".right-sidebar").getByRole("button", { name: "Expand panel", exact: true }).click();
+    await page.locator(".right-sidebar .job-row.member").click();
+    const drawer = page.locator(".review-drawer");
+    await expect(drawer.getByText("Review in progress...")).toBeVisible();
+
+    finish();
+
+    await expect(drawer.getByText(roborevReview.output)).toBeVisible();
+  });
+
+  test("Refresh reads a selected review once when its status changed", async ({ page }) => {
+    let status = "running";
+    let reviewReads = 0;
+    await setupTerminalMocks(page);
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/jobs",
+      (route) => route.fulfill({ json: { ...roborevJobs, jobs: [{ ...roborevJobs.jobs[0]!, status }] } }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/review",
+      (route) => {
+        reviewReads += 1;
+        return route.fulfill({ json: roborevReview });
+      },
+    );
+    // A stream that never answers leaves Refresh as the only update.
+    await page.route("**/api/roborev/api/stream/events", () => {});
+    await page.goto("/terminal/ws-123");
+    await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+    await page.locator(".right-sidebar .job-row").click();
+    await expect(page.locator(".review-drawer").getByText(roborevReview.output)).toBeVisible();
+
+    status = "done";
+    const readsBeforeRefresh = reviewReads;
+    const refresh = page.getByRole("button", { name: "Refresh local reviews" });
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    await page.waitForLoadState("networkidle");
+    expect(reviewReads).toBe(readsBeforeRefresh + 1);
+  });
+
   test("closing a local review refreshes the visible filtered job list", async ({ page }) => {
     await setupTerminalMocks(page);
     let closed = false;

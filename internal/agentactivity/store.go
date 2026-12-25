@@ -241,7 +241,7 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
 		_ = json.Unmarshal(hook.ToolResponse, &response)
 	}
-	agentReturn := hook.ToolName == "Agent" && (hook.HookEventName == "PostToolUseFailure" || (hook.HookEventName == "PostToolUse" && response.Status == "completed"))
+	agentReturn := response.Status == "completed" || hook.HookEventName == "PostToolUseFailure" && hook.ToolName == "Agent"
 	if hook.HookEventName == "UserPromptSubmit" || agentReturn {
 		return
 	}
@@ -260,10 +260,12 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 		return
 	}
 	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
-	if moved {
-		r.OpenRequests, r.ResumeState = previous.OpenRequests, r.State
-	} else if announced || (r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest") {
+	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
+	if moved || announced || unchanged {
 		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
+	}
+	if moved {
+		r.ResumeState = r.State
 	}
 }
 

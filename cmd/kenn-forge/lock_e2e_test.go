@@ -487,7 +487,8 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 				require.Error(result.err)
 				assert.Contains(result.stderr, "background daemon exited before it was ready")
 				assert.Contains(result.stderr, "see "+logPath)
-				assert.Contains(result.stderr, "open database")
+				assert.Contains(result.stderr, ": open database")
+				assert.NotContains(result.stderr, `msg=fatal err=\"`)
 			case <-time.After(10 * time.Second):
 				require.Fail("daemon start did not report the startup failure")
 			}

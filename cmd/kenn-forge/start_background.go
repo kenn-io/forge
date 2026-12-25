@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,8 +141,26 @@ func (a backgroundAttempt) failure(summary string, err error) error {
 	// An unreadable log leaves the reason empty; the error still names the log.
 	reason, _ := daemon.StartupError(a.logPath, a.logOffset)
 	return &backgroundStartError{
-		err: err, summary: summary, logPath: a.logPath, reason: reason,
+		err: err, summary: summary, logPath: a.logPath, reason: fatalLogMessage(reason),
 	}
+}
+
+// fatalLogMessage returns the error a fatal log record carries, without the
+// record's own fields or any lines logged after it. Other text is returned
+// unchanged.
+func fatalLogMessage(reason string) string {
+	record, _, _ := strings.Cut(reason, "\n")
+	_, value, found := strings.Cut(record, " level=ERROR msg=fatal err=")
+	if !found {
+		return reason
+	}
+	// slog leaves a value without spaces or quotes bare.
+	if quoted, err := strconv.QuotedPrefix(value); err == nil {
+		if message, err := strconv.Unquote(quoted); err == nil {
+			return message
+		}
+	}
+	return value
 }
 
 // exited reports a daemon that is gone. exitErr is nil when its exit status is

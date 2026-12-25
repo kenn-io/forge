@@ -2371,6 +2371,7 @@ func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparall
 		{query: "0001", want: []int{1}},
 		{query: "01", want: []int{1}},
 		{query: " #0001 ", want: []int{1}},
+		{query: "#０００１", want: []int{1}},
 		{query: "0009", want: []int{}},
 		{query: "1", want: []int{2}},
 		{query: "release 0001", want: []int{2}},
@@ -4374,6 +4375,11 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 12", "issue 12", "issue 127"},
 		},
 		{
+			name:  "full-width digits match the number",
+			items: []item{{"issue", 12, "Notes"}, {"issue", 127, "Notes"}, {"issue", 9, "Notes"}}, query: "１２",
+			want: []string{"issue 12", "issue 127"},
+		},
+		{
 			name:  "a kind keeps its own exact number",
 			items: []item{{"issue", 12, "Notes"}, {"pull", 12, "Notes"}, {"issue", 127, "Notes"}}, query: "12", kind: "issue",
 			want: []string{"issue 12", "issue 127"},
@@ -4404,9 +4410,9 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 1"},
 		},
 		{
-			name:  "accented letters ignore case",
+			name:  "accents and case are ignored",
 			items: []item{{"pull", 1, "Repair CAFÉ export"}, {"pull", 2, "Repair cafe export"}}, query: "café",
-			want: []string{"pull 1"},
+			want: []string{"pull 2", "pull 1"},
 		},
 	}
 	for _, tt := range tests {

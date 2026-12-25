@@ -11,6 +11,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import XIcon from "@lucide/svelte/icons/x";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import { onDestroy, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { Effect } from "effect";
@@ -1237,7 +1238,7 @@
   function commentExcerpt(body: string): string {
     const compact = body.replace(/\s+/g, " ").trim();
     if (compact === "") return "Empty comment";
-    return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
+    return truncate(compact, 160);
   }
 
   function confirmDelete(): void {

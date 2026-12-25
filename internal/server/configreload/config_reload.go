@@ -720,7 +720,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			newCfg.BranchActivityRetention(),
 			newCfg.Activity.DefaultBranchMaxCommits,
 		)
-		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour())
+		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
 		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
 		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())

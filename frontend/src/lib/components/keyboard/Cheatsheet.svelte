@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { getStores } from "../../context.js";
   import KbdBadge from "./KbdBadge.svelte";
-  import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, TextInput, foldText } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import {
     closeCheatsheet,
@@ -58,7 +58,7 @@
 
   function matchesFilter(label: string): boolean {
     if (filter === "") return true;
-    return label.toLowerCase().includes(filter.toLowerCase());
+    return foldText(label).includes(foldText(filter));
   }
 
   // Group 1: actions whose scope matches the current view AND have a binding.

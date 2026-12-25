@@ -3636,7 +3636,7 @@ repo_path = "acme/other"
 }
 
 func TestSyncBudgetPerHour(t *testing.T) {
-	t.Run("default is 500 when not set", func(t *testing.T) {
+	t.Run("default depends on the provider when not set", func(t *testing.T) {
 		path := writeConfig(t, `
 [[repos]]
 owner = "a"
@@ -3644,11 +3644,8 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 500, cfg.BudgetPerHour())
-	})
-
-	t.Run("unset value on a config built without Load resolves to the default", func(t *testing.T) {
-		assert.Equal(t, 500, (&Config{}).BudgetPerHour())
+		assert.Equal(t, 2500, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 500, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
 	t.Run("rejects value below 50", func(t *testing.T) {
@@ -3684,13 +3681,14 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 1000, cfg.BudgetPerHour())
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
-	t.Run("round-trips through Save", func(t *testing.T) {
+	t.Run("a limit equal to a default survives Save", func(t *testing.T) {
 		require := require.New(t)
 		path := writeConfig(t, `
-sync_budget_per_hour = 750
+sync_budget_per_hour = 500
 [[repos]]
 owner = "a"
 name = "b"
@@ -3703,7 +3701,7 @@ name = "b"
 
 		cfg2, err := Load(savePath)
 		require.NoError(err)
-		assert.Equal(t, 750, cfg2.BudgetPerHour())
+		assert.Equal(t, 500, cfg2.BudgetPerHour(platformpkg.KindGitHub))
 	})
 }
 

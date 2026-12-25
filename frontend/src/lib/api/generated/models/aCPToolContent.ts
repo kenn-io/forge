@@ -6,6 +6,7 @@ import type { ACPContent } from "./aCPContent.ts";
 export interface ACPToolContent {
   content?: ACPContent;
   exitCode?: number;
+  kind?: string;
   newText?: string;
   oldText?: string;
   output?: string;

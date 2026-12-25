@@ -5,7 +5,7 @@ import {
   type MarkdownRichPreviewBlock,
 } from "@kenn-io/kit-ui/utils/markdown-rich-preview";
 import type { DiffFile } from "../api/types.js";
-import { extractMarkdownDefinitionLines, renderMarkdownBlocks, type RepoContext } from "./markdown.js";
+import { markdownRenderer, type RepoContext } from "./markdown.js";
 
 export type { MarkdownRichPreview, MarkdownRichPreviewBlock };
 
@@ -32,10 +32,7 @@ export function buildMarkdownRichPreview(
   options: MarkdownRichPreviewOptions = {},
 ): MarkdownRichPreview {
   return buildKitMarkdownRichPreview(sides, {
-    renderer: {
-      renderBlocks: (raw) => renderMarkdownBlocks(raw, repo),
-      extractDefinitionLines: (raw) => extractMarkdownDefinitionLines(raw, repo),
-    },
+    renderer: markdownRenderer(repo),
     allowedAttributes: FORGE_MARKDOWN_DATA_ATTRS,
     splitOldLines: options.splitOldLines,
     splitNewLines: options.splitNewLines,

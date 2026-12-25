@@ -23,6 +23,7 @@
   import { getStores } from "../../context.js";
   import ChatMessageView from "./ChatMessageView.svelte";
   import ChatToolGroup from "./ChatToolGroup.svelte";
+  import ChatToolDetails from "./ChatToolDetails.svelte";
   import ChatElicitation from "./ChatElicitation.svelte";
   import ChatCommandMenu from "./ChatCommandMenu.svelte";
   import ChatDockRail from "./ChatDockRail.svelte";
@@ -709,12 +710,18 @@
         </Card>
       {/each}
       {#each chatState?.permissions ?? [] as permission (permission.id)}
-        <Card level="default" padding="md" class="request">
-          <p class="permission-title">{permission.title || "Agent requests permission"}</p>
-          <div class="permission-actions">
-            {#each permission.options as option (option.optionId)}
-              <Button size="sm" disabled={!connected || disabled} onclick={() => connection?.send({type: "permission", id: permission.id, optionId: option.optionId})}>{option.name}</Button>
-            {/each}
+        {@const detailed = !!(permission.toolContent?.length || permission.locations?.length || permission.rawInput)}
+        <Card level="default" padding="md" class={detailed ? "request request--details" : "request"}>
+          <div class="permission">
+            <p class="permission-title">{permission.title || "Agent requests permission"}</p>
+            {#if detailed}
+              <ChatToolDetails message={{ ...permission, previousId: "", version: 0, role: "tool", text: permission.title }} id={`${uid}-${permission.id}`} fullPaths {contentScroll} rawInputOpen={rawOpen[permission.id]?.input ?? true} rawOutputOpen={false} onRawToggle={(field, open) => setRawOpen(permission.id, field, open)} />
+            {/if}
+            <div class="permission-actions">
+              {#each permission.options as option (option.optionId)}
+                <Button size="sm" disabled={!connected || disabled} onclick={() => connection?.send({type: "permission", id: permission.id, optionId: option.optionId})}>{option.name}</Button>
+              {/each}
+            </div>
           </div>
         </Card>
       {/each}
@@ -842,9 +849,10 @@
             <button type="button" class="tb-chip tb-chip--queue" aria-label="Queue" aria-keyshortcuts="Alt+Enter" title={`Queue for after this reply (${queueShortcutLabel})`} disabled={!canSend} onclick={() => send("queue")}><ListPlus size={14} aria-hidden="true" /><span>Queue</span></button>
           {/if}
           <!-- The slot keeps its width while empty, so the spinner appearing
-               never takes room from the chips and wraps the row. -->
-          <span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>
-          {#if (running || stopping) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
+               never takes room from the chips and wraps the row. A status shown
+               as text takes its place, next to the buttons it describes. -->
+          {#if turnStatus.spinner || turnStatus.hidden}<span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>{/if}
+          {#if (running || stopping || chatState?.agentTurn) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
           {#if !running}
             <button type="submit" class="round send" aria-label="Send" title="Send (Enter) · new line (Shift+Enter)" disabled={!canSend}><ArrowUp size={16} /></button>
           {:else if steeringSupported}
@@ -877,7 +885,7 @@
      to two lines, which fit the control row's height on touch. At large chat
      fonts the floor stops at a quarter of the composer and words break, so the
      status never pushes the send controls out of the composer. */
-  .turn-status { flex: 0 1000 auto; min-width: min(10ch, 25cqi); overflow-wrap: anywhere; align-self: center; font-size: var(--font-size-sm); color: var(--text-secondary); }
+  .turn-status { flex: 0 1000 auto; min-width: min(10ch, 25cqi); overflow-wrap: anywhere; align-self: center; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: end; }
   .turn-spinner { display: inline-flex; flex: none; width: 14px; }
   .chat-notice { display: flex; flex: none; align-self: center; color: var(--accent-amber); }
   .chat-notice :global(.kit-tooltip-trigger) { align-items: center; justify-content: center; }
@@ -893,9 +901,13 @@
   @media (prefers-reduced-motion: reduce) { .loading { animation-duration: 0s; } }
   .dock, .error { width: 100%; max-width: var(--acp-column); margin-inline: auto; padding-inline: var(--space-6); }
   .messages > :global(.request) { align-self: flex-start; width: 100%; max-width: 36rem; }
-  .messages > :global(.request--question) { max-width: none; }
-  .permission-title { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
-  .permission-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+  .messages > :global(.request--question), .messages > :global(.request--details) { max-width: none; }
+  .permission { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  /* The card supplies the spacing that a tool row's details bring along. */
+  .permission :global(.details) { padding: 0; }
+  .permission :global(.details .kit-disclosure--plain > .kit-disclosure__content) { padding-bottom: 0; }
+  .permission-title { margin: 0; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .permission-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   /* Block axis only: the shared column rule above centers errors with
      margin-inline and owns their inline padding. */
   .error { color: var(--accent-red); margin-block: 0; padding-block: var(--space-4); overflow-wrap: anywhere; }
@@ -1175,6 +1187,10 @@
   .stop:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-red) 10%, var(--bg-surface));
     color: color-mix(in srgb, var(--accent-red) 80%, var(--text-primary));
+  }
+  .stop:disabled {
+    color: var(--text-muted);
+    cursor: default;
   }
   .round:focus-visible {
     outline: var(--focus-ring);

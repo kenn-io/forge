@@ -250,7 +250,7 @@ func (s *Handlers) ValidateFilesystemRepo(
 		out.Body.Message = "Directory not found"
 		return out, nil
 	}
-	path, err := config.ExpandTilde(path)
+	path, err := config.ExpandTilde(filepath.ToSlash(path))
 	if err != nil {
 		return nil, httpapi.Internal("expand path: " + err.Error())
 	}

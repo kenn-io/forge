@@ -1582,8 +1582,15 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
 
+    // A turn the agent started itself can be stopped.
+    await push({ background: true, agentTurn: true });
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Stop reply" }));
+    expect(sentCommands()).toEqual([{ type: "cancel" }]);
+
     await push({});
     expect(statusText()).toBe("");
+    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 
   it("reads Needs your answer while a permission or elicitation is pending", async () => {
@@ -2903,5 +2910,66 @@ describe("ACPWorkspace supervision", () => {
 
     expect(screen.queryByText(/Supervised by/)).toBeNull();
     expect(composer().disabled).toBe(false);
+  });
+});
+
+describe("ACPWorkspace permission cards", () => {
+  const options = [{ optionId: "allow", name: "Allow once", kind: "allow_once" }];
+  const rawInput = () => screen.getByText("Raw input").closest("details")!;
+
+  it("shows the input of a command that asks for more access", async () => {
+    const additionalPermissions = { fileSystem: { write: ["/etc"] } };
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "",
+          options,
+          rawInput: JSON.stringify({ command: "make install", additionalPermissions }),
+        },
+      ],
+    });
+
+    expect(screen.getByText("Agent requests permission")).toBeTruthy();
+    expect(rawInput().open).toBe(true);
+    expect(rawInput().textContent).toContain('"write":["/etc"]');
+  });
+
+  it("shows an edit's full path and changed lines", async () => {
+    const path = "/home/dev/projects/widgets/docs/index.md";
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "Edit files",
+          options,
+          toolContent: [{ type: "diff", path, oldText: "old line", newText: "new line" }],
+        },
+      ],
+    });
+
+    expect(screen.getByText(path, { selector: "figcaption code" })).toBeTruthy();
+    const diff = within(screen.getByRole("list", { name: `Changes to ${path}` }));
+    expect(diff.getByText("old line")).toBeTruthy();
+    expect(diff.getByText("new line")).toBeTruthy();
+  });
+
+  it("says an edit deletes its file, with no hidden lines", async () => {
+    const path = "/home/dev/projects/widgets/docs/index.md";
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "Edit files",
+          options,
+          toolContent: [{ type: "diff", path, oldText: "old line\n", newText: "", kind: "delete" }],
+        },
+      ],
+    });
+
+    expect(screen.getByText(path, { selector: "figcaption code" }).parentElement!.textContent).toBe(
+      `${path} · deleted`,
+    );
+    expect(screen.queryByLabelText("Unchanged lines hidden")).toBeNull();
   });
 });

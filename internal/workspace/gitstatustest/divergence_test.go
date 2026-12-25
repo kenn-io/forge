@@ -10,12 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestWorktreeDivergenceCleanInSync(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 
-	div, ok, err := workspace.WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require := require.New(t)
 	require.NoError(err)
 	require.True(ok)
@@ -37,7 +38,7 @@ func TestWorktreeDivergenceAheadOfRemote(t *testing.T) {
 	gitfixture.Run(t, work, "add", ".")
 	gitfixture.Run(t, work, "commit", "-m", "ahead 2")
 
-	div, ok, err := workspace.WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require := require.New(t)
 	require.NoError(err)
 	require.True(ok)
@@ -67,7 +68,7 @@ func TestWorktreeDivergenceBehindRemote(t *testing.T) {
 
 	gitfixture.Run(t, work, "fetch", "origin")
 
-	div, ok, err := workspace.WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
 	assert := assert.New(t)
@@ -88,20 +89,20 @@ func TestWorktreeDivergenceWithoutUpstream(t *testing.T) {
 	gitfixture.Run(t, work, "add", ".")
 	gitfixture.Run(t, work, "commit", "-m", "init")
 
-	div, ok, err := workspace.WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	assert.New(t).False(ok, "expected ok=false for branch without upstream")
-	assert.New(t).Equal(workspace.Divergence{}, div)
+	assert.New(t).Equal(worktreegit.Divergence{}, div)
 }
 
 func TestWorktreeDivergenceDetachedHead(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 	gitfixture.Run(t, work, "checkout", "--detach")
 
-	div, ok, err := workspace.WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(t, err)
 	assert.False(t, ok, "expected ok=false for detached HEAD")
-	assert.Equal(t, workspace.Divergence{}, div)
+	assert.Equal(t, worktreegit.Divergence{}, div)
 }
 
 func TestWorktreeDivergenceFromRefCountsBothDirections(t *testing.T) {
@@ -118,7 +119,7 @@ func TestWorktreeDivergenceFromRefCountsBothDirections(t *testing.T) {
 	gitfixture.Run(t, work, "add", ".")
 	gitfixture.Run(t, work, "commit", "-m", "local only")
 
-	div, ok, err := workspace.WorktreeDivergenceFromRef(
+	div, ok, err := worktreegit.DivergenceFromRef(
 		t.Context(), work, "refs/pull/7/head",
 	)
 	require.NoError(err)
@@ -131,12 +132,12 @@ func TestWorktreeDivergenceFromRefCountsBothDirections(t *testing.T) {
 func TestWorktreeDivergenceFromRefMissingRef(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 
-	div, ok, err := workspace.WorktreeDivergenceFromRef(
+	div, ok, err := worktreegit.DivergenceFromRef(
 		t.Context(), work, "refs/pull/7/head",
 	)
 	require.NoError(t, err)
 	assert.False(t, ok, "expected ok=false when the head ref was never fetched")
-	assert.Equal(t, workspace.Divergence{}, div)
+	assert.Equal(t, worktreegit.Divergence{}, div)
 }
 
 func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
@@ -177,7 +178,7 @@ func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
 func TestWorktreeUnpushedSHAsInSync(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 
-	unpushed, ok, err := workspace.WorktreeUnpushedSHAs(t.Context(), work)
+	unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
 	require := require.New(t)
 	require.NoError(err)
 	require.True(ok)
@@ -203,7 +204,7 @@ func TestWorktreeUnpushedSHAsAheadOfRemote(t *testing.T) {
 	gitfixture.Run(t, work, "commit", "-m", "ahead 2")
 	second := revParseTestSHA(t, work, "HEAD")
 
-	unpushed, ok, err := workspace.WorktreeUnpushedSHAs(t.Context(), work)
+	unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
 	assert := assert.New(t)
@@ -227,7 +228,7 @@ func TestWorktreeUnpushedSHAsWithoutUpstream(t *testing.T) {
 	gitfixture.Run(t, work, "add", ".")
 	gitfixture.Run(t, work, "commit", "-m", "init")
 
-	unpushed, ok, err := workspace.WorktreeUnpushedSHAs(t.Context(), work)
+	unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
 	require.NoError(err)
 	assert.New(t).False(ok, "expected ok=false for branch without upstream")
 	assert.New(t).Nil(unpushed)
@@ -237,7 +238,7 @@ func TestWorktreeUnpushedSHAsDetachedHead(t *testing.T) {
 	work := gitfixture.DivergenceWorktree(t)
 	gitfixture.Run(t, work, "checkout", "--detach")
 
-	unpushed, ok, err := workspace.WorktreeUnpushedSHAs(t.Context(), work)
+	unpushed, ok, err := worktreegit.UnpushedSHAs(t.Context(), work)
 	require.NoError(t, err)
 	assert.False(t, ok, "expected ok=false for detached HEAD")
 	assert.Nil(t, unpushed)

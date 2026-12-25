@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 // SourceState reads Git itself; a creation request is not proof of the checkout.
@@ -33,7 +35,7 @@ func (m *Manager) SourceState(ctx context.Context, id string) (SourceState, erro
 	if spec != nil {
 		state.RequestedRevision = spec.SourceRevision
 	}
-	head, exists, err := gitRefSHA(ctx, ws.WorktreePath, "HEAD^{commit}")
+	head, exists, err := worktreegit.RefSHA(ctx, ws.WorktreePath, "HEAD^{commit}")
 	if err != nil {
 		return state, err
 	}
@@ -42,7 +44,7 @@ func (m *Manager) SourceState(ctx context.Context, id string) (SourceState, erro
 	}
 	state.Head = head
 	// A status killed on request cancellation must not leave index.lock.
-	cmd := workspaceGitCommand(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+	cmd := worktreegit.Command(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 	raw, err := cmd.Output()
 	if err != nil {
 		return state, fmt.Errorf("read workspace status: %w", err)

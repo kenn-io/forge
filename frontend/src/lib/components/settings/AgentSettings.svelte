@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, IconButton, SearchInput, SelectDropdown } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, IconButton, SearchInput, SelectDropdown, foldText } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
@@ -119,9 +119,9 @@
   }
 
   function matchesFilter(draft: AgentDraft, query: string): boolean {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return true;
-    return [draft.label, draft.key, draft.binary].some((value) => value.toLowerCase().includes(needle));
+    return [draft.label, draft.key, draft.binary].some((value) => foldText(value).includes(needle));
   }
 
   // A built-in agent such as Claude names a program T3 Code does not run, so

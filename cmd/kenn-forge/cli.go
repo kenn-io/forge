@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/cli/githubappcli"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/cliargs"
 )
 
 type cliOptions struct {
@@ -100,6 +101,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		newACPHostCommand(),
 		serve.NewCommand(opts.RunServer),
 	)
+	cliargs.RefuseExtra(root)
 	return root
 }
 

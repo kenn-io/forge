@@ -10,7 +10,8 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/fleet"
 	"go.kenn.io/forge/internal/server/workspaceapi"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreediff"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 // fleetWorktreeStatsInterval is how often the sampler re-measures every
@@ -331,7 +332,7 @@ func sampleWorktreeGitStats(
 	if _, err := os.Stat(path); err != nil {
 		return db.WorktreeGitStats{}, false
 	}
-	added, removed, ok, err := workspace.WorktreeDiffTotals(ctx, path, defaultBranch)
+	added, removed, ok, err := worktreediff.Totals(ctx, path, defaultBranch)
 	if err != nil {
 		slog.Warn("fleet worktree stats: diff totals failed", "path", path, "err", err)
 		return db.WorktreeGitStats{}, false
@@ -344,7 +345,7 @@ func sampleWorktreeGitStats(
 	// A divergence probe that errors must not publish a clean in-sync zero;
 	// ok=false with no error is the documented no-upstream case, which is a
 	// genuine zero-sync sample.
-	divergence, _, err := workspace.WorktreeDivergence(ctx, path)
+	divergence, _, err := worktreegit.UpstreamDivergence(ctx, path)
 	if err != nil {
 		slog.Warn("fleet worktree stats: divergence failed", "path", path, "err", err)
 		return db.WorktreeGitStats{}, false

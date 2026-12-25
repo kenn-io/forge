@@ -86,7 +86,7 @@ GitLab 429 responses pause background requests and repository discovery, never u
 
 - A provider host that failed to start waits for the provider's reset time when one is given
   (capped at one hour), otherwise 30 seconds doubling to 15 minutes; one loop per host, so
-  attempts never overlap (`cmd/kenn-forge/provider_recovery.go::nextProviderStartAttempt`).
+  attempts never overlap (`internal/cli/providerstartup/recovery.go::nextProviderStartAttempt`).
 
 ## Scheduling cadence
 

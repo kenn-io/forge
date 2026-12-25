@@ -131,6 +131,8 @@
   background: var(--accent-blue) !important;
 }
 
-:root:is([data-kit-theme="e-reader"], [data-kit-theme="e-reader-color"]) .markdown-body pre.shiki[style] {
+:root:is([data-kit-theme="e-reader"], [data-kit-theme="e-reader-color"])
+  :is(.markdown-body, .doc-markdown)
+  pre.shiki[style] {
   background: var(--bg-surface) !important;
 }

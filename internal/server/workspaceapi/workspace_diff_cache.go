@@ -12,7 +12,7 @@ import (
 
 	"github.com/jellydator/ttlcache/v3"
 	"go.kenn.io/forge/internal/gitclone"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreediff"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -39,12 +39,12 @@ var workspaceDiffCacheTracer = otel.Tracer("go.kenn.io/forge/internal/server/wor
 
 type workspaceDiffLogicalKey struct {
 	WorkspaceID string
-	Spec        workspace.DiffSnapshotSpec
+	Spec        worktreediff.SnapshotSpec
 }
 
 type workspaceDiffSnapshot struct {
-	Resolved    workspace.ResolvedDiffSnapshotSpec
-	Fingerprint workspace.DiffFingerprint
+	Resolved    worktreediff.ResolvedSnapshotSpec
+	Fingerprint worktreediff.Fingerprint
 	Revision    uint64
 	Version     string
 	Diff        *gitclone.DiffResult
@@ -64,10 +64,10 @@ const (
 type workspaceDiffCacheDeps struct {
 	now         func() time.Time
 	after       func(time.Duration) <-chan time.Time
-	resolve     func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error)
-	resolveHead func(context.Context, workspace.DiffSnapshotSpec) (string, error)
-	fingerprint func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error)
-	prepare     func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error)
+	resolve     func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error)
+	resolveHead func(context.Context, worktreediff.SnapshotSpec) (string, error)
+	fingerprint func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error)
+	prepare     func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error)
 	onChanged   func(workspaceID string, revision uint64, version string)
 	onReady     func(workspaceID string, revision uint64, version string)
 	onColdWait  func()
@@ -118,16 +118,16 @@ func newWorkspaceDiffCache(
 		deps.after = time.After
 	}
 	if deps.resolve == nil {
-		deps.resolve = workspace.ResolveDiffSnapshotSpec
+		deps.resolve = worktreediff.ResolveSnapshotSpec
 	}
 	if deps.resolveHead == nil {
-		deps.resolveHead = workspace.ResolveDiffSnapshotHeadOID
+		deps.resolveHead = worktreediff.ResolveSnapshotHeadOID
 	}
 	if deps.fingerprint == nil {
-		deps.fingerprint = workspace.FingerprintDiffSnapshot
+		deps.fingerprint = worktreediff.FingerprintSnapshot
 	}
 	if deps.prepare == nil {
-		deps.prepare = workspace.PrepareDiffSnapshot
+		deps.prepare = worktreediff.PrepareSnapshot
 	}
 	if deps.maxBytes == 0 {
 		deps.maxBytes = workspaceDiffCacheMaxBytes

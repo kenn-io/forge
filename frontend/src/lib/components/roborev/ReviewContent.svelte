@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -10,6 +11,15 @@
   let { output: givenOutput }: Props = $props();
   const stores = getStores();
   const runtime = getAppRuntime();
+
+  const loadFailure = $derived(
+    givenOutput === undefined ? stores.roborevReview?.getError() : undefined,
+  );
+
+  function retryReview(): void {
+    const jobId = stores.roborevReview?.getSelectedJobId();
+    if (jobId !== undefined) stores.roborevReview?.loadReview(jobId);
+  }
 
   const output = $derived(givenOutput ?? stores.roborevReview?.getOutput() ?? "");
   const fallbackHTML = $derived(renderMarkdownSync(output));
@@ -40,6 +50,11 @@
 
 {#if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
+{:else if loadFailure}
+  <div class="review-retry" role="alert">
+    <p>{loadFailure}</p>
+    <Button size="sm" onclick={retryReview} label="Try again" />
+  </div>
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}
   <div class="review-pending">
     Review in progress...
@@ -57,11 +72,24 @@
 <style>
   .review-loading,
   .review-pending,
-  .review-empty {
+  .review-empty,
+  .review-retry {
     padding: 24px;
     text-align: center;
     font-size: var(--font-size-md);
     color: var(--text-muted);
+  }
+
+  .review-retry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .review-retry p {
+    margin: 0;
   }
 
   .review-content {

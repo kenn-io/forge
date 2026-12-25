@@ -3,7 +3,8 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
 
   import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { executeRoborevRequest } from "../../api/roborev/client.js";
   import { getStores, getRoborevClient } from "../../context.js";
@@ -41,9 +42,28 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     stores.roborevJobs?.getFilterBranch(),
   );
 
+  const duplicateNames = $derived.by(() => {
+    const seen = new SvelteSet<string>();
+    const duplicates = new SvelteSet<string>();
+    for (const repo of repos) {
+      if (seen.has(repo.name)) duplicates.add(repo.name);
+      seen.add(repo.name);
+    }
+    return duplicates;
+  });
+  const selectedRecord = $derived(
+    repos.find((repo) => repo.root_path === selectedRepo),
+  );
+  const showSelectedPath = $derived(
+    selectedRepo &&
+      (!selectedRecord || duplicateNames.has(selectedRecord.name)),
+  );
+
   const displayLabel = $derived(
     selectedBranch
-      ? selectedBranch
+      ? showSelectedPath
+        ? `${selectedBranch} (${selectedRepo})`
+        : selectedBranch
       : selectedRepo
         ? repoDisplayName(selectedRepo)
         : "All Repos",
@@ -51,15 +71,20 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
 
   const filteredRepos = $derived(
     search
-      ? repos.filter((r) =>
-          r.name.toLowerCase().includes(search.toLowerCase()),
+      ? repos.filter(
+          (r) =>
+            r.name.toLowerCase().includes(search.toLowerCase()) ||
+            r.root_path.toLowerCase().includes(search.toLowerCase()),
         )
       : repos,
   );
 
   function repoDisplayName(rootPath: string): string {
     const repo = repos.find((r) => r.root_path === rootPath);
-    return repo?.name ?? rootPath.split("/").pop() ?? rootPath;
+    if (!repo) return rootPath;
+    return duplicateNames.has(repo.name)
+      ? `${repo.name} (${rootPath})`
+      : repo.name;
   }
 
   const loadReposEffect = client === undefined
@@ -197,6 +222,9 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     open = false;
   }
 
+  // The closed label needs the catalog to tell repeated names apart.
+  onMount(loadRepos);
+
   onDestroy(() => {
     runtime.runCommand(
       Effect.gen(function* () {
@@ -239,7 +267,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
           016.5 9h6V1.5z"
       />
     </svg>
-    {displayLabel}
+    <span class="picker-label" title={displayLabel}>{displayLabel}</span>
     <svg
       class="chevron"
       class:chevron-up={open}
@@ -300,7 +328,14 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
                 class:active={selectedRepo === repo.root_path && !selectedBranch}
                 onclick={() => selectRepo(repo.root_path)}
               >
-                {repo.name}
+                <span class="repo-label">
+                  <span>{repo.name}</span>
+                  {#if duplicateNames.has(repo.name)}
+                    <span class="repo-path" title={repo.root_path}>
+                      {repo.root_path}
+                    </span>
+                  {/if}
+                </span>
                 <span class="count">{repo.count}</span>
               </button>
             </div>
@@ -356,6 +391,17 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     font-size: var(--font-size-sm);
     cursor: pointer;
     white-space: nowrap;
+    max-width: 32rem;
+  }
+
+  .picker-button svg {
+    flex-shrink: 0;
+  }
+
+  .picker-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .picker-button:hover {
@@ -416,6 +462,21 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   .dropdown-item.active {
     color: var(--accent-blue);
     font-weight: 500;
+  }
+
+  .repo-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .repo-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    font-weight: normal;
   }
 
   .repo-group {

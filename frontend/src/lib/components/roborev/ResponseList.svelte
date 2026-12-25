@@ -6,7 +6,7 @@
 
 <script lang="ts">
   import { getStores } from "../../context.js";
-  import { formatRelativeTime } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   const stores = getStores();
   const draftKey = $derived(String(stores.roborevReview?.getSelectedJobId() ?? ""));
   const commentText = $derived(drafts.get(draftKey) ?? "");
@@ -29,7 +29,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isComposingKey(e)) {
       handleSubmit();
     }
   }

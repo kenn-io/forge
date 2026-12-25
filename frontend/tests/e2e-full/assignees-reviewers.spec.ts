@@ -77,10 +77,14 @@ test.describe("assignee and reviewer editing", () => {
       await page.goto(`${baseURL}/pulls/github/acme/widgets/1`);
       await expect(page.locator(".pull-detail")).toBeVisible();
       await expect(page.locator("[data-user-list-editor='reviewers']", { hasText: "carol" })).toBeVisible();
+      const teams = page.locator("[data-user-list-editor='team-reviewers']");
+      await expect(teams).toHaveText("acme/core");
+      await expect(teams.getByRole("button")).toHaveCount(0);
 
       await page.getByRole("button", { name: "Edit reviewers" }).click();
       await expect(page.getByRole("dialog", { name: "Edit reviewers" })).toBeVisible();
       await expect(page.getByRole("menuitemcheckbox", { name: /carol/i })).toHaveAttribute("aria-checked", "true");
+      await expect(page.getByRole("menuitemcheckbox", { name: /core/i })).toHaveCount(0);
       await expect(page.getByRole("menuitemcheckbox", { name: /carol/i }).locator("img")).toHaveAttribute(
         "src",
         "https://github.com/carol.png?size=40",

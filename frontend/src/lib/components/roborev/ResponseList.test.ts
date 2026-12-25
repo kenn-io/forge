@@ -74,4 +74,16 @@ describe("Roborev comment box", () => {
     openReview(7);
     expect(box().value).toBe("");
   });
+
+  it("submits on Cmd/Ctrl+Enter only once the word is accepted", async () => {
+    const addComment = openReview(42);
+    await type("にほん");
+
+    await fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, isComposing: true });
+    await fireEvent.keyDown(box(), { key: "Enter", metaKey: true, keyCode: 229 });
+    expect(addComment).not.toHaveBeenCalled();
+
+    await fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    expect(addComment).toHaveBeenCalledExactlyOnceWith(42, "にほん", expect.anything());
+  });
 });

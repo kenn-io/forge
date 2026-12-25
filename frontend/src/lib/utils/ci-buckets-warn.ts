@@ -1,3 +1,4 @@
+import { truncate } from "@kenn-io/kit-ui/utils/time";
 import type { CICheck } from "../api/types.js";
 
 // Hard cap on how much of a raw `conclusion` value we keep in memory or
@@ -11,7 +12,7 @@ const warnedUnknown = new Set<string>();
 const warnedMalformed = new Set<string>();
 
 function truncateConclusion(c: string): string {
-  return c.length > UNKNOWN_CONCLUSION_DISPLAY_MAX ? `${c.slice(0, UNKNOWN_CONCLUSION_DISPLAY_MAX)}…` : c;
+  return truncate(c, UNKNOWN_CONCLUSION_DISPLAY_MAX + 1);
 }
 
 export function warnOnUnknownConclusions(unknown: CICheck[], context?: { repo?: string; number?: number }): void {
@@ -61,7 +62,7 @@ export function warnOnMalformedCIChecksJSON(
   // are not the privacy boundary.
   const safeLabel = error.message.startsWith("CIChecksJSON: ") ? error.message : "Malformed JSON";
   if (isDevMode()) {
-    const previewClause = `\nPreview: ${raw.slice(0, DEV_PAYLOAD_PREVIEW_MAX)}${raw.length > DEV_PAYLOAD_PREVIEW_MAX ? "…" : ""}`;
+    const previewClause = `\nPreview: ${truncate(raw, DEV_PAYLOAD_PREVIEW_MAX + 1)}`;
     console.warn(`${idPrefix}Malformed CIChecksJSON: ${error.message} (length=${raw.length})${previewClause}`);
   } else {
     console.warn(`${idPrefix}Malformed CIChecksJSON: ${safeLabel} (length=${raw.length})`);

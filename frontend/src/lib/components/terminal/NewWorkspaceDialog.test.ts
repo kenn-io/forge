@@ -1451,6 +1451,106 @@ describe("NewWorkspaceDialog", () => {
     expect(options.body).toEqual({ branch: "spike/thing-2", platform_repo_id: 1001 });
   });
 
+  it("creates on the pushed branch with the chosen agent", async () => {
+    const conflict = (remote: boolean) => ({
+      error: {
+        code: "branchConflict",
+        detail: `A ${remote ? "pushed" : "local"} branch with the requested name already exists.`,
+        details: { remote, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
+      },
+    });
+    mockPost
+      .mockResolvedValueOnce(conflict(true))
+      .mockResolvedValueOnce(conflict(false))
+      .mockResolvedValueOnce(conflict(true))
+      .mockResolvedValueOnce({ data: { id: "ws-pushed" } });
+    await renderDialog();
+    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/thing" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace options" }));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Codex" }));
+
+    expect(await screen.findByText("A pushed branch with the requested name already exists.")).toBeTruthy();
+    expect(
+      screen.getByText("Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Use pushed branch" }));
+
+    expect(
+      await screen.findByText("This branch is checked out in another worktree or clashes with a local branch name."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Use spike\/thing-2/ })).toBeTruthy();
+
+    // Once the branch is free, asking again offers it and creates on it.
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Use pushed branch" }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(4));
+    const [, options] = mockPost.mock.calls[3] as [string, { body: Record<string, unknown> }];
+    expect(options.body).toEqual({ branch: "spike/thing", reuse_existing_branch: true, platform_repo_id: 1001 });
+    await waitFor(() => expect(discardWorkspaceLaunch("ws-pushed", undefined)).toBe("codex"));
+  });
+
+  it("withdraws the pushed-branch offer when the branch name, repository, or machine changes", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/repos")
+        return Promise.resolve({ data: [repoFixture("acme", "widget", 1001), repoFixture("acme", "gadget", 1002)] });
+      if (path === "/snapshot") {
+        return Promise.resolve({
+          data: {
+            hosts: [
+              {
+                configKey: "hub-node",
+                federationRole: "hub",
+                kind: "self",
+                name: "Studio hub",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+              {
+                configKey: "build-node",
+                federationRole: "spoke",
+                kind: "remote",
+                name: "Build spoke",
+                operationAvailability: { workspaceWrite: { available: true } },
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    mockPost.mockResolvedValue({
+      error: {
+        code: "branchConflict",
+        detail: "A pushed branch with the requested name already exists.",
+        details: { remote: true, branch: "spike/thing", suggestedBranch: "spike/thing-2" },
+      },
+    });
+    await renderDialog();
+    const machine = await screen.findByRole("combobox", {
+      name: "Workspace machine: Studio hub (this machine)",
+    });
+    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/thing" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+
+    await fireEvent.input(screen.getByLabelText("Branch name"), { target: { value: "spike/other" } });
+    expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+    await pickRepo("acme/gadget");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    await screen.findByRole("button", { name: "Use pushed branch" });
+    await fireEvent.click(machine);
+    await fireEvent.click(screen.getByRole("option", { name: "Build spoke" }));
+    expect(screen.queryByRole("button", { name: "Use pushed branch" })).toBeNull();
+  });
+
   it("keeps the dialog open and reports the failure when the create fails", async () => {
     const onClose = vi.fn();
     mockPost.mockResolvedValue({ error: { detail: "repository not tracked" } });

@@ -56,9 +56,9 @@ func (c *Client) MarkPullRequestReadyForReview(
 		}
 		c.trackWriteGraphQLRateHeaders(resp)
 		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
+			defer resp.Body.Close()
 			return resp, newReadyForReviewError(
-				fmt.Errorf("graphql status %s", resp.Status),
+				graphQLStatusError(resp),
 				resp.StatusCode,
 				resp.StatusCode == http.StatusNotFound,
 			)
@@ -93,7 +93,7 @@ func (c *Client) MarkPullRequestReadyForReview(
 	if len(idResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(idResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"marking %s/%s#%d ready for review: resolve pull request id: graphql errors: %s",
+			"marking %s/%s#%d ready for review: resolve pull request id: graphql errors: %w",
 			owner, repo, number, joinGraphQLErrorMessages(idResult.Errors),
 		), statusCode, staleState)
 	}
@@ -128,7 +128,7 @@ func (c *Client) MarkPullRequestReadyForReview(
 	if len(mutationResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(mutationResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"marking %s/%s#%d ready for review: graphql errors: %s",
+			"marking %s/%s#%d ready for review: graphql errors: %w",
 			owner, repo, number, joinGraphQLErrorMessages(mutationResult.Errors),
 		), statusCode, staleState)
 	}
@@ -194,9 +194,9 @@ func (c *Client) ConvertPullRequestToDraft(
 		}
 		c.trackWriteGraphQLRateHeaders(resp)
 		if resp.StatusCode != http.StatusOK {
-			_ = resp.Body.Close()
+			defer resp.Body.Close()
 			return resp, newReadyForReviewError(
-				fmt.Errorf("graphql status %s", resp.Status),
+				graphQLStatusError(resp),
 				resp.StatusCode,
 				resp.StatusCode == http.StatusNotFound,
 			)
@@ -231,7 +231,7 @@ func (c *Client) ConvertPullRequestToDraft(
 	if len(idResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(idResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"converting %s/%s#%d to draft: resolve pull request id: graphql errors: %s",
+			"converting %s/%s#%d to draft: resolve pull request id: graphql errors: %w",
 			owner, repo, number, joinGraphQLErrorMessages(idResult.Errors),
 		), statusCode, staleState)
 	}
@@ -266,7 +266,7 @@ func (c *Client) ConvertPullRequestToDraft(
 	if len(mutationResult.Errors) > 0 {
 		statusCode, staleState := readyForReviewGraphQLErrorMeta(mutationResult.Errors)
 		return nil, newReadyForReviewError(fmt.Errorf(
-			"converting %s/%s#%d to draft: graphql errors: %s",
+			"converting %s/%s#%d to draft: graphql errors: %w",
 			owner, repo, number, joinGraphQLErrorMessages(mutationResult.Errors),
 		), statusCode, staleState)
 	}
@@ -356,4 +356,11 @@ func (c *Client) EditIssueContent(
 		)
 	}
 	return issue, nil
+}
+
+func graphQLStatusError(resp *http.Response) error {
+	if err := gh.CheckResponse(resp); err != nil {
+		return fmt.Errorf("graphql status %s: %w", resp.Status, err)
+	}
+	return fmt.Errorf("graphql status %s", resp.Status)
 }

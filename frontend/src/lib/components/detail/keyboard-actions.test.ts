@@ -244,6 +244,7 @@ describe("runApprovePR", () => {
           repoPath: "octo/repo",
         },
         42,
+        false,
       );
     }
   });
@@ -267,6 +268,7 @@ describe("runApprovePR", () => {
         repoPath: "octo/repo",
       },
       42,
+      false,
     );
   });
 

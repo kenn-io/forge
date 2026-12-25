@@ -317,6 +317,7 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 	providerPR := providerClient.PRs["acme/widget"][0]
 	providerPR.Assignees = []*gh.User{{Login: new("erin")}}
 	providerPR.RequestedReviewers = []*gh.User{{Login: new("frank")}}
+	providerPR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 	providerIssue := providerClient.Issues["acme/widget"][0]
 	providerIssue.Assignees = []*gh.User{{Login: new("grace")}}
 
@@ -328,11 +329,13 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 		MergeRequest struct {
 			Assignees          []string `json:"assignees"`
 			RequestedReviewers []string `json:"requested_reviewers"`
+			RequestedTeams     []string `json:"requested_teams"`
 		} `json:"merge_request"`
 	}
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &prDetail))
 	assert.Equal([]string{"erin"}, prDetail.MergeRequest.Assignees)
 	assert.Equal([]string{"frank"}, prDetail.MergeRequest.RequestedReviewers)
+	assert.Equal([]string{"core"}, prDetail.MergeRequest.RequestedTeams)
 
 	rr = doLabelAPIRequest(t, srv, http.MethodGet, "/api/v1/issues/github/acme/widget/7", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())

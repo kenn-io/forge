@@ -5,7 +5,8 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // Message is one commit's message, split at its trailer block.
@@ -123,14 +124,8 @@ func trailerKey(key string) bool {
 }
 
 func cutText(text string, maxBytes int) (string, bool) {
-	if len(text) <= maxBytes {
-		return text, false
-	}
-	n := maxBytes
-	for n > 0 && !utf8.RuneStart(text[n]) {
-		n--
-	}
-	return text[:n], true
+	cut := textcut.PrefixBytes(text, maxBytes)
+	return cut, len(cut) < len(text)
 }
 
 // ParseIdentity reads a trailer value of the form "Name <email>", as

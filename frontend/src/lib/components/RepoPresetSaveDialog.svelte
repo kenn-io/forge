@@ -3,6 +3,7 @@
     RadioGroup,
     SelectDropdown,
     type SelectDropdownOption,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import type { RepoPreset } from "../api/types.js";
   import DialogButton from "./shared/DialogButton.svelte";
@@ -114,7 +115,7 @@
       bind:value={newName}
       disabled={busy || mode !== "create"}
       onkeydown={(event) => {
-        if (event.key === "Enter") save();
+        if (event.key === "Enter" && !isComposingKey(event)) save();
       }}
     />
 

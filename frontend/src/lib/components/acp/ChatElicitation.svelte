@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { Button, Checkbox, overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import type { Elicitation } from "./chat-types.js";
   import {
     canSubmit,
@@ -8,6 +8,7 @@
     elicitationFields,
     fieldProblem,
     initialValues,
+    unansweredFields,
     type ElicitationChoice,
     type ElicitationField,
     type ElicitationResponse,
@@ -81,6 +82,20 @@
     sent = true;
     onrespond(response);
   }
+  // Enter in an input submits a form. While a question is unanswered it moves
+  // on instead, so only Submit sends a partial form. An invalid form still
+  // submits, which sends nothing and shows what's wrong.
+  function holdOnEnter(event: KeyboardEvent) {
+    if (event.key !== "Enter" || isComposingKey(event)) return;
+    if (!(event.target instanceof HTMLInputElement)) return;
+    const unanswered = unansweredFields(fields, values);
+    if (unanswered.length === 0 || !canSubmit(fields, values)) return;
+    event.preventDefault();
+    const rows = [...(event.currentTarget as HTMLFormElement).querySelectorAll(".field")];
+    const current = rows.findIndex((row) => row.contains(event.target as Node));
+    const next = unanswered.find((index) => index > current) ?? unanswered[0]!;
+    rows[next]?.querySelector("input")?.focus();
+  }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (disabled || sent) return;
@@ -106,7 +121,8 @@
   </span>
 {/snippet}
 
-<form class="elicitation" aria-labelledby={`${uid}-message`} novalidate onsubmit={submit}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (it only holds back the inputs' own Enter) -->
+<form class="elicitation" aria-labelledby={`${uid}-message`} novalidate onsubmit={submit} onkeydown={holdOnEnter}>
   <p class="message" id={`${uid}-message`}>{elicitation.message || elicitation.schema.title || "The agent needs more information."}</p>
   {#if elicitation.message && elicitation.schema.title}<p class="schema-title">{elicitation.schema.title}</p>{/if}
   {#if elicitation.schema.description}<p class="schema-description">{elicitation.schema.description}</p>{/if}

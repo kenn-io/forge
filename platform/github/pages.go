@@ -424,7 +424,7 @@ func (c *Client) doArchiveGraphQL(
 }
 
 func githubArchiveGraphQLErrors(host string, resp *http.Response, graphQLErrors []graphQLError) error {
-	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors))
+	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors).Error())
 	for _, graphQLError := range graphQLErrors {
 		switch strings.ToUpper(graphQLError.Type) {
 		case "RATE_LIMITED":

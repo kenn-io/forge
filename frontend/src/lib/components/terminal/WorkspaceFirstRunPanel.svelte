@@ -11,7 +11,7 @@
     loadSnapshotHosts,
     type HostSummary,
   } from "../../api/fleet-snapshot.ts";
-  import { Button, SelectDropdown } from "@kenn-io/kit-ui";
+  import { Button, SelectDropdown, foldText } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import type { AppExecution } from "../../app/runtime.js";
@@ -140,10 +140,10 @@
       tooling.gh.authenticated === true,
   );
   const filteredRepos = $derived.by(() => {
-    const query = githubFilter.trim().toLowerCase();
+    const query = foldText(githubFilter.trim());
     if (!query) return githubRepos;
     return githubRepos.filter((repo) =>
-      repo.name_with_owner.toLowerCase().includes(query),
+      foldText(repo.name_with_owner).includes(query),
     );
   });
   // Resolve against the filtered list with the same fallback SelectDropdown

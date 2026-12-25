@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
+	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 )
 
@@ -281,7 +282,7 @@ func (s *Handler) enqueueDeferredMerge(
 			// Never fall back to the worker: it could merge beside an
 			// auto-merge the provider accepted.
 			return deferMergePRBody{}, httpapi.ProviderMutationProblem(
-				err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+				err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the auto-merge request",
 			)
 		}
 		if err := s.recordProviderAutoMerge(ctx, repo.Repo, number, body, enabledBy); err != nil {
@@ -408,14 +409,14 @@ func (s *Handler) readProviderAutoMerge(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(kind), host, "read auto-merge state: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(kind), host, "the auto-merge check")
 	}
 	state, err := mutator.AutoMergeState(ctx, platformRepoRefFromDB(repo), number)
 	if errors.Is(err, platform.ErrUnsupportedCapability) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(kind), host, "read auto-merge state: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(kind), host, "the auto-merge check")
 	}
 	return &providerAutoMerge{mutator: mutator, state: state}, nil
 }
@@ -519,7 +520,7 @@ func (s *Handler) cancelDeferredMergePR(ctx context.Context, input *repoNumberIn
 	}
 	if autoMerge != nil && autoMerge.state.Enabled {
 		if err := autoMerge.mutator.DisableAutoMerge(ctx, platformRepoRefFromDB(repo.Repo), input.Number); err != nil {
-			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+			return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the auto-merge cancellation")
 		}
 	}
 	// The provider's auto-merge or a waiting worker may have enqueued it
@@ -739,11 +740,7 @@ func (s *Handler) nativeStackWaitsBelow(
 			ctx, mergeRequestRepoRef(repo), repo.ID, member.Number, member.PlatformHeadSHA,
 		)
 		if err != nil {
-			return nil, false, httpapi.ProviderCallProblemWithDetail(
-				err,
-				string(repoProviderKind(repo)), repoProviderHost(repo),
-				fmt.Sprintf("refresh CI on #%d before deferring merge: %s", member.Number, err),
-			)
+			return nil, false, deferredMergeProblem(repo, fmt.Errorf("refresh CI on #%d before deferring merge: %w", member.Number, err))
 		}
 		if len(warnings) > 0 {
 			return nil, false, httpapi.Conflict(
@@ -822,7 +819,7 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 			ctx, mergeRequestRepoRef(repo), repo.ID, number, mr.PlatformHeadSHA,
 		)
 		if err != nil {
-			return "", false, fmt.Errorf("refreshing CI on #%d: %w", number, err)
+			return "", false, deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, err))
 		}
 		if len(warnings) > 0 {
 			return "", false, fmt.Errorf(
@@ -905,7 +902,7 @@ func (s *Handler) refreshDeferredMergeCI(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return "", false, err
+		return "", false, deferredMergeProblem(repo, err)
 	}
 	if len(warnings) > 0 {
 		return "", false, errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))
@@ -954,11 +951,7 @@ func (s *Handler) refreshPendingDeferredMergeCheckKeys(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return nil, nil, httpapi.ProviderCallProblemWithDetail(
-			err,
-			string(repoProviderKind(repo)), repoProviderHost(repo),
-			"refresh PR CI before deferring merge: "+err.Error(),
-		)
+		return nil, nil, deferredMergeProblem(repo, fmt.Errorf("refresh PR CI before deferring merge: %w", err))
 	}
 	if len(warnings) > 0 {
 		return nil, nil, httpapi.Conflict(
@@ -1187,11 +1180,11 @@ func (s *Handler) ensureDeferredMergeTargetUnchanged(
 	}
 	reader, err := s.syncer.SyncRegistry().MergeRequestReader(repoProviderKind(repo), repoProviderHost(repo))
 	if err != nil {
-		return platform.MergeRequest{}, err
+		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
 	}
 	current, err := reader.GetMergeRequest(ctx, platformRepoRefFromDB(repo), number)
 	if err != nil {
-		return platform.MergeRequest{}, err
+		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
 	}
 	if err := deferredMergeTargetMatchesProvider(current, queuedTarget); err != nil {
 		return platform.MergeRequest{}, err
@@ -1299,6 +1292,14 @@ func deferredMergeHeadSHA(body mergePRInputBody, queuedHeadSHA string) string {
 		return body.ExpectedHeadSHA
 	}
 	return queuedHeadSHA
+}
+
+func deferredMergeProblem(repo db.Repo, err error) error {
+	// The problem keeps only the sentence shown to users, so log the cause here.
+	slog.Warn("deferred merge provider call failed",
+		"provider", repoProviderKind(repo), "repo_path", repo.RepoPath,
+		"err", tokenauth.RedactKnownSecrets(err.Error()))
+	return httpapi.ProviderActionProblem(err, string(repoProviderKind(repo)), repoProviderHost(repo), "the pull request refresh before merging")
 }
 
 func (s *Handler) broadcastDeferredMergeFailure(repo db.Repo, number int, headSHA string, message string, handle *deferredMergeHandle) {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, EmptyState, overlayScrollbars, SearchInput, Spinner, TextInput } from "@kenn-io/kit-ui";
+  import { Button, EmptyState, overlayScrollbars, SearchInput, Spinner, TextInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
   import type { ConfigRepo, Settings } from "../../api/types.js";
@@ -40,7 +40,7 @@
   let searchWrap = $state<HTMLDivElement>();
 
   const filteredRows = $derived.by(() => {
-    const query = filterText.trim().toLowerCase();
+    const query = foldText(filterText.trim());
     if (query === "") return rows;
     return rows.filter((row) => {
       const haystack = [
@@ -48,8 +48,8 @@
         row.owner,
         row.name,
         row.description ?? "",
-      ].join(" ").toLowerCase();
-      return haystack.includes(query);
+      ].join(" ");
+      return foldText(haystack).includes(query);
     });
   });
 
@@ -294,7 +294,7 @@
               };
             }}
             onkeydown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !isComposingKey(event)) {
                 event.preventDefault();
                 handlePromote();
               }

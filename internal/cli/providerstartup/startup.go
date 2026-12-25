@@ -839,7 +839,6 @@ func buildProviderControlPlaneWithQuota(
 	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
 		return ControlPlane{}, err
 	}
-	budgetPerHour := cfg.BudgetPerHour()
 	startup := ControlPlane{
 		RateTrackers:         make(map[string]*github.RateTracker, len(providerSources)),
 		WriteRateTrackers:    make(map[string]*github.RateTracker, len(providerSources)),
@@ -855,7 +854,7 @@ func buildProviderControlPlaneWithQuota(
 	}
 	if resolver != nil {
 		if err := buildGitHubIdentityRuntimes(
-			ctx, database, cfg, set, resolver, budgetPerHour,
+			ctx, database, cfg, set, resolver, cfg.BudgetPerHour(platform.KindGitHub),
 			providerSources, &startup,
 		); err != nil {
 			return ControlPlane{}, err
@@ -877,10 +876,10 @@ func buildProviderControlPlaneWithQuota(
 					database, platformName, host, "host", "rest",
 				)
 			}
-			if budgetPerHour > 0 {
-				if _, ok := startup.Budgets[rateKey]; !ok {
-					startup.Budgets[rateKey] = github.NewSyncBudgetWithEssentialReserve(budgetPerHour)
-				}
+			if _, ok := startup.Budgets[rateKey]; !ok {
+				startup.Budgets[rateKey] = github.NewSyncBudgetWithEssentialReserve(
+					cfg.BudgetPerHour(platform.Kind(platformName)),
+				)
 			}
 		}
 		factory, ok := factories[platformName]

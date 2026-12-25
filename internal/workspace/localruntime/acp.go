@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -140,6 +141,10 @@ type ACP struct {
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
 	terminals map[string]bool
+	// wakeups holds when each prompt Claude scheduled for itself is due, by job
+	// ID; a repeating job is due when it has surely ended. A zero time never
+	// expires.
+	wakeups map[string]time.Time
 	// stepsCalls holds agy update_steps calls that have not finished; see
 	// acp_antigravity.go.
 	stepsCalls      map[string]bool
@@ -252,6 +257,11 @@ type ACPPermission struct {
 	ID      string                `json:"id"`
 	Title   string                `json:"title"`
 	Options []ACPPermissionOption `json:"options"`
+	// Tool call details. Published state fills what the request left out from
+	// the transcript's entry for the call.
+	ToolContent []ACPToolContent  `json:"toolContent,omitempty"`
+	Locations   []ACPToolLocation `json:"locations,omitempty"`
+	RawInput    string            `json:"rawInput,omitempty"`
 	// toolCallID is the tool call the agent asks to run.
 	toolCallID string
 }
@@ -316,6 +326,9 @@ type ACPState struct {
 	// command it sent to the background runs, or a turn it started itself
 	// does. Only published state sets it; see acp_background.go.
 	Background bool `json:"background,omitempty"`
+	// AgentTurn is true while a turn the agent started itself runs, which a
+	// stop request can interrupt. Only published state sets it.
+	AgentTurn bool `json:"agentTurn,omitempty"`
 	// Stopping is true from a stop request until the turn ends.
 	Stopping  bool `json:"stopping"`
 	Connected bool `json:"connected"`
@@ -845,9 +858,13 @@ func (a *ACP) Stop(ctx context.Context) error {
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {
-		// Closing a host connection cancels and closes the session there;
-		// the host's other chats keep running.
-		_ = a.stdin.Close()
+		// Wait for the host to mark this chat's sessions closing before
+		// another start can try to load them. Bound the wait for a stuck host.
+		if conn, ok := a.stdin.(*net.UnixConn); ok && conn.SetReadDeadline(time.Now().Add(acpStopExitGrace)) == nil && conn.CloseWrite() == nil {
+			defer conn.Close()
+		} else {
+			_ = a.stdin.Close()
+		}
 		select {
 		case <-a.done:
 			return a.waitBackground(ctx)
@@ -973,6 +990,7 @@ func (a *ACP) wait() {
 	a.external = nil
 	a.takeoverPending = false
 	a.terminals = nil
+	a.wakeups = nil
 	a.agentTurn = false
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()
@@ -1149,6 +1167,8 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 	}
 	a.cancelling = false
+	// A prompt sent while a self-started turn stops is not itself stopping.
+	a.state.Stopping = false
 	// Status from here on describes this prompt, not an earlier takeover.
 	a.takeoverPending = false
 	a.releaseHeldTextLocked()

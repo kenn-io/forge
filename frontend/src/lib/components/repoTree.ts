@@ -1,3 +1,5 @@
+import { foldText } from "@kenn-io/kit-ui";
+
 export interface RepoTreeOption {
   value: string; // `${provider}|${platformHost}/${repoPath}`
   owner: string;
@@ -64,7 +66,7 @@ function leafMatches(leaf: RepoLeaf, ownerLabel: string, query: string): boolean
     visibleLabel,
     `${ownerLabel}/${visibleLabel}`,
     `${ownerLabel}/${leaf.label}`,
-  ].some((label) => label.toLowerCase().includes(query));
+  ].some((label) => foldText(label).includes(query));
 }
 
 export function buildRepoTree(options: readonly RepoTreeOption[]): HostNode[] {
@@ -159,7 +161,7 @@ export interface VisibleRowsOptions {
 }
 
 export function visibleRows(tree: readonly HostNode[], { isCollapsed, query }: VisibleRowsOptions): VisibleRow[] {
-  const q = query?.trim().toLowerCase() ?? "";
+  const q = foldText(query?.trim() ?? "");
   const filtering = q !== "";
 
   // Prune to the owners/hosts that still have a matching leaf, but keep a

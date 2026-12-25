@@ -1,23 +1,21 @@
-// This pipeline stays on marked+DOMPurify directly rather than kit-ui's
-// createMarkdownRenderer: interactive task lists need marked renderer
-// overrides (checkbox/listitem/blockquote with per-render index state) and
-// the non-data draggable attribute, neither expressible through kit's
-// extensions/codeFence/data-* hook surface. The fence primitives that DO
-// fit (escapeHtml, codeFenceLanguage, codeHighlightPlan and its budgets,
-// allowedShikiStyle) are imported from kit-ui below, so highlighting
-// budgets and the shiki style allowlist stay in parity by construction.
-// kit-ui-check-ignore: task-list renderer overrides exceed kit markdown hooks
-import { Marked } from "marked";
+// Forge's adjustments to kit-ui's Markdown renderer: repository links, task
+// lists, images, and videos.
 import { Effect, Schema } from "effect";
-// kit-ui-check-ignore: task-list renderer overrides exceed kit markdown hooks
+// kit-ui-check-ignore: types for the renderer overrides passed to kit-ui
 import type { RendererObject, TokenizerAndRendererExtension, Tokens } from "marked";
-// kit-ui-check-ignore: sanitizer must run app-side around the custom renderer
-import DOMPurify from "dompurify";
-// kit-ui-check-ignore: sanitizer must run app-side around the custom renderer
-import type { DOMPurify as DOMPurifyInstance, UponSanitizeAttributeHook } from "dompurify";
-import { allowedShikiStyle, codeFenceLanguage, codeHighlightPlan, escapeHtml } from "@kenn-io/kit-ui/utils/markdown";
+import {
+  createMarkdownRenderer,
+  escapeHtml,
+  lexMarkdown,
+  markdownAlertRenderer,
+  markdownCheckboxHtml,
+  markdownTaskIndexAttribute,
+  type MarkdownBlockRenderer,
+  type MarkdownPerRender,
+  type MarkdownRenderer,
+} from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
-import { getSingletonHighlighter, type BundledLanguage, type Highlighter } from "shiki";
+import { getSingletonHighlighter } from "shiki";
 import {
   getGetMarkdownImageOnHostUrl,
   getGetMarkdownImageUrl,
@@ -193,60 +191,7 @@ export interface RenderMarkdownOpts {
 // nothing about the asset and must be probed again later.
 export type MarkdownMediaOutcome = "video" | "link" | "unknown";
 
-// Per-render state for the custom checkbox renderer. Marked is single-
-// threaded synchronous, so a module-level variable is safe.
-//
-// `itemStack` is a stack of pending listitem invocation scopes. When a
-// listitem fires, it pushes a fresh frame; the checkbox renderer (for
-// THIS item's `[ ]`) writes its allocated index to the top frame; the
-// listitem reads the same frame back on its way out and pops. Nested
-// task children push their own frames on top, so a parent's frame is
-// preserved while inner items emit their own checkboxes.
-type ListItemFrame = { checkboxIndex: number };
-let renderState: {
-  taskIndex: number;
-  interactiveTasks: boolean;
-  highlightCode: boolean;
-  highlightedCodeTokens?: WeakSet<Tokens.Code> | undefined;
-  shikiNonce: string;
-  itemStack: ListItemFrame[];
-  // Counts blockquote nesting depth so listitem can detect when it
-  // sits inside `> ...`. The source-side task helpers (task-list.ts)
-  // don't enter blockquotes, so the renderer must skip interactivity
-  // there — otherwise data-task-index values would drift from the
-  // source and clicks would mutate the wrong line.
-  blockquoteDepth: number;
-  repo?: RepoContext | undefined;
-  mediaOutcomes?: ReadonlyMap<string, MarkdownMediaOutcome> | undefined;
-} = {
-  taskIndex: 0,
-  interactiveTasks: false,
-  highlightCode: true,
-  highlightedCodeTokens: undefined,
-  shikiNonce: "",
-  itemStack: [],
-  blockquoteDepth: 0,
-  repo: undefined,
-};
-
 const htmlCache = new Map<string, Promise<string>>();
-const markedCache = new Map<string, Marked>();
-const MARKDOWN_ALLOWED_ATTRS = [
-  "style",
-  "target",
-  "data-provider",
-  "data-platform-host",
-  "data-owner",
-  "data-name",
-  "data-repo-path",
-  "data-number",
-  "data-item-type",
-  "data-external-url",
-  "data-task-index",
-  "data-kenn-forge-shiki",
-  "data-kenn-forge-media",
-  "draggable",
-];
 
 // Six-dot drag handle SVG used to grab a task-list item. Inlined so
 // the rendered markdown is self-contained and no extra fetch is needed.
@@ -273,201 +218,149 @@ const CHEVRON_DOWN_SVG =
   `<path d="m6 9 6 6 6-6"/>` +
   `</svg>`;
 
-const SHIKI_LIGHT_THEME = "github-light-default";
-const SHIKI_DARK_THEME = "github-dark-default";
 const SHIKI_THEMES = {
-  light: SHIKI_LIGHT_THEME,
-  dark: SHIKI_DARK_THEME,
+  light: "github-light-default",
+  dark: "github-dark-default",
 } as const;
-const SHIKI_PLAINTEXT_LANG = "text";
 const SHIKI_SHELL_LANG = "shellscript";
-const SHIKI_GENERATED_ATTR = "data-kenn-forge-shiki";
-// Marks players this renderer generated, so the sanitizer can tell them from
+// Marks players this renderer generated, so afterSanitize can tell them from
 // raw <video> markup in the source. Stripped from the output.
 const MEDIA_GENERATED_ATTR = "data-kenn-forge-media";
 const GITLAB_VIDEO_EXTENSION = /\.(mp4|m4v|mov|webm|ogv)$/i;
-let shikiHighlighter: Highlighter | undefined;
-let shikiHighlighterPromise: Promise<Highlighter> | undefined;
-let shikiNonceFallbackCounter = 0;
+let mediaNonceFallbackCounter = 0;
 
-function getShikiHighlighter(): Promise<Highlighter> {
-  shikiHighlighterPromise ??= getSingletonHighlighter({
-    themes: [SHIKI_LIGHT_THEME, SHIKI_DARK_THEME],
-    langs: [],
-  }).then((highlighter) => {
-    shikiHighlighter = highlighter;
-    return highlighter;
-  });
-  return shikiHighlighterPromise;
-}
+// Forge's renderer overrides and state for one document.
+function forgeRender(
+  repo: RepoContext | undefined,
+  interactiveTasks: boolean,
+  mediaOutcomes: RenderMarkdownOpts["mediaOutcomes"],
+): MarkdownPerRender {
+  const mediaNonce = newMediaNonce();
+  const alertBlockquote = markdownAlertRenderer().blockquote!;
+  let taskIndex = 0;
+  // The task index of each open list item's own checkbox. Nested items push
+  // above their parent, so the parent's index survives them.
+  const itemStack: number[] = [];
+  // The source-side task helpers (task-list.ts) don't enter blockquotes, so
+  // tasks inside one, alerts included, take no index. Otherwise indices would
+  // drift from the source and clicks would mutate the wrong line.
+  let blockquoteDepth = 0;
+  const generatedPlayer = (source: string): string =>
+    `<video ${MEDIA_GENERATED_ATTR}="${mediaNonce}" src="${escapeHtml(source)}"></video>\n`;
 
-function plainCodeBlock(text: string): string {
-  return `<pre><code>${escapeHtml(text)}</code></pre>`;
-}
+  const renderer: RendererObject = {
+    // A pasted provider URL for a pull request or issue on the rendering
+    // repository's host becomes an in-app item reference. Marked routes
+    // bare autolinked URLs and [text](url) links through this same hook, so
+    // both forms stay inside kenn-forge instead of opening the provider site.
+    link(token) {
+      const ref = repo ? parseProviderItemURL(token.href, repo) : null;
+      if (!ref) return false;
+      const text = this.parser.parseInline(token.tokens);
+      return `<a ${itemReferenceAnchorAttributes(ref)}>${text}</a>`;
+    },
+    // GitHub plays an attachment link that is the whole paragraph, once the
+    // probe has confirmed the attachment is a video.
+    paragraph(token) {
+      if (!repo || canonicalProvider(repo.provider) !== "github") return false;
+      const source = standaloneAttachmentLink(token, repo);
+      if (!source || mediaOutcomes?.get(source) !== "video") return false;
+      return generatedPlayer(source);
+    },
+    // GitLab plays image syntax that names a video file.
+    image(token) {
+      if (!repo || canonicalProvider(repo.provider) !== "gitlab") return false;
+      const path = token.href.split(/[?#]/, 1)[0] ?? "";
+      if (!GITLAB_VIDEO_EXTENSION.test(path)) return false;
+      return generatedPlayer(gitLabUploadURL(token.href, repo)?.toString() ?? token.href);
+    },
+    // kit-ui shows unknown and unmatched tags as text, which also reveals tasks
+    // in an unclosed comment that task-list.ts does not count. The source is
+    // drawn as written instead, and the sanitizer still applies.
+    html: (token) => token.raw,
+    blockquote(token) {
+      blockquoteDepth++;
+      const alert = alertBlockquote.call(this, token);
+      const html = alert === false ? `<blockquote>\n${this.parser.parse(token.tokens)}</blockquote>\n` : alert;
+      blockquoteDepth--;
+      return html;
+    },
+    checkbox({ checked }) {
+      if (!interactiveTasks || blockquoteDepth > 0) return markdownCheckboxHtml(checked);
+      const index = taskIndex++;
+      if (itemStack.length > 0) itemStack[itemStack.length - 1] = index;
+      return markdownCheckboxHtml(checked, index);
+    },
+    listitem(token) {
+      itemStack.push(-1);
+      const inner = this.parser.parse(token.tokens);
+      const index = itemStack.pop()!;
+      if (!token.task) return `<li>${inner}</li>\n`;
+      if (!interactiveTasks || blockquoteDepth > 0) return `<li class="task-list-item">${inner}</li>\n`;
+      const handle =
+        `<span class="task-drag-handle" ` +
+        `${markdownTaskIndexAttribute(index)} ` +
+        `draggable="true" ` +
+        `role="button" ` +
+        `tabindex="-1" ` +
+        `aria-label="Drag to reorder">` +
+        DRAG_HANDLE_SVG +
+        `</span>`;
+      return (
+        `<li class="task-list-item task-list-item--interactive" ` +
+        `${markdownTaskIndexAttribute(index)}>` +
+        `${handle}${inner}</li>\n`
+      );
+    },
+  };
 
-function renderHighlightedCode(token: Tokens.Code): string {
-  if (!renderState.highlightCode || !shikiHighlighter) return plainCodeBlock(token.text);
-  if (!renderState.highlightedCodeTokens?.has(token)) return plainCodeBlock(token.text);
-  const lang = codeFenceLanguage(token.lang);
-  try {
-    return markTrustedShikiHtml(
-      shikiHighlighter.codeToHtml(token.text, { lang, themes: SHIKI_THEMES, defaultColor: false }),
-    );
-  } catch {
-    return markTrustedShikiHtml(
-      shikiHighlighter.codeToHtml(token.text, {
-        lang: SHIKI_PLAINTEXT_LANG,
-        themes: SHIKI_THEMES,
-        defaultColor: false,
-      }),
-    );
-  }
-}
-
-function markTrustedShikiHtml(html: string): string {
-  const marker = `${SHIKI_GENERATED_ATTR}="${renderState.shikiNonce}"`;
-  return html.replace("<pre ", `<pre ${marker} `).replaceAll("<span ", `<span ${marker} `);
-}
-
-const taskListRenderer: RendererObject = {
-  // A pasted provider URL for a pull request or issue on the rendering
-  // repository's host becomes an in-app item reference. Marked routes
-  // bare autolinked URLs and [text](url) links through this same hook, so
-  // both forms stay inside kenn-forge instead of opening the provider site.
-  link(token) {
-    const repo = renderState.repo;
-    const ref = repo ? parseProviderItemURL(token.href, repo) : null;
-    if (!ref) return false;
-    const text = this.parser.parseInline(token.tokens);
-    return `<a ${itemReferenceAnchorAttributes(ref)}>${text}</a>`;
-  },
-  // GitHub plays an attachment link that is the whole paragraph, once the
-  // probe has confirmed the attachment is a video.
-  paragraph(token): string | false {
-    const repo = renderState.repo;
-    if (!repo || canonicalProvider(repo.provider) !== "github") return false;
-    const source = standaloneAttachmentLink(token, repo);
-    if (!source || renderState.mediaOutcomes?.get(source) !== "video") return false;
-    return generatedPlayer(source);
-  },
-  // GitLab plays image syntax that names a video file.
-  image(token): string | false {
-    const repo = renderState.repo;
-    if (!repo || canonicalProvider(repo.provider) !== "gitlab") return false;
-    const path = token.href.split(/[?#]/, 1)[0] ?? "";
-    if (!GITLAB_VIDEO_EXTENSION.test(path)) return false;
-    return generatedPlayer(gitLabUploadURL(token.href, repo)?.toString() ?? token.href);
-  },
-  blockquote(token): string {
-    renderState.blockquoteDepth++;
-    const inner = this.parser.parse(token.tokens);
-    renderState.blockquoteDepth--;
-    return `<blockquote>\n${inner}</blockquote>\n`;
-  },
-  code(token: Tokens.Code): string | false {
-    return mermaidCodeFence(token.text, codeFenceLanguage(token.lang)) ?? renderHighlightedCode(token);
-  },
-  // The checkbox renderer is called during the recursive parse
-  // of a listitem's inner tokens. It allocates the next task
-  // index and writes it onto the top frame of itemStack so the
-  // enclosing listitem can pick up THIS item's index — even if
-  // nested children push and pop frames of their own first.
-  // The source-side helpers (task-list.ts) don't enter
-  // blockquotes, so inside one emit the default disabled
-  // checkbox to keep indices aligned.
-  checkbox({ checked }): string {
-    const inBlockquote = renderState.blockquoteDepth > 0;
-    const interactive = renderState.interactiveTasks && !inBlockquote;
-    const checkedAttr = checked ? ' checked=""' : "";
-    if (interactive) {
-      const index = renderState.taskIndex++;
-      const stack = renderState.itemStack;
-      if (stack.length > 0) {
-        stack[stack.length - 1]!.checkboxIndex = index;
-      }
-      // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
-      return `<input${checkedAttr} type="checkbox" data-task-index="${renderState.shikiNonce}:${index}">`;
-    }
-    // kit-ui-check-ignore: generated sanitized HTML uses delegated task indices and cannot instantiate a Svelte Checkbox
-    return `<input${checkedAttr} disabled="" type="checkbox">`;
-  },
-  listitem(token): string {
-    const frame: ListItemFrame = { checkboxIndex: -1 };
-    renderState.itemStack.push(frame);
-    const inner = this.parser.parse(token.tokens);
-    renderState.itemStack.pop();
-    if (!token.task) return `<li>${inner}</li>\n`;
-    const interactive = renderState.interactiveTasks && renderState.blockquoteDepth === 0;
-    if (!interactive) {
-      return `<li class="task-list-item">${inner}</li>\n`;
-    }
-    const index = frame.checkboxIndex;
-    const handle =
-      `<span class="task-drag-handle" ` +
-      `data-task-index="${renderState.shikiNonce}:${index}" ` +
-      `draggable="true" ` +
-      `role="button" ` +
-      `tabindex="-1" ` +
-      `aria-label="Drag to reorder">` +
-      DRAG_HANDLE_SVG +
-      `</span>`;
-    return (
-      `<li class="task-list-item task-list-item--interactive" ` +
-      `data-task-index="${renderState.shikiNonce}:${index}">` +
-      `${handle}${inner}</li>\n`
-    );
-  },
-};
-
-function getMarked(repo?: RepoContext, opts: RenderMarkdownOpts = {}): Marked {
-  const collapse = !!opts.collapseSingleLineBreaks;
-  const key = `${collapse ? 1 : 0}\0${repo ? `${repo.provider}/${repo.platformHost ?? ""}/${repo.repoPath}` : ""}`;
-  let instance = markedCache.get(key);
-  if (!instance) {
-    instance = new Marked({ breaks: !collapse, gfm: true });
-    instance.use({ extensions: [providerItemRefExtension(repo)] });
-    instance.use({
-      renderer: taskListRenderer,
-    });
-    markedCache.set(key, instance);
-  }
-  return instance;
-}
-
-// The block tokens every render starts from. Repository references and line
-// break handling only affect inline text, so they are not needed here.
-export function lexMarkdown(raw: string): Tokens.Generic[] {
-  return getMarked().lexer(raw) as Tokens.Generic[];
-}
-
-export interface RenderedMarkdownBlock {
-  key: string;
-  startLine: number;
-  endLine: number;
-  html: string;
-}
-
-function resetRenderState(
-  opts: RenderMarkdownOpts,
-  repo?: RepoContext,
-  highlightCode = true,
-  highlightedCodeTokens?: WeakSet<Tokens.Code>,
-): void {
-  renderState = {
-    taskIndex: 0,
-    interactiveTasks: !!opts.interactiveTasks,
-    highlightCode,
-    highlightedCodeTokens,
-    shikiNonce: shikiNonce(),
-    itemStack: [],
-    blockquoteDepth: 0,
-    repo,
-    mediaOutcomes: opts.mediaOutcomes,
+  return {
+    renderer,
+    afterSanitize: (root) => finishDocument(root, repo, mediaNonce),
   };
 }
 
-function generatedPlayer(source: string): string {
-  return `<video ${MEDIA_GENERATED_ATTR}="${renderState.shikiNonce}" src="${escapeHtml(source)}"></video>\n`;
+function finishDocument(root: HTMLElement, repo: RepoContext | undefined, mediaNonce: string): void {
+  unlinkKennAddresses(root);
+  if (repo) rewriteRepositoryURLs(root, repo);
+  nameTaskCheckboxes(root);
+  normalizeMarkdownVideos(root, repo, mediaNonce);
+}
+
+// kit-ui keeps kenn:// links, typed as Markdown or as HTML; here they stay text.
+// The href is read as typed: link.protocol misses addresses that don't parse.
+function unlinkKennAddresses(root: HTMLElement): void {
+  for (const link of root.querySelectorAll<HTMLAnchorElement>("a[href]"))
+    if (/^\s*kenn:/i.test(link.getAttribute("href")!)) link.replaceWith(...link.childNodes);
+}
+
+// kit-ui names every task box "Task", so clickable ones would sound alike.
+function nameTaskCheckboxes(root: HTMLElement): void {
+  for (const box of root.querySelectorAll("input[data-task-index]")) {
+    const item = box.closest("li")?.cloneNode(true) as Element | undefined;
+    if (!item) continue;
+    for (const part of item.querySelectorAll("ul, ol, .task-drag-handle, .kit-checkbox")) part.remove();
+    for (const image of item.querySelectorAll("img")) image.replaceWith(image.alt);
+    const name = item.textContent?.replace(/\s+/g, " ").trim();
+    if (name) box.setAttribute("aria-label", name);
+  }
+}
+
+// With plainCode, code fences stay uncolored.
+export function markdownRenderer(
+  repo?: RepoContext,
+  opts: RenderMarkdownOpts = {},
+  plainCode = false,
+): MarkdownRenderer & MarkdownBlockRenderer {
+  const interactiveTasks = !!opts.interactiveTasks;
+  return createMarkdownRenderer({
+    breaks: !opts.collapseSingleLineBreaks,
+    extensions: [providerItemRefExtension(repo)],
+    codeFence: plainCode
+      ? (code, lang) => mermaidCodeFence(code, lang) ?? `<pre><code>${escapeHtml(code)}</code></pre>`
+      : mermaidCodeFence,
+    perRender: () => forgeRender(repo, interactiveTasks, opts.mediaOutcomes),
+  });
 }
 
 function standaloneAttachmentLink(token: Tokens.Paragraph, repo: RepoContext): string | null {
@@ -506,11 +399,11 @@ function isGitHubAttachment(source: string, repo: RepoContext): boolean {
 export function githubAttachmentParagraphSources(raw: string, repo: RepoContext): string[] {
   if (!raw || canonicalProvider(repo.provider) !== "github") return [];
   const sources: string[] = [];
-  getMarked(repo).walkTokens(getMarked(repo).lexer(raw), (token) => {
-    if (token.type !== "paragraph") return;
+  for (const token of lexMarkdown(raw)) {
+    if (token.type !== "paragraph") continue;
     const source = standaloneAttachmentLink(token as Tokens.Paragraph, repo);
     if (source && !sources.includes(source)) sources.push(source);
-  });
+  }
   return sources;
 }
 
@@ -541,13 +434,20 @@ export function markdownMediaRequestPath(source: string, repo: RepoContext): str
     : getGetMarkdownMediaUrl(providerRouteParams(repo), params);
 }
 
+// For HTML another renderer drew with no repository, such as kit-ui's for reviews.
+export function normalizeRenderedVideos(html: string): string {
+  // A parsed document is inert, so nothing loads or plays before the rules apply.
+  const { body } = new DOMParser().parseFromString(html, "text/html");
+  normalizeMarkdownVideos(body);
+  return body.innerHTML;
+}
+
 // Applies each provider's rule for <video> markup. Generated players carry
 // this render's nonce; anything else came from the source text.
-function normalizeMarkdownVideos(root: HTMLElement): void {
-  const repo = renderState.repo;
+function normalizeMarkdownVideos(root: HTMLElement, repo?: RepoContext, mediaNonce?: string): void {
   const provider = repo ? canonicalProvider(repo.provider) : "";
   for (const video of root.querySelectorAll("video")) {
-    const generated = video.getAttribute(MEDIA_GENERATED_ATTR) === renderState.shikiNonce;
+    const generated = mediaNonce !== undefined && video.getAttribute(MEDIA_GENERATED_ATTR) === mediaNonce;
     video.removeAttribute(MEDIA_GENERATED_ATTR);
     if (!repo) {
       normalizePlayer(video, videoFileName(firstVideoSource(video)));
@@ -669,54 +569,19 @@ function markdownVideoHeader(doc: Document, fileName: string | null): HTMLButton
   return header;
 }
 
-// A private instance configured once. Passing the config per call made
-// DOMPurify parse it again for every body, and the shared default instance
-// carries other pipelines' hooks, so these could not stay registered on it.
-let markdownPurifier: DOMPurifyInstance | undefined;
-
-function getMarkdownPurifier(): DOMPurifyInstance {
-  if (markdownPurifier === undefined) {
-    markdownPurifier = DOMPurify();
-    markdownPurifier.setConfig({ ADD_ATTR: MARKDOWN_ALLOWED_ATTRS, RETURN_DOM: true });
-    markdownPurifier.addHook("uponSanitizeAttribute", shikiStyleSanitizer);
-    markdownPurifier.addHook("uponSanitizeAttribute", markdownURLSanitizer);
-    markdownPurifier.addHook("uponSanitizeAttribute", taskIndexSanitizer);
+function rewriteRepositoryURLs(root: HTMLElement, repo: RepoContext): void {
+  const provider = canonicalProvider(repo.provider);
+  for (const link of root.querySelectorAll("a[href]")) {
+    const source = attachmentURL(link.getAttribute("href")!, repo);
+    if (source) link.setAttribute("href", source);
   }
-  return markdownPurifier;
-}
-
-function sanitizeMarkdownHtml(html: string): string {
-  // The instance config sets RETURN_DOM, which the sanitize overloads cannot see.
-  const body: unknown = getMarkdownPurifier().sanitize(html);
-  if (!(body instanceof HTMLElement)) throw new Error("DOMPurify returned a non-element document root");
-  normalizeMarkdownVideos(body);
-  return body.innerHTML.replaceAll(new RegExp(`\\s${SHIKI_GENERATED_ATTR}="[^"]*"`, "g"), "");
-}
-
-// The renderer writes task positions behind this render's nonce. One written
-// in the source text would send a click to another task.
-const taskIndexSanitizer: UponSanitizeAttributeHook = (_node, data) => {
-  if (data.attrName !== "data-task-index") return;
-  const prefix = `${renderState.shikiNonce}:`;
-  if (data.attrValue.startsWith(prefix)) data.attrValue = data.attrValue.slice(prefix.length);
-  else data.keepAttr = false;
-};
-
-const markdownURLSanitizer: UponSanitizeAttributeHook = (node, data) => {
-  const repo = renderState.repo;
-  if (!repo) return;
-  const tag = node.tagName.toLowerCase();
-  if (data.attrName === "href" && tag === "a") {
-    data.attrValue = attachmentURL(data.attrValue, repo) ?? data.attrValue;
-  } else if (data.attrName === "src" && tag === "img") {
-    const provider = canonicalProvider(repo.provider);
+  for (const image of root.querySelectorAll("img[src]")) {
+    const src = image.getAttribute("src")!;
     const source =
-      provider === "gitea" || provider === "forgejo"
-        ? attachmentURL(data.attrValue, repo)
-        : proxiedMarkdownImageSource(data.attrValue, repo);
-    if (source) data.attrValue = source;
+      provider === "gitea" || provider === "forgejo" ? attachmentURL(src, repo) : proxiedMarkdownImageSource(src, repo);
+    if (source) image.setAttribute("src", source);
   }
-};
+}
 
 function proxiedMarkdownImageSource(source: string, repo: RepoContext): string | null {
   const provider = canonicalProvider(repo.provider);
@@ -785,7 +650,7 @@ function gitLabUploadURL(source: string, repo: RepoContext): URL | null {
   return null;
 }
 
-function shikiNonce(): string {
+function newMediaNonce(): string {
   const crypto = globalThis.crypto;
   if (crypto?.randomUUID) return crypto.randomUUID();
   if (crypto?.getRandomValues) {
@@ -793,68 +658,7 @@ function shikiNonce(): string {
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  return `${Date.now()}-${shikiNonceFallbackCounter++}`;
-}
-
-const shikiStyleSanitizer: UponSanitizeAttributeHook = (node, data) => {
-  if (data.attrName !== "style") return;
-  const tagName = node.tagName.toLowerCase();
-  const trustedShikiNode = node.getAttribute(SHIKI_GENERATED_ATTR) === renderState.shikiNonce;
-  const isStyledShikiNode =
-    trustedShikiNode &&
-    ((tagName === "pre" && node.classList.contains("shiki")) || (tagName === "span" && node.closest("pre.shiki")));
-  const allowed = isStyledShikiNode ? allowedShikiStyle(data.attrValue) : "";
-  if (allowed) data.attrValue = allowed;
-  else data.keepAttr = false;
-};
-
-function visibleTokenLineCount(raw: string): number {
-  if (!raw) return 0;
-  const visibleRaw = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
-  if (!visibleRaw) return 0;
-  return visibleRaw.split("\n").length;
-}
-
-function tokenLineBreakCount(raw: string): number {
-  return raw.match(/\n/g)?.length ?? 0;
-}
-
-function tokenRendersVisibleBlock(token: Tokens.Generic): boolean {
-  return token.type !== "space" && token.type !== "def";
-}
-
-function detailsDepthDelta(token: Tokens.Generic): number {
-  if (token.type !== "html") return 0;
-  let depth = 0;
-  for (const match of token.raw.matchAll(/<\/?details\b[^>]*>/gi)) {
-    depth += match[0].startsWith("</") ? -1 : 1;
-  }
-  return depth;
-}
-
-function opensDetailsBlock(token: Tokens.Generic): boolean {
-  return detailsDepthDelta(token) > 0;
-}
-
-function tokenRaw(tokens: Tokens.Generic[]): string {
-  return tokens.map((token) => token.raw).join("");
-}
-
-async function loadCodeFenceLanguage(lang: string, highlighter: Highlighter): Promise<void> {
-  if (lang === SHIKI_PLAINTEXT_LANG) return;
-  try {
-    const resolvedLang = highlighter.resolveLangAlias(lang);
-    if (highlighter.getLoadedLanguages().includes(resolvedLang)) return;
-    await highlighter.loadLanguage(lang as BundledLanguage);
-  } catch {
-    // Unknown fence info strings render as escaped plain text.
-  }
-}
-
-async function loadCodeFenceLanguages(languages: string[]): Promise<void> {
-  if (languages.length === 0) return;
-  const highlighter = shikiHighlighter ?? (await getShikiHighlighter());
-  await Promise.all(languages.map((lang) => loadCodeFenceLanguage(lang, highlighter)));
+  return `${Date.now()}-${mediaNonceFallbackCounter++}`;
 }
 
 // One highlighted piece of a shell command, colored for each app theme.
@@ -869,8 +673,10 @@ export interface ShellToken {
 export const highlightShellCommandEffect = Effect.fn("Markdown.highlightShell")(function* (command: string) {
   return yield* Effect.tryPromise({
     try: async (): Promise<ShellToken[]> => {
-      const highlighter = shikiHighlighter ?? (await getShikiHighlighter());
-      await loadCodeFenceLanguage(SHIKI_SHELL_LANG, highlighter);
+      const highlighter = await getSingletonHighlighter({
+        themes: [SHIKI_THEMES.light, SHIKI_THEMES.dark],
+        langs: [SHIKI_SHELL_LANG],
+      });
       const { tokens } = highlighter.codeToTokens(command, {
         lang: SHIKI_SHELL_LANG,
         themes: SHIKI_THEMES,
@@ -889,70 +695,6 @@ export const highlightShellCommandEffect = Effect.fn("Markdown.highlightShell")(
   });
 });
 
-export function renderMarkdownBlocks(
-  raw: string,
-  repo?: RepoContext,
-  opts: RenderMarkdownOpts = {},
-): RenderedMarkdownBlock[] {
-  if (!raw) return [];
-  const marked = getMarked(repo);
-  const tokens = marked.lexer(raw) as Tokens.Generic[];
-  // Rich-preview block slicing is synchronous by design; keep code fences
-  // plain here instead of making output depend on prior async Shiki loads.
-  resetRenderState(opts, repo, false);
-  const blocks: RenderedMarkdownBlock[] = [];
-  let line = 1;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    const startLine = line;
-    if (opensDetailsBlock(token)) {
-      const groupedTokens = [token];
-      let depth = detailsDepthDelta(token);
-      while (depth > 0 && i + 1 < tokens.length) {
-        const next = tokens[++i]!;
-        groupedTokens.push(next);
-        depth += detailsDepthDelta(next);
-      }
-      const raw = tokenRaw(groupedTokens);
-      const lineCount = visibleTokenLineCount(raw);
-      if (lineCount > 0) {
-        blocks.push({
-          key: `${blocks.length}:details:${startLine}`,
-          startLine,
-          endLine: startLine + lineCount - 1,
-          html: sanitizeMarkdownHtml(marked.parser(groupedTokens) as string),
-        });
-      }
-      line += tokenLineBreakCount(raw);
-      continue;
-    }
-    const lineCount = visibleTokenLineCount(token.raw);
-    if (tokenRendersVisibleBlock(token) && lineCount > 0) {
-      blocks.push({
-        key: `${blocks.length}:${token.type}:${startLine}`,
-        startLine,
-        endLine: startLine + lineCount - 1,
-        html: sanitizeMarkdownHtml(marked.parser([token]) as string),
-      });
-    }
-    line += tokenLineBreakCount(token.raw);
-  }
-  return blocks;
-}
-
-export function extractMarkdownDefinitionLines(raw: string, repo?: RepoContext): string[] {
-  if (!raw) return [];
-  const marked = getMarked(repo);
-  const tokens = marked.lexer(raw) as Tokens.Generic[];
-  const lines: string[] = [];
-  for (const token of tokens) {
-    if (token.type !== "def" || !token.raw) continue;
-    const raw = token.raw.endsWith("\n") ? token.raw.slice(0, -1) : token.raw;
-    if (raw) lines.push(...raw.split("\n"));
-  }
-  return lines;
-}
-
 export function renderMarkdown(raw: string, repo?: RepoContext, opts: RenderMarkdownOpts = {}): Promise<string> {
   if (!raw) return Promise.resolve("");
   const interactiveTasks = !!opts.interactiveTasks;
@@ -968,7 +710,7 @@ export function renderMarkdown(raw: string, repo?: RepoContext, opts: RenderMark
   const cached = htmlCache.get(key);
   if (cached !== undefined) return cached;
 
-  const html = renderMarkdownUncached(raw, repo, opts);
+  const html = markdownRenderer(repo, opts).render(raw);
   if (htmlCache.size > 500) htmlCache.clear();
   htmlCache.set(key, html);
   html.catch(() => {
@@ -1006,20 +748,6 @@ export const renderMarkdownKnownMediaEffect = Effect.fn("Markdown.renderKnownMed
   return yield* renderMarkdownAttempt(raw, repo, { ...opts, mediaOutcomes });
 });
 
-async function renderMarkdownUncached(
-  raw: string,
-  repo: RepoContext | undefined,
-  opts: RenderMarkdownOpts,
-): Promise<string> {
-  const marked = getMarked(repo, opts);
-  const tokens = marked.lexer(raw) as Tokens.Generic[];
-  // Mermaid fences render as diagram markup, so they never spend the
-  // shared highlight budget.
-  const highlightPlan = codeHighlightPlan(marked, tokens, (_code, lang) => lang === "mermaid");
-  await loadCodeFenceLanguages(highlightPlan.languages);
-  return renderMarkdownTokens(marked, tokens, opts, repo, true, highlightPlan.tokens);
-}
-
 function markdownMediaCandidates(raw: string, repo?: RepoContext): MarkdownMediaCandidate[] {
   if (!repo) return [];
   return githubAttachmentParagraphSources(raw, repo).flatMap((source) => {
@@ -1030,22 +758,9 @@ function markdownMediaCandidates(raw: string, repo?: RepoContext): MarkdownMedia
 
 export function renderMarkdownSync(raw: string, repo?: RepoContext, opts: RenderMarkdownOpts = {}): string {
   if (!raw) return "";
-  const marked = getMarked(repo, opts);
-  const tokens = marked.lexer(raw) as Tokens.Generic[];
   // Known answers apply at once, so a confirmed video mounts as a player
   // instead of a link that the probe later swaps out.
   const mediaOutcomes = opts.mediaOutcomes ?? settledMarkdownMediaOutcomes(markdownMediaCandidates(raw, repo));
-  return renderMarkdownTokens(marked, tokens, { ...opts, mediaOutcomes }, repo, false);
-}
-
-function renderMarkdownTokens(
-  marked: Marked,
-  tokens: Tokens.Generic[],
-  opts: RenderMarkdownOpts,
-  repo?: RepoContext,
-  highlightCode = true,
-  highlightedCodeTokens?: WeakSet<Tokens.Code>,
-): string {
-  resetRenderState(opts, repo, highlightCode, highlightedCodeTokens);
-  return sanitizeMarkdownHtml(marked.parser(tokens) as string);
+  // Plain code keeps the first paint fast.
+  return markdownRenderer(repo, { ...opts, mediaOutcomes }, true).renderSync(raw);
 }

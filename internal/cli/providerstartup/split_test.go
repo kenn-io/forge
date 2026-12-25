@@ -77,3 +77,18 @@ func TestBuildProviderControlPlaneScopesWriteTrackersToAppChains(t *testing.T) {
 	assert.Same(startup.QuotaRegistry, startup.Fetchers["github.com"].QuotaRegistry())
 	assert.Same(startup.QuotaRegistry, startup.Fetchers["ghe.example.com"].QuotaRegistry())
 }
+
+func TestSyncBudgetDefaultsDependOnTheProvider(t *testing.T) {
+	set := tokenauth.NewSourceSet(tokenauth.Options{})
+	startup, err := buildProviderControlPlane(
+		t.Context(), dbtest.Open(t), &config.Config{}, set,
+		map[string]tokenauth.Source{
+			HostKey("github", "github.com"): mainTestTokenSource(t, "github", "github.com", "GITHUB_TEST_TOKEN", "token-a"),
+			HostKey("gitlab", "gitlab.com"): mainTestTokenSource(t, "gitlab", "gitlab.com", "GITLAB_TEST_TOKEN", "token-b"),
+		},
+		DefaultFactories(), nil,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 2500, startup.Budgets[github.RateBucketKey("github", "github.com", "host")].Limit())
+	assert.Equal(t, 500, startup.Budgets[github.RateBucketKey("gitlab", "gitlab.com", "host")].Limit())
+}

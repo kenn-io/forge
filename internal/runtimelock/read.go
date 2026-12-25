@@ -17,6 +17,10 @@ type Status struct {
 	// LockPath is the absolute path of the lock file under DataDir.
 	LockPath string
 
+	// LogPath is the background daemon's log. Read leaves it empty; the
+	// caller sets it to have FormatStatus name the log.
+	LogPath string
+
 	// Running is true when another process holds the runtime lock at
 	// the moment of the probe.
 	Running bool

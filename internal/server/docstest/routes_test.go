@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -359,6 +361,25 @@ func TestDocsBrowseEndpointExpandsHomeShortcut(t *testing.T) { //nolint:parallel
 	var body generated.DocsBrowseOutputBody
 	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
 	assert.Equal(home, body.Path)
+}
+
+func TestDocsFolderEndpointsAcceptQuotedWindowsPath(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _, _ := setupPersistentDocsRouteServer(t)
+	root := filepath.Join(t.TempDir(), "handbook")
+	require.NoError(os.MkdirAll(root, 0o755))
+	quoted := `"` + root + `"`
+	// Windows adds the quotes on "Copy as path"; elsewhere they are part of
+	// the file name, so the folder is not found.
+	windows := runtime.GOOS == "windows"
+
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(quoted), nil)
+	assert.Equal(windows, rr.Code == http.StatusOK, rr.Body.String())
+
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders", generated.CreateDocsFolderBody{Path: &quoted})
+	assert.Equal(windows, rr.Code == http.StatusCreated, rr.Body.String())
 }
 
 func TestDocsBrowseEndpointRejectsNonLoopback(t *testing.T) {

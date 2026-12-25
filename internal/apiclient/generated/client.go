@@ -73618,20 +73618,20 @@ type Hit struct {
 
 type HookEvent struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema               *string        `json:"$schema,omitempty"`
-	AgentID              *string        `json:"agent_id,omitempty"`
-	BackgroundTasks      *any           `json:"background_tasks,omitempty"`
-	Cwd                  string         `json:"cwd"`
-	HookEventName        string         `json:"hook_event_name"`
-	NotificationType     *string        `json:"notification_type,omitempty"`
-	Reason               *string        `json:"reason,omitempty"`
-	SessionCrons         *any           `json:"session_crons,omitempty"`
-	SessionID            string         `json:"session_id"`
-	Source               *string        `json:"source,omitempty"`
-	ToolInput            *any           `json:"tool_input,omitempty"`
-	ToolName             *string        `json:"tool_name,omitempty"`
-	TranscriptPath       *string        `json:"transcript_path,omitempty"`
-	AdditionalProperties map[string]any `json:"-"`
+	Schema               *string         `json:"$schema,omitempty"`
+	AgentID              *string         `json:"agent_id,omitempty"`
+	BackgroundTasks      *any            `json:"background_tasks,omitempty"`
+	Cwd                  string          `json:"cwd"`
+	HookEventName        string          `json:"hook_event_name"`
+	NotificationType     *string         `json:"notification_type,omitempty"`
+	Reason               *string         `json:"reason,omitempty"`
+	SessionCrons         *any            `json:"session_crons,omitempty"`
+	SessionID            string          `json:"session_id"`
+	Source               *string         `json:"source,omitempty"`
+	ToolInput            *jsontext.Value `json:"tool_input,omitempty"`
+	ToolName             *string         `json:"tool_name,omitempty"`
+	TranscriptPath       *string         `json:"transcript_path,omitempty"`
+	AdditionalProperties map[string]any  `json:"-"`
 }
 
 // Getter for additional properties for HookEvent. Returns the specified

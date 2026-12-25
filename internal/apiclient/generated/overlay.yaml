@@ -11,7 +11,7 @@ actions:
       x-go-type: any
   - target: $.components.schemas.HookEvent.properties.tool_input
     update:
-      x-go-type: any
+      x-go-type: jsontext.Value
   - target: $.components.schemas.ProblemError.properties.details
     update:
       additionalProperties:

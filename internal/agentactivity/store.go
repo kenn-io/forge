@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -70,14 +71,15 @@ type storedReport struct {
 // HookEvent is the agent-neutral lifecycle payload shared by hook integrations.
 // Agent-specific payload fields are ignored unless they affect activity or idle stop.
 type HookEvent struct {
-	SessionID        string `json:"session_id"`
-	CWD              string `json:"cwd"`
-	TranscriptPath   string `json:"transcript_path,omitempty"`
-	HookEventName    string `json:"hook_event_name"`
-	ToolName         string `json:"tool_name,omitempty"`
-	ToolInput        any    `json:"tool_input,omitempty"`
-	NotificationType string `json:"notification_type,omitempty"`
-	AgentID          string `json:"agent_id,omitempty"`
+	SessionID      string `json:"session_id"`
+	CWD            string `json:"cwd"`
+	TranscriptPath string `json:"transcript_path,omitempty"`
+	HookEventName  string `json:"hook_event_name"`
+	ToolName       string `json:"tool_name,omitempty"`
+	// ToolInput stays raw: decoding it would round large integers.
+	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
+	NotificationType string         `json:"notification_type,omitempty"`
+	AgentID          string         `json:"agent_id,omitempty"`
 	// Source is how a SessionStart session began: startup, resume, clear, compact or fork.
 	Source string `json:"source,omitempty"`
 	// Reason is why a SessionEnd session ended, as the agent names it. Claude
@@ -237,14 +239,10 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 	if !ok {
 		return nil
 	}
-	// A permission request carries no call ID, so the agent, tool and input
-	// stand in. The digest keeps a large input within the report's read limit.
-	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput}, json.Deterministic(true))
+	key, err := requestKey(hook)
 	if err != nil {
-		return fmt.Errorf("encode subagent tool call: %w", err)
+		return err
 	}
-	sum := sha256.Sum256(call)
-	key := hex.EncodeToString(sum[:])
 	previous := report.State
 	if hook.HookEventName == "PermissionRequest" {
 		if len(report.OpenRequests) == 0 {
@@ -262,6 +260,23 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 		}
 	}
 	return s.writeReport(report, previous)
+}
+
+// requestKey identifies the tool call a subagent asked permission for. A
+// permission request carries no call ID, so the agent, tool and input stand in.
+// The digest keeps a large input within the report's read limit.
+func requestKey(hook HookEvent) (string, error) {
+	data, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput})
+	if err != nil {
+		return "", fmt.Errorf("encode subagent tool call: %w", err)
+	}
+	// Canonical form sorts keys, so their order in a hook doesn't matter.
+	call := jsontext.Value(data)
+	if err := call.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		return "", fmt.Errorf("canonicalize subagent tool call: %w", err)
+	}
+	sum := sha256.Sum256(call)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a

@@ -77,7 +77,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 	case "i":
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	argsPerTerm := 7
+	argsPerTerm := 8
 	events, parent := "forge_mr_events", "merge_request_id"
 	if alias == "i" {
 		events, parent = "forge_issue_events", "issue_id"
@@ -87,7 +87,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 		argsPerTerm++
 	}
 	termCondition := func(contains textContains) string {
-		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", "r.repo_path || '#' || "+alias+".number", alias+".author", "r.repo_path", "r.owner", "r.name")
 		if alias == "i" {
 			cond += " OR " + issueAssigneeMatch(contains)
 		}

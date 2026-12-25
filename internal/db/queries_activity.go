@@ -219,10 +219,10 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
 	}
 	if cond, condArgs := searchText.sqlCondition(func(contains textContains) string {
-		return "(item_type IN ('pr', 'issue') AND " + contains("'#' || item_number || ' ' || item_title") + ") OR " +
+		return "(item_type IN ('pr', 'issue') AND (" + contains("'#' || item_number || ' ' || item_title", "repo_path || '#' || item_number") + ")) OR " +
 			contains("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
 				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author", displayAccount("unified", "unified.author"), displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
-	}, 17); cond != "" {
+	}, 18); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
@@ -1061,8 +1061,8 @@ func queryActivitySubjects(
 	searchQuery := ParseSearchQuery(opts.Search)
 	if len(searchQuery.Exclude) > 0 {
 		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(contains textContains) string {
-			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author", displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
-		}, 5)
+			return contains("'#' || item_number || ' ' || item_title", "repo_path || '#' || item_number", "item_title", "item_author", displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
+		}, 6)
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1294,7 +1294,7 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	argsPerTerm := 4
+	argsPerTerm := 5
 	if itemType == "issue" {
 		argsPerTerm++
 	}
@@ -1305,7 +1305,7 @@ func activitySubjectArmSearchCondition(
 		return ""
 	}
 	subjectTerm := func(contains textContains) string {
-		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author", displayAccount("r", alias+".author")) + assigneeTerm(contains)
+		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", "r.repo_path || '#' || "+alias+".number", alias+".title", alias+".author", displayAccount("r", alias+".author")) + assigneeTerm(contains)
 	}
 	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm, argsPerTerm)
 	branches := []string{includeCond}
@@ -1387,7 +1387,7 @@ func activitySubjectArmSearchCondition(
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
 		if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor)) + assigneeTerm(contains)
+			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, "r.repo_path || '#' || "+alias+".number", ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor)) + assigneeTerm(contains)
 		}, argsPerTerm+1); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)

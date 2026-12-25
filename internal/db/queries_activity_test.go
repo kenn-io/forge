@@ -4417,3 +4417,122 @@ func TestListActivityPreviewKeepsCharactersWhole(t *testing.T) {
 	require.Len(items, 1)
 	assert.Equal(t, strings.Repeat("a", 199), items[0].BodyPreview)
 }
+
+func TestListActivityAndSubjectsSearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+
+	widgetPRID := insertTestMRWithOptions(t, d, testMR(widgetRepoID, 12,
+		withMRTitle("widget pull"), withMRActivity(now)))
+	insertTestMRWithOptions(t, d, testMR(widgetRepoID, 99,
+		withMRTitle("widget other"), withMRActivity(now.Add(-time.Minute))))
+	gadgetPRID := insertTestMRWithOptions(t, d, testMR(gadgetRepoID, 12,
+		withMRTitle("gadget pull"), withMRActivity(now.Add(-2*time.Minute))))
+	widgetIssueID := insertTestIssueWithOptions(t, d, testIssue(widgetRepoID, 12,
+		withIssueTitle("widget issue"), withIssueActivity(now.Add(-3*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: widgetPRID, EventType: "issue_comment", Author: "reviewer", Body: "comment-needle", CreatedAt: now, DedupeKey: "w-pr-c"},
+		{MergeRequestID: gadgetPRID, EventType: "issue_comment", Author: "reviewer", Body: "comment-needle", CreatedAt: now, DedupeKey: "g-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: widgetIssueID, EventType: "issue_comment", Author: "reviewer", Body: "issue-needle", CreatedAt: now, DedupeKey: "w-iss-c"},
+	}))
+	num12 := 12
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-widget-pr-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+			ItemNumber: &num12, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-widget-issue-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "Issue",
+			ItemNumber: &num12, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+	require.NoError(d.UpsertBranchCommits(ctx, []BranchCommit{
+		testBranchCommit(widgetRepoID, "main", "deadbeef1234", "branch commit", now),
+	}))
+
+	// Flat activity: #12 matches both repos.
+	items, err := d.ListActivity(ctx, ListActivityOpts{Search: "#12", Limit: 50})
+	require.NoError(err)
+	require.NotEmpty(items)
+	seenRepos := map[int64]bool{}
+	for _, it := range items {
+		assert.Equal(12, it.ItemNumber)
+		seenRepos[it.RepoID] = true
+	}
+	assert.True(seenRepos[widgetRepoID])
+	assert.True(seenRepos[gadgetRepoID])
+
+	// Flat activity: acme/widget#12 and widget#12 match only acme/widget #12 (PR, issue, events, notifications).
+	for _, search := range []string{"acme/widget#12", "widget#12"} {
+		items, err = d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		require.NotEmpty(items, search)
+		seenTypes := map[string]bool{}
+		for _, it := range items {
+			assert.Equal(widgetRepoID, it.RepoID, search)
+			assert.Equal(12, it.ItemNumber, search)
+			seenTypes[it.ActivityType] = true
+		}
+		assert.True(seenTypes["comment"], search)
+		assert.True(seenTypes["notification"], search)
+	}
+
+	// Flat activity: negated !acme/widget#12 excludes acme/widget #12 while keeping other/gadget #12 and acme/widget #99.
+	items, err = d.ListActivity(ctx, ListActivityOpts{Search: "!acme/widget#12", Limit: 50})
+	require.NoError(err)
+	require.NotEmpty(items)
+	var sawGadget12, sawWidget99 bool
+	for _, it := range items {
+		assert.False(it.RepoID == widgetRepoID && it.ItemNumber == 12 && (it.ItemType == "pr" || it.ItemType == "issue"))
+		if it.RepoID == gadgetRepoID && it.ItemNumber == 12 {
+			sawGadget12 = true
+		}
+		if it.RepoID == widgetRepoID && it.ItemNumber == 99 {
+			sawWidget99 = true
+		}
+	}
+	assert.True(sawGadget12)
+	assert.True(sawWidget99)
+
+	// Branch commits (item_type != 'pr'/'issue', item_number = 0) must not match repo#0.
+	items, err = d.ListActivity(ctx, ListActivityOpts{Search: "acme/widget#0", Limit: 50})
+	require.NoError(err)
+	assert.Empty(items)
+
+	subjectKeys := func(search string) []string {
+		t.Helper()
+		opts := ListActivityOpts{Search: search, Limit: 50}
+		subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, 50))
+		require.NoError(err, search)
+		keys := make([]string, 0, len(subjects))
+		for _, s := range subjects {
+			keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+		}
+		return keys
+	}
+
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12", "other/gadget:pr:12"}, subjectKeys("#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12"}, subjectKeys("acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12"}, subjectKeys("widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:99", "other/gadget:pr:12"}, subjectKeys("!acme/widget#12"))
+
+	// Event and notification arms in threaded subjects also match repo#number.
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 comment-needle"))
+	assert.ElementsMatch([]string{"acme/widget:issue:12"}, subjectKeys("acme/widget#12 issue-needle"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 review_requested"))
+	assert.ElementsMatch([]string{"acme/widget:issue:12"}, subjectKeys("acme/widget#12 mention"))
+}

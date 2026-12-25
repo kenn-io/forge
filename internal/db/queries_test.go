@@ -2354,6 +2354,40 @@ func TestListPullRequestsFilterBySearchNumber(t *testing.T) {
 	require.Len(prs, 3)
 }
 
+func TestListPullRequestsFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestMR(t, d, widgetRepoID, 12, "widget fix", base)
+	insertTestMR(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestMR(t, d, gadgetRepoID, 12, "gadget fix", base.Add(2*time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(prs, 1, search)
+		assert.Equal(widgetRepoID, prs[0].RepoID, search)
+		assert.Equal(12, prs[0].Number, search)
+	}
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+	for _, pr := range prs {
+		assert.False(pr.RepoID == widgetRepoID && pr.Number == 12)
+	}
+}
+
 func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparallel // subtests share the seeded pull-request database and filter fixture.
 	t.Parallel()
 	d := openTestDB(t)
@@ -3729,6 +3763,40 @@ func TestListIssuesFilterBySearchRepoFragment(t *testing.T) {
 	require.NoError(err)
 	require.Len(issues, 1)
 	assert.Equal(2, issues[0].Number)
+}
+
+func TestListIssuesFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestIssue(t, d, widgetRepoID, 12, "widget bug", base)
+	insertTestIssue(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestIssue(t, d, gadgetRepoID, 12, "gadget bug", base.Add(2*time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(issues, 1, search)
+		assert.Equal(widgetRepoID, issues[0].RepoID, search)
+		assert.Equal(12, issues[0].Number, search)
+	}
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+	for _, issue := range issues {
+		assert.False(issue.RepoID == widgetRepoID && issue.Number == 12)
+	}
 }
 
 func TestListIssuesFilterBySearchLabel(t *testing.T) {

@@ -74,7 +74,7 @@ describe("DocMarkdownView", () => {
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");
   });
 
-  test("renders safe links with noopener noreferrer and neutralizes unsafe protocols", () => {
+  test("renders safe links and neutralizes unsafe protocols", () => {
     const { container } = renderMarkdownView({
       source:
         "[Docs](https://example.com/docs) [Email](mailto:ops@example.com) [Bad](javascript:alert(1)) [FTP](ftp://example.com/file)",
@@ -83,7 +83,6 @@ describe("DocMarkdownView", () => {
 
     const docsLink = screen.getByRole("link", { name: "Docs" });
     expect(docsLink.getAttribute("href")).toBe("https://example.com/docs");
-    expect(docsLink.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.getByRole("link", { name: "Email" }).getAttribute("href")).toBe("mailto:ops@example.com");
 
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();

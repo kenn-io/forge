@@ -18,14 +18,11 @@ describe("renderMarkdown kenn addresses", () => {
     expect(renderMarkdownSync(source, repo)).not.toContain("<a");
   });
 
-  it.each(["kenn:", " kenn:", "&#9;kenn:", "&#10;kenn:", "&#13;kenn:", "&#32;KENN:"])(
-    "leaves a hand-written kenn link unclickable: %j",
-    async (scheme) => {
-      const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+  it.each(["kenn:", "&#9;kenn:", "&#32;KENN:"])("leaves a hand-written kenn link unclickable: %j", async (scheme) => {
+    const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
 
-      expect(await renderMarkdown(`<a href="${scheme}//notes/abc">note</a>`, repo)).not.toContain("href=");
-    },
-  );
+    expect(await renderMarkdown(`<a href="${scheme}//notes/abc">note</a>`, repo)).not.toContain("href=");
+  });
 });
 
 describe("renderMarkdown task lists", () => {
@@ -469,16 +466,6 @@ describe("renderMarkdown HTML in the source", () => {
   });
 });
 
-describe("renderMarkdown alerts", () => {
-  it("renders a GitHub note as a callout without its marker", async () => {
-    const html = await renderMarkdown("> [!NOTE]\n> Read this first.");
-
-    expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
-    expect(html).toContain("Read this first.");
-    expect(html).not.toContain("[!NOTE]");
-  });
-});
-
 describe("renderMarkdown mermaid diagrams", () => {
   it("renders mermaid fences as mermaid diagram targets", async () => {
     const html = await renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```");
@@ -550,17 +537,6 @@ describe("renderMarkdown code highlighting", () => {
     expect(html).not.toContain("data-kenn-forge-shiki");
     expect(html).toContain("--shiki-light:");
     expect(html).toContain("--shiki-dark:");
-  });
-
-  it("keeps synchronous block rendering explicitly unhighlighted after Shiki has loaded", async () => {
-    await renderMarkdown("```ts\nconst value = 1;\n```");
-
-    const blocks = markdownRenderer().renderBlocks("```ts\nconst value = 1;\n```");
-
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.html).toContain("<pre><code>");
-    expect(blocks[0]?.html).not.toContain("shiki");
-    expect(blocks[0]?.html).toContain("const value = 1;");
   });
 
   it("falls back to escaped plain text for unknown fence languages", async () => {

@@ -212,7 +212,7 @@ func (d *mirrorDeliveries) delivered(key, id string) (bool, error) {
 func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, input *receiveAgentHookInput) error {
 	hook := input.Body
 	sessionID := strings.TrimSpace(hook.SessionID)
-	if s.db == nil || strings.TrimSpace(input.RuntimeSessionKey) != "" || hook.AgentID != "" ||
+	if s.db == nil || strings.TrimSpace(input.RuntimeSessionKey) != "" ||
 		sessionID == "" || strings.TrimSpace(hook.CWD) == "" {
 		return nil
 	}
@@ -234,8 +234,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 						if hook.HookEventName == "SessionEnd" {
 							return fmt.Errorf("record forge t3code agent activity: %w", err)
 						}
-					} else if hook.HookEventName == "Stop" || hook.HookEventName == "Interrupt" ||
-						hook.HookEventName == "SessionEnd" || agentactivity.IsIdlePrompt(hook) {
+					} else if hook.AgentID == "" && (hook.HookEventName == "Stop" || hook.HookEventName == "Interrupt" ||
+						hook.HookEventName == "SessionEnd" || agentactivity.IsIdlePrompt(hook)) {
 						return s.agentActivity.ClearWorking(ctx, owned.Kind, t3Thread, owned.SessionKey)
 					}
 				}
@@ -252,41 +252,45 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
 	}
-	// With adoption off, Forge tracks no new sessions; ones it already follows
-	// keep reporting to their chats.
-	if saved == nil && !s.configSnapshot().AdoptExternalAgents {
-		return nil
-	}
-	id := externalSessionID{agent, sessionID}
-	// A session first seen at its end is recorded too: its pull request may
-	// still sync within the adoption window. A bare SessionEnd without
-	// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
-	// recorded T3 Code thread ownership across process exit.
-	t3CodeThread := strings.TrimSpace(input.T3CodeThread)
-	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
-		t3CodeThread = saved.T3CodeThreadID
-	}
-	processID, _ := strconv.Atoi(input.AgentPID)
-	if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
-		Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
-		ProcessID: processID, ProcessStart: input.AgentStart,
-		HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
-		Prompted: hookShowsPrompt(hook),
-	}); err != nil {
-		slog.Warn("record external agent session", "agent", agent, "err", err)
-		return nil
-	}
-	if hook.HookEventName == "SessionEnd" {
-		if err := s.db.MarkExternalAgentSessionEnded(ctx, agent, sessionID, time.Now()); err != nil {
-			slog.Warn("record external agent session end", "agent", agent, "err", err)
+	// A subagent's events only update its session's activity, not the session's
+	// saved record or adoption.
+	if hook.AgentID == "" {
+		// With adoption off, Forge tracks no new sessions; ones it already follows
+		// keep reporting to their chats.
+		if saved == nil && !s.configSnapshot().AdoptExternalAgents {
 			return nil
 		}
-		s.externalSessions.forget(id)
-	} else if t3CodeThread != "" {
-		// Only the T3 Code inventory gives a T3 Code thread a workspace.
-		s.externalSessions.forget(id)
-	} else {
-		s.externalSessions.markDue(id, hook)
+		id := externalSessionID{agent, sessionID}
+		// A session first seen at its end is recorded too: its pull request may
+		// still sync within the adoption window. A bare SessionEnd without
+		// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
+		// recorded T3 Code thread ownership across process exit.
+		t3CodeThread := strings.TrimSpace(input.T3CodeThread)
+		if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
+			t3CodeThread = saved.T3CodeThreadID
+		}
+		processID, _ := strconv.Atoi(input.AgentPID)
+		if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
+			Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
+			ProcessID: processID, ProcessStart: input.AgentStart,
+			HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
+			Prompted: hookShowsPrompt(hook),
+		}); err != nil {
+			slog.Warn("record external agent session", "agent", agent, "err", err)
+			return nil
+		}
+		if hook.HookEventName == "SessionEnd" {
+			if err := s.db.MarkExternalAgentSessionEnded(ctx, agent, sessionID, time.Now()); err != nil {
+				slog.Warn("record external agent session end", "agent", agent, "err", err)
+				return nil
+			}
+			s.externalSessions.forget(id)
+		} else if t3CodeThread != "" {
+			// Only the T3 Code inventory gives a T3 Code thread a workspace.
+			s.externalSessions.forget(id)
+		} else {
+			s.externalSessions.markDue(id, hook)
+		}
 	}
 	if saved == nil || saved.RuntimeSessionKey == "" || s.agentActivity == nil {
 		return nil

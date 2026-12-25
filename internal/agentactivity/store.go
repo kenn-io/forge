@@ -128,8 +128,9 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 }
 
 // HandleEvent records activity for a launched runtime session. For eligible
-// hooks, it updates hook.CWD to the Git checkout root, or its canonical path
-// if Git fails, even when the event does not produce an activity report.
+// main-agent hooks, it updates hook.CWD to the Git checkout root, or its
+// canonical path if Git fails, even when the event does not produce an
+// activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
@@ -155,6 +156,22 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
+	if hook.AgentID != "" {
+		// A subagent reports only its permission prompt and that prompt's
+		// result. It may run in its own worktree, so the session's report
+		// keeps its saved workspace.
+		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+		asked := hook.HookEventName == "PermissionRequest"
+		if !saved || !asked && (report.State != StateApproval || report.ApprovalAgentID != hook.AgentID) {
+			return nil
+		}
+		previous := report.State
+		report.State, report.Continued, report.UpdatedAt = state, false, s.now().UTC()
+		if asked {
+			report.ApprovalAgentID = hook.AgentID
+		}
+		return s.writeReport(report, previous)
+	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
 		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
@@ -200,21 +217,10 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		if hook.AgentID != "" {
-			// A subagent reports only its permission prompt and that prompt's result.
-			asked := hook.HookEventName == "PermissionRequest"
-			if !ok || !asked && (previous.State != StateApproval || previous.ApprovalAgentID != hook.AgentID) {
-				return nil
-			}
-			// It may run in its own worktree; the session stays in this one.
-			report.CWD = previous.CWD
-		}
 		report.ApprovalAgentID = previous.ApprovalAgentID
-		if hook.HookEventName == "PermissionRequest" {
-			report.ApprovalAgentID = hook.AgentID
-		}
-		// A finished turn leaves no prompt, so forget who asked.
-		if state == StateDone {
+		// A main-agent request takes over the approval, and a finished turn
+		// leaves no prompt, so forget which subagent asked.
+		if hook.HookEventName == "PermissionRequest" || state == StateDone {
 			report.ApprovalAgentID = ""
 		}
 		report.UpdatedAt = s.now().UTC()

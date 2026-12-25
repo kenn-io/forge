@@ -306,9 +306,11 @@ func TestStoreLiveReportsExcludeWrongWorkspaceDeadAndNestedSessions(t *testing.T
 	assert.Equal(StateDone, reports[0].State)
 }
 
-func TestStoreSubagentToolResultEndsItsApproval(t *testing.T) {
+// A denied command sends no result, so the subagent's next tool call is the
+// first sign its prompt was answered.
+func TestStoreSubagentNextToolEventEndsItsApproval(t *testing.T) {
 	t.Parallel()
-	for _, result := range []string{"PostToolUse", "PostToolUseFailure"} {
+	for _, result := range []string{"PostToolUse", "PostToolUseFailure", "PreToolUse"} {
 		t.Run(result, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
@@ -361,6 +363,7 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	report("UserPromptSubmit", "")
 	report("PermissionRequest", "a")
 	report("PermissionRequest", "b")
+	assert.Equal(StateApproval, report("PreToolUse", "a"))
 	assert.Equal(StateApproval, report("PostToolUse", "a"))
 	assert.Equal(StateWorking, report("PostToolUse", "b"))
 

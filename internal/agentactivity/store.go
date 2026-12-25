@@ -51,7 +51,8 @@ type Report struct {
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
 	// ApprovalAgentID is the subagent that last asked for permission, empty
-	// for the main agent. Its next tool result ends that approval.
+	// for the main agent. Its next tool call or result ends that approval; a
+	// denied call has no result.
 	ApprovalAgentID string    `json:"approval_agent_id,omitempty"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }
@@ -137,7 +138,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	}
 	if hook.AgentID != "" {
 		switch hook.HookEventName {
-		case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
+		case "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure":
 		default:
 			return nil
 		}
@@ -157,8 +158,8 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	}
 	defer func() { <-s.reportLock }()
 	if hook.AgentID != "" {
-		// A subagent reports only its permission prompt and that prompt's
-		// result. It may run in its own worktree, so the session's report
+		// A subagent reports only its permission prompt and what follows the
+		// answer. It may run in its own worktree, so the session's report
 		// keeps its saved workspace.
 		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
 		asked := hook.HookEventName == "PermissionRequest"

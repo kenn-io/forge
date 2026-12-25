@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,34 @@ func TestCloneProject(t *testing.T) {
 	resp = httpDo(t, ts, http.MethodPost, "/api/v1/projects/clone", body)
 	assert.Equal(http.StatusConflict, resp.StatusCode)
 	resp.Body.Close()
+}
+
+func TestCloneProjectQuotedWindowsPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows removes quotes around a path")
+	}
+	runParallelWorkspaceGitTest(t)
+	require := require.New(t)
+
+	srv, _ := setupProjectServer(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	dest := filepath.Join(t.TempDir(), "cloned")
+	resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/clone", mustMarshal(t, map[string]any{
+		"url":  initLifecycleRouteRepo(t),
+		"path": `"` + dest + `"`,
+	}))
+	defer resp.Body.Close()
+	require.Equal(http.StatusCreated, resp.StatusCode)
+	require.DirExists(filepath.Join(dest, ".git"))
+
+	blank := httpDo(t, ts, http.MethodPost, "/api/v1/projects/clone", mustMarshal(t, map[string]any{
+		"url":  initLifecycleRouteRepo(t),
+		"path": `"   "`,
+	}))
+	defer blank.Body.Close()
+	require.Equal(http.StatusUnprocessableEntity, blank.StatusCode)
 }
 
 // TestCloneProjectBranchAndHomePath covers the branch option and

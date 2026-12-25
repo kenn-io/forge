@@ -111,6 +111,52 @@ func TestMirrorShowsWhatAClaudeSessionShowsItsUser(t *testing.T) {
 	assert.Equal("/review the diff", messages[4].Text, "a slash command reads as typed")
 }
 
+func TestMirrorClaudeQueuedPrompt(t *testing.T) {
+	const records = `{"type":"assistant","message":{"content":"working"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"look here"},{"type":"image","source":{"media_type":"image/png","data":"AQ=="}}]}}
+{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"side"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"task-notification"},"prompt":"internal"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"one more thing"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"prompt":"injected"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"background"}}
+{"type":"assistant","message":{"content":"done"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 4)
+	assert.Equal(t, "one more thing", messages[2].Text)
+	assert.Equal(t, "user", messages[2].Role)
+	assert.Equal(t, "look here", messages[1].Text)
+	assert.Equal(t, "user", messages[1].Role)
+	assert.Equal(t, []ACPContent{{Type: "image", MimeType: "image/png", Data: "AQ=="}}, messages[1].Images)
+}
+
+func TestMirrorClaudeTaskNotification(t *testing.T) {
+	const records = `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}
+{"type":"user","message":{"content":"<task-notification>example</task-notification>"}}
+{"type":"user","origin":{"kind":"human"},"message":{"content":"<command-name>/review</command-name><command-args>changes</command-args>"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 2)
+	assert.Equal(t, "<task-notification>example</task-notification>", messages[0].Text)
+	assert.Equal(t, "/review changes", messages[1].Text)
+}
+
+func TestMirrorClaudeShellCommands(t *testing.T) {
+	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
+{"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stderr>Command failed: working directory missing</bash-stderr>"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Command failed: working directory missing", messages[2].Text)
+	assert.Equal(t, "!echo hello", messages[0].Text)
+	assert.Equal(t, "<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>", messages[1].Text)
+}
+
 func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.T) {
 	_, chat, _, _ := newMirrorFixture(t, "codex", codexTranscriptFixture, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages

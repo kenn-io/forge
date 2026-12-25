@@ -15,8 +15,8 @@ const (
 
 // roborev prefixes every PR comment it posts with this marker and a "## roborev: "
 // header line. The header of a head review ends with the reviewed head's first
-// seven SHA characters, as "(`abc1234`)", followed by a blank line and the verdict
-// line (kenn-io/roborev internal/github/comment.go, internal/review/comment.go).
+// seven SHA characters, as "(`abc1234`)". Only verdicts before the first section apply to the whole review.
+// See kenn-io/roborev internal/github/comment.go and internal/review/synthesis.go.
 const (
 	roborevCommentPrefix   = "<!-- roborev-pr-comment -->\n## roborev: "
 	roborevFindingsVerdict = "**Verdict:** Changes require fixes for "
@@ -41,14 +41,15 @@ const roborevPublisherSQL = `(lower(e.author) = 'roborev-ci[bot]' OR (lower(e.au
 // review is still pending or running, and a review of a commit sync has not yet
 // stored as the head.
 func roborevHeadVerdictSQL(alias string) string {
-	// The header line ends just before the comment's first blank line.
+	firstVerdict := "instr(e.body, char(10) || '**Verdict:**')"
 	blankLine := "instr(e.body, char(10) || char(10))"
 	verdictLine := func(verdict string) string {
-		return fmt.Sprintf("substr(e.body, %s + 2, %d) = '%s'", blankLine, len(verdict), verdict)
+		return fmt.Sprintf("substr(e.body, %s + 1, %d) = '%s'", firstVerdict, len(verdict), verdict)
 	}
 	return fmt.Sprintf(`(SELECT CASE
-			WHEN %[1]s THEN '%[2]s'
-			WHEN %[3]s OR %[4]s THEN '%[5]s'
+			WHEN instr(e.body, char(10) || '### ') BETWEEN 1 AND %[15]s THEN ''
+			WHEN %[1]s OR %[13]s THEN '%[2]s'
+			WHEN %[3]s OR %[4]s OR %[14]s THEN '%[5]s'
 			ELSE '' END
 		FROM forge_mr_events e
 		WHERE e.merge_request_id = %[6]s.id
@@ -61,10 +62,11 @@ func roborevHeadVerdictSQL(alias string) string {
 		LIMIT 1)`,
 		verdictLine(roborevFindingsVerdict), RoborevVerdictFindings,
 		verdictLine(roborevCleanVerdict), verdictLine(roborevNoIssuesVerdict), RoborevVerdictClean,
-		alias, roborevShortSHALength,
-		len(roborevCommentPrefix), roborevCommentPrefix,
+		alias, roborevShortSHALength, len(roborevCommentPrefix), roborevCommentPrefix,
 		blankLine, roborevShortSHALength+4,
 		roborevPublisherSQL,
+		verdictLine("**Verdict:** Changes require fixes before merge."),
+		verdictLine("**Verdict:** No fixes needed before merge."), firstVerdict,
 	)
 }
 

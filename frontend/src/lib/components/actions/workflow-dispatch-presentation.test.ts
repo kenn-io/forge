@@ -75,13 +75,10 @@ function snapshot(dispatch?: WorkflowDispatchState): WorkflowActionsSnapshot {
 }
 
 describe("workflow dispatch presentation", () => {
-  it("projects idle, pending, locating, and succeeded states", () => {
+  it("projects idle, pending, and succeeded states", () => {
     expect(workflowDispatchPresentation(null, "deploy.yml")).toEqual({ kind: "idle" });
     expect(workflowDispatchPresentation(snapshot({ kind: "pending" }), "other.yml")).toEqual({ kind: "idle" });
     expect(workflowDispatchPresentation(snapshot({ kind: "pending" }), "deploy.yml")).toEqual({ kind: "pending" });
-    expect(workflowDispatchPresentation(snapshot({ kind: "locating", dispatchId: "d1" }), "deploy.yml")).toEqual({
-      kind: "locating",
-    });
     expect(workflowDispatchPresentation(snapshot({ kind: "succeeded", dispatchId: "d1" }), "deploy.yml")).toEqual({
       kind: "succeeded",
     });

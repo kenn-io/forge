@@ -6,5 +6,6 @@ export interface EditPRContentInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   body?: string;
+  expected_body?: string;
   title?: string;
 }

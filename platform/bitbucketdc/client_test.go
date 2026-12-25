@@ -39,6 +39,15 @@ func client(t *testing.T, handler func(*http.Request) (int, string)) *bitbucketd
 	return c
 }
 
+func TestRepositoryReadError(t *testing.T) {
+	c := client(t, func(*http.Request) (int, string) { return http.StatusForbidden, "denied" })
+	_, err := c.GetRepository(t.Context(), ref)
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
+	var response *bitbucketdc.HTTPError
+	require.ErrorAs(t, err, &response)
+}
+
 func TestRepositoryIdentityAndDefaultBranch(t *testing.T) {
 	assert := assert.New(t)
 	c := client(t, func(r *http.Request) (int, string) {
@@ -260,4 +269,24 @@ func TestListTagsReadsNewestTagsOnce(t *testing.T) {
 	assert.Equal("v10", tags[0].Name)
 	assert.Equal("bbb", tags[0].SHA)
 	assert.Equal(1, requests)
+}
+
+func TestEditMergeRequestContentRefusesAChangedDescription(t *testing.T) {
+	assert := assert.New(t)
+	writes := 0
+	c := client(t, func(r *http.Request) (int, string) {
+		if r.Method == http.MethodPut {
+			writes++
+		}
+		return 200, `{"id":7,"version":4,"state":"OPEN","title":"First","description":"theirs"}`
+	})
+	body, expected := "mine", "old"
+	read, err := c.EditMergeRequestContent(t.Context(), ref, 7, nil, &body, &expected)
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	assert.Equal("theirs", read.Body)
+	assert.Zero(writes)
+	expected = "theirs"
+	_, err = c.EditMergeRequestContent(t.Context(), ref, 7, nil, &body, &expected)
+	require.NoError(t, err)
+	assert.Equal(1, writes)
 }

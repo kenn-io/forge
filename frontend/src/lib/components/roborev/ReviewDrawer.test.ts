@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   cancelJob: vi.fn(),
   closeReview: vi.fn(),
   copyOutput: vi.fn(),
+  retryLoad: vi.fn(),
+  loadError: null as { title: string } | null,
 }));
 
 type ReviewJob = RoborevModels.ReviewJob;
@@ -68,6 +70,9 @@ vi.mock("../../context.js", () => ({
       getOutput: () => "review output",
       getReview: () => ({ id: 1, job_id: 42, output: "review output", closed: false }),
       isClosed: () => false,
+      getError: () => state.loadError,
+      getSelectedJobId: () => state.selectedJobId,
+      retryLoad: state.retryLoad,
       closeReview: state.closeReview,
       copyOutput: state.copyOutput,
     },
@@ -84,6 +89,8 @@ describe("ReviewDrawer", () => {
     state.cancelJob.mockReset();
     state.closeReview.mockReset();
     state.copyOutput.mockReset();
+    state.retryLoad.mockReset();
+    state.loadError = null;
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -140,10 +147,21 @@ describe("ReviewDrawer", () => {
     expect(usage?.textContent).not.toContain("input_tokens");
     expect(
       [...(usage?.querySelectorAll(".usage-stat") ?? [])].map((el) => el.textContent?.replace(/\s+/g, " ").trim()),
-    ).toEqual(["cost ~$0.35", "in 232k", "out 2.5k", "peak 47k"]);
+    ).toEqual(["cost ~$0.35", "in 231.6K", "out 2.5K", "peak 47.2K"]);
     expect(usage?.getAttribute("title")).toBe(
       "input 231,582 · cached input 189,952 · output 2,542 · peak context 47,248 · cost $0.347212",
     );
+  });
+
+  it("shortens a long label without splitting an emoji", () => {
+    const ref = job.git_ref;
+    job.git_ref = "release👩‍💻notes";
+    try {
+      render(ReviewDrawer);
+      expect(screen.getByText("release")).toBeTruthy();
+    } finally {
+      job.git_ref = ref;
+    }
   });
 
   it("keeps review tabs and actions application-owned", async () => {
@@ -160,5 +178,15 @@ describe("ReviewDrawer", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Copy Output" }));
     expect(state.copyOutput).toHaveBeenCalledTimes(1);
+  });
+
+  it("says on the Log tab that a filtered-out job's review failed to load", async () => {
+    state.selectedJobId = 43;
+    state.loadError = { title: "Failed to load review" };
+    render(ReviewDrawer, { props: { activeTab: "log" } });
+
+    expect(screen.getByText("Failed to load review")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(state.retryLoad).toHaveBeenCalled();
   });
 });

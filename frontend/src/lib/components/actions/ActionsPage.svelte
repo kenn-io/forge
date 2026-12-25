@@ -11,6 +11,7 @@
     SearchInput,
     SplitResizeHandle,
     type SplitResizeEvent,
+    foldText,
   } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onMount, untrack } from "svelte";
@@ -18,6 +19,7 @@
 
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
+  import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { workflowRepositoryKey, type WorkflowRepositoryRef } from "../../stores/workflow-actions.svelte.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { getStores } from "../../context.js";
@@ -77,6 +79,10 @@
   const snapshot = $derived(selectedRef ? workflowActions.getSnapshot(selectedRef) : null);
   const catalog = $derived(snapshot?.catalog ?? null);
   const selectedWorkflow = $derived(snapshot?.selectedWorkflow ?? null);
+  // One derived value, so the poll timer restarts only when this changes, not with every snapshot.
+  const polledRef = $derived(
+    !snapshot?.error && snapshot?.runs.some((run) => run.status !== "completed") ? selectedRef : null,
+  );
   let runsViewport = $state<HTMLDivElement>();
   $effect(() => {
     void selectedRef;
@@ -110,10 +116,10 @@
   ]);
 
   function railOrder(list: RepoSummaryCard[]): RepoSummaryCard[] {
-    const query = railSearch.trim().toLowerCase();
+    const query = foldText(railSearch.trim());
     const matches = query === ""
       ? list
-      : list.filter((summary) => repoKey(summary).toLowerCase().includes(query));
+      : list.filter((summary) => foldText(repoKey(summary)).includes(query));
     return [...matches].sort((a, b) =>
       (railSort === "activity"
         ? (b.most_recent_activity_at ?? "").localeCompare(a.most_recent_activity_at ?? "")
@@ -275,8 +281,13 @@
   function loadSelectedCatalog(ref: WorkflowRepositoryRef | null): Attachment {
     return () => {
       if (!ref) return;
-      untrack(() => workflowActions.loadCatalog(ref));
+      untrack(() => {
+        workflowActions.loadCatalog(ref);
+        // Runs kept from an earlier visit may have changed since.
+        workflowActions.refreshRunsIfIdle(ref);
+      });
       return events.subscribeWorkspaceEvents((event) => {
+        if (event.type === "reconnect.stale") return workflowActions.refreshRuns(ref);
         if (event.type !== "workflow_runs_changed") return;
         const identity = {
           provider: event.payload.provider,
@@ -285,6 +296,22 @@
         };
         if (workflowRepositoryKey(identity) === workflowRepositoryKey(ref)) workflowActions.refreshRuns(ref);
       });
+    };
+  }
+
+  // Without an activity relay, nothing else reports that a run finished.
+  function pollUnfinishedRuns(ref: WorkflowRepositoryRef | null): Attachment {
+    return () => {
+      if (!ref) return;
+      const poll = untrack(() => runtime.runCommand(
+        pollWhileVisible(Effect.sync(() => workflowActions.refreshRunsIfIdle(ref)), "30 seconds"),
+        {
+          operation: "actions.runs.poll",
+          safeContext: { surface: "actions" },
+          onFailure: () => undefined,
+        },
+      ));
+      return () => poll.interrupt();
     };
   }
 
@@ -328,6 +355,7 @@
   class="actions-page"
   aria-label="Actions"
   {@attach loadSelectedCatalog(selectedRef)}
+  {@attach pollUnfinishedRuns(polledRef)}
 >
   <div class="actions-page__bar">
     <PageHeader title="Actions" size="small">
@@ -526,6 +554,9 @@
               <div class="workflow-data-error" role="alert">
                 <strong>Workflow data may be stale.</strong>
                 <span>{workflowActionsErrorMessage(snapshot.error, "Workflow data could not be refreshed.")}</span>
+                {#if !snapshot.loading.runs && selectedRef && selectedWorkflow}
+                  <Button size="sm" surface="soft" onclick={() => workflowActions.refreshRuns(selectedRef)}>Retry</Button>
+                {/if}
               </div>
             {/if}
             {#if snapshot?.loading.runs && snapshot.runs.length === 0}
@@ -808,14 +839,19 @@
 
   .workflow-data-error {
     display: grid;
+    justify-items: start;
     gap: var(--space-1);
     margin: var(--space-4) var(--space-5);
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-4);
     border: 1px solid color-mix(in srgb, var(--accent-red) 45%, var(--border-default));
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent-red) 8%, var(--bg-surface));
     color: var(--accent-red);
     font-size: var(--font-size-sm);
+  }
+
+  .workflow-data-error :global(.kit-button) {
+    margin-block-start: var(--space-2);
   }
 
   /* Below the split threshold the panes stack, so the dividers stand down. */

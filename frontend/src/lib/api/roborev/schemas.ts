@@ -22,7 +22,8 @@ export class RoborevStreamOpened extends Schema.TaggedClass<RoborevStreamOpened>
 
 export class RoborevLogLinePayload extends Schema.Class<RoborevLogLinePayload>("RoborevLogLinePayload")({
   ts: Schema.optionalKey(Schema.String),
-  text: Schema.optionalKey(Schema.String),
+  // Required, so the stream's `complete` record is not read as a blank line.
+  text: Schema.String,
   line_type: Schema.optionalKey(Schema.String),
 }) {}
 

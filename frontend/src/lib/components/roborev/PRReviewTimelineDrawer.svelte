@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { PRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
+  import { followRoborevReviews } from "../../stores/roborev/follow-reviews.svelte.js";
   import SidebarStoreScope from "../workspace/SidebarStoreScope.svelte";
   import ReviewContent from "./ReviewContent.svelte";
   import ReviewDrawer from "./ReviewDrawer.svelte";
@@ -25,18 +26,20 @@
   });
 
   $effect(() => {
-    const id = timeline.getSelectedJobId();
-    const review = timeline.review;
-    review.setSelectedJobId(id);
+    timeline.review.setSelectedJobId(timeline.getSelectedJobId());
     drawerTab = "review";
-    if (id === undefined) return;
-    const execution = untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
-      operation: "load pull request Roborev review",
-      safeContext: { jobId: id },
-      onFailure: () => {},
-    }));
-    return execution.interrupt;
   });
+  // This stays mounted while the panel is closed, so an open drawer keeps following its review.
+  untrack(() => followRoborevReviews({
+    runtime,
+    jobs: timeline.jobs,
+    review: timeline.review,
+    owner: timeline.owner,
+    baseUrl: timeline.baseUrl,
+    listedJobs: () => timeline.getWatchedJobs(),
+    isRefreshing: () => timeline.isLoading(),
+    refreshCount: () => timeline.getRefreshCount(),
+  }));
 </script>
 
 <SidebarStoreScope stores={timeline.stores}>

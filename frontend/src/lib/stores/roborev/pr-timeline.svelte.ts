@@ -41,6 +41,8 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
   let unavailable = $state<LocalReviewsUnavailable | null>(null);
   // The open review is held by key so the drawer shows the comment's latest version.
   let openProviderKey = $state<string | null>(null);
+  let panelShown = $state(false);
+  let refreshCount = $state(0);
   let execution: AppExecution<void, never> | null = null;
   let loadedWorkspaceId: string | null | undefined;
 
@@ -97,15 +99,14 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
           loadError = null;
         });
         const result = yield* loadLocalJobs(workspaceId);
-        // The open review may have finished since it loaded; its row and the drawer must agree.
-        const selectedJobId = jobs.getSelectedJobId();
-        if (result.kind === "jobs" && selectedJobId !== undefined) yield* review.loadReviewEffect(selectedJobId);
         yield* Effect.sync(() => {
           if (result.kind === "failed") {
             loadError = "Failed to load local reviews";
             return;
           }
           localLoaded = result.kind === "jobs";
+          // The open review may have finished since it loaded; its row and the drawer must agree.
+          if (localLoaded) refreshCount += 1;
           unavailable = result.kind === "unavailable" ? result.reason : null;
         });
       }).pipe(
@@ -167,10 +168,21 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     );
   }
 
+  const getLocalJobs = (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []);
+
   return {
     stores,
     review,
-    getLocalJobs: (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []),
+    jobs,
+    baseUrl,
+    owner,
+    getLocalJobs,
+    /** The local reviews on screen, in the panel or behind the open drawer. */
+    getWatchedJobs: (): ReviewJob[] => (panelShown || jobs.getSelectedJobId() !== undefined ? getLocalJobs() : []),
+    setPanelShown: (shown: boolean) => {
+      panelShown = shown;
+    },
+    getRefreshCount: () => refreshCount,
     isLoading: () => loading,
     getLoadError: () => loadError,
     getUnavailable: () => unavailable,

@@ -10,6 +10,8 @@ const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 let runtime: OwnedAppRuntime;
 let reviewOutput: string;
 let jobStatus: string;
+let streamCount: number;
+let sendEvent: () => void;
 
 const providerComment: PREvent = {
   Author: "roborev-ci[bot]",
@@ -92,7 +94,18 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
       case "/api/roborev/api/job/cancel":
         jobStatus = "canceled";
         return Response.json({ success: true });
+      case "/api/roborev/api/stream/events":
+        streamCount += 1;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const event = { type: "review.completed", ts: "2026-11-10T19:05:00Z", job_id: 8, repo: "/repos/widgets" };
+              sendEvent = () => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+            },
+          }),
+        );
       case "/api/roborev/api/review":
+        if (jobStatus === "running") return Response.json({ error: "Review not found" }, { status: 404 });
         return Response.json({
           id: 80,
           job_id: 8,
@@ -127,6 +140,8 @@ describe("PRReviewTimeline", () => {
     runtime = makeAppRuntime();
     reviewOutput = "Local review found nothing";
     jobStatus = "done";
+    streamCount = 0;
+    sendEvent = () => {};
   });
 
   afterEach(async () => {
@@ -205,6 +220,34 @@ describe("PRReviewTimeline", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Failed"));
+  });
+
+  it.each([
+    ["the panel is shown", true],
+    ["only the drawer is still open", false],
+  ])("shows a watched review's result when it finishes while %s", async (_name, panelShown) => {
+    jobStatus = "running";
+    stubServer({ daemonAvailable: true });
+    const view = renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
+    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(screen.getByText("Review in progress...")).toBeTruthy());
+    await waitFor(() => expect(streamCount).toBe(1));
+    await view.rerender({ panelShown });
+
+    jobStatus = "done";
+    sendEvent();
+
+    await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
+    if (panelShown) expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Clean");
+  });
+
+  it("does not listen to the daemon when no listed review can change", async () => {
+    stubServer({ daemonAvailable: true });
+    renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(streamCount).toBe(0);
   });
 
   it("says the workspace is not ready instead of reading local reviews", async () => {

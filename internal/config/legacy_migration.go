@@ -155,12 +155,11 @@ func legacyDatabaseDirectories(configPath string) (string, string, error) {
 }
 
 func legacyDataDirectory(dataDir, oldDefault string) (string, bool) {
-	relative, err := filepath.Rel(DefaultDataDir(), dataDir)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+	home, homeErr := CanonicalDataDir(DefaultDataDir())
+	dataDir, dirErr := CanonicalDataDir(dataDir)
+	relative, err := filepath.Rel(home, dataDir)
+	if errors.Join(homeErr, dirErr, err) != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", false
-	}
-	if relative == "." {
-		return oldDefault, true
 	}
 	return filepath.Join(oldDefault, relative), true
 }

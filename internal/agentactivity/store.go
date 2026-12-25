@@ -132,9 +132,8 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 }
 
 // HandleEvent records activity for a launched runtime session. For eligible
-// main-agent hooks, it updates hook.CWD to the Git checkout root, or its
-// canonical path if Git fails, even when the event does not produce an
-// activity report.
+// hooks, it updates hook.CWD to the Git checkout root, or its canonical path
+// if Git fails, even when the event does not produce an activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
@@ -266,14 +265,10 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 // permission request carries no call ID, so the agent, tool and input stand in.
 // The digest keeps a large input within the report's read limit.
 func requestKey(hook HookEvent) (string, error) {
-	data, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput})
+	// Sorting keys means their order in a hook doesn't matter.
+	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput}, jsontext.ReorderRawObjects(true))
 	if err != nil {
 		return "", fmt.Errorf("encode subagent tool call: %w", err)
-	}
-	// Canonical form sorts keys, so their order in a hook doesn't matter.
-	call := jsontext.Value(data)
-	if err := call.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
-		return "", fmt.Errorf("canonicalize subagent tool call: %w", err)
 	}
 	sum := sha256.Sum256(call)
 	return hex.EncodeToString(sum[:]), nil

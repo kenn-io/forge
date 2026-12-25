@@ -48,7 +48,7 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     title: "Repositories",
     group: "Providers",
     description: "Tracked repositories and import tools",
-    keywords: "repos repositories providers github gitlab forgejo gitea import glob",
+    keywords: "repos repositories providers github gitlab forgejo gitea tangled import glob",
   },
   {
     id: "settings-sync",

@@ -354,7 +354,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		}
 		arms = append(arms, `
 			SELECT 'new_pr', 'pr', p.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
 			       p.author, p.author, p.created_at,
@@ -384,7 +384,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		}
 		arms = append(arms, `
 			SELECT 'new_issue', 'issue', i.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'issue', i.number, i.title, i.url, i.state,
 			       i.author, i.author, i.created_at,
@@ -443,7 +443,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			           ELSE e.event_type
 			       END,
 			       'pre', e.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'pr', p.number, p.title, p.url, p.state,
 			       e.author, p.author, e.created_at,
@@ -484,7 +484,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		}
 		arms = append(arms, `
 			SELECT 'comment', 'ise', e.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       'issue', i.number, i.title, i.url, i.state,
 			       e.author, i.author, e.created_at,
@@ -509,7 +509,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	if includeDefaultBranch && typeAllowed("default_branch_commit") {
 		arms = append(arms, fmt.Sprintf(`
 			SELECT 'default_branch_commit', 'bc', bc.id, bc.observed_order, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       '', 0, '',
 			       '', '',
@@ -532,7 +532,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 	if includeDefaultBranch && typeAllowed("default_branch_force_push") {
 		arms = append(arms, `
 			SELECT 'default_branch_force_push', 'bfp', bfp.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       '', 0, '',
 			       '', '',
@@ -568,7 +568,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		}
 		arms = append(arms, `
 			SELECT 'notification', 'ntf', n.id, 0, r.id,
-			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner, r.name, r.repo_path_key,
 			       n.item_type, COALESCE(n.item_number, 0),
 			       COALESCE(NULLIF(mr.title, ''), NULLIF(iss.title, ''), n.subject_title),
@@ -619,7 +619,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			SELECT '' AS activity_type,
 			       '' AS source, 0 AS source_id, 0 AS source_order,
 			       0 AS repo_id,
-			       '' AS platform, '' AS platform_host, 0 AS platform_repo_id, '' AS bitbucket_repository_uuid, '' AS repo_path,
+			       '' AS platform, '' AS platform_host, 0 AS platform_repo_id, '' AS bitbucket_repository_uuid, '' AS tangled_repository_did, '' AS repo_path,
 			       '' AS repo_owner, '' AS repo_name, '' AS repo_path_key,
 			       '' AS item_type, 0 AS item_number,
 			       '' AS item_title,
@@ -651,7 +651,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 
 var activityEventColumnAliases = []string{
 	"activity_type", "source", "source_id", "source_order", "repo_id",
-	"platform", "platform_host", "platform_repo_id", "bitbucket_repository_uuid", "repo_path",
+	"platform", "platform_host", "platform_repo_id", "bitbucket_repository_uuid", "tangled_repository_did", "repo_path",
 	"repo_owner", "repo_name", "repo_path_key",
 	"item_type", "item_number", "item_title",
 	"item_url", "item_state", "author", "item_author", "created_at",
@@ -861,7 +861,7 @@ func queryActivityWithQueryer(
 	query := fmt.Sprintf(`
 		WITH page AS MATERIALIZED (
 		SELECT activity_type, source, source_id, source_order, repo_id, platform, platform_host,
-		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
+		       platform_repo_id, bitbucket_repository_uuid, tangled_repository_did, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
 		       created_at, parent_id, substr(body_preview, 1, 201) AS body_preview,
@@ -872,7 +872,7 @@ func queryActivityWithQueryer(
 		%[1]s
 		)
 		SELECT activity_type, source, source_id, repo_id, platform, platform_host,
-		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
+		       platform_repo_id, bitbucket_repository_uuid, tangled_repository_did, repo_path, repo_owner, repo_name,
 		       (SELECT r.is_private FROM forge_repos r WHERE r.id = page.repo_id),
 		       COALESCE((SELECT r.web_url FROM forge_repos r WHERE r.id = page.repo_id), ''),
 		       item_type, item_number, item_title,
@@ -912,11 +912,11 @@ func queryActivityWithQueryer(
 		var itemLastActivityAtStr sql.NullString
 		var authoredAtStr sql.NullString
 		var committedAtStr sql.NullString
-		keyID, keyUUID := repositoryKeyColumns(&it.RepoKey)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&it.RepoKey)
 		if err := rows.Scan(
 			&it.ActivityType, &it.Source, &it.SourceID,
 			&it.RepoID,
-			&it.Platform, &it.PlatformHost, keyID, keyUUID, &it.RepoPath,
+			&it.Platform, &it.PlatformHost, keyID, keyUUID, keyDID, &it.RepoPath,
 			&it.RepoOwner, &it.RepoName, &it.RepoPrivate, &it.RepoWebURL,
 			&it.ItemType, &it.ItemNumber, &it.ItemTitle,
 			&it.ItemURL, &it.ItemState, &it.Author, &it.ItemAuthor,
@@ -1152,7 +1152,7 @@ func queryActivitySubjects(
 		}
 		arms = append(arms, `
 			SELECT r.id AS repo_id, r.platform, r.platform_host,
-			       r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner AS repo_owner, r.name AS repo_name, r.repo_path_key,
 			       'pr' AS item_type, p.number AS item_number, p.title AS item_title,
 			       p.url AS item_url, p.state AS item_state, p.author AS item_author,
@@ -1184,7 +1184,7 @@ func queryActivitySubjects(
 		}
 		arms = append(arms, `
 			SELECT r.id AS repo_id, r.platform, r.platform_host,
-			       r.platform_repo_id, r.bitbucket_repository_uuid, r.repo_path,
+			       r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.repo_path,
 			       r.owner AS repo_owner, r.name AS repo_name, r.repo_path_key,
 			       'issue' AS item_type, i.number AS item_number, i.title AS item_title,
 			       i.url AS item_url, i.state AS item_state, i.author AS item_author,
@@ -1200,7 +1200,7 @@ func queryActivitySubjects(
 	args = append(args, dateArgs...)
 	args = append(args, limit)
 	query := `
-		SELECT repo_id, platform, platform_host, platform_repo_id, bitbucket_repository_uuid, repo_path,
+		SELECT repo_id, platform, platform_host, platform_repo_id, bitbucket_repository_uuid, tangled_repository_did, repo_path,
 		       repo_owner, repo_name,
 		       (SELECT pr.is_private FROM forge_repos pr WHERE pr.id = repo_id),
 		       item_type, item_number, item_title, item_url, item_state,
@@ -1223,12 +1223,12 @@ func queryActivitySubjects(
 	for rows.Next() {
 		var subject ActivitySubject
 		var activityAt string
-		keyID, keyUUID := repositoryKeyColumns(&subject.Subject.RepoKey)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&subject.Subject.RepoKey)
 		if err := rows.Scan(
 			&subject.Subject.Key.RepoID,
 			&subject.Subject.Platform,
 			&subject.Subject.PlatformHost,
-			keyID, keyUUID,
+			keyID, keyUUID, keyDID,
 			&subject.Subject.RepoPath,
 			&subject.Subject.RepoOwner,
 			&subject.Subject.RepoName,

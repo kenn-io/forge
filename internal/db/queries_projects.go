@@ -134,7 +134,7 @@ const projectSelectColumns = `p.id, p.display_name, p.local_path,
         p.default_branch, p.repository_kind, p.is_stale,
         p.created_at, p.updated_at,
         r.platform, r.platform_host, r.platform_repo_id,
-        r.bitbucket_repository_uuid, r.owner, r.name`
+        r.bitbucket_repository_uuid, r.tangled_repository_did, r.owner, r.name`
 
 const projectFromJoin = `FROM forge_projects p
         LEFT JOIN forge_repos r ON r.id = p.repo_id`
@@ -740,11 +740,11 @@ func scanProjectFields(scanner interface{ Scan(...any) error }) (*Project, error
 		repoOwner    sql.NullString
 		repoName     sql.NullString
 	)
-	keyID, keyUUID := repositoryKeyColumns(&repoKey)
+	keyID, keyUUID, keyDID := repositoryKeyColumns(&repoKey)
 	err := scanner.Scan(
 		&p.ID, &p.DisplayName, &p.LocalPath,
 		&defaultBr, &repoKind, &isStale, &p.CreatedAt, &p.UpdatedAt,
-		&repoPlatform, &platformHost, keyID, keyUUID, &repoOwner, &repoName,
+		&repoPlatform, &platformHost, keyID, keyUUID, keyDID, &repoOwner, &repoName,
 	)
 	if err != nil {
 		return nil, err

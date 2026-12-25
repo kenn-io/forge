@@ -24,6 +24,7 @@ import (
 	forgejoclient "go.kenn.io/forge/platform/forgejo"
 	giteaclient "go.kenn.io/forge/platform/gitea"
 	gitlabclient "go.kenn.io/forge/platform/gitlab"
+	"go.kenn.io/forge/platform/tangled"
 )
 
 func wireRepoSynced(ctx context.Context, syncer *github.Syncer, database *db.DB, hub *syncevents.EventHub) {
@@ -442,6 +443,13 @@ func defaultProviderFactories() map[string]providerFactory {
 			}
 			client, err := bitbucketclient.NewClient(input.host, input.tokenSource, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver())
 			return providerFactoryOutput{provider: client}, err
+		},
+		string(platform.KindTangled): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
+			client, err := tangled.NewClient(input.host, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver())
+			if err != nil {
+				return providerFactoryOutput{}, err
+			}
+			return providerFactoryOutput{provider: client}, nil
 		},
 		string(platform.KindGitLab): func(ctx context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
 			client, err := gitlabclient.NewClient(

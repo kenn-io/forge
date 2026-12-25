@@ -78,11 +78,12 @@ func NewFederatedBackend(provider ProviderBackend, local LocalBackend) Backend {
 
 // RepositoryIdentity names a repository by its provider-verified key plus
 // its current route. JSON encodes the key flat as platform_repo_id, or
-// bitbucket_repository_uuid for a Bitbucket Cloud key.
+// bitbucket_repository_uuid for a Bitbucket Cloud key, and
+// tangled_repository_did for a Tangled key.
 type RepositoryIdentity struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	RepoPath     string                 `json:"repo_path"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
@@ -265,7 +266,7 @@ type ItemIdentity struct {
 	Type         string                 `json:"type"`
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
 	Number       int                    `json:"number"`

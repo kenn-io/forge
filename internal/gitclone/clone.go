@@ -1837,7 +1837,7 @@ func resolveGitToken(
 			"%w: resolve git token for host %s: %w", ErrCredentialUnavailable, host, err,
 		)
 	}
-	if required && strings.TrimSpace(token) == "" {
+	if required && strings.TrimSpace(token) == "" && !source.Descriptor().Anonymous() {
 		return "", ErrCredentialUnavailable
 	}
 	return token, nil

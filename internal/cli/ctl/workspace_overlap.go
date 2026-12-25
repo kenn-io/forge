@@ -77,6 +77,7 @@ type overlapIdentity struct {
 	PlatformHost            string `json:"platform_host" yaml:"platform_host"`
 	PlatformRepoID          int64  `json:"platform_repo_id,omitzero" yaml:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty" yaml:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `json:"tangled_repository_did,omitempty" yaml:"tangled_repository_did,omitempty"`
 }
 
 func overlapValue[T any](p *T) T {
@@ -93,7 +94,8 @@ func newOverlapSide(ws generated.WorkspaceResponse) overlapSide {
 	if uuid := ws.Repo.BitbucketRepositoryUUID; uuid != nil {
 		repo.BitbucketRepositoryUUID = uuid.String()
 	}
-	if repo.PlatformRepoID != 0 || repo.BitbucketRepositoryUUID != "" {
+	repo.TangledRepositoryDID = overlapValue(ws.Repo.TangledRepositoryDid)
+	if repo.PlatformRepoID != 0 || repo.BitbucketRepositoryUUID != "" || repo.TangledRepositoryDID != "" {
 		side.Repo = repo
 	}
 	if ws.Changes == nil {

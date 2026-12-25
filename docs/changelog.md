@@ -24,6 +24,11 @@ and release notes are published on
 
 ### New features
 
+- **Follow Tangled repositories.** Add a public `tangled.org` repository to read
+  its pull requests, issues, comments, and diffs in Forge, and to create
+  workspaces from its pull requests. No token is needed. Commenting, merging,
+  and private repositories are not supported yet. See
+  [Tangled](configuration.md#tangled).
 - **Pinned query filters across list views.** Save reusable search queries
   (`[[pinned_filters]]` in `config.toml`, synced from hub to spokes) as
   clickable chips below the search box in Pulls, Issues, Activity, Workspaces,

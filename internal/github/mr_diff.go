@@ -127,6 +127,13 @@ func (s *Syncer) syncProviderMRDiff(
 			mb, err = s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
 		}
 	}
+	if err != nil && repoPlatform(repo) == platform.KindTangled {
+		if fetchErr := s.clones.FetchTangledPullRequestHead(ctx, host, repo.Owner, repo.Name, number, normalized.PlatformHeadSHA); fetchErr != nil {
+			err = fetchErr
+		} else {
+			mb, err = s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
+		}
+	}
 	if err != nil {
 		return &DiffSyncError{
 			Code: DiffSyncCodeMergeBaseFailed,

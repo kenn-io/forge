@@ -123,6 +123,27 @@ func insertTestRepo(t *testing.T, d *DB, owner, name string) int64 {
 	return id
 }
 
+// insertTestRepoBeforeTangledDID seeds a schema older than migration 121,
+// which ObserveRepository can no longer write.
+func insertTestRepoBeforeTangledDID(t *testing.T, d *DB, owner, name string) int64 {
+	t.Helper()
+	repo := canonicalRepoIdentity(verifiedTestRepoIdentity("github", "github.com", owner, name))
+	id, _, _ := repositoryKeyArgs(repo.Key)
+	result, err := d.WriteDB().ExecContext(t.Context(), `
+		INSERT INTO forge_repos (
+			platform, platform_host, platform_repo_id,
+			owner, name, repo_path, owner_key, name_key, repo_path_key,
+			lifecycle_state, viewer_can_merge
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)`,
+		repo.Platform, repo.PlatformHost, id,
+		repo.Owner, repo.Name, repo.RepoPath, repo.OwnerKey, repo.NameKey, repo.RepoPathKey,
+	)
+	require.NoError(t, err)
+	repoID, err := result.LastInsertId()
+	require.NoError(t, err)
+	return repoID
+}
+
 // insertTestRepoWithHost inserts a repo with a specific platform_host.
 func insertTestRepoWithHost(
 	t *testing.T, d *DB, owner, name, host string,

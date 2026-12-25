@@ -1,0 +1,154 @@
+package github
+
+import (
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/platformdb"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/tangled"
+)
+
+// tangledTicketAPI serves one repository with one pull request whose state
+// the test changes between syncs.
+type tangledTicketAPI struct{ state string }
+
+func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
+	const (
+		repo  = "did:plc:repowidgets"
+		owner = "did:plc:owner"
+		uri   = "at://" + repo + "/org.tangled.track.ticket/7"
+		value = `"title":{"text":"Add gears"},"targetBranch":"main","createdAt":"2026-01-02T03:04:05Z"`
+	)
+	name := strings.TrimPrefix(r.URL.Path, "/xrpc/")
+	enriched := name == "org.tangled.query.enrichResponse"
+	if enriched {
+		var body struct {
+			XRPC string `json:"xrpc"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			return nil, err
+		}
+		name = body.XRPC
+	}
+	reply := `{"items":[],"total":0}`
+	switch name {
+	case "org.tangled.repo.getRepoByRepoDid", "org.tangled.repo.getRepoByName":
+		reply = `{"uri":"at://` + repo + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + owner + `","name":"widgets"},"createdAt":"2026-01-01T00:00:00Z"}}`
+	case "org.tangled.temp.identity.resolveActor":
+		reply = `{"actor":{"did":"` + owner + `","handle":"owner.example"}}`
+	case "org.tangled.repo.listPulls":
+		if a.state == "open" {
+			reply = `{"items":[{"uri":"` + uri + `","author":"` + owner + `","state":"open","commentCount":1,"value":{` + value + `}}]}`
+		}
+	case "org.tangled.track.getTicketView":
+		reply = `{"state":` + strconv.Quote(a.state) + `,"author":{"did":"` + owner + `","handle":"owner.example"},` + value + `}`
+	case "org.tangled.temp.track.listTicketEvents":
+		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"2026-01-05T00:00:00Z","state":"closed"}]}`
+	case "org.tangled.feed.listComments":
+		reply = `{"total":1,"items":[{"uri":"at://c/1","editor":"` + owner + `","body":{"text":"hello"},"createdAt":"2026-01-04T00:00:00Z"}]}`
+	}
+	if enriched {
+		reply = `{"output":` + reply + `,"data":{}}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(reply)), Request: r}, nil
+}
+
+func TestTangledSyncFollowsACloseAndAReopen(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	api := &tangledTicketAPI{state: "open"}
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	stateAfterSync := func() (string, time.Time) {
+		t.Helper()
+		require.NoError(syncer.syncRepo(ctx, repo))
+		mr, err := d.GetMergeRequest(ctx, "tangled", "tangled.org", "owner.example", "widgets", 7)
+		require.NoError(err)
+		require.NotNil(mr)
+		return string(mr.State), mr.LastActivityAt
+	}
+	state, _ := stateAfterSync()
+	assert.Equal("open", state)
+
+	api.state = "closed"
+	state, closedActivity := stateAfterSync()
+	assert.Equal("closed", state)
+	assert.Equal(time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), closedActivity)
+
+	api.state = "open"
+	state, reopenedActivity := stateAfterSync()
+	assert.Equal("open", state)
+	assert.Equal(closedActivity, reopenedActivity, "a list without comment times must not move activity backwards")
+
+	repos, err := d.ListRepos(ctx)
+	require.NoError(err)
+	require.Len(repos, 1)
+	assert.Equal(key, repos[0].Key)
+}
+
+func TestTangledListSyncFetchesASubmittedHeadForItsDiff(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	ctx := withCloneRepositoryIdentity(t.Context(), repo)
+	repoID, err := reposeed.Seed(ctx, d, platformdb.DBRepoIdentity(platformRepoRef(repo)))
+	require.NoError(err)
+
+	work := gitfixture.NewRepository(t, true)
+	base := strings.TrimSpace(string(gitfixture.Run(t, work.Dir, "rev-parse", "HEAD")))
+	gitfixture.Run(t, work.Dir, "checkout", "-b", "gears")
+	gitfixture.Run(t, work.Dir, "commit", "--allow-empty", "-m", "add gears")
+	head := strings.TrimSpace(string(gitfixture.Run(t, work.Dir, "rev-parse", "HEAD")))
+	// Tangled serves a submitted head by commit ID but advertises no ref for it.
+	gitfixture.Run(t, work.Dir, "push", "origin", head+":refs/hidden/7")
+	gitfixture.Run(t, work.Remote, "config", "transfer.hideRefs", "refs/hidden")
+	gitfixture.Run(t, work.Remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	require.NoError(clones.EnsureClone(ctx, "tangled", "tangled.org", "owner.example", "widgets", work.Remote))
+
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, &tangledTicketAPI{state: "open"}, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, clones, []RepoRef{repo}, time.Minute, nil, nil)
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.NoError(syncer.indexUpsertMergeRequest(ctx, repo, repoID, platform.MergeRequest{
+		Repo: platformRepoRef(repo), PlatformID: 7, Number: 7, Title: "Add gears", State: "open",
+		HeadSHA: head, BaseSHA: base, CreatedAt: created, UpdatedAt: created,
+	}, created, true))
+
+	shas, err := d.GetDiffSHAsByRepoID(ctx, repoID, 7)
+	require.NoError(err)
+	require.NotNil(shas)
+	require.Equal(head, shas.DiffHeadSHA)
+	require.Equal(base, shas.MergeBaseSHA)
+}

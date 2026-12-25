@@ -1311,7 +1311,7 @@ func (d *DB) PurgeOtherHosts(ctx context.Context, keepHost string) error {
 func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 	rows, err := d.roQueryContext(ctx,
 		`SELECT id, platform, platform_host, platform_repo_id,
-		        bitbucket_repository_uuid,
+		        bitbucket_repository_uuid, tangled_repository_did,
 		        owner, name, repo_path,
 		        owner_key, name_key, repo_path_key,
 		        web_url, clone_url, default_branch, is_private,
@@ -1333,9 +1333,9 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 	var repos []Repo
 	for rows.Next() {
 		var r Repo
-		keyID, keyUUID := repositoryKeyColumns(&r.Key)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&r.Key)
 		if err := rows.Scan(
-			&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID,
+			&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID, keyDID,
 			&r.Owner, &r.Name, &r.RepoPath,
 			&r.OwnerKey, &r.NameKey, &r.RepoPathKey,
 			&r.WebURL, &r.CloneURL, &r.DefaultBranch, &r.Private,
@@ -1427,7 +1427,7 @@ func (d *DB) GetActiveRepoByID(ctx context.Context, id int64) (*ActiveRepo, erro
 func (d *DB) getRepoByID(ctx context.Context, id int64, activeOnly bool) (*Repo, error) {
 	var r Repo
 	query := `SELECT id, platform, platform_host, platform_repo_id,
-		        bitbucket_repository_uuid,
+		        bitbucket_repository_uuid, tangled_repository_did,
 		        owner, name, repo_path,
 		        owner_key, name_key, repo_path_key,
 		        web_url, clone_url, default_branch, is_private,
@@ -1441,9 +1441,9 @@ func (d *DB) getRepoByID(ctx context.Context, id int64, activeOnly bool) (*Repo,
 	if activeOnly {
 		query += ` AND lifecycle_state = 'active'`
 	}
-	keyID, keyUUID := repositoryKeyColumns(&r.Key)
+	keyID, keyUUID, keyDID := repositoryKeyColumns(&r.Key)
 	err := d.roQueryRowContext(ctx, query, id).Scan(
-		&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID,
+		&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID, keyDID,
 		&r.Owner, &r.Name, &r.RepoPath,
 		&r.OwnerKey, &r.NameKey, &r.RepoPathKey,
 		&r.WebURL, &r.CloneURL, &r.DefaultBranch, &r.Private,
@@ -1801,7 +1801,9 @@ func upsertMergeRequestSnapshot(
 		    detail_fetched_at    = COALESCE(forge_merge_requests.detail_fetched_at, excluded.detail_fetched_at),
 		    ci_had_pending       = forge_merge_requests.ci_had_pending,
 		    updated_at           = excluded.updated_at,
-		    last_activity_at     = excluded.last_activity_at,
+		    last_activity_at     = CASE WHEN ?
+		                                THEN MAX(forge_merge_requests.last_activity_at, excluded.last_activity_at)
+		                                ELSE excluded.last_activity_at END,
 		    merged_at            = excluded.merged_at,
 		    closed_at            = excluded.closed_at,
 		    mergeable_state      = excluded.mergeable_state,
@@ -1837,6 +1839,7 @@ func upsertMergeRequestSnapshot(
 		mr.HeadRepoCloneURLUnknown,
 		mr.HeadRepoCloneURLUnknown,
 		mr.AdditionsKnown, mr.DeletionsKnown,
+		mr.LastActivityAtUnknown,
 	)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("upsert merge request: %w", err)
@@ -3592,7 +3595,9 @@ func upsertIssueParentTx(
 		    assignees_json    = COALESCE(NULLIF(excluded.assignees_json, ''), '[]'),
 		    detail_fetched_at = COALESCE(forge_issues.detail_fetched_at, excluded.detail_fetched_at),
 		    updated_at        = excluded.updated_at,
-		    last_activity_at  = excluded.last_activity_at,
+		    last_activity_at  = CASE WHEN ?
+		                             THEN MAX(forge_issues.last_activity_at, excluded.last_activity_at)
+		                             ELSE excluded.last_activity_at END,
 		    closed_at         = excluded.closed_at,
 		    snapshot_revision = forge_issues.snapshot_revision + 1
 		WHERE excluded.updated_at >= forge_issues.updated_at
@@ -3602,6 +3607,7 @@ func upsertIssueParentTx(
 		issue.Body, issue.CommentCount, issue.LabelsJSON, issue.AssigneesJSON,
 		issue.DetailFetchedAt,
 		issue.CreatedAt, issue.UpdatedAt, issue.LastActivityAt, issue.ClosedAt,
+		issue.LastActivityAtUnknown,
 	).Scan(&issueID, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = tx.QueryRowContext(ctx,
@@ -6534,7 +6540,7 @@ var workspaceSummaryColumns = `
 	w.git_head_ref, w.mr_head_repo, w.workspace_branch,
 	w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
 	w.error_message, w.created_at, w.kata_metadata, w.external_worktree, COALESCE(w.project_id, ''), COALESCE(p.local_path, ''),
-	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.is_private,
+	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did, r.is_private,
 	CASE
 	    WHEN r.id IS NULL THEN 0
 	    WHEN w.item_type = 'pull_request' THEN NOT EXISTS (
@@ -6633,7 +6639,7 @@ func scanWorkspaceSummary(
 	var itemLastActivityAt sql.NullString
 	var workspaceRepoID sql.NullInt64
 	var repoID sql.NullInt64
-	keyID, keyUUID := repositoryKeyColumns(&s.RepoKey)
+	keyID, keyUUID, keyDID := repositoryKeyColumns(&s.RepoKey)
 	err := scanner.Scan(
 		&s.ID, &s.Platform, &s.PlatformHost, &s.RepoOwner, &s.RepoName,
 		&workspaceRepoID,
@@ -6641,7 +6647,7 @@ func scanWorkspaceSummary(
 		&s.GitHeadRef, &s.MRHeadRepo, &s.WorkspaceBranch,
 		&s.WorktreePath, &s.TmuxSession, &s.TerminalBackend, &s.Status,
 		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree, &s.ProjectID, &s.ProjectPath,
-		&repoID, keyID, keyUUID, &s.RepoPrivate,
+		&repoID, keyID, keyUUID, keyDID, &s.RepoPrivate,
 		&s.SourceItemVisible, &s.AssociatedPRVisible,
 		&s.SourceTitle, &s.SourceState, &s.SourceURL,
 		&s.MRIsDraft, &s.MRCIStatus,

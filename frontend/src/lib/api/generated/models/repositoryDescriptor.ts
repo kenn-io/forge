@@ -17,4 +17,5 @@ export interface RepositoryDescriptor {
   protocol_version: number;
   provider: string;
   stale: boolean;
+  tangled_repository_did?: string;
 }

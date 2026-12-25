@@ -21,6 +21,7 @@ type RepoCatalogResponse struct {
 	// BitbucketRepositoryUUID is a Bitbucket Cloud repository's key, set in
 	// place of PlatformRepoID; both are filled only from db.Repo.Key.Wire.
 	BitbucketRepositoryUUID uuid.UUID `json:"BitbucketRepositoryUUID,omitzero"`
+	TangledRepositoryDID    string    `json:"TangledRepositoryDID,omitzero"`
 	Owner                   string
 	Name                    string
 	// Private is absent until the provider reports the repository's privacy.
@@ -303,7 +304,7 @@ type ActivityResponse struct {
 type ActivityRepoRefResponse struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	RepoPath     string                 `json:"repo_path"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
@@ -414,6 +415,6 @@ func RepoCatalog(repo db.Repo) RepoCatalogResponse {
 		ViewerCanMerge:      repo.ViewerCanMerge,
 		CreatedAt:           repo.CreatedAt,
 	}
-	response.PlatformRepoID, response.BitbucketRepositoryUUID = repo.Key.Wire()
+	response.PlatformRepoID, response.BitbucketRepositoryUUID, response.TangledRepositoryDID = repo.Key.Wire()
 	return response
 }

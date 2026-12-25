@@ -21,6 +21,9 @@ const (
 	// SourceKindForgejoCLI reads the token the fj (forgejo-cli) CLI stores
 	// for Host. Forgejo and Gitea hosts share it: fj speaks to both.
 	SourceKindForgejoCLI SourceKind = "forgejo_cli"
+	// SourceKindAnonymous resolves to an empty token without an error. It is
+	// for providers Forge reads without credentials.
+	SourceKindAnonymous SourceKind = "anonymous"
 )
 
 // IsCLI reports whether kind resolves through a locally authenticated
@@ -115,6 +118,11 @@ func (c Candidate) DisplayString() string {
 type Descriptor struct {
 	Key        Key
 	Candidates []Candidate
+}
+
+// Anonymous reports whether the chain resolves without any credential.
+func (d Descriptor) Anonymous() bool {
+	return len(d.Candidates) == 1 && d.Candidates[0].Kind == SourceKindAnonymous
 }
 
 func (d Descriptor) EqualSource(other Descriptor) bool {

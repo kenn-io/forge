@@ -38,7 +38,7 @@ func detailWorstCaseAttemptCost(kind platform.Kind, itemType QueueItemType) int 
 			logicalRequests += githubBlockingCheckReads
 		case platform.KindGitLab:
 			logicalRequests++ // merge request approvals
-		case platform.KindBitbucket, platform.KindForgejo, platform.KindGitea:
+		case platform.KindBitbucket, platform.KindForgejo, platform.KindGitea, platform.KindTangled:
 			// No extra review requests.
 		}
 	} else if kind != platform.KindGitHub {

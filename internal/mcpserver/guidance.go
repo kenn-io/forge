@@ -18,7 +18,7 @@ const reviewCandidatesPrompt = serverInstructions + `
 
 Use kenn-forge's cached data to triage review work.
 
-Use kenn_forge_list_repos to check sync freshness. Owner and name suffice for one visible match. If several match, choose a candidate by provider and platform_host. Reuse its provider, platform_host and platform_repo_id (bitbucket_repository_uuid for Bitbucket Cloud) in later calls.
+Use kenn_forge_list_repos to check sync freshness. Owner and name suffice for one visible match. If several match, choose a candidate by provider and platform_host. Reuse its provider, platform_host and platform_repo_id (bitbucket_repository_uuid for Bitbucket Cloud, tangled_repository_did for Tangled) in later calls.
 Use kenn_forge_find_review_candidates for recent PR and issue activity.
 Inspect details only for plausible items with kenn_forge_get_item_context.
 Use kenn_forge_get_item_diff to check the size and shape of a change before claiming it; request the full diff file only when the summary is not enough.

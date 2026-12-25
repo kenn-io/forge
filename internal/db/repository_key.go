@@ -8,37 +8,40 @@ import (
 )
 
 // repositoryKeyArgs is the SQLite encoding of a repository key: the
-// platform_repo_id and bitbucket_repository_uuid column values. The nil UUID
-// is stored as empty text so it stays outside the partial unique index.
-func repositoryKeyArgs(key platform.RepositoryKey) (int64, string) {
-	id, repositoryUUID := key.Wire()
+// platform_repo_id, bitbucket_repository_uuid, and tangled_repository_did
+// column values. The nil UUID is stored as empty text so it stays outside the
+// partial unique index.
+func repositoryKeyArgs(key platform.RepositoryKey) (int64, string, string) {
+	id, repositoryUUID, repositoryDID := key.Wire()
 	if repositoryUUID == uuid.Nil() {
-		return id, ""
+		return id, "", repositoryDID
 	}
-	return id, repositoryUUID.String()
+	return id, repositoryUUID.String(), repositoryDID
 }
 
-// repositoryKeyColumns returns scan destinations for the platform_repo_id
-// and bitbucket_repository_uuid columns, in that order. After both columns
-// scan, dest holds the decoded key.
-func repositoryKeyColumns(dest *platform.RepositoryKey) (id, repositoryUUID any) {
+// repositoryKeyColumns returns scan destinations for the
+// platform_repo_id, bitbucket_repository_uuid, and tangled_repository_did
+// columns, in that order. After all three columns scan, dest holds the
+// decoded key.
+func repositoryKeyColumns(dest *platform.RepositoryKey) (id, repositoryUUID, repositoryDID any) {
 	scan := &repositoryKeyScan{dest: dest}
-	return repositoryKeyIDColumn{scan}, repositoryKeyUUIDColumn{scan}
+	return repositoryKeyIDColumn{scan}, repositoryKeyUUIDColumn{scan}, repositoryKeyDIDColumn{scan}
 }
 
 type repositoryKeyScan struct {
 	dest    *platform.RepositoryKey
 	id      int64
 	uuid    uuid.UUID
+	did     string
 	scanned int
 }
 
 func (s *repositoryKeyScan) done() error {
 	s.scanned++
-	if s.scanned < 2 {
+	if s.scanned < 3 {
 		return nil
 	}
-	key, err := platform.RepositoryKeyFromWire(s.id, s.uuid)
+	key, err := platform.RepositoryKeyFromWire(s.id, s.uuid, s.did)
 	if err != nil {
 		return fmt.Errorf("repository key: %w", err)
 	}
@@ -84,14 +87,30 @@ func (c repositoryKeyUUIDColumn) Scan(value any) error {
 	return c.scan.done()
 }
 
+type repositoryKeyDIDColumn struct{ scan *repositoryKeyScan }
+
+func (c repositoryKeyDIDColumn) Scan(value any) error {
+	switch v := value.(type) {
+	case nil:
+		c.scan.did = ""
+	case string:
+		c.scan.did = v
+	case []byte:
+		c.scan.did = string(v)
+	default:
+		return fmt.Errorf("tangled_repository_did: %T", value)
+	}
+	return c.scan.done()
+}
+
 // repositoryKeyCondition matches alias's repository key columns against key
-// and appends the arguments. Both columns are compared so an integer key
-// never matches a UUID row, or the reverse.
+// and appends the arguments. All three columns are compared so a key
+// never matches a row holding another kind of key.
 func repositoryKeyCondition(alias string, key platform.RepositoryKey, args *[]any) string {
-	id, repositoryUUID := repositoryKeyArgs(key)
-	*args = append(*args, id, repositoryUUID)
+	id, repositoryUUID, repositoryDID := repositoryKeyArgs(key)
+	*args = append(*args, id, repositoryUUID, repositoryDID)
 	if alias != "" {
 		alias += "."
 	}
-	return alias + "platform_repo_id = ? AND " + alias + "bitbucket_repository_uuid = ?"
+	return alias + "platform_repo_id = ? AND " + alias + "bitbucket_repository_uuid = ? AND " + alias + "tangled_repository_did = ?"
 }

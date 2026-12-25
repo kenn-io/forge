@@ -21,7 +21,7 @@ func TestManualWorkflowRemovalPreservesUnrelatedData(t *testing.T) {
 	previous, err := OpenPreparedForTest(path)
 	require.NoError(err)
 	t.Cleanup(func() { previous.Close() })
-	repoID := insertTestRepo(t, previous, "example", "widget")
+	repoID := insertTestRepoBeforeTangledDID(t, previous, "example", "widget")
 	pull := testMR(repoID, 7)
 	pull.AutoMergeEnabled = true
 	mrID := insertTestMRBeforeAuthorType(t, previous, pull)

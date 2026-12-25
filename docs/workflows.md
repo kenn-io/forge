@@ -72,7 +72,7 @@ Use the **View** menu to filter the timeline or compact rows, and open the file
 tree for line-by-line review. Hover or focus any link to a tracked pull request
 or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
-GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
+GitLab, Forgejo, Gitea, Bitbucket, and Tangled. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
 the same browser, while free-text search stays session-only.
 

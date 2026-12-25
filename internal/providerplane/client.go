@@ -91,7 +91,7 @@ type WriteAdmitter interface {
 // encoding is WorkspaceLaunchRequestJSON.
 type WorkspaceLaunchRequest struct {
 	Repository      RepositoryRoute        `json:"repository"`
-	RepoKey         platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	RepoKey         platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	ItemType        string                 `json:"item_type"`
 	ItemNumber      int                    `json:"item_number"`
 	ItemKey         string                 `json:"item_key,omitempty"`

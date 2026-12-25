@@ -185,6 +185,9 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 		ReviewersJSON:           MarshalUserNamesJSON(mr.RequestedReviewers),
 		RequestedTeamsJSON:      MarshalUserNamesJSON(mr.RequestedTeams),
 	}
+	if mr.LastActivityAt.IsZero() {
+		out.LastActivityAt, out.LastActivityAtUnknown = mr.UpdatedAt, true
+	}
 	out.Labels = DBLabels(mr.Labels, itemLabelUpdatedAt(mr.UpdatedAt, mr.CreatedAt))
 	return out
 }
@@ -208,6 +211,9 @@ func DBIssue(repoID int64, issue platform.Issue) *db.Issue {
 		LastActivityAt:     issue.LastActivityAt,
 		ClosedAt:           issue.ClosedAt,
 		AssigneesJSON:      MarshalAssigneesJSON(issue.Assignees),
+	}
+	if issue.LastActivityAt.IsZero() {
+		out.LastActivityAt, out.LastActivityAtUnknown = issue.UpdatedAt, true
 	}
 	out.Labels = DBLabels(issue.Labels, itemLabelUpdatedAt(issue.UpdatedAt, issue.CreatedAt))
 	return out

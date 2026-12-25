@@ -46,7 +46,20 @@ export const repoImportProviders: RepoImportProvider[] = [
     allowNestedOwner: false,
     ownerPatternPlaceholder: "workspace/pattern",
   },
+  {
+    id: "tangled",
+    label: providerDisplayLabel("tangled"),
+    defaultHost: "tangled.org",
+    allowNestedOwner: false,
+    ownerPatternPlaceholder: "handle/pattern",
+  },
 ];
+
+// Accounts are connected with a token. Bitbucket credentials are set in the
+// config file, and Tangled is read without one.
+export const accountProviders: RepoImportProvider[] = repoImportProviders.filter(
+  (provider) => provider.id !== "bitbucket" && provider.id !== "tangled",
+);
 
 export function repoImportProvider(id: string): RepoImportProvider {
   return repoImportProviders.find((provider) => provider.id === id) ?? defaultRepoImportProvider;

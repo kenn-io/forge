@@ -286,6 +286,9 @@ func (s *ManagedSource) Token(ctx context.Context) (string, error) {
 func (s *ManagedSource) Resolve(ctx context.Context) (string, Candidate, error) {
 	desc := s.Descriptor()
 	for _, candidate := range desc.Candidates {
+		if candidate.Kind == SourceKindAnonymous {
+			return "", candidate, nil
+		}
 		token, used, err := s.tokenFromCandidate(ctx, candidate)
 		if err != nil {
 			return "", candidate, err

@@ -17,6 +17,7 @@ type itemRefInput struct {
 	PlatformHost            string           `json:"platform_host,omitempty" jsonschema:"with provider, defaults to public host"`
 	PlatformRepoID          int64            `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string           `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string           `json:"tangled_repository_did,omitempty"`
 	Owner                   string           `json:"owner,omitempty"`
 	Name                    string           `json:"name,omitempty"`
 	Number                  int              `json:"number"`
@@ -202,7 +203,8 @@ func (ref itemRefInput) repository(field string) (repoFilterInput, error) {
 	flat := repoFilterInput{
 		Provider: ref.Provider, PlatformHost: ref.PlatformHost,
 		PlatformRepoID: ref.PlatformRepoID, BitbucketRepositoryUUID: ref.BitbucketRepositoryUUID,
-		Owner: ref.Owner, Name: ref.Name,
+		TangledRepositoryDID: ref.TangledRepositoryDID,
+		Owner:                ref.Owner, Name: ref.Name,
 	}
 	if ref.Repository == nil {
 		return flat, nil
@@ -224,6 +226,7 @@ func (ref itemRefInput) repository(field string) (repoFilterInput, error) {
 		Provider:                merge("provider", flat.Provider, nested.Provider, true),
 		PlatformHost:            merge("platform_host", flat.PlatformHost, nested.PlatformHost, true),
 		BitbucketRepositoryUUID: merge("bitbucket_repository_uuid", flat.BitbucketRepositoryUUID, nested.BitbucketRepositoryUUID, true),
+		TangledRepositoryDID:    merge("tangled_repository_did", flat.TangledRepositoryDID, nested.TangledRepositoryDID, false),
 		Owner:                   merge("owner", flat.Owner, nested.Owner, false),
 		Name:                    merge("name", flat.Name, nested.Name, false),
 		RepoPath:                nested.RepoPath,

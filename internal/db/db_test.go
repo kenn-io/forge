@@ -2994,7 +2994,7 @@ func TestMigration92ActivitySignalRoundTrip(t *testing.T) {
 	require.NoError(raw.Close())
 	d, err := OpenPreparedForTest(path)
 	require.NoError(err)
-	repoID := insertTestRepo(t, d, "example", "widget")
+	repoID := insertTestRepoBeforeTangledDID(t, d, "example", "widget")
 	old, recent := baseTime(), baseTime().Add(24*time.Hour)
 	for number, signal := range []string{"opening", "merge", "close", "event", "notification", "legacy", "author"} {
 		number++

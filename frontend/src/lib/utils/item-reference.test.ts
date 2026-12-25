@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { buildCanonicalProviderItemURL, buildProviderIssueListURL, parseProviderItemURL } from "./item-reference.js";
+import {
+  buildCanonicalProviderItemURL,
+  buildProviderIssueListURL,
+  parseKnownProviderItemURL,
+  parseProviderItemURL,
+} from "./item-reference.js";
 
 describe("HTTP provider item links", () => {
   const repo = { provider: "gitea", platformHost: "gitea.example.test:3000" };
@@ -106,6 +111,22 @@ describe("Bitbucket item references", () => {
     expect(buildCanonicalProviderItemURL({ ...pull, itemType: "issue" })).toBe(
       "https://bitbucket.org/EX/widgets/issues/7",
     );
+  });
+});
+
+describe("Tangled item links", () => {
+  it.each([
+    ["https://tangled.org/owner.example/widgets/pulls/7", "pr"],
+    ["https://tangled.org/owner.example/widgets/pulls/7/latest", "pr"],
+    ["https://tangled.org/owner.example/widgets/issues/7", "issue"],
+  ])("recognizes %s without a configured repository", (url, itemType) => {
+    expect(parseKnownProviderItemURL(url, [])).toMatchObject({
+      provider: "tangled",
+      owner: "owner.example",
+      name: "widgets",
+      number: 7,
+      itemType,
+    });
   });
 });
 

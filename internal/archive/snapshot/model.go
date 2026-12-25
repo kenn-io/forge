@@ -38,12 +38,14 @@ type SnapshotRepository struct {
 	ProviderID int64  `json:"provider_id"`
 	// BitbucketRepositoryUUID is Bitbucket Cloud's repository key; Cloud
 	// repositories have ProviderID 0.
-	BitbucketRepositoryUUID uuid.UUID         `json:"bitbucket_repository_uuid,omitzero"`
-	Path                    string            `json:"path"`
-	DefaultBranch           string            `json:"default_branch"`
-	LastSyncAt              *time.Time        `json:"last_sync_at"`
-	SyncError               string            `json:"sync_error"`
-	Coverage                *SnapshotCoverage `json:"coverage"`
+	BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero"`
+	// TangledRepositoryDID is Tangled's repository key, also with ProviderID 0.
+	TangledRepositoryDID string            `json:"tangled_repository_did,omitzero"`
+	Path                 string            `json:"path"`
+	DefaultBranch        string            `json:"default_branch"`
+	LastSyncAt           *time.Time        `json:"last_sync_at"`
+	SyncError            string            `json:"sync_error"`
+	Coverage             *SnapshotCoverage `json:"coverage"`
 }
 
 type SnapshotItem struct {

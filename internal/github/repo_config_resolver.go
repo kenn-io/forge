@@ -71,7 +71,7 @@ func canonicalRepoPattern(pattern string) string {
 type ConfiguredRepoStatus struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
 	RepoPath     string                 `json:"repo_path"`

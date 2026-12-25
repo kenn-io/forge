@@ -3052,13 +3052,16 @@ func buildAppState(
 				activityIdentityRepoRef(entry.Repository, originalRepoPath),
 			})
 			w.Header().Set("Content-Type", "application/json")
-			repoID, _ := entry.Repository.Key.Wire()
+			repoID, _, _ := entry.Repository.Key.Wire()
 			body := map[string]any{
 				"platform_repo_id": repoID,
 				"repo_path":        entry.Repository.RepoPath,
 			}
 			if repositoryUUID, ok := entry.Repository.Key.UUID(); ok {
 				body["bitbucket_repository_uuid"] = repositoryUUID
+			}
+			if repositoryDID, ok := entry.Repository.Key.DID(); ok {
+				body["tangled_repository_did"] = repositoryDID
 			}
 			if err := json.MarshalWrite(w, body); err != nil {
 				slog.Warn("write repository identity fixture response", "err", err)

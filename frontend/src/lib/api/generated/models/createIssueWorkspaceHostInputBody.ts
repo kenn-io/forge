@@ -12,4 +12,6 @@ export interface CreateIssueWorkspaceHostInputBody {
   reuse_existing_branch?: boolean;
   reuse_existing_directory?: boolean;
   suppress_auto_assign?: boolean;
+  /** Tangled repository DID; set instead of platform_repo_id for Tangled */
+  tangled_repository_did?: string;
 }

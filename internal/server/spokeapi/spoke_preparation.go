@@ -247,7 +247,7 @@ func providerStateImportRequest(ctx context.Context, record db.ProviderStateReco
 	var body *generated.FederationImportReviewDraftBody
 	if draft := record.ReviewDraft; draft != nil {
 		body = &generated.FederationImportReviewDraftBody{
-			Repository: generated.ProviderStateRepository{Provider: draft.Repository.Provider, PlatformHost: draft.Repository.PlatformHost, PlatformRepoID: wireRepoID(draft.Repository.Key), BitbucketRepositoryUUID: wireRepoUUID(draft.Repository.Key), Owner: draft.Repository.Owner, Name: draft.Repository.Name}, PullNumber: int64(draft.PullNumber), Body: draft.Body, Action: draft.Action,
+			Repository: generated.ProviderStateRepository{Provider: draft.Repository.Provider, PlatformHost: draft.Repository.PlatformHost, PlatformRepoID: wireRepoID(draft.Repository.Key), BitbucketRepositoryUUID: wireRepoUUID(draft.Repository.Key), TangledRepositoryDid: wireRepoDID(draft.Repository.Key), Owner: draft.Repository.Owner, Name: draft.Repository.Name}, PullNumber: int64(draft.PullNumber), Body: draft.Body, Action: draft.Action,
 			Comments: make([]generated.ProviderStateReviewComment, 0, len(draft.Comments)),
 		}
 		for _, comment := range draft.Comments {

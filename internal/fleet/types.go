@@ -25,7 +25,7 @@ const (
 type RepositoryIdentity struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platformHost"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platformRepoID,bitbucketRepositoryUUID"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platformRepoID,bitbucketRepositoryUUID,tangledRepositoryDID"`
 	Owner        string                 `json:"owner,omitempty"`
 	Name         string                 `json:"name,omitempty"`
 }
@@ -513,7 +513,7 @@ type CheckDetail struct {
 type WorkspaceRepositorySummary struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	RepoPath     string                 `json:"repo_path"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`

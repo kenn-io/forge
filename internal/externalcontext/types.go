@@ -13,7 +13,7 @@ import (
 type PullRequest struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	RepoPath     string                 `json:"repo_path"`
 	Number       int                    `json:"number"`
 	URL          string                 `json:"url"`

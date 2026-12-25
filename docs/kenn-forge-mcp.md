@@ -229,8 +229,9 @@ to its public host. Supply the host for self-hosted instances and Bitbucket
 Data Center.
 
 Reuse the returned provider, host and repository key in later calls so they
-keep resolving after a rename. The key is `platform_repo_id` or, for Bitbucket
-Cloud, `bitbucket_repository_uuid`.
+keep resolving after a rename. The key is `platform_repo_id`,
+`bitbucket_repository_uuid` for Bitbucket Cloud, or `tangled_repository_did` for
+Tangled.
 
 For review triage:
 

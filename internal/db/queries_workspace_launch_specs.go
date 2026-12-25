@@ -157,7 +157,7 @@ func (d *DB) GetWorkspaceByLaunchSpecIdentity(
 	if !identity.Valid() || itemType == "" || itemKey == "" {
 		return nil, nil
 	}
-	keyID, keyUUID := repositoryKeyArgs(identity.Key)
+	keyID, keyUUID, keyDID := repositoryKeyArgs(identity.Key)
 	workspace, err := d.scanWorkspace(ctx, d.roQueryRowContext(ctx, `
 		SELECT `+workspaceSelectColumns+`
 		FROM forge_workspaces w
@@ -166,12 +166,13 @@ func (d *DB) GetWorkspaceByLaunchSpecIdentity(
 		  AND lower(json_extract(launch.spec_json, '$.repository.platform_host')) = ?
 		  AND json_extract(launch.spec_json, '$.repository.platform_repo_id') = ?
 		  AND COALESCE(json_extract(launch.spec_json, '$.repository.bitbucket_repository_uuid'), '') = ?
+		  AND COALESCE(json_extract(launch.spec_json, '$.repository.tangled_repository_did'), '') = ?
 		  AND json_extract(launch.spec_json, '$.item_type') = ?
 		  AND json_extract(launch.spec_json, '$.item_key') = ?
 		ORDER BY w.created_at, w.id
 		LIMIT 1`,
 		identity.Provider, identity.PlatformHost,
-		keyID, keyUUID,
+		keyID, keyUUID, keyDID,
 		itemType, itemKey,
 	))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -162,6 +162,34 @@ func TestObserveBitbucketCloudRepositoryKeepsUUIDAcrossRename(t *testing.T) {
 	assert.Nil(missing)
 }
 
+func TestObserveTangledRepositoryKeepsDIDAcrossRename(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	otherKey, err := platform.ParseRepositoryDID("did:plc:repoother")
+	require.NoError(err)
+	observe := func(key platform.RepositoryKey, name string) *RepositoryCatalogEntry {
+		t.Helper()
+		entry, err := d.ObserveRepository(t.Context(), RepoIdentity{
+			Platform: "tangled", PlatformHost: "tangled.org", Key: key, Owner: "owner.example", Name: name,
+		})
+		require.NoError(err)
+		return entry
+	}
+
+	original := observe(key, "widgets")
+	renamed := observe(key, "gadgets")
+	replacement := observe(otherKey, "widgets")
+
+	assert.Equal(original.Repository.ID, renamed.Repository.ID)
+	assert.Equal("owner.example/gadgets", renamed.Repository.RepoPath)
+	assert.Equal(key, renamed.Repository.Key)
+	assert.NotEqual(original.Repository.ID, replacement.Repository.ID)
+	assert.Equal(otherKey, replacement.Repository.Key)
+}
+
 func TestObserveBitbucketCloudUUIDDisplacesRouteOccupant(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

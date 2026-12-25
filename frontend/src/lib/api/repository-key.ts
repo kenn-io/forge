@@ -1,26 +1,30 @@
 // Stable provider repository identity.
 //
 // Every provider identifies a repository by a positive integer ID except
-// Bitbucket Cloud, which only has a repository UUID. The API encodes that one
-// identity as two flat fields (`platform_repo_id`, `bitbucket_repository_uuid`);
+// Bitbucket Cloud, which only has a repository UUID, and Tangled, which only
+// has a repository DID. The API encodes that one identity as three flat fields
+// (`platform_repo_id`, `bitbucket_repository_uuid`, `tangled_repository_did`);
 // app code never reads or writes those fields directly. Decode them here where
 // data enters and encode them here where a request leaves, so no caller can
 // check half of an identity.
 
 export type RepositoryKey =
   | { readonly kind: "id"; readonly id: number }
-  | { readonly kind: "uuid"; readonly uuid: string };
+  | { readonly kind: "uuid"; readonly uuid: string }
+  | { readonly kind: "did"; readonly did: string };
 
 /** Flat wire encoding used by API responses (snake_case fields). */
 export type RepositoryKeyWire = {
   readonly platform_repo_id?: number | null | undefined;
   readonly bitbucket_repository_uuid?: string | null | undefined;
+  readonly tangled_repository_did?: string | null | undefined;
 };
 
 /** Flat wire encoding used by repository catalog responses (Go field names). */
 export type RepositoryKeyCatalogWire = {
   readonly PlatformRepoID?: number | null | undefined;
   readonly BitbucketRepositoryUUID?: string | null | undefined;
+  readonly TangledRepositoryDID?: string | null | undefined;
 };
 
 // Decoded keys are interned: one frozen object per identity, so reactive
@@ -45,53 +49,65 @@ export function repositoryUUIDKey(uuid: string): RepositoryKey | undefined {
   return normalized ? intern({ kind: "uuid", uuid: normalized }) : undefined;
 }
 
-// A wire type must declare both identity fields; a type that only models
-// `platform_repo_id` would silently drop a Bitbucket Cloud UUID.
-type DeclaresBothKeyFields<T> = [NonNullable<T>] extends [never]
+export function repositoryDIDKey(did: string): RepositoryKey | undefined {
+  const trimmed = did.trim();
+  return trimmed ? intern({ kind: "did", did: trimmed }) : undefined;
+}
+
+// A wire type must declare every identity field; a type that only models
+// `platform_repo_id` would silently drop a Bitbucket Cloud UUID or Tangled DID.
+type DeclaresAllKeyFields<T> = [NonNullable<T>] extends [never]
   ? []
-  : "bitbucket_repository_uuid" extends keyof NonNullable<T>
-    ? "platform_repo_id" extends keyof NonNullable<T>
-      ? []
-      : [missingWireField: never]
+  : [Exclude<keyof RepositoryKeyWire, keyof NonNullable<T>>] extends [never]
+    ? []
     : [missingWireField: never];
 
 /**
- * Decodes the flat wire fields. A positive ID yields an ID key and a non-empty
- * UUID yields a UUID key; neither, or both at once, is not a verified identity.
+ * Decodes the flat wire fields. A positive ID, a non-empty UUID, or a
+ * non-empty DID yields its key; none, or several at once, is not a verified
+ * identity.
  */
 export function repositoryKeyFromWire<T extends RepositoryKeyWire>(
   wire: T | null | undefined,
-  ..._declaresBothFields: DeclaresBothKeyFields<T>
+  ..._declaresAllFields: DeclaresAllKeyFields<T>
 ): RepositoryKey | undefined {
   if (!wire) return undefined;
-  return decode(wire.platform_repo_id, wire.bitbucket_repository_uuid);
+  return decode(wire.platform_repo_id, wire.bitbucket_repository_uuid, wire.tangled_repository_did);
 }
 
 export function repositoryKeyFromCatalog(wire: RepositoryKeyCatalogWire | null | undefined): RepositoryKey | undefined {
   if (!wire) return undefined;
-  return decode(wire.PlatformRepoID, wire.BitbucketRepositoryUUID);
+  return decode(wire.PlatformRepoID, wire.BitbucketRepositoryUUID, wire.TangledRepositoryDID);
 }
 
 /** Encodes a key as the flat request fields; an absent key encodes to nothing. */
 export function repositoryKeyToWire(key: RepositoryKey | null | undefined): {
   platform_repo_id?: number;
   bitbucket_repository_uuid?: string;
+  tangled_repository_did?: string;
 } {
   if (!key) return {};
-  return key.kind === "id" ? { platform_repo_id: key.id } : { bitbucket_repository_uuid: key.uuid };
+  switch (key.kind) {
+    case "id":
+      return { platform_repo_id: key.id };
+    case "uuid":
+      return { bitbucket_repository_uuid: key.uuid };
+    case "did":
+      return { tangled_repository_did: key.did };
+  }
 }
 
 /**
- * Encodes a key for request schemas that require `platform_repo_id`. A UUID key
- * carries `platform_repo_id: 0`, the same encoding the server emits for it.
+ * Encodes a key for request schemas that require `platform_repo_id`. A UUID
+ * or DID key carries `platform_repo_id: 0`, the same encoding the server emits
+ * for it.
  */
 export function repositoryKeyToRequiredWire(key: RepositoryKey): {
   platform_repo_id: number;
   bitbucket_repository_uuid?: string;
+  tangled_repository_did?: string;
 } {
-  return key.kind === "id"
-    ? { platform_repo_id: key.id }
-    : { platform_repo_id: 0, bitbucket_repository_uuid: key.uuid };
+  return { platform_repo_id: 0, ...repositoryKeyToWire(key) };
 }
 
 /**
@@ -100,7 +116,14 @@ export function repositoryKeyToRequiredWire(key: RepositoryKey): {
  * keys existed, so remembered selections and drafts keep resolving.
  */
 export function repositoryKeyString(key: RepositoryKey): string {
-  return key.kind === "id" ? `id|${key.id}` : `uuid|${key.uuid}`;
+  switch (key.kind) {
+    case "id":
+      return `id|${key.id}`;
+    case "uuid":
+      return `uuid|${key.uuid}`;
+    case "did":
+      return `did|${key.did}`;
+  }
 }
 
 /**
@@ -111,25 +134,33 @@ export function repositoryKeyString(key: RepositoryKey): string {
 export type StoredRepositoryKey = {
   readonly platformRepoId?: number | undefined;
   readonly bitbucketRepositoryUUID?: string | undefined;
+  readonly tangledRepositoryDID?: string | undefined;
 };
 
 export function repositoryKeyToStored(key: RepositoryKey | null | undefined): {
   platformRepoId?: number;
   bitbucketRepositoryUUID?: string;
+  tangledRepositoryDID?: string;
 } {
   if (!key) return {};
-  return key.kind === "id" ? { platformRepoId: key.id } : { bitbucketRepositoryUUID: key.uuid };
+  switch (key.kind) {
+    case "id":
+      return { platformRepoId: key.id };
+    case "uuid":
+      return { bitbucketRepositoryUUID: key.uuid };
+    case "did":
+      return { tangledRepositoryDID: key.did };
+  }
 }
 
 export function repositoryKeyFromStored(stored: StoredRepositoryKey | null | undefined): RepositoryKey | undefined {
   if (!stored) return undefined;
-  return decode(stored.platformRepoId, stored.bitbucketRepositoryUUID);
+  return decode(stored.platformRepoId, stored.bitbucketRepositoryUUID, stored.tangledRepositoryDID);
 }
 
 export function sameRepositoryKey(a: RepositoryKey | null | undefined, b: RepositoryKey | null | undefined): boolean {
   if (!a || !b) return !a && !b;
-  if (a.kind === "id") return b.kind === "id" && a.id === b.id;
-  return b.kind === "uuid" && a.uuid === b.uuid;
+  return repositoryKeyString(a) === repositoryKeyString(b);
 }
 
 /**
@@ -143,11 +174,17 @@ export function repositoryKeyAllows(
   return !expected || sameRepositoryKey(expected, candidate);
 }
 
-function decode(id: number | null | undefined, uuid: string | null | undefined): RepositoryKey | undefined {
-  const idKey = typeof id === "number" ? repositoryIdKey(id) : undefined;
-  const uuidKey = typeof uuid === "string" ? repositoryUUIDKey(uuid) : undefined;
-  if (idKey && uuidKey) return undefined;
-  return idKey ?? uuidKey;
+function decode(
+  id: number | null | undefined,
+  uuid: string | null | undefined,
+  did: string | null | undefined,
+): RepositoryKey | undefined {
+  const keys = [
+    typeof id === "number" ? repositoryIdKey(id) : undefined,
+    typeof uuid === "string" ? repositoryUUIDKey(uuid) : undefined,
+    typeof did === "string" ? repositoryDIDKey(did) : undefined,
+  ].filter((key) => key !== undefined);
+  return keys.length === 1 ? keys[0] : undefined;
 }
 
 function normalizeUUID(uuid: string): string {

@@ -85,7 +85,7 @@ func validateRepositoryObservation(identity RepoIdentity) error {
 
 const repositoryCatalogSelect = `
 	SELECT r.id, r.platform, r.platform_host, r.platform_repo_id,
-	       r.bitbucket_repository_uuid,
+	       r.bitbucket_repository_uuid, r.tangled_repository_did,
 	       r.owner, r.name, r.repo_path,
 	       r.owner_key, r.name_key, r.repo_path_key,
 	       r.web_url, r.clone_url, r.default_branch, r.is_private,
@@ -324,47 +324,34 @@ func (d *DB) ObserveRepository(
 				}
 			}
 		}
-		keyID, keyUUID := repositoryKeyArgs(observed.Key)
-		insert := `
-			INSERT INTO forge_repos (
-				platform, platform_host, platform_repo_id,
-				bitbucket_repository_uuid,
-				owner, name, repo_path,
-				owner_key, name_key, repo_path_key,
-				lifecycle_state, viewer_can_merge
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
-			ON CONFLICT(platform, platform_host, platform_repo_id)
-			  WHERE platform_repo_id > 0
-			DO UPDATE SET
-				owner = excluded.owner,
-				name = excluded.name,
-				repo_path = excluded.repo_path,
-				owner_key = excluded.owner_key,
-				name_key = excluded.name_key,
-				repo_path_key = excluded.repo_path_key,
-				lifecycle_state = 'active'`
-		if observed.Key.IsUUID() {
-			insert = `
-			INSERT INTO forge_repos (
-				platform, platform_host, platform_repo_id,
-				bitbucket_repository_uuid,
-				owner, name, repo_path,
-				owner_key, name_key, repo_path_key,
-				lifecycle_state, viewer_can_merge
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
-			ON CONFLICT(platform, platform_host, bitbucket_repository_uuid)
-			  WHERE bitbucket_repository_uuid <> ''
-			DO UPDATE SET
-				owner = excluded.owner,
-				name = excluded.name,
-				repo_path = excluded.repo_path,
-				owner_key = excluded.owner_key,
-				name_key = excluded.name_key,
-				repo_path_key = excluded.repo_path_key,
-				lifecycle_state = 'active'`
+		keyID, keyUUID, keyDID := repositoryKeyArgs(observed.Key)
+		// The conflict target is the partial unique index of the column that
+		// holds the observed key.
+		conflict := "platform_repo_id) WHERE platform_repo_id > 0"
+		switch {
+		case observed.Key.IsUUID():
+			conflict = "bitbucket_repository_uuid) WHERE bitbucket_repository_uuid <> ''"
+		case observed.Key.IsDID():
+			conflict = "tangled_repository_did) WHERE tangled_repository_did <> ''"
 		}
-		_, err = tx.ExecContext(ctx, insert,
-			observed.Platform, observed.PlatformHost, keyID, keyUUID,
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO forge_repos (
+				platform, platform_host, platform_repo_id,
+				bitbucket_repository_uuid, tangled_repository_did,
+				owner, name, repo_path,
+				owner_key, name_key, repo_path_key,
+				lifecycle_state, viewer_can_merge
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
+			ON CONFLICT(platform, platform_host, `+conflict+`
+			DO UPDATE SET
+				owner = excluded.owner,
+				name = excluded.name,
+				repo_path = excluded.repo_path,
+				owner_key = excluded.owner_key,
+				name_key = excluded.name_key,
+				repo_path_key = excluded.repo_path_key,
+				lifecycle_state = 'active'`,
+			observed.Platform, observed.PlatformHost, keyID, keyUUID, keyDID,
 			observed.Owner, observed.Name, observed.RepoPath,
 			observed.OwnerKey, observed.NameKey, observed.RepoPathKey,
 		)
@@ -786,12 +773,12 @@ func scanRepositoryCatalogEntry(
 	entry *RepositoryCatalogEntry,
 ) error {
 	r := &entry.Repository
-	keyID, keyUUID := repositoryKeyColumns(&r.Key)
+	keyID, keyUUID, keyDID := repositoryKeyColumns(&r.Key)
 	if err := scanner.Scan(
 		&r.ID,
 		&r.Platform,
 		&r.PlatformHost,
-		keyID, keyUUID,
+		keyID, keyUUID, keyDID,
 		&r.Owner,
 		&r.Name,
 		&r.RepoPath,

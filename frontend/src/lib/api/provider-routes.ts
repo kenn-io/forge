@@ -20,6 +20,7 @@ const defaultHosts: Record<string, string> = {
   fj: "codeberg.org",
   gitea: "gitea.com",
   bitbucket: "bitbucket.org",
+  tangled: "tangled.org",
 };
 
 export function canonicalProvider(provider: string): string {

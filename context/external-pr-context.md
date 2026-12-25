@@ -50,7 +50,8 @@ unsupported versions, input for actions that do not declare it, and missing
 input for actions that do. The PR object contains `provider`, `platform_host`,
 `platform_repo_id`, `repo_path`, `number`, `url`, `state` (`open`, `merged`,
 `closed`), `head_sha`, and `base_sha`, plus `bitbucket_repository_uuid` for
-Bitbucket Cloud, whose `platform_repo_id` is 0. All metadata is last-synced;
+Bitbucket Cloud or `tangled_repository_did` for Tangled, whose
+`platform_repo_id` is 0. All metadata is last-synced;
 comments, body text, and diffs are excluded
 (`internal/externalcontext/types.go::PullRequest`).
 
@@ -58,7 +59,8 @@ For the same resolved repository, `pull_request` and the archive snapshot's
 `repositories[]` carry the same repository key: `platform_repo_id` /
 `provider_id` hold the provider's integer repository ID (GitHub's numeric `id`,
 never `node_id`) as a JSON integer, and Bitbucket Cloud sets
-`bitbucket_repository_uuid` instead (`platform/repository_key.go::RepositoryKey`).
+`bitbucket_repository_uuid`, and Tangled `tangled_repository_did`, instead
+(`platform/repository_key.go::RepositoryKey`).
 
 Archive snapshot consumers use `pull_request_scope=recently_closed` to include open pull requests and those closed or merged within 30 days before `observed_at`. Relations point from the mentioning pull request to the referenced pull request. A relation appears when either endpoint is a selected root, even when the cached event belongs to the other repository. Separate endpoint partitions can each include it; endpoints outside the window do not add pull request rows. Cross-repository references use the source repository's provider ID; missing source identity adds `reference_identity_unknown`.
 

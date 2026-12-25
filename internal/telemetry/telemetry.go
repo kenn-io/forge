@@ -118,7 +118,7 @@ var allowedEvents = map[string]map[string]posthog.PropertyFilter{
 	},
 	"setup_finished": {},
 	"pr_viewed": {
-		"provider": posthog.AllowStringValues("github", "gitlab", "forgejo", "gitea", "bitbucket"),
+		"provider": posthog.AllowStringValues("github", "gitlab", "forgejo", "gitea", "bitbucket", "tangled"),
 		"surface":  posthog.AllowStringValues("web"),
 	},
 	"workspace_opened": {

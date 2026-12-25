@@ -14,4 +14,6 @@ export interface CreateWorkspaceInputBody {
   platform_repo_id?: number;
   provider: string;
   suppress_auto_assign?: boolean;
+  /** Tangled repository DID; set instead of platform_repo_id for Tangled */
+  tangled_repository_did?: string;
 }

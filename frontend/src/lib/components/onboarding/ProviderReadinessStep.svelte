@@ -10,7 +10,7 @@
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import RestartSetting from "../settings/RestartSetting.svelte";
-  import { repoImportProviders } from "../settings/repoImportProviders.js";
+  import { accountProviders } from "../settings/repoImportProviders.js";
   import AgentSetupHelp from "./AgentSetupHelp.svelte";
 
   interface Props {
@@ -41,7 +41,7 @@
     !tokenFailed && (ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready)),
   );
   const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
-  const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
+  const providers = accountProviders;
   const otherReady = $derived(Object.values(connected).some((account) => account.kind !== "github" && account.ready));
   // A selected GitHub token decides readiness, so gh state says nothing then.
   // A spoke's hub owns its accounts, so this node's CLIs cannot connect them.

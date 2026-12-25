@@ -6,6 +6,7 @@ const displayLabels: Record<string, string> = {
   forgejo: "Forgejo",
   gitea: "Gitea",
   bitbucket: "Bitbucket",
+  tangled: "Tangled",
 };
 
 // providerDisplayLabel maps a provider key to its user-facing label.

@@ -251,7 +251,7 @@ func (s *HubProviderSource) getRepositoryDescriptor(
 		)
 	}
 	var descriptor providerplane.RepositoryDescriptor
-	httpRequest, err := generated.NewFederationGetRepositoryDescriptorRequest(ctx, "/api/v1", &generated.FederationGetRepositoryDescriptorRequestOptions{Body: &generated.RepositoryDescriptorRequest{Provider: route.Provider, PlatformHost: route.PlatformHost, Owner: optionalProviderQuery(route.Owner), Name: optionalProviderQuery(route.Name), PlatformRepoID: optionalProviderQuery(wireRepoID(repoKey)), BitbucketRepositoryUUID: wireRepoUUID(repoKey)}})
+	httpRequest, err := generated.NewFederationGetRepositoryDescriptorRequest(ctx, "/api/v1", &generated.FederationGetRepositoryDescriptorRequestOptions{Body: &generated.RepositoryDescriptorRequest{Provider: route.Provider, PlatformHost: route.PlatformHost, Owner: optionalProviderQuery(route.Owner), Name: optionalProviderQuery(route.Name), PlatformRepoID: optionalProviderQuery(wireRepoID(repoKey)), BitbucketRepositoryUUID: wireRepoUUID(repoKey), TangledRepositoryDid: wireRepoDID(repoKey)}})
 	if err != nil {
 		return providerplane.RepositoryDescriptor{}, err
 	}
@@ -411,7 +411,7 @@ func (s *HubProviderSource) AutoAssignWorkspaceItem(
 	ctx context.Context, request workspaceapi.ProviderWorkspaceItemRequest,
 ) error {
 	var response struct{}
-	httpRequest, err := generated.NewFederationAutoAssignWorkspaceItemRequest(ctx, "/api/v1", &generated.FederationAutoAssignWorkspaceItemRequestOptions{Body: &generated.FederationAutoAssignWorkspaceItemBody{Repository: generated.RepositoryRoute{Provider: request.Repository.Provider, PlatformHost: request.Repository.PlatformHost, Owner: request.Repository.Owner, Name: request.Repository.Name}, PlatformRepoID: wireRepoID(request.RepoKey), BitbucketRepositoryUUID: wireRepoUUID(request.RepoKey), ItemType: request.ItemType, ItemNumber: int64(request.ItemNumber)}})
+	httpRequest, err := generated.NewFederationAutoAssignWorkspaceItemRequest(ctx, "/api/v1", &generated.FederationAutoAssignWorkspaceItemRequestOptions{Body: &generated.FederationAutoAssignWorkspaceItemBody{Repository: generated.RepositoryRoute{Provider: request.Repository.Provider, PlatformHost: request.Repository.PlatformHost, Owner: request.Repository.Owner, Name: request.Repository.Name}, PlatformRepoID: wireRepoID(request.RepoKey), BitbucketRepositoryUUID: wireRepoUUID(request.RepoKey), TangledRepositoryDid: wireRepoDID(request.RepoKey), ItemType: request.ItemType, ItemNumber: int64(request.ItemNumber)}})
 	if err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func (s *HubProviderSource) ResolveRepository(
 }
 
 func repoFromCatalog(response itemapi.RepoCatalogResponse) (db.Repo, error) {
-	key, err := platform.RepositoryKeyFromWire(response.PlatformRepoID, response.BitbucketRepositoryUUID)
+	key, err := platform.RepositoryKeyFromWire(response.PlatformRepoID, response.BitbucketRepositoryUUID, response.TangledRepositoryDID)
 	if err != nil {
 		return db.Repo{}, InvalidHubDescriptor(err)
 	}
@@ -723,7 +723,7 @@ func (s *HubProviderSource) FilterUnassignedActivitySubjects(
 		requestSubjects := make([]generated.FederationActivitySubjectIdentity, 0, end-start)
 		for _, subject := range subjects[start:end] {
 			requestSubjects = append(
-				requestSubjects, generated.FederationActivitySubjectIdentity{Repository: generated.FederationActivityRepositoryIdentity{Provider: subject.Repository.Provider, PlatformHost: subject.Repository.PlatformHost, PlatformRepoID: wireRepoID(subject.Repository.Key), BitbucketRepositoryUUID: wireRepoUUID(subject.Repository.Key)}, ItemType: subject.ItemType, ItemNumber: int64(subject.ItemNumber)},
+				requestSubjects, generated.FederationActivitySubjectIdentity{Repository: generated.FederationActivityRepositoryIdentity{Provider: subject.Repository.Provider, PlatformHost: subject.Repository.PlatformHost, PlatformRepoID: wireRepoID(subject.Repository.Key), BitbucketRepositoryUUID: wireRepoUUID(subject.Repository.Key), TangledRepositoryDid: wireRepoDID(subject.Repository.Key)}, ItemType: subject.ItemType, ItemNumber: int64(subject.ItemNumber)},
 			)
 		}
 		body := &generated.FederationFilterUnassignedActivitySubjectsBody{Subjects: requestSubjects}
@@ -800,7 +800,7 @@ func (s *HubProviderSource) WorkspaceProviderState(
 				Provider:                workspace.Repository.Provider,
 				PlatformHost:            workspace.Repository.PlatformHost,
 				PlatformRepoID:          wireRepoID(workspace.Repository.Key),
-				BitbucketRepositoryUUID: wireRepoUUID(workspace.Repository.Key),
+				BitbucketRepositoryUUID: wireRepoUUID(workspace.Repository.Key), TangledRepositoryDid: wireRepoDID(workspace.Repository.Key),
 			},
 			ItemType: workspace.ItemType, ItemNumber: int64(workspace.ItemNumber),
 		}
@@ -952,10 +952,10 @@ func hubProviderProblem(err error) error {
 	)
 }
 
-// wireRepoID and wireRepoUUID are a key's flat encoding for generated
+// wireRepoID, wireRepoUUID, and wireRepoDID are a key's flat encoding for generated
 // federation request bodies.
 func wireRepoID(key platform.RepositoryKey) int64 {
-	id, _ := key.Wire()
+	id, _, _ := key.Wire()
 	return id
 }
 
@@ -965,6 +965,14 @@ func wireRepoUUID(key platform.RepositoryKey) *uuid.UUID {
 		return nil
 	}
 	return &repositoryUUID
+}
+
+func wireRepoDID(key platform.RepositoryKey) *string {
+	repositoryDID, ok := key.DID()
+	if !ok {
+		return nil
+	}
+	return &repositoryDID
 }
 
 func optionalProviderQuery[T comparable](value T) *T {
@@ -979,7 +987,7 @@ func providerLaunchRequestBody(request providerplane.WorkspaceLaunchRequest) *ge
 	return &generated.WorkspaceLaunchRequest{
 		Repository: generated.RepositoryRoute{Provider: request.Repository.Provider, PlatformHost: request.Repository.PlatformHost, Owner: request.Repository.Owner, Name: request.Repository.Name}, ItemType: request.ItemType, ItemNumber: int64(request.ItemNumber),
 		ItemKey: optionalProviderQuery(request.ItemKey), GitHeadRef: optionalProviderQuery(request.GitHeadRef),
-		PlatformRepoID: optionalProviderQuery(wireRepoID(request.RepoKey)), BitbucketRepositoryUUID: wireRepoUUID(request.RepoKey), IssueBranchSlug: optionalProviderQuery(request.IssueBranchSlug),
+		PlatformRepoID: optionalProviderQuery(wireRepoID(request.RepoKey)), BitbucketRepositoryUUID: wireRepoUUID(request.RepoKey), TangledRepositoryDid: wireRepoDID(request.RepoKey), IssueBranchSlug: optionalProviderQuery(request.IssueBranchSlug),
 		ForCreation: optionalProviderQuery(request.ForCreation),
 	}
 }
@@ -1039,7 +1047,7 @@ func providerSettingsRequestBody(update UpdateSettingsRequest) *generated.Federa
 func (s *HubProviderSource) ObserveWorkspaceTargetRepository(ctx context.Context, identity platform.RepositoryIdentity) error {
 	request, err := generated.NewFederationGetRepositoryDescriptorRequest(ctx, "/api/v1", &generated.FederationGetRepositoryDescriptorRequestOptions{Body: &generated.RepositoryDescriptorRequest{
 		Provider: identity.Provider, PlatformHost: identity.PlatformHost,
-		PlatformRepoID: optionalProviderQuery(wireRepoID(identity.Key)), BitbucketRepositoryUUID: wireRepoUUID(identity.Key),
+		PlatformRepoID: optionalProviderQuery(wireRepoID(identity.Key)), BitbucketRepositoryUUID: wireRepoUUID(identity.Key), TangledRepositoryDid: wireRepoDID(identity.Key),
 	}})
 	if err != nil {
 		return err
@@ -1090,7 +1098,7 @@ func (s *HubProviderSource) PutWorklist(
 		wire := generated.FederationWorklistPutItem{
 			Item: generated.FederationWorkflowItemIdentity{
 				Type: item.Item.Type, Provider: item.Item.Provider, PlatformHost: item.Item.PlatformHost,
-				PlatformRepoID: wireRepoID(item.Item.RepoKey), BitbucketRepositoryUUID: wireRepoUUID(item.Item.RepoKey),
+				PlatformRepoID: wireRepoID(item.Item.RepoKey), BitbucketRepositoryUUID: wireRepoUUID(item.Item.RepoKey), TangledRepositoryDid: wireRepoDID(item.Item.RepoKey),
 				Owner: item.Item.Owner, Name: item.Item.Name, Number: int64(item.Item.Number),
 			},
 			Score: score, Section: item.Section, Note: item.Note, Caveat: item.Caveat,

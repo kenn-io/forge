@@ -15,6 +15,7 @@ export interface ConfiguredRepoStatus {
   private?: boolean;
   provider: string;
   repo_path: string;
+  tangled_repository_did?: string;
   tracked_repo_path?: string;
   worktree_base_path?: string;
 }

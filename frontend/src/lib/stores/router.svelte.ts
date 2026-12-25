@@ -120,6 +120,7 @@ const defaultPlatformHosts: Record<string, string> = {
   gitlab: "gitlab.com",
   forgejo: "codeberg.org",
   gitea: "gitea.com",
+  tangled: "tangled.org",
 };
 
 function defaultPlatformHost(provider: string): string | undefined {

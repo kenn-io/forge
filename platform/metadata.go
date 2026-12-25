@@ -43,6 +43,12 @@ var builtInMetadata = map[Kind]Metadata{
 		DefaultHost:      DefaultGiteaHost,
 		AllowNestedOwner: false,
 	},
+	KindTangled: {
+		Kind:               KindTangled,
+		Label:              "Tangled",
+		DefaultHost:        DefaultTangledHost,
+		LowercaseRepoNames: true,
+	},
 }
 
 func NormalizeKind(raw string) (Kind, error) {
@@ -59,7 +65,7 @@ func NormalizeKind(raw string) (Kind, error) {
 		return KindForgejo, nil
 	case "tea":
 		return KindGitea, nil
-	case KindGitHub, KindGitLab, KindForgejo, KindGitea, KindBitbucket:
+	case KindGitHub, KindGitLab, KindForgejo, KindGitea, KindBitbucket, KindTangled:
 		return kind, nil
 	}
 	if !validKindRe.MatchString(string(kind)) {
@@ -110,6 +116,7 @@ func LowercaseRepoNames(kind Kind) bool {
 // head commit on the given platform: GitLab serves
 // refs/merge-requests/<n>/head, while GitHub, Forgejo, and Gitea serve
 // refs/pull/<n>/head. Bitbucket uses a local ref populated from the source branch.
+// Tangled serves no pull refs, so Forge fetches the head commit into its own ref.
 // Unknown platforms fall back to the refs/pull form.
 func MergeRequestHeadRef(kind Kind, number int) string {
 	normalized, err := NormalizeKind(string(kind))
@@ -118,6 +125,9 @@ func MergeRequestHeadRef(kind Kind, number int) string {
 	}
 	if err == nil && normalized == KindBitbucket {
 		return fmt.Sprintf("refs/pull-requests/%d/from", number)
+	}
+	if err == nil && normalized == KindTangled {
+		return fmt.Sprintf("refs/tangled/pulls/%d/head", number)
 	}
 	return fmt.Sprintf("refs/pull/%d/head", number)
 }

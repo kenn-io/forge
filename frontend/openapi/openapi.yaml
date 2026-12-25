@@ -611,6 +611,8 @@ components:
           type: string
         repo_path:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -2129,6 +2131,8 @@ components:
           type: string
         repo_path:
           type: string
+        tangled_repository_did:
+          type: string
         tracked_repo_path:
           type: string
         worktree_base_path:
@@ -2306,6 +2310,9 @@ components:
           description: Full commit ID for a reproducible new workspace
           pattern: ^([0-9a-f]{40})?$
           type: string
+        tangled_repository_did:
+          description: Tangled repository DID; set instead of platform_repo_id for Tangled
+          type: string
       type: object
     CreateAdHocWorkspaceInputBody:
       additionalProperties: false
@@ -2333,6 +2340,9 @@ components:
         source_revision:
           description: Full commit ID for a reproducible new workspace
           pattern: ^([0-9a-f]{40})?$
+          type: string
+        tangled_repository_did:
+          description: Tangled repository DID; set instead of platform_repo_id for Tangled
           type: string
       type: object
     CreateDevboxWorkspaceInputBody:
@@ -2369,6 +2379,8 @@ components:
           type: string
         reuse_existing_branch:
           type: boolean
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -2529,6 +2541,9 @@ components:
           type: boolean
         suppress_auto_assign:
           type: boolean
+        tangled_repository_did:
+          description: Tangled repository DID; set instead of platform_repo_id for Tangled
+          type: string
       type: object
     CreateIssueWorkspaceInputBody:
       additionalProperties: false
@@ -2555,6 +2570,9 @@ components:
           type: boolean
         suppress_auto_assign:
           type: boolean
+        tangled_repository_did:
+          description: Tangled repository DID; set instead of platform_repo_id for Tangled
+          type: string
       type: object
     CreateProjectWorkspaceInputBody:
       additionalProperties: false
@@ -2599,6 +2617,9 @@ components:
           type: string
         suppress_auto_assign:
           type: boolean
+        tangled_repository_did:
+          description: Tangled repository DID; set instead of platform_repo_id for Tangled
+          type: string
       required:
         - provider
         - platform_host
@@ -3608,6 +3629,8 @@ components:
         platform_repo_id:
           format: int64
           type: integer
+        tangled_repository_did:
+          type: string
       required:
         - head_sha
       type: object
@@ -3738,6 +3761,8 @@ components:
           type: integer
         provider:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -3850,6 +3875,8 @@ components:
           format: int64
           type: integer
         provider:
+          type: string
+        tangled_repository_did:
           type: string
         type:
           type: string
@@ -8018,6 +8045,8 @@ components:
           type: string
         repo_path:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -8154,6 +8183,8 @@ components:
           type: integer
         provider:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -8254,6 +8285,8 @@ components:
           type: integer
         repository:
           $ref: "#/components/schemas/RepositoryRoute"
+        tangled_repository_did:
+          type: string
       required:
         - repository
         - platform_repo_id
@@ -9490,6 +9523,8 @@ components:
           type: integer
         Private:
           type: boolean
+        TangledRepositoryDID:
+          type: string
         ViewerCanMerge:
           type: boolean
       required:
@@ -9623,6 +9658,8 @@ components:
           type: string
         repo_path:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -9752,6 +9789,8 @@ components:
           type: string
         repo_path:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -9810,6 +9849,8 @@ components:
           type: integer
         Private:
           type: boolean
+        TangledRepositoryDID:
+          type: string
         ViewerCanMerge:
           type: boolean
         capabilities:
@@ -10237,6 +10278,8 @@ components:
           type: string
         stale:
           type: boolean
+        tangled_repository_did:
+          type: string
       required:
         - protocol_version
         - provider
@@ -10273,6 +10316,8 @@ components:
           type: integer
         provider:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -10294,6 +10339,8 @@ components:
           type: integer
         provider:
           type: string
+        tangledRepositoryDID:
+          type: string
       required:
         - provider
         - platformHost
@@ -10311,6 +10358,8 @@ components:
           format: int64
           type: integer
         provider:
+          type: string
+        tangled_repository_did:
           type: string
       required:
         - provider
@@ -11555,6 +11604,8 @@ components:
           format: int64
           type: integer
         sync_error:
+          type: string
+        tangled_repository_did:
           type: string
       required:
         - id
@@ -13123,6 +13174,8 @@ components:
           type: integer
         provider:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -14027,6 +14080,8 @@ components:
           type: integer
         provider:
           type: string
+        tangled_repository_did:
+          type: string
       required:
         - provider
         - platform_host
@@ -14067,6 +14122,8 @@ components:
           type: integer
         repository:
           $ref: "#/components/schemas/RepositoryRoute"
+        tangled_repository_did:
+          type: string
       required:
         - repository
         - item_type
@@ -14171,6 +14228,8 @@ components:
         provider:
           type: string
         repo_path:
+          type: string
+        tangled_repository_did:
           type: string
       required:
         - provider
@@ -15412,6 +15471,11 @@ paths:
         - explode: false
           in: query
           name: bitbucket_repository_uuid
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: tangled_repository_did
           schema:
             type: string
         - explode: false
@@ -22265,6 +22329,11 @@ paths:
             type: string
         - explode: false
           in: query
+          name: tangled_repository_did
+          schema:
+            type: string
+        - explode: false
+          in: query
           name: refresh
           schema:
             type: boolean
@@ -25009,6 +25078,11 @@ paths:
         - explode: false
           in: query
           name: bitbucket_repository_uuid
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: tangled_repository_did
           schema:
             type: string
       responses:
@@ -28145,6 +28219,11 @@ paths:
             type: string
         - explode: false
           in: query
+          name: tangled_repository_did
+          schema:
+            type: string
+        - explode: false
+          in: query
           name: refresh
           schema:
             type: boolean
@@ -30653,6 +30732,11 @@ paths:
         - explode: false
           in: query
           name: bitbucket_repository_uuid
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: tangled_repository_did
           schema:
             type: string
       responses:

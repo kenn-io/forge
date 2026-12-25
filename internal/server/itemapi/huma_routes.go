@@ -770,9 +770,10 @@ func (s *Handlers) ResolveItem(
 		diffErr *ghclient.DiffSyncError
 	)
 	switch providerKind {
-	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket:
+	case platform.KindForgejo, platform.KindGitea, platform.KindBitbucket, platform.KindTangled:
 		// Forgejo and Gitea share one number space across pull requests and
-		// issues, and their issue endpoint also returns pull requests. Bitbucket
+		// issues, and their issue endpoint also returns pull requests. Tangled
+		// shares the number space too. Bitbucket
 		// numbers them separately, so without a hint the pull request wins, as
 		// it does for stored rows. Try SyncMROnProvider first and fall back to
 		// SyncIssueOnProvider only when the pull-request lookup confirms absence

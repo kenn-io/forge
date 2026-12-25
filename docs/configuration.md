@@ -228,6 +228,8 @@ Public hosts use these defaults:
 - **Gitea `gitea.com`.** `KENN_FORGE_GITEA_TOKEN`, then the Forgejo CLI.
 - **Bitbucket Cloud `bitbucket.org`.** `KENN_FORGE_BITBUCKET_TOKEN`, then
   host-scoped `BKT_*` settings.
+- **Tangled `tangled.org`.** No credential. Forge reads public repositories
+  anonymously.
 
 Grant read access for monitoring. Add write access only when you want comments,
 reviews, state changes, edits, or merges.
@@ -305,6 +307,34 @@ workflows, notifications, reviewer changes, or publishing review drafts. Your
 server must serve Bitbucket at the hostname root, such as
 `https://bitbucket.example.com/`. A path such as
 `https://example.com/bitbucket/` is not supported.
+
+### Tangled
+
+Add a public repository by its owner's handle and repository name. It needs no
+token:
+
+```toml
+[[repos]]
+platform = "tangled"
+owner = "handle.example"
+name = "widgets"
+```
+
+Use `tangled.org` addresses for repositories on self-hosted knots too.
+
+With Tangled, you can:
+
+- Discover an account's repositories and follow pull requests and issues, with
+  labels, assignees, comments, and state changes.
+- Read pull request diffs. Forge shows the latest submitted round.
+- Create a workspace from a pull request whose source branch still exists.
+
+Tangled does not report when an older pull request or issue gets a new comment.
+Forge picks those comments up when you open the item, or within a day.
+
+Forge does not yet support signing in to Tangled, so private repositories and
+all changes, such as commenting, closing, and merging, stay on Tangled. CI
+results, review verdicts, and earlier rounds are not shown either.
 
 ### GitHub credentials by owner
 

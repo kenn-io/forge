@@ -14,4 +14,5 @@ export interface ExternalContextActionRequest {
   /** @maxLength 16384 */
   input?: string;
   platform_repo_id?: number;
+  tangled_repository_did?: string;
 }

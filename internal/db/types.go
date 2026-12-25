@@ -740,6 +740,9 @@ type MergeRequest struct {
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
 	LastActivityAt           time.Time
+	// LastActivityAtUnknown reports that the provider response carried no
+	// comment times, so a later stored LastActivityAt stays.
+	LastActivityAtUnknown    bool `json:"-"`
 	MergedAt                 *time.Time
 	ClosedAt                 *time.Time
 	MergeableState           string
@@ -1018,11 +1021,14 @@ type Issue struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	LastActivityAt     time.Time
-	ClosedAt           *time.Time
-	DetailFetchedAt    *time.Time
-	Starred            bool
-	Labels             []Label  `json:"labels,omitempty"`
-	Assignees          []string `json:"assignees,omitzero"` // Parsed assignees
+	// LastActivityAtUnknown reports that the provider response carried no
+	// comment times, so a later stored LastActivityAt stays.
+	LastActivityAtUnknown bool `json:"-"`
+	ClosedAt              *time.Time
+	DetailFetchedAt       *time.Time
+	Starred               bool
+	Labels                []Label  `json:"labels,omitempty"`
+	Assignees             []string `json:"assignees,omitzero"` // Parsed assignees
 }
 
 type IssueEvent struct {
@@ -1487,7 +1493,7 @@ var (
 type WorkspaceLaunchRepository struct {
 	Provider      string                 `json:"provider"`
 	PlatformHost  string                 `json:"platform_host"`
-	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner         string                 `json:"owner"`
 	Name          string                 `json:"name"`
 	CloneURL      string                 `json:"clone_url"`

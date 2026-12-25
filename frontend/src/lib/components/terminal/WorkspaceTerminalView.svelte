@@ -691,6 +691,7 @@
     platformHost: Schema.NonEmptyString,
     platformRepoId: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))),
     bitbucketRepositoryUUID: Schema.optional(Schema.NonEmptyString),
+    tangledRepositoryDID: Schema.optional(Schema.NonEmptyString),
     owner: Schema.NonEmptyString,
     name: Schema.NonEmptyString,
     repoPath: Schema.NonEmptyString,
@@ -703,7 +704,7 @@
   type StoredViewedItem = typeof ViewedItem.Type;
   function viewedItemFromStorage(stored: StoredViewedItem | null): NumberedRouteItemRef | null {
     if (!stored) return null;
-    const { platformRepoId: _id, bitbucketRepositoryUUID: _uuid, ...route } = stored;
+    const { platformRepoId: _id, bitbucketRepositoryUUID: _uuid, tangledRepositoryDID: _did, ...route } = stored;
     return { ...route, repositoryKey: repositoryKeyFromStored(stored) };
   }
   function viewedItemToStorage(item: NumberedRouteItemRef | null) {

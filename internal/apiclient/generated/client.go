@@ -14996,6 +14996,7 @@ func (c *Client) ListActivityThreadEventsWithResponse(ctx context.Context, optio
 		"search":                    {Style: "form", Explode: &[]bool{false}[0]},
 		"since":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 		"types":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":                {Style: "form", Explode: &[]bool{false}[0]},
 	}
@@ -26483,6 +26484,7 @@ func (c *Client) GetPullExternalContextOnHostWithResponse(ctx context.Context, o
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -29909,6 +29911,7 @@ func (c *Client) GetRepoWebURLOnHostWithResponse(ctx context.Context, options *G
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/web-url",
@@ -35086,6 +35089,7 @@ func (c *Client) GetPullExternalContextWithResponse(ctx context.Context, options
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -38579,6 +38583,7 @@ func (c *Client) GetRepoWebURLWithResponse(ctx context.Context, options *GetRepo
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/web-url",
@@ -45573,6 +45578,7 @@ func (c *Client) ListActivityThreadEventsRaw(ctx context.Context, httpClient *ht
 		"search":                    {Style: "form", Explode: &[]bool{false}[0]},
 		"since":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 		"types":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":                {Style: "form", Explode: &[]bool{false}[0]},
 	}
@@ -48552,6 +48558,7 @@ func (c *Client) GetPullExternalContextOnHostRaw(ctx context.Context, httpClient
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -49421,6 +49428,7 @@ func (c *Client) GetRepoWebURLOnHostRaw(ctx context.Context, httpClient *http.Cl
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/web-url",
@@ -50696,6 +50704,7 @@ func (c *Client) GetPullExternalContextRaw(ctx context.Context, httpClient *http
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -51579,6 +51588,7 @@ func (c *Client) GetRepoWebURLRaw(ctx context.Context, httpClient *http.Client, 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/web-url",
@@ -53443,6 +53453,7 @@ func NewListActivityThreadEventsRequest(ctx context.Context, baseURL string, opt
 		"search":                    {Style: "form", Explode: &[]bool{false}[0]},
 		"since":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"starred":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 		"types":                     {Style: "form", Explode: &[]bool{false}[0]},
 		"unassigned":                {Style: "form", Explode: &[]bool{false}[0]},
 	}
@@ -56606,6 +56617,7 @@ func NewGetPullExternalContextOnHostRequest(ctx context.Context, baseURL string,
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -57526,6 +57538,7 @@ func NewGetRepoWebURLOnHostRequest(ctx context.Context, baseURL string, options 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/host/{platform_host}/repo/{provider}/{owner}/{name}/web-url",
@@ -58878,6 +58891,7 @@ func NewGetPullExternalContextRequest(ctx context.Context, baseURL string, optio
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
 		"refresh":                   {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/pulls/{provider}/{owner}/{name}/{number}/external-context/{source_id}",
@@ -59813,6 +59827,7 @@ func NewGetRepoWebURLRequest(ctx context.Context, baseURL string, options *GetRe
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"bitbucket_repository_uuid": {Style: "form", Explode: &[]bool{false}[0]},
 		"platform_repo_id":          {Style: "form", Explode: &[]bool{false}[0]},
+		"tangled_repository_did":    {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/repo/{provider}/{owner}/{name}/web-url",
@@ -65122,6 +65137,7 @@ type ListActivityThreadEventsQuery struct {
 	PlatformHost            *string                                `json:"platform_host,omitempty"`
 	PlatformRepoID          *int64                                 `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID *string                                `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDid    *string                                `json:"tangled_repository_did,omitempty"`
 	ItemType                *ListActivityThreadEventsQueryItemType `json:"item_type,omitempty"`
 	ItemNumber              *int64                                 `json:"item_number,omitempty"`
 	Types                   []string                               `json:"types,omitempty"`
@@ -65483,6 +65499,7 @@ type GetPullDiffOnHostQuery struct {
 type GetPullExternalContextOnHostQuery struct {
 	PlatformRepoID          *int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDid    *string `json:"tangled_repository_did,omitempty"`
 	Refresh                 *bool   `json:"refresh,omitempty"`
 }
 
@@ -65587,6 +65604,7 @@ type ResolveRepoItemOnHostQuery struct {
 type GetRepoWebURLOnHostQuery struct {
 	PlatformRepoID          *int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDid    *string `json:"tangled_repository_did,omitempty"`
 }
 
 type ListIssuesQuery struct {
@@ -65737,6 +65755,7 @@ type GetPullDiffQuery struct {
 type GetPullExternalContextQuery struct {
 	PlatformRepoID          *int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDid    *string `json:"tangled_repository_did,omitempty"`
 	Refresh                 *bool   `json:"refresh,omitempty"`
 }
 
@@ -65841,6 +65860,7 @@ type ResolveRepoItemQuery struct {
 type GetRepoWebURLQuery struct {
 	PlatformRepoID          *int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID *string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDid    *string `json:"tangled_repository_did,omitempty"`
 }
 
 type ListGithubOrgMembersQuery struct {
@@ -72107,6 +72127,7 @@ type ActivityRepoRefResponse struct {
 	Private                 *bool      `json:"private,omitempty"`
 	Provider                string     `json:"provider"`
 	RepoPath                string     `json:"repo_path"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type ActivityResponse struct {
@@ -72662,6 +72683,7 @@ type ConfiguredRepoStatus struct {
 	Private                 *bool      `json:"private,omitempty"`
 	Provider                string     `json:"provider"`
 	RepoPath                string     `json:"repo_path"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 	TrackedRepoPath         *string    `json:"tracked_repo_path,omitempty"`
 	WorktreeBasePath        *string    `json:"worktree_base_path,omitempty"`
 }
@@ -72732,6 +72754,9 @@ type CreateAdHocWorkspaceHostInputBody struct {
 
 	// SourceRevision Full commit ID for a reproducible new workspace
 	SourceRevision *string `json:"source_revision,omitempty"`
+
+	// TangledRepositoryDid Tangled repository DID; set instead of platform_repo_id for Tangled
+	TangledRepositoryDid *string `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateAdHocWorkspaceInputBody struct {
@@ -72750,6 +72775,9 @@ type CreateAdHocWorkspaceInputBody struct {
 
 	// SourceRevision Full commit ID for a reproducible new workspace
 	SourceRevision *string `json:"source_revision,omitempty"`
+
+	// TangledRepositoryDid Tangled repository DID; set instead of platform_repo_id for Tangled
+	TangledRepositoryDid *string `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateDevboxWorkspaceInputBody struct {
@@ -72765,6 +72793,7 @@ type CreateDevboxWorkspaceInputBody struct {
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
 	Provider                string     `json:"provider"`
 	ReuseExistingBranch     *bool      `json:"reuse_existing_branch,omitempty"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateDiffReviewDraftCommentHostInputBody struct {
@@ -72829,6 +72858,9 @@ type CreateIssueWorkspaceHostInputBody struct {
 	ReuseExistingBranch     *bool      `json:"reuse_existing_branch,omitempty"`
 	ReuseExistingDirectory  *bool      `json:"reuse_existing_directory,omitempty"`
 	SuppressAutoAssign      *bool      `json:"suppress_auto_assign,omitempty"`
+
+	// TangledRepositoryDid Tangled repository DID; set instead of platform_repo_id for Tangled
+	TangledRepositoryDid *string `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateIssueWorkspaceInputBody struct {
@@ -72842,6 +72874,9 @@ type CreateIssueWorkspaceInputBody struct {
 	ReuseExistingBranch     *bool      `json:"reuse_existing_branch,omitempty"`
 	ReuseExistingDirectory  *bool      `json:"reuse_existing_directory,omitempty"`
 	SuppressAutoAssign      *bool      `json:"suppress_auto_assign,omitempty"`
+
+	// TangledRepositoryDid Tangled repository DID; set instead of platform_repo_id for Tangled
+	TangledRepositoryDid *string `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateProjectWorkspaceInputBody struct {
@@ -72863,6 +72898,9 @@ type CreateWorkspaceInputBody struct {
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
 	Provider                string     `json:"provider"`
 	SuppressAutoAssign      *bool      `json:"suppress_auto_assign,omitempty"`
+
+	// TangledRepositoryDid Tangled repository DID; set instead of platform_repo_id for Tangled
+	TangledRepositoryDid *string `json:"tangled_repository_did,omitempty"`
 }
 
 type CreateWorktreeFromMergeRequestInputBody struct {
@@ -73258,6 +73296,7 @@ type ExternalContextActionRequest struct {
 	HeadSha                 string     `json:"head_sha"`
 	Input                   *string    `json:"input,omitempty"`
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type ExternalContextCard struct {
@@ -73307,6 +73346,7 @@ type FederationActivityRepositoryIdentity struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type FederationActivitySubjectIdentity struct {
@@ -73349,6 +73389,7 @@ type FederationWorkflowItemIdentity struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 	Type                    string     `json:"type"`
 }
 
@@ -75107,6 +75148,7 @@ type ProviderRepositoryObservation struct {
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
 	RepoPath                string     `json:"repo_path"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type ProviderSettingsResponse struct {
@@ -75158,6 +75200,7 @@ type ProviderStateRepository struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type ProviderStateReviewComment struct {
@@ -75193,6 +75236,7 @@ type ProviderWorkspaceItemRequest struct {
 	ItemType                string          `json:"item_type"`
 	PlatformRepoID          int64           `json:"platform_repo_id"`
 	Repository              RepositoryRoute `json:"repository"`
+	TangledRepositoryDid    *string         `json:"tangled_repository_did,omitempty"`
 }
 
 type PublishChange struct {
@@ -75684,6 +75728,7 @@ type RepoListItemResponse struct {
 	PlatformHost            string     `json:"PlatformHost"`
 	PlatformRepoID          int64      `json:"PlatformRepoID"`
 	Private                 *bool      `json:"Private,omitempty"`
+	TangledRepositoryDID    *string    `json:"TangledRepositoryDID,omitempty"`
 	ViewerCanMerge          bool       `json:"ViewerCanMerge"`
 }
 
@@ -75728,6 +75773,7 @@ type RepoPresetRepository struct {
 	PlatformRepoID          int64   `json:"platform_repo_id"`
 	Provider                string  `json:"provider"`
 	RepoPath                string  `json:"repo_path"`
+	TangledRepositoryDid    *string `json:"tangled_repository_did,omitempty"`
 }
 
 type RepoPreviewRequest struct {
@@ -75776,6 +75822,7 @@ type RepoRefResponse struct {
 	Private                 *bool                        `json:"private,omitempty"`
 	Provider                string                       `json:"provider"`
 	RepoPath                string                       `json:"repo_path"`
+	TangledRepositoryDid    *string                      `json:"tangled_repository_did,omitempty"`
 }
 
 type RepoResponse struct {
@@ -75796,6 +75843,7 @@ type RepoResponse struct {
 	PlatformHost            string                       `json:"PlatformHost"`
 	PlatformRepoID          int64                        `json:"PlatformRepoID"`
 	Private                 *bool                        `json:"Private,omitempty"`
+	TangledRepositoryDID    *string                      `json:"TangledRepositoryDID,omitempty"`
 	ViewerCanMerge          bool                         `json:"ViewerCanMerge"`
 	Capabilities            ProviderCapabilitiesResponse `json:"capabilities"`
 	Operations              RepoOperations               `json:"operations"`
@@ -75951,6 +75999,7 @@ type RepositoryDescriptor struct {
 	ProtocolVersion         int64      `json:"protocol_version"`
 	Provider                string     `json:"provider"`
 	Stale                   bool       `json:"stale"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type RepositoryDescriptorRequest struct {
@@ -75962,6 +76011,7 @@ type RepositoryDescriptorRequest struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          *int64     `json:"platform_repo_id,omitempty"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type RepositoryIdentity struct {
@@ -75971,6 +76021,7 @@ type RepositoryIdentity struct {
 	PlatformHost            string     `json:"platformHost"`
 	PlatformRepoID          int64      `json:"platformRepoID"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDID    *string    `json:"tangledRepositoryDID,omitempty"`
 }
 
 type RepositoryIdentity1 struct {
@@ -75978,6 +76029,7 @@ type RepositoryIdentity1 struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type RepositoryRoute struct {
@@ -76441,6 +76493,7 @@ type SnapshotRepository struct {
 	Provider                string            `json:"provider"`
 	ProviderID              int64             `json:"provider_id"`
 	SyncError               string            `json:"sync_error"`
+	TangledRepositoryDid    *string           `json:"tangled_repository_did,omitempty"`
 }
 
 type SnapshotReview struct {
@@ -77029,6 +77082,7 @@ type WorklistItemRef struct {
 	PlatformHost            string                  `json:"platform_host"`
 	PlatformRepoID          *int64                  `json:"platform_repo_id,omitempty"`
 	Provider                string                  `json:"provider"`
+	TangledRepositoryDid    *string                 `json:"tangled_repository_did,omitempty"`
 }
 
 type WorklistItemResponse struct {
@@ -77376,6 +77430,7 @@ type WorkspaceLaunchRepository struct {
 	PlatformHost            string     `json:"platform_host"`
 	PlatformRepoID          int64      `json:"platform_repo_id"`
 	Provider                string     `json:"provider"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type WorkspaceLaunchRequest struct {
@@ -77390,6 +77445,7 @@ type WorkspaceLaunchRequest struct {
 	ItemType                string          `json:"item_type"`
 	PlatformRepoID          *int64          `json:"platform_repo_id,omitempty"`
 	Repository              RepositoryRoute `json:"repository"`
+	TangledRepositoryDid    *string         `json:"tangled_repository_did,omitempty"`
 }
 
 type WorkspaceLaunchSpec struct {
@@ -77426,6 +77482,7 @@ type WorkspaceRepositorySummary struct {
 	Private                 *bool      `json:"private,omitempty"`
 	Provider                string     `json:"provider"`
 	RepoPath                string     `json:"repo_path"`
+	TangledRepositoryDid    *string    `json:"tangled_repository_did,omitempty"`
 }
 
 type WorkspaceResponse struct {

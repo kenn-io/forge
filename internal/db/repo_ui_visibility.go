@@ -39,7 +39,7 @@ func (d *DB) SetRepoHiddenFromUI(
 func (d *DB) HiddenRepos(ctx context.Context) ([]Repo, error) {
 	rows, err := d.roQueryContext(ctx,
 		`SELECT r.id, r.platform, r.platform_host, r.platform_repo_id,
-		        r.bitbucket_repository_uuid,
+		        r.bitbucket_repository_uuid, r.tangled_repository_did,
 		        r.owner, r.name, r.repo_path
 		 FROM forge_repos r
 		 JOIN forge_hidden_repos h ON h.repo_id = r.id
@@ -53,9 +53,9 @@ func (d *DB) HiddenRepos(ctx context.Context) ([]Repo, error) {
 	var repos []Repo
 	for rows.Next() {
 		var r Repo
-		keyID, keyUUID := repositoryKeyColumns(&r.Key)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&r.Key)
 		if err := rows.Scan(
-			&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID,
+			&r.ID, &r.Platform, &r.PlatformHost, keyID, keyUUID, keyDID,
 			&r.Owner, &r.Name, &r.RepoPath,
 		); err != nil {
 			return nil, fmt.Errorf("scan hidden repo: %w", err)

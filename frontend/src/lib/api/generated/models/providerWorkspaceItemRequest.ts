@@ -11,4 +11,5 @@ export interface ProviderWorkspaceItemRequest {
   item_type: string;
   platform_repo_id: number;
   repository: RepositoryRoute;
+  tangled_repository_did?: string;
 }

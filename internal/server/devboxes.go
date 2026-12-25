@@ -149,7 +149,7 @@ func (s *Server) createDevboxWorkspace(ctx context.Context, input *devboxapi.Cre
 		return nil, httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)
 	}
 	body := input.Body
-	repoKey, err := httpapi.RequestRepositoryKey("body.platform_repo_id", body.PlatformRepoID, body.BitbucketRepositoryUUID)
+	repoKey, err := httpapi.RequestRepositoryKey("body.platform_repo_id", body.PlatformRepoID, body.BitbucketRepositoryUUID, body.TangledRepositoryDID)
 	if err != nil {
 		return nil, err
 	}

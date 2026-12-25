@@ -4,7 +4,6 @@ import { Effect, Schema } from "effect";
 // kit-ui-check-ignore: types for the renderer overrides passed to kit-ui
 import type { RendererObject, TokenizerAndRendererExtension, Tokens } from "marked";
 import {
-  codeFenceLanguage,
   createMarkdownRenderer,
   escapeHtml,
   lexMarkdown,

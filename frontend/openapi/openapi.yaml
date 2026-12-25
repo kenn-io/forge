@@ -4581,6 +4581,7 @@ components:
           type: string
         source:
           type: string
+        tool_input: {}
         tool_name:
           type: string
         transcript_path:

@@ -73628,6 +73628,7 @@ type HookEvent struct {
 	SessionCrons         *any           `json:"session_crons,omitempty"`
 	SessionID            string         `json:"session_id"`
 	Source               *string        `json:"source,omitempty"`
+	ToolInput            *any           `json:"tool_input,omitempty"`
 	ToolName             *string        `json:"tool_name,omitempty"`
 	TranscriptPath       *string        `json:"transcript_path,omitempty"`
 	AdditionalProperties map[string]any `json:"-"`
@@ -73717,6 +73718,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "source")
 	}
+	if raw, found := object["tool_input"]; found {
+		if err := json.Unmarshal(raw, &h.ToolInput); err != nil {
+			return fmt.Errorf("error reading 'tool_input': %w", err)
+		}
+		delete(object, "tool_input")
+	}
 	if raw, found := object["tool_name"]; found {
 		if err := json.Unmarshal(raw, &h.ToolName); err != nil {
 			return fmt.Errorf("error reading 'tool_name': %w", err)
@@ -73804,6 +73811,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		object["source"], err = json.Marshal(h.Source)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'source': %w", err)
+		}
+	}
+	if h.ToolInput != nil {
+		object["tool_input"], err = json.Marshal(h.ToolInput)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_input': %w", err)
 		}
 	}
 	if h.ToolName != nil {

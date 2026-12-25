@@ -337,8 +337,12 @@ func TestStoreSubagentNextToolEventEndsItsApproval(t *testing.T) {
 			assert.Equal(StateApproval, report(map[string]any{
 				"hook_event_name": "Notification", "notification_type": "permission_prompt",
 			}))
-			assert.Equal(StateWorking, report(map[string]any{
+			// The main agent's turn is still over.
+			assert.Equal(StateWaiting, report(map[string]any{
 				"hook_event_name": result, "agent_id": "a", "cwd": subagentDir,
+			}))
+			assert.Equal(StateWaiting, report(map[string]any{
+				"hook_event_name": "Notification", "notification_type": "idle_prompt",
 			}))
 		})
 	}
@@ -421,6 +425,72 @@ func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
 	report("PermissionRequest", "a", "Bash")
 	assert.Equal(StateInput, report("PreToolUse", "", "AskUserQuestion"))
 	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
+}
+
+// A result answers only the prompt for its own call, so the subagent's other
+// calls can finish while one still waits.
+func TestStoreSubagentResultAnswersOnlyItsOwnPrompt(t *testing.T) {
+	t.Parallel()
+	for name, started := range map[string][]string{
+		"one of two calls waits":   {"PreToolUse first", "PreToolUse second", "PermissionRequest second"},
+		"both calls ask to be run": {"PermissionRequest first", "PermissionRequest second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			store := NewStore(t.TempDir())
+			workspace := t.TempDir()
+			report := func(step string) State {
+				event, command, _ := strings.Cut(step, " ")
+				input := map[string]any{"command": command}
+				if event == "PermissionRequest" {
+					// Codex explains its request only on the prompt.
+					input["description"] = "needs network access"
+				}
+				reportAgentHook(t, store, "claude", "runtime", map[string]any{
+					"session_id": "chat", "cwd": workspace, "hook_event_name": event,
+					"agent_id": "a", "tool_name": "Bash", "tool_input": input,
+				})
+				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+				require.True(ok)
+				return snapshot.State
+			}
+
+			reportAgentHook(t, store, "claude", "runtime", map[string]any{
+				"session_id": "chat", "cwd": workspace, "hook_event_name": "UserPromptSubmit",
+			})
+			for _, step := range started {
+				report(step)
+			}
+			assert.Equal(StateApproval, report("PostToolUse first"))
+			assert.Equal(StateWorking, report("PostToolUse second"))
+		})
+	}
+}
+
+// A prompt raised and answered after the main agent's turn ended leaves the
+// session waiting on its background work, not working.
+func TestStoreSubagentResultRestoresWaiting(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	report := func(input map[string]any) State {
+		input["session_id"], input["cwd"] = "chat", workspace
+		reportAgentHook(t, store, "claude", "runtime", input)
+		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+		require.True(ok)
+		return snapshot.State
+	}
+
+	report(map[string]any{"hook_event_name": "UserPromptSubmit"})
+	report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}}})
+	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
+	report(map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"})
+	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}))
+	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}))
 }
 
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {

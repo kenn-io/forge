@@ -14,6 +14,7 @@ export interface HookEvent {
   session_crons?: unknown;
   session_id: string;
   source?: string;
+  tool_input?: unknown;
   tool_name?: string;
   transcript_path?: string;
   [key: string]: unknown;

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,34 +51,79 @@ type Report struct {
 	// it can fire mid-turn.
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
-	// ApprovalAgentIDs are the subagents whose permission prompts may still be
-	// open. A subagent's next tool call or result answers its prompt, except a
-	// question; a denied call has no result.
-	ApprovalAgentIDs []string  `json:"approval_agent_ids,omitempty"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	// TurnWaiting marks a main agent whose turn ended while its background work
+	// still runs. A permission notice leaves it set.
+	TurnWaiting bool `json:"turn_waiting,omitempty"`
+	// SubagentPrompts are the subagents' permission prompts that may still be
+	// open.
+	SubagentPrompts []SubagentPrompt `json:"subagent_prompts,omitempty"`
+	UpdatedAt       time.Time        `json:"updated_at"`
+}
+
+// SubagentPrompt identifies the tool call a subagent asked permission for. A
+// permission request carries no call ID, so the tool and its input stand in.
+type SubagentPrompt struct {
+	AgentID     string `json:"agent_id"`
+	ToolName    string `json:"tool_name,omitempty"`
+	InputDigest string `json:"input_digest,omitempty"`
 }
 
 // trackApproval applies a subagent's permission prompt, or what follows its
 // answer, and reports whether the report changed. The session keeps awaiting
-// approval until every prompting subagent has carried on. A subagent can't
-// take over a main-agent prompt or question.
-func (r *Report) trackApproval(agentID string, state State, now time.Time) bool {
-	i := slices.Index(r.ApprovalAgentIDs, agentID)
-	switch {
-	case state == StateInput || i < 0 && (state != StateApproval || (r.State == StateApproval || r.State == StateInput) && len(r.ApprovalAgentIDs) == 0):
-		return false // a subagent's question, no prompt to answer, or the main agent is waiting
-	case state == StateApproval:
-		if i < 0 {
-			r.ApprovalAgentIDs = append(r.ApprovalAgentIDs, agentID)
+// approval until every prompt is answered. A call's result answers only its own
+// prompt, while the subagent's next tool call or answered question ends all of
+// them, since a denied call has no result. A subagent can't take over a
+// main-agent prompt or question.
+func (r *Report) trackApproval(hook HookEvent, state State, now time.Time) bool {
+	prompt := SubagentPrompt{AgentID: hook.AgentID, ToolName: hook.ToolName, InputDigest: toolInputDigest(hook.ToolInput)}
+	open := len(r.SubagentPrompts)
+	switch state {
+	case StateInput:
+		return false // a subagent's question
+	case StateApproval:
+		if open == 0 && (r.State == StateApproval || r.State == StateInput) {
+			return false // the main agent is waiting
 		}
+		r.SubagentPrompts = append(r.SubagentPrompts, prompt)
 	default:
-		r.ApprovalAgentIDs = slices.Delete(r.ApprovalAgentIDs, i, i+1)
-		if len(r.ApprovalAgentIDs) > 0 {
+		if hook.HookEventName == "PreToolUse" || isUserInputTool(hook.ToolName) {
+			r.SubagentPrompts = slices.DeleteFunc(r.SubagentPrompts, func(p SubagentPrompt) bool {
+				return p.AgentID == hook.AgentID
+			})
+		} else if i := slices.Index(r.SubagentPrompts, prompt); i >= 0 {
+			r.SubagentPrompts = slices.Delete(r.SubagentPrompts, i, i+1)
+		}
+		if len(r.SubagentPrompts) == open {
+			return false // no prompt to answer
+		}
+		if len(r.SubagentPrompts) > 0 {
 			return true
+		}
+		if r.TurnWaiting {
+			state = StateWaiting
 		}
 	}
 	r.State, r.UpdatedAt = state, now
 	return true
+}
+
+// toolInputDigest identifies a tool call's input. Codex adds its reason for
+// asking as a description on the permission request only.
+func toolInputDigest(input any) string {
+	if fields, ok := input.(map[string]any); ok {
+		fields = maps.Clone(fields)
+		delete(fields, "description")
+		input = fields
+	}
+	if input == nil {
+		return ""
+	}
+	data, err := json.Marshal(input, json.Deterministic(true))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 type Snapshot struct {
@@ -98,6 +144,7 @@ type HookEvent struct {
 	TranscriptPath   string `json:"transcript_path,omitempty"`
 	HookEventName    string `json:"hook_event_name"`
 	ToolName         string `json:"tool_name,omitempty"`
+	ToolInput        any    `json:"tool_input,omitempty"`
 	NotificationType string `json:"notification_type,omitempty"`
 	AgentID          string `json:"agent_id,omitempty"`
 	// Source is how a SessionStart session began: startup, resume, clear, compact or fork.
@@ -186,7 +233,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		// keeps its saved workspace.
 		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
 		previous := report.State
-		if !saved || !report.trackApproval(hook.AgentID, state, s.now().UTC()) {
+		if !saved || !report.trackApproval(*hook, state, s.now().UTC()) {
 			return nil
 		}
 		return s.writeReport(report, previous)
@@ -236,10 +283,11 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		report.ApprovalAgentIDs = previous.ApprovalAgentIDs
+		report.TurnWaiting = state == StateWaiting || hook.HookEventName == "Notification" && previous.TurnWaiting
+		report.SubagentPrompts = previous.SubagentPrompts
 		// A main-agent request or question takes over; an ended turn drops denied prompts.
 		if hook.HookEventName == "PermissionRequest" || state == StateInput || state == StateDone {
-			report.ApprovalAgentIDs = nil
+			report.SubagentPrompts = nil
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {

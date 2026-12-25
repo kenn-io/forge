@@ -71,14 +71,15 @@ test.describe("PR description task list", () => {
     }
   });
 
-  test("keeps the space between a task box and its text", async ({ page }) => {
+  test("spaces a leading note and task boxes like the Markdown around them", async ({ page }) => {
     const server = await openPullDetail(page);
     try {
       await page.locator(".edit-body-btn").click();
-      await page.locator(".body-edit-textarea").fill("- [ ] Add the endpoint");
+      await page.locator(".body-edit-textarea").fill("> [!NOTE]\n> Run the migration.\n\n- [ ] Add the endpoint");
       await page.locator(".body-edit .title-edit-save").click();
 
       const body = page.locator(".body-section .markdown-body");
+      await expect(body.locator(".kit-markdown-alert")).toHaveCSS("margin-top", "0px");
       const gap = await body.locator(".task-list-item").evaluate((li) => {
         const box = li.querySelector(".kit-checkbox")!;
         const text = [...li.childNodes].find((node) => node.textContent?.includes("Add the endpoint"))!;

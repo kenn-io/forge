@@ -573,7 +573,7 @@ describe("DiffView", () => {
   });
 
   it("follows the file at the top of a long diff without measuring every file", async () => {
-    const files = Array.from({ length: 1000 }, (_, index) => makeFile(`src/file-${index}.ts`));
+    const files = Array.from({ length: 32 }, (_, index) => makeFile(`src/file-${index}.ts`));
     const setActiveFile = vi.fn();
     const { container } = renderDiffView(
       makeDiffStore({
@@ -599,15 +599,16 @@ describe("DiffView", () => {
       [0, 0],
       [139, 0],
       [140, 1],
-      [100_000, 500],
-      [199_400, 997],
+      [3200, 16],
+      [6140, 31],
       [60, 0],
     ] as const) {
       diffArea.scrollTop = scrollTop;
+      measured = 0;
       await fireEvent.scroll(diffArea);
       expect(setActiveFile).toHaveBeenLastCalledWith(`src/file-${current}.ts`);
+      expect(measured).toBeLessThanOrEqual(6);
     }
-    expect(measured).toBeLessThan(100);
   });
 
   it("contains wheel overscroll at diff pane boundaries", async () => {

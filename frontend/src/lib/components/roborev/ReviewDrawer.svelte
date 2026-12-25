@@ -58,7 +58,7 @@
   }
 
   function shortRef(ref: string): string {
-    if (ref.length > 10) return truncate(ref, 9).slice(0, -1);
+    if (ref.length > 10) return truncate(ref, 9);
     return ref;
   }
 

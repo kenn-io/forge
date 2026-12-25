@@ -61,9 +61,7 @@ func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
 	if json.Unmarshal(bytes.TrimSpace(body), &payload) == nil {
 		message = strings.TrimSpace(payload.Message)
 	}
-	if len(message) > mergeRejectionMaxMessageBytes {
-		message = textcut.PrefixBytes(message, mergeRejectionMaxMessageBytes)
-	}
+	message = textcut.PrefixBytes(message, mergeRejectionMaxMessageBytes)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.last = &MergeRejection{StatusCode: statusCode, Message: message}

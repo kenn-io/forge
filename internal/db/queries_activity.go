@@ -578,7 +578,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       COALESCE(NULLIF(mr.author, ''), NULLIF(iss.author, ''), n.item_author),
 			       n.source_updated_at,
 			       COALESCE(mr.id, iss.id),
-			       substr(n.reason, 1, 201),
+			       substr(n.reason, 1, 200),
 			       '', '', '', '',
 			       '', '',
 			       '', '',

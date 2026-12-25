@@ -433,6 +433,34 @@ describe("createJobsStore event stream", () => {
     expect(store.isEventStreamConnected()).toBe(false);
   });
 
+  it("keeps listening when a newer load supersedes an event reload", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    const listed = {
+      data: { jobs: [], has_more: false, stats: { done: 0, closed: 0, open: 0 } },
+      error: undefined,
+    };
+    const client = { GET: vi.fn().mockResolvedValue(listed) };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(store.isEventStreamConnected()).toBe(true));
+    const event = new TextEncoder().encode(
+      '{"type":"review.started","ts":"2026-08-04T13:00:00Z","job_id":42,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+    );
+    client.GET.mockImplementationOnce(() => new Promise(() => {}));
+    body?.enqueue(event);
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count
+
+    await loadJobs(store);
+    body?.enqueue(event);
+
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(6));
+    expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
   it("treats malformed event records as a reconnectable stream failure", async () => {
     vi.useFakeTimers();
     const encoder = new TextEncoder();

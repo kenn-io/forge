@@ -12,6 +12,7 @@
 <script lang="ts">
   import { LoadError, Markdown } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
+  import { isTerminalStatus } from "../../utils/roborev-panel.js";
   interface Props {
     /** Review markdown to render instead of the selected local review. */
     output?: string;
@@ -23,6 +24,11 @@
     givenOutput === undefined ? stores.roborevReview?.getError() : undefined,
   );
 
+  // A failed or canceled job has no review either, and never will.
+  const jobFinished = $derived(
+    isTerminalStatus(stores.roborevReview?.getSelectedJob()?.status ?? ""),
+  );
+
   const output = $derived(givenOutput ?? stores.roborevReview?.getOutput() ?? "");
 </script>
 
@@ -30,7 +36,7 @@
   <LoadError {...loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
 {:else if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
-{:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}
+{:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound() && !jobFinished}
   <div class="review-pending">
     Review in progress...
   </div>

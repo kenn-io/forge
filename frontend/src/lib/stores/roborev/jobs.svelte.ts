@@ -1,6 +1,6 @@
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 import { sharedStoredText } from "../../utils/stored-text.js";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Exit, Fiber, Option, Ref } from "effect";
 import type { AppRuntime } from "../../app/runtime.js";
 import { executeRoborevRequest, type RoborevClient, RoborevStreamError } from "../../api/roborev/client.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
@@ -752,7 +752,11 @@ export function createJobsStore(opts: JobsStoreOptions) {
   const connectEventStreamEffect = (baseUrl: string, eventOwner: string) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
+      // A newer load interrupts this one; that must not interrupt the stream.
       const reconcile = loadJobsRequestEffect(true).pipe(
+        Effect.forkChild,
+        Effect.flatMap(Fiber.await),
+        Effect.flatMap((exit) => (Exit.hasInterrupts(exit) ? Effect.void : exit)),
         Effect.provideService(RoborevWorkflow, workflow),
         Effect.mapError((cause) =>
           RoborevStreamError.make({

@@ -7456,6 +7456,55 @@ test.describe("sidebar Reviews tab", () => {
     });
   }
 
+  for (const outcome of ["done", "failed"]) {
+    test(`updates a watched review when the running job is ${outcome}, then stops listening`, async ({ page }) => {
+      const running = { ...roborevJobs.jobs[0]!, status: "running", verdict: "" };
+      let finished = false;
+      await setupTerminalMocks(page);
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/jobs",
+        (route) =>
+          route.fulfill({
+            json: { ...roborevJobs, jobs: [finished ? { ...running, status: outcome, verdict: "" } : running] },
+          }),
+      );
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/review",
+        (route) =>
+          finished && outcome === "done"
+            ? route.fulfill({ json: roborevReview })
+            : route.fulfill({ status: 404, json: { error: "Review not found" } }),
+      );
+      let streams = 0;
+      let finish: () => void = () => {};
+      const release = new Promise<void>((resolve) => (finish = resolve));
+      await page.route("**/api/roborev/api/stream/events", async (route) => {
+        streams += 1;
+        await release;
+        finished = true;
+        await route.fulfill({
+          contentType: "application/x-ndjson",
+          body: `${JSON.stringify({ type: `review.${outcome === "done" ? "completed" : "failed"}`, ts: "2026-04-10T12:01:00Z", job_id: 1, repo: "/tmp/widgets", repo_name: "widgets", sha: "abc12345" })}\n`,
+        });
+      });
+      await page.clock.install();
+      await page.goto("/terminal/ws-123");
+      await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+      await page.locator(".right-sidebar .job-row").click();
+      const drawer = page.locator(".review-drawer");
+      await expect(drawer.getByText("Review in progress...")).toBeVisible();
+
+      finish();
+
+      await expect(drawer.getByText("Review in progress...")).toHaveCount(0);
+      await expect(
+        drawer.getByText(outcome === "done" ? roborevReview.output : "No review output available."),
+      ).toBeVisible();
+      await page.clock.fastForward("01:00");
+      expect(streams).toBe(1);
+    });
+  }
+
   test("closing a local review refreshes the visible filtered job list", async ({ page }) => {
     await setupTerminalMocks(page);
     let closed = false;

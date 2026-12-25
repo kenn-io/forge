@@ -92,11 +92,34 @@
     const id = jobs.getSelectedJobId();
     review.setSelectedJobId(id);
     drawerTab = "review";
+  });
+
+  // Reload when the job changes status, so a finished review replaces the pending one.
+  const selectedStatus = $derived(
+    jobs.getVisibleJobs().find((job) => job.id === jobs.getSelectedJobId())?.status,
+  );
+  $effect(() => {
+    const id = jobs.getSelectedJobId();
+    void selectedStatus;
     if (id === undefined) return;
     const execution = untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
       operation: "load selected local review", safeContext: { owner, jobId: id }, onFailure: () => {},
     }));
     return execution.interrupt;
+  });
+
+  // Listen to the daemon only while a listed job can still change.
+  const hasActiveJob = $derived(
+    jobs.getJobs().some((job) => job.status === "queued" || job.status === "running"),
+  );
+  $effect(() => {
+    if (!hasActiveJob) return;
+    const lease = untrack(() => jobs.connectEventStream(roborevBaseUrl));
+    return () => jobs.disconnectEventStream(lease);
+  });
+  // The daemon replays nothing, so catch a job that finished before the stream opened.
+  $effect(() => {
+    if (jobs.isEventStreamConnected()) untrack(() => jobs.loadJobs());
   });
 
   onDestroy(() => {

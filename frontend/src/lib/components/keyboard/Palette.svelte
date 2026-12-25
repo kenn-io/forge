@@ -20,6 +20,7 @@
     SearchByMeaningHint,
     SegmentedControl,
     TextInput,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import type { Issue, PullRequest, RepoCatalog } from "../../api/types.js";
@@ -1218,6 +1219,7 @@
   }
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
       moveHighlight(1);

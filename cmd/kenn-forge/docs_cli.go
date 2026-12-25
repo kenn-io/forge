@@ -17,9 +17,6 @@ func newDocsCommand(out io.Writer) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "docs",
 		Short: "Manage documentation folders",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 	cmd.AddCommand(
 		newDocsListFoldersCommand(out),

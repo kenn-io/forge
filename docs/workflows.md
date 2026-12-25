@@ -74,7 +74,7 @@ or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
 GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
-the same browser, while free-text search stays session-only.
+the same browser. So does the text you type in a list's search box.
 
 You can comment, react to GitHub comments with emoji, approve, mark ready,
 convert to draft, close, reopen, or merge when the provider and your credential
@@ -142,11 +142,12 @@ handled. See [Work through a worklist](workflows/worklists.md).
 2. Pick a manual workflow and a Git ref.
 3. Fill in any typed inputs and run the workflow.
 
-Recent runs show their status, jobs, and steps. Older runs load as you scroll,
-and retryable failures offer **Retry**. Follow the provider link on a run to
-inspect its full logs. You can also start available workflows from a pull
-request's **Actions** menu. Open same-repository pull requests start from the
-head branch, whereas fork and merged pull requests start from the target
+Recent runs show their status, jobs, and steps. While a run is unfinished, the
+newest 300 runs update every 30 seconds until an update fails. Older runs load
+as you scroll, and retryable failures offer **Retry**. Follow the provider link
+on a run to inspect its full logs. You can also start available workflows from a
+pull request's **Actions** menu. Open same-repository pull requests start from
+the head branch, whereas fork and merged pull requests start from the target
 branch.
 
 ## Work with issues

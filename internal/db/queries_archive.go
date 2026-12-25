@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"go.kenn.io/kit/textcut"
 )
 
 func jsonStringList(values []string) string {
@@ -1133,11 +1135,7 @@ func sanitizeArchiveErrorDetail(detail string) string {
 	}, detail)
 	detail = strings.Join(strings.Fields(detail), " ")
 	const maxDetailRunes = 1024
-	runes := []rune(detail)
-	if len(runes) > maxDetailRunes {
-		detail = string(runes[:maxDetailRunes])
-	}
-	return detail
+	return textcut.PrefixRunes(detail, maxDetailRunes)
 }
 
 // GetArchiveProgress derives status, active phases, and counts from durable rows.

@@ -50,13 +50,13 @@ type WorkspaceSettingsResponse struct {
 	IssueBranchStyle string `json:"issue_branch_style" enum:"slug,bare"`
 }
 
-// SyncSettingsResponse reports the effective hourly sync ceiling. The schema
-// bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
+// SyncSettingsResponse reports the configured hourly sync ceiling, or none while
+// each provider uses its default. The schema bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
 // the UI can reject an out-of-range value before sending it.
 type SyncSettingsResponse struct {
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
-	BudgetPerHour   int    `json:"budget_per_hour" minimum:"50" maximum:"15000"`
+	BudgetPerHour   int    `json:"budget_per_hour,omitzero" minimum:"50" maximum:"15000"`
 }
 
 type NotificationsSettingsResponse struct {

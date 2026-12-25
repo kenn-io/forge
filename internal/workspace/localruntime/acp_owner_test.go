@@ -289,9 +289,10 @@ func TestACPOwnerSurvivesDaemonShutdown(t *testing.T) {
 			require.NoError(agent.Command(ACPCommand{Type: "config", ID: "model", Value: "deep"}))
 			require.NoError(agent.Command(ACPCommand{Type: "prompt", Text: "permission", ID: "accepted"}))
 			var state ACPState
+			// The request can be published before the call that carries its diff.
 			require.Eventually(func() bool {
 				data, err := agent.Snapshot()
-				return err == nil && json.Unmarshal(data, &state) == nil && len(state.Permissions) == 1
+				return err == nil && json.Unmarshal(data, &state) == nil && len(state.Permissions) == 1 && len(state.Permissions[0].ToolContent) == 1
 			}, 5*time.Second, 10*time.Millisecond)
 			permission := state.Permissions[0]
 			pidText, err := os.ReadFile(filepath.Join(dir, "pid"))

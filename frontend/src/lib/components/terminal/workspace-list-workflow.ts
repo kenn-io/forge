@@ -139,7 +139,7 @@ export function workspaceListLifecycle<WorkspaceR, FleetR, EventR>({
   WorkspaceR | FleetR | EventR | Scope
 > {
   // Timer polls pause while the document is hidden and refresh at once when
-  // it is shown again; workspaceEvents keeps refreshing regardless.
+  // it is shown again.
   const poll = (request: () => void, interval: Duration.Input) => pollWhileVisible(Effect.sync(request), interval);
   const sharedRefresh = refreshWorkspaces === (refreshFleet as unknown as WorkspaceRefreshHub<WorkspaceR>);
 

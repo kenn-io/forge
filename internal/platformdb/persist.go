@@ -183,6 +183,7 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 		ClosedAt:                mr.ClosedAt,
 		AssigneesJSON:           MarshalUserNamesJSON(mr.Assignees),
 		ReviewersJSON:           MarshalUserNamesJSON(mr.RequestedReviewers),
+		RequestedTeamsJSON:      MarshalUserNamesJSON(mr.RequestedTeams),
 	}
 	out.Labels = DBLabels(mr.Labels, itemLabelUpdatedAt(mr.UpdatedAt, mr.CreatedAt))
 	return out

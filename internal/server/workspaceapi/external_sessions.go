@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 )
 
@@ -212,7 +213,7 @@ func (d *mirrorDeliveries) delivered(key, id string) (bool, error) {
 func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, input *receiveAgentHookInput) error {
 	hook := input.Body
 	sessionID := strings.TrimSpace(hook.SessionID)
-	if s.db == nil || strings.TrimSpace(input.RuntimeSessionKey) != "" || hook.AgentID != "" ||
+	if s.db == nil || strings.TrimSpace(input.RuntimeSessionKey) != "" ||
 		sessionID == "" || strings.TrimSpace(hook.CWD) == "" {
 		return nil
 	}
@@ -234,8 +235,8 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 						if hook.HookEventName == "SessionEnd" {
 							return fmt.Errorf("record forge t3code agent activity: %w", err)
 						}
-					} else if hook.HookEventName == "Stop" || hook.HookEventName == "Interrupt" ||
-						hook.HookEventName == "SessionEnd" || agentactivity.IsIdlePrompt(hook) {
+					} else if hook.AgentID == "" && (hook.HookEventName == "Stop" || hook.HookEventName == "Interrupt" ||
+						hook.HookEventName == "SessionEnd" || agentactivity.IsIdlePrompt(hook)) {
 						return s.agentActivity.ClearWorking(ctx, owned.Kind, t3Thread, owned.SessionKey)
 					}
 				}
@@ -251,6 +252,11 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	if saved != nil && saved.HandedOffAt != nil {
 		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
+	}
+	// A subagent's events update its session's activity without recording or
+	// adopting the session.
+	if hook.AgentID != "" {
+		return s.recordMirroredActivity(ctx, agent, hook, saved)
 	}
 	// With adoption off, Forge tracks no new sessions; ones it already follows
 	// keep reporting to their chats.
@@ -288,6 +294,14 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 	} else {
 		s.externalSessions.markDue(id, hook)
 	}
+	return s.recordMirroredActivity(ctx, agent, hook, saved)
+}
+
+// recordMirroredActivity reports an outside session's hook to the chat that
+// mirrors it, if one does.
+func (s *Handler) recordMirroredActivity(
+	ctx context.Context, agent string, hook agentactivity.HookEvent, saved *db.ExternalAgentSession,
+) error {
 	if saved == nil || saved.RuntimeSessionKey == "" || s.agentActivity == nil {
 		return nil
 	}
@@ -506,7 +520,7 @@ func (s *Handler) adoptExternalSession(
 // externalWorkspace returns the workspace a match belongs in, creating it on the
 // external worktree when the pull request has none. It returns nil when the pull
 // request already has a workspace elsewhere or Forge owns the checkout.
-func (s *Handler) externalWorkspace(ctx context.Context, match *workspace.ExternalWorktreePR) (*workspace.Workspace, bool, error) {
+func (s *Handler) externalWorkspace(ctx context.Context, match *prmonitor.ExternalWorktreePR) (*workspace.Workspace, bool, error) {
 	workspaces, err := s.db.ListWorkspaces(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspaces: %w", err)
@@ -543,7 +557,7 @@ func (s *Handler) externalWorkspace(ctx context.Context, match *workspace.Extern
 	return ws, true, nil
 }
 
-func externalWorkspaceHolds(ws *db.Workspace, match *workspace.ExternalWorktreePR) bool {
+func externalWorkspaceHolds(ws *db.Workspace, match *prmonitor.ExternalWorktreePR) bool {
 	return ws.ItemType == db.WorkspaceItemTypePullRequest && ws.ItemNumber == match.Number &&
 		strings.EqualFold(ws.Platform, match.Identity.Platform) && strings.EqualFold(ws.PlatformHost, match.Identity.Host) &&
 		strings.EqualFold(ws.RepoOwner, match.Identity.Owner) && strings.EqualFold(ws.RepoName, match.Identity.Name)

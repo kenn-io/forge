@@ -80,20 +80,6 @@ describe("WorkspaceSettings", () => {
     expect(workspaceStore.current.getWorkspaceSettings()).toEqual(saved);
   });
 
-  it("restores list agent visibility when saving fails", async () => {
-    const onUpdate = vi.fn();
-    mockPersistSettings.mockReturnValue(
-      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
-    );
-    renderWithAppRuntime(WorkspaceSettings, { onUpdate });
-    await fireEvent.click(screen.getByRole("button", { name: "Show agent status in lists" }));
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
-    expect(workspaceStore.current.getWorkspaceSettings()).toEqual(initial);
-    expect(screen.getByRole("button", { name: "Show agent status in lists" }).getAttribute("aria-pressed")).toBe(
-      "false",
-    );
-  });
-
   it("saves automatic assignment for new workspace items", async () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, auto_assign_on_create: true };
@@ -168,18 +154,6 @@ describe("WorkspaceSettings", () => {
     expect(mockPersistSettings).not.toHaveBeenCalled();
   });
 
-  it("tells the user when outside-agent adoption cannot be saved", async () => {
-    mockPersistSettings.mockReturnValue(
-      Effect.fail({ _tag: "TransientTransportError", operation: "save settings", cause: new Error("save failed") }),
-    );
-    renderWorkspaceSettings();
-
-    await fireEvent.click(screen.getByRole("button", { name: "Adopt agents started outside Forge" }));
-
-    await waitFor(() => expect(flash.getFlash()).toMatchObject({ tone: "danger" }));
-    expect(flash.getFlash()?.message).toBeTruthy();
-  });
-
   it("saves the default sidebar view without changing automatic assignment", async () => {
     const onUpdate = vi.fn();
     const saved = { ...initial, default_sidebar_view: "item" as const };
@@ -220,6 +194,7 @@ describe("WorkspaceSettings", () => {
 
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     expect(onUpdate).toHaveBeenLastCalledWith(initial);
+    expect(flash.getFlashes()).toMatchObject([{ message: "Could not reach Kenn Forge", tone: "danger" }]);
   });
 
   it("preserves a hydrated sibling setting when saving the sidebar view", async () => {

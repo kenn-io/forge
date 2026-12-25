@@ -1,7 +1,24 @@
 import type * as RoborevModels from "../api/roborev/generated/models/index.js";
 import { parseCostUsd } from "./roborev-usage.js";
+import type { StoreInstances } from "../types.js";
 
 type ReviewJob = RoborevModels.ReviewJob;
+type SelectionStores = Pick<StoreInstances, "roborevJobs" | "roborevReview">;
+
+/** A job that has yet to finish. */
+export function isActiveStatus(status: string | undefined): boolean {
+  return status === "queued" || status === "running";
+}
+
+/** The selected job's table row, which events and actions keep current. */
+export function selectedJobRow(jobs: StoreInstances["roborevJobs"]): ReviewJob | undefined {
+  return jobs?.getVisibleJobs().find((job) => job.id === jobs.getSelectedJobId());
+}
+
+/** The row, or the review store's fetched job for a deep link the table does not list. */
+export function selectedReviewJob({ roborevJobs, roborevReview }: SelectionStores): ReviewJob | null | undefined {
+  return selectedJobRow(roborevJobs) ?? roborevReview?.getSelectedJob();
+}
 
 const TERMINAL_STATUSES = new Set(["done", "applied", "rebased", "failed", "canceled", "skipped"]);
 

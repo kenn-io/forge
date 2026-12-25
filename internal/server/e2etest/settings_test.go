@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -707,6 +708,54 @@ func TestRepoConfigAPIE2EUpdatesWorktreeBasePath(t *testing.T) {
 	require.NoError(err)
 	require.Len(cfgAfterClear.Repos, 1)
 	assert.Empty(cfgAfterClear.Repos[0].WorktreeBasePath)
+}
+
+func TestRepoConfigAPIE2EQuotedWorktreeBasePath(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _, _ := setupTestServerWithConfig(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	localRepo := setupSettingsLocalGitRepoForDefaultHost(t)
+
+	resp := doServerJSON(
+		t, ts.Client(), http.MethodPut,
+		ts.URL+"/api/v1/repo/github/acme/widget/worktree-base",
+		generated.RepoWorktreeBaseRequest{
+			WorktreeBasePath: `"` + localRepo + `"`,
+		},
+	)
+	defer resp.Body.Close()
+	// Windows adds the quotes on "Copy as path"; elsewhere they are part of
+	// the file name, so the clone is not found.
+	require.Equal(runtime.GOOS == "windows", resp.StatusCode == http.StatusOK)
+	assert.NotEqual(http.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestRepoConfigAPIE2EQuotedBlankWindowsPathClearsWorktreeBase(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows removes quotes around a path")
+	}
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, _, cfgPath := setupTestServerWithConfig(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	resp := doServerJSON(
+		t, ts.Client(), http.MethodPut,
+		ts.URL+"/api/v1/repo/github/acme/widget/worktree-base",
+		generated.RepoWorktreeBaseRequest{WorktreeBasePath: `"   "`},
+	)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(err)
+	require.Equal(http.StatusOK, resp.StatusCode, string(body))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.Empty(cfg.Repos[0].WorktreeBasePath)
 }
 
 func TestRepoConfigAPIE2EAcceptsForkStyleWorktreeBase(t *testing.T) {

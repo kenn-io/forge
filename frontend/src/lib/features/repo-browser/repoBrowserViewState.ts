@@ -14,7 +14,9 @@ export function formatRepoBrowserFileSize(bytes: number): string {
   if (bytes < 1024) return `${Math.round(bytes)} B`;
   const kib = bytes / 1024;
   if (kib < 1024) return `${formatDecimal(kib)} KB`;
-  return `${formatDecimal(kib / 1024)} MB`;
+  const mib = kib / 1024;
+  if (mib < 1024) return `${formatDecimal(mib)} MB`;
+  return `${formatDecimal(mib / 1024)} GB`;
 }
 
 const commitDateFormatter = new Intl.DateTimeFormat(undefined, {

@@ -39,6 +39,7 @@ describe("repo browser view state", () => {
     expect(formatRepoBrowserFileSize(512)).toBe("512 B");
     expect(formatRepoBrowserFileSize(1536)).toBe("1.5 KB");
     expect(formatRepoBrowserFileSize(1024 * 1024 * 2.25)).toBe("2.3 MB");
+    expect(formatRepoBrowserFileSize(2 * 1024 ** 3)).toBe("2 GB");
   });
 
   it("formats commit timestamps as stable local dates", () => {

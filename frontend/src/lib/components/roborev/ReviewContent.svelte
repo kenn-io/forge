@@ -1,9 +1,12 @@
 <script module lang="ts">
   import { createMarkdownRenderer } from "@kenn-io/kit-ui/utils/markdown";
   import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
+  import { normalizeRenderedVideos } from "../../utils/markdown.js";
 
   // Reviews quote placeholders and generics such as <ref> or Vec<u8>, which kit keeps as text.
-  const renderer = createMarkdownRenderer({ codeFence: mermaidCodeFence });
+  const kit = createMarkdownRenderer({ codeFence: mermaidCodeFence });
+  // kit leaves a raw <video> to autoplay without controls.
+  const renderer = { ...kit, render: async (raw: string) => normalizeRenderedVideos(await kit.render(raw)) };
 </script>
 
 <script lang="ts">

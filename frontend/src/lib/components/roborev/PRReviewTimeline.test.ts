@@ -290,12 +290,27 @@ describe("PRReviewTimeline", () => {
     await waitFor(() => expect(within(drawer()).getByText("Leaks the connection", { exact: false })).toBeTruthy());
 
     // Look before the new body finishes rendering, which a failed render never does.
-    within(second as HTMLElement).getByRole("button").click();
+    within(second as HTMLElement)
+      .getByRole("button")
+      .click();
     flushSync();
 
     expect(within(drawer()).getByText("second-reviewer[bot]")).toBeTruthy();
     expect(within(drawer()).queryByText("Leaks the connection", { exact: false })).toBeNull();
     await waitFor(() => expect(within(drawer()).getByText("Closes the pool twice", { exact: false })).toBeTruthy());
+  });
+
+  it("never autoplays a video written in a review", async () => {
+    stubServer({ daemonAvailable: true });
+    const raw = `\n\n<video autoplay muted loop src="/x.mp4"></video>\n`;
+    renderTimeline(null, false, [{ ...providerComment, Body: `${providerComment.Body}${raw}` }]);
+    await fireEvent.click(within(screen.getByRole("listitem")).getByRole("button"));
+
+    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video.hasAttribute("autoplay")).toBe(false);
+    expect(video.hasAttribute("controls")).toBe(true);
+    expect(video.getAttribute("preload")).toBe("none");
   });
 
   it("shows the latest text of an open roborev-ci review after the comment is edited", async () => {

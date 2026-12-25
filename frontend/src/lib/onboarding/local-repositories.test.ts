@@ -39,29 +39,6 @@ describe("local repositories", () => {
     expect(local.rows.map((row) => row.path)).toEqual(["/code/manual", "/code/found"]);
   });
 
-  it("expands ~ in typed paths, including ones added before the scan finished", async () => {
-    mocks.scan.mockReturnValue(
-      Effect.succeed({
-        home_dir: "/home/user",
-        searched_dirs: ["/home/user/code"],
-        repositories: [{ name: "found", local_path: "/home/user/code/found", added: false }],
-      }),
-    );
-    const local = new LocalRepositories();
-    local.add("~/My Files/early app");
-    local.add("~/code/found");
-    await Effect.runPromise(local.scan().pipe(Effect.provideService(GeneratedApi, {} as never)));
-    local.add('"~/code/found"');
-    local.add("~");
-    local.add("~other/app");
-    expect(local.rows.map((row) => row.path)).toEqual([
-      "/home/user/My Files/early app",
-      "/home/user/code/found",
-      "/home/user",
-      "~other/app",
-    ]);
-  });
-
   it("selects discoveries and retains registered repositories", async () => {
     mocks.scan.mockReturnValue(
       Effect.succeed({
@@ -105,7 +82,7 @@ describe("local repositories", () => {
     expect(paths).toEqual(["/code/a", "/code/b", "/code/b"]);
   });
 
-  it.each([".", "repo", "../repo", "C:repo", "~/missing"])(
+  it.each([".", "repo", "../repo", "C:repo"])(
     "rejects relative path %s before registration",
     async (path) => {
       const local = new LocalRepositories();
@@ -121,6 +98,7 @@ describe("local repositories", () => {
 
   it.each([
     ["/code/repo", "/code/repo"],
+    ["~/code/repo", "~/code/repo"],
     ["C:\\code\\repo", "C:\\code\\repo"],
     ["C:/code/repo", "C:/code/repo"],
     ["\\\\server\\share\\repo", "\\\\server\\share\\repo"],

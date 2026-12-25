@@ -491,8 +491,6 @@ describe("OnboardingFlow", () => {
     const input = screen.getByRole("textbox", { name: "Other location" });
     await fireEvent.input(input, { target: { value: '"/home/user/code/alpha"' } });
     expect(screen.getByRole("button", { name: "Continue with 1 repository" })).toBeTruthy();
-    await fireEvent.input(input, { target: { value: "~/code/alpha" } });
-    expect(screen.getByRole("button", { name: "Continue with 1 repository" })).toBeTruthy();
     await fireEvent.input(input, { target: { value: '""' } });
     expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Continue with 1 repository" })).toBeTruthy();

@@ -321,6 +321,8 @@ describe("RepoSettings", () => {
     await fireEvent.input(input, {
       target: { value: "github/acme/widget" },
     });
+    await fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(mockAddRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(mockAddRepo).toHaveBeenCalledWith("acme", "widget", {
       provider: "github",
@@ -372,9 +374,10 @@ describe("RepoSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Configure acme/api" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit local clone path…" }));
 
-    await fireEvent.input(screen.getByPlaceholderText("~/path/to/existing/clone"), {
-      target: { value: "/Users/acme/api" },
-    });
+    const path = screen.getByPlaceholderText("~/path/to/existing/clone");
+    await fireEvent.input(path, { target: { value: "/Users/acme/api" } });
+    await fireEvent.keyDown(path, { key: "Enter", keyCode: 229 });
+    expect(mockUpdateRepoWorktreeBasePath).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Save local clone path for acme/api" }));
 
     expect(mockUpdateRepoWorktreeBasePath).toHaveBeenCalledWith(
@@ -571,9 +574,10 @@ describe("RepoSettings", () => {
     await screen.findByRole("dialog", { name: "Promote wildcard repository" });
     expect(screen.getByRole("radiogroup", { name: "Wildcard matches" })).toBeTruthy();
     await screen.findByText("acme/api");
-    await fireEvent.input(screen.getByLabelText("Local clone path for acme/api"), {
-      target: { value: "/Users/acme/api" },
-    });
+    const path = screen.getByLabelText("Local clone path for acme/api");
+    await fireEvent.input(path, { target: { value: "/Users/acme/api" } });
+    await fireEvent.keyDown(path, { key: "Enter", keyCode: 229 });
+    expect(mockPromoteRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Promote repository" }));
 
     expect(mockPreviewRepos).toHaveBeenCalledWith("acme", "*", {

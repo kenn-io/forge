@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onMount } from "svelte";
   import Document from "@tiptap/extension-document";
@@ -359,7 +359,7 @@
       },
       onKeyDown(props: SuggestionKeyDownProps) {
         if (!currentProps || currentProps.items.length === 0) return false;
-        if (props.event.isComposing || props.event.keyCode === 229) {
+        if (isComposingKey(props.event)) {
           return false;
         }
 
@@ -459,7 +459,7 @@
   function handleEditorKeydown(event: KeyboardEvent): boolean {
     event.stopPropagation();
 
-    if (event.isComposing || event.keyCode === 229) {
+    if (isComposingKey(event)) {
       return false;
     }
 

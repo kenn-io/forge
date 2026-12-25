@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucketdc"
 )
 
 // The current DC pull-request API returns RestPullRequestParticipant with
@@ -82,4 +83,19 @@ func TestApprovalRevokesWhenObservedCommitDiffersFromExpected(t *testing.T) {
 	require.ErrorIs(t, err, platform.ErrStaleState)
 	assert.True(t, revoked)
 	assert.Empty(t, event.DedupeKey)
+}
+
+func TestApprovalRefusal(t *testing.T) {
+	const body = `{"errors":[{"context":null,"message":"approval denied","exceptionName":"ForbiddenException"}]}`
+	c := client(t, func(r *http.Request) (int, string) {
+		if r.Method == http.MethodGet {
+			return 200, `{"id":7,"state":"OPEN","fromRef":{"latestCommit":"abc"}}`
+		}
+		return http.StatusForbidden, body
+	})
+	_, err := c.ApproveMergeRequest(t.Context(), ref, 7, "", "")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	var response *bitbucketdc.HTTPError
+	require.ErrorAs(t, err, &response)
+	assert.Equal(t, body, string(response.Body))
 }

@@ -4,15 +4,50 @@ import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "
 import { repositoryKeyString } from "../api/repository-key.js";
 import type { DiffReviewLineRange } from "./diff-review-draft.svelte.js";
 
-// Values are stored as JSON strings, so a failed send joins the decoded texts.
+// A value is a JSON string, or {text, base} for a description draft: base is the
+// description the text was typed against, or null if parts of it were typed
+// against different ones.
+interface PRDraft {
+  text: string;
+  base?: string | null | undefined;
+}
+
+function parsePRDraft(value: string): PRDraft | undefined {
+  try {
+    const parsed = JSON.parse(value) as string | PRDraft | null;
+    if (typeof parsed === "string") return { text: parsed };
+    return typeof parsed?.text === "string" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatPRDraft({ text, base }: PRDraft): string {
+  return JSON.stringify(base === undefined ? text : { text, base });
+}
+
 const drafts = new Drafts("forge-pull-request", {
   codec: {
     parse: (text) => text,
     format: (text) => text,
     isEmpty: (text) => text === "",
-    merge: (failed, newer) => JSON.stringify(`${JSON.parse(failed)}\n${JSON.parse(newer)}`),
+    merge: (failed, newer) => {
+      const first = parsePRDraft(failed);
+      const second = parsePRDraft(newer);
+      return first && second ? formatPRDraft(mergePRDraft(first, second)) : newer;
+    },
   },
 });
+
+// Joined text keeps a base only if both parts share it; an unknown part leaves it unknown.
+function mergePRDraft(failed: PRDraft, newer: PRDraft): PRDraft {
+  if (!newer.text) return failed;
+  const unknown = failed.base === undefined || newer.base === undefined;
+  return {
+    text: `${failed.text}\n${newer.text}`,
+    base: failed.base === newer.base ? failed.base : unknown ? undefined : null,
+  };
+}
 
 export function prDraftKey(ref: ProviderRouteRef, number: number, field: string): string | undefined {
   if (!ref.repositoryKey) return undefined;
@@ -25,20 +60,21 @@ export function prDraftKey(ref: ProviderRouteRef, number: number, field: string)
   );
 }
 
-export function readPRDraft(key: string | undefined): string | undefined {
-  if (!key) return undefined;
-  const value = drafts.get(key);
-  if (value === undefined) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return typeof parsed === "string" ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
+function readPREntry(key: string | undefined): PRDraft | undefined {
+  const value = key ? drafts.get(key) : undefined;
+  return value === undefined ? undefined : parsePRDraft(value);
 }
 
-export function writePRDraft(key: string | undefined, value: string): void {
-  if (key) drafts.set(key, JSON.stringify(value));
+export function readPRDraft(key: string | undefined): string | undefined {
+  return readPREntry(key)?.text;
+}
+
+export function readPRDraftBase(key: string | undefined): string | null | undefined {
+  return readPREntry(key)?.base;
+}
+
+export function writePRDraft(key: string | undefined, text: string, base?: string | null): void {
+  if (key) drafts.set(key, formatPRDraft({ text, base }));
 }
 
 export interface PRLineDraft {
@@ -89,7 +125,7 @@ export function takePRDraft(key: string | undefined): string | undefined {
 export function restorePRDraft(key: string | undefined, text: string | undefined): void {
   if (!key || text === undefined) return;
   const typed = readPRDraft(key);
-  writePRDraft(key, typed ? `${text}\n${typed}` : text);
+  writePRDraft(key, mergePRDraft({ text }, { text: typed ?? "" }).text);
 }
 
 export function isSendingPRDraft(key: string | undefined): boolean {

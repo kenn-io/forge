@@ -257,6 +257,8 @@
     {/if}
     {#if placement === "file"}
       <span class="review-thread-status review-thread-status--outdated">File</span>
+    {:else if placement === "another-version"}
+      <span class="review-thread-status review-thread-status--outdated">On another version</span>
     {:else if placement === "outdated"}
       <span class="review-thread-status review-thread-status--outdated">Outdated</span>
     {:else if placement === "unavailable"}

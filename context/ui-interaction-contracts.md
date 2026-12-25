@@ -134,10 +134,11 @@ for backend runtime rules.
   pushes a `media-viewer` frame), and focused text inputs own printable keys.
   Popovers close on Escape from window listeners rather than the shortcut
   registry. Browser paste stays browser-owned inside xterm.
-- **List and detail focus (Activity):** `j`/`k` step the list from anywhere
-  except a focused diff, which steps files, or a workspace pane; arrows follow
-  DOM focus, so they scroll a focused detail. `l`/`h` move focus between detail
-  and list. Stepping never opens a row that leaves Forge.
+- **List and detail focus (Activity):** `j`/`k` step whatever has DOM focus: list
+  rows, conversation comments, or diff files; workspace panes keep their keys.
+  Arrows step only the list and scroll a focused detail. `l`/`h` move focus into
+  the detail and back. The focus ring is the cursor, so stepping always moves
+  real focus. Stepping never opens a row that leaves Forge.
 - **Pane ownership (`WorkspaceHost.svelte`, `stores/session-host.svelte.ts`,
   `stores/paneLayout.svelte.ts`):**
   - `WorkspaceHost` holds the single live workspace DOM subtree and reparents

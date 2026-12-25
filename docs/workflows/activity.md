@@ -98,13 +98,14 @@ Browse the queue from the keyboard:
 
 - `j`/`k` or `↓`/`↑` open the next or previous item and keep the keyboard on
   the list.
-- `l` or `Enter` moves the keyboard to the open detail, where the arrow keys
-  scroll it.
-- `h` moves the keyboard back to the list.
+- `l` or `Enter` moves the keyboard to the open detail. There, `j`/`k` move
+  between comments and their replies, and `↓`/`↑` scroll. `k` on the first
+  comment returns to the description.
+- `h` moves the keyboard back to the list. `l` returns to the comment you left.
 - `Escape` closes the detail. The next `j` or `k` continues from that item.
 
-`j` and `k` also work from the conversation. In a diff they move between files,
-so press `h` first to continue through the queue.
+A border shows whether the list, the detail, or a single comment has the
+keyboard. In a diff, `j`/`k` move between files.
 
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the

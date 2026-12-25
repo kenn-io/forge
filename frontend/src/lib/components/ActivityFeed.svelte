@@ -312,7 +312,13 @@
   export function step(delta: 1 | -1): void {
     const index = stepActivityRow(keyboardRows, keyboardCursor, delta);
     const row = keyboardRows[index];
-    if (!row) return;
+    if (!row) {
+      // The end of the list loads older rows. Skipped rows can fill the space
+      // before it, so go there rather than wait at the last row that opens.
+      const viewport = listViewport();
+      if (delta === 1 && viewport) viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
     keyboardCursor = { key: row.key, index };
     row.open();
     focusList();
@@ -912,17 +918,6 @@
     height: 100%;
     overflow: hidden;
     container-type: inline-size;
-  }
-
-  /* Shows that the list has the keyboard. Drawn over the rows because the scroll
-     box clips an outline and the sticky headers would cover an inset one. */
-  .activity-feed :global(.kit-scrollbox:has(> .kit-scrollbox__viewport:focus-visible))::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    border: 2px solid var(--accent-blue);
-    pointer-events: none;
   }
 
   .loading-placeholder {

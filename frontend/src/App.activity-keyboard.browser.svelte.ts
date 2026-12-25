@@ -7,7 +7,14 @@ import {
   resetKeyboardModuleState,
   type MountedBrowserApp,
 } from "./test/browserAppHarness.js";
-import { jsonResponse, mockSettings, type MockRouteOverride } from "./test/mockApiFetch.js";
+import {
+  jsonResponse,
+  mockIssueFixture,
+  mockPullFixture,
+  mockSettings,
+  type MockFetchOverride,
+  type MockRouteOverride,
+} from "./test/mockApiFetch.js";
 
 const WAIT = 10_000;
 
@@ -88,12 +95,55 @@ function overrides(viewMode: "flat" | "threaded", items: unknown[]): MockRouteOv
   ];
 }
 
+/** Details with this many long comments, the second replying to the first, and a commit below the newest. */
+function discussion(count: number): MockRouteOverride {
+  const entry = (id: number, type: string, body: string, minute: number) => ({
+    ID: id,
+    PlatformID: 100 + id,
+    EventType: type,
+    Author: "user-a",
+    Body: body,
+    Summary: type === "commit" ? "abcdef1234567890abcdef1234567890abcdef12" : "",
+    MetadataJSON: "",
+    DedupeKey: `event-${id}`,
+    ...(id <= 2 ? { ThreadID: "thread-1" } : {}),
+    CreatedAt: new Date(Date.UTC(2026, 0, 1, 12, minute)).toISOString(),
+  });
+  const events = Array.from({ length: count }, (_, i) =>
+    entry(i + 1, "issue_comment", `Discussion ${i + 1}\n\n${"Example text. ".repeat(80)}`, i * 2),
+  );
+  events.push(entry(900, "commit", "Tidy up", count * 2 - 3));
+  // Served newest first.
+  events.sort((a, b) => b.CreatedAt.localeCompare(a.CreatedAt));
+  return (req) => {
+    const pull = /\/pulls\/github\/acme\/widgets\/42(\/sync(\/async)?)?$/.test(req.url.pathname);
+    const issue = /\/issues\/github\/acme\/widgets\/7(\/sync(\/async)?)?$/.test(req.url.pathname);
+    if (!pull && !issue) return null;
+    const item = pull ? mockPullFixture(42) : mockIssueFixture(7);
+    return jsonResponse({
+      ...(pull ? { merge_request: item } : { issue: item }),
+      repo: item.repo,
+      repo_owner: "acme",
+      repo_name: "widgets",
+      platform_host: "github.com",
+      events: events.map((row) => ({ ...row, ...(pull ? { MergeRequestID: item.ID } : { IssueID: item.ID }) })),
+      detail_loaded: true,
+      detail_fetched_at: "2026-01-01T13:00:00Z",
+      worktree_links: [],
+    });
+  };
+}
+
 function selected(): string | null {
   return new URLSearchParams(window.location.search).get("selected");
 }
 
 function listHasFocus(): boolean {
   return document.activeElement?.matches(".activity-feed [role='region']") ?? false;
+}
+
+function focusedComment(): string | null {
+  return document.activeElement?.getAttribute("data-comment-id") ?? null;
 }
 
 function focusedLabel(): string | null {
@@ -119,8 +169,13 @@ describe("activity keyboard navigation", () => {
 
   const mixed = [event("a", "pr", 42, 50), release, event("b", "issue", 7, 30), event("c", "pr", 55, 20)];
 
-  async function open(viewMode: "flat" | "threaded", items: unknown[], path = "/"): Promise<void> {
-    mounted = await mountBrowserApp(path, { overrides: overrides(viewMode, items) });
+  async function open(
+    viewMode: "flat" | "threaded",
+    items: unknown[],
+    path = "/",
+    extra: MockFetchOverride[] = [],
+  ): Promise<void> {
+    mounted = await mountBrowserApp(path, { overrides: [...extra, ...overrides(viewMode, items)] });
     await vi.waitFor(
       () => expect(document.querySelector(".activity-row, .item-row, .activity-compact-row")).not.toBeNull(),
       WAIT,
@@ -193,10 +248,56 @@ describe("activity keyboard navigation", () => {
     await vi.waitFor(() => expect(listHasFocus()).toBe(true));
     pressKey("Enter");
     await vi.waitFor(() => expect(focusedLabel()).toBe("Pull request conversation"));
+  });
 
+  it.each([
+    ["pull request", "pr:42", 1, "Pull request conversation"],
+    ["issue", "issue:7", 2, "Issue conversation"],
+  ])("walks a %s's comments and replies while the detail has focus", async (_kind, item, steps, label) => {
+    await open("threaded", mixed, "/", [discussion(3)]);
+    for (let i = 0; i < steps; i++) await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(3), WAIT);
+    await userEvent.keyboard("l");
+    await vi.waitFor(() => expect(focusedLabel()).toBe(label));
+
+    // Newest first, passing the commit in between. Comment 2 is a reply to comment 1.
+    await userEvent.keyboard("j");
+    expect(focusedComment()).toBe("3");
+    expect(getComputedStyle(document.activeElement!).outlineStyle).toBe("solid");
+    await userEvent.keyboard("j");
+    expect(focusedComment()).toBe("1");
+    await userEvent.keyboard("j");
+    expect(focusedComment()).toBe("2");
+    await userEvent.keyboard("j");
+    expect(focusedComment()).toBe("2");
+    await userEvent.keyboard("k");
+    expect(focusedComment()).toBe("1");
+
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(listHasFocus()).toBe(true));
+    await userEvent.keyboard("l");
+    expect(focusedComment()).toBe("1");
+
+    // Above the first comment is the description.
+    await userEvent.keyboard("k");
+    await userEvent.keyboard("k");
+    expect(focusedLabel()).toBe(label);
+    expect(document.activeElement!.scrollTop).toBe(0);
+    expect(selected()).toBe(item);
+  });
+
+  it("reaches comments a long discussion has not shown yet", async () => {
+    await open("threaded", mixed, "/", [discussion(70)]);
     pressKey("j");
-    await vi.waitFor(() => expect(selected()).toBe("issue:7"));
-    expect(listHasFocus()).toBe(true);
+    // The fixture shows 50 entries at first, which include the commit.
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(49), WAIT);
+    pressKey("l");
+    await vi.waitFor(() => expect(focusedLabel()).toBe("Pull request conversation"));
+    for (let i = 0; i < 49; i++) pressKey("j");
+    expect(focusedComment()).toBe("22");
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(70), WAIT);
+    pressKey("j");
+    expect(focusedComment()).toBe("21");
   });
 
   it("steps files, not items, while the diff has focus", async () => {
@@ -237,6 +338,61 @@ describe("activity keyboard navigation", () => {
     pressKey("h");
     await vi.waitFor(() => expect(listHasFocus()).toBe(true));
     expect(document.querySelector(".activity-pane--collapsed")).toBeNull();
+  });
+
+  it("loads older events when only rows it skips are left", async () => {
+    const releases = Array.from({ length: 80 }, (_, i) =>
+      event(`release-${i}`, "release", 0, 40, { activity_type: "notification", item_state: "read" }),
+    );
+    let firstLimit = 0;
+    const paged: MockRouteOverride = (req) => {
+      if (req.method !== "GET" || req.url.pathname !== "/api/v1/activity") return null;
+      const limit = Number(req.url.searchParams.get("limit"));
+      firstLimit ||= limit;
+      const first = [event("a", "pr", 42, 50), ...releases];
+      return limit > firstLimit
+        ? jsonResponse({ capped: false, items: [...first, event("z", "issue", 7, 1)] })
+        : jsonResponse({ capped: true, items: first });
+    };
+    await open("flat", [], "/", [paged]);
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selected()).toBe("pr:42"));
+
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(document.querySelector(".activity-feed")!.textContent).toContain("issue 7"), WAIT);
+    expect(selected()).toBe("pr:42");
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selected()).toBe("issue:7"));
+  });
+
+  it("hands the keyboard to a detail that was still loading, unless it has moved on", async () => {
+    let respond = (): void => {};
+    let blocked = new Promise<void>((resolve) => (respond = resolve));
+    const slow: MockFetchOverride = async (req) => {
+      if (!/\/(pulls|issues)\/github\/acme\/widgets\/(42|7)$/.test(req.url.pathname)) return null;
+      await blocked;
+      return discussion(3)(req) ?? null;
+    };
+    await open("threaded", mixed, "/", [slow]);
+
+    await userEvent.keyboard("jl");
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("tab"));
+    respond();
+    await vi.waitFor(() => expect(focusedLabel()).toBe("Pull request conversation"), WAIT);
+    await userEvent.keyboard("j");
+    expect(focusedComment()).not.toBeNull();
+    expect(selected()).toBe("pr:42");
+
+    blocked = new Promise<void>((resolve) => (respond = resolve));
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(listHasFocus()).toBe(true));
+    await userEvent.keyboard("jl");
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("tab"));
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(listHasFocus()).toBe(true));
+    respond();
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Issue conversation"]')).not.toBeNull(), WAIT);
+    expect(listHasFocus()).toBe(true);
   });
 
   it("returns to the list from the command palette, the way out of a focused terminal", async () => {

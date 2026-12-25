@@ -2080,7 +2080,8 @@
         tone={eventTimelineTone(event.EventType)}
         class={activityViewMode === "compact" || isCompactEvent(event.EventType) ? "event--compact" : ""}
       >
-        <div data-comment-id={event.ID} tabindex="-1" class:comment-target={event.ID === targetComment?.ID}>
+        <!-- data-comment marks the entries j and k stop on; commits and other system lines have none. -->
+        <div data-comment-id={event.ID} data-comment={isCompactEvent(event.EventType) ? undefined : ""} tabindex="-1" class:comment-target={event.ID === targetComment?.ID}>
         {#if activityViewMode === "compact"}
           {@const compactContext = compactEventContext(event, entry.reviewThread)}
           {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
@@ -2320,6 +2321,7 @@
                     <li
                       class="thread-reply"
                       data-comment-id={reply.ID}
+                      data-comment
                       tabindex="-1"
                       class:comment-target={reply.ID === targetComment?.ID}
                       class:thread-reply--first={index === 0}
@@ -2401,6 +2403,17 @@
 {/if}
 
 <style>
+  /* The keyboard cursor. */
+  [data-comment]:focus-visible {
+    border-radius: var(--radius-md);
+    outline: var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  [data-comment] {
+    scroll-margin-block: 1rem;
+  }
+
   .comment-target {
     scroll-margin-block-start: 1rem;
     outline: 2px solid var(--focus-ring, var(--accent-blue));

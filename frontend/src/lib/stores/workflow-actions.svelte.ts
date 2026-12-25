@@ -115,6 +115,7 @@ type GeneratedApiService = {
 };
 
 const runsPageSize = 50;
+const refreshPageLimit = 6;
 const notLoading: WorkflowActionsLoading = { catalog: false, runs: false, jobs: [] };
 
 export function workflowRepositoryKey(
@@ -173,6 +174,13 @@ function emptySnapshot(ref: WorkflowRepositoryRef): WorkflowActionsSnapshot {
 
 function isWorkflowRun(value: unknown): value is WorkflowRun {
   return typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string";
+}
+
+/** Whether the pages read cover the shown list and reach its oldest unfinished run, or a run older than it. */
+function coversShownRuns(shown: readonly WorkflowRun[], read: readonly WorkflowRun[], pages: number): boolean {
+  const oldest = shown.findLastIndex((run) => run.status !== "completed");
+  const reached = (run: WorkflowRun) => read.some((item) => item.id === run.id);
+  return pages * runsPageSize >= shown.length && (oldest < 0 || shown.slice(oldest).some(reached));
 }
 
 function upsertRun(runs: readonly WorkflowRun[], run: WorkflowRun): readonly WorkflowRun[] {
@@ -332,8 +340,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
 
   function readRuns(ref: WorkflowRepositoryRef, workflowId: string, cursor: string | undefined): void {
     const dispatchAtStart = snapshotFor(ref).dispatches[workflowId];
-    const count = snapshotFor(ref).runs.length;
-    const pages = cursor === undefined ? Math.min(6, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
+    const shown = cursor === undefined ? snapshotFor(ref).runs : [];
     const generation =
       cursor === undefined ? nextGeneration(ref, "runs") : (generations.get(workflowRepositoryKey(ref))?.runs ?? 0);
     run(
@@ -345,7 +352,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
           let next = cursor;
           let items: WorkflowRun[] = [];
           let page;
-          for (let index = 0; index < pages; index++) {
+          for (let index = 0; index < refreshPageLimit; index++) {
             page = yield* api
               .execute("GET workflow runs", (signal) =>
                 providerUsesHostRoute(ref)
@@ -363,7 +370,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
               .pipe(Effect.flatMap((response) => verifyRepository(ref, response)));
             items = appendBatch({ items }, { items: page.items ?? [] }, (item) => item.id).items;
             next = page.next_cursor || undefined;
-            if (page.exhausted || !next) break;
+            if (page.exhausted || !next || coversShownRuns(shown, items, index + 1)) break;
           }
           return { ...page!, items };
         }),

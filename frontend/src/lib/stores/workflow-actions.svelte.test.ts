@@ -261,7 +261,10 @@ describe("workflow actions store", () => {
     let refreshed = false;
     const old = Array.from({ length: 100 }, (_, i) => `old-${i}`);
     const current = ["new-1", "new-2", ...old.filter((id) => id !== "old-24")];
-    routeRunIds(() => (refreshed ? current : old));
+    routeRunIds(
+      () => (refreshed ? current : old),
+      () => "completed",
+    );
     await openDeploy();
     store.loadMoreRuns(ref);
     await settle();

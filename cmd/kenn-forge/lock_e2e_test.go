@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -405,6 +406,55 @@ func TestServeStoppedDuringStartupExitsCleanlyE2E(t *testing.T) {
 	require.NoError(serve.Process.Signal(syscall.SIGTERM))
 	require.NoError(serve.Wait(), stderr.String())
 	require.NoFileExists(runtimelock.MetadataPath(dataDir))
+}
+
+// TestServeHangupExitsCleanlyE2E protects context commands when a terminal
+// closes: a repeated SIGHUP must not kill serve before it has shut down.
+func TestServeHangupExitsCleanlyE2E(t *testing.T) {
+	if runtime.GOOS == "windows" || signal.Ignored(syscall.SIGHUP) {
+		t.Skip("serve cannot receive SIGHUP here")
+	}
+	require := require.New(t)
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+
+	serve := procutil.Command(fixture.bin, "serve", "--config", fixture.configPath)
+	var stderr bytes.Buffer
+	serve.Stderr = &stderr
+	serve.Env = fixture.env
+	require.NoError(serve.Start())
+	done := make(chan error, 1)
+	exited := make(chan struct{})
+	go func() {
+		done <- serve.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = serve.Process.Kill()
+		<-exited
+	})
+	// A running serve has a full shutdown for a second hangup to land in.
+	require.Eventually(func() bool {
+		records, err := fixture.store.List()
+		return err == nil && len(records) == 1
+	}, 10*time.Second, 10*time.Millisecond)
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.After(10 * time.Second)
+	for {
+		_ = serve.Process.Signal(syscall.SIGHUP)
+		select {
+		case err := <-done:
+			require.NoError(err, stderr.String())
+			require.NoFileExists(runtimelock.MetadataPath(dataDir))
+			return
+		case <-deadline:
+			require.FailNow("serve did not stop")
+		case <-ticker.C:
+		}
+	}
 }
 
 // TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E protects

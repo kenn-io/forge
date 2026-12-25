@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import PromptViewer from "./PromptViewer.svelte";
 
-const loadReview = vi.hoisted(() => vi.fn());
+const retryLoad = vi.hoisted(() => vi.fn());
 
 vi.mock("../../context.js", () => ({
   getStores: () => ({
@@ -11,7 +11,7 @@ vi.mock("../../context.js", () => ({
       getPrompt: () => "",
       getError: () => "Failed to load review",
       getSelectedJobId: () => 42,
-      loadReview,
+      retryLoad,
     },
   }),
 }));
@@ -25,6 +25,6 @@ describe("PromptViewer", () => {
     expect(screen.getByText("Failed to load review")).toBeTruthy();
     expect(screen.queryByText("No prompt available.")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(loadReview).toHaveBeenCalledWith(42);
+    expect(retryLoad).toHaveBeenCalled();
   });
 });

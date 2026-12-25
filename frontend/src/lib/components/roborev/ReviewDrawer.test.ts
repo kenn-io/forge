@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
   cancelJob: vi.fn(),
   closeReview: vi.fn(),
   copyOutput: vi.fn(),
-  loadReview: vi.fn(),
+  retryLoad: vi.fn(),
   loadError: null as string | null,
 }));
 
@@ -72,7 +72,7 @@ vi.mock("../../context.js", () => ({
       isClosed: () => false,
       getError: () => state.loadError,
       getSelectedJobId: () => state.selectedJobId,
-      loadReview: state.loadReview,
+      retryLoad: state.retryLoad,
       closeReview: state.closeReview,
       copyOutput: state.copyOutput,
     },
@@ -89,7 +89,7 @@ describe("ReviewDrawer", () => {
     state.cancelJob.mockReset();
     state.closeReview.mockReset();
     state.copyOutput.mockReset();
-    state.loadReview.mockReset();
+    state.retryLoad.mockReset();
     state.loadError = null;
     vi.stubGlobal(
       "ResizeObserver",
@@ -176,6 +176,6 @@ describe("ReviewDrawer", () => {
 
     expect(screen.getByText("Failed to load review")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(state.loadReview).toHaveBeenCalledWith(43);
+    expect(state.retryLoad).toHaveBeenCalled();
   });
 });

@@ -147,6 +147,10 @@ export function createReviewStore(opts: ReviewStoreOptions) {
     });
   }
 
+  function retryLoad(): void {
+    loadReview(selectedJobId!);
+  }
+
   const closeReviewEffect = (jobId: number, closed: boolean) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
@@ -345,6 +349,7 @@ export function createReviewStore(opts: ReviewStoreOptions) {
     isClosed,
     loadReview,
     loadReviewEffect,
+    retryLoad,
     closeReview,
     closeReviewEffect,
     addComment,

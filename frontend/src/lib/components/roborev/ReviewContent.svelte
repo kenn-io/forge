@@ -26,13 +26,10 @@
   const output = $derived(givenOutput ?? stores.roborevReview?.getOutput() ?? "");
 </script>
 
-{#if givenOutput === undefined && stores.roborevReview?.isLoading()}
+{#if loadFailure}
+  <LoadError title={loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
+{:else if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
-{:else if loadFailure}
-  <LoadError
-    title={loadFailure}
-    onretry={() => stores.roborevReview?.loadReview(stores.roborevReview.getSelectedJobId()!)}
-  />
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound()}
   <div class="review-pending">
     Review in progress...

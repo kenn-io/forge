@@ -152,4 +152,37 @@ describe("RepoTreePicker", () => {
     await fireEvent.click(picker);
     expect(screen.getByText("/work/a/widgets")).toBeTruthy();
   });
+
+  it("filters repositories by path", async () => {
+    client.GET.mockResolvedValue({
+      data: {
+        repos: [
+          { root_path: "/work/Alpha/widgets", name: "widgets", count: 1 },
+          { root_path: "/work/beta/widgets", name: "widgets", count: 2 },
+        ],
+      },
+    });
+    render(RepoTreePicker);
+    await fireEvent.click(screen.getByTitle("Filter by repository"));
+    await screen.findByText("/work/beta/widgets");
+
+    await fireEvent.input(screen.getByPlaceholderText("Filter repos..."), { target: { value: "alpha" } });
+
+    expect(screen.getByText("/work/Alpha/widgets")).toBeTruthy();
+    expect(screen.queryByText("/work/beta/widgets")).toBeNull();
+  });
+
+  it.each([
+    [undefined, "/work/gone/widgets"],
+    ["main", "main (/work/gone/widgets)"],
+  ])("shows the path of a selected repository missing from the list with branch %s", async (branch, label) => {
+    state.repo = "/work/gone/widgets";
+    state.branch = branch;
+    render(RepoTreePicker);
+    const picker = screen.getByTitle("Filter by repository");
+    await fireEvent.click(picker);
+    await screen.findByText("kenn-forge");
+
+    expect(picker.textContent?.trim()).toBe(label);
+  });
 });

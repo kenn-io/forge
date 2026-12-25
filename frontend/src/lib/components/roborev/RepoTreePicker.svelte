@@ -55,7 +55,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     repos.find((repo) => repo.root_path === selectedRepo),
   );
   const showSelectedPath = $derived(
-    selectedRecord !== undefined && duplicateNames.has(selectedRecord.name),
+    selectedRepo && (!selectedRecord || duplicateNames.has(selectedRecord.name)),
   );
 
   const displayLabel = $derived(
@@ -71,7 +71,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   const filteredRepos = $derived(
     search
       ? repos.filter((r) =>
-          r.name.toLowerCase().includes(search.toLowerCase()),
+          [r.name, r.root_path].some((s) => s.toLowerCase().includes(search.toLowerCase())),
         )
       : repos,
   );
@@ -81,7 +81,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     if (repo && duplicateNames.has(repo.name)) {
       return `${repo.name} (${rootPath})`;
     }
-    return repo?.name ?? rootPath.split("/").pop() ?? rootPath;
+    return repo?.name ?? rootPath;
   }
 
   const loadReposEffect = client === undefined

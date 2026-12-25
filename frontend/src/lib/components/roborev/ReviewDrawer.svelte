@@ -296,7 +296,7 @@
       {:else if loadFailure}
         <LoadError
           title={loadFailure}
-          onretry={() => stores.roborevReview?.loadReview(stores.roborevReview.getSelectedJobId()!)}
+          onretry={() => stores.roborevReview?.retryLoad()}
         />
       {/if}
     {:else if activeTab === "prompt"}

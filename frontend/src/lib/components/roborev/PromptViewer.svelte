@@ -10,7 +10,7 @@
   {:else if stores.roborevReview?.getError()}
     <LoadError
       title={stores.roborevReview.getError()!}
-      onretry={() => stores.roborevReview?.loadReview(stores.roborevReview.getSelectedJobId()!)}
+      onretry={() => stores.roborevReview?.retryLoad()}
     />
   {:else}
     <div class="prompt-empty">

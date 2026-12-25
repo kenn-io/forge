@@ -87,15 +87,33 @@ func ensureBackground(
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		// The daemon is left running; it may still become ready.
-		return daemon.RuntimeRecord{}, attempt.failure(fmt.Sprintf(
+		summary := fmt.Sprintf(
 			"background daemon was not ready after %s and may still be starting", backgroundStartTimeout,
-		), err)
+		)
+		if check := lastCheckError(err); check != nil {
+			summary += " (last check: " + check.Error() + ")"
+		}
+		return daemon.RuntimeRecord{}, attempt.failure(summary, err)
 	}
 	return daemon.RuntimeRecord{}, err
 }
 
+// lastCheckError returns what a timed-out start was failing on, or nil when err
+// says only that time ran out. Ensure joins its deadline error to the error of
+// its last discovery check.
+func lastCheckError(err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		return errs[len(errs)-1]
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	return err
+}
+
 // backgroundStartError reports a failed start with the background log. err is
-// kept for errors.Is and errors.As; the message does not repeat it.
+// kept for errors.Is and errors.As; the message does not print it.
 type backgroundStartError struct {
 	err     error
 	summary string

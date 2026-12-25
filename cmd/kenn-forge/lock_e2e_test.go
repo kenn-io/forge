@@ -502,6 +502,43 @@ func TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E(t *testing.T) {
 	assert.True(daemon.ProcessAlive(records[0].PID))
 }
 
+// TestDaemonStartTimeoutKeepsLastCheckErrorE2E protects the diagnosis of a
+// start whose readiness checks fail on their own, here on an unreadable token.
+func TestDaemonStartTimeoutKeepsLastCheckErrorE2E(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	serveGatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
+	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
+	bin := forgeProgram(t, programSettings{
+		ServeGatePath: serveGatePath, StartTimeout: "3s",
+	})
+	fixture := newDaemonLifecycleFixture(t, bin)
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+
+	type commandResult struct {
+		stderr string
+		err    error
+	}
+	done := make(chan commandResult, 1)
+	go func() {
+		_, stderr, err := fixture.run("start")
+		done <- commandResult{stderr: stderr, err: err}
+	}()
+	waitForFile(t, serveGatePath+".ready", 10*time.Second)
+	tokenPath := runtimelock.AuthTokenPath(dataDir)
+	require.NoError(os.Remove(tokenPath))
+	require.NoError(os.Mkdir(tokenPath, 0o700))
+
+	select {
+	case result := <-done:
+		require.Error(result.err)
+		require.Contains(result.stderr, "may still be starting (last check: read auth token: ")
+	case <-time.After(10 * time.Second):
+		require.Fail("daemon start did not time out")
+	}
+}
+
 // TestDaemonStatusNamesLogAfterFailedWebRestartE2E protects the only trace of
 // a restart requested from the web page: no command is waiting for it.
 func TestDaemonStatusNamesLogAfterFailedWebRestartE2E(t *testing.T) {

@@ -228,9 +228,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // agent's next report. They survive the notice announcing one, any other hook
 // but a notice that leaves the state alone, and a move among working, waiting,
 // and input, which also becomes the state to restore. UserPromptSubmit and a
-// completed or failed Agent tool return clear them. A main PermissionRequest or
-// working, waiting, input, or a Codex Stop while Approval is showing keeps
-// Approval and updates the state to restore.
+// completed Agent tool return clear them. While Approval is showing for open
+// requests, working, waiting, input, or a Codex Stop keeps Approval and updates
+// the state to restore.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting || state == StateInput }
 	var response struct {
@@ -239,12 +239,11 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
 		_ = json.Unmarshal(hook.ToolResponse, &response)
 	}
-	agentReturn := response.Status == "completed" || hook.HookEventName == "PostToolUseFailure" && hook.ToolName == "Agent"
-	if hook.HookEventName == "UserPromptSubmit" || agentReturn {
+	if hook.HookEventName == "UserPromptSubmit" || response.Status == "completed" {
 		return
 	}
 	openApproval := previous.State == StateApproval && (busy(r.State) || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
-	if len(previous.OpenRequests) > 0 && (hook.HookEventName == "PermissionRequest" || openApproval) {
+	if len(previous.OpenRequests) > 0 && openApproval {
 		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
 		return
 	}

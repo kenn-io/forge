@@ -58,6 +58,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
+	"golang.org/x/sync/errgroup"
 )
 
 type splitLogHandler struct {
@@ -1446,6 +1447,9 @@ func resolveStartupRepos(
 	return set.Refs()
 }
 
+// startupRepositoryReads bounds the repository reads in flight at startup.
+const startupRepositoryReads = 8
+
 func resolveProviderRepos(
 	ctx context.Context,
 	cfg *config.Config,
@@ -1454,23 +1458,32 @@ func resolveProviderRepos(
 	githubRouters map[string]*ghclient.HostRouter,
 	pauseUntil *time.Time,
 ) []ghclient.RepoRef {
+	// Sync starts only after every repository resolves, so overlap the reads.
+	resolved := make([][]ghclient.RepoRef, len(cfg.Repos))
+	resolveErrs := make([]error, len(cfg.Repos))
+	if !cfg.AirplaneMode {
+		var reads errgroup.Group
+		reads.SetLimit(startupRepositoryReads)
+		for i, raw := range cfg.Repos {
+			resolveCtx := ctx
+			if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
+				cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
+				// A repository with no ordinary PAT may still be discoverable
+				// through its dedicated archive App on a fresh startup.
+				resolveCtx = ghclient.WithArchiveSyncBudget(ctx)
+			}
+			reads.Go(func() error {
+				_, resolved[i], resolveErrs[i] = ghclient.ResolveConfiguredRepoWithRegistry(resolveCtx, registry, raw)
+				return nil
+			})
+		}
+		_ = reads.Wait()
+	}
+
 	set := ghclient.NewExpandedRepoSet()
-	for _, raw := range cfg.Repos {
-		resolveCtx := ctx
-		if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
-			cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
-			// A repository with no ordinary PAT may still be discoverable
-			// through its dedicated archive App on a fresh startup.
-			resolveCtx = ghclient.WithArchiveSyncBudget(ctx)
-		}
+	for i, raw := range cfg.Repos {
 		pinnedKey := raw.RepositoryKey()
-		var expanded []ghclient.RepoRef
-		var err error
-		if !cfg.AirplaneMode {
-			_, expanded, err = ghclient.ResolveConfiguredRepoWithRegistry(
-				resolveCtx, registry, raw,
-			)
-		}
+		expanded, err := resolved[i], resolveErrs[i]
 		if cfg.AirplaneMode || err != nil {
 			if err != nil {
 				ghclient.EarlierBackgroundPause(pauseUntil, err)

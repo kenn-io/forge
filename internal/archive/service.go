@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/errgroup"
 )
 
 type ConfiguredRepositorySource interface {
@@ -271,24 +272,42 @@ func (s *Service) workerRepositories(ctx context.Context) ([]resolvedRepository,
 	return resolved, nil
 }
 
+// seedReads bounds the provider reads in flight while repositories are seeded.
+const seedReads = 8
+
 // EnsureConfigured seeds archive state for the configured repositories and
 // returns the refs that seeded successfully. Failures scoped to a single
 // repository are logged and skipped so one bad configured entry cannot block
 // the rest (or crash-loop the daemon at startup); only batch reconciliation
 // errors (a broken store) are returned.
 func (s *Service) EnsureConfigured(ctx context.Context, refs []platform.RepoRef) ([]platform.RepoRef, error) {
+	seen := make(map[string]struct{}, len(refs))
+	refs = slices.DeleteFunc(slices.Clone(refs), func(ref platform.RepoRef) bool {
+		key := archiveRepoIdentityKey(ref)
+		_, duplicate := seen[key]
+		seen[key] = struct{}{}
+		return duplicate
+	})
+	// A repository new to the catalog needs a provider read, and the first sync
+	// waits for all of them, so overlap the reads.
+	repoIDs := make([]int64, len(refs))
+	seedErrs := make([]error, len(refs))
+	var seeds errgroup.Group
+	seeds.SetLimit(seedReads)
+	for i, ref := range refs {
+		seeds.Go(func() error {
+			repoIDs[i], seedErrs[i] = s.seedArchiveRepository(ctx, ref)
+			return nil
+		})
+	}
+	_ = seeds.Wait()
+
 	seededRefs := make([]platform.RepoRef, 0, len(refs))
 	resolved := make([]resolvedRepository, 0, len(refs))
 	protectedIDs := make([]int64, 0, len(refs))
-	seen := make(map[string]struct{}, len(refs))
 	unresolvable := make([]string, 0)
-	for _, ref := range refs {
-		key := archiveRepoIdentityKey(ref)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		repoID, err := s.seedArchiveRepository(ctx, ref)
+	for i, ref := range refs {
+		repoID, err := repoIDs[i], seedErrs[i]
 		if err == nil {
 			var repo *resolvedRepository
 			repo, err = s.resolveRepository(ctx, ref, false)

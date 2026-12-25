@@ -553,6 +553,49 @@ func TestResolveProviderReposUsesArchiveRouteWithoutOrdinaryPAT(t *testing.T) {
 		"archive-covered startup resolution must use the archive route")
 }
 
+type slowRepositoryReader struct {
+	mainTestRepositoryReader
+	wait func()
+}
+
+var _ platform.RepositoryReader = slowRepositoryReader{}
+
+func (r slowRepositoryReader) GetRepository(
+	ctx context.Context, ref platform.RepoRef,
+) (platform.Repository, error) {
+	r.wait()
+	if ref.Name == "repo-05" {
+		return platform.Repository{}, errors.New("transient resolve failure")
+	}
+	return r.mainTestRepositoryReader.GetRepository(ctx, ref)
+}
+
+func TestResolveProviderReposOverlapsReadsAndKeepsConfigOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.Config{}
+		want := []string{}
+		for i := range 2 * startupRepositoryReads {
+			name := fmt.Sprintf("repo-%02d", i)
+			cfg.Repos = append(cfg.Repos, config.Repo{Owner: "acme", Name: name})
+			want = append(want, name)
+		}
+		registry := mustProviderRegistry(t, nil, slowRepositoryReader{
+			mainTestRepositoryReader{kind: platform.KindGitHub, host: "github.com"},
+			func() { time.Sleep(time.Second) },
+		})
+
+		start := time.Now()
+		repos := resolveProviderReposForTest(t.Context(), cfg, registry, nil, nil)
+
+		assert.Equal(t, 2*time.Second, time.Since(start))
+		got := []string{}
+		for _, repo := range repos {
+			got = append(got, repo.Name)
+		}
+		assert.Equal(t, want, got, "a failed read keeps its configured repository and its place")
+	})
+}
+
 type getRepoFailingClient struct {
 	*testutil.FixtureClient
 }

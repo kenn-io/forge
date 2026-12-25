@@ -477,10 +477,9 @@ func (s *Handlers) WorkspaceActivityResponse(
 			continue
 		}
 		if !searchQuery.Empty() {
-			num := strconv.Itoa(key.ItemNumber)
 			fields := []string{
 				subject.Title, subject.Author, subject.AuthorID, subject.RepoOwner + "/" + subject.RepoName,
-				subject.RepoPath, "#" + num, subject.RepoPath + "#" + num,
+				subject.RepoPath + "#" + strconv.Itoa(key.ItemNumber),
 			}
 			// Excluded terms always apply to the subject's own fields; a
 			// matching provider event only satisfies the included terms.

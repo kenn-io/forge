@@ -4536,3 +4536,97 @@ func TestListActivityAndSubjectsSearchRepoNumber(t *testing.T) {
 	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 review_requested"))
 	assert.ElementsMatch([]string{"acme/widget:issue:12"}, subjectKeys("acme/widget#12 mention"))
 }
+
+func TestListActivityAndSubjectsBareRepoAndMixedTerms(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+
+	alphaPRID := insertTestMRWithOptions(t, d, testMR(widgetRepoID, 12,
+		withMRTitle("alpha"), withMRActivity(now)))
+	alphaIssueID := insertTestIssueWithOptions(t, d, testIssue(widgetRepoID, 13,
+		withIssueTitle("alpha"), withIssueActivity(now.Add(-time.Minute))))
+	insertTestMRWithOptions(t, d, testMR(gadgetRepoID, 20,
+		withMRTitle("widget title"), withMRActivity(now.Add(-2*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: alphaPRID, EventType: "issue_comment", Author: "reviewer", Body: "alpha-comment", CreatedAt: now, DedupeKey: "alpha-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: alphaIssueID, EventType: "issue_comment", Author: "reviewer", Body: "alpha-issue-comment", CreatedAt: now, DedupeKey: "alpha-iss-c"},
+	}))
+	num12, num13 := 12, 13
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-alpha-pr-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+			ItemNumber: &num12, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-alpha-issue-13",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "Issue",
+			ItemNumber: &num13, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+
+	flatKeys := func(search string) []string {
+		t.Helper()
+		items, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		seen := map[string]bool{}
+		var keys []string
+		for _, it := range items {
+			k := fmt.Sprintf("%s:%s:%d", it.RepoPath, it.ItemType, it.ItemNumber)
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+	subjectKeys := func(search string) []string {
+		t.Helper()
+		opts := ListActivityOpts{Search: search, Limit: 50}
+		subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, 50))
+		require.NoError(err, search)
+		keys := make([]string, 0, len(subjects))
+		for _, s := range subjects {
+			keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+		}
+		return keys
+	}
+
+	all := []string{"acme/widget:pr:12", "acme/widget:issue:13", "other/gadget:pr:20"}
+
+	// Bare repo name/path must not match repo_path in flat or threaded Activity (including event and notification arms).
+	assert.ElementsMatch([]string{"other/gadget:pr:20"}, flatKeys("widget"))
+	assert.ElementsMatch([]string{"other/gadget:pr:20"}, subjectKeys("widget"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:13"}, flatKeys("!widget"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:13"}, subjectKeys("!widget"))
+
+	assert.Empty(flatKeys("acme/widget"))
+	assert.Empty(subjectKeys("acme/widget"))
+	assert.ElementsMatch(all, flatKeys("!acme/widget"))
+	assert.ElementsMatch(all, subjectKeys("!acme/widget"))
+
+	// Mixed queries with both repo#number terms and bare terms bind args accurately across all arms.
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, flatKeys("acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 alpha-comment"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("acme/widget#13 alpha-issue-comment"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 review_requested"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("!acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("!acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("alpha !acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("alpha !acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("!acme/widget#12 !widget"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("!acme/widget#12 !widget"))
+}

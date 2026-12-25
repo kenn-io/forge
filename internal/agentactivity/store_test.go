@@ -384,7 +384,7 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			name: "agent return clears approval",
 			steps: []step{
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent"}, StateWorking},
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "completed"}}, StateWorking},
 			},
 		},
 		{
@@ -392,6 +392,15 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			steps: []step{
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "async_launched"}}, StateApproval},
+				sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "non-completed agent launch statuses keep approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "teammate_spawned"}}, StateApproval},
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "remote_launched"}}, StateApproval},
 				sub("PostToolUse", "lint", StateWorking),
 			},
 		},
@@ -523,6 +532,38 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 				{map[string]any{"hook_event_name": "SessionStart", "source": "compact"}, StateApproval},
 				sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "early denial before notice cleared by prompt",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking),
+				prompt, sub("PermissionRequest", "fetch", StateWorking),
+				notice(StateApproval), sub("PostToolUse", "fetch", StateWorking),
+			},
+		},
+		{
+			name: "early denial before notice cleared by agent return",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking),
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "completed"}}, StateWorking},
+				sub("PermissionRequest", "fetch", StateWorking),
+				notice(StateApproval), sub("PostToolUse", "fetch", StateWorking),
+			},
+		},
+		{
+			name: "network answered before background subagent",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+				main("PostToolUse", StateApproval), sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "early denial before notice followed by main permission",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking),
+				main("PermissionRequest", StateApproval), main("PostToolUse", StateWorking),
 			},
 		},
 	} {

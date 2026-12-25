@@ -227,13 +227,12 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // keepOpenRequests carries previous's open subagent requests into r, the main
 // agent's next report. They survive the notice announcing one, any other hook
 // but a notice that leaves the state alone, and a move between working and
-// waiting, which also becomes the state to restore. While Approval is showing
+// waiting, which also becomes the state to restore. UserPromptSubmit and a
+// completed or failed Agent tool return clear them. While Approval is showing
 // for open requests, working, waiting, input, and a Codex Stop keep Approval
-// and update the state to restore, except on UserPromptSubmit or a non-async
-// Agent tool return. A main-agent PermissionRequest also carries open requests
-// with Approval as ResumeState, so answering either prompt leaves the other
-// showing. Any other notice, such as a network prompt, drops them, so a
-// subagent's result can't clear it.
+// and update the state to restore; any other Approval hook, such as a main
+// PermissionRequest or network prompt, carries open requests with Approval as
+// ResumeState so answering either prompt leaves the other showing.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
 	var response struct {
@@ -242,27 +241,25 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
 		_ = json.Unmarshal(hook.ToolResponse, &response)
 	}
-	agentReturn := (hook.HookEventName == "PostToolUse" || hook.HookEventName == "PostToolUseFailure") &&
-		hook.ToolName == "Agent" && response.Status != "async_launched"
-	held := previous.State == StateApproval && len(previous.OpenRequests) > 0 &&
-		hook.HookEventName != "UserPromptSubmit" && !agentReturn &&
-		(busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
-	if held {
+	agentReturn := hook.ToolName == "Agent" && (hook.HookEventName == "PostToolUseFailure" || (hook.HookEventName == "PostToolUse" && response.Status == "completed"))
+	if hook.HookEventName == "UserPromptSubmit" || agentReturn {
+		return
+	}
+	openApproval := previous.State == StateApproval && len(previous.OpenRequests) > 0
+	if openApproval && (busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop")) {
 		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
 		return
 	}
-	if hook.HookEventName == "PermissionRequest" && len(previous.OpenRequests) > 0 {
+	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
+	if openApproval && r.State == StateApproval && !announced {
 		r.OpenRequests, r.ResumeState = previous.OpenRequests, r.State
 		return
 	}
 	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
-	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
-	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
-	if moved || announced || unchanged {
-		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
-	}
 	if moved {
-		r.ResumeState = r.State
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, r.State
+	} else if announced || (r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest") {
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
 	}
 }
 

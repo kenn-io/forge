@@ -11,21 +11,33 @@ import (
 
 // resolveFileDataDir reads a data_dir value as written in the config file at
 // configPath: ~ is the user's home, and a relative path starts at the config
-// file's folder. relative reports the latter. A linked config file resolves to
-// its target first, so every spelling of its path reaches one data directory.
+// file's folder. relative reports the latter. A path from the root of no named
+// drive (Windows) is on the config file's drive. A linked config file resolves
+// to its target first, so every spelling of its path reaches one data directory.
 func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
-	expanded := normalizeTokenFilePath("", written)
-	if expanded == "" || filepath.IsAbs(expanded) {
+	// ToSlash lets ~\ name home on Windows, where \ separates path parts.
+	expanded, err := ExpandTilde(filepath.ToSlash(written))
+	if err != nil {
+		return "", false, fmt.Errorf("resolve data directory: %w", err)
+	}
+	if expanded == "" {
+		return "", false, nil
+	}
+	expanded = filepath.Clean(expanded)
+	if filepath.IsAbs(expanded) {
 		return expanded, false, nil
 	}
 	if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
 		configPath = resolved
 	}
-	dataDir, err = filepath.Abs(filepath.Join(filepath.Dir(configPath), expanded))
+	configDir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {
-		return "", true, fmt.Errorf("resolve data directory: %w", err)
+		return "", false, fmt.Errorf("resolve data directory: %w", err)
 	}
-	return dataDir, true, nil
+	if os.IsPathSeparator(expanded[0]) {
+		return filepath.VolumeName(configDir) + expanded, false, nil
+	}
+	return filepath.Join(configDir, expanded), true, nil
 }
 
 // CanonicalDataDir returns one stable identity for a configured data directory.

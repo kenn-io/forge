@@ -4,8 +4,12 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func fakeCLIPath(dir, name string) string {
@@ -46,4 +50,38 @@ func fakeGHCLIRejectHostnameScript() string {
 		"echo %*>>\"%FAKE_GH_ARGV%\"\r\n" +
 		"echo unknown flag: --hostname 1>&2\r\n" +
 		"exit /b 2\r\n"
+}
+
+// TestLoadReadsWindowsDataDirAsWritten protects the database a user chose:
+// Windows spellings of home and of the drive root are not folders beside the
+// config file.
+func TestLoadReadsWindowsDataDirAsWritten(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	require.NoError(t, os.Mkdir(home, 0o700))
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	onDrive := filepath.VolumeName(root) + `\forge-data`
+
+	for _, test := range []struct{ written, want string }{
+		{written: `~\forge-data`, want: filepath.Join(home, "forge-data")},
+		{written: `\forge-data`, want: onDrive},
+		{written: "/forge-data", want: onDrive},
+	} {
+		t.Run(test.written, func(t *testing.T) {
+			require := require.New(t)
+			configPath := filepath.Join(root, "config.toml")
+			require.NoError(os.WriteFile(
+				configPath, fmt.Appendf(nil, "data_dir = %q\n", test.written), 0o600,
+			))
+
+			cfg, err := Load(configPath)
+			require.NoError(err)
+			want, err := CanonicalDataDir(test.want)
+			require.NoError(err)
+
+			assert.Equal(t, want, cfg.DataDir)
+			assert.False(t, cfg.DataDirWasRelative())
+		})
+	}
 }

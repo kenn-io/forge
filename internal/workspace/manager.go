@@ -1310,7 +1310,7 @@ func (m *Manager) workspaceBranchForExistingLocalBranch(
 	if gitDir.remote != "" {
 		run := m.branchSyncGit(repo.Platform, repo.PlatformHost, repo.Owner, repo.Name, false)
 		var err error
-		pushed, err = remoteBranchExists(ctx, run, dir, branchUpstream{remote: gitDir.remote, branch: branch})
+		pushed, err = remoteBranchExists(ctx, run, dir, worktreegit.Upstream{Remote: gitDir.remote, Branch: branch})
 		if err != nil {
 			return "", err
 		}
@@ -3442,13 +3442,13 @@ func (m *Manager) addIssueWorktree(
 		workspaceBranch = ws.GitHeadRef
 	}
 	if workspaceBranch == "" {
-		upstream := branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef}
+		upstream := worktreegit.Upstream{Remote: gitDir.remote, Branch: ws.GitHeadRef}
 		track, err := branchUpstreamExists(ctx, gitDir.path, upstream)
 		if err != nil {
 			return "", err
 		}
 		if track {
-			if err := scope.SyncBase(ctx, worktree.BaseSyncRequest{Branch: ws.GitHeadRef, SourceRef: upstream.trackingRef()}); err != nil {
+			if err := scope.SyncBase(ctx, worktree.BaseSyncRequest{Branch: ws.GitHeadRef, SourceRef: upstream.TrackingRef()}); err != nil {
 				return "", err
 			}
 		}
@@ -3476,7 +3476,7 @@ func (m *Manager) addIssueWorktree(
 	if ws.WorkspaceBranch == workspaceBranchUnknown && exists {
 		return "", fmt.Errorf("branch %q already exists and may hold commits from an earlier workspace; rename or delete that branch, then retry setup", workspaceBranch)
 	}
-	pushed, err := branchUpstreamExists(ctx, gitDir.path, branchUpstream{remote: gitDir.remote, branch: ws.GitHeadRef})
+	pushed, err := branchUpstreamExists(ctx, gitDir.path, worktreegit.Upstream{Remote: gitDir.remote, Branch: ws.GitHeadRef})
 	if err != nil {
 		return "", err
 	}

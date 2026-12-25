@@ -490,7 +490,7 @@ func (s *Handler) deleteDocsFolder(_ context.Context, in *docsFolderIDInput) (*d
 }
 
 func (s *Handler) browseDocsFolders(_ context.Context, in *docsBrowseInput) (*docsBrowseOutput, error) {
-	path := fsname.UnquoteWindowsPath(in.Path)
+	path := fsname.UnquoteWindowsPath(strings.TrimSpace(in.Path))
 	if path == "" {
 		path = "~"
 	}

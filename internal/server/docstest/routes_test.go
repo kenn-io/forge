@@ -375,7 +375,7 @@ func TestDocsFolderEndpointsAcceptQuotedWindowsPath(t *testing.T) {
 	// the file name, so the folder is not found.
 	windows := runtime.GOOS == "windows"
 
-	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(quoted), nil)
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(" "+quoted+" "), nil)
 	assert.Equal(windows, rr.Code == http.StatusOK, rr.Body.String())
 
 	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders", generated.CreateDocsFolderBody{Path: &quoted})

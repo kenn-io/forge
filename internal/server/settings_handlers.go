@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/fsname"
 )
 
 // buildLocalSettingsResponse builds the settings response from in-memory
@@ -908,7 +909,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 		return nil, err
 	}
 
-	worktreeBasePath := strings.TrimSpace(rawPath)
+	worktreeBasePath := fsname.UnquoteWindowsPath(strings.TrimSpace(rawPath))
 	if worktreeBasePath != "" {
 		allowInsecureHTTP := s.clones != nil && s.clones.AllowsInsecureHTTP(
 			provider, targetRef.PlatformHostOrDefault(),

@@ -89,6 +89,13 @@ func TestCloneProjectQuotedWindowsPath(t *testing.T) {
 	defer resp.Body.Close()
 	require.Equal(http.StatusCreated, resp.StatusCode)
 	require.DirExists(filepath.Join(dest, ".git"))
+
+	blank := httpDo(t, ts, http.MethodPost, "/api/v1/projects/clone", mustMarshal(t, map[string]any{
+		"url":  initLifecycleRouteRepo(t),
+		"path": `"   "`,
+	}))
+	defer blank.Body.Close()
+	require.Equal(http.StatusUnprocessableEntity, blank.StatusCode)
 }
 
 // TestCloneProjectBranchAndHomePath covers the branch option and

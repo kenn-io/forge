@@ -41,7 +41,7 @@ func (s *Handler) cloneProject(
 	if rawURL == "" {
 		return nil, httpapi.Validation("body.url", "url is required")
 	}
-	rawPath := expandHomeCWD(fsname.UnquoteWindowsPath(strings.TrimSpace(input.Body.Path)))
+	rawPath := expandHomeCWD(strings.TrimSpace(fsname.UnquoteWindowsPath(strings.TrimSpace(input.Body.Path))))
 	if rawPath == "" {
 		return nil, httpapi.Validation("body.path", "path is required")
 	}

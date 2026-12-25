@@ -121,6 +121,20 @@ function progress(
   });
 }
 
+/** The dispatch response when the provider names the run it started. */
+function acceptedWithRun(runId: string): () => Response {
+  return () =>
+    jsonResponse(
+      {
+        accepted: true,
+        dispatch_id: "dispatch-1",
+        actor: "maintainer",
+        run: { ...run(runId, ""), run_number: 0, name: "", conclusion: "" },
+      },
+      202,
+    );
+}
+
 async function settle(): Promise<void> {
   for (let index = 0; index < 4; index += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -546,6 +560,7 @@ describe("workflow actions store", () => {
   it.each([ref, { ...ref, owner: "Acme", name: "App", repoPath: "Acme/App" }])(
     "applies canonical server progress to route %j",
     async (ref) => {
+      fixture.dispatchResponse = acceptedWithRun("run-new");
       store.loadCatalog(ref);
       await settle();
       store.selectWorkflow(ref, "deploy.yml");
@@ -560,7 +575,7 @@ describe("workflow actions store", () => {
       });
       expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "pending" });
       await settle();
-      expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+      expect(store.getDispatch(ref, "deploy.yml")).toMatchObject({ kind: "succeeded", run: { id: "run-new" } });
       expect(api.requests.filter((request) => request.method === "POST")).toHaveLength(1);
 
       store.applyDispatchProgress(progress("located", "dispatch-1", run("run-new", "queued")));
@@ -691,16 +706,7 @@ describe("workflow actions store", () => {
   });
 
   it("keeps the listed run when the response names only an id and applies progress that arrived first", async () => {
-    fixture.dispatchResponse = () =>
-      jsonResponse(
-        {
-          accepted: true,
-          dispatch_id: "dispatch-1",
-          actor: "maintainer",
-          run: { ...run("run-new", ""), run_number: 0, name: "", conclusion: "" },
-        },
-        202,
-      );
+    fixture.dispatchResponse = acceptedWithRun("run-new");
     store.loadCatalog(ref);
     await settle();
     store.selectWorkflow(ref, "deploy.yml");
@@ -727,6 +733,7 @@ describe("workflow actions store", () => {
   });
 
   it("retains the last known run when tracking times out", async () => {
+    fixture.dispatchResponse = acceptedWithRun("run-new");
     store.loadCatalog(ref);
     await settle();
     store.selectWorkflow(ref, "deploy.yml");
@@ -746,7 +753,7 @@ describe("workflow actions store", () => {
     expect(store.getRuns(ref)[0]).toEqual(lastRun);
   });
 
-  it("reports an unresolved dispatch and ignores progress for other dispatches or repositories", async () => {
+  it("reports a dispatch that names no run as unresolved and ignores other dispatches or repositories", async () => {
     store.loadCatalog(ref);
     await settle();
     store.dispatch({
@@ -758,18 +765,21 @@ describe("workflow actions store", () => {
     });
     await settle();
 
+    const unresolved = { kind: "unresolved", dispatchId: "dispatch-1" };
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
+
     store.applyDispatchProgress(progress("located", "someone-elses-dispatch", run("run-x", "queued")));
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
 
     store.applyDispatchProgress({
       ...progress("located", "dispatch-1", run("run-x", "queued")),
       platform_repo_id: 1016,
     } as WorkflowDispatchProgressEvent);
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
     expect(store.getSnapshot(otherRef)).toBeNull();
 
     store.applyDispatchProgress(progress("unresolved", "dispatch-1"));
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "unresolved", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
   });
 
   it("distinguishes rejected dispatches from uncertain outcomes and never replays the POST", async () => {

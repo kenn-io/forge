@@ -277,6 +277,7 @@
       if (!ref) return;
       untrack(() => workflowActions.loadCatalog(ref));
       return events.subscribeWorkspaceEvents((event) => {
+        if (event.type === "reconnect.stale") return workflowActions.refreshRuns(ref);
         if (event.type !== "workflow_runs_changed") return;
         const identity = {
           provider: event.payload.provider,

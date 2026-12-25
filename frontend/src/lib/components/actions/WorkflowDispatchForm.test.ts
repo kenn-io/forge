@@ -869,13 +869,6 @@ describe("WorkflowDispatchForm", () => {
       operation: available,
       onsubmit: vi.fn(),
     };
-    const view = render(WorkflowDispatchForm, {
-      ...props,
-      state: { kind: "locating" } as const,
-    });
-    expect(screen.getByRole("status").textContent).toContain("Locating run…");
-    expect(screen.queryByRole("button", { name: "Running workflow…" })).toBeNull();
-
     const acceptedRun = {
       actor: "maintainer",
       conclusion: "",
@@ -889,7 +882,7 @@ describe("WorkflowDispatchForm", () => {
       web_url: "https://github.com/acme/app/actions/runs/42",
       workflow_id: "deploy.yml",
     };
-    await view.rerender({
+    render(WorkflowDispatchForm, {
       ...props,
       state:
         kind === "timed_out"

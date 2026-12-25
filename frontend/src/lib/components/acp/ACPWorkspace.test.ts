@@ -52,6 +52,7 @@ const baseState = {
 async function openChat(
   state: Record<string, unknown>,
   props: {
+    sessionKey?: string;
     status?: string;
     disabled?: boolean;
     onExit?: (code: number) => void;
@@ -93,9 +94,40 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
   if (runtimeCapture.current) await Effect.runPromise(runtimeCapture.current.disposeEffect);
   runtimeCapture.current = undefined;
+});
+
+describe("ACPWorkspace unsent text", () => {
+  const composer = () => screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
+  async function reopenChat(sessionKey: string) {
+    cleanup();
+    socket.options = undefined;
+    await openChat({}, { sessionKey });
+  }
+
+  it("is still there when the same chat is opened again", async () => {
+    await openChat({}, { sessionKey: "chat-a" });
+    await fireEvent.input(composer(), { target: { value: "half typed" } });
+
+    await reopenChat("chat-b");
+    expect(composer().value).toBe("");
+
+    await reopenChat("chat-a");
+    expect(composer().value).toBe("half typed");
+  });
+
+  it("is gone once sent", async () => {
+    await openChat({}, { sessionKey: "chat-a" });
+    await fireEvent.input(composer(), { target: { value: "Review this change" } });
+    await fireEvent.keyDown(composer(), { key: "Enter" });
+    expect(sentCommands()).toContainEqual(expect.objectContaining({ type: "prompt", text: "Review this change" }));
+
+    await reopenChat("chat-a");
+    expect(composer().value).toBe("");
+  });
 });
 
 describe("ACPWorkspace prompts sent from outside the composer", () => {

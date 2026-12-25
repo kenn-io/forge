@@ -42,6 +42,19 @@ describe("JobRow", () => {
     expect(screen.getByText("~$0.42")).toBeTruthy();
   });
 
+  it("does not show a sub-cent cost as free", () => {
+    render(JobRow, {
+      props: {
+        job: makeJob('{"cost_usd":0.003,"has_cost":true}'),
+        selected: false,
+        highlighted: false,
+        onclick: () => {},
+      },
+    });
+
+    expect(screen.getByText("<$0.01")).toBeTruthy();
+  });
+
   describe("panel rows", () => {
     it("renders a chevron, outcome split, and aggregate cost on a panel parent", () => {
       const parent: ReviewJob = {

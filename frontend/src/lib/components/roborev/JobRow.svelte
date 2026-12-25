@@ -6,6 +6,7 @@
     panelElapsedStart,
     panelStatusLabel,
   } from "../../utils/roborev-panel.js";
+  import { formatJobCost } from "../../utils/roborev-usage.js";
   import { formatRelativeTime } from "@kenn-io/kit-ui";
   import StatusBadge from "./StatusBadge.svelte";
   import VerdictBadge from "./VerdictBadge.svelte";
@@ -57,7 +58,7 @@
   function formatCost(j: ReviewJob): string {
     const cost = panelCostUsd(j, members);
     if (cost === null) return "--";
-    return `~$${cost.toFixed(2)}`;
+    return formatJobCost(cost);
   }
 
   function shortRef(ref: string): string {

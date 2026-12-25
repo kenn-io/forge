@@ -79,7 +79,10 @@
   const snapshot = $derived(selectedRef ? workflowActions.getSnapshot(selectedRef) : null);
   const catalog = $derived(snapshot?.catalog ?? null);
   const selectedWorkflow = $derived(snapshot?.selectedWorkflow ?? null);
-  const hasUnfinishedRun = $derived(snapshot?.runs.some((run) => run.status !== "completed") ?? false);
+  // One derived value, so the poll timer restarts only when this changes, not with every snapshot.
+  const polledRef = $derived(
+    !snapshot?.error && snapshot?.runs.some((run) => run.status !== "completed") ? selectedRef : null,
+  );
   let runsViewport = $state<HTMLDivElement>();
   $effect(() => {
     void selectedRef;
@@ -281,7 +284,7 @@
       untrack(() => {
         workflowActions.loadCatalog(ref);
         // Runs kept from an earlier visit may have changed since.
-        workflowActions.refreshRunsKeepingLoaded(ref);
+        workflowActions.refreshRunsIfIdle(ref);
       });
       return events.subscribeWorkspaceEvents((event) => {
         if (event.type === "reconnect.stale") return workflowActions.refreshRuns(ref);
@@ -301,7 +304,7 @@
     return () => {
       if (!ref) return;
       const poll = untrack(() => runtime.runCommand(
-        pollWhileVisible(Effect.sync(() => workflowActions.refreshRunsKeepingLoaded(ref)), "30 seconds"),
+        pollWhileVisible(Effect.sync(() => workflowActions.refreshRunsIfIdle(ref)), "30 seconds"),
         {
           operation: "actions.runs.poll",
           safeContext: { surface: "actions" },
@@ -352,7 +355,7 @@
   class="actions-page"
   aria-label="Actions"
   {@attach loadSelectedCatalog(selectedRef)}
-  {@attach pollUnfinishedRuns(hasUnfinishedRun && !snapshot?.error ? selectedRef : null)}
+  {@attach pollUnfinishedRuns(polledRef)}
 >
   <div class="actions-page__bar">
     <PageHeader title="Actions" size="small">

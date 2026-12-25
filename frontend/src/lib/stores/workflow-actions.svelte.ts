@@ -91,8 +91,8 @@ export interface WorkflowActionsStore {
   readonly refreshCatalog: (ref: WorkflowRepositoryRef, workflowId: string) => void;
   readonly selectWorkflow: (ref: WorkflowRepositoryRef, workflowId: string | null) => void;
   readonly refreshRuns: (ref: WorkflowRepositoryRef) => void;
-  /** For automatic re-reads: does nothing while runs are loading, or when a refresh would drop loaded runs. */
-  readonly refreshRunsKeepingLoaded: (ref: WorkflowRepositoryRef) => void;
+  /** For automatic re-reads: does nothing while runs are loading, so no read is interrupted. */
+  readonly refreshRunsIfIdle: (ref: WorkflowRepositoryRef) => void;
   readonly loadMoreRuns: (ref: WorkflowRepositoryRef) => void;
   readonly loadJobs: (ref: WorkflowRepositoryRef, runId: string) => void;
   readonly dispatch: (input: WorkflowDispatchInput) => void;
@@ -194,6 +194,21 @@ function mergeNamedRun(
   const existing = runs.find((candidate) => candidate.id === run.id);
   if (existing && isPartialRun(run)) return { runs, run: existing };
   return { runs: upsertRun(runs, run), run };
+}
+
+/** A refresh reads back at most six pages, so a longer list keeps its older runs and cursor. */
+function listedRuns(
+  snapshot: WorkflowActionsSnapshot,
+  cursor: string | undefined,
+  page: { items: WorkflowRun[]; next_cursor?: string; exhausted: boolean },
+): { runs: readonly WorkflowRun[]; nextCursor: string | null; exhausted: boolean } {
+  const read = { nextCursor: page.next_cursor ?? null, exhausted: page.exhausted };
+  const append = (shown: readonly WorkflowRun[], more: readonly WorkflowRun[]) =>
+    appendBatch({ items: [...shown] }, { items: [...more] }, (run) => run.id).items;
+  if (cursor !== undefined) return { ...read, runs: append(snapshot.runs, page.items) };
+  if (snapshot.runs.length <= refreshPages * runsPageSize) return { ...read, runs: page.items };
+  const { nextCursor, exhausted } = snapshot.runsPage;
+  return { nextCursor, exhausted, runs: append(page.items, snapshot.runs) };
 }
 
 function isOutcomeUncertain(error: WorkflowActionsError): boolean {
@@ -397,17 +412,14 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
             const retainedRun = cycle?.kind === "succeeded" || cycle?.kind === "timed_out" ? cycle.run : undefined;
             const retainRun =
               retainedRun && (cycle !== dispatchAtStart || !items.some((run) => run.id === retainedRun.id));
-            const merged =
-              cursor === undefined
-                ? items
-                : appendBatch({ items: [...snapshot.runs] }, { items }, (run) => run.id).items;
-            const runs = cursor === undefined && retainRun ? mergeNamedRun(merged, retainedRun).runs : merged;
+            const listed = listedRuns(snapshot, cursor, { ...page, items });
+            const runs = cursor === undefined && retainRun ? mergeNamedRun(listed.runs, retainedRun).runs : listed.runs;
             return {
               ...snapshot,
               runs,
               runsPage: {
-                nextCursor: page.next_cursor ?? null,
-                exhausted: page.exhausted,
+                nextCursor: listed.nextCursor,
+                exhausted: listed.exhausted,
                 loadingMore: false,
                 problem: null,
               },
@@ -465,10 +477,9 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     readRuns(ref, snapshot.selectedWorkflow.id, undefined);
   }
 
-  function refreshRunsKeepingLoaded(ref: WorkflowRepositoryRef): void {
+  function refreshRunsIfIdle(ref: WorkflowRepositoryRef): void {
     const snapshot = snapshotFor(ref);
     if (snapshot.loading.runs || snapshot.runsPage.loadingMore) return;
-    if (snapshot.runs.length > refreshPages * runsPageSize) return;
     refreshRuns(ref);
   }
 
@@ -631,7 +642,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     refreshCatalog,
     selectWorkflow,
     refreshRuns,
-    refreshRunsKeepingLoaded,
+    refreshRunsIfIdle,
     loadMoreRuns,
     loadJobs,
     dispatch,

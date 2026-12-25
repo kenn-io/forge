@@ -408,6 +408,29 @@ describe("ActionsPage", () => {
     expect(reads).toBe(4);
   });
 
+  it("keeps the 30 second poll while run jobs are opened", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const item = workflowRun("alpha", { status: "in_progress", conclusion: "" });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    const run = await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    for (let i = 0; i < 6; i++) {
+      await fireEvent.click(run);
+      await fireEvent.click(run);
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(reads).toBeGreaterThanOrEqual(4);
+  });
+
   it("re-reads the stored runs when the page is opened again", async () => {
     let reads = 0;
     const runs: MockRouteOverride = (request) => {

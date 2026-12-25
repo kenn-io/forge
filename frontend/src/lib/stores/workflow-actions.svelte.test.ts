@@ -203,7 +203,7 @@ describe("workflow actions store", () => {
     await settle();
   }
 
-  it("bounds refresh at 300 runs and continues from the refreshed sequence", async () => {
+  it("re-reads at most 300 runs on refresh and keeps older loaded ones", async () => {
     let status = "queued";
     let fail = false;
     const ids = Array.from({ length: 1050 }, (_, i) => String(i));
@@ -218,19 +218,16 @@ describe("workflow actions store", () => {
     }
     status = "completed";
     reads.length = 0;
-    store.refreshRunsKeepingLoaded(ref);
-    await settle();
-    expect(reads).toEqual([]);
-    expect(store.getRuns(ref)).toHaveLength(1000);
-    store.refreshRuns(ref);
+    store.refreshRunsIfIdle(ref);
     await settle();
     expect(reads).toEqual(["1", "2", "3", "4", "5", "6"]);
-    expect(store.getRuns(ref)).toHaveLength(300);
+    expect(store.getRuns(ref).map((item) => item.id)).toEqual(ids.slice(0, 1000));
     expect(store.getRuns(ref)[299]?.status).toBe("completed");
-    expect(store.getSnapshot(ref)?.runsPage).toMatchObject({ nextCursor: "7", exhausted: false });
+    expect(store.getRuns(ref)[300]?.status).toBe("queued");
+    expect(store.getSnapshot(ref)?.runsPage).toMatchObject({ nextCursor: "21", exhausted: false });
     store.loadMoreRuns(ref);
     await settle();
-    expect(reads.at(-1)).toBe("7");
+    expect(reads.at(-1)).toBe("21");
     const beforeFailure = store.getRuns(ref).map((item) => item.id);
     const cursorBeforeFailure = store.getSnapshot(ref)?.runsPage.nextCursor;
     fail = true;

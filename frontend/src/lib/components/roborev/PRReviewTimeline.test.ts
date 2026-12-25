@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { PREvent } from "../../api/types.js";
@@ -270,6 +271,31 @@ describe("PRReviewTimeline", () => {
       await waitFor(() => expect(screen.getByText(`${source}: Run kata show <ref> on a Vec<u8>`)).toBeTruthy());
       expect(document.querySelector("pre.mermaid")?.textContent).toContain("graph TD; A-->B");
     }
+  });
+
+  it("never shows the previous review under another review's header", async () => {
+    stubServer({ daemonAvailable: true });
+    const other: PREvent = {
+      ...providerComment,
+      ID: 32,
+      DedupeKey: "comment-32",
+      Author: "second-reviewer[bot]",
+      CreatedAt: "2026-11-10T20:00:00Z",
+      Body: providerComment.Body.replace("Leaks the connection", "Closes the pool twice"),
+    };
+    renderTimeline(null, false, [providerComment, other]);
+    const [first, second] = screen.getAllByRole("listitem");
+    const drawer = () => screen.getByRole("region", { name: "Review details" });
+    await fireEvent.click(within(first as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(within(drawer()).getByText("Leaks the connection", { exact: false })).toBeTruthy());
+
+    // Look before the new body finishes rendering, which a failed render never does.
+    within(second as HTMLElement).getByRole("button").click();
+    flushSync();
+
+    expect(within(drawer()).getByText("second-reviewer[bot]")).toBeTruthy();
+    expect(within(drawer()).queryByText("Leaks the connection", { exact: false })).toBeNull();
+    await waitFor(() => expect(within(drawer()).getByText("Closes the pool twice", { exact: false })).toBeTruthy());
   });
 
   it("shows the latest text of an open roborev-ci review after the comment is edited", async () => {

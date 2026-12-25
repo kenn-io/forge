@@ -28,7 +28,10 @@
 {:else if output}
   <div class="review-content">
     <!-- markdown-body carries the app's image expansion and theme rules. -->
-    <Markdown source={output} {renderer} class="markdown-body" />
+    <!-- Keyed so one review's body never shows while another's renders. -->
+    {#key output}
+      <Markdown source={output} {renderer} class="markdown-body" />
+    {/key}
   </div>
 {:else}
   <div class="review-empty">

@@ -1597,11 +1597,17 @@ describe("ACPWorkspace following late layout (browser)", () => {
     }
   });
 
-  it("keeps a widget's external link in place when clicked", async () => {
+  it.each([
+    ["external link", `<a href="https://example.com/pr/42"><span>Open pull request</span></a>`],
+    [
+      "button calling openLink",
+      `<button type="button">Open pull request</button><script>document.querySelector("button")` +
+        `.addEventListener("click", () => window.app.openLink({ url: "https://example.com/pr/42" }));</script>`,
+    ],
+  ])("keeps a widget's %s in place when clicked", async (_, control) => {
     try {
       const { host, iframe } = await renderWidgetChat(
-        `<style>body { margin: 0; } a { display: block; height: 32px; line-height: 32px; }</style>` +
-          `<a href="https://example.com/pr/42"><span>Open pull request</span></a>`,
+        `<style>body { margin: 0; } a, button { display: block; height: 32px; line-height: 32px; }</style>` + control,
       );
 
       const top = iframe.getBoundingClientRect().top;

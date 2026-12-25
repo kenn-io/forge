@@ -156,13 +156,17 @@ func acpToolContent(items []acpsdk.ToolCallContent) []ACPToolContent {
 			}
 			out = append(out, ACPToolContent{Type: "content", Content: content})
 		case item.Diff != nil:
-			kind, _ := item.Diff.Meta["kind"].(string)
-			out = append(out, ACPToolContent{Type: "diff", Path: item.Diff.Path, OldText: item.Diff.OldText, NewText: item.Diff.NewText, Kind: kind})
+			out = append(out, acpDiffContent(item.Diff))
 		case item.Terminal != nil:
 			out = append(out, ACPToolContent{Type: "terminal", TerminalID: item.Terminal.TerminalId})
 		}
 	}
 	return out
+}
+
+func acpDiffContent(diff *acpsdk.ToolCallContentDiff) ACPToolContent {
+	kind, _ := diff.Meta["kind"].(string)
+	return ACPToolContent{Type: "diff", Path: diff.Path, OldText: diff.OldText, NewText: diff.NewText, Kind: kind}
 }
 
 func acpToolLocations(locations []acpsdk.ToolCallLocation) []ACPToolLocation {

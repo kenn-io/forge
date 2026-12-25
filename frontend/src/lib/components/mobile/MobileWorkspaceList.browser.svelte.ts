@@ -133,7 +133,6 @@ it("colors mobile PR badges by lifecycle state using the desktop palette", async
 
 it("shows the end of long paths that tell two local repositories apart", async () => {
   localStorage.clear();
-  vi.stubGlobal("EventSource", MockEventSource);
   await page.viewport(390, 844);
   const local = { ...fixture, item_number: 0, item_type: "adhoc", repo_owner: "", repo_name: "site", repo: undefined };
   const root = "/srv/projects/customers/a-long-shared-folder-name/another-long-shared-folder-name";

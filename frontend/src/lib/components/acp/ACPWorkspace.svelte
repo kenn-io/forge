@@ -334,8 +334,7 @@
     untrack(() => onHoldingChange?.(value));
   });
   $effect(() => {
-    // A prompt the host has not accepted would be lost on reload, so it is saved with the draft.
-    const value = [...outbox.map((prompt) => prompt.text), draft].filter(Boolean).join("\n\n");
+    const value = draft;
     untrack(() => {
       if (sessionKey) drafts.set(sessionKey, value);
     });

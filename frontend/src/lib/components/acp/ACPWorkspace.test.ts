@@ -1,3 +1,4 @@
+import { Drafts } from "@kenn-io/kit-ui";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick } from "svelte";
@@ -126,21 +127,19 @@ describe("ACPWorkspace unsent text", () => {
     await openChat({}, { sessionKey: "chat-a" });
     await fireEvent.input(composerBox()!, { target: { value: "Review this change" } });
     await fireEvent.keyDown(composerBox()!, { key: "Enter" });
-    const { id } = sentCommands()[0] as { id: string };
-    await push({ messages: [{ role: "user", text: "Review this change", submissionId: id }] });
+    expect(sentCommands()).toContainEqual(expect.objectContaining({ type: "prompt", text: "Review this change" }));
 
     await reopenChat("chat-a");
     expect(composerBox()!.value).toBe("");
   });
 
-  it("keeps a prompt the agent has not accepted, ahead of the draft", async () => {
+  it("keeps text another tab saved while this chat's box stays empty", async () => {
     await openChat({}, { sessionKey: "chat-a" });
-    await fireEvent.input(composerBox()!, { target: { value: "Review this change" } });
-    await fireEvent.keyDown(composerBox()!, { key: "Enter" });
-    await fireEvent.input(composerBox()!, { target: { value: "half typed" } });
+    new Drafts("forge-chat").set("chat-a", "from another tab");
+    await push({ busy: true });
 
     await reopenChat("chat-a");
-    expect(composerBox()!.value).toBe("Review this change\n\nhalf typed");
+    expect(composerBox()!.value).toBe("from another tab");
   });
 });
 

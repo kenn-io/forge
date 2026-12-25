@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { autoReposition, Button, Checkbox, dismissable, floatingPopoverStyle, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { autoReposition, Button, Checkbox, dismissable, floatingPopoverStyle, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -163,7 +163,7 @@
   }
 
   function handleSearchKeydown(event: KeyboardEvent): void {
-    if (loading) return;
+    if (loading || isComposingKey(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       highlightIndex = Math.max(0, Math.min(rows.length - 1, highlightIndex + (event.key === "ArrowDown" ? 1 : -1)));

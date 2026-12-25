@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/tracing"
 
+	"go.kenn.io/kit/pathenv"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -166,7 +167,7 @@ func binaryNeedsPathResolution(name string) bool {
 }
 
 func resolveBinaryFromPath(name string) (string, bool) {
-	resolved, err := exec.LookPath(name)
+	resolved, err := pathenv.LookPath(name)
 	if err == nil {
 		if abs, absErr := filepath.Abs(resolved); absErr == nil {
 			return abs, true

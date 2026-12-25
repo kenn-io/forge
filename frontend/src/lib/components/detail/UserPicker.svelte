@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Avatar, Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Avatar, Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -123,9 +123,12 @@
   <div
     class="user-picker__filter"
     onkeydowncapture={(event) => {
-      if (event.key === "Escape" && query !== "" && event.target instanceof HTMLInputElement && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-      }
+      if (event.key !== "Escape") return;
+      // kit-ui's popover already ignores a composing Escape. This stops it
+      // from reaching the surrounding Escape handler (UserListEditor), which
+      // would close the picker.
+      if (isComposingKey(event)) event.stopPropagation();
+      else if (query !== "" && event.target instanceof HTMLInputElement) event.preventDefault();
     }}
   >
     <SearchInput

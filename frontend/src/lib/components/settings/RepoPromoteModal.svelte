@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, EmptyState, overlayScrollbars, SearchInput, Spinner, TextInput } from "@kenn-io/kit-ui";
+  import { Button, EmptyState, overlayScrollbars, SearchInput, Spinner, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
   import type { ConfigRepo, Settings } from "../../api/types.js";
@@ -294,7 +294,7 @@
               };
             }}
             onkeydown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !isComposingKey(event)) {
                 event.preventDefault();
                 handlePromote();
               }

@@ -82,6 +82,15 @@ describe("RepoTreePicker", () => {
     expect(screen.queryByPlaceholderText("Filter repos...")).toBeNull();
   });
 
+  it("stays open on the Escape that cancels input method composition", async () => {
+    render(RepoTreePicker);
+    await fireEvent.click(screen.getByRole("button", { name: /all repos/i }));
+
+    await fireEvent.keyDown(screen.getByPlaceholderText("Filter repos..."), { key: "Escape", keyCode: 229 });
+
+    expect(screen.getByPlaceholderText("Filter repos...")).toBeTruthy();
+  });
+
   it.each(["rejected", "interrupted", "replaced"])("offers a retry when a branch read is %s", async (failure) => {
     client.GET.mockResolvedValue({ data: { repos: [{ root_path: "/work/example", name: "example", count: 4 }] } });
     render(RepoTreePicker);

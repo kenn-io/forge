@@ -1,7 +1,7 @@
 <script lang="ts">
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 
-  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -218,7 +218,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Escape") open = false;
+    if (e.key === "Escape" && !isComposingKey(e)) open = false;
   }
 
   function handleDocumentMousedown(e: MouseEvent): void {

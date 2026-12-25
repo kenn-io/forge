@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 type SessionStatus string
@@ -1023,7 +1024,7 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	}
 	m.mu.Unlock()
 	for i := range targets {
-		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
+		targets[i] = refreshBuiltinAvailability(targets[i], pathenv.LookPath)
 	}
 	ApplyT3CodeAvailability(targets, m.t3CodeAvailable)
 	return targets
@@ -2223,7 +2224,7 @@ func (m *Manager) target(key string) (LaunchTarget, error) {
 	if !ok {
 		return LaunchTarget{}, fmt.Errorf("target not found: %s", key)
 	}
-	target = refreshBuiltinAvailability(target, exec.LookPath)
+	target = refreshBuiltinAvailability(target, pathenv.LookPath)
 	target.Command = agentCommand(target.Command, target.Env)
 	return target, nil
 }
@@ -3296,7 +3297,7 @@ func resolveExecutable(name string) (string, error) {
 		path := procutil.ResolveBinary(name)
 		if path == name {
 			var err error
-			path, err = exec.LookPath(name)
+			path, err = pathenv.LookPath(name)
 			if err != nil {
 				return "", fmt.Errorf(
 					"resolve session command %q via PATH: %w",

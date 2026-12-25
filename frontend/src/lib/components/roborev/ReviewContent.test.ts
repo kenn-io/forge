@@ -18,8 +18,6 @@ vi.mock("../../context.js", () => ({
   }),
 }));
 
-vi.mock("../../app/runtime-context.js", () => ({ getAppRuntime: () => ({}) }));
-
 describe("ReviewContent", () => {
   afterEach(cleanup);
 

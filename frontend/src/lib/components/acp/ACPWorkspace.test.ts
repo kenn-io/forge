@@ -769,6 +769,23 @@ describe("ACPWorkspace slash commands", () => {
     expect(sentCommands()).toEqual([{ type: "prompt", mode: "send", id: expect.any(String), text: "/re" }]);
   });
 
+  // Chrome flags the keydown; Safari only sends key code 229.
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "neither picks a command nor sends for an input method (%o)",
+    async (ime) => {
+      await openChat({ commands });
+      await fireEvent.input(composer(), { target: { value: "/re" } });
+
+      for (const key of ["ArrowDown", "Enter", "Escape"]) await fireEvent.keyDown(composer(), { key, ...ime });
+
+      expect(composer().value).toBe("/re");
+      expect(screen.getAllByRole("option")[0]!.getAttribute("aria-selected")).toBe("true");
+      await fireEvent.input(composer(), { target: { value: "/zzz" } });
+      await fireEvent.keyDown(composer(), { key: "Enter", ...ime });
+      expect(sentCommands()).toEqual([]);
+    },
+  );
+
   it("sends on Enter when no command popup is open", async () => {
     await openChat({ commands });
     await fireEvent.input(composer(), { target: { value: "/zzz" } });

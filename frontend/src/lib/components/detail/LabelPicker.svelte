@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -97,7 +97,15 @@
     </div>
   </div>
 
-  <div class="label-picker__filter">
+  <!-- kit-ui's popover already ignores a composing Escape. This stops it from
+       reaching the surrounding Escape handlers (PullDetail, IssueDetail),
+       which would close the picker. -->
+  <div
+    class="label-picker__filter"
+    onkeydowncapture={(event) => {
+      if (event.key === "Escape" && isComposingKey(event)) event.stopPropagation();
+    }}
+  >
     <SearchInput
       bind:value={query}
       block

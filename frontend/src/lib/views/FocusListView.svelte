@@ -8,6 +8,7 @@
     FilterDropdown,
     overlayScrollbars,
     ScrollBox,
+    isComposingKey,
     StatusDot,
     type MenuAnchorPoint,
   } from "@kenn-io/kit-ui";
@@ -298,7 +299,7 @@
   const activeSelection = $derived(listType === "mrs" ? pullSelection : issueSelection);
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && activeSelection.active) {
+    if (event.key === "Escape" && !isComposingKey(event) && activeSelection.active) {
       event.preventDefault();
       activeSelection.clear();
     } else if (isSelectAllShortcut(event)) {

@@ -50,11 +50,33 @@ type Report struct {
 	// it can fire mid-turn.
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
-	// ApprovalAgentID is the subagent that last asked for permission, empty
-	// for the main agent. Its next tool call or result ends that approval; a
-	// denied call has no result.
-	ApprovalAgentID string    `json:"approval_agent_id,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	// ApprovalAgentIDs are the subagents whose permission prompts may still be
+	// open. A subagent's next tool call or result answers its prompt; a denied
+	// call has no result.
+	ApprovalAgentIDs []string  `json:"approval_agent_ids,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// trackApproval applies a subagent's permission prompt, or what follows its
+// answer, and reports whether the report changed. The session keeps awaiting
+// approval until every prompting subagent has carried on.
+func (r *Report) trackApproval(agentID string, state State, now time.Time) bool {
+	i := slices.Index(r.ApprovalAgentIDs, agentID)
+	switch {
+	case state == StateApproval:
+		if i < 0 {
+			r.ApprovalAgentIDs = append(r.ApprovalAgentIDs, agentID)
+		}
+	case i < 0:
+		return false
+	default:
+		r.ApprovalAgentIDs = slices.Delete(r.ApprovalAgentIDs, i, i+1)
+		if r.State != StateApproval || len(r.ApprovalAgentIDs) > 0 {
+			return true
+		}
+	}
+	r.State, r.UpdatedAt = state, now
+	return true
 }
 
 type Snapshot struct {
@@ -162,14 +184,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		// answer. It may run in its own worktree, so the session's report
 		// keeps its saved workspace.
 		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
-		asked := hook.HookEventName == "PermissionRequest"
-		if !saved || !asked && (report.State != StateApproval || report.ApprovalAgentID != hook.AgentID) {
-			return nil
-		}
 		previous := report.State
-		report.State, report.UpdatedAt = state, s.now().UTC()
-		if asked {
-			report.ApprovalAgentID = hook.AgentID
+		if !saved || !report.trackApproval(hook.AgentID, state, s.now().UTC()) {
+			return nil
 		}
 		return s.writeReport(report, previous)
 	}
@@ -218,10 +235,10 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		report.ApprovalAgentID = previous.ApprovalAgentID
-		// A main-agent request takes over the approval.
-		if hook.HookEventName == "PermissionRequest" {
-			report.ApprovalAgentID = ""
+		report.ApprovalAgentIDs = previous.ApprovalAgentIDs
+		// A main-agent request takes over; an ended turn drops denied prompts.
+		if hook.HookEventName == "PermissionRequest" || state == StateDone {
+			report.ApprovalAgentIDs = nil
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {

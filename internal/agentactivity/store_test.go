@@ -354,6 +354,7 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 		reportAgentHook(t, store, "claude", "runtime", map[string]any{
 			"session_id": "chat", "cwd": workspace,
 			"hook_event_name": event, "agent_id": agentID,
+			"notification_type": "permission_prompt",
 		})
 		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
 		require.True(ok)
@@ -365,6 +366,19 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	report("PermissionRequest", "b")
 	assert.Equal(StateApproval, report("PreToolUse", "a"))
 	assert.Equal(StateApproval, report("PostToolUse", "a"))
+	assert.Equal(StateWorking, report("PostToolUse", "b"))
+
+	// The later prompt is answered first.
+	report("PermissionRequest", "a")
+	report("PermissionRequest", "b")
+	report("Notification", "")
+	assert.Equal(StateApproval, report("PostToolUse", "b"))
+	assert.Equal(StateWorking, report("PostToolUse", "a"))
+
+	// A turn that ends with nothing running drops a denied prompt.
+	report("PermissionRequest", "a")
+	report("Stop", "")
+	report("PermissionRequest", "b")
 	assert.Equal(StateWorking, report("PostToolUse", "b"))
 
 	report("PermissionRequest", "a")

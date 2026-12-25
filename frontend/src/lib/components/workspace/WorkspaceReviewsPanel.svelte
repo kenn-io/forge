@@ -8,8 +8,9 @@
   import { createDaemonStore } from "../../stores/roborev/daemon.svelte.js";
   import { createJobsStore } from "../../stores/roborev/jobs.svelte.js";
   import { createReviewStore } from "../../stores/roborev/review.svelte.js";
+  import { followRoborevReviews } from "../../stores/roborev/follow-reviews.svelte.js";
   import { createLogStore } from "../../stores/roborev/log.svelte.js";
-  import { isActiveStatus, selectedJobRow } from "../../utils/roborev-panel.js";
+  import { isActiveStatus } from "../../utils/roborev-panel.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { loadReviewWorkspace, resolveRoborevRepoRoot } from "../../stores/roborev/resolve-repo.js";
   import { makeRoborevOwner, RoborevWorkflow } from "../../stores/roborev/roborev-workflow.js";
@@ -75,7 +76,7 @@
         }
         yield* jobs.loadJobsEffect();
         // Refresh reads the selected review again once loading ends, whatever its status.
-        yield* Effect.sync(() => { loadedSelection = undefined; });
+        yield* Effect.sync(rereadSelectedReview);
       }).pipe(
         Effect.catch(() => Effect.sync(() => {
           // Keep reviews already on screen when a later refresh fails.
@@ -95,35 +96,16 @@
     drawerTab = "review";
   });
 
-  // Load a newly selected review, and reload it when its row's status changes so a finished
-  // review replaces the pending one. A row leaving the list counts only while its job was active,
-  // and a status change during a refresh waits for the refresh's own reload.
-  let loadedSelection: { id: number; status: string | undefined } | undefined;
-  $effect(() => {
-    const id = jobs.getSelectedJobId();
-    const status = selectedJobRow(jobs)?.status;
-    if (id === undefined) {
-      loadedSelection = undefined;
-      return;
-    }
-    if ((loading || status === loadedSelection?.status || (status === undefined && !isActiveStatus(loadedSelection?.status))) && loadedSelection?.id === id) return;
-    loadedSelection = { id, status };
-    // No teardown: the workflow replaces an earlier load, and deselecting stops it.
-    untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
-      operation: "load selected local review", safeContext: { owner, jobId: id }, onFailure: () => {},
-    }));
+  const rereadSelectedReview = followRoborevReviews({
+    runtime, jobs, review, owner,
+    baseUrl: untrack(() => roborevBaseUrl),
+    listedJobs: () => jobs.getVisibleJobs(),
+    isRefreshing: () => loading,
   });
 
   const activeJobs = $derived(
     jobs.getVisibleJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
   );
-  // Listen to the daemon only while a listed job can still change.
-  const hasActiveJob = $derived(activeJobs !== "");
-  $effect(() => {
-    if (!hasActiveJob) return;
-    const lease = untrack(() => jobs.connectEventStream(roborevBaseUrl));
-    return () => jobs.disconnectEventStream(lease);
-  });
   // The header's worker count comes from the daemon's status, not the job list.
   $effect(() => {
     void activeJobs;

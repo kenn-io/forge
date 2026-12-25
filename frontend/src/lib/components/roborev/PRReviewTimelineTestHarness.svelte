@@ -7,10 +7,11 @@
   import PRReviewTimeline from "./PRReviewTimeline.svelte";
   import PRReviewTimelineDrawer from "./PRReviewTimelineDrawer.svelte";
 
-  const { runtime, timelineProps, onRefresh = () => {} }: {
+  const { runtime, timelineProps, onRefresh = () => {}, panelShown = true }: {
     runtime: AppRuntime;
     timelineProps: Omit<ComponentProps<typeof PRReviewTimeline>, "timeline" | "onRefresh">;
     onRefresh?: () => void;
+    panelShown?: boolean;
   } = $props();
 
   const appRuntime = untrack(() => runtime);
@@ -23,5 +24,7 @@
   });
 </script>
 
-<PRReviewTimeline {timeline} {...timelineProps} {onRefresh} />
+{#if panelShown}
+  <PRReviewTimeline {timeline} {...timelineProps} {onRefresh} />
+{/if}
 <PRReviewTimelineDrawer {timeline} events={timelineProps.events} headSha={timelineProps.headSha} />

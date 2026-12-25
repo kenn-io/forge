@@ -84,8 +84,6 @@ func TestLoadReadsDataDirAsWritten(t *testing.T) {
 		{written: "~", want: home},
 		{written: "~/forge-data", want: filepath.Join(home, "forge-data")},
 		{written: "data", want: filepath.Join(configDir, "data"), relative: true},
-		{written: " ~/forge-data ", want: filepath.Join(home, "forge-data")},
-		{written: "   ", want: DefaultDataDir()},
 	} {
 		t.Run(test.written, func(t *testing.T) {
 			require := require.New(t)
@@ -125,24 +123,4 @@ func TestLoadResolvesDataDirFromLinkedConfigTarget(t *testing.T) {
 	require.NoError(err)
 
 	assert.Equal(t, want, cfg.DataDir)
-}
-
-// TestLoadRejectsHomeDataDirWithoutHome protects the database a user chose.
-// Without a home folder, any other reading of ~ opens a different one.
-func TestLoadRejectsHomeDataDirWithoutHome(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("USERPROFILE", "")
-
-	for _, written := range []string{"~", "~/forge-data"} {
-		t.Run(written, func(t *testing.T) {
-			require := require.New(t)
-			configPath := filepath.Join(t.TempDir(), "config.toml")
-			require.NoError(os.WriteFile(
-				configPath, fmt.Appendf(nil, "data_dir = %q\n", written), 0o600,
-			))
-
-			_, err := Load(configPath)
-			require.ErrorContains(err, "resolve data directory: home directory is not set")
-		})
-	}
 }

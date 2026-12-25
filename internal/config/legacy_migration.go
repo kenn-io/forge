@@ -124,22 +124,19 @@ func legacyDatabaseDirectories(configPath string) (string, string, error) {
 			return "", "", err
 		}
 		if os.Getenv("KENN_FORGE_HOME") == "" && filepath.Clean(configPath) == filepath.Clean(DefaultConfigPath()) {
+			exists, err := legacyDatabaseExists(dataDir)
+			if err != nil || exists {
+				return dataDir, dataDir, err
+			}
 			oldDefault := legacyDefaultHome()
-			// An empty dataDir has no configured folder to take a database from.
-			if dataDir != "" {
-				exists, err := legacyDatabaseExists(dataDir)
+			legacyDataDir, mapped := legacyDataDirectory(dataDir, oldDefault)
+			if mapped && filepath.Clean(legacyDataDir) != filepath.Clean(dataDir) {
+				exists, err = legacyDatabaseExists(legacyDataDir)
 				if err != nil || exists {
-					return dataDir, dataDir, err
-				}
-				legacyDataDir, mapped := legacyDataDirectory(dataDir, oldDefault)
-				if mapped && filepath.Clean(legacyDataDir) != filepath.Clean(dataDir) {
-					exists, err = legacyDatabaseExists(legacyDataDir)
-					if err != nil || exists {
-						return legacyDataDir, dataDir, err
-					}
+					return legacyDataDir, dataDir, err
 				}
 			}
-			exists, err := legacyDatabaseExists(oldDefault)
+			exists, err = legacyDatabaseExists(oldDefault)
 			if err != nil || exists {
 				return oldDefault, dataDir, err
 			}
@@ -155,11 +152,12 @@ func legacyDatabaseDirectories(configPath string) (string, string, error) {
 }
 
 func legacyDataDirectory(dataDir, oldDefault string) (string, bool) {
-	home, homeErr := CanonicalDataDir(DefaultDataDir())
-	dataDir, dirErr := CanonicalDataDir(dataDir)
-	relative, err := filepath.Rel(home, dataDir)
-	if errors.Join(homeErr, dirErr, err) != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+	relative, err := filepath.Rel(DefaultDataDir(), dataDir)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", false
+	}
+	if relative == "." {
+		return oldDefault, true
 	}
 	return filepath.Join(oldDefault, relative), true
 }
@@ -188,11 +186,6 @@ func configuredDataDir(configPath string) (string, error) {
 	}
 	dataDir, _, err := resolveFileDataDir(configPath, raw.DataDir)
 	if err != nil {
-		// A valid override replaces a folder that cannot resolve, as in
-		// decodeConfig; "" tells the caller there is no configured folder.
-		if override, overrideErr := effectiveLegacyDatabaseDestination(""); overrideErr == nil && override != "" {
-			return "", nil
-		}
 		return "", err
 	}
 	if dataDir == "" {

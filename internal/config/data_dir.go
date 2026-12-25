@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"go.kenn.io/forge/internal/pathidentity"
 )
@@ -14,11 +13,11 @@ import (
 // configPath: ~ is the user's home, and a relative path starts at the config
 // file's folder. relative reports the latter. A path from the root of no named
 // drive (Windows) is on the config file's drive; a drive without a full path is
-// an error. A linked config file resolves to its target first, so every spelling
-// of its path reaches one data directory.
+// an error. A linked config file resolves to its target first, so the link and
+// the target reach one data directory.
 func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
 	// ToSlash lets ~\ name home on Windows, where \ separates path parts.
-	expanded, err := ExpandTilde(filepath.ToSlash(strings.TrimSpace(written)))
+	expanded, err := ExpandTilde(filepath.ToSlash(written))
 	if err != nil {
 		return "", false, fmt.Errorf("resolve data directory: %w", err)
 	}
@@ -32,8 +31,10 @@ func resolveFileDataDir(configPath, written string) (dataDir string, relative bo
 	if filepath.VolumeName(expanded) != "" {
 		return "", false, fmt.Errorf("resolve data directory: %q needs a full path", written)
 	}
-	if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
-		configPath = resolved
+	if info, err := os.Lstat(configPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
+			configPath = resolved
+		}
 	}
 	configDir, err := filepath.Abs(filepath.Dir(configPath))
 	if err != nil {

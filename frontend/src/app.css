@@ -526,6 +526,10 @@ a:hover {
   padding-left: 1.5em;
   margin-bottom: 0.5em;
 }
+/* kit-ui's Markdown leaves task items unclassed; the checkbox replaces the bullet. */
+.markdown-body li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
+  list-style: none;
+}
 .markdown-body blockquote {
   border-left: 3px solid var(--border-default);
   padding-left: 10px;

@@ -11,12 +11,15 @@ import {
 } from "./markdown.js";
 
 describe("renderMarkdown kenn addresses", () => {
-  it.each(["See kenn://notes/abc.", "[note](kenn://notes/abc)"])("stay unlinked: %s", async (source) => {
-    const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+  it.each(["See kenn://notes/abc.", "[note](kenn://notes/abc)", "[note](kenn://a:x)"])(
+    "stay unlinked: %s",
+    async (source) => {
+      const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
 
-    expect(await renderMarkdown(source, repo)).not.toContain("<a");
-    expect(renderMarkdownSync(source, repo)).not.toContain("<a");
-  });
+      expect(await renderMarkdown(source, repo)).not.toContain("<a");
+      expect(renderMarkdownSync(source, repo)).not.toContain("<a");
+    },
+  );
 
   it.each(["kenn:", "&#9;kenn:", "&#32;KENN:"])("leaves a hand-written kenn link unclickable: %j", async (scheme) => {
     const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };

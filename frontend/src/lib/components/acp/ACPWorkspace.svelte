@@ -890,8 +890,9 @@
   .messages > :global(.request) { align-self: flex-start; width: 100%; max-width: 36rem; }
   .messages > :global(.request--question), .messages > :global(.request--details) { max-width: none; }
   .permission { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-  /* The card supplies the indent that a tool row's details bring along. */
+  /* The card supplies the spacing that a tool row's details bring along. */
   .permission :global(.details) { padding: 0; }
+  .permission :global(.details .kit-disclosure--plain > .kit-disclosure__content) { padding-bottom: 0; }
   .permission-title { margin: 0; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
   .permission-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   /* Block axis only: the shared column rule above centers errors with

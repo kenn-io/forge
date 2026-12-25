@@ -213,7 +213,6 @@ func (a *ACP) publishedPermissionsLocked() []ACPPermission {
 		}
 		call := a.state.Messages[index]
 		permission.Title = cmp.Or(permission.Title, call.Text)
-		permission.Kind = cmp.Or(permission.Kind, call.Kind)
 		permission.RawInput = cmp.Or(permission.RawInput, call.RawInput)
 		if len(permission.ToolContent) == 0 {
 			permission.ToolContent = withoutTerminalContent(call.ToolContent)

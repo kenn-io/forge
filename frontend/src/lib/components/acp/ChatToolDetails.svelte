@@ -144,16 +144,16 @@
     font-size: var(--font-size-xs);
     line-height: 1.5;
   }
+  /* The sign keeps its own column, so wrapped code starts beside it. */
   .diff li {
-    display: block;
+    display: grid;
+    grid-template-columns: 1.5ch minmax(0, 1fr);
     padding: 0 var(--space-4);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--text-primary);
   }
   .diff .sign {
-    display: inline-block;
-    width: 1.5ch;
     color: var(--text-muted);
     user-select: none;
   }

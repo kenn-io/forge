@@ -254,7 +254,6 @@ type ACPPermission struct {
 	Options []ACPPermissionOption `json:"options"`
 	// Tool call details. Published state fills what the request left out from
 	// the transcript's entry for the call.
-	Kind        string            `json:"kind,omitempty"`
 	ToolContent []ACPToolContent  `json:"toolContent,omitempty"`
 	Locations   []ACPToolLocation `json:"locations,omitempty"`
 	RawInput    string            `json:"rawInput,omitempty"`

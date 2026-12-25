@@ -350,8 +350,8 @@ func (a *ACP) RequestPermission(ctx context.Context, params acpsdk.RequestPermis
 	}
 	permission := ACPPermission{
 		ID: a.newRequestIDLocked("p"), toolCallID: string(params.ToolCall.ToolCallId),
-		Kind: string(deref(params.ToolCall.Kind)), ToolContent: acpToolContent(params.ToolCall.Content),
-		Locations: acpToolLocations(params.ToolCall.Locations), RawInput: acpRawJSON(params.ToolCall.RawInput),
+		ToolContent: acpToolContent(params.ToolCall.Content),
+		Locations:   acpToolLocations(params.ToolCall.Locations), RawInput: acpRawJSON(params.ToolCall.RawInput),
 	}
 	if params.ToolCall.Title != nil {
 		permission.Title = *params.ToolCall.Title

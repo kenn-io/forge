@@ -130,8 +130,6 @@ components:
       properties:
         id:
           type: string
-        kind:
-          type: string
         locations:
           items:
             $ref: "#/components/schemas/ACPToolLocation"

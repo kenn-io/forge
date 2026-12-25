@@ -71919,7 +71919,6 @@ type ACPElicitationSchema struct {
 
 type ACPPermission struct {
 	ID          string                `json:"id"`
-	Kind        *string               `json:"kind,omitempty"`
 	Locations   []ACPToolLocation     `json:"locations,omitempty"`
 	Options     []ACPPermissionOption `json:"options"`
 	RawInput    *string               `json:"rawInput,omitempty"`

@@ -7,7 +7,6 @@ import type { ACPToolLocation } from "./aCPToolLocation.ts";
 
 export interface ACPPermission {
   id: string;
-  kind?: string;
   locations?: ACPToolLocation[];
   options: ACPPermissionOption[];
   rawInput?: string;

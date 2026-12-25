@@ -77,6 +77,10 @@ async function push(state: Record<string, unknown>) {
   await tick();
 }
 
+function composerBox(): HTMLTextAreaElement | null {
+  return screen.queryByRole("textbox", { name: "Message agent" });
+}
+
 function sentCommands(): unknown[] {
   return socket.sent.map((frame) => JSON.parse(frame) as unknown);
 }
@@ -101,7 +105,6 @@ afterEach(async () => {
 });
 
 describe("ACPWorkspace unsent text", () => {
-  const composer = () => screen.getByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement;
   async function reopenChat(sessionKey: string) {
     cleanup();
     socket.options = undefined;
@@ -110,23 +113,34 @@ describe("ACPWorkspace unsent text", () => {
 
   it("is still there when the same chat is opened again", async () => {
     await openChat({}, { sessionKey: "chat-a" });
-    await fireEvent.input(composer(), { target: { value: "half typed" } });
+    await fireEvent.input(composerBox()!, { target: { value: "half typed" } });
 
     await reopenChat("chat-b");
-    expect(composer().value).toBe("");
+    expect(composerBox()!.value).toBe("");
 
     await reopenChat("chat-a");
-    expect(composer().value).toBe("half typed");
+    expect(composerBox()!.value).toBe("half typed");
   });
 
   it("is gone once sent", async () => {
     await openChat({}, { sessionKey: "chat-a" });
-    await fireEvent.input(composer(), { target: { value: "Review this change" } });
-    await fireEvent.keyDown(composer(), { key: "Enter" });
-    expect(sentCommands()).toContainEqual(expect.objectContaining({ type: "prompt", text: "Review this change" }));
+    await fireEvent.input(composerBox()!, { target: { value: "Review this change" } });
+    await fireEvent.keyDown(composerBox()!, { key: "Enter" });
+    const { id } = sentCommands()[0] as { id: string };
+    await push({ messages: [{ role: "user", text: "Review this change", submissionId: id }] });
 
     await reopenChat("chat-a");
-    expect(composer().value).toBe("");
+    expect(composerBox()!.value).toBe("");
+  });
+
+  it("keeps a prompt the agent has not accepted, ahead of the draft", async () => {
+    await openChat({}, { sessionKey: "chat-a" });
+    await fireEvent.input(composerBox()!, { target: { value: "Review this change" } });
+    await fireEvent.keyDown(composerBox()!, { key: "Enter" });
+    await fireEvent.input(composerBox()!, { target: { value: "half typed" } });
+
+    await reopenChat("chat-a");
+    expect(composerBox()!.value).toBe("Review this change\n\nhalf typed");
   });
 });
 
@@ -197,7 +211,6 @@ describe("ACPWorkspace final transcript", () => {
   });
 
   describe("when the host cannot reload the chat", () => {
-    const composerBox = () => screen.queryByRole("textbox", { name: "Message agent" }) as HTMLTextAreaElement | null;
     async function failToConnect(message: string) {
       socket.options!.onMessage(JSON.stringify({ commandError: message, command: "connect", id: "" }));
       socket.options!.onDisconnected?.();

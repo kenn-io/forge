@@ -191,6 +191,9 @@ type Syncer struct {
 	// instead of being skipped by a silent 304. Keyed by
 	// "host/owner/name". Cleared on the next successful sync.
 	failedRepos sync.Map
+	// firstReads holds the ID of each repository in its first sync, which reads
+	// the details of all its pull requests together.
+	firstReads sync.Map
 	// nativeStackResults transfers per-repository preview confirmation from the
 	// index sync to the ordered completion hook without persisting run state.
 	nativeStackResults sync.Map // map[string]*GitHubNativeStackSyncResult

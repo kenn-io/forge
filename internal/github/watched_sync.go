@@ -288,7 +288,7 @@ func (s *Syncer) hotAndWarmOpenMRs(
 				refreshInterval = hotInterval
 			}
 		}
-		if !mergeRequestDetailDue(pr, now, refreshInterval) {
+		if !mergeRequestDetailDue(pr, now, refreshInterval) || !isHot && s.firstReadPending(pr) {
 			continue
 		}
 		repo, ok := repoByID[pr.RepoID]
@@ -320,6 +320,14 @@ func (s *Syncer) hotAndWarmOpenMRs(
 		})
 	}
 	return watched
+}
+
+// firstReadPending reports a pull request that its new repository's first sync
+// will read together with the others. Reading each alone costs many times the
+// requests.
+func (s *Syncer) firstReadPending(pr db.MergeRequest) bool {
+	_, reading := s.firstReads.Load(pr.RepoID)
+	return reading && pr.DetailFetchedAt == nil
 }
 
 func mergeRequestDetailDue(pr db.MergeRequest, now time.Time, interval time.Duration) bool {

@@ -46,7 +46,7 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 	observedRepo := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(ctx)
-	err := s.syncRepoResolving(repoCtx, repo, &observedRepo)
+	err := s.syncRepoResolving(repoCtx, repo, &observedRepo, nil)
 	if ctx.Err() == nil {
 		s.recordRepoSync(observedRepo.resolved, err)
 		if err == nil {
@@ -56,8 +56,17 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 	return err
 }
 
+// needsInitialClone reports whether the next sync of repo downloads it first.
+func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
+	return s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+}
+
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
-func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, observation *repoObservation) error {
+// A new repository calls afterFirstList, if set, once its open pull requests are
+// stored. An error from it ends the sync, and the next one reads the list again.
+func (s *Syncer) syncRepoResolving(
+	ctx context.Context, repo RepoRef, observation *repoObservation, afterFirstList func(context.Context) error,
+) error {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
@@ -101,7 +110,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, observatio
 			previousTip = tip
 		}
 	}
-	initialClone := s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+	initialClone := s.needsInitialClone(ctx, repo)
 	cloneFetchOK := false
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
@@ -116,13 +125,24 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, observatio
 
 	var syncErr error
 	if initialClone {
+		s.firstReads.Store(repoID, struct{}{})
+		defer s.firstReads.Delete(repoID)
 		listed := false
-		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) bool {
+		var pauseErr error
+		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
 			listed = true
-			s.publishInitialMRList(ctx, repo, repoID, mrs, requestedAt)
+			s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
+			if afterFirstList != nil {
+				if pauseErr = afterFirstList(ctx); pauseErr != nil {
+					return false, pauseErr
+				}
+			}
 			fetchClone()
-			return cloneFetchOK
+			return cloneFetchOK, nil
 		})
+		if pauseErr != nil {
+			return pauseErr
+		}
 		// Still clone if listing failed or the provider doesn't support PRs.
 		if !listed {
 			fetchClone()

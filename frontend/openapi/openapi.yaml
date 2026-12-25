@@ -11974,7 +11974,6 @@ components:
       required:
         - interval
         - restart_required
-        - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false

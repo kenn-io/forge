@@ -67,6 +67,24 @@ describe("SyncBudgetSettings", () => {
     expect(mockRefreshRateLimits).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves the field empty until a budget is set", async () => {
+    const { budget_per_hour: _, ...unset } = initial;
+    mockPersistSettings.mockReturnValue(Effect.succeed(makeStartupSnapshot({ sync: initial })));
+    const { input } = renderSettings({ sync: unset });
+    expect(input.value).toBe("");
+
+    await fireEvent.input(input, { target: { value: "2500" } });
+    await fireEvent.input(input, { target: { value: "" } });
+    await fireEvent.blur(input);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mockPersistSettings).not.toHaveBeenCalled();
+
+    await fireEvent.input(input, { target: { value: "2500" } });
+    await fireEvent.blur(input);
+    await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledOnce());
+    expect(mockPersistSettings.mock.calls[0]![0]()).toEqual({ sync: { budget_per_hour: 2500 } });
+  });
+
   it.each(["49", "15001", ""])("rejects %j without sending a request", async (value) => {
     const { input } = renderSettings();
 

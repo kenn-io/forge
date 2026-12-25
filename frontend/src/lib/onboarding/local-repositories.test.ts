@@ -82,19 +82,16 @@ describe("local repositories", () => {
     expect(paths).toEqual(["/code/a", "/code/b", "/code/b"]);
   });
 
-  it.each([".", "repo", "../repo", "C:repo"])(
-    "rejects relative path %s before registration",
-    async (path) => {
-      const local = new LocalRepositories();
-      local.draft = path;
-      const workflow = { acceptRegisterExisting: vi.fn(), acceptClone: vi.fn(), forgetProject: () => Effect.void };
-      expect(
-        await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow))),
-      ).toBe(false);
-      expect(local.rows[0]?.error).toBe("Enter an absolute repository path.");
-      expect(workflow.acceptRegisterExisting).not.toHaveBeenCalled();
-    },
-  );
+  it.each([".", "repo", "../repo", "C:repo"])("rejects relative path %s before registration", async (path) => {
+    const local = new LocalRepositories();
+    local.draft = path;
+    const workflow = { acceptRegisterExisting: vi.fn(), acceptClone: vi.fn(), forgetProject: () => Effect.void };
+    expect(await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)))).toBe(
+      false,
+    );
+    expect(local.rows[0]?.error).toBe("Enter an absolute repository path.");
+    expect(workflow.acceptRegisterExisting).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["/code/repo", "/code/repo"],

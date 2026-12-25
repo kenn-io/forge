@@ -69,7 +69,7 @@ func (m *Manager) workspaceRemovalRepository(
 	if err != nil || !ok {
 		return "", false, err
 	}
-	commonDir, err := worktreeCommonGitDir(ctx, gitDir)
+	commonDir, err := worktreegit.CommonDir(ctx, gitDir)
 	if err != nil {
 		return "", false, err
 	}

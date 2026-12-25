@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-)
-
-// ErrNoUpstream means the branch names no remote branch to sync with.
+) // ErrNoUpstream means the branch names no remote branch to sync with.
 var ErrNoUpstream = errors.New("worktree branch has no upstream")
 
 // Upstream is the remote branch that a local branch tracks.
@@ -62,4 +60,52 @@ func UpstreamOf(ctx context.Context, dir, branch string) (Upstream, error) {
 		)
 	}
 	return upstream, nil
+}
+
+// UpstreamState is what a branch is configured to track.
+type UpstreamState struct {
+	BranchName  string
+	RemoteName  string
+	RemoteURL   string
+	HasTracking bool
+}
+
+// BranchName returns the checked-out branch, or empty for a detached HEAD.
+func BranchName(
+	ctx context.Context,
+	dir string,
+) (string, error) {
+	out, err := UncappedOutput(ctx, dir, "branch", "--show-current")
+	if err != nil {
+		return "", fmt.Errorf("git branch --show-current: %w", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// ReadUpstreamState returns a state without tracking when branch has no upstream
+// or tracks another local branch.
+func ReadUpstreamState(
+	ctx context.Context,
+	dir, branch string,
+) (UpstreamState, error) {
+	state := UpstreamState{}
+	remoteName, remoteErr := ConfigValue(
+		ctx, dir, "branch."+branch+".remote",
+	)
+	mergeRef, mergeErr := ConfigValue(
+		ctx, dir, "branch."+branch+".merge",
+	)
+	// Git uses "." when the upstream is another local branch.
+	if remoteErr == nil && mergeErr == nil && remoteName != "." {
+		state.HasTracking = true
+		state.RemoteName = remoteName
+		state.BranchName = strings.TrimPrefix(mergeRef, "refs/heads/")
+		remoteURL, err := RemoteURL(ctx, dir, remoteName)
+		if err != nil {
+			return state, fmt.Errorf("git remote get-url %q: %w", remoteName, err)
+		}
+		state.RemoteURL = remoteURL
+		return state, nil
+	}
+	return state, nil
 }

@@ -60,103 +60,6 @@ func staticBaseResolver(path string) WorktreeBasePathResolver {
 	}
 }
 
-func seedRepo(
-	t *testing.T, d *db.DB,
-	host, owner, name string,
-) int64 {
-	t.Helper()
-	identity := db.GitHubRepoIdentity(host, owner, name)
-	identity.Key = platform.RepositoryIDKey(testRepoID(owner, name))
-	id, err := reposeed.Seed(
-		t.Context(), d, identity,
-	)
-	require.NoError(t, err)
-	return id
-}
-
-// testRepoID is the provider repository ID seedRepo assigns to owner/name.
-func testRepoID(owner, name string) int64 {
-	return reposeed.SyntheticID(db.GitHubRepoIdentity("github.com", owner, name))
-}
-
-func seedMR(
-	t *testing.T, d *db.DB,
-	repoID int64, number int, headBranch string,
-) {
-	t.Helper()
-	repo, err := d.GetRepoByID(t.Context(), repoID)
-	require.NoError(t, err)
-	require.NotNil(t, repo)
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	mr := &db.MergeRequest{
-		RepoID:           repoID,
-		PlatformID:       repoID*10000 + int64(number),
-		Number:           number,
-		Title:            "Test PR",
-		Author:           "author",
-		State:            "open",
-		HeadBranch:       headBranch,
-		HeadRepoCloneURL: "https://" + repo.PlatformHost + "/" + repo.Owner + "/" + repo.Name + ".git",
-		BaseBranch:       "main",
-		CreatedAt:        now,
-		UpdatedAt:        now,
-		LastActivityAt:   now,
-	}
-	_, err = d.UpsertMergeRequest(t.Context(), mr)
-	require.NoError(t, err)
-}
-
-func seedMRWithHeadRepo(
-	t *testing.T, d *db.DB,
-	repoID int64, number int,
-	headBranch, cloneURL string,
-) {
-	t.Helper()
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	mr := &db.MergeRequest{
-		RepoID:           repoID,
-		PlatformID:       repoID*10000 + int64(number),
-		Number:           number,
-		Title:            "PR with head repo",
-		Author:           "contributor",
-		State:            "open",
-		HeadBranch:       headBranch,
-		BaseBranch:       "main",
-		HeadRepoCloneURL: cloneURL,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-		LastActivityAt:   now,
-	}
-	_, err := d.UpsertMergeRequest(t.Context(), mr)
-	require.NoError(t, err)
-}
-
-func pullLaunchSpecForWorkspace(
-	ws *Workspace, headRepoKind, headRepoCloneURL string,
-) *WorkspaceLaunchSpec {
-	issuedAt := time.Now().UTC()
-	return &WorkspaceLaunchSpec{
-		Version: WorkspaceLaunchSpecVersion,
-		Repository: WorkspaceLaunchRepository{
-			Provider: ws.Platform, PlatformHost: ws.PlatformHost,
-			Key: platform.RepositoryIDKey(1023), Owner: firstNonEmpty(ws.RepoOwner, "acme"),
-			Name: firstNonEmpty(ws.RepoName, "widget"),
-			CloneURL: "https://" + ws.PlatformHost + "/" +
-				firstNonEmpty(ws.RepoOwner, "acme") + "/" +
-				firstNonEmpty(ws.RepoName, "widget") + ".git",
-			DefaultBranch: "main",
-		},
-		ItemType: ws.ItemType, ItemNumber: ws.ItemNumber,
-		ItemKey: strconv.Itoa(ws.ItemNumber), GitHeadRef: ws.GitHeadRef,
-		Pull: &WorkspaceLaunchPull{
-			HeadBranch: ws.GitHeadRef, HeadRepoKind: headRepoKind,
-			HeadRepoCloneURL: headRepoCloneURL, SnapshotRevision: 1,
-		},
-		SourceVisible: true, IssuedAt: issuedAt,
-		SourceVisibleUntil: issuedAt.Add(WorkspaceLaunchSpecVisibilityLease),
-	}
-}
-
 func recordRuntimeTmuxSessionForTest(
 	t *testing.T,
 	d *db.DB,
@@ -190,10 +93,10 @@ func TestCreate(t *testing.T) {
 	ctx := t.Context()
 	wtDir := t.TempDir()
 
-	repoID := seedRepo(
+	repoID := reposeed.GitHubRepo(
 		t, d, "github.com", "acme", "widget",
 	)
-	seedMR(t, d, repoID, 42, "feature/thing")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 
@@ -257,8 +160,8 @@ func TestWorkspaceSummaryCacheDoesNotResurrectDeletedWorkspace(t *testing.T) {
 	assert := assert.New(t)
 	ctx := t.Context()
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 7, "feature/cache-workspace")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 7, "feature/cache-workspace")
 	mgr := newTestManager(t, d, t.TempDir())
 
 	ws, err := mgr.Create(ctx, "github", "github.com", "acme", "widget", 7)
@@ -355,7 +258,7 @@ func TestCreatePRHeadRepoClassification(t *testing.T) {
 				RepoPath:     owner + "/" + repoName,
 			})
 			require.NoError(err)
-			seedMRWithHeadRepo(
+			reposeed.PullRequestFrom(
 				t, d, repoID, tt.number, tt.headBranch, tt.headRepoURL,
 			)
 
@@ -414,8 +317,8 @@ func TestRefreshWorkspaceHeadRepo(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			d := openTestDB(t)
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
-			seedMRWithHeadRepo(t, d, repoID, 42, "feature/thing", tt.cloneURL)
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+			reposeed.PullRequestFrom(t, d, repoID, 42, "feature/thing", tt.cloneURL)
 			ws := &Workspace{
 				Platform:     "github",
 				PlatformHost: "github.com",
@@ -490,7 +393,7 @@ func TestRefreshWorkspaceHeadRepoFollowsStableRepositoryAfterRename(
 	})
 	require.NoError(err)
 	oldSameRepoURL := "https://gitlab.com/old-group/old-name.git"
-	seedMRWithHeadRepo(t, d, repoID, 42, "feature/thing", oldSameRepoURL)
+	reposeed.PullRequestFrom(t, d, repoID, 42, "feature/thing", oldSameRepoURL)
 	ws := &Workspace{
 		ID:           "ws-renamed-repo",
 		Platform:     "gitlab",
@@ -543,7 +446,7 @@ func TestRefreshWorkspaceHeadRepoRejectsReplacementAtInactiveRepositoryRoute(
 	)
 	require.NoError(err)
 	require.NotNil(original)
-	seedMRWithHeadRepo(
+	reposeed.PullRequestFrom(
 		t, database, original.Repository.ID, 42, "feature/original",
 		"https://github.com/acme/widget.git",
 	)
@@ -569,7 +472,7 @@ func TestRefreshWorkspaceHeadRepoRejectsReplacementAtInactiveRepositoryRoute(
 	)
 	require.NoError(err)
 	require.NotNil(replacement)
-	seedMRWithHeadRepo(
+	reposeed.PullRequestFrom(
 		t, database, replacement.Repository.ID, 42, "feature/replacement",
 		"https://github.com/contributor/widget.git",
 	)
@@ -609,8 +512,8 @@ func TestRefreshWorkspaceHeadRepoRejectsLegacyWorkspaceWhenRouteAppearsLater(t *
 		ErrWorkspaceRepositoryUnresolved,
 	)
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequestFrom(
 		t, d, repoID, ws.ItemNumber, ws.GitHeadRef, forkURL,
 	)
 
@@ -629,8 +532,8 @@ func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRevisionChange(t *testing.T
 	assert := assert.New(t)
 	require := require.New(t)
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequestFrom(
 		t,
 		d,
 		repoID,
@@ -698,8 +601,8 @@ func TestRefreshWorkspaceHeadRepoSnapshotRetriesAfterRemoval(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
 	ctx := t.Context()
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMRWithHeadRepo(
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequestFrom(
 		t,
 		d,
 		repoID,
@@ -794,8 +697,8 @@ func TestCreateIssueDefaultBranchSluggified(t *testing.T) {
 
 			d := openTestDB(t)
 			ctx := t.Context()
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
-			seedIssue(t, d, repoID, 7, tt.title)
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+			reposeed.Issue(t, d, repoID, 7, tt.title)
 
 			mgr := newTestManager(t, d, t.TempDir())
 			mgr.SetIssueBranchSlugEnabled(tt.slugStyle)
@@ -820,8 +723,8 @@ func TestCreateIssueExplicitGitHeadRefBypassesSlug(t *testing.T) {
 
 	d := openTestDB(t)
 	ctx := t.Context()
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedIssue(t, d, repoID, 7, "Add foo to bar")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "Add foo to bar")
 
 	mgr := newTestManager(t, d, t.TempDir())
 
@@ -841,7 +744,7 @@ func TestCreateKataTaskDoesNotRequireProviderIssue(t *testing.T) {
 
 	d := openTestDB(t)
 	ctx := t.Context()
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	metadata := db.WorkspaceKataMetadata{
@@ -886,7 +789,7 @@ func TestCreateKataTaskNormalizesRelativeWorktreeDir(t *testing.T) {
 
 	d := openTestDB(t)
 	ctx := t.Context()
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 
 	mgr := newTestManager(t, d, "relative-worktrees")
 	metadata := db.WorkspaceKataMetadata{
@@ -918,7 +821,7 @@ func TestCreateKataTaskScopesItemKeyByDaemonAndProject(t *testing.T) {
 
 	d := openTestDB(t)
 	ctx := t.Context()
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	first := db.WorkspaceKataMetadata{
@@ -958,8 +861,8 @@ func TestCreateIssueReuseLocalBaseBranchCheckedOutReturnsConflict(t *testing.T) 
 	localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
 	d := openTestDB(t)
 	ctx := t.Context()
-	repoID := seedRepo(t, d, host, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, host, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
 	runWorkspaceTestGit(
@@ -994,8 +897,8 @@ func TestCreateIssueRecoversExpectedExistingDirectory(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/base",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
 	expectedPath := filepath.Join(
@@ -1061,8 +964,8 @@ func TestIssueWorkspaceBranchDoesNotCollideWithRecoveryState(t *testing.T) {
 			localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 				t, "feature/base",
 			)
-			repoID := seedRepo(t, d, platformHost, "acme", "widget")
-			seedIssue(t, d, repoID, 7, "")
+			repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+			reposeed.Issue(t, d, repoID, 7, "")
 
 			const branch = "__kenn_forge_recovery_pending__"
 			expectedPath := filepath.Join(
@@ -1173,8 +1076,8 @@ func TestCreateIssueRecoveryRejectsInvalidExpectedDirectory(t *testing.T) {
 			localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 				t, "feature/base",
 			)
-			repoID := seedRepo(t, d, platformHost, "acme", "widget")
-			seedIssue(t, d, repoID, 7, "")
+			repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+			reposeed.Issue(t, d, repoID, 7, "")
 			const branch = "kenn-forge/issue-7"
 			expectedPath := filepath.Join(
 				worktreeRoot, "github", platformHost, "acme", "widget",
@@ -1220,12 +1123,12 @@ func TestCreateIssueRecoveryRejectsManagedCloneWithWrongOrigin(t *testing.T) {
 		name   = "widget"
 		branch = "kenn-forge/issue-7"
 	)
-	repoID := seedRepo(t, d, host, owner, name)
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, host, owner, name)
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	clones := gitclone.New(t.TempDir(), nil)
 	cloneDir, err := clones.ClonePathForContext(
-		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID("acme", "widget"))}),
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))}),
 		"github", host, owner, name,
 	)
 	require.NoError(err)
@@ -1273,8 +1176,8 @@ func TestSetupRecoveryRejectsManagedCloneWhoseOriginChanged(t *testing.T) {
 		name   = "widget"
 		branch = "kenn-forge/issue-7"
 	)
-	repoID := seedRepo(t, d, host, owner, name)
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, host, owner, name)
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	mgr := newTestManager(t, d, worktreeRoot)
 	ws, err := mgr.CreateIssue(
@@ -1286,7 +1189,7 @@ func TestSetupRecoveryRejectsManagedCloneWhoseOriginChanged(t *testing.T) {
 
 	clones := gitclone.New(t.TempDir(), nil)
 	cloneDir, err := clones.ClonePathForContext(
-		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID("acme", "widget"))}),
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))}),
 		"github", host, owner, name,
 	)
 	require.NoError(err)
@@ -1332,7 +1235,7 @@ func TestSetupReusesIdentityManagedCloneAfterRepositoryRename(t *testing.T) {
 			require.NoError(os.Symlink(remote, renamedRemote))
 			oldRemoteURL := "http://" + platformHost + "/acme/widget.git"
 			newRemoteURL := "http://" + platformHost + "/acme/renamed.git"
-			repoID := seedRepo(t, database, platformHost, "acme", "widget")
+			repoID := reposeed.GitHubRepo(t, database, platformHost, "acme", "widget")
 			require.NoError(database.UpdateRepoProviderObservation(
 				t.Context(), repoID, db.RepoProviderMetadata{
 					CloneURL: oldRemoteURL, DefaultBranch: "main",
@@ -1341,7 +1244,7 @@ func TestSetupReusesIdentityManagedCloneAfterRepositoryRename(t *testing.T) {
 
 			spec := launchSpecForTest()
 			spec.Repository.PlatformHost = platformHost
-			spec.Repository.Key = platform.RepositoryIDKey(testRepoID("acme", "widget"))
+			spec.Repository.Key = platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))
 			spec.Repository.CloneURL = oldRemoteURL
 			manager := newWorkspaceTestManager(t, database, worktreeRoot)
 			manager.SetTmuxCommand([]string{"/usr/bin/true"})
@@ -1409,7 +1312,7 @@ func TestSetupReusesIdentityManagedCloneAfterRepositoryRename(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(persisted)
 			require.Equal("ready", persisted.Status)
-			commonDir, err := worktreeCommonGitDir(t.Context(), workspace.WorktreePath)
+			commonDir, err := worktreegit.CommonDir(t.Context(), workspace.WorktreePath)
 			require.NoError(err)
 			canonicalOldClone, err := canonicalFilesystemPath(oldClone)
 			require.NoError(err)
@@ -1483,8 +1386,8 @@ func TestCreateIssueReportsRecoverableDirectoryBranch(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/base",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "renamed issue title")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "renamed issue title")
 
 	const existingBranch = "kenn-forge/issue-7-original-title"
 	expectedPath := filepath.Join(
@@ -1525,8 +1428,8 @@ func TestSetupDirectoryRecoveryNeverCreatesReplacement(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/base",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
 	expectedPath := filepath.Join(
@@ -1580,8 +1483,8 @@ func TestRetryDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/base",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
 	expectedPath := filepath.Join(
@@ -1640,8 +1543,8 @@ func TestDeletePendingDirectoryRecoveryPreservesExistingWorktree(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/base",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
 	expectedPath := filepath.Join(
@@ -1715,10 +1618,10 @@ func TestCreateDuplicate(t *testing.T) {
 	ctx := t.Context()
 	wtDir := t.TempDir()
 
-	repoID := seedRepo(
+	repoID := reposeed.GitHubRepo(
 		t, d, "github.com", "acme", "widget",
 	)
-	seedMR(t, d, repoID, 42, "feature/thing")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 
@@ -1741,7 +1644,7 @@ func TestCreateMRNotSynced(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
 
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 
 	mgr := newTestManager(t, d, t.TempDir())
 
@@ -1759,10 +1662,10 @@ func TestSetupFailurePersistsStatusWhenContextCanceled(t *testing.T) {
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
-	repoID := seedRepo(
+	repoID := reposeed.GitHubRepo(
 		t, d, "github.com", "acme", "widget",
 	)
-	seedMR(t, d, repoID, 42, "feature/thing")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 	ws, err := mgr.Create(
@@ -1813,8 +1716,8 @@ func TestSetupUsesConfiguredWorktreeBasePath(t *testing.T) {
 		filepath.Join(binDir, "roborev"), []byte("#!/bin/sh\nexit 99\n"),
 	))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -1841,7 +1744,7 @@ func TestSetupUsesConfiguredWorktreeBasePath(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(listOutput, "worktree "+canonicalWorktreePath)
 
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	sourceSHA := strings.TrimSpace(string(runWorkspaceTestGit(
 		t, localRepo, "rev-parse", "refs/remotes/origin/feature/thing",
@@ -1863,8 +1766,8 @@ func TestSetupCreatesPRWorktreeFromForkStyleWorktreeBase(t *testing.T) {
 	localRepo, _, platformHost := setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{tmuxScript})
@@ -1883,7 +1786,7 @@ func TestSetupCreatesPRWorktreeFromForkStyleWorktreeBase(t *testing.T) {
 	_, exists, err := worktreegit.RefSHA(t.Context(), localRepo, trackingRef)
 	require.NoError(err)
 	assert.True(exists)
-	remote, err := gitConfigValue(
+	remote, err := worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch.feature/thing.remote",
 	)
 	require.NoError(err)
@@ -1918,7 +1821,7 @@ func TestSetupWithOptionsKeepsWorkspaceUsableAfterRoborevFailure(t *testing.T) {
 				t, "feature/source",
 			)
 			remote := "http://" + platformHost + "/acme/widget.git"
-			repoID := seedRepo(t, d, platformHost, "acme", "widget")
+			repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 			require.NoError(d.UpdateRepoProviderObservation(
 				ctx, repoID, db.RepoProviderMetadata{
 					CloneURL:      remote,
@@ -1927,7 +1830,7 @@ func TestSetupWithOptionsKeepsWorkspaceUsableAfterRoborevFailure(t *testing.T) {
 			))
 
 			clones := gitclone.New(t.TempDir(), nil)
-			cloneCtx := gitclone.WithRepositoryIdentity(ctx, platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID("acme", "widget"))})
+			cloneCtx := gitclone.WithRepositoryIdentity(ctx, platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))})
 			require.NoError(clones.EnsureClone(
 				cloneCtx, "github", platformHost, "acme", "widget", remote,
 			))
@@ -1976,7 +1879,7 @@ fi
 				if tt.deactivateRepo {
 					_, deactivateErr := d.DeactivateRepository(ctx, platform.RepositoryIdentity{
 						Provider: "github", PlatformHost: platformHost,
-						Key: platform.RepositoryIDKey(testRepoID("acme", "widget")),
+						Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget")),
 					})
 					assert.NoError(deactivateErr)
 				}
@@ -2171,8 +2074,8 @@ func TestSetupReusesExistingWorkspaceWorktree(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, tmuxRecord := writeRecorderScript(t)
 
@@ -2227,8 +2130,8 @@ func TestReuseExistingWorkspaceWorktreeRechecksSymlinkAfterLock(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
@@ -2305,8 +2208,8 @@ func TestSetupReusesExistingUniquifiedSyntheticPRWorktree(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -2341,8 +2244,8 @@ func TestSetupDoesNotReuseUnconfiguredMatchingOriginWorktree(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -2379,8 +2282,8 @@ func TestSetupRejectsExistingLocalBaseWorktreeWithExecutableConfig(t *testing.T)
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -2423,8 +2326,8 @@ func TestSetupRejectsExistingSyntheticPRWorktreeOnStaleHead(t *testing.T) {
 	localRepo, remote, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -2480,8 +2383,8 @@ func TestSetupReusesExistingLocalBasePRHeadBranchWithoutManagingIt(t *testing.T)
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -2524,8 +2427,8 @@ func TestSetupRejectsOrphanedWorkspacePathBeforeCreatingBranches(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
@@ -2570,8 +2473,8 @@ func TestSetupRejectsExistingPRWorktreeOnUnexpectedBranch(t *testing.T) {
 	localRepo, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, "feature/thing",
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	tmuxScript, _ := writeRecorderScript(t)
 
@@ -3151,7 +3054,7 @@ func TestCreateIssueUsesProviderQualifiedRepo(t *testing.T) {
 		Name:         "widget",
 	})
 	require.NoError(err)
-	seedIssue(t, d, gitlabRepoID, 7, "GitLab issue")
+	reposeed.Issue(t, d, gitlabRepoID, 7, "GitLab issue")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.CreateIssue(
@@ -3188,7 +3091,7 @@ func TestCreateIssueUsesProviderCloneURLForNamespacedManagedClone(t *testing.T) 
 			DefaultBranch: "main",
 		}, nil, nil,
 	))
-	seedIssue(t, d, repoID, 11, "GitLab issue")
+	reposeed.Issue(t, d, repoID, 11, "GitLab issue")
 
 	clones := gitclone.New(filepath.Join(t.TempDir(), "clones"), nil)
 	mgr := newTestManager(t, d, t.TempDir())
@@ -3241,7 +3144,7 @@ func TestCreateIssueClonesExplicitlyAllowedGiteaHTTPRemote(t *testing.T) {
 			DefaultBranch: "main",
 		}, nil, nil,
 	))
-	seedIssue(t, d, repoID, 11, "Gitea issue")
+	reposeed.Issue(t, d, repoID, 11, "Gitea issue")
 
 	clones := gitclone.New(filepath.Join(t.TempDir(), "clones"), nil)
 	clones.SetAllowInsecureHTTP("gitea", platformHost, true)
@@ -3274,7 +3177,7 @@ func TestBranchInspectionPartitionsManagedCloneByProviderIdentity(t *testing.T) 
 	d := openTestDB(t)
 	_, _, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
 	remote := "http://" + platformHost + "/acme/widget.git"
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
 
 	clones := gitclone.New(t.TempDir(), nil)
 	clones.SetAllowInsecureHTTP("github", platformHost, true)
@@ -3315,7 +3218,7 @@ func TestWorkspaceSetupRefreshesExistingClone(t *testing.T) {
 	t.Cleanup(server.Close)
 	parsed, err := url.Parse(server.URL)
 	require.NoError(err)
-	repoID := seedRepo(t, d, parsed.Host, "acme", "widget")
+	repoID := reposeed.GitHubRepo(t, d, parsed.Host, "acme", "widget")
 	require.NoError(d.UpdateRepoProviderObservation(ctx, repoID, db.RepoProviderMetadata{
 		CloneURL: server.URL + "/acme/widget.git", DefaultBranch: "main",
 	}, nil, nil))
@@ -3332,7 +3235,7 @@ func TestWorkspaceSetupRefreshesExistingClone(t *testing.T) {
 	require.NoError(err)
 	require.Positive(requests.Load())
 	cloneDir, err := clones.ClonePathForContext(
-		gitclone.WithRepositoryIdentity(ctx, platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID("acme", "widget"))}),
+		gitclone.WithRepositoryIdentity(ctx, platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))}),
 		"github", parsed.Host, "acme", "widget",
 	)
 	require.NoError(err)
@@ -3380,7 +3283,7 @@ func TestCreateUsesProviderQualifiedRepo(t *testing.T) {
 		Name:         "widget",
 	})
 	require.NoError(err)
-	seedMR(t, d, gitlabRepoID, 42, "feature/gitlab")
+	reposeed.PullRequest(t, d, gitlabRepoID, 42, "feature/gitlab")
 
 	mgr := newTestManager(t, d, worktreeDir)
 	ws, err := mgr.Create(
@@ -3415,17 +3318,17 @@ func TestSetupUsesManagedCloneForForkPRWithConfiguredWorktreeBasePath(t *testing
 		prNumber = 245
 		branch   = "fork/thing"
 	)
-	repoID := seedRepo(t, d, host, owner, name)
-	remote, pullSHA := setupRemoteForForkPRWorktreeTest(
+	repoID := reposeed.GitHubRepo(t, d, host, owner, name)
+	remote, pullSHA := gitfixture.ForkPullRemote(
 		t, branch, prNumber,
 	)
-	seedMRWithHeadRepo(
+	reposeed.PullRequestFrom(
 		t, d, repoID, prNumber, branch,
 		"https://github.com/acme/widget.git",
 	)
 	clones := gitclone.New(cloneBaseDir, nil)
 	cloneDir, err := clones.ClonePathForContext(
-		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(testRepoID("acme", "widget"))}),
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget"))}),
 		"github", host, owner, name,
 	)
 	require.NoError(err)
@@ -3470,7 +3373,7 @@ func TestSetupUsesManagedCloneForForkPRWithConfiguredWorktreeBasePath(t *testing
 	assert.Equal("ready", got.Status)
 	assert.Equal(branch, got.WorkspaceBranch)
 
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(pullSHA, headSHA)
 
@@ -3497,8 +3400,8 @@ func TestSetupFetchesConfiguredWorktreeBasePathBeforeAdd(t *testing.T) {
 	localRepo, remote, platformHost := setupHTTPWorktreeBaseForWorkspaceGitTest(
 		t, branch,
 	)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, branch)
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, branch)
 
 	remoteWork := filepath.Join(t.TempDir(), "remote-work")
 	runWorkspaceTestGit(t, t.TempDir(), "clone", remote, remoteWork)
@@ -3525,7 +3428,7 @@ func TestSetupFetchesConfiguredWorktreeBasePathBeforeAdd(t *testing.T) {
 	require.NoError(err)
 	require.NoError(mgr.Setup(t.Context(), ws))
 
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(expectedSHA, headSHA)
 }
@@ -3541,8 +3444,8 @@ func TestSetupRefreshesConfiguredWorktreeBaseOriginHead(t *testing.T) {
 		t, "feature/thing",
 	)
 	runWorkspaceTestGit(t, localRepo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedIssue(t, d, repoID, 7, "")
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.Issue(t, d, repoID, 7, "")
 
 	tmuxScript, _ := writeRecorderScript(t)
 	mgr := newTestManager(t, d, wtDir)
@@ -3626,8 +3529,8 @@ func TestAddAndRefreshPRWorktreeFastForwardLocalBaseBranch(t *testing.T) {
 	runWorkspaceTestGit(t, remote, "update-server-info")
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 968, branch)
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 968, branch)
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.Create(
 		t.Context(), "github", platformHost, "acme", "widget", 968,
@@ -3686,8 +3589,8 @@ func TestAddAndRefreshPRWorktreeRecoversForcePushedBaseAndFetchLocks(t *testing.
 	require.NoError(fetchWorkspaceBaseWithGit(t.Context(), runGitWithoutHooks, cloneDir, "origin", false))
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, platformHost, "acme", "widget")
-	seedMR(t, d, repoID, 42, branch)
+	repoID := reposeed.GitHubRepo(t, d, platformHost, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, branch)
 	mgr := newTestManager(t, d, t.TempDir())
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
@@ -3966,7 +3869,7 @@ func TestCleanupFindsMissingIdentityManagedWorktreeAfterRepositoryRename(t *test
 	database := openTestDB(t)
 	identity := db.RepoIdentity{
 		Platform: "github", PlatformHost: "github.com",
-		Key: platform.RepositoryIDKey(testRepoID("acme", "widget")), Owner: "acme", Name: "widget",
+		Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget")), Owner: "acme", Name: "widget",
 	}
 	entry, err := database.ObserveRepository(
 		t.Context(), identity,
@@ -4438,10 +4341,10 @@ func TestFailSetupUsesSinglePersistenceBudget(t *testing.T) {
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
-	repoID := seedRepo(
+	repoID := reposeed.GitHubRepo(
 		t, d, "github.com", "acme", "widget",
 	)
-	seedMR(t, d, repoID, 42, "feature/thing")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 	ws, err := mgr.Create(
@@ -4476,10 +4379,10 @@ func TestFailSetupRespectsParentDeadline(t *testing.T) {
 	d := openTestDB(t)
 	wtDir := t.TempDir()
 
-	repoID := seedRepo(
+	repoID := reposeed.GitHubRepo(
 		t, d, "github.com", "acme", "widget",
 	)
-	seedMR(t, d, repoID, 42, "feature/thing")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, wtDir)
 	ws, err := mgr.Create(
@@ -4592,7 +4495,7 @@ func TestAddWorktreeUsesFallbackWhenLocalBasePreferredBranchCheckedOut(t *testin
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(42), gotBranch)
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	originSHA := strings.TrimSpace(string(runWorkspaceTestGit(
 		t, localRepo, "rev-parse", "refs/remotes/origin/"+branch,
@@ -4628,7 +4531,7 @@ func TestAddWorktreeTracksSelectedLocalBaseRemote(t *testing.T) {
 			}, ws, workspaceGitFetchOptions{})
 			require.NoError(err)
 			assert.Equal(wantBranch, branch)
-			trackingRef, err := gitOutput(t.Context(), ws.WorktreePath,
+			trackingRef, err := worktreegit.UncappedOutput(t.Context(), ws.WorktreePath,
 				"rev-parse", "--symbolic-full-name", "@{upstream}")
 			require.NoError(err)
 			assert.Equal("refs/remotes/upstream/feature/thing", strings.TrimSpace(trackingRef))
@@ -4656,9 +4559,9 @@ func TestAddWorktreeFallbackBranchTracksPRHeadBranch(t *testing.T) {
 	// Point the local branch with the preferred name at a divergent
 	// commit so addPreferredWorktree rejects it and the synthetic
 	// fallback branch is used instead.
-	treeOut, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
+	treeOut, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
 	require.NoError(err)
-	divergentSHA, err := gitOutput(
+	divergentSHA, err := worktreegit.UncappedOutput(
 		t.Context(), cloneDir,
 		"commit-tree", strings.TrimSpace(treeOut),
 		"-p", headSHA, "-m", "divergent local branch",
@@ -4691,12 +4594,12 @@ func TestAddWorktreeFallbackBranchTracksPRHeadBranch(t *testing.T) {
 
 	require.NoError(err)
 	require.Equal(syntheticPRWorktreeBranch(prNumber), branch)
-	remote, err := gitConfigValue(
+	remote, err := worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch."+branch+".remote",
 	)
 	require.NoError(err, "fallback branch must track the PR head branch")
 	assert.Equal("origin", remote)
-	mergeRef, err := gitConfigValue(
+	mergeRef, err := worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch."+branch+".merge",
 	)
 	require.NoError(err)
@@ -4721,9 +4624,9 @@ func TestAddWorktreeFallbackRollsBackWhenTrackingProbeFails(t *testing.T) {
 	const prNumber = 47
 	const headBranch = "feature/probe-failure"
 	headSHA := configureSameRepoPRRefs(t, cloneDir, headBranch, prNumber)
-	treeOut, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
+	treeOut, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
 	require.NoError(err)
-	divergentSHA, err := gitOutput(t.Context(), cloneDir, "commit-tree", strings.TrimSpace(treeOut), "-p", headSHA, "-m", "divergent local branch")
+	divergentSHA, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "commit-tree", strings.TrimSpace(treeOut), "-p", headSHA, "-m", "divergent local branch")
 	require.NoError(err)
 	runWorkspaceTestGit(t, cloneDir, "update-ref", "refs/heads/"+headBranch, strings.TrimSpace(divergentSHA))
 	ws := &Workspace{
@@ -4769,7 +4672,7 @@ exec "$KENN_FORGE_TEST_REAL_GIT" "$@"
 	require.NoError(err)
 	require.FileExists(filepath.Join(fixture, "failed"), "the tracking probe must run after fallback creation")
 	require.Equal(syntheticPRWorktreeBranch(prNumber)+"-2", branch)
-	merge, err := gitConfigValue(t.Context(), ws.WorktreePath, "branch."+branch+".merge")
+	merge, err := worktreegit.ConfigValue(t.Context(), ws.WorktreePath, "branch."+branch+".merge")
 	require.NoError(err, "the successful attempt must still track the PR head")
 	require.Equal("refs/heads/"+headBranch, merge)
 	_, exists, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+syntheticPRWorktreeBranch(prNumber))
@@ -4930,9 +4833,9 @@ func divergentCommitForWorkspaceGitTest(
 	t *testing.T, cloneDir, parentSHA string,
 ) string {
 	t.Helper()
-	treeOut, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
+	treeOut, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
 	require.NoError(t, err)
-	sha, err := gitOutput(
+	sha, err := worktreegit.UncappedOutput(
 		t.Context(), cloneDir,
 		"commit-tree", strings.TrimSpace(treeOut),
 		"-p", parentSHA, "-m", "divergent local branch",
@@ -4990,7 +4893,7 @@ func TestAddWorktreeUniquifiesFallbackBranchWhenSyntheticNameTaken(t *testing.T)
 
 	require.NoError(err)
 	assert.Equal(takenBranch+"-2", branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 	// Neither pre-existing branch may be moved or deleted to make room.
@@ -5000,12 +4903,12 @@ func TestAddWorktreeUniquifiesFallbackBranchWhenSyntheticNameTaken(t *testing.T)
 		require.True(ok, "pre-existing branch %q must survive", existing)
 		assert.Equal(divergentSHA, sha)
 	}
-	remote, err := gitConfigValue(
+	remote, err := worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch."+branch+".remote",
 	)
 	require.NoError(err, "uniquified fallback branch must track the PR head branch")
 	assert.Equal("origin", remote)
-	mergeRef, err := gitConfigValue(
+	mergeRef, err := worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch."+branch+".merge",
 	)
 	require.NoError(err)
@@ -5068,7 +4971,7 @@ func TestAddWorktreeFallsBackToDetachedWorktreeWhenBranchNamesExhausted(
 	require.NoError(err)
 	// No managed branch: cleanup and delete must not remove anyone else's.
 	assert.Empty(branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 	current, err := worktreeCurrentBranch(t.Context(), ws.WorktreePath)
@@ -5101,8 +5004,8 @@ func TestAddWorktreeUnknownHeadRepoDoesNotTrackMatchingOriginBranch(t *testing.T
 	)
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMRWithHeadRepo(t, d, repoID, prNumber, headBranch, "")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequestFrom(t, d, repoID, prNumber, headBranch, "")
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.Create(
 		t.Context(), "github", "github.com", "acme", "widget", prNumber,
@@ -5111,7 +5014,7 @@ func TestAddWorktreeUnknownHeadRepoDoesNotTrackMatchingOriginBranch(t *testing.T
 
 	_, err = addTestWorktree(mgr,
 		t.Context(), workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "unknown", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "unknown", ""),
 		},
 	)
 	require.Error(err)
@@ -5163,13 +5066,13 @@ func TestAddWorktreeLocalBaseFetchesPullRefWhenHeadBranchDeleted(t *testing.T) {
 
 	gotBranch, _, err := mgr.addWorktree(
 		t.Context(), workspaceGitDir{path: localRepo, remote: originRemoteName, localBase: true}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "same_repo", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "same_repo", ""),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(prNumber), gotBranch)
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(wantSHA, headSHA)
 }
@@ -5217,13 +5120,13 @@ func TestAddWorktreeLocalBaseIgnoresStalePullRefWhenFetchFails(t *testing.T) {
 
 	gotBranch, _, err := mgr.addWorktree(
 		t.Context(), workspaceGitDir{path: localRepo, remote: originRemoteName, localBase: true}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "same_repo", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "same_repo", ""),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(prNumber), gotBranch)
-	headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(originSHA, headSHA)
 }
@@ -5298,10 +5201,10 @@ func TestLocalBaseExistingPRBranchPreservesUpstream(t *testing.T) {
 
 	require.NoError(err)
 	assert.Empty(managedBranch)
-	remote, err := gitConfigValue(t.Context(), localRepo, "branch."+branch+".remote")
+	remote, err := worktreegit.ConfigValue(t.Context(), localRepo, "branch."+branch+".remote")
 	require.NoError(err)
 	assert.Equal("upstream", remote)
-	mergeRef, err := gitConfigValue(t.Context(), localRepo, "branch."+branch+".merge")
+	mergeRef, err := worktreegit.ConfigValue(t.Context(), localRepo, "branch."+branch+".merge")
 	require.NoError(err)
 	assert.Equal("refs/heads/main", mergeRef)
 }
@@ -5380,8 +5283,8 @@ func TestAddPreferredWorktreeHeadRepoRouting(t *testing.T) {
 			want := tt.configure(t, cloneDir, tt.headBranch, tt.number)
 
 			d := openTestDB(t)
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
-			seedMRWithHeadRepo(
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+			reposeed.PullRequestFrom(
 				t, d, repoID, tt.number, tt.headBranch, tt.headRepoURL,
 			)
 			mgr := newTestManager(t, d, t.TempDir())
@@ -5394,19 +5297,19 @@ func TestAddPreferredWorktreeHeadRepoRouting(t *testing.T) {
 			require.NoError(err)
 			assert.Equal(tt.headBranch, branch)
 
-			headSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+			headSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 			require.NoError(err)
 			assert.Equal(want.headSHA, headSHA)
 
 			if want.remote == "" && want.mergeRef == "" {
 				return
 			}
-			remote, err := gitConfigValue(
+			remote, err := worktreegit.ConfigValue(
 				t.Context(), ws.WorktreePath,
 				"branch."+tt.headBranch+".remote",
 			)
 			require.NoError(err)
-			mergeRef, err := gitConfigValue(
+			mergeRef, err := worktreegit.ConfigValue(
 				t.Context(), ws.WorktreePath,
 				"branch."+tt.headBranch+".merge",
 			)
@@ -5462,13 +5365,13 @@ func TestAddWorktreeGitLabForkMRFetchesHeadBeforePreferredBranch(t *testing.T) {
 
 	branch, err := addTestWorktree(mgr,
 		t.Context(), workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "fork", forkRemote),
+			launchSpec: reposeed.PullLaunchSpec(ws, "fork", forkRemote),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(headBranch, branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 }
@@ -5510,18 +5413,18 @@ func TestAddWorktreeMergedSameRepoPRUsesPullRefWhenHeadBranchDeleted(
 
 	branch, err := addTestWorktree(mgr,
 		t.Context(), workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "same_repo", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "same_repo", ""),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(prNumber), branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 	// The head branch no longer exists on origin, so there is nothing
 	// for the fallback branch to track.
-	_, err = gitConfigValue(
+	_, err = worktreegit.ConfigValue(
 		t.Context(), ws.WorktreePath, "branch."+branch+".remote",
 	)
 	assert.Error(err, "deleted head branch must not be configured as upstream")
@@ -5564,13 +5467,13 @@ func TestAddWorktreeGitLabMRUsesMergeRequestRefWhenHeadBranchDeleted(
 
 	branch, err := addTestWorktree(mgr,
 		t.Context(), workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "same_repo", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "same_repo", ""),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(mrNumber), branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 }
@@ -5613,13 +5516,13 @@ func TestAddWorktreeGitLabMRFetchesSpecificMergeRequestRef(t *testing.T) {
 
 	branch, err := addTestWorktree(mgr,
 		t.Context(), workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{
-			launchSpec: pullLaunchSpecForWorkspace(ws, "same_repo", ""),
+			launchSpec: reposeed.PullLaunchSpec(ws, "same_repo", ""),
 		},
 	)
 
 	require.NoError(err)
 	assert.Equal(syntheticPRWorktreeBranch(mrNumber), branch)
-	gotSHA, err := gitHeadSHA(t.Context(), ws.WorktreePath)
+	gotSHA, err := worktreegit.HeadSHA(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	assert.Equal(headSHA, gotSHA)
 	gotRef := strings.TrimSpace(string(runWorkspaceTestGit(
@@ -5747,7 +5650,7 @@ func setupBareCloneForWorkspaceGitTest(t *testing.T) string {
 	dir := t.TempDir()
 	gitfixture.Copy(t, dir, "bare-clone", func(dir string) {
 		cloneDir := filepath.Join(dir, "clone.git")
-		buildPushedRepository(t, dir)
+		gitfixture.BuildPushed(t, dir)
 		runWorkspaceTestGit(t, dir, "clone", "--bare", filepath.Join(dir, "remote.git"), cloneDir)
 		runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
 		runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
@@ -5763,7 +5666,7 @@ func seedWorkspaceBareCloneAt(t *testing.T, cloneDir string) {
 
 func configureOriginHeadForIssueWorkspace(t *testing.T, cloneDir string) {
 	t.Helper()
-	out, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main")
+	out, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main")
 	require.NoError(t, err)
 	sha := strings.TrimSpace(out)
 	require.NotEmpty(t, sha)
@@ -5868,50 +5771,11 @@ func setupForkStyleHTTPWorktreeBaseForWorkspaceGitTest(
 	return repo, remote, platformHost
 }
 
-func setupRemoteForForkPRWorktreeTest(
-	t *testing.T, branch string, prNumber int,
-) (remote, pullSHA string) {
-	t.Helper()
-	dir := t.TempDir()
-	work := filepath.Join(dir, "work")
-	remote = filepath.Join(dir, "remote.git")
-	runWorkspaceTestGit(t, dir, "init", "--initial-branch=main", work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "test@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "base.txt"), []byte("base\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "base commit")
-	runWorkspaceTestGit(t, dir, "init", "--bare", "--initial-branch=main", remote)
-	runWorkspaceTestGit(t, work, "remote", "add", "origin", remote)
-	runWorkspaceTestGit(t, work, "push", "origin", "main")
-
-	originSHA := strings.TrimSpace(string(runWorkspaceTestGit(
-		t, work, "rev-parse", "HEAD",
-	)))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(work, "fork.txt"), []byte("fork\n"), 0o644,
-	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "fork head")
-	pullSHA = strings.TrimSpace(string(runWorkspaceTestGit(
-		t, work, "rev-parse", "HEAD",
-	)))
-	require.NotEqual(t, originSHA, pullSHA)
-	runWorkspaceTestGit(
-		t, work, "push", "origin",
-		pullSHA+":refs/heads/"+branch,
-		pullSHA+":refs/pull/"+strconv.Itoa(prNumber)+"/head",
-	)
-	return remote, pullSHA
-}
-
 func configureSameRepoPRRefs(
 	t *testing.T, cloneDir, branch string, prNumber int,
 ) string {
 	t.Helper()
-	out, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main")
+	out, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main")
 	require.NoError(t, err)
 	sha := strings.TrimSpace(out)
 	require.NotEmpty(t, sha)
@@ -5929,7 +5793,7 @@ func configureGitLabMRRefs(
 	t *testing.T, cloneDir, branch string, mrNumber int,
 ) string {
 	t.Helper()
-	out, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main")
+	out, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main")
 	require.NoError(t, err)
 	sha := strings.TrimSpace(out)
 	require.NotEmpty(t, sha)
@@ -5947,15 +5811,15 @@ func configureForkPRRefs(
 	t *testing.T, cloneDir, branch string, prNumber int,
 ) (originSHA, pullSHA string) {
 	t.Helper()
-	out, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main")
+	out, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main")
 	require.NoError(t, err)
 	originSHA = strings.TrimSpace(out)
 	require.NotEmpty(t, originSHA)
-	treeOut, err := gitOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
+	treeOut, err := worktreegit.UncappedOutput(t.Context(), cloneDir, "rev-parse", "main^{tree}")
 	require.NoError(t, err)
 	runWorkspaceTestGit(t, cloneDir, "config", "user.email", "test@test.com")
 	runWorkspaceTestGit(t, cloneDir, "config", "user.name", "Test")
-	commitOut, err := gitOutput(
+	commitOut, err := worktreegit.UncappedOutput(
 		t.Context(), cloneDir,
 		"commit-tree", strings.TrimSpace(treeOut),
 		"-p", originSHA, "-m", "fork head",
@@ -6351,8 +6215,8 @@ func TestManagerCleanupTerminalUsesPtyOwnerForBaseSession(t *testing.T) {
 	script, record := writeRecorderScript(t)
 	owner := &fakePtyOwnerClient{}
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
 	mgr.SetPtyOwnerClient(owner)
@@ -6377,8 +6241,8 @@ func TestManagerCleanupPtyOwnerWorkspaceStopsStoredRuntimeTmuxSessions(t *testin
 	script, record := writeRecorderScript(t)
 	owner := &fakePtyOwnerClient{}
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
 	mgr.SetPtyOwnerClient(owner)
@@ -6415,8 +6279,8 @@ func TestManagerDeleteUsesTmuxPrefix(t *testing.T) {
 	script, record := writeRecorderScript(t)
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
@@ -6464,8 +6328,8 @@ func TestManagerDeleteAllowsMissingTmuxSession(t *testing.T) {
 	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
@@ -6529,8 +6393,8 @@ func TestManagerDeleteWithEmptyTmuxServer(t *testing.T) {
 	}
 	require := require.New(t)
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand(privateTmuxOwner.Command(t, tmuxPath))
 	ctx := t.Context()
@@ -6573,8 +6437,8 @@ func TestManagerDeleteFailsWhenTmuxKillFails(t *testing.T) {
 	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
@@ -6611,8 +6475,8 @@ func TestManagerDeleteStopsBeforeTeardownWhenAdmissionFails(t *testing.T) {
 	script, record := writeRecorderScript(t)
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
@@ -6657,8 +6521,8 @@ func TestManagerDeleteTreatsTmuxServerExitDuringKillAsGone(t *testing.T) {
 	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand([]string{script, "wrap"})
@@ -8344,11 +8208,11 @@ func TestSetupFailsBeforeGitWhenSourceItemWasRemovedUpstream(t *testing.T) {
 			t.Parallel()
 			require := require.New(t)
 			d := openTestDB(t)
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 			if itemType == db.WorkspaceItemTypePullRequest {
-				seedMR(t, d, repoID, 7, "feature/removed")
+				reposeed.PullRequest(t, d, repoID, 7, "feature/removed")
 			} else {
-				seedIssue(t, d, repoID, 7, "Removed issue")
+				reposeed.Issue(t, d, repoID, 7, "Removed issue")
 			}
 
 			mgr := newTestManager(t, d, t.TempDir())

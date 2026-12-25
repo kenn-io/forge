@@ -167,7 +167,6 @@ linters:
               - go.kenn.io/forge/internal/github=87000
               - go.kenn.io/forge/internal/server=47000
               - go.kenn.io/forge/internal/server/workspaceapi=40000
-              - go.kenn.io/forge/internal/workspace=31300
               - go.kenn.io/forge/internal/workspace/localruntime=37000
           # Schema CHECK constraints are an intentional SQLite invariant
           # (context/db-migrations.md). Historical migrations are immutable.

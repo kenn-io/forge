@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
@@ -80,7 +81,7 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
-	seedRepo(t, database, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
 	mgr := newTestManager(t, database, t.TempDir())
 	ws, err := mgr.CreateKataTask(t.Context(), "github", "github.com", "acme", "widget", db.WorkspaceKataMetadata{
 		DaemonID: "daemon-a", ProjectUID: "project-a", IssueUID: "task-a", ShortID: "task-1", Title: "Fix widget",
@@ -180,8 +181,8 @@ func TestSetupReusesAdoptedPRCheckoutWithLocalCommits(t *testing.T) {
 			ctx := t.Context()
 			database := openTestDB(t)
 			localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
-			repoID := seedRepo(t, database, host, "acme", "widget")
-			seedMR(t, database, repoID, 42, "feature/thing")
+			repoID := reposeed.GitHubRepo(t, database, host, "acme", "widget")
+			reposeed.PullRequest(t, database, repoID, 42, "feature/thing")
 			mgr := newTestManager(t, database, t.TempDir())
 			tmux, _ := writeRecorderScript(t)
 			mgr.SetTmuxCommand([]string{tmux})
@@ -214,7 +215,7 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 	ctx := t.Context()
 	database := openTestDB(t)
 	localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
-	seedRepo(t, database, host, "acme", "widget")
+	reposeed.GitHubRepo(t, database, host, "acme", "widget")
 	runWorkspaceTestGit(t, localRepo, "branch", "saved-branch", "origin/feature/thing")
 	mgr := newTestManager(t, database, t.TempDir())
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
@@ -254,8 +255,8 @@ func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
 			ctx := t.Context()
 			database := openTestDB(t)
 			localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
-			repoID := seedRepo(t, database, host, "acme", "widget")
-			seedMR(t, database, repoID, 42, "feature/thing")
+			repoID := reposeed.GitHubRepo(t, database, host, "acme", "widget")
+			reposeed.PullRequest(t, database, repoID, 42, "feature/thing")
 			if adoptBranch {
 				runWorkspaceTestGit(t, localRepo, "branch", "feature/thing", "origin/feature/thing")
 			}

@@ -6,7 +6,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 )
 
 type workspacePushedHeadChangedPayload struct {
@@ -95,7 +95,7 @@ type prCIRefreshedPayload struct {
 // PRCIRefreshedPayload is shared with the deferred-merge event producer.
 type PRCIRefreshedPayload = prCIRefreshedPayload
 
-func (s *Handler) enqueueWorkspacePushedHeadRefresh(ctx context.Context, change workspace.PushedHeadUpdate) bool {
+func (s *Handler) enqueueWorkspacePushedHeadRefresh(ctx context.Context, change prmonitor.PushedHeadUpdate) bool {
 	if s.syncer == nil {
 		return false
 	}
@@ -176,7 +176,7 @@ func (s *Handler) enqueueWorkspacePushedHeadRefresh(ctx context.Context, change 
 	return true
 }
 
-func (s *Handler) broadcastPRDetailRefreshed(ctx context.Context, change workspace.PushedHeadUpdate) {
+func (s *Handler) broadcastPRDetailRefreshed(ctx context.Context, change prmonitor.PushedHeadUpdate) {
 	repo, mr := s.lookupPushedHeadMR(ctx, change)
 	headSHA := change.NewSHA
 	if mr != nil && mr.PlatformHeadSHA != "" {
@@ -203,7 +203,7 @@ func (s *Handler) broadcastPRDetailRefreshed(ctx context.Context, change workspa
 	s.hub.Broadcast(Event{Type: "pr_detail_refreshed", Data: payload})
 }
 
-func (s *Handler) maybeEnqueuePushedHeadCIRefresh(ctx context.Context, change workspace.PushedHeadUpdate) {
+func (s *Handler) maybeEnqueuePushedHeadCIRefresh(ctx context.Context, change prmonitor.PushedHeadUpdate) {
 	if s.syncer == nil {
 		return
 	}
@@ -293,7 +293,7 @@ func (s *Handler) maybeEnqueuePushedHeadCIRefresh(ctx context.Context, change wo
 	})
 }
 
-func (s *Handler) lookupPushedHeadMR(ctx context.Context, change workspace.PushedHeadUpdate) (*db.Repo, *db.MergeRequest) {
+func (s *Handler) lookupPushedHeadMR(ctx context.Context, change prmonitor.PushedHeadUpdate) (*db.Repo, *db.MergeRequest) {
 	repo, err := s.db.GetActiveRepoByID(ctx, change.RepoID)
 	if err != nil || repo == nil {
 		return nil, nil
@@ -309,6 +309,6 @@ func pushedHeadMRNeedsCIRefresh(status string, hadPending, approvalRequired bool
 	return status == "pending" || hadPending || approvalRequired
 }
 
-func pushedHeadPRKey(change workspace.PushedHeadUpdate) string {
+func pushedHeadPRKey(change prmonitor.PushedHeadUpdate) string {
 	return "pr:" + strconv.FormatInt(change.RepoID, 10) + "#" + strconv.Itoa(change.Number)
 }

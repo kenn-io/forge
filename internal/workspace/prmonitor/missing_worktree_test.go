@@ -1,4 +1,4 @@
-package workspace
+package prmonitor
 
 import (
 	"bytes"
@@ -9,26 +9,31 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestMissingWorktreeWarnsOnceAndResumes(t *testing.T) {
 	require := require.New(t)
-	d := openTestDB(t)
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	work := setupMonitorRepo(t)
-	runWorkspaceTestGit(t, work, "checkout", "-b", "feature/remote-head")
-	runWorkspaceTestGit(t, work, "push", "-u", "origin", "feature/remote-head")
-	head, err := gitHeadSHA(t.Context(), work)
+	d := dbtest.Open(t)
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	work := gitfixture.PushedWorktree(t)
+	gitfixture.Run(t, work, "checkout", "-b", "feature/remote-head")
+	gitfixture.Run(t, work, "push", "-u", "origin", "feature/remote-head")
+	head, err := worktreegit.HeadSHA(t.Context(), work)
 	require.NoError(err)
-	runWorkspaceTestGit(t, work, "remote", "set-url", "origin", "git@github.com:acme/widget.git")
+	gitfixture.Run(t, work, "remote", "set-url", "origin", "git@github.com:acme/widget.git")
 	ws := &db.Workspace{
 		ID: "ws-missing", Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 7, GitHeadRef: "feature/remote-head", WorktreePath: work, Status: "ready",
 	}
 	require.NoError(d.InsertWorkspace(t.Context(), ws))
-	options := PRMonitorOptions{MissingWorktrees: &MissingWorktrees{}}
-	monitor := NewPRMonitor(d, options)
-	observer := NewPushedHeadObserver(d, newWorkspaceTestManager(t, d, t.TempDir()), options)
+	options := Options{MissingWorktrees: &MissingWorktrees{}}
+	monitor := New(d, options)
+	observer := NewPushedHeadObserver(d, workspacetest.NewManager(t, d, t.TempDir()), options)
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))

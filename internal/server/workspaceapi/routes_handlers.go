@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/internal/workspace/worktreediff"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
@@ -495,7 +496,7 @@ func (s *Handler) runWorkspaceSetupWithBasePath(caller *workspace.Workspace, bas
 					if err != nil {
 						slog.Warn("refresh workspace PR association after setup", "id", ws.ID, "err", err)
 					} else if changed {
-						s.publishWorkspacePRAssociationUpdates([]workspace.WorkspacePRAssociation{update})
+						s.publishWorkspacePRAssociationUpdates([]prmonitor.Association{update})
 					}
 				}
 				s.runWorkspacePushedHeadObserverPass(bgCtx)
@@ -2264,7 +2265,7 @@ func (s *Handler) workspaceResponseWithChangeAwareEnrichment(
 }
 
 func (s *Handler) workspaceGitFingerprint(summary *db.WorkspaceSummary) string {
-	fingerprint, err := workspace.WorktreeGitFingerprint(summary.WorktreePath)
+	fingerprint, err := worktreegit.Fingerprint(summary.WorktreePath)
 	if err != nil {
 		slog.Debug(
 			"worktree git fingerprint failed",

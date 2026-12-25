@@ -1,4 +1,4 @@
-package workspace
+package prmonitor
 
 import (
 	"errors"
@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+
+	"go.kenn.io/forge/internal/workspace"
 )
 
 // MissingWorktrees tracks warnings shared by background workspace checks.
@@ -14,7 +16,7 @@ type MissingWorktrees struct {
 	warned map[string]struct{}
 }
 
-func (m *MissingWorktrees) skip(ws *Workspace) bool {
+func (m *MissingWorktrees) skip(ws *workspace.Workspace) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, err := os.Stat(ws.WorktreePath)

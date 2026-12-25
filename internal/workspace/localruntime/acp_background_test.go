@@ -316,9 +316,10 @@ func acpIn(delay time.Duration) float64 { return float64(time.Now().Add(delay).U
 
 func TestACPWaitsForAScheduledWakeupUntilItRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "chat.json")
 		agent, peer := newScriptedACP(t)
 		agent.loadSession = true
-		agent.recordPath = filepath.Join(t.TempDir(), "chat.json")
+		agent.recordPath = recordPath
 		require.NoError(t, agent.Prompt("check CI in 40 minutes", ACPSender{Kind: ACPSenderUser}))
 		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(40 * time.Minute)})
 		acpTurnCost(t, agent)
@@ -340,19 +341,33 @@ func TestACPWaitsForAScheduledWakeupUntilItRuns(t *testing.T) {
 
 func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 	wakeup := func(t *testing.T, agent *ACP) {
+		t.Helper()
 		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(time.Hour)})
 	}
-	cron := func(recurring bool) func(*testing.T, *ACP) {
+	job := func(id string, delay, maxAge time.Duration, recurring bool) func(*testing.T, *ACP) {
 		return func(t *testing.T, agent *ACP) {
-			response := map[string]any{"id": "job", "recurring": recurring, "nextFireAt": acpIn(time.Hour)}
-			if recurring {
-				response["maxAgeMs"] = float64((24 * time.Hour).Milliseconds())
-			}
-			acpToolResult(t, agent, "CronCreate", response)
+			t.Helper()
+			acpToolResult(t, agent, "CronCreate", map[string]any{
+				"id": id, "recurring": recurring, "nextFireAt": acpIn(delay), "maxAgeMs": float64(maxAge.Milliseconds()),
+			})
 		}
 	}
+	cron := func(recurring bool) func(*testing.T, *ACP) {
+		return job("job", time.Hour, 24*time.Hour, recurring)
+	}
+	// turn is one Claude starts by itself.
+	turn := func(t *testing.T, agent *ACP) {
+		t.Helper()
+		acpTurnCost(t, agent)
+		acpText(t, agent, "Checking.")
+		acpTurnCost(t, agent)
+	}
 	result := func(tool string, response map[string]any) func(*testing.T, *ACP) {
-		return func(t *testing.T, agent *ACP) { acpToolResult(t, agent, tool, response) }
+		return func(t *testing.T, agent *ACP) {
+			t.Helper()
+			t.Helper()
+			acpToolResult(t, agent, tool, response)
+		}
 	}
 	after := func(delay time.Duration) func(*testing.T, *ACP) {
 		return func(*testing.T, *ACP) { advance(delay) }
@@ -368,7 +383,25 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 		{"a wake-up deleted as a job", []func(*testing.T, *ACP){wakeup, result("CronDelete", map[string]any{"id": "loop", "endedLoopWakeup": true})}, false},
 		{"a one-shot job past its time", []func(*testing.T, *ACP){cron(false), after(2 * time.Hour)}, false},
 		{"a recurring job between fires", []func(*testing.T, *ACP){cron(true), after(2 * time.Hour)}, true},
-		{"an expired recurring job", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour)}, false},
+		{"a recurring job run before its end", []func(*testing.T, *ACP){cron(true), after(2 * time.Hour), turn}, true},
+		{"an expired recurring job before its last run", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour)}, true},
+		{"an expired recurring job after its last run", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour), turn}, false},
+		{"a recurring job with no end", []func(*testing.T, *ACP){job("job", time.Hour, 0, true), after(30 * 24 * time.Hour), turn}, true},
+		{
+			"the later of two close wake-ups",
+			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 64*time.Minute, 0, false), after(time.Hour), turn},
+			true,
+		},
+		{
+			"both close wake-ups run",
+			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 64*time.Minute, 0, false), after(time.Hour), turn, after(4 * time.Minute), turn},
+			false,
+		},
+		{
+			"a wake-up that ran after one that never did",
+			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 2*time.Hour, 0, false), after(2 * time.Hour), turn},
+			false,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

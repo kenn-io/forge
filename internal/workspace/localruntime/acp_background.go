@@ -66,9 +66,17 @@ func (a *ACP) backgroundRunningCommandsLocked() {
 	}
 }
 
-func backgroundTaskID(meta map[string]any) string {
+// claudeToolResult returns the tool name and result claude-agent-acp attaches
+// to a tool call.
+func claudeToolResult(meta map[string]any) (string, map[string]any) {
 	claude, _ := meta["claudeCode"].(map[string]any)
+	tool, _ := claude["toolName"].(string)
 	response, _ := claude["toolResponse"].(map[string]any)
+	return tool, response
+}
+
+func backgroundTaskID(meta map[string]any) string {
+	_, response := claudeToolResult(meta)
 	id, _ := response["backgroundTaskId"].(string)
 	return id
 }
@@ -80,7 +88,8 @@ func backgroundTaskID(meta map[string]any) string {
 const acpWakeupSlack = 5 * time.Minute
 
 // acpWakeup is a prompt Claude scheduled. A zero due never expires; a
-// recurring one is due when its job ends.
+// recurring one is due when its job ends, and stays pending until Claude
+// starts a turn of its own after that.
 type acpWakeup struct {
 	due       time.Time
 	recurring bool
@@ -90,13 +99,12 @@ type acpWakeup struct {
 // results. A ScheduleWakeup result has no ID and each replaces the last, so it
 // is kept under the empty ID.
 func (a *ACP) trackWakeupLocked(meta map[string]any) {
-	claude, _ := meta["claudeCode"].(map[string]any)
-	response, _ := claude["toolResponse"].(map[string]any)
+	tool, response := claudeToolResult(meta)
 	if response == nil {
 		return
 	}
 	id, _ := response["id"].(string)
-	switch claude["toolName"] {
+	switch tool {
 	case "ScheduleWakeup":
 		if stopped, _ := response["stopped"].(bool); stopped {
 			delete(a.wakeups, "")
@@ -138,11 +146,24 @@ func (a *ACP) setWakeupLocked(id string, wakeup acpWakeup) {
 func (a *ACP) agentOutputLocked() *ACPTurn {
 	if !a.state.Busy && a.reportsTurnCost && !a.agentTurn {
 		a.agentTurn = true
-		// This turn may be a one-shot wake-up that was due about now.
+		// This turn may be a one-shot wake-up that was due about now, or the
+		// last run of a job past its end. A turn runs one wake-up, so only the
+		// earliest one-shot goes.
+		next, found := "", false
 		for id, wakeup := range a.wakeups {
-			if !wakeup.recurring && time.Until(wakeup.due) <= acpWakeupSlack {
-				delete(a.wakeups, id)
+			switch {
+			case wakeup.recurring:
+				if !wakeup.due.IsZero() && time.Now().After(wakeup.due) {
+					delete(a.wakeups, id)
+				}
+			case time.Until(wakeup.due).Abs() < acpWakeupSlack:
+				if !found || wakeup.due.Before(a.wakeups[next].due) {
+					next, found = id, true
+				}
 			}
+		}
+		if found {
+			delete(a.wakeups, next)
 		}
 		a.changedLocked()
 		if a.promptIndex == nil && !a.takeoverPending {
@@ -183,7 +204,7 @@ func (a *ACP) backgroundLocked() bool {
 		}
 	}
 	for _, wakeup := range a.wakeups {
-		if wakeup.due.IsZero() || time.Until(wakeup.due.Add(acpWakeupSlack)) > 0 {
+		if wakeup.recurring || time.Until(wakeup.due.Add(acpWakeupSlack)) > 0 {
 			return true
 		}
 	}

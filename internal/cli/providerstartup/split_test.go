@@ -1,4 +1,4 @@
-package main
+package providerstartup
 
 import (
 	"context"
@@ -59,23 +59,23 @@ func TestBuildProviderControlPlaneScopesWriteTrackersToAppChains(t *testing.T) {
 		&config.Config{SyncBudgetPerHour: 200},
 		set,
 		map[string]tokenauth.Source{
-			providerHostKey("github", "github.com"):      appChain,
-			providerHostKey("github", "ghe.example.com"): envChain,
+			HostKey("github", "github.com"):      appChain,
+			HostKey("github", "ghe.example.com"): envChain,
 		},
-		defaultProviderFactories(), nil,
+		DefaultFactories(), nil,
 	)
 	require.NoError(err)
-	require.NotNil(startup.quotaRegistry)
+	require.NotNil(startup.QuotaRegistry)
 
 	appKey := github.RateBucketKey(string(platform.KindGitHub), "github.com", "host")
 	envKey := github.RateBucketKey(string(platform.KindGitHub), "ghe.example.com", "host")
-	assert.Contains(startup.writeRateTrackers, appKey)
-	assert.Contains(startup.writeGQLRateTrackers, appKey)
-	assert.NotContains(startup.writeRateTrackers, envKey,
+	assert.Contains(startup.WriteRateTrackers, appKey)
+	assert.Contains(startup.WriteGQLRateTrackers, appKey)
+	assert.NotContains(startup.WriteRateTrackers, envKey,
 		"shared-credential hosts must keep gating on the sync trackers")
-	assert.NotContains(startup.writeGQLRateTrackers, envKey)
-	assert.Same(startup.quotaRegistry, startup.fetchers["github.com"].QuotaRegistry())
-	assert.Same(startup.quotaRegistry, startup.fetchers["ghe.example.com"].QuotaRegistry())
+	assert.NotContains(startup.WriteGQLRateTrackers, envKey)
+	assert.Same(startup.QuotaRegistry, startup.Fetchers["github.com"].QuotaRegistry())
+	assert.Same(startup.QuotaRegistry, startup.Fetchers["ghe.example.com"].QuotaRegistry())
 }
 
 func TestSyncBudgetDefaultsDependOnTheProvider(t *testing.T) {
@@ -83,12 +83,12 @@ func TestSyncBudgetDefaultsDependOnTheProvider(t *testing.T) {
 	startup, err := buildProviderControlPlane(
 		t.Context(), dbtest.Open(t), &config.Config{}, set,
 		map[string]tokenauth.Source{
-			providerHostKey("github", "github.com"): mainTestTokenSource(t, "github", "github.com", "GITHUB_TEST_TOKEN", "token-a"),
-			providerHostKey("gitlab", "gitlab.com"): mainTestTokenSource(t, "gitlab", "gitlab.com", "GITLAB_TEST_TOKEN", "token-b"),
+			HostKey("github", "github.com"): mainTestTokenSource(t, "github", "github.com", "GITHUB_TEST_TOKEN", "token-a"),
+			HostKey("gitlab", "gitlab.com"): mainTestTokenSource(t, "gitlab", "gitlab.com", "GITLAB_TEST_TOKEN", "token-b"),
 		},
-		defaultProviderFactories(), nil,
+		DefaultFactories(), nil,
 	)
 	require.NoError(t, err)
-	assert.Equal(t, 2500, startup.budgets[github.RateBucketKey("github", "github.com", "host")].Limit())
-	assert.Equal(t, 500, startup.budgets[github.RateBucketKey("gitlab", "gitlab.com", "host")].Limit())
+	assert.Equal(t, 2500, startup.Budgets[github.RateBucketKey("github", "github.com", "host")].Limit())
+	assert.Equal(t, 500, startup.Budgets[github.RateBucketKey("gitlab", "gitlab.com", "host")].Limit())
 }

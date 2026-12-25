@@ -1,4 +1,4 @@
-package main
+package providerstartup
 
 import (
 	"context"
@@ -89,7 +89,7 @@ func TestRegisterProviderTokenSourcesDefersGitHubAppMinting(t *testing.T) {
 
 	_, err = buildProviderControlPlane(
 		t.Context(), dbtest.Open(t), cfg, set, sources,
-		defaultProviderFactories(), nil,
+		DefaultFactories(), nil,
 	)
 	require.NoError(err)
 	require.Zero(mints.Load(), "provider construction must remain lazy")
@@ -125,7 +125,7 @@ func TestBuildProviderControlPlaneAddsDedicatedArchiveGitHubRoute(t *testing.T) 
 	sources, err := registerProviderTokenSources(cfg, set)
 	require.NoError(err)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{},
 	)
 	require.NoError(err)
@@ -135,7 +135,7 @@ func TestBuildProviderControlPlaneAddsDedicatedArchiveGitHubRoute(t *testing.T) 
 	assert.Equal("installation:10", route.readIdentity.Principal)
 	assert.Equal("installation:20", route.archiveReadIdentity.Principal)
 	assert.NotNil(route.archiveSource)
-	routes := startup.githubRouters["github.com"].Routes()
+	routes := startup.GitHubRouters["github.com"].Routes()
 	require.Len(routes, 1)
 	assert.NotNil(routes[0].ArchiveClient)
 }
@@ -163,11 +163,11 @@ func TestBuildProviderControlPlaneDoesNotRequirePATForArchiveOnlyApp(t *testing.
 			return "archive-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	startup, err := buildProviderControlPlane(
 		t.Context(), dbtest.Open(t), cfg, set, sources,
-		defaultProviderFactories(), fakeGitHubIdentityResolver{},
+		DefaultFactories(), fakeGitHubIdentityResolver{},
 	)
 	require.NoError(err)
 	route := startup.githubRoutes[tokenauth.Key{
@@ -177,7 +177,7 @@ func TestBuildProviderControlPlaneDoesNotRequirePATForArchiveOnlyApp(t *testing.
 	assert.Equal("github.com", route.readIdentity.Host)
 	assert.Empty(route.writeIdentity.Principal)
 	assert.NotNil(startup.githubClients["github.com"])
-	repoRoute, err := startup.githubRouters["github.com"].RouteForRepo("acme", "widget")
+	repoRoute, err := startup.GitHubRouters["github.com"].RouteForRepo("acme", "widget")
 	require.NoError(err)
 	assert.False(repoRoute.RepoTokenOverride)
 }
@@ -207,19 +207,19 @@ func TestCollectProviderTokenSourcesDegradedKeepsOrdinaryHostWhenArchiveFails(t 
 	})
 	sources, _, err := collectProviderTokenSourcesDegraded(t.Context(), cfg, set)
 	require.NoError(err)
-	require.Contains(sources, providerHostKey("github", "github.com"))
-	_, err = sources[providerHostKey("github", "github.com")].Token(t.Context())
+	require.Contains(sources, HostKey("github", "github.com"))
+	_, err = sources[HostKey("github", "github.com")].Token(t.Context())
 	require.NoError(err)
 	startup, _, err := buildProviderControlPlaneOrDegraded(
 		t.Context(), dbtest.Open(t), cfg, set, sources,
-		defaultProviderFactories(), tokenGitHubIdentityResolver{
+		DefaultFactories(), tokenGitHubIdentityResolver{
 			"ordinary-token": {Key: github.IdentityKey{
 				Host: "github.com", Principal: "user:7",
 			}},
 		},
 	)
 	require.NoError(err)
-	assert.Len(startup.registry.Providers(), 1)
+	assert.Len(startup.Registry.Providers(), 1)
 	route := startup.githubRoutes[tokenauth.Key{
 		Platform: "github", Host: "github.com", Scope: "owner:acme",
 	}]
@@ -243,11 +243,11 @@ func TestBuildProviderControlPlaneRetainsVerifiedPATForExactRoutes(t *testing.T)
 	}
 	require.NoError(cfg.Validate())
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	var identityLookups atomic.Int32
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{
 			byEnv: map[string]github.GitHubIdentity{
 				"SHARED_PAT": {
@@ -263,7 +263,7 @@ func TestBuildProviderControlPlaneRetainsVerifiedPATForExactRoutes(t *testing.T)
 	gitRoutes := gitRoutesForProviderControlPlaneTest(t, cfg, set, &startup)
 
 	for _, repo := range []string{"one", "two"} {
-		route, routeErr := startup.githubRouters["github.com"].RouteForRepo("org-a", repo)
+		route, routeErr := startup.GitHubRouters["github.com"].RouteForRepo("org-a", repo)
 		require.NoError(routeErr)
 		assert.True(route.RepoTokenOverride)
 		source := gitRoutes.SourceForRepo("github", "github.com", "org-a", repo)
@@ -282,7 +282,7 @@ func gitRoutesForProviderControlPlaneTest(
 	t *testing.T,
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
-	control *providerControlPlane,
+	control *ControlPlane,
 ) *gitStartup {
 	t.Helper()
 	routes, err := buildGitStartup(cfg, set)
@@ -348,7 +348,7 @@ func TestBuildProviderControlPlaneDeduplicatesGitHubIdentityRuntimes(t *testing.
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	resolver := fakeGitHubIdentityResolver{byEnv: map[string]github.GitHubIdentity{
 		"PAT_A":         {Key: github.IdentityKey{Host: "github.com", Principal: "user:123"}},
@@ -358,7 +358,7 @@ func TestBuildProviderControlPlaneDeduplicatesGitHubIdentityRuntimes(t *testing.
 	}}
 
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(), resolver,
+		t.Context(), database, cfg, set, sources, DefaultFactories(), resolver,
 	)
 	require.NoError(err)
 
@@ -389,16 +389,16 @@ func TestBuildProviderControlPlaneDeduplicatesGitHubIdentityRuntimes(t *testing.
 	assert.Same(runtimeA.budget, runtimeDWrite.budget)
 	assert.NotSame(runtimeDRead.budget, runtimeDWrite.budget)
 	writeBucket := github.RateBucketKey("github", "github.com", "user:123")
-	assert.Same(runtimeDWrite.rest, startup.writeRateTrackers[writeBucket])
-	assert.Same(runtimeDWrite.graphql, startup.writeGQLRateTrackers[writeBucket])
-	assert.NotContains(startup.rateTrackers, github.RateBucketKey("github", "github.com", "host"))
-	assert.NotContains(startup.budgets, github.RateBucketKey("github", "github.com", "host"))
-	assert.Empty(startup.fetchers, "routed GitHub hosts must use route fetchers only")
+	assert.Same(runtimeDWrite.rest, startup.WriteRateTrackers[writeBucket])
+	assert.Same(runtimeDWrite.graphql, startup.WriteGQLRateTrackers[writeBucket])
+	assert.NotContains(startup.RateTrackers, github.RateBucketKey("github", "github.com", "host"))
+	assert.NotContains(startup.Budgets, github.RateBucketKey("github", "github.com", "host"))
+	assert.Empty(startup.Fetchers, "routed GitHub hosts must use route fetchers only")
 	assert.NotSame(routeA.client, routeB.client)
 	assert.Same(runtimeA.graphql, routeA.fetcher.RateTracker())
 	assert.Same(runtimeB.graphql, routeB.fetcher.RateTracker())
 	assert.Same(runtimeDRead.graphql, routeD.fetcher.RateTracker())
-	router := startup.githubRouters["github.com"]
+	router := startup.GitHubRouters["github.com"]
 	require.NotNil(router)
 	routedA, err := router.RouteForRepo("org-a", "one")
 	require.NoError(err)
@@ -446,11 +446,11 @@ func TestProviderControlPlaneGivesRoutesSharingOnePATOneCredentialKey(t *testing
 	}
 	require.NoError(cfg.Validate())
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{byEnv: map[string]github.GitHubIdentity{
 			"SHARED_PAT":  {Key: github.IdentityKey{Host: "github.com", Principal: "user:123"}},
 			"DEFAULT_PAT": {Key: github.IdentityKey{Host: "github.com", Principal: "user:999"}},
@@ -458,7 +458,7 @@ func TestProviderControlPlaneGivesRoutesSharingOnePATOneCredentialKey(t *testing
 	)
 	require.NoError(err)
 
-	router := startup.githubRouters["github.com"]
+	router := startup.GitHubRouters["github.com"]
 	require.NotNil(router)
 	orgA, err := router.RouteForRepo("org-a", "first")
 	require.NoError(err)
@@ -513,18 +513,18 @@ func TestProviderControlPlaneSeparatesWriteCredentialKeyFromReadChain(t *testing
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{byEnv: map[string]github.GitHubIdentity{
 			"SHARED_PAT": {Key: github.IdentityKey{Host: "github.com", Principal: "user:123"}},
 		}},
 	)
 	require.NoError(err)
 
-	router := startup.githubRouters["github.com"]
+	router := startup.GitHubRouters["github.com"]
 	require.NotNil(router)
 	orgA, err := router.RouteForRepo("org-a", "first")
 	require.NoError(err)
@@ -565,11 +565,11 @@ func TestBuildProviderControlPlaneRoutesUntrackedOwnerAndKeepsFallbackUnscoped(t
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{byEnv: map[string]github.GitHubIdentity{
 			"ORG_A_PAT":   {Key: github.IdentityKey{Host: "github.com", Principal: "user:123"}},
 			"DEFAULT_PAT": {Key: github.IdentityKey{Host: "github.com", Principal: "user:999"}},
@@ -599,7 +599,7 @@ func TestBuildProviderControlPlaneRoutesUntrackedOwnerAndKeepsFallbackUnscoped(t
 	require.NoError(err)
 	assert.Equal("fallback-token", fallbackToken)
 
-	router := startup.githubRouters["github.com"]
+	router := startup.GitHubRouters["github.com"]
 	require.NotNil(router)
 	fallbackRoute, err := router.RouteForRepo("unconfigured", "repo")
 	require.NoError(err)
@@ -661,11 +661,11 @@ token_env = "ORG_A_PAT"
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	database := dbtest.Open(t)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{
 			byEnv: map[string]github.GitHubIdentity{
 				"ORG_A_PAT": {
@@ -747,11 +747,11 @@ token_env = "FORGEJO_PAT"
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	database := dbtest.Open(t)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{
 			byEnv: map[string]github.GitHubIdentity{
 				"GITHUB_HOST_PAT": {
@@ -824,22 +824,22 @@ func TestSelectedGitHubAppSupportsOwnerPreviewWithoutPATFallback(t *testing.T) {
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	database := dbtest.Open(t)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{},
 	)
 	require.NoError(err)
-	_, err = startup.githubRouters[host].RouteForRepo("acme", "uncovered")
+	_, err = startup.GitHubRouters[host].RouteForRepo("acme", "uncovered")
 	require.Error(err, "the discovery client must not become a repository fallback")
 	syncer := github.NewSyncerWithRegistry(
-		startup.registry, database, nil, nil, time.Minute,
-		startup.rateTrackers, startup.budgets,
+		startup.Registry, database, nil, nil, time.Minute,
+		startup.RateTrackers, startup.Budgets,
 	)
 	t.Cleanup(syncer.Stop)
-	syncer.SetGitHubRouters(startup.githubRouters)
+	syncer.SetGitHubRouters(startup.GitHubRouters)
 	srv := server.NewWithConfig(database, syncer, nil, nil, cfg, t.TempDir()+"/config.toml", server.ServerOptions{
 		TokenSources: set, HostCheckAllowLoopbackAnyPort: true,
 	})
@@ -893,7 +893,7 @@ token_env = "ORG_A_PAT"
 	fallbackKey := tokenauth.Key{Platform: "github", Host: "github.com"}
 	buildStartup := func(
 		t *testing.T, resolver fakeGitHubIdentityResolver,
-	) (providerControlPlane, error) {
+	) (ControlPlane, error) {
 		t.Helper()
 		cfg := loadConfig(t)
 		set := tokenauth.NewSourceSet(tokenauth.Options{
@@ -901,11 +901,11 @@ token_env = "ORG_A_PAT"
 				return "", tokenauth.ErrMissingToken
 			},
 		})
-		sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+		sources, err := CollectTokenSources(t.Context(), cfg, set)
 		require.NoError(t, err)
 		return buildProviderControlPlane(
 			t.Context(), dbtest.Open(t), cfg, set, sources,
-			defaultProviderFactories(), resolver,
+			DefaultFactories(), resolver,
 		)
 	}
 
@@ -1082,11 +1082,11 @@ func TestProductionStartupRoutesTwoOwnersThroughSyncAndMutationAPI(t *testing.T)
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	database := dbtest.Open(t)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		github.HTTPIdentityResolver{},
 	)
 	require.NoError(err)
@@ -1094,7 +1094,7 @@ func TestProductionStartupRoutesTwoOwnersThroughSyncAndMutationAPI(t *testing.T)
 	// Credential routing must not narrow archive support: the registry
 	// provider wraps the routed client, and wrapping once silently dropped
 	// inventory pagination and with it every archive capability.
-	caps, err := startup.registry.Capabilities(platform.KindGitHub, host)
+	caps, err := startup.Registry.Capabilities(platform.KindGitHub, host)
 	require.NoError(err)
 	assert.Equal(platform.ArchiveCapabilities{
 		HistoricalIssues: true, HistoricalMergeRequests: true,
@@ -1106,13 +1106,13 @@ func TestProductionStartupRoutesTwoOwnersThroughSyncAndMutationAPI(t *testing.T)
 		{Platform: "github", PlatformHost: host, Key: platform.RepositoryIDKey(202), Owner: "org-b", Name: "two"},
 	}
 	syncer := github.NewSyncerWithRegistry(
-		startup.registry, database, nil, repos, time.Minute,
-		startup.rateTrackers, startup.budgets,
+		startup.Registry, database, nil, repos, time.Minute,
+		startup.RateTrackers, startup.Budgets,
 	)
 	t.Cleanup(syncer.Stop)
-	syncer.SetGitHubRouters(startup.githubRouters)
-	syncer.SetWriteRateTrackers(startup.writeRateTrackers)
-	syncer.SetWriteGQLRateTrackers(startup.writeGQLRateTrackers)
+	syncer.SetGitHubRouters(startup.GitHubRouters)
+	syncer.SetWriteRateTrackers(startup.WriteRateTrackers)
+	syncer.SetWriteGQLRateTrackers(startup.WriteGQLRateTrackers)
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{
 		TokenSources: set, HostCheckAllowLoopbackAnyPort: true,
 	})
@@ -1197,14 +1197,14 @@ func TestProductionStartupRoutesExposeRotatedPATThroughRepoAPI(t *testing.T) {
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	resolver := tokenGitHubIdentityResolver{
 		"writer-a": {Key: github.IdentityKey{Host: "github.com", Principal: "user:123"}},
 		"writer-b": {Key: github.IdentityKey{Host: "github.com", Principal: "user:456"}},
 	}
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(), resolver,
+		t.Context(), database, cfg, set, sources, DefaultFactories(), resolver,
 	)
 	require.NoError(err)
 
@@ -1233,13 +1233,13 @@ func TestProductionStartupRoutesExposeRotatedPATThroughRepoAPI(t *testing.T) {
 		require.NoError(err)
 	}
 	syncer := github.NewSyncerWithRegistry(
-		startup.registry, database, nil, repos, time.Minute,
-		startup.rateTrackers, startup.budgets,
+		startup.Registry, database, nil, repos, time.Minute,
+		startup.RateTrackers, startup.Budgets,
 	)
 	t.Cleanup(syncer.Stop)
-	syncer.SetGitHubRouters(startup.githubRouters)
-	syncer.SetWriteRateTrackers(startup.writeRateTrackers)
-	syncer.SetWriteGQLRateTrackers(startup.writeGQLRateTrackers)
+	syncer.SetGitHubRouters(startup.GitHubRouters)
+	syncer.SetWriteRateTrackers(startup.WriteRateTrackers)
+	syncer.SetWriteGQLRateTrackers(startup.WriteGQLRateTrackers)
 	srv := server.New(database, syncer, nil, "/", cfg, server.ServerOptions{
 		TokenSources: set, HostCheckAllowLoopbackAnyPort: true,
 	})
@@ -1319,10 +1319,10 @@ func TestAppOnlyRouteClonesWithInstallationTokenButKeepsWorkspaceGitClosed(t *te
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{},
 	)
 	require.NoError(err)
@@ -1408,11 +1408,11 @@ func TestBuildProviderControlPlaneAllowsAppOnlyReadRouteButRequiresRestartForMan
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{},
 	)
 	require.NoError(err)
@@ -1441,11 +1441,11 @@ func TestBuildProviderControlPlaneAllowsAppOnlyReadRouteButRequiresRestartForMan
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	restartedSources, err := collectProviderTokenSources(t.Context(), cfg, restartedSet)
+	restartedSources, err := CollectTokenSources(t.Context(), cfg, restartedSet)
 	require.NoError(err)
 	restarted, err := buildProviderControlPlane(
 		t.Context(), database, cfg, restartedSet, restartedSources,
-		defaultProviderFactories(), tokenGitHubIdentityResolver{
+		DefaultFactories(), tokenGitHubIdentityResolver{
 			"appeared-after-startup": {
 				Key: github.IdentityKey{Host: host, Principal: "user:123"},
 			},
@@ -1491,11 +1491,11 @@ func TestBuildProviderControlPlaneReportsSafeGitHubIdentityResolutionFailure(t *
 	}
 	require.NoError(cfg.Validate())
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	_, err = buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{err: map[string]error{
 			"ORG_A_TOKEN": errors.New("identity lookup failed"),
 		}},
@@ -1523,17 +1523,17 @@ func TestBuildProviderControlPlaneOrDegradedKeepsServerBootableWhenGitHubUnavail
 	}
 	require.NoError(cfg.Validate())
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
 	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{err: map[string]error{
 			"ORG_A_TOKEN": errors.New("GitHub API unavailable: 503"),
 		}},
 	)
 	require.NoError(err)
-	assert.Empty(startup.registry.Providers())
+	assert.Empty(startup.Registry.Providers())
 }
 
 func TestCollectProviderTokenSourcesDegradedExcludesFailedHost(t *testing.T) {
@@ -1561,8 +1561,8 @@ func TestCollectProviderTokenSourcesDegradedExcludesFailedHost(t *testing.T) {
 	)
 	require.NoError(err,
 		"a failing host must degrade instead of failing startup")
-	assert.Contains(sources, providerHostKey("forgejo", "code.example.com"))
-	assert.NotContains(sources, providerHostKey("github", "github.com"))
+	assert.Contains(sources, HostKey("forgejo", "code.example.com"))
+	assert.NotContains(sources, HostKey("github", "github.com"))
 }
 
 func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProvidersWhenGitHubFails(t *testing.T) {
@@ -1591,16 +1591,16 @@ func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProvidersWhenGitHubFails
 	require.NoError(err)
 
 	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{err: map[string]error{
 			"ORG_A_TOKEN": errors.New("GitHub API unavailable: 503"),
 		}},
 	)
 	require.NoError(err)
-	require.Len(startup.registry.Providers(), 1,
+	require.Len(startup.Registry.Providers(), 1,
 		"the healthy GitLab host must keep syncing")
 	assert.Empty(startup.githubClients)
-	_, gitLabErr := startup.registry.RepositoryReader(
+	_, gitLabErr := startup.Registry.RepositoryReader(
 		platform.KindGitLab, "gitlab.example.com",
 	)
 	assert.NoError(gitLabErr)
@@ -1632,7 +1632,7 @@ func TestBuildProviderControlPlaneOrDegradedIsolatesFailingGitHubHost(t *testing
 	require.NoError(err)
 
 	startup, _, err := buildProviderControlPlaneOrDegraded(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		fakeGitHubIdentityResolver{
 			byEnv: map[string]github.GitHubIdentity{
 				"GHE_PAT": {Key: github.IdentityKey{
@@ -1702,11 +1702,11 @@ func TestSelectedGitHubAppKeepsOwnerDiscoveryWhenRepoOverridesPAT(t *testing.T) 
 			return "app-token", time.Now().Add(time.Hour), nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	database := dbtest.Open(t)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		tokenGitHubIdentityResolver{"repo-pat": {
 			Key:   github.IdentityKey{Host: host, Principal: "user:5"},
 			Login: "maintainer",
@@ -1723,11 +1723,11 @@ func TestSelectedGitHubAppKeepsOwnerDiscoveryWhenRepoOverridesPAT(t *testing.T) 
 		"managed Git resolves under mutation auth, so it keeps the repo PAT")
 
 	syncer := github.NewSyncerWithRegistry(
-		startup.registry, database, nil, nil, time.Minute,
-		startup.rateTrackers, startup.budgets,
+		startup.Registry, database, nil, nil, time.Minute,
+		startup.RateTrackers, startup.Budgets,
 	)
 	t.Cleanup(syncer.Stop)
-	syncer.SetGitHubRouters(startup.githubRouters)
+	syncer.SetGitHubRouters(startup.GitHubRouters)
 	srv := server.NewWithConfig(
 		database, syncer, nil, nil, cfg, t.TempDir()+"/config.toml",
 		server.ServerOptions{
@@ -1796,10 +1796,10 @@ func TestManagedGitFailsClosedForUnroutedGitHubRepository(t *testing.T) {
 			return "", tokenauth.ErrMissingToken
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 	startup, err := buildProviderControlPlane(
-		t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+		t.Context(), database, cfg, set, sources, DefaultFactories(),
 		tokenGitHubIdentityResolver{"acme-secret": {
 			Key: github.IdentityKey{Host: host, Principal: "user:1"},
 		}},
@@ -1881,19 +1881,19 @@ func TestAppOnlySelectedGlobStartsWithoutPATAndResolvesMissingPATOnce(t *testing
 				return "app-token", time.Now().Add(time.Hour), nil
 			},
 		})
-		sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+		sources, err := CollectTokenSources(t.Context(), cfg, set)
 		require.NoError(err)
 
 		// This resolver resolves the mutation chain for real, so an uncached
 		// missing-PAT verdict reaches the gh CLI candidate once per route.
 		startup, err := buildProviderControlPlane(
-			t.Context(), database, cfg, set, sources, defaultProviderFactories(),
+			t.Context(), database, cfg, set, sources, DefaultFactories(),
 			tokenGitHubIdentityResolver{},
 		)
 		require.NoError(err,
 			"an App-only selected installation must not require an owner PAT")
-		require.NotNil(startup.githubRouters[host])
-		_, err = startup.githubRouters[host].RouteForRepo("acme", selected[0][len("acme/"):])
+		require.NotNil(startup.GitHubRouters[host])
+		_, err = startup.GitHubRouters[host].RouteForRepo("acme", selected[0][len("acme/"):])
 		require.NoError(err,
 			"the App's exact route must serve its selected repository")
 		return int(ghCLICalls.Load())

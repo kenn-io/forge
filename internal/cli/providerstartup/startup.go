@@ -1,4 +1,6 @@
-package main
+// Package providerstartup turns the configured providers and credentials into
+// the clients, routes and rate limits that the daemon starts with.
+package providerstartup
 
 import (
 	"context"
@@ -26,7 +28,7 @@ import (
 	gitlabclient "go.kenn.io/forge/platform/gitlab"
 )
 
-func wireRepoSynced(ctx context.Context, syncer *github.Syncer, database *db.DB, hub *syncevents.EventHub) {
+func WireRepoSynced(ctx context.Context, syncer *github.Syncer, database *db.DB, hub *syncevents.EventHub) {
 	broadcastChange := func() {
 		hub.Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 	}
@@ -36,7 +38,7 @@ func wireRepoSynced(ctx context.Context, syncer *github.Syncer, database *db.DB,
 	}))
 }
 
-func wireSyncStatus(syncer *github.Syncer, hub *syncevents.EventHub) {
+func WireSyncStatus(syncer *github.Syncer, hub *syncevents.EventHub) {
 	// Syncer serializes status callbacks, including relay-only updates.
 	wasRunning := syncer.Status().Running
 	syncer.SetOnStatusChange(func(status *github.SyncStatus) {
@@ -228,7 +230,7 @@ func buildGitStartup(cfg *config.Config, set *tokenauth.SourceSet) (*gitStartup,
 // ApplyProviderControlPlane upgrades healthy GitHub routes with their verified
 // mutation identity. Git remains usable when a provider host is degraded; in
 // that case its lazy config-derived route remains in place.
-func (s *gitStartup) ApplyProviderControlPlane(control *providerControlPlane) {
+func (s *gitStartup) ApplyProviderControlPlane(control *ControlPlane) {
 	if s == nil || control == nil {
 		return
 	}
@@ -382,25 +384,25 @@ func (s *gitStartup) FallbackSource(host string) tokenauth.Source {
 	return clone
 }
 
-type providerControlPlane struct {
-	registry             *platform.Registry
-	rateTrackers         map[string]*github.RateTracker
-	writeRateTrackers    map[string]*github.RateTracker
-	writeGQLRateTrackers map[string]*github.RateTracker
-	budgets              map[string]*github.SyncBudget
-	fetchers             map[string]*github.GraphQLFetcher
+type ControlPlane struct {
+	Registry             *platform.Registry
+	RateTrackers         map[string]*github.RateTracker
+	WriteRateTrackers    map[string]*github.RateTracker
+	WriteGQLRateTrackers map[string]*github.RateTracker
+	Budgets              map[string]*github.SyncBudget
+	Fetchers             map[string]*github.GraphQLFetcher
 	githubRoutes         map[tokenauth.Key]githubCredentialRoute
 	githubIdentities     map[string]*githubIdentityRuntime
-	githubRouters        map[string]*github.HostRouter
+	GitHubRouters        map[string]*github.HostRouter
 	githubClients        map[string]github.Client
-	ratePrincipalLabels  map[string]string
-	quotaRegistry        *github.QuotaRegistry
+	RatePrincipalLabels  map[string]string
+	QuotaRegistry        *github.QuotaRegistry
 	// allRateTrackers lists every tracker built here, including those held only
 	// by clients and fetchers, so shutdown can flush their unsaved state.
 	allRateTrackers []*github.RateTracker
 }
 
-func (s *providerControlPlane) newRateTracker(
+func (s *ControlPlane) newRateTracker(
 	database *db.DB, platformName, host, ratePrincipal, apiType string,
 ) *github.RateTracker {
 	rt := github.NewPlatformRateTracker(database, platformName, host, ratePrincipal, apiType)
@@ -410,13 +412,13 @@ func (s *providerControlPlane) newRateTracker(
 
 // flushRateTrackers writes rate state that has not reached the database yet.
 // Call it after provider traffic stops and before the database closes.
-func (s *providerControlPlane) flushRateTrackers() {
+func (s *ControlPlane) FlushRateTrackers() {
 	for _, rt := range s.allRateTrackers {
 		rt.Flush()
 	}
 }
 
-func defaultProviderFactories() map[string]providerFactory {
+func DefaultFactories() map[string]providerFactory {
 	return map[string]providerFactory{
 		string(platform.KindGitHub): func(ctx context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
 			// No credential router on this path, so reads and mutations both
@@ -504,7 +506,7 @@ func defaultProviderFactories() map[string]providerFactory {
 	}
 }
 
-func collectProviderTokenSources(
+func CollectTokenSources(
 	ctx context.Context,
 	cfg *config.Config,
 	set *tokenauth.SourceSet,
@@ -514,10 +516,10 @@ func collectProviderTokenSources(
 }
 
 // collectProviderTokenSourcesDegraded resolves provider tokens like
-// collectProviderTokenSources, but a host whose credentials fail is excluded
+// CollectTokenSources, but a host whose credentials fail is excluded
 // with a warning instead of failing startup, so one provider outage cannot
 // stop sync for healthy hosts. It returns each excluded host's error keyed
-// by providerHostKey. Config-consistency errors still fail.
+// by HostKey. Config-consistency errors still fail.
 func collectProviderTokenSourcesDegraded(
 	ctx context.Context,
 	cfg *config.Config,
@@ -535,7 +537,7 @@ func registerProviderTokenSources(
 }
 
 // providerTokenSources resolves the token source of every configured provider
-// host, or only of onlyHost (a providerHostKey) when it is not empty.
+// host, or only of onlyHost (a HostKey) when it is not empty.
 func providerTokenSources(
 	ctx context.Context,
 	cfg *config.Config,
@@ -551,7 +553,7 @@ func providerTokenSources(
 	failedHosts := make(map[string]error)
 	for _, plan := range cfg.ProviderTokenSources() {
 		desc := plan.Descriptor
-		key := providerHostKey(desc.Key.Platform, desc.Key.Host)
+		key := HostKey(desc.Key.Platform, desc.Key.Host)
 		if onlyHost != "" && key != onlyHost {
 			continue
 		}
@@ -646,19 +648,19 @@ func providerTokenSources(
 
 type serveControlPlanes struct {
 	Git      gitclone.RouteResolver
-	Provider *providerControlPlane
+	Provider *ControlPlane
 	// GitRoutes is Git when this process owns provider routing; recovered
 	// provider hosts upgrade their routes through it.
 	GitRoutes *gitStartup
 	// HostFailures holds the start error of each provider host left out of
-	// Provider, keyed by providerHostKey.
+	// Provider, keyed by HostKey.
 	HostFailures map[string]error
 }
 
-// buildServeControlPlanes is the role boundary for external provider work.
+// BuildControlPlanes is the role boundary for external provider work.
 // Nodes return after constructing lazy Git routing; only hubs resolve
 // provider credentials and construct API clients, rate trackers, and budgets.
-func buildServeControlPlanes(
+func BuildControlPlanes(
 	ctx context.Context,
 	database *db.DB,
 	cfg *config.Config,
@@ -738,7 +740,7 @@ func buildProviderControlPlaneForServe(
 	factories map[string]providerFactory,
 	resolver github.IdentityResolver,
 	disableSync bool,
-) (providerControlPlane, map[string]error, error) {
+) (ControlPlane, map[string]error, error) {
 	if disableSync {
 		control, err := buildProviderControlPlane(
 			ctx, database, cfg, set, providerSources, factories, resolver,
@@ -753,7 +755,7 @@ func buildProviderControlPlaneForServe(
 // buildProviderControlPlaneOrDegraded keeps the local UI available when a remote
 // provider cannot be initialized. Failures attributable to one provider host
 // drop only that host, so healthy hosts keep syncing, and are returned keyed by
-// providerHostKey so the host can be started again later. Anything else falls
+// HostKey so the host can be started again later. Anything else falls
 // back to an empty provider registry. The database already contains the last
 // successful sync, which dropped hosts serve until they start.
 func buildProviderControlPlaneOrDegraded(
@@ -764,7 +766,7 @@ func buildProviderControlPlaneOrDegraded(
 	providerSources map[string]tokenauth.Source,
 	factories map[string]providerFactory,
 	resolver github.IdentityResolver,
-) (providerControlPlane, map[string]error, error) {
+) (ControlPlane, map[string]error, error) {
 	sources := providerSources
 	var failures map[string]error
 	for {
@@ -775,7 +777,7 @@ func buildProviderControlPlaneOrDegraded(
 			return startup, failures, nil
 		}
 		if hostErr, ok := errors.AsType[*providerHostStartupError](err); ok {
-			key := providerHostKey(hostErr.platformName, hostErr.host)
+			key := HostKey(hostErr.platformName, hostErr.host)
 			if _, ok := sources[key]; ok {
 				slog.Warn(
 					"provider host startup unavailable; serving cached data for it without sync",
@@ -814,7 +816,7 @@ func buildProviderControlPlane(
 	providerSources map[string]tokenauth.Source,
 	factories map[string]providerFactory,
 	resolver github.IdentityResolver,
-) (providerControlPlane, error) {
+) (ControlPlane, error) {
 	return buildProviderControlPlaneWithQuota(
 		ctx, database, cfg, set, providerSources, factories, resolver,
 		github.NewQuotaRegistry(),
@@ -833,56 +835,56 @@ func buildProviderControlPlaneWithQuota(
 	factories map[string]providerFactory,
 	resolver github.IdentityResolver,
 	quotaRegistry *github.QuotaRegistry,
-) (providerControlPlane, error) {
+) (ControlPlane, error) {
 	if err := cfg.ValidateRepoTokenSourceConsistency(); err != nil {
-		return providerControlPlane{}, err
+		return ControlPlane{}, err
 	}
-	startup := providerControlPlane{
-		rateTrackers:         make(map[string]*github.RateTracker, len(providerSources)),
-		writeRateTrackers:    make(map[string]*github.RateTracker, len(providerSources)),
-		writeGQLRateTrackers: make(map[string]*github.RateTracker, len(providerSources)),
-		budgets:              make(map[string]*github.SyncBudget, len(providerSources)),
-		fetchers:             make(map[string]*github.GraphQLFetcher, len(providerSources)),
+	startup := ControlPlane{
+		RateTrackers:         make(map[string]*github.RateTracker, len(providerSources)),
+		WriteRateTrackers:    make(map[string]*github.RateTracker, len(providerSources)),
+		WriteGQLRateTrackers: make(map[string]*github.RateTracker, len(providerSources)),
+		Budgets:              make(map[string]*github.SyncBudget, len(providerSources)),
+		Fetchers:             make(map[string]*github.GraphQLFetcher, len(providerSources)),
 		githubRoutes:         make(map[tokenauth.Key]githubCredentialRoute),
 		githubIdentities:     make(map[string]*githubIdentityRuntime),
-		githubRouters:        make(map[string]*github.HostRouter),
+		GitHubRouters:        make(map[string]*github.HostRouter),
 		githubClients:        make(map[string]github.Client),
-		ratePrincipalLabels:  make(map[string]string),
-		quotaRegistry:        quotaRegistry,
+		RatePrincipalLabels:  make(map[string]string),
+		QuotaRegistry:        quotaRegistry,
 	}
 	if resolver != nil {
 		if err := buildGitHubIdentityRuntimes(
 			ctx, database, cfg, set, resolver, cfg.BudgetPerHour(platform.KindGitHub),
 			providerSources, &startup,
 		); err != nil {
-			return providerControlPlane{}, err
+			return ControlPlane{}, err
 		}
 		if err := buildGitHubRouteClients(&startup); err != nil {
-			return providerControlPlane{}, err
+			return ControlPlane{}, err
 		}
 	}
 	clients := make(map[string]github.Client, len(providerSources))
 	providers := make([]platform.Provider, 0, len(providerSources))
 	githubHosts := make(map[string]struct{}, len(providerSources))
 	for key, tokenSource := range providerSources {
-		platformName, host := splitProviderHostKey(key)
+		platformName, host := SplitHostKey(key)
 		rateKey := github.RateBucketKey(platformName, host, "host")
 		routedGitHub := platformName == string(platform.KindGitHub) && startup.githubClients[host] != nil
 		if !routedGitHub {
-			if _, ok := startup.rateTrackers[rateKey]; !ok {
-				startup.rateTrackers[rateKey] = startup.newRateTracker(
+			if _, ok := startup.RateTrackers[rateKey]; !ok {
+				startup.RateTrackers[rateKey] = startup.newRateTracker(
 					database, platformName, host, "host", "rest",
 				)
 			}
-			if _, ok := startup.budgets[rateKey]; !ok {
-				startup.budgets[rateKey] = github.NewSyncBudgetWithEssentialReserve(
+			if _, ok := startup.Budgets[rateKey]; !ok {
+				startup.Budgets[rateKey] = github.NewSyncBudgetWithEssentialReserve(
 					cfg.BudgetPerHour(platform.Kind(platformName)),
 				)
 			}
 		}
 		factory, ok := factories[platformName]
 		if !ok {
-			return providerControlPlane{}, fmt.Errorf("unsupported platform %q", platformName)
+			return ControlPlane{}, fmt.Errorf("unsupported platform %q", platformName)
 		}
 		transportConfig := providerTransportConfig(cfg, platformName, host)
 		built, err := factory(ctx, providerFactoryInput{
@@ -890,12 +892,12 @@ func buildProviderControlPlaneWithQuota(
 			baseURL:       transportConfig.BaseURL,
 			allowInsecure: transportConfig.AllowInsecure,
 			tokenSource:   tokenSource,
-			rateTracker:   startup.rateTrackers[rateKey],
-			budget:        startup.budgets[rateKey],
-			quotaRegistry: startup.quotaRegistry,
+			rateTracker:   startup.RateTrackers[rateKey],
+			budget:        startup.Budgets[rateKey],
+			quotaRegistry: startup.QuotaRegistry,
 		})
 		if err != nil {
-			return providerControlPlane{}, &providerHostStartupError{
+			return ControlPlane{}, &providerHostStartupError{
 				platformName: platformName,
 				host:         host,
 				err: fmt.Errorf(
@@ -917,11 +919,11 @@ func buildProviderControlPlaneWithQuota(
 	}
 	registry, err := github.NewProviderRegistry(clients, providers...)
 	if err != nil {
-		return providerControlPlane{}, fmt.Errorf("create provider registry: %w", err)
+		return ControlPlane{}, fmt.Errorf("create provider registry: %w", err)
 	}
-	startup.registry = registry
+	startup.Registry = registry
 	for host := range githubHosts {
-		if startup.githubRouters[host] != nil {
+		if startup.GitHubRouters[host] != nil {
 			continue
 		}
 		rateKey := github.RateBucketKey(string(platform.KindGitHub), host, "host")
@@ -937,7 +939,7 @@ func buildProviderControlPlaneWithQuota(
 		// host whose repos all carry terminal token overrides never
 		// uses the app candidate, and an empty write tracker would
 		// shadow the shared trackers exhausted sync had observed.
-		hostSource := providerSources[providerHostKey(
+		hostSource := providerSources[HostKey(
 			string(platform.KindGitHub), host,
 		)]
 		if hostSource != nil && hostSource.Descriptor().HasActiveGitHubApp() {
@@ -950,17 +952,17 @@ func buildProviderControlPlaneWithQuota(
 				)
 				setter.SetWriteRateTracker(writeRT)
 				setter.SetWriteGraphQLRateTracker(writeGQLRT)
-				startup.writeRateTrackers[rateKey] = writeRT
-				startup.writeGQLRateTrackers[rateKey] = writeGQLRT
+				startup.WriteRateTrackers[rateKey] = writeRT
+				startup.WriteGQLRateTrackers[rateKey] = writeGQLRT
 			}
 		}
-		source := providerSources[providerHostKey(
+		source := providerSources[HostKey(
 			string(platform.KindGitHub), host,
 		)]
-		startup.fetchers[host] = github.NewGraphQLFetcher(
-			source, host, gqlRT, startup.budgets[rateKey],
+		startup.Fetchers[host] = github.NewGraphQLFetcher(
+			source, host, gqlRT, startup.Budgets[rateKey],
 			github.WithGraphQLQuotaAccounting(
-				startup.quotaRegistry, github.HostIdentity(host),
+				startup.QuotaRegistry, github.HostIdentity(host),
 			),
 		)
 	}
@@ -986,7 +988,7 @@ func buildGitHubIdentityRuntimes(
 	resolver github.IdentityResolver,
 	budgetPerHour int,
 	providerSources map[string]tokenauth.Source,
-	startup *providerControlPlane,
+	startup *ControlPlane,
 ) error {
 	if cfg == nil || set == nil || resolver == nil {
 		return nil
@@ -996,7 +998,7 @@ func buildGitHubIdentityRuntimes(
 	allPlans := githubCredentialPlans(cfg)
 	plans := allPlans[:0:0]
 	for _, plan := range allPlans {
-		key := providerHostKey(
+		key := HostKey(
 			plan.Descriptor.Key.Platform, plan.Descriptor.Key.Host,
 		)
 		if _, ok := providerSources[key]; ok {
@@ -1233,7 +1235,7 @@ func writeCredentialKey(desc tokenauth.Descriptor) string {
 	return strings.Join(parts, " -> ")
 }
 
-func buildGitHubRouteClients(startup *providerControlPlane) error {
+func buildGitHubRouteClients(startup *ControlPlane) error {
 	if startup == nil || len(startup.githubRoutes) == 0 {
 		return nil
 	}
@@ -1257,7 +1259,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 			))
 		}
 		clientOptions = append(clientOptions, github.WithQuotaAccounting(
-			startup.quotaRegistry, configured.readIdentity, configured.writeIdentity,
+			startup.QuotaRegistry, configured.readIdentity, configured.writeIdentity,
 		))
 		client, err := github.NewClient(
 			configured.source, key.Host, readRuntime.rest, readRuntime.budget,
@@ -1278,13 +1280,13 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 				string(platform.KindGitHub), key.Host,
 				configured.writeIdentity.Principal,
 			)
-			startup.writeRateTrackers[writeBucket] = writeRuntime.rest
-			startup.writeGQLRateTrackers[writeBucket] = writeRuntime.graphql
+			startup.WriteRateTrackers[writeBucket] = writeRuntime.rest
+			startup.WriteGQLRateTrackers[writeBucket] = writeRuntime.graphql
 		}
 		fetcher := github.NewGraphQLFetcher(
 			configured.source, key.Host, readRuntime.graphql, readRuntime.budget,
 			github.WithGraphQLQuotaAccounting(
-				startup.quotaRegistry, configured.readIdentity,
+				startup.QuotaRegistry, configured.readIdentity,
 			),
 		)
 		var archiveClient github.Client
@@ -1299,7 +1301,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 				archiveRuntime.budget,
 				github.WithMutationsDisabled(),
 				github.WithQuotaAccounting(
-					startup.quotaRegistry,
+					startup.QuotaRegistry,
 					configured.archiveReadIdentity, configured.archiveReadIdentity,
 				),
 			)
@@ -1313,7 +1315,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 				configured.archiveSource, key.Host, archiveRuntime.graphql,
 				archiveRuntime.budget,
 				github.WithGraphQLQuotaAccounting(
-					startup.quotaRegistry, configured.archiveReadIdentity,
+					startup.QuotaRegistry, configured.archiveReadIdentity,
 				),
 			)
 		}
@@ -1324,7 +1326,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 				mutationTokenSource{Source: configured.source}, key.Host,
 				writeRuntime.graphql, writeRuntime.budget,
 				github.WithGraphQLQuotaAccounting(
-					startup.quotaRegistry, configured.writeIdentity,
+					startup.QuotaRegistry, configured.writeIdentity,
 				),
 			)
 			writeSnapshotClient, err = github.NewClient(
@@ -1382,7 +1384,7 @@ func buildGitHubRouteClients(startup *providerControlPlane) error {
 		if err != nil {
 			return fmt.Errorf("create routed GitHub client for %s: %w", host, err)
 		}
-		startup.githubRouters[host] = router
+		startup.GitHubRouters[host] = router
 		startup.githubClients[host] = client
 	}
 	return nil
@@ -1503,7 +1505,7 @@ func ensureGitHubIdentityRuntime(
 	database *db.DB,
 	budgetPerHour int,
 	identity github.GitHubIdentity,
-	startup *providerControlPlane,
+	startup *ControlPlane,
 ) *githubIdentityRuntime {
 	key := identity.Key.String()
 	if runtime, ok := startup.githubIdentities[key]; ok {
@@ -1528,12 +1530,12 @@ func ensureGitHubIdentityRuntime(
 	bucket := github.RateBucketKey(
 		string(platform.KindGitHub), identity.Key.Host, identity.Key.Principal,
 	)
-	startup.ratePrincipalLabels[bucket] = identity.Label()
-	startup.rateTrackers[github.RateBucketKey(
+	startup.RatePrincipalLabels[bucket] = identity.Label()
+	startup.RateTrackers[github.RateBucketKey(
 		string(platform.KindGitHub), identity.Key.Host, identity.Key.Principal,
 	)] = runtime.rest
 	if runtime.budget != nil {
-		startup.budgets[github.RateBucketKey(
+		startup.Budgets[github.RateBucketKey(
 			string(platform.KindGitHub), identity.Key.Host, identity.Key.Principal,
 		)] = runtime.budget
 	}

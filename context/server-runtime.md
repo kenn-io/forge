@@ -24,7 +24,7 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
 - Hub readiness does not wait for repo discovery (runs in background under
   `configReloadMu`). Provider host failures never take down the local UI:
   transient failures recover in place under `configReloadMu` via copy-on-write
-  per-host state (`providerHostRecovery`); auth/config-wiring failures stay
+  per-host state (`providerstartup.HostRecovery`); auth/config-wiring failures stay
   down until restart, reporting `provider_unavailable` (not
   `unsupported_capability`).
 - **Locks & discovery (`daemon_lifecycle.go`, `runtimelock`):**

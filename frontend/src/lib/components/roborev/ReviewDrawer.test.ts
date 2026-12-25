@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   cancelJob: vi.fn(),
   closeReview: vi.fn(),
   copyOutput: vi.fn(),
+  retryLoad: vi.fn(),
+  loadError: null as { title: string } | null,
 }));
 
 type ReviewJob = RoborevModels.ReviewJob;
@@ -68,6 +70,9 @@ vi.mock("../../context.js", () => ({
       getOutput: () => "review output",
       getReview: () => ({ id: 1, job_id: 42, output: "review output", closed: false }),
       isClosed: () => false,
+      getError: () => state.loadError,
+      getSelectedJobId: () => state.selectedJobId,
+      retryLoad: state.retryLoad,
       closeReview: state.closeReview,
       copyOutput: state.copyOutput,
     },
@@ -84,6 +89,8 @@ describe("ReviewDrawer", () => {
     state.cancelJob.mockReset();
     state.closeReview.mockReset();
     state.copyOutput.mockReset();
+    state.retryLoad.mockReset();
+    state.loadError = null;
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -160,5 +167,15 @@ describe("ReviewDrawer", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Copy Output" }));
     expect(state.copyOutput).toHaveBeenCalledTimes(1);
+  });
+
+  it("says on the Log tab that a filtered-out job's review failed to load", async () => {
+    state.selectedJobId = 43;
+    state.loadError = { title: "Failed to load review" };
+    render(ReviewDrawer, { props: { activeTab: "log" } });
+
+    expect(screen.getByText("Failed to load review")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(state.retryLoad).toHaveBeenCalled();
   });
 });

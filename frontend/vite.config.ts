@@ -350,6 +350,9 @@ const config = {
       return hostType === "js" || hostType === "css" ? { relative: true } : undefined;
     },
   },
+  // A single-file worker holds the grammar of every language, 11 MB for the diff
+  // worker, although the page loads the grammars it needs and hands them over.
+  worker: { format: "es" },
   plugins: [
     frontendApiClient(),
     holdFirstPaint(),

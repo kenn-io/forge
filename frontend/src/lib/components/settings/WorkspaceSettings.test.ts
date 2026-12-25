@@ -60,7 +60,6 @@ describe("WorkspaceSettings", () => {
 
   afterEach(() => {
     cleanup();
-    for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
     mockPersistSettings.mockReset();
     for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });

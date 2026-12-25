@@ -652,6 +652,56 @@ func TestFleetJoinReusesUnboundProvisionalAfterLostAcceptedResponse(t *testing.T
 	assert.NoError(err)
 }
 
+// The hub has accepted the join and used up the token by the time its binding
+// is saved, so a second join needs a new token and resumes the enrollment.
+func TestFleetJoinResumesAfterConfigSaveIsRefused(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	hub := newEnrollmentHandlerFixture(t, enrollmentHubID, nil)
+	hubServer := httptest.NewTLSServer(hub.mux)
+	t.Cleanup(hubServer.Close)
+	saves := 0
+	spoke := newEnrollmentHandlerFixture(t, enrollmentNodeID, func(deps *Deps) {
+		deps.PersistHubBinding = func(context.Context, config.FleetHub) error {
+			saves++
+			if saves == 1 {
+				return &config.UnloadedEditsError{}
+			}
+			return nil
+		}
+		deps.FederationHTTPClient = hubServer.Client()
+	})
+	nodeServer := httptest.NewServer(spoke.mux)
+	t.Cleanup(nodeServer.Close)
+	join := func() *http.Response {
+		oneTime, err := hub.enrollments.CreateOneTimeToken(federation.Identity{
+			NodeID: enrollmentHubID, Name: "Studio", BaseURL: hubServer.URL,
+		}, time.Now().Add(time.Minute))
+		require.NoError(err)
+		return doEnrollmentJSON(
+			t, nodeServer.Client(), http.MethodPost,
+			nodeServer.URL+"/api/v1/fleet/join", map[string]any{
+				"hub_base_url":     hubServer.URL,
+				"spoke_base_url":   "https://spoke.example",
+				"enrollment_token": oneTime.Token,
+			}, "",
+		)
+	}
+
+	refused := join()
+	require.Equal(http.StatusInternalServerError, refused.StatusCode)
+	refused.Body.Close()
+	provisional, ok := spoke.enrollments.Local()
+	require.True(ok)
+	joined := join()
+	require.Equal(http.StatusOK, joined.StatusCode)
+	joined.Body.Close()
+	local, ok := spoke.enrollments.Local()
+	require.True(ok)
+	assert.Equal(enrollmentHubID, local.HubID)
+	assert.Equal(provisional.EnrollmentID, local.EnrollmentID)
+}
+
 func TestFleetJoinPreservesCompletedOrPreparedLocalEnrollment(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	tests := []struct {

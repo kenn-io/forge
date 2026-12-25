@@ -284,6 +284,40 @@ func TestCreateFlowEndToEnd(t *testing.T) {
 	assert.Equal("read", sent.DefaultPermissions["contents"])
 }
 
+func TestCreateKeepsConfigEditsMadeDuringBrowserSteps(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	fake := githubapptest.NewFake()
+	t.Cleanup(fake.Close)
+	configPath := writeTestConfig(t)
+	env, _ := newTestEnv(t, fake, configPath)
+	browse := scriptBrowser(t, fake, "kenn-io")
+	added := 0
+	env.openBrowser = func(target string) error {
+		added++
+		file, err := os.OpenFile(configPath, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(file, "\n[[repos]]\nowner = \"kenn-io\"\nname = \"added-%d\"\n", added)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+		return browse(target)
+	}
+
+	require.NoError(runCLI(t.Context(), []string{
+		"create", "--name", "kenn-forge-e2e", "--timeout", "10s",
+	}, env))
+
+	cfg, err := config.Load(configPath)
+	require.NoError(err)
+	require.Len(cfg.GitHubApps, 1)
+	assert.NotZero(t, cfg.GitHubApps[0].InstallationID)
+	require.Equal(2, added, "one edit before each save")
+	require.Len(cfg.Repos, 3)
+}
+
 func TestCreateRefusesSecondAppForSameHost(t *testing.T) {
 	t.Parallel()
 	fake := githubapptest.NewFake()

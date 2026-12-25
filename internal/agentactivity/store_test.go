@@ -566,6 +566,51 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 				main("PermissionRequest", StateApproval), main("PostToolUse", StateWorking),
 			},
 		},
+		{
+			name: "intervening main events keep concurrent network approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+				main("PreToolUse", StateApproval),
+				{map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}, StateApproval},
+				{background.hook, StateApproval},
+				sub("PostToolUse", "lint", StateApproval),
+			},
+		},
+		{
+			name: "codex main stop keeps concurrent main approval", agent: "codex",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateApproval),
+				main("PermissionRequest", StateApproval),
+				main("Stop", StateApproval),
+				sub("PostToolUse", "lint", StateApproval),
+			},
+		},
+		{
+			name: "codex null command does not collide", agent: "codex",
+			steps: []step{
+				prompt,
+				{map[string]any{
+					"hook_event_name": "PermissionRequest", "agent_id": "a", "tool_name": "Bash",
+					"tool_input": map[string]any{"command": nil, "path": "/a"},
+				}, StateApproval},
+				{map[string]any{
+					"hook_event_name": "PostToolUse", "agent_id": "a", "tool_name": "Bash",
+					"tool_input": map[string]any{"command": nil, "path": "/b"},
+				}, StateApproval},
+				{map[string]any{
+					"hook_event_name": "PostToolUse", "agent_id": "a", "tool_name": "Bash",
+					"tool_input": map[string]any{"command": nil, "path": "/a"},
+				}, StateWorking},
+			},
+		},
+		{
+			name: "non-session-start compact source is not ignored",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "UserPromptSubmit", "source": "compact"}, StateWorking},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

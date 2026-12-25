@@ -195,7 +195,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			PendingWork:       pendingWork,
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
-		if hook.Source == "compact" && len(previous.OpenRequests) > 0 {
+		if hook.HookEventName == "SessionStart" && hook.Source == "compact" && len(previous.OpenRequests) > 0 {
 			return nil
 		}
 		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
@@ -247,7 +247,11 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	}
 	openApproval := previous.State == StateApproval && len(previous.OpenRequests) > 0
 	if openApproval && (busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop")) {
-		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
+		resume := r.State
+		if previous.ResumeState == StateApproval && hook.HookEventName != "PostToolUse" && hook.HookEventName != "PostToolUseFailure" {
+			resume = StateApproval
+		}
+		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, resume, StateApproval
 		return
 	}
 	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
@@ -318,7 +322,7 @@ func requestKey(agent string, hook HookEvent) (string, error) {
 		var toolInput struct {
 			Command jsontext.Value `json:"command"`
 		}
-		if err := json.Unmarshal(input, &toolInput); err == nil && len(toolInput.Command) > 0 {
+		if err := json.Unmarshal(input, &toolInput); err == nil && len(toolInput.Command) > 0 && toolInput.Command.Kind() != 'n' {
 			input = toolInput.Command
 		}
 	}

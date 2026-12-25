@@ -3250,6 +3250,15 @@ describe("WorkspaceListSidebar", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Created" }));
     expect(screen.getByText("site · /work/site")).toBeTruthy();
     expect(screen.getByText("site · /personal/site")).toBeTruthy();
+
+    // Search reaches the path, the only part that tells the two apart.
+    const search = screen.getByRole("searchbox", { name: "Filter workspaces" });
+    await fireEvent.input(search, { target: { value: "personal" } });
+    await waitFor(() => expect(screen.queryByText("site · /work/site")).toBeNull());
+    expect(screen.getByText("site · /personal/site")).toBeTruthy();
+    await fireEvent.input(search, { target: { value: "!personal" } });
+    await waitFor(() => expect(screen.queryByText("site · /personal/site")).toBeNull());
+    expect(screen.getByText("site · /work/site")).toBeTruthy();
   });
 
   it("shows the registered path for a single project", async () => {

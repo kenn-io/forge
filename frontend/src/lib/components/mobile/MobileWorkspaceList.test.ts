@@ -147,6 +147,77 @@ describe("MobileWorkspaceList", () => {
     expect(onOpen).toHaveBeenCalledWith("ws-1", undefined);
   });
 
+  it("tells same-named local repositories apart by path, also while a search leaves one", async () => {
+    const local = {
+      ...fixture,
+      item_type: "adhoc",
+      item_number: 0,
+      mr_title: undefined,
+      git_head_ref: "redesign",
+      platform_host: "",
+      repo_owner: "",
+      repo_name: "site",
+      repo: undefined,
+    };
+    const workspaces = [
+      { ...local, id: "ws-business", project_id: "business", project_path: "/business/site" },
+      { ...local, id: "ws-personal", project_id: "personal", project_path: "/personal/site" },
+      { ...local, id: "ws-notes", project_id: "notes", project_path: "/personal/notes", repo_name: "notes" },
+    ];
+    mockGet.mockResolvedValue({ data: { hosts: [], workspaces } });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+    const heading = (name: string) => screen.findByRole("heading", { name: new RegExp(`^${name}\\s*1$`) });
+    expect(await heading("site · /business/site")).toBeTruthy();
+    expect(await heading("site · /personal/site")).toBeTruthy();
+    expect(await heading("notes")).toBeTruthy();
+
+    // The path also names the repository in lists without headings.
+    await fireEvent.click(screen.getByRole("button", { name: "Workspace filters" }));
+    await fireEvent.click(screen.getByRole("radio", { name: /Created/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close filters" }));
+    expect(screen.queryByRole("heading", { name: /site/ })).toBeNull();
+    expect(screen.getByText("site · /business/site")).toBeTruthy();
+    expect(screen.getByText("notes")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Open workspace .*, site · \/personal\/site$/ })).toBeTruthy();
+
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
+      target: { value: "/personal/site" },
+    });
+    expect(screen.getByText("site · /personal/site")).toBeTruthy();
+    expect(screen.queryByText("site · /business/site")).toBeNull();
+  });
+
+  it("adds the machine when two of them hold the same local path", async () => {
+    const local = {
+      ...fixture,
+      item_type: "adhoc",
+      item_number: 0,
+      platform_host: "",
+      repo_owner: "",
+      repo_name: "site",
+      repo: undefined,
+      project_path: "/work/site",
+    };
+    const workspaces = [
+      { ...local, id: "ws-self", project_id: "p1" },
+      { ...local, id: "ws-builder", project_id: "p2", fleet_host_key: "builder", fleet_host_name: "Builder" },
+      { ...local, id: "ws-spare", project_id: "p3", fleet_host_key: "spare" },
+      { ...local, id: "ws-other", project_id: "p4", project_path: "/other/site" },
+    ];
+    mockGet.mockResolvedValue({ data: { hosts: [], workspaces } });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+    for (const name of [
+      "site · /work/site · This machine",
+      "site · /work/site · Builder",
+      "site · /work/site · spare",
+      "site · /other/site",
+    ]) {
+      expect(await screen.findByRole("heading", { name: new RegExp(`^${name}\\s*1$`) })).toBeTruthy();
+    }
+  });
+
   it("filters workspace rows by author and clears the selection", async () => {
     mockGet.mockResolvedValue({
       data: {

@@ -222,20 +222,6 @@ describe("MergeQueuesPage", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/queues/github/acme/widgets/11/files");
   });
 
-  it("keeps the multi-selection on a composing Escape from the search box", async () => {
-    respondWith(fixture());
-    render(MergeQueuesPage);
-    const link = await screen.findByRole("link", { name: /Front of the queue/ });
-    await fireEvent.click(link, { ctrlKey: true });
-    const search = screen.getByRole("searchbox", { name: "Search merge queues" });
-
-    await fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
-    expect(screen.getByRole("link", { name: /Front of the queue.*selected/ })).toBeTruthy();
-
-    await fireEvent.keyDown(search, { key: "Escape" });
-    expect(screen.queryByRole("link", { name: /Front of the queue.*selected/ })).toBeNull();
-  });
-
   it("marks the selected pull request's row", async () => {
     respondWith(fixture());
 

@@ -330,80 +330,185 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 	}, StateWaiting}
 	prompt := main("UserPromptSubmit", StateWorking)
 
-	for name, steps := range map[string][]step{
-		"an approved command fails": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			sub("PostToolUseFailure", "lint", StateWorking),
+	type testCase struct {
+		name  string
+		agent string
+		steps []step
+	}
+	backgroundWant := func(want State) step {
+		return step{background.hook, want}
+	}
+	for _, tc := range []testCase{
+		{
+			name: "codex subagent permission request and result", agent: "codex",
+			steps: []step{
+				prompt,
+				{map[string]any{
+					"hook_event_name": "PermissionRequest", "agent_id": "a", "tool_name": "Bash",
+					"tool_input": map[string]any{"command": "npm install", "description": "install deps", "sandbox_permissions": "require_escalated"},
+				}, StateApproval},
+				sub("PostToolUse", "npm install", StateWorking),
+			},
 		},
-		"a parallel call finishes first": {
-			prompt, sub("PermissionRequest", int64(9007199254740993), StateWorking), notice(StateApproval),
-			sub("PostToolUse", int64(9007199254740992), StateApproval),
-			sub("PreToolUse", int64(9007199254740993), StateApproval),
-			sub("PostToolUse", int64(9007199254740993), StateWorking),
+		{
+			name: "codex already done", agent: "codex",
+			steps: []step{
+				prompt, main("Stop", StateDone),
+				sub("PermissionRequest", "lint", StateApproval),
+				sub("PostToolUse", "lint", StateDone),
+			},
 		},
-		"two requests are open": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			sub("PermissionRequest", "fetch", StateApproval),
-			sub("PostToolUse", "fetch", StateApproval), sub("PostToolUse", "lint", StateWorking),
+		{
+			name: "codex main stop while waiting", agent: "codex",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateApproval),
+				main("Stop", StateApproval),
+				sub("PostToolUse", "lint", StateDone),
+			},
 		},
-		"the main agent runs a tool before the notice": {
-			prompt, sub("PermissionRequest", "lint", StateWorking),
-			main("PreToolUse", StateWorking), main("PostToolUse", StateWorking),
-			notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+		{
+			name: "codex two different commands", agent: "codex",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateApproval),
+				sub("PermissionRequest", "fetch", StateApproval),
+				sub("PostToolUse", "fetch", StateApproval),
+				sub("PostToolUse", "lint", StateWorking),
+			},
 		},
-		"the main agent stops on background work before the notice": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), background,
-			notice(StateApproval), sub("PostToolUse", "lint", StateWaiting),
+		{
+			name: "main work and background stop keep approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				main("PreToolUse", StateApproval), main("PostToolUse", StateApproval),
+				backgroundWant(StateApproval), sub("PostToolUse", "lint", StateWaiting),
+			},
 		},
-		"the main agent resumes before the notice": {
-			prompt, background, sub("PermissionRequest", "lint", StateWaiting), main("PreToolUse", StateWorking),
-			notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+		{
+			name: "agent return clears approval",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent"}, StateWorking},
+			},
 		},
-		"the main agent acts after a denial": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			main("PostToolUse", StateWorking), sub("PostToolUse", "lint", StateWorking),
+		{
+			name: "an approved command fails",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				sub("PostToolUseFailure", "lint", StateWorking),
+			},
 		},
-		"the next prompt follows a denial": {
-			prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
-			prompt, sub("PostToolUse", "lint", StateWorking),
+		{
+			name: "a parallel call finishes first",
+			steps: []step{
+				prompt, sub("PermissionRequest", int64(9007199254740993), StateWorking), notice(StateApproval),
+				sub("PostToolUse", int64(9007199254740992), StateApproval),
+				sub("PreToolUse", int64(9007199254740993), StateApproval),
+				sub("PostToolUse", int64(9007199254740993), StateWorking),
+			},
 		},
-		"the main agent waits on background work": {
-			prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
-			sub("PostToolUse", "lint", StateWaiting),
+		{
+			name: "two requests are open",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				sub("PermissionRequest", "fetch", StateApproval),
+				sub("PostToolUse", "fetch", StateApproval), sub("PostToolUse", "lint", StateWorking),
+			},
 		},
-		"the main agent asks first": {
-			prompt, main("PermissionRequest", StateApproval), notice(StateApproval),
-			sub("PermissionRequest", "lint", StateApproval), sub("PostToolUse", "lint", StateApproval),
+		{
+			name: "the main agent runs a tool before the notice",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking),
+				main("PreToolUse", StateWorking), main("PostToolUse", StateWorking),
+				notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+			},
 		},
-		"network": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
-			sub("PostToolUse", "lint", StateApproval),
+		{
+			name: "the main agent stops on background work before the notice",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), background,
+				notice(StateApproval), sub("PostToolUse", "lint", StateWaiting),
+			},
 		},
-		"network, first answered before its notice": {
-			prompt, sub("PermissionRequest", "lint", StateWorking),
-			{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
-			sub("PostToolUse", "lint", StateApproval),
+		{
+			name: "the main agent resumes before the notice",
+			steps: []step{
+				prompt, background, sub("PermissionRequest", "lint", StateWaiting), main("PreToolUse", StateWorking),
+				notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+			},
 		},
-		"interrupted": {
-			prompt, main("Interrupt", StateDone), sub("PermissionRequest", "lint", StateDone), notice(StateApproval),
-			sub("PostToolUse", "lint", StateWaiting), main("Stop", StateDone),
+		{
+			name: "the main agent acts after a denial",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				main("PostToolUse", StateApproval), prompt,
+			},
 		},
-		"the main agent asks second": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+		{
+			name: "the next prompt follows a denial",
+			steps: []step{
+				prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
+				prompt, sub("PostToolUse", "lint", StateWorking),
+			},
+		},
+		{
+			name: "the main agent waits on background work",
+			steps: []step{
+				prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
+				sub("PostToolUse", "lint", StateWaiting),
+			},
+		},
+		{
+			name: "the main agent asks first",
+			steps: []step{
+				prompt, main("PermissionRequest", StateApproval), notice(StateApproval),
+				sub("PermissionRequest", "lint", StateApproval), sub("PostToolUse", "lint", StateApproval),
+			},
+		},
+		{
+			name: "network",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+				sub("PostToolUse", "lint", StateApproval),
+			},
+		},
+		{
+			name: "network, first answered before its notice",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking),
+				{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+				sub("PostToolUse", "lint", StateApproval),
+			},
+		},
+		{
+			name: "interrupted",
+			steps: []step{
+				prompt, main("Interrupt", StateDone), sub("PermissionRequest", "lint", StateDone), notice(StateApproval),
+				sub("PostToolUse", "lint", StateWaiting), main("Stop", StateDone),
+			},
+		},
+		{
+			name: "the main agent asks second",
+			steps: []step{
+				prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+				main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+			},
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			store := NewStore(t.TempDir())
 			workspace := t.TempDir()
-			for i, step := range steps {
+			agent := tc.agent
+			if agent == "" {
+				agent = "claude"
+			}
+			for i, step := range tc.steps {
 				input := maps.Clone(step.hook)
 				input["session_id"], input["cwd"] = "chat", workspace
-				reportAgentHook(t, store, "claude", "runtime", input)
+				reportAgentHook(t, store, agent, "runtime", input)
 				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
 				require.True(ok)
 				assert.Equal(step.want, snapshot.State, "step %d: %v", i, step.hook["hook_event_name"])

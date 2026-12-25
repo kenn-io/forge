@@ -10,7 +10,9 @@ const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 let runtime: OwnedAppRuntime;
 let reviewOutput: string;
 let jobStatus: string;
+let jobType: string;
 let streamCount: number;
+let closedStreamCount: number;
 let sendEvent: () => void;
 
 const providerComment: PREvent = {
@@ -38,7 +40,7 @@ const localJob = () => ({
   enqueued_at: "2026-11-10T19:00:00Z",
   finished_at: "2026-11-10T19:05:00Z",
   git_ref: HEAD,
-  job_type: "review",
+  job_type: jobType,
   prompt_prebuilt: false,
   repo_id: 1,
   retry_count: 0,
@@ -99,8 +101,18 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
         return new Response(
           new ReadableStream({
             start(controller) {
-              const event = { type: "review.completed", ts: "2026-11-10T19:05:00Z", job_id: 8, repo: "/repos/widgets" };
+              const event = {
+                type: "review.completed",
+                ts: "2026-11-10T19:05:00Z",
+                job_id: 8,
+                repo: "/repos/widgets",
+                repo_name: "widgets",
+                sha: HEAD,
+              };
               sendEvent = () => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+            },
+            cancel() {
+              closedStreamCount += 1;
             },
           }),
         );
@@ -140,7 +152,9 @@ describe("PRReviewTimeline", () => {
     runtime = makeAppRuntime();
     reviewOutput = "Local review found nothing";
     jobStatus = "done";
+    jobType = "review";
     streamCount = 0;
+    closedStreamCount = 0;
     sendEvent = () => {};
   });
 
@@ -227,13 +241,16 @@ describe("PRReviewTimeline", () => {
     ["only the drawer is still open", false],
   ])("shows a watched review's result when it finishes while %s", async (_name, panelShown) => {
     jobStatus = "running";
-    stubServer({ daemonAvailable: true });
+    const calls = stubServer({ daemonAvailable: true });
     const view = renderTimeline("ws-1");
     await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
     await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
     await waitFor(() => expect(screen.getByText("Review in progress...")).toBeTruthy());
-    await waitFor(() => expect(streamCount).toBe(1));
-    await view.rerender({ panelShown });
+    // Opening the stream lists the jobs again; wait for that so only the event can deliver the result.
+    const listings = () => calls.filter((url) => url.pathname === "/api/roborev/api/jobs" && !url.searchParams.has("id"));
+    await waitFor(() => expect(listings()).toHaveLength(2));
+    // A rerender reloads a shown panel, which would deliver the result without the event.
+    if (!panelShown) await view.rerender({ panelShown });
 
     jobStatus = "done";
     sendEvent();
@@ -242,10 +259,30 @@ describe("PRReviewTimeline", () => {
     if (panelShown) expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Clean");
   });
 
-  it("does not listen to the daemon when no listed review can change", async () => {
+  it("stops listening to the daemon once the panel and the drawer are both closed", async () => {
+    jobStatus = "running";
     stubServer({ daemonAvailable: true });
+    const view = renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
+    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(streamCount).toBe(1));
+
+    await view.rerender({ panelShown: false });
+    expect(closedStreamCount).toBe(0);
+    await fireEvent.click(screen.getByRole("button", { name: "Close review details" }));
+
+    await waitFor(() => expect(closedStreamCount).toBe(1));
+  });
+
+  it.each([
+    ["the listed review is done", "review", "done"],
+    ["only a fix job is running", "fix", "running"],
+  ])("does not listen to the daemon when %s", async (_name, type, status) => {
+    jobType = type;
+    jobStatus = status;
+    const calls = stubServer({ daemonAvailable: true });
     renderTimeline("ws-1");
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    await waitFor(() => expect(calls.some((url) => url.pathname === "/api/roborev/api/jobs")).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(streamCount).toBe(0);
   });

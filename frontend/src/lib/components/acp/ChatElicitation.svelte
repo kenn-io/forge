@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { Button, Checkbox, overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import type { Elicitation } from "./chat-types.js";
   import {
     canSubmit,
@@ -86,8 +86,7 @@
   // on instead, so only Submit sends a partial form. An invalid form still
   // submits, which sends nothing and shows what's wrong.
   function holdOnEnter(event: KeyboardEvent) {
-    // Safari reports the Enter that confirms IME input only as keyCode 229.
-    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     if (!(event.target instanceof HTMLInputElement)) return;
     const unanswered = unansweredFields(fields, values);
     if (unanswered.length === 0 || !canSubmit(fields, values)) return;

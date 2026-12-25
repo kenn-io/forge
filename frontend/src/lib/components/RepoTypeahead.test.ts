@@ -127,6 +127,18 @@ describe("RepoTypeahead", () => {
     cleanup();
   });
 
+  it("stays open on the Enter and Escape that end input method composition", async () => {
+    const onchange = vi.fn();
+    render(RepoTypeahead, { props: { selected: undefined, onchange } });
+    await fireEvent.click(screen.getByRole("button", { name: /global/i }));
+    const input = screen.getByRole("textbox", { name: "Filter repos" });
+
+    for (const key of ["Enter", "Escape"]) await fireEvent.keyDown(input, { key, keyCode: 229 });
+
+    expect(onchange).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Filter repos" })).toBe(input);
+  });
+
   it("renders the mobile picker as one menu row with selection context", () => {
     render(RepoTypeahead, {
       props: {
@@ -1324,6 +1336,8 @@ describe("RepoTypeahead", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Preset name" }), {
       target: { value: "Review" },
     });
+    await fireEvent.keyDown(screen.getByRole("textbox", { name: "Preset name" }), { key: "Enter", keyCode: 229 });
+    expect(postSettings).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

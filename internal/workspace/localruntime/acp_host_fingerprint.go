@@ -5,13 +5,13 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/kit/pathenv"
 )
 
 // acpHostProtocol versions what owners rely on from a shared host: the wire
@@ -133,7 +133,7 @@ func miseSelectionChanged(ctx context.Context, fingerprint acpHostFingerprint, d
 	mise := procutil.ResolveBinaryIn("mise", procutil.EnvironmentValue(env, "PATH"))
 	if !filepath.IsAbs(mise) {
 		var err error
-		if mise, err = exec.LookPath("mise"); err != nil {
+		if mise, err = pathenv.LookPath("mise"); err != nil {
 			return ""
 		}
 	}

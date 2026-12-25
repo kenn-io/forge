@@ -6,7 +6,7 @@
   import { getStores } from "../../context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle } from "@kenn-io/kit-ui";
+  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, isComposingKey } from "@kenn-io/kit-ui";
 
   interface Props {
     disabled?: boolean;
@@ -55,7 +55,7 @@
     }
 
     function handleDocumentKeydown(event: KeyboardEvent): void {
-      if (event.key === "Escape") close(true);
+      if (event.key === "Escape" && !isComposingKey(event)) close(true);
     }
 
     document.addEventListener("mousedown", handleDocumentClick);
@@ -169,6 +169,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       moveHighlight(Math.min(highlightIndex + 1, filteredFiles.length - 1));

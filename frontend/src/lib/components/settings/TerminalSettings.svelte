@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
+  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { onDestroy, untrack } from "svelte";
@@ -404,7 +404,7 @@
   }
 
   function closeFontDialogForEscape(event: KeyboardEvent): void {
-    if (!fontDialogOpen || event.key !== "Escape" || event.defaultPrevented) return;
+    if (!fontDialogOpen || event.key !== "Escape" || isComposingKey(event) || event.defaultPrevented) return;
     if (fontFilterDraft !== "" && event.target instanceof HTMLInputElement && event.target.type === "search") return;
     event.preventDefault();
     closeFontDialog();

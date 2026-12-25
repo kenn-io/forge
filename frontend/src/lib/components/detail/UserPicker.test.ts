@@ -54,6 +54,27 @@ describe("UserPicker", () => {
     }
   });
 
+  it("keeps a composing Escape from the popover when Safari has emptied the field", async () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["alice"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    const seenByPopover = vi.fn();
+    document.addEventListener("keydown", seenByPopover);
+    try {
+      await fireEvent.keyDown(screen.getByLabelText("Filter users"), { key: "Escape", keyCode: 229 });
+      expect(seenByPopover).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", seenByPopover);
+    }
+  });
+
   it("filters users by the query", async () => {
     render(UserPicker, {
       props: {

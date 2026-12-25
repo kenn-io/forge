@@ -44,7 +44,7 @@ require (
 	github.com/yuin/goldmark/v2 v2.1.16
 	gitlab.com/gitlab-org/api/client-go/v3 v3.40.2
 	go.kenn.io/kata v0.28.0
-	go.kenn.io/kit v0.72.1-0.20261225005443-88c1cf95a000
+	go.kenn.io/kit v0.72.1-0.20261225013035-48e343498e23
 	go.kenn.io/kwt v0.11.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0

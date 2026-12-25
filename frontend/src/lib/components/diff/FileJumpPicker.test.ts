@@ -68,6 +68,23 @@ describe("FileJumpPicker", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  // Chrome flags the keydown; Safari only sends key code 229.
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    "leaves Enter, arrows, and Escape to an input method (%o)",
+    async (ime) => {
+      const { requestScrollToFile } = renderPicker();
+      await fireEvent.click(screen.getByRole("button", { name: "Jump to file" }));
+      const search = screen.getByRole("combobox", { name: "Jump to file" });
+      const active = search.getAttribute("aria-activedescendant");
+
+      for (const key of ["ArrowDown", "Enter", "Escape"]) await fireEvent.keyDown(search, { key, ...ime });
+
+      expect(requestScrollToFile).not.toHaveBeenCalled();
+      expect(search.getAttribute("aria-activedescendant")).toBe(active);
+      expect(screen.getByRole("combobox", { name: "Jump to file" })).toBe(search);
+    },
+  );
+
   it("scrolls the keyboard-highlighted file into view", async () => {
     const scrollIntoView = vi.fn();
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(scrollIntoView);

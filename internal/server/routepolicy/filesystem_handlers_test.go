@@ -32,6 +32,28 @@ func TestValidateFilesystemRepoExpandsHomePath(t *testing.T) {
 	assert.Equal("repo", filepath.Base(out.Body.RootPath))
 }
 
+func TestValidateFilesystemRepoQuotedPath(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	repo := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, repo, "init", "--initial-branch=main")
+
+	out, err := (&Handlers{}).ValidateFilesystemRepo(
+		t.Context(), &filesystemValidateRepoInput{Path: `"` + repo + `"`},
+	)
+	require.NoError(err)
+	// Windows adds the quotes on "Copy as path"; elsewhere they are part of
+	// the file name.
+	assert.Equal(runtime.GOOS == "windows", out.Body.IsValid, out.Body.Message)
+
+	out, err = (&Handlers{}).ValidateFilesystemRepo(
+		t.Context(), &filesystemValidateRepoInput{Path: `""`},
+	)
+	require.NoError(err)
+	assert.False(out.Body.IsValid)
+	assert.Equal("Directory not found", out.Body.Message)
+}
+
 func TestValidateFilesystemRepoGitUnavailable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell launcher fixture requires Unix")

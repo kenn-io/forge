@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/pathenv"
 )
 
 const (
@@ -600,7 +601,7 @@ func resolveT3Binary(home string, state *RuntimeState) (string, []string) {
 	if check(launcher) {
 		return launcher, nil
 	}
-	if resolved, err := exec.LookPath("t3"); err == nil {
+	if resolved, err := pathenv.LookPath("t3"); err == nil {
 		return resolved, nil
 	}
 	// install.ps1 only updates PATH for the installing shell.

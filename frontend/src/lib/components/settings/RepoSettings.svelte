@@ -3,7 +3,7 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { Effect } from "effect";
   import { tick } from "svelte";
-  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import type { UntrackedRepoOpen } from "../../api/generated/index.js";
   import { getStores } from "../../context.js";
@@ -309,7 +309,7 @@
   }
 
   function handleInputKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !isComposingKey(e)) {
       e.preventDefault();
       handleAdd();
     }
@@ -487,7 +487,7 @@
                 };
               }}
               onkeydown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "Enter" && !isComposingKey(event)) {
                   event.preventDefault();
                   handleWorktreeBaseSave(repo);
                 }

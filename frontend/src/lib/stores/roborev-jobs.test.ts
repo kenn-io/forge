@@ -668,6 +668,65 @@ describe("createJobsStore event stream", () => {
     expect(store.isEventStreamConnected()).toBe(true);
     store.disconnectEventStream(eventOwner);
   });
+
+  it("publishes a finished job from an event even when the count request fails", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    let status: "running" | "done" = "running";
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number } } }) => {
+        if (init.params.query.limit === 0 && status === "done")
+          return { data: undefined, error: { message: "count failed" } };
+        return { data: { jobs: [{ ...makeJob(7), status }], has_more: false }, error: undefined };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count on open
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    status = "done";
+    body?.enqueue(
+      new TextEncoder().encode(
+        '{"type":"review.completed","ts":"2026-08-04T13:00:00Z","job_id":7,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+      ),
+    );
+
+    await vi.waitFor(() => expect(store.getJobs()[0]?.status).toBe("done"));
+    expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("reloads only for events from the filtered repository", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    let lists = 0;
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number } } }) => {
+        if (init.params.query.limit !== 0) lists += 1;
+        return { data: { jobs: [], has_more: false }, error: undefined };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    store.setRepoBranchFilter("/workspace/repo", undefined);
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(lists).toBe(1));
+    const event = (repo: string) =>
+      new TextEncoder().encode(
+        `{"type":"review.started","ts":"2026-08-04T13:00:00Z","job_id":42,"repo":"${repo}","repo_name":"repo","sha":"abc123"}\n`,
+      );
+
+    body?.enqueue(event("/workspace/other"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lists).toBe(1);
+
+    body?.enqueue(event("/workspace/repo"));
+    await vi.waitFor(() => expect(lists).toBe(2));
+    store.disconnectEventStream(eventOwner);
+  });
 });
 
 describe("createJobsStore auto-design filter", () => {

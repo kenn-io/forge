@@ -336,7 +336,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
       ),
     );
 
-  // A live reload fails on a failed count, and keeps the rows "Load more" added.
+  // A live reload publishes the list even if the count fails, and keeps the rows "Load more" added.
   const loadJobsRequestEffect = (live = false) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
@@ -351,7 +351,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
           const countScope = JSON.stringify({ ...query, limit: 0, omit_prompt: "true" });
           if (hasActiveFilters() && filteredStatusCountsScope !== countScope) filteredStatusCounts = undefined;
         }).pipe(
-          Effect.andThen(refreshJobsAuthority(query, live)),
+          Effect.andThen(refreshJobsAuthority(query, false)),
           Effect.asVoid,
           Effect.ensuring(
             Effect.sync(() => {
@@ -789,7 +789,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
           eventStreamConnected = true;
           return reconcile;
         }),
-        onEvent: () => reconcile,
+        onEvent: (event) => (filterRepo && event.repo !== filterRepo ? Effect.void : reconcile),
         onError: () =>
           Effect.sync(() => {
             if (activeEventOwner !== eventOwner) return;

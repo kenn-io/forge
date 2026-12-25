@@ -1454,6 +1454,31 @@ describe("ACPWorkspace following late layout (browser)", () => {
 
   const longReply = { ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) };
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function renderWidget(title: string, html: string) {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({ kind: "kenn-forge://apps/generated", title, html }),
+      },
+    };
+    const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+    await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+    return { host, conversation, iframe };
+  }
+
   it("keeps what a reader opens at the end in place", async () => {
     const lines = "line\n".repeat(30);
     const tools = Array.from({ length: 30 }, (_, index) => ({
@@ -1553,178 +1578,169 @@ describe("ACPWorkspace following late layout (browser)", () => {
   });
 
   it("keeps a widget's opened section in place by mouse and keyboard", async () => {
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
-      return Response.json({ content: [] });
-    });
     const section = (label: string, height: number, extra = "") =>
       // kit-ui-check-ignore: agent-authored widget HTML fixture
       `<details ${extra}><summary${extra ? ' tabindex="-1"' : ""}>${label}</summary><div style="height: ${height}px"></div></details>`;
-    const widget = {
-      role: "assistant",
-      text: "",
-      content: {
-        type: "text",
-        text: JSON.stringify({
-          kind: "kenn-forge://apps/generated",
-          title: "Attention",
-          html: `<style>
-            body { margin: 0; }
-            summary { display: block; height: 32px; line-height: 32px; }
-            #auto summary { height: 0; overflow: hidden; }
-          </style>
-          ${section("Auto", 360, 'id="auto"')}
-          ${section("First", 220)}
-          ${section("Second", 220)}
-          <script>setTimeout(() => document.querySelector("#auto summary").click(), 20);</script>`,
-        }),
-      },
-    };
-    try {
-      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
-      const conversation = host.querySelector<HTMLElement>(".conversation")!;
-      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
-      // Ensure the script's synthetic click grew the widget and still followed to the end.
-      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(420);
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
-      expect(host.querySelector(".latest")).toBeNull();
+    const { host, conversation, iframe } = await renderWidget(
+      "Attention",
+      `<style>
+        body { margin: 0; }
+        summary { display: block; height: 32px; line-height: 32px; }
+        #auto summary { height: 0; overflow: hidden; }
+      </style>
+      ${section("Auto", 360, 'id="auto"')}
+      ${section("First", 220)}
+      ${section("Second", 220)}
+      <script>setTimeout(() => document.querySelector("#auto summary").click(), 20);</script>`,
+    );
+    // Ensure the script's synthetic click grew the widget and still followed to the end.
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(420);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    expect(host.querySelector(".latest")).toBeNull();
 
-      const mouseTop = iframe.getBoundingClientRect().top;
-      await userEvent.click(iframe, { position: { x: 40, y: 376 } });
-      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(640);
-      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
-      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
-      await nextFrame();
-      await nextFrame();
-      expect(Math.abs(iframe.getBoundingClientRect().top - mouseTop)).toBeLessThanOrEqual(1);
+    const mouseTop = iframe.getBoundingClientRect().top;
+    await userEvent.click(iframe, { position: { x: 40, y: 376 } });
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(640);
+    await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    await nextFrame();
+    await nextFrame();
+    expect(Math.abs(iframe.getBoundingClientRect().top - mouseTop)).toBeLessThanOrEqual(1);
 
-      await userEvent.click(page.getByRole("button", { name: "Latest messages" }));
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
-      await expect.poll(() => host.querySelector(".latest")).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Latest messages" }));
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await expect.poll(() => host.querySelector(".latest")).toBeNull();
 
-      const keyTop = iframe.getBoundingClientRect().top;
-      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-      await userEvent.keyboard("{Enter}");
-      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(860);
-      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
-      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
-      await nextFrame();
-      await nextFrame();
-      expect(Math.abs(iframe.getBoundingClientRect().top - keyTop)).toBeLessThanOrEqual(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const keyTop = iframe.getBoundingClientRect().top;
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(860);
+    await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    await nextFrame();
+    await nextFrame();
+    expect(Math.abs(iframe.getBoundingClientRect().top - keyTop)).toBeLessThanOrEqual(1);
   });
 
   it("keeps a widget in place when a control grows on pointerdown before click", async () => {
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
-      return Response.json({ content: [] });
-    });
-    const widget = {
-      role: "assistant",
-      text: "",
-      content: {
-        type: "text",
-        text: JSON.stringify({
-          kind: "kenn-forge://apps/generated",
-          title: "Press",
-          html: `<style>
-            body { margin: 0; }
-            button { display: block; height: 32px; width: 120px; }
-            #panel { height: 0; }
-          </style>
-          <button id="press" type="button">Expand</button>
-          <div id="panel"></div>
-          <script>
-            document.getElementById("press").addEventListener("pointerdown", () => {
-              document.getElementById("panel").style.height = "520px";
-            });
-          </script>`,
-        }),
-      },
-    };
-    try {
-      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
-      const conversation = host.querySelector<HTMLElement>(".conversation")!;
-      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
-      await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
-      expect(host.querySelector(".latest")).toBeNull();
+    const { host, conversation, iframe } = await renderWidget(
+      "Press",
+      `<style>
+        body { margin: 0; }
+        button { display: block; height: 32px; width: 120px; }
+        #panel { height: 0; }
+      </style>
+      <button id="press" type="button">Expand</button>
+      <div id="panel"></div>
+      <script>
+        document.getElementById("press").addEventListener("pointerdown", () => {
+          document.getElementById("panel").style.height = "520px";
+        });
+      </script>`,
+    );
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    expect(host.querySelector(".latest")).toBeNull();
 
-      const top = iframe.getBoundingClientRect().top;
-      // Dragging off the iframe fires pointerdown inside the widget without a click.
-      await userEvent.dragAndDrop(iframe, conversation, {
-        sourcePosition: { x: 40, y: 16 },
-        targetPosition: { x: 4, y: 4 },
-      });
-      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(540);
-      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
-      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
-      await nextFrame();
-      await nextFrame();
-      expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const top = iframe.getBoundingClientRect().top;
+    // Dragging off the iframe fires pointerdown inside the widget without a click.
+    await userEvent.dragAndDrop(iframe, conversation, {
+      sourcePosition: { x: 40, y: 16 },
+      targetPosition: { x: 4, y: 4 },
+    });
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(540);
+    await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    await nextFrame();
+    await nextFrame();
+    expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps a custom widget control in place when opened by Enter or Space without click", async () => {
+    const { host, conversation, iframe } = await renderWidget(
+      "Custom",
+      `<style>
+        body { margin: 0; }
+        #toggle { height: 32px; line-height: 32px; }
+        #enter-panel, #space-panel { height: 0; }
+      </style>
+      <div id="toggle" role="button" tabindex="0">Expand</div>
+      <div id="enter-panel"></div>
+      <div id="space-panel"></div>
+      <script>
+        document.getElementById("toggle").addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            document.getElementById("enter-panel").style.height = "360px";
+          } else if (event.key === " ") {
+            event.preventDefault();
+            document.getElementById("space-panel").style.height = "360px";
+          }
+        });
+      </script>`,
+    );
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    expect(host.querySelector(".latest")).toBeNull();
+
+    host.querySelector<HTMLElement>("textarea")!.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    const enterTop = iframe.getBoundingClientRect().top;
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(380);
+    await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    await nextFrame();
+    await nextFrame();
+    expect(Math.abs(iframe.getBoundingClientRect().top - enterTop)).toBeLessThanOrEqual(1);
+
+    await userEvent.click(page.getByRole("button", { name: "Latest messages" }));
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await expect.poll(() => host.querySelector(".latest")).toBeNull();
+
+    host.querySelector<HTMLElement>("textarea")!.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    const spaceTop = iframe.getBoundingClientRect().top;
+    await userEvent.keyboard(" ");
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(740);
+    await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    await nextFrame();
+    await nextFrame();
+    expect(Math.abs(iframe.getBoundingClientRect().top - spaceTop)).toBeLessThanOrEqual(1);
   });
 
   it("keeps following late layout after Tab keydown inside a widget", async () => {
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
-      return Response.json({ content: [] });
-    });
-    const widget = {
-      role: "assistant",
-      text: "",
-      content: {
-        type: "text",
-        text: JSON.stringify({
-          kind: "kenn-forge://apps/generated",
-          title: "Focus",
-          html: `<style>
-            body { margin: 0; }
-            button { display: block; height: 32px; }
-            #marker { height: 0; }
-          </style>
-          <button id="first" type="button">First</button>
-          <button id="second" type="button">Second</button>
-          <div id="marker"></div>
-          <script>
-            document.addEventListener("keydown", (event) => {
-              if (event.key === "Tab") document.getElementById("marker").style.height = "420px";
-            });
-          </script>`,
-        }),
-      },
-    };
-    try {
-      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
-      const conversation = host.querySelector<HTMLElement>(".conversation")!;
-      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
-      await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
-      expect(host.querySelector(".latest")).toBeNull();
+    const { host, conversation, iframe } = await renderWidget(
+      "Focus",
+      `<style>
+        body { margin: 0; }
+        button { display: block; height: 32px; }
+        #marker { height: 0; }
+      </style>
+      <button id="first" type="button">First</button>
+      <button id="second" type="button">Second</button>
+      <div id="marker"></div>
+      <script>
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Tab") document.getElementById("marker").style.height = "420px";
+        });
+      </script>`,
+    );
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    expect(host.querySelector(".latest")).toBeNull();
 
-      host.querySelector<HTMLElement>("textarea")!.focus();
-      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-      // Prove the Tab keydown landed inside the widget iframe.
-      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(460);
+    host.querySelector<HTMLElement>("textarea")!.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    // Prove the Tab keydown landed inside the widget iframe.
+    await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(460);
 
-      const last = host.querySelector<HTMLElement>("article:last-of-type")!;
-      last.style.paddingBottom = "300px";
-      await expect.poll(() => gap(conversation)).toBeLessThan(2);
-      await nextFrame();
-      await nextFrame();
-      expect(gap(conversation)).toBeLessThan(2);
-      expect(host.querySelector(".latest")).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const last = host.querySelector<HTMLElement>("article:last-of-type")!;
+    last.style.paddingBottom = "300px";
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await nextFrame();
+    await nextFrame();
+    expect(gap(conversation)).toBeLessThan(2);
+    expect(host.querySelector(".latest")).toBeNull();
   });
 });
 

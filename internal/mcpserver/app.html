@@ -40,9 +40,9 @@
     callServerTool: (params) => request("tools/call", params),
     openLink: (params) => request("ui/open-link", params),
   });
-  for (const type of ["pointerdown", "click"]) {
+  for (const type of ["pointerdown", "click", "keydown"]) {
     document.addEventListener(type, (event) => {
-      if (event.isTrusted) send({method: "kenn-forge/widget-interaction", params: {}});
+      if (event.isTrusted && (type !== "keydown" || event.key === "Enter" || event.key === " ")) send({method: "kenn-forge/widget-interaction", params: {}});
     }, true);
   }
   // Delegate so links added by generated code after rendering use the host too.

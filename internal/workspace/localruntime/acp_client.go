@@ -125,6 +125,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 	case u.ToolCallUpdate != nil:
 		a.releaseHeldTextLocked()
 		a.trackTerminalLocked(string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Meta)
+		a.trackWakeupLocked(u.ToolCallUpdate.Meta)
 		a.updateToolLocked(u.ToolCallUpdate)
 		a.refreshBlockedLocked()
 	default:

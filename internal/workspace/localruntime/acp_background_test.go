@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
@@ -295,6 +296,88 @@ func TestACPAutonomousOutputStartsAnUnknownTurn(t *testing.T) {
 				assert.Equal(t, "Prompt reply.", state.Messages[1].Text)
 				assert.Equal(t, "First autonomous reply.", state.Messages[2].Text)
 				assert.Equal(t, &ACPTurn{}, state.Messages[2].Turn)
+			})
+		})
+	}
+}
+
+// The results below follow what claude-agent-acp 0.119.2 sent for Claude
+// Code's scheduling tools.
+
+func acpToolResult(t *testing.T, agent *ACP, tool string, response map[string]any) {
+	t.Helper()
+	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "schedule",
+		Meta:       map[string]any{"claudeCode": map[string]any{"toolName": tool, "toolResponse": response}},
+	}})
+}
+
+func acpIn(delay time.Duration) float64 { return float64(time.Now().Add(delay).UnixMilli()) }
+
+func TestACPWaitsForAScheduledWakeupUntilItRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, peer := newScriptedACP(t)
+		agent.loadSession = true
+		agent.recordPath = filepath.Join(t.TempDir(), "chat.json")
+		require.NoError(t, agent.Prompt("check CI in 40 minutes", ACPSender{Kind: ACPSenderUser}))
+		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(40 * time.Minute)})
+		acpTurnCost(t, agent)
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+
+		advance(40 * time.Minute)
+		assert.True(t, publishedACPState(t, agent).Background)
+		assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
+		assert.False(t, acpParkable(agent), "parking would drop the wake-up")
+
+		acpText(t, agent, "CI passed.")
+		acpTurnCost(t, agent)
+		assert.False(t, publishedACPState(t, agent).Background)
+		assert.Equal(t, agentactivity.StateDone, acpActivity(agent))
+		assert.True(t, acpParkable(agent))
+	})
+}
+
+func TestACPScheduledPromptsAreForgotten(t *testing.T) {
+	wakeup := func(t *testing.T, agent *ACP) {
+		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(time.Hour)})
+	}
+	cron := func(recurring bool) func(*testing.T, *ACP) {
+		return func(t *testing.T, agent *ACP) {
+			response := map[string]any{"id": "job", "recurring": recurring, "nextFireAt": acpIn(time.Hour)}
+			if recurring {
+				response["maxAgeMs"] = float64((24 * time.Hour).Milliseconds())
+			}
+			acpToolResult(t, agent, "CronCreate", response)
+		}
+	}
+	result := func(tool string, response map[string]any) func(*testing.T, *ACP) {
+		return func(t *testing.T, agent *ACP) { acpToolResult(t, agent, tool, response) }
+	}
+	after := func(delay time.Duration) func(*testing.T, *ACP) {
+		return func(*testing.T, *ACP) { advance(delay) }
+	}
+	tests := []struct {
+		name    string
+		steps   []func(*testing.T, *ACP)
+		pending bool
+	}{
+		{"a stopped loop", []func(*testing.T, *ACP){wakeup, result("ScheduleWakeup", map[string]any{"scheduledFor": float64(0), "stopped": true})}, false},
+		{"a wake-up that never ran", []func(*testing.T, *ACP){wakeup, after(2 * time.Hour)}, false},
+		{"a deleted job", []func(*testing.T, *ACP){cron(true), result("CronDelete", map[string]any{"id": "job"})}, false},
+		{"a wake-up deleted as a job", []func(*testing.T, *ACP){wakeup, result("CronDelete", map[string]any{"id": "loop", "endedLoopWakeup": true})}, false},
+		{"a one-shot job past its time", []func(*testing.T, *ACP){cron(false), after(2 * time.Hour)}, false},
+		{"a recurring job between fires", []func(*testing.T, *ACP){cron(true), after(2 * time.Hour)}, true},
+		{"an expired recurring job", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour)}, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agent := newDetachedACP(t)
+				for _, step := range test.steps {
+					step(t, agent)
+				}
+				assert.Equal(t, test.pending, publishedACPState(t, agent).Background)
 			})
 		})
 	}

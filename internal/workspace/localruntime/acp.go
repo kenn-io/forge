@@ -140,6 +140,8 @@ type ACP struct {
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
 	terminals map[string]bool
+	// wakeups holds the prompts Claude scheduled for itself, by job ID.
+	wakeups map[string]acpWakeup
 	// stepsCalls holds agy update_steps calls that have not finished; see
 	// acp_antigravity.go.
 	stepsCalls      map[string]bool
@@ -973,6 +975,7 @@ func (a *ACP) wait() {
 	a.external = nil
 	a.takeoverPending = false
 	a.terminals = nil
+	a.wakeups = nil
 	a.agentTurn = false
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()

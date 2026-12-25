@@ -1616,6 +1616,116 @@ describe("ACPWorkspace following late layout (browser)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("keeps a widget in place when a control grows on pointerdown before click", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({
+          kind: "kenn-forge://apps/generated",
+          title: "Press",
+          html: `<style>
+            body { margin: 0; }
+            button { display: block; height: 32px; width: 120px; }
+            #panel { height: 0; }
+          </style>
+          <button id="press" type="button">Expand</button>
+          <div id="panel"></div>
+          <script>
+            document.getElementById("press").addEventListener("pointerdown", () => {
+              document.getElementById("panel").style.height = "520px";
+            });
+          </script>`,
+        }),
+      },
+    };
+    try {
+      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+      const conversation = host.querySelector<HTMLElement>(".conversation")!;
+      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+      await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+      expect(host.querySelector(".latest")).toBeNull();
+
+      const top = iframe.getBoundingClientRect().top;
+      // Dragging off the iframe fires pointerdown inside the widget without a click.
+      await userEvent.dragAndDrop(iframe, conversation, {
+        sourcePosition: { x: 40, y: 16 },
+        targetPosition: { x: 4, y: 4 },
+      });
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(540);
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps following late layout after Tab keydown inside a widget", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({
+          kind: "kenn-forge://apps/generated",
+          title: "Focus",
+          html: `<style>
+            body { margin: 0; }
+            button { display: block; height: 32px; }
+            #marker { height: 0; }
+          </style>
+          <button id="first" type="button">First</button>
+          <button id="second" type="button">Second</button>
+          <div id="marker"></div>
+          <script>
+            document.addEventListener("keydown", (event) => {
+              if (event.key === "Tab") document.getElementById("marker").style.height = "420px";
+            });
+          </script>`,
+        }),
+      },
+    };
+    try {
+      const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+      const conversation = host.querySelector<HTMLElement>(".conversation")!;
+      const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+      await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+      expect(host.querySelector(".latest")).toBeNull();
+
+      host.querySelector<HTMLElement>("textarea")!.focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      // Prove the Tab keydown landed inside the widget iframe.
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(460);
+
+      const last = host.querySelector<HTMLElement>("article:last-of-type")!;
+      last.style.paddingBottom = "300px";
+      await expect.poll(() => gap(conversation)).toBeLessThan(2);
+      await nextFrame();
+      await nextFrame();
+      expect(gap(conversation)).toBeLessThan(2);
+      expect(host.querySelector(".latest")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("ACPWorkspace queued coordinator prompts (browser)", () => {

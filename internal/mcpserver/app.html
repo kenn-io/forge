@@ -40,7 +40,7 @@
     callServerTool: (params) => request("tools/call", params),
     openLink: (params) => request("ui/open-link", params),
   });
-  for (const type of ["click", "keydown"]) {
+  for (const type of ["pointerdown", "click"]) {
     document.addEventListener(type, (event) => {
       if (event.isTrusted) send({method: "kenn-forge/widget-interaction", params: {}});
     }, true);

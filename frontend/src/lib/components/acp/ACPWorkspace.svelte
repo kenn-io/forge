@@ -849,8 +849,9 @@
             <button type="button" class="tb-chip tb-chip--queue" aria-label="Queue" aria-keyshortcuts="Alt+Enter" title={`Queue for after this reply (${queueShortcutLabel})`} disabled={!canSend} onclick={() => send("queue")}><ListPlus size={14} aria-hidden="true" /><span>Queue</span></button>
           {/if}
           <!-- The slot keeps its width while empty, so the spinner appearing
-               never takes room from the chips and wraps the row. -->
-          <span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>
+               never takes room from the chips and wraps the row. A status shown
+               as text takes its place, next to the buttons it describes. -->
+          {#if turnStatus.spinner || turnStatus.hidden}<span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>{/if}
           {#if (running || stopping || chatState?.agentTurn) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
           {#if !running}
             <button type="submit" class="round send" aria-label="Send" title="Send (Enter) · new line (Shift+Enter)" disabled={!canSend}><ArrowUp size={16} /></button>
@@ -1186,6 +1187,10 @@
   .stop:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-red) 10%, var(--bg-surface));
     color: color-mix(in srgb, var(--accent-red) 80%, var(--text-primary));
+  }
+  .stop:disabled {
+    color: var(--text-muted);
+    cursor: default;
   }
   .round:focus-visible {
     outline: var(--focus-ring);

@@ -9,6 +9,12 @@ describe("summarizeMarkdownBody", () => {
     expect(summarizeMarkdownBody(undefined)).toBe("");
   });
 
+  it("drops the marker line of a GitHub note", () => {
+    expect(summarizeMarkdownBody("> [!NOTE]\r\n> Read this.\r\n\r\n> [!tip]\n> Try that.")).toBe(
+      "Read this. Try that.",
+    );
+  });
+
   it("strips HTML comments, fenced code blocks, images, and markdown formatting", () => {
     const raw = [
       "<!-- Describe your changes here -->",

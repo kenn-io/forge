@@ -501,16 +501,20 @@ a:hover {
 }
 .markdown-body pre.shiki[style] {
   background: var(--shiki-light-bg, var(--bg-inset));
+}
+:is(.markdown-body, .doc-markdown) pre.shiki[style] {
   color: var(--shiki-light, var(--text-primary));
 }
-.markdown-body pre.shiki span[style] {
+:is(.markdown-body, .doc-markdown) pre.shiki span[style] {
   color: var(--shiki-light, inherit);
 }
 :root.dark .markdown-body pre.shiki[style] {
   background: var(--shiki-dark-bg, var(--bg-inset));
+}
+:root.dark :is(.markdown-body, .doc-markdown) pre.shiki[style] {
   color: var(--shiki-dark, var(--text-primary));
 }
-:root.dark .markdown-body pre.shiki span[style] {
+:root.dark :is(.markdown-body, .doc-markdown) pre.shiki span[style] {
   color: var(--shiki-dark, inherit);
 }
 .markdown-body pre code {
@@ -527,8 +531,13 @@ a:hover {
   margin-bottom: 0.5em;
 }
 /* kit-ui-check-ignore: kit-ui's Markdown classes a task item's box, not the item; this hides the item's bullet. */
-.markdown-body li:has(> .kit-checkbox--task, > p:first-child > .kit-checkbox--task) {
+:is(.markdown-body, .kit-markdown) li:has(> .kit-checkbox--task, > p:first-child > .kit-checkbox--task) {
   list-style: none;
+}
+/* kit-ui-check-ignore: pull request and issue bodies keep their spacing above kit-ui's notes. */
+.markdown-body:not(.kit-markdown)
+  > .kit-markdown-alert.kit-markdown-alert.kit-markdown-alert.kit-markdown-alert:first-child {
+  margin-top: 0;
 }
 /* kit-ui-check-ignore: kit-ui's Markdown has no setting for the gap after a task box; keep a native checkbox's width. */
 .markdown-body .kit-checkbox.kit-checkbox--task {
@@ -709,16 +718,6 @@ a:hover {
 .markdown-body .task-list-item > ul,
 .markdown-body .task-list-item > ol {
   margin: 0;
-}
-/* kit-ui-check-ignore: markdown task checkboxes are sanitized generated HTML with delegated source editing and task indices, so they cannot instantiate a Svelte Checkbox */
-.markdown-body .task-list-item input[type="checkbox"] {
-  margin: 0 8px 0 0;
-  vertical-align: -0.1em;
-  cursor: default;
-}
-/* kit-ui-check-ignore: interactive generated Markdown checkboxes keep delegated task editing, drag/reorder indices, and blockquote disabling outside kit Checkbox's component contract */
-.markdown-body .task-list-item--interactive input[type="checkbox"] {
-  cursor: pointer;
 }
 .markdown-body .task-drag-handle {
   position: absolute;

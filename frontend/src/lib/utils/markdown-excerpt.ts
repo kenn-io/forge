@@ -26,6 +26,7 @@ export function summarizeMarkdownBody(raw: string | null | undefined, maxLength 
     // Strip block-level prefixes (headings, blockquotes, horizontal rules, list markers, task checkboxes).
     .replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, " ")
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t\r]*$/gim, "")
     .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
     .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
     // Strip inline code backticks while preserving the identifier.

@@ -8,6 +8,7 @@
   } from "../../utils/roborev-panel.js";
   import { formatJobCost } from "../../utils/roborev-usage.js";
   import { formatRelativeTime } from "@kenn-io/kit-ui";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import StatusBadge from "./StatusBadge.svelte";
   import VerdictBadge from "./VerdictBadge.svelte";
 
@@ -69,7 +70,7 @@
   }
 
   function shortRef(ref: string): string {
-    if (ref.length > 10) return ref.slice(0, 8);
+    if (ref.length > 10) return truncate(ref, 9).slice(0, -1) || "…";
     return ref;
   }
 </script>

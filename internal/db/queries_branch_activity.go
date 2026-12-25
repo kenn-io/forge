@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -255,18 +256,7 @@ func canonicalizeBranchCommitMetadata(commit *BranchCommit) {
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	s = strings.ToValidUTF8(s, "")
-	if len(s) <= maxBytes {
-		return s
-	}
-	truncated := s[:maxBytes]
-	for !utf8.ValidString(truncated) {
-		truncated = truncated[:len(truncated)-1]
-	}
-	return truncated
+	return textcut.PrefixBytes(strings.ToValidUTF8(s, ""), maxBytes)
 }
 
 func canonicalizeBranchTipTimestamps(tip *BranchTip) {

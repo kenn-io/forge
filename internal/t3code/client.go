@@ -25,8 +25,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 	"uuid"
+
+	"go.kenn.io/kit/textcut"
 
 	"github.com/coder/websocket"
 	"go.kenn.io/forge/internal/procutil"
@@ -878,13 +879,13 @@ func (c *Client) ManagedWorktreePath(ctx context.Context, projectID, fromPath, b
 	// Named like T3 Code's own worktrees: a short branch prefix and a hash.
 	// The prefix flattens and cuts the branch, so the hash takes the whole
 	// branch: two branches that share a prefix must not share a folder.
-	prefix := strings.ReplaceAll(branch, "/", "-")
-	for len(prefix) > 23 {
-		_, size := utf8.DecodeLastRuneInString(prefix)
-		prefix = prefix[:len(prefix)-size]
-	}
+	prefix := textcut.PrefixBytes(strings.ReplaceAll(branch, "/", "-"), 23)
 	sum := sha256.Sum256([]byte(filepath.Clean(fromPath) + "\x00" + branch))
-	base := filepath.Join(home, "worktrees", filepath.Base(root), prefix+"-"+hex.EncodeToString(sum[:8]))
+	name := hex.EncodeToString(sum[:8])
+	if prefix != "" { // the branch's first character alone can be over the cut
+		name = prefix + "-" + name
+	}
+	base := filepath.Join(home, "worktrees", filepath.Base(root), name)
 	target := base
 	for n := 2; ; n++ {
 		_, err := os.Lstat(target)

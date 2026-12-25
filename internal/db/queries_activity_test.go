@@ -4397,3 +4397,23 @@ func TestActivitySearchFullComment(t *testing.T) {
 		})
 	}
 }
+
+func TestListActivityPreviewKeepsCharactersWhole(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "alice", "alpha")
+	id := insertTestMRWithOptions(t, d, testMR(repoID, 1))
+	// An accented letter written as two code points straddles the preview's end.
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{{
+		MergeRequestID: id, EventType: "issue_comment", Author: "reviewer",
+		Body: strings.Repeat("a", 199) + "e\u0301 and more", CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+
+	items, err := d.ListActivity(ctx, ListActivityOpts{Limit: 50, Types: []string{"comment"}})
+
+	require.NoError(err)
+	require.Len(items, 1)
+	assert.Equal(t, strings.Repeat("a", 199), items[0].BodyPreview)
+}

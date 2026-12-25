@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  const graphemes = new Intl.Segmenter();
+</script>
+
 <script lang="ts">
   import { Avatar, Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -163,7 +167,7 @@
         disabled={pendingUser !== null}
         onclick={() => ontoggle(username)}
       >
-        <Avatar name={labelForUser(username)} src={avatarURL} initials={labelForUser(username).slice(0, 1).toUpperCase()} size={16} tone="neutral" decorative />
+        <Avatar name={labelForUser(username)} src={avatarURL} initials={graphemes.segment(labelForUser(username)).containing(0)?.segment.toUpperCase()} size={16} tone="neutral" decorative />
         <span class="user-picker__name">{labelForUser(username)}</span>
         <span class="user-picker__status">
           {#if pendingUser === username}

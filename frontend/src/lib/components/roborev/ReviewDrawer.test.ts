@@ -153,6 +153,17 @@ describe("ReviewDrawer", () => {
     );
   });
 
+  it("shortens a long label without splitting an emoji", () => {
+    const ref = job.git_ref;
+    job.git_ref = "release👩‍💻notes";
+    try {
+      render(ReviewDrawer);
+      expect(screen.getByText("release")).toBeTruthy();
+    } finally {
+      job.git_ref = ref;
+    }
+  });
+
   it("keeps review tabs and actions application-owned", async () => {
     render(ReviewDrawer);
 

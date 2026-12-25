@@ -526,9 +526,13 @@ a:hover {
   padding-left: 1.5em;
   margin-bottom: 0.5em;
 }
-/* kit-ui-check-ignore: kit-ui's Markdown leaves task items unclassed; this hides the bullet, not styles the checkbox. */
-.markdown-body li:has(> input[type="checkbox"][disabled], > p:first-child > input[type="checkbox"][disabled]) {
+/* kit-ui-check-ignore: kit-ui's Markdown classes a task item's box, not the item; this hides the item's bullet. */
+.markdown-body li:has(> .kit-checkbox--task, > p:first-child > .kit-checkbox--task) {
   list-style: none;
+}
+/* kit-ui-check-ignore: kit-ui's Markdown has no setting for the gap after a task box; keep a native checkbox's width. */
+.markdown-body .kit-checkbox.kit-checkbox--task {
+  margin-right: var(--space-4);
 }
 .markdown-body blockquote {
   border-left: 3px solid var(--border-default);

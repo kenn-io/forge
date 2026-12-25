@@ -6,6 +6,7 @@
     IconButton,
     LoadError,
   } from "@kenn-io/kit-ui";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import BanIcon from "@lucide/svelte/icons/ban";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -57,7 +58,7 @@
   }
 
   function shortRef(ref: string): string {
-    if (ref.length > 10) return ref.slice(0, 8);
+    if (ref.length > 10) return truncate(ref, 9).slice(0, -1) || "…";
     return ref;
   }
 

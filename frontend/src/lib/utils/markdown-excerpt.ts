@@ -1,3 +1,5 @@
+import { truncate } from "@kenn-io/kit-ui/utils/time";
+
 // Converts a markdown PR or issue body into a compact plain-text excerpt
 // suitable for a hover preview card. Strips comments, fenced code blocks,
 // images, HTML tags, and markdown formatting while keeping readable prose.
@@ -41,7 +43,8 @@ export function summarizeMarkdownBody(raw: string | null | undefined, maxLength 
   if (!text) return "";
   if (text.length <= maxLength) return text;
 
-  const sliced = text.slice(0, maxLength);
+  // The added space makes truncate always cut, so only its "…" is dropped.
+  const sliced = truncate(`${text} `, maxLength + 1).slice(0, -1);
   const lastSpace = sliced.lastIndexOf(" ");
   const cut = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
   return `${cut.replace(/[.,;:!?-]+$/, "").trimEnd()}…`;

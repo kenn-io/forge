@@ -37,4 +37,13 @@ describe("summarizeMarkdownBody", () => {
     const summary = summarizeMarkdownBody(raw, 55);
     expect(summary).toBe("First sentence describes the architecture change in…");
   });
+
+  it("never splits an emoji at the limit", () => {
+    expect(summarizeMarkdownBody(`${"a".repeat(8)}👩‍💻 and more`, 10)).toBe("aaaaaaaa…");
+    expect(summarizeMarkdownBody(`${"a".repeat(9)}😀`, 10)).toBe("aaaaaaaaa…");
+  });
+
+  it("keeps as many characters as the limit allows", () => {
+    expect(summarizeMarkdownBody("a".repeat(11), 10)).toBe(`${"a".repeat(10)}…`);
+  });
 });

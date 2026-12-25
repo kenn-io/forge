@@ -138,4 +138,17 @@ describe("JobRow", () => {
       expect(screen.queryByText("├")).toBeNull();
     });
   });
+
+  it("shortens a long label without splitting an emoji", () => {
+    render(JobRow, {
+      props: {
+        job: { ...makeJob(), git_ref: "release👩‍💻notes" },
+        selected: false,
+        highlighted: false,
+        onclick: () => {},
+      },
+    });
+
+    expect(screen.getByText("release")).toBeTruthy();
+  });
 });

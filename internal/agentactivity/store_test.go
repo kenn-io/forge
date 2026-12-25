@@ -306,6 +306,92 @@ func TestStoreLiveReportsExcludeWrongWorkspaceDeadAndNestedSessions(t *testing.T
 	assert.Equal(StateDone, reports[0].State)
 }
 
+func TestStoreSubagentToolResultEndsItsApproval(t *testing.T) {
+	t.Parallel()
+	for _, result := range []string{"PostToolUse", "PostToolUseFailure"} {
+		t.Run(result, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			store := NewStore(t.TempDir())
+			workspace := t.TempDir()
+			subagentDir := t.TempDir()
+			report := func(input map[string]any) State {
+				input["session_id"] = "chat"
+				if input["cwd"] == nil {
+					input["cwd"] = workspace
+				}
+				reportAgentHook(t, store, "claude", "runtime", input)
+				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+				require.True(ok)
+				return snapshot.State
+			}
+
+			report(map[string]any{"hook_event_name": "UserPromptSubmit"})
+			assert.Equal(StateApproval, report(map[string]any{
+				"hook_event_name": "PermissionRequest", "agent_id": "a", "cwd": subagentDir,
+			}))
+			report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{"a"}})
+			assert.Equal(StateApproval, report(map[string]any{
+				"hook_event_name": "Notification", "notification_type": "permission_prompt",
+			}))
+			assert.Equal(StateWorking, report(map[string]any{
+				"hook_event_name": result, "agent_id": "a", "cwd": subagentDir,
+			}))
+		})
+	}
+}
+
+func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	report := func(event, agentID string) State {
+		reportAgentHook(t, store, "claude", "runtime", map[string]any{
+			"session_id": "chat", "cwd": workspace,
+			"hook_event_name": event, "agent_id": agentID,
+		})
+		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+		require.True(ok)
+		return snapshot.State
+	}
+
+	report("UserPromptSubmit", "")
+	report("PermissionRequest", "a")
+	report("PermissionRequest", "b")
+	assert.Equal(StateApproval, report("PostToolUse", "a"))
+	assert.Equal(StateWorking, report("PostToolUse", "b"))
+
+	report("PermissionRequest", "a")
+	report("PermissionRequest", "")
+	assert.Equal(StateApproval, report("PostToolUse", "a"))
+}
+
+func TestStoreFinishedTurnForgetsSubagentApproval(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	report := func(input map[string]any) {
+		input["session_id"] = "chat"
+		input["cwd"] = workspace
+		reportAgentHook(t, store, "claude", "runtime", input)
+	}
+
+	report(map[string]any{"hook_event_name": "PreToolUse"})
+	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
+	report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"})
+	report(map[string]any{"hook_event_name": "Stop"})
+	report(map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"})
+	report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"})
+
+	snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+	require.True(ok)
+	assert.Equal(t, StateApproval, snapshot.State)
+}
+
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

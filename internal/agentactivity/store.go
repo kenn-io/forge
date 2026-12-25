@@ -48,9 +48,12 @@ type Report struct {
 	// Continued marks an idle session that resumed or forked an earlier
 	// conversation, rather than one that started fresh. A compaction is not one:
 	// it can fire mid-turn.
-	Continued   bool      `json:"continued,omitempty"`
-	PendingWork bool      `json:"pending_work,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Continued   bool `json:"continued,omitempty"`
+	PendingWork bool `json:"pending_work,omitempty"`
+	// ApprovalAgentID is the subagent that last asked for permission, empty
+	// for the main agent. Its next tool result ends that approval.
+	ApprovalAgentID string    `json:"approval_agent_id,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 type Snapshot struct {
@@ -132,7 +135,11 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return nil
 	}
 	if hook.AgentID != "" {
-		return nil
+		switch hook.HookEventName {
+		case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
+		default:
+			return nil
+		}
 	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
@@ -192,6 +199,23 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// is still pending, and a session never prompted has no
 			// conversation to finish or resume.
 			return nil
+		}
+		if hook.AgentID != "" {
+			// A subagent reports only its permission prompt and that prompt's result.
+			asked := hook.HookEventName == "PermissionRequest"
+			if !ok || !asked && (previous.State != StateApproval || previous.ApprovalAgentID != hook.AgentID) {
+				return nil
+			}
+			// It may run in its own worktree; the session stays in this one.
+			report.CWD = previous.CWD
+		}
+		report.ApprovalAgentID = previous.ApprovalAgentID
+		if hook.HookEventName == "PermissionRequest" {
+			report.ApprovalAgentID = hook.AgentID
+		}
+		// A finished turn leaves no prompt, so forget who asked.
+		if state == StateDone {
+			report.ApprovalAgentID = ""
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {

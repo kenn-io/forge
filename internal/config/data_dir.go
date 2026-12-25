@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go.kenn.io/forge/internal/pathidentity"
 )
@@ -16,7 +17,7 @@ import (
 // to its target first, so every spelling of its path reaches one data directory.
 func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
 	// ToSlash lets ~\ name home on Windows, where \ separates path parts.
-	expanded, err := ExpandTilde(filepath.ToSlash(written))
+	expanded, err := ExpandTilde(filepath.ToSlash(strings.TrimSpace(written)))
 	if err != nil {
 		return "", false, fmt.Errorf("resolve data directory: %w", err)
 	}

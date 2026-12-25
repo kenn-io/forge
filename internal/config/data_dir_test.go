@@ -84,6 +84,8 @@ func TestLoadReadsDataDirAsWritten(t *testing.T) {
 		{written: "~", want: home},
 		{written: "~/forge-data", want: filepath.Join(home, "forge-data")},
 		{written: "data", want: filepath.Join(configDir, "data"), relative: true},
+		{written: " ~/forge-data ", want: filepath.Join(home, "forge-data")},
+		{written: "   ", want: DefaultDataDir()},
 	} {
 		t.Run(test.written, func(t *testing.T) {
 			require := require.New(t)

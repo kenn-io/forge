@@ -100,8 +100,6 @@ describe("Bitbucket item references", () => {
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7"],
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7/overview"],
     ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide"],
-    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/diff"],
-    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/diff"],
   ])("recognizes pasted pull request links on %s", (platformHost, url) => {
     expect(parseProviderItemURL(url, { provider: "bitbucket", platformHost })).toEqual({
       ...pull,
@@ -136,6 +134,12 @@ describe("links to a tab of a pull request", () => {
     ["forgejo", "code.example.com", "https://code.example.com/acme/widgets/pulls/42", ["files", "commits"]],
     ["gitea", "git.example.com", "https://git.example.com/acme/widgets/pulls/42", ["files", "commits"]],
     ["bitbucket", undefined, "https://bitbucket.org/acme/widgets/pull-requests/42", ["diff", "commits", "activity"]],
+    [
+      "bitbucket",
+      undefined,
+      "https://bitbucket.org/acme/widgets/pull-requests/42/add-setup-guide",
+      ["diff", "commits", "activity"],
+    ],
     [
       "bitbucket",
       "bitbucket.example.com",

@@ -19,6 +19,7 @@
 
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
+  import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { workflowRepositoryKey, type WorkflowRepositoryRef } from "../../stores/workflow-actions.svelte.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { getStores } from "../../context.js";
@@ -78,6 +79,7 @@
   const snapshot = $derived(selectedRef ? workflowActions.getSnapshot(selectedRef) : null);
   const catalog = $derived(snapshot?.catalog ?? null);
   const selectedWorkflow = $derived(snapshot?.selectedWorkflow ?? null);
+  const hasUnfinishedRun = $derived(snapshot?.runs.some((run) => run.status !== "completed") ?? false);
   let runsViewport = $state<HTMLDivElement>();
   $effect(() => {
     void selectedRef;
@@ -276,7 +278,11 @@
   function loadSelectedCatalog(ref: WorkflowRepositoryRef | null): Attachment {
     return () => {
       if (!ref) return;
-      untrack(() => workflowActions.loadCatalog(ref));
+      untrack(() => {
+        workflowActions.loadCatalog(ref);
+        // Runs kept from an earlier visit may have changed since.
+        workflowActions.refreshRuns(ref);
+      });
       return events.subscribeWorkspaceEvents((event) => {
         if (event.type === "reconnect.stale") return workflowActions.refreshRuns(ref);
         if (event.type !== "workflow_runs_changed") return;
@@ -287,6 +293,30 @@
         };
         if (workflowRepositoryKey(identity) === workflowRepositoryKey(ref)) workflowActions.refreshRuns(ref);
       });
+    };
+  }
+
+  // Without an activity relay, nothing else reports that a run finished.
+  function pollUnfinishedRuns(ref: WorkflowRepositoryRef | null): Attachment {
+    return () => {
+      if (!ref) return;
+      const poll = runtime.runCommand(
+        pollWhileVisible(
+          Effect.sync(() => {
+            // Never interrupt a slow read or an older page still loading.
+            const current = workflowActions.getSnapshot(ref);
+            if (current?.loading.runs || current?.runsPage.loadingMore) return;
+            workflowActions.refreshRuns(ref);
+          }),
+          "30 seconds",
+        ),
+        {
+          operation: "actions.runs.poll",
+          safeContext: { surface: "actions" },
+          onFailure: () => undefined,
+        },
+      );
+      return () => poll.interrupt();
     };
   }
 
@@ -330,6 +360,7 @@
   class="actions-page"
   aria-label="Actions"
   {@attach loadSelectedCatalog(selectedRef)}
+  {@attach pollUnfinishedRuns(hasUnfinishedRun ? selectedRef : null)}
 >
   <div class="actions-page__bar">
     <PageHeader title="Actions" size="small">

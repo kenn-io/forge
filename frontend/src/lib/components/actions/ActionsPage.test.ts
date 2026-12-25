@@ -217,8 +217,7 @@ describe("ActionsPage", () => {
     },
   };
 
-  function renderPage() {
-    const workflowActions = createWorkflowActionsStore({ runtime });
+  function renderPage(workflowActions = createWorkflowActionsStore({ runtime })) {
     render(ActionsPage, {
       context: new Map([
         [
@@ -257,6 +256,7 @@ describe("ActionsPage", () => {
 
   afterEach(async () => {
     cleanup();
+    vi.useRealTimers();
     localStorage.clear();
     vi.unstubAllGlobals();
     setGlobalRepo(undefined);
@@ -352,6 +352,53 @@ describe("ActionsPage", () => {
     expect(refInput.value).toBe("feature/draft");
     cleanup();
     expect(listeners.size).toBe(0);
+  });
+
+  it("polls runs every 30 seconds only while one is unfinished", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    let finished = false;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const item = workflowRun("alpha", {
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+      });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    finished = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await waitFor(() => expect(screen.getByRole("table").textContent).toContain("failure"));
+    expect(reads).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(2);
+  });
+
+  it("re-reads the stored runs when the page is opened again", async () => {
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [workflowRun("alpha")], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    const store = renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+    expect(reads).toBe(1);
+
+    cleanup();
+    renderPage(store);
+    await waitFor(() => expect(reads).toBe(2));
   });
 
   it("filters repository summaries, distinguishes unsupported repos, and demands only the selected capable repo", async () => {

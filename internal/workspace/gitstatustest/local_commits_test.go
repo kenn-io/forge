@@ -176,6 +176,29 @@ func TestLocalOnlyCommitsCountsCommitSharedWithWorkspaceBeingDeleted(t *testing.
 	require.Equal(0, f.count(t, false, ws.ID), "deleting a workspace on an external checkout keeps the checkout")
 }
 
+// A workspace for a project and one for a provider repository can share a Git
+// directory without sharing any stored identity.
+func TestLocalOnlyCommitsCountsCommitSharedWithDeleteOfAnotherKind(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	leaving := f.workspace(t, "leaving")
+	commitFiles(t, leaving.WorktreePath, "shared")
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "reset", "--hard", "leaving")
+	require.NoError(f.database.DeleteWorkspace(t.Context(), leaving.ID))
+	leaving.ProjectID, leaving.Platform, leaving.PlatformHost = "", "github", "github.com"
+	leaving.RepoOwner = "acme"
+	leaving.RepoID = reposeed.GitHubRepo(t, f.database, "github.com", "acme", "widget")
+	require.NoError(f.database.InsertWorkspace(t.Context(), leaving))
+
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+	require.Equal(1, f.count(t, false, ws.ID))
+	gitfixture.Run(t, f.repo, "worktree", "remove", leaving.WorktreePath)
+	require.Equal(1, f.count(t, false, ws.ID), "its branch goes right after its checkout")
+}
+
 func TestLocalOnlyCommitsIgnoresDeletesInOtherRepositories(t *testing.T) {
 	require := require.New(t)
 	f := newLocalCommitsFixture(t)

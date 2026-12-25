@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
+
 	"golang.org/x/text/cases"
 )
 
@@ -150,6 +152,16 @@ func buildSnippet(text, foldedQuery string) BodySnippet {
 		end = len(runes)
 		start = max(end-MaxSnippetRunes, 0)
 	}
+	// Narrow the window to the characters that lie wholly inside it.
+	from, to, pos := end, end, 0
+	for clusters := graphemes.FromString(string(runes)); clusters.Next() && pos < end; {
+		next := pos + utf8.RuneCountInString(clusters.Value())
+		if pos >= start && next <= end {
+			from, to = min(from, pos), next
+		}
+		pos = next
+	}
+	start, end = from, to
 	snipText := string(runes[start:end])
 	adjusted := make([]SnippetRange, 0, len(matches))
 	for _, m := range matches {

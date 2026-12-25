@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/forge/platform"
 )
 
@@ -261,7 +263,7 @@ type StatusError struct {
 func (e *StatusError) Error() string {
 	msg := strings.TrimSpace(e.Body)
 	if len(msg) > 200 {
-		msg = msg[:200] + "..."
+		msg = textcut.PrefixBytes(msg, 200) + "..."
 	}
 	return fmt.Sprintf("github api status %d: %s", e.StatusCode, msg)
 }

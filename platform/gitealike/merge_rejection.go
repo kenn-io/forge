@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"go.kenn.io/kit/textcut"
 )
 
 const mergeRejectionMaxMessageBytes = 512
@@ -60,7 +62,7 @@ func (c *MergeRejectionCapture) record(statusCode int, body []byte) {
 		message = strings.TrimSpace(payload.Message)
 	}
 	if len(message) > mergeRejectionMaxMessageBytes {
-		message = message[:mergeRejectionMaxMessageBytes]
+		message = textcut.PrefixBytes(message, mergeRejectionMaxMessageBytes)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

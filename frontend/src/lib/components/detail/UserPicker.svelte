@@ -163,7 +163,7 @@
         disabled={pendingUser !== null}
         onclick={() => ontoggle(username)}
       >
-        <Avatar name={labelForUser(username)} src={avatarURL} initials={labelForUser(username).slice(0, 1).toUpperCase()} size={16} tone="neutral" decorative />
+        <Avatar name={labelForUser(username)} src={avatarURL} initials={new Intl.Segmenter().segment(labelForUser(username)).containing(0)?.segment.toUpperCase()} size={16} tone="neutral" decorative />
         <span class="user-picker__name">{labelForUser(username)}</span>
         <span class="user-picker__status">
           {#if pendingUser === username}

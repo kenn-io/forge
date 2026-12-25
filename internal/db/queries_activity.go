@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // activityPullAttributeClause keeps rows whose pull request matches every selected PR filter.
@@ -513,7 +515,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '', '',
 			       substr(bc.author_name, 1, %[1]d), '', bc.committed_at,
 			       NULL,
-			       substr(bc.subject, 1, 200),
+			       substr(bc.subject, 1, 201),
 			       bc.branch_name, bc.commit_sha, '', '',
 			       substr(bc.author_name, 1, %[1]d),
 			       substr(bc.author_email, 1, %[1]d),
@@ -576,7 +578,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       COALESCE(NULLIF(mr.author, ''), NULLIF(iss.author, ''), n.item_author),
 			       n.source_updated_at,
 			       COALESCE(mr.id, iss.id),
-			       substr(n.reason, 1, 200),
+			       substr(n.reason, 1, 201),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -862,7 +864,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, substr(body_preview, 1, 200) AS body_preview,
+		       created_at, parent_id, substr(body_preview, 1, 201) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,
@@ -927,6 +929,8 @@ func queryActivityWithQueryer(
 		); err != nil {
 			return nil, fmt.Errorf("scan activity item: %w", err)
 		}
+		// The query reads one code point past the preview, so the cut sees it.
+		it.BodyPreview = textcut.PrefixRunes(it.BodyPreview, 200)
 		t, err := parseDBTime(createdAtStr)
 		if err != nil {
 			return nil, fmt.Errorf(

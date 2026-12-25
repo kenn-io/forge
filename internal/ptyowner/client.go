@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/ptysize"
 
@@ -325,10 +326,35 @@ func (b *boundedOutputBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 	b.data = append(b.data, p...)
 	if len(b.data) > 2*b.limit {
-		n := copy(b.data, b.data[len(b.data)-b.limit:])
+		n := copy(b.data, b.tail())
 		b.data = b.data[:n]
 	}
 	return len(p), nil
+}
+
+// tail is the newest limit bytes, less a character the limit would split.
+func (b *boundedOutputBuffer) tail() []byte {
+	return b.data[ReplaySuffixStart(b.data, max(0, len(b.data)-b.limit)):]
+}
+
+// ReplaySuffixStart advances a size-based cutoff only when it demonstrably
+// splits a valid UTF-8 rune. Invalid continuation bytes are preserved because
+// terminals may use them as raw C1 controls.
+func ReplaySuffixStart(data []byte, start int) int {
+	if start <= 0 || start >= len(data) || utf8.RuneStart(data[start]) {
+		return start
+	}
+	for candidate := start - 1; candidate >= max(0, start-utf8.UTFMax+1); candidate-- {
+		if !utf8.RuneStart(data[candidate]) {
+			continue
+		}
+		_, size := utf8.DecodeRune(data[candidate:])
+		if size > 1 && candidate+size > start {
+			return candidate + size
+		}
+		return start
+	}
+	return start
 }
 
 func (b *boundedOutputBuffer) String() string {
@@ -337,13 +363,13 @@ func (b *boundedOutputBuffer) String() string {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return string(b.data[max(0, len(b.data)-b.limit):])
+	return string(b.tail())
 }
 
 func (b *boundedOutputBuffer) Bytes() []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]byte(nil), b.data[max(0, len(b.data)-b.limit):]...)
+	return append([]byte(nil), b.tail()...)
 }
 
 func (c *Client) HasState(session string) bool {

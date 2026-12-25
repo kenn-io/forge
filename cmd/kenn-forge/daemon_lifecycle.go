@@ -165,7 +165,7 @@ func (l *daemonLifecycle) Start(
 			}
 			return fmt.Errorf(
 				"daemon start: %w; run `kenn-forge daemon restart` to replace it",
-				err,
+				mismatch,
 			)
 		}
 		return fmt.Errorf("daemon start: %w", err)

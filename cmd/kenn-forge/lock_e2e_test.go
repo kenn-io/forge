@@ -462,7 +462,7 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 				require.Error(result.err)
 				assert.Contains(result.stderr, "background daemon exited before it was ready")
 				assert.Contains(result.stderr, "see "+logPath)
-				assert.Contains(result.stderr, "open database")
+				assert.Contains(result.stderr, "): open database")
 				assert.NotContains(result.stderr, staleFatalReason)
 			case <-time.After(10 * time.Second):
 				require.Fail("daemon " + command + " did not report the startup failure")
@@ -492,7 +492,7 @@ func TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E(t *testing.T) {
 	_, stderr, err := fixture.run("start")
 
 	require.Error(err)
-	assert.Contains(stderr, "still waiting for the background daemon after 3s; see "+logPath)
+	assert.Contains(stderr, "background daemon was not ready after 3s and may still be starting; see "+logPath)
 	assert.NotContains(stderr, staleFatalReason)
 	assert.NotContains(stderr, "failed to start")
 	waitForFile(t, serveGatePath+".ready", 10*time.Second)

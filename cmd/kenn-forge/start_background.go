@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,7 +88,7 @@ func ensureBackground(
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		// The daemon is left running; it may still become ready.
 		return daemon.RuntimeRecord{}, attempt.failure(fmt.Sprintf(
-			"still waiting for the background daemon after %s", backgroundStartTimeout,
+			"background daemon was not ready after %s and may still be starting", backgroundStartTimeout,
 		), err)
 	}
 	return daemon.RuntimeRecord{}, err
@@ -103,11 +104,11 @@ type backgroundStartError struct {
 }
 
 func (e *backgroundStartError) Error() string {
-	msg := e.summary + "; see " + e.logPath
+	msg := e.summary
 	if e.reason != "" {
 		msg += ": " + e.reason
 	}
-	return msg
+	return msg + "; see " + e.logPath
 }
 
 func (e *backgroundStartError) Unwrap() error { return e.err }
@@ -122,8 +123,21 @@ func (a backgroundAttempt) failure(summary string, err error) error {
 	// An unreadable log leaves the reason empty; the error still names the log.
 	reason, _ := daemon.StartupError(a.logPath, a.logOffset)
 	return &backgroundStartError{
-		err: err, summary: summary, logPath: a.logPath, reason: reason,
+		err: err, summary: summary, logPath: a.logPath, reason: fatalLogMessage(reason),
 	}
+}
+
+// fatalLogMessage returns the error text of a fatal log record, without its
+// timestamp, level, and quoting. Anything else is returned unchanged.
+func fatalLogMessage(reason string) string {
+	_, value, found := strings.Cut(reason, " level=ERROR msg=fatal err=")
+	if !found {
+		return reason
+	}
+	if message, err := strconv.Unquote(value); err == nil {
+		return message
+	}
+	return value
 }
 
 // exited reports a daemon that is gone. exitErr is nil when another command

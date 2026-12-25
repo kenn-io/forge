@@ -6,14 +6,15 @@ import { mockApi, mockSettings } from "./support/mockApi";
 test("Closed issues load bounded pages and reach the end of the history", async ({ page }) => {
   await mockApi(page);
   const template = mockIssueFixture(7);
-  const rows = Array.from({ length: 450 }, (_, index) => ({
+  // Keep one issue beyond two full 200-row pages.
+  const rows = Array.from({ length: 401 }, (_, index) => ({
     ...template,
     ID: index + 1,
     Number: index + 1,
     Title: `Closed issue ${index + 1}`,
     State: "closed",
   }));
-  await routeClosedPaging(page, "/api/v1/issues", rows);
+  await routeClosedPaging(page, "/api/v1/issues", rows, (row, params) => row.Title.includes(params.get("q") ?? ""));
   await page.goto("/issues");
   const trigger = page.locator(".compact-filter-menu .kit-filter-dropdown__btn");
   await trigger.click();
@@ -38,12 +39,15 @@ test("Closed issues load bounded pages and reach the end of the history", async 
   await row300.click();
   await page.goBack();
   await expect(row300).toBeInViewport();
-  await scrollUntil("450 issues");
-  await expect(page.locator(".sidebar-group-header__count")).toHaveText("450");
+  await scrollUntil("401 issues");
+  await expect(page.locator(".sidebar-group-header__count")).toHaveText("401");
   const search = page.getByRole("searchbox", { name: "Search issues" });
-  await search.fill("300");
+  // Match enough rows to keep the list scrollable, but fewer than a full page.
+  await search.fill("3");
+  await expect(count).toHaveText("157 issues");
   await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0);
   await search.fill("");
+  await expect(count).toHaveText("200+ issues");
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
   await viewport.evaluate((node) => {
     node.scrollTop = node.scrollHeight / 2;

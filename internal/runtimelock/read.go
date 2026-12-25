@@ -3,6 +3,7 @@ package runtimelock
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/gofrs/flock"
 )
@@ -15,6 +16,10 @@ type Status struct {
 
 	// LockPath is the absolute path of the lock file under DataDir.
 	LockPath string
+
+	// LogPath is the background daemon's log. Read leaves it empty; the
+	// caller sets it to have FormatStatus name the log.
+	LogPath string
 
 	// Running is true when another process holds the runtime lock at
 	// the moment of the probe.
@@ -36,17 +41,16 @@ type Status struct {
 // acquires, and reports either "not running" or "running with metadata
 // X / unavailable for reason Y" otherwise.
 //
-// Errors are returned only for operational failures (e.g., parent
-// directory missing, permission denied opening the lock file path). A
-// busy lock is reported via Status.Running and is not an error.
+// A missing data directory means the daemon isn't running. Other probe
+// failures, such as permission errors, are returned to the caller.
 func Read(dataDir string) (Status, error) {
-	st := Status{
-		DataDir:  dataDir,
-		LockPath: LockPath(dataDir),
-	}
+	st := Status{DataDir: dataDir, LockPath: LockPath(dataDir)}
 
-	lock := flock.New(LockPath(dataDir))
+	lock := flock.New(st.LockPath)
 	ok, err := lock.TryLock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
 	if err != nil {
 		return Status{}, fmt.Errorf("probe runtime lock: %w", err)
 	}

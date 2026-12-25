@@ -858,13 +858,13 @@ func TestCreateIssueReuseLocalBaseBranchCheckedOutReturnsConflict(t *testing.T) 
 	assert := assert.New(t)
 	require := require.New(t)
 
+	localRepo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
 	d := openTestDB(t)
 	ctx := t.Context()
-	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	repoID := reposeed.GitHubRepo(t, d, host, "acme", "widget")
 	reposeed.Issue(t, d, repoID, 7, "")
 
 	const branch = "kenn-forge/issue-7"
-	localRepo := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
 	runWorkspaceTestGit(
 		t, localRepo,
 		"worktree", "add", filepath.Join(t.TempDir(), "existing"),
@@ -875,7 +875,7 @@ func TestCreateIssueReuseLocalBaseBranchCheckedOutReturnsConflict(t *testing.T) 
 	mgr.SetWorktreeBasePathResolver(staticBaseResolver(localRepo))
 
 	ws, err := mgr.CreateIssue(
-		ctx, "github.com", "acme", "widget", 7,
+		ctx, host, "acme", "widget", 7,
 		CreateIssueOptions{Provider: "github", ReuseExistingBranch: true},
 	)
 
@@ -3189,20 +3189,20 @@ func TestBranchInspectionPartitionsManagedCloneByProviderIdentity(t *testing.T) 
 		Key: platform.RepositoryIDKey(1007), Owner: "acme", Name: "widget",
 		RemoteURL: remote,
 	}
-	firstDir, ok, localBase, err := mgr.branchInspectionDir(ctx, repo)
+	firstDir, err := mgr.branchInspectionDir(ctx, repo)
 	require.NoError(err)
-	require.True(ok)
-	assert.False(localBase)
+	require.NotEmpty(firstDir.path)
+	assert.False(firstDir.localBase)
 
 	repo.Key = platform.RepositoryIDKey(1008)
-	secondDir, ok, localBase, err := mgr.branchInspectionDir(ctx, repo)
+	secondDir, err := mgr.branchInspectionDir(ctx, repo)
 	require.NoError(err)
-	require.True(ok)
-	assert.False(localBase)
+	require.NotEmpty(secondDir.path)
+	assert.False(secondDir.localBase)
 	assert.NotEqual(firstDir, secondDir)
 }
 
-func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
+func TestWorkspaceSetupRefreshesExistingClone(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3240,11 +3240,10 @@ func TestWorkspaceBranchInspectionDoesNotRefreshExistingClone(t *testing.T) {
 	)
 	require.NoError(err)
 	runWorkspaceTestGit(t, cloneDir, "branch", "existing")
-	before := requests.Load()
 	ws, err := manager.CreateAdHoc(ctx, "github", parsed.Host, "acme", "widget",
 		CreateAdHocOptions{BranchName: "existing"})
 	require.NoError(err)
-	assert.Equal(before, requests.Load(), "warm admission must not contact the remote")
+	before := requests.Load()
 	assert.Regexp(`^existing-[0-9a-f]{4}$`, ws.GitHeadRef)
 
 	// Setup must still fetch the current default-branch commit.

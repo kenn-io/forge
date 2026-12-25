@@ -37,6 +37,15 @@ name you choose. When multiple local repositories
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
 
+In repositories Forge tracks, if someone has already pushed your chosen branch name,
+Forge asks whether to continue on the pushed branch, with its commits, or use
+another name. If your local branch of that name has diverged from the pushed one,
+the workspace opens on your local commits and tracks the pushed branch; rebase or
+merge before pushing.
+
+Workspaces created from a local folder start at its current `HEAD`. Forge doesn’t
+check the folder’s remote for a pushed branch.
+
 In a workspace for a same-repository pull request, `git push` over HTTP(S) can
 use Forge's token when your own Git sign-ins give none. This fallback needs Git
 2.46 or newer. A workspace built from your own checkout doesn't get it, and

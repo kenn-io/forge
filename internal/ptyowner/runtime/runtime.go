@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/ptysize"
 	"go.kenn.io/forge/internal/retry"
+	"go.kenn.io/kit/pathenv"
 )
 
 type Owner interface {
@@ -288,7 +288,7 @@ func ResolveExecutable(name string) (string, error) {
 		return name, nil
 	}
 	if !hasRelativePathSyntax(name) {
-		path, err := exec.LookPath(name)
+		path, err := pathenv.LookPath(name)
 		if err != nil {
 			return "", fmt.Errorf(
 				"resolve session command %q via PATH: %w",

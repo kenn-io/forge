@@ -406,6 +406,10 @@ const config = {
       "@tiptap/suggestion",
       "prosemirror-state",
       "shiki",
+      "@kenn-io/kit-ui > shiki/core",
+      "@kenn-io/kit-ui > shiki/engine/javascript",
+      "@kenn-io/kit-ui > shiki/langs",
+      "@kenn-io/kit-ui > shiki/themes",
       "svelte-tiptap",
       "uqr",
       // kit-ui-owned transitive deps, reached through its excluded barrel

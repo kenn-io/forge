@@ -118,9 +118,9 @@ func TestPRMonitorRunOnceSkipsWorkspaceForInactiveRepository(t *testing.T) {
 	insertMonitorWorkspace(t, d, worktreePath, nil)
 
 	replacementID := replaceMonitorRepoRoute(t, d)
-	reposeed.PullRequestFrom(
-		t, d, replacementID, 42,
-		"feature/replacement", "https://github.com/acme/widget.git",
+	seedMRWithPlatformHead(
+		t, d, replacementID, 42, "feature/replacement",
+		gitfixture.SHA(t, worktreePath, "HEAD"), "https://github.com/acme/widget.git",
 	)
 
 	updates, err := New(d).RunOnce(t.Context())

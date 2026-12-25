@@ -1,4 +1,6 @@
-package localruntime
+// Package launchargs adapts agent command lines before a launch: the opening
+// message, and the folder trust of the Antigravity CLI.
+package launchargs
 
 import (
 	"context"
@@ -42,19 +44,6 @@ var agyBoolFlags = map[string]struct{}{
 	"-v":                             {},
 	"--version":                      {},
 	"-version":                       {},
-}
-
-// appendNativeInitialMessage appends a CLI prompt argument for terminal agents
-// whose startup dialogs or raw-mode initialization can swallow pasted input.
-// The bool reports whether the opening prompt was attached to the command.
-func appendNativeInitialMessage(command []string, message string) ([]string, bool) {
-	if message == "" || len(command) == 0 {
-		return command, false
-	}
-	if strings.EqualFold(strings.TrimSuffix(filepath.Base(command[0]), ".exe"), "claude") {
-		return append(slices.Clone(command), "--", message), true
-	}
-	return appendAgyInitialMessage(command, message)
 }
 
 func appendAgyInitialMessage(command []string, message string) ([]string, bool) {
@@ -141,7 +130,7 @@ func isAllowedExecutableToken(token string) bool {
 	return token != "" && (token == filepath.Base(token) || filepath.IsAbs(token))
 }
 
-// reuseAgyWorkspaceTrust carries existing Antigravity CLI workspace trust into
+// ReuseAgyWorkspaceTrust carries existing Antigravity CLI workspace trust into
 // sibling worktrees via a session-only `--settings` override, without modifying
 // `~/.gemini/antigravity-cli/settings.json` or extending trust to child
 // directories or untrusted repositories.
@@ -151,7 +140,7 @@ func isAllowedExecutableToken(token string) bool {
 //   - when allowSiblingTrust is true, a live sibling git worktree or a
 //     previously trusted sibling worktree in the same Forge repository worktree
 //     directory.
-func reuseAgyWorkspaceTrust(
+func ReuseAgyWorkspaceTrust(
 	ctx context.Context,
 	command, env []string,
 	cwd string,

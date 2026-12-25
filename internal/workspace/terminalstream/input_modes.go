@@ -1,4 +1,7 @@
-package localruntime
+// Package terminalstream parses terminal output and input bytes. It tells which
+// modes a program turned on, where an unfinished control sequence starts, and
+// whether input holds only automatic replies.
+package terminalstream
 
 import (
 	"strconv"
@@ -40,8 +43,9 @@ var trackedTerminalInputModeSet = map[int]struct{}{
 	2004: {},
 }
 
-type terminalInputModeState struct {
-	observed              map[int]bool
+// InputModes follows the input modes that terminal output turns on and off.
+type InputModes struct {
+	Observed              map[int]bool
 	mouseProtocol         int
 	mouseProtocolObserved bool
 	mouseEncoding         int
@@ -52,7 +56,8 @@ type terminalInputModeState struct {
 	utf8ExpectedLen       uint8
 }
 
-func (s *terminalInputModeState) observe(data []byte) {
+// Observe updates the modes from the next chunk of output.
+func (s *InputModes) Observe(data []byte) {
 	for _, current := range data {
 		if s.consumeUTF8Byte(current) {
 			continue
@@ -61,7 +66,7 @@ func (s *terminalInputModeState) observe(data []byte) {
 	}
 }
 
-func (s *terminalInputModeState) consumeUTF8Byte(current byte) bool {
+func (s *InputModes) consumeUTF8Byte(current byte) bool {
 	if s.utf8PendingLen > 0 {
 		if current&0xc0 == 0x80 {
 			s.utf8Pending[s.utf8PendingLen] = current
@@ -101,7 +106,7 @@ func isXtermDiscardedUTF8(decoded rune, size int) bool {
 	return decoded == '\ufeff' || decoded == utf8.RuneError && size == 1
 }
 
-func (s *terminalInputModeState) startUTF8(current byte, expectedLen uint8) {
+func (s *InputModes) startUTF8(current byte, expectedLen uint8) {
 	// Keep a byte-oriented candidate until the rune is complete. If the lead
 	// byte is followed by invalid UTF-8, xterm drops it and parses the next
 	// byte as the candidate's continuation.
@@ -110,16 +115,16 @@ func (s *terminalInputModeState) startUTF8(current byte, expectedLen uint8) {
 	s.utf8ExpectedLen = expectedLen
 }
 
-func (s *terminalInputModeState) pendingUTF8() []byte {
+func (s *InputModes) pendingUTF8() []byte {
 	return s.utf8Pending[:s.utf8PendingLen]
 }
 
-func (s *terminalInputModeState) clearUTF8() {
+func (s *InputModes) clearUTF8() {
 	s.utf8PendingLen = 0
 	s.utf8ExpectedLen = 0
 }
 
-func (s *terminalInputModeState) observeControlByte(current byte) {
+func (s *InputModes) observeControlByte(current byte) {
 	if len(s.pending) == 0 {
 		s.startCandidate(current)
 		return
@@ -183,7 +188,7 @@ func (s *terminalInputModeState) observeControlByte(current byte) {
 	}
 }
 
-func (s *terminalInputModeState) startCandidate(current byte) {
+func (s *InputModes) startCandidate(current byte) {
 	switch current {
 	case '\x1b':
 		s.pending = append(s.pending, current)
@@ -192,12 +197,12 @@ func (s *terminalInputModeState) startCandidate(current byte) {
 	}
 }
 
-func (s *terminalInputModeState) resetCandidate(current byte) {
+func (s *InputModes) resetCandidate(current byte) {
 	s.pending = nil
 	s.startCandidate(current)
 }
 
-func (s *terminalInputModeState) recordCandidate(enabled bool) {
+func (s *InputModes) recordCandidate(enabled bool) {
 	parameters := s.pending[3:]
 	start := 0
 	for end := 0; end <= len(parameters); end++ {
@@ -216,7 +221,7 @@ func (s *terminalInputModeState) recordCandidate(enabled bool) {
 	}
 }
 
-func (s *terminalInputModeState) recordMode(mode int, enabled bool) {
+func (s *InputModes) recordMode(mode int, enabled bool) {
 	switch {
 	case isTerminalMouseProtocol(mode):
 		s.mouseProtocolObserved = true
@@ -233,43 +238,45 @@ func (s *terminalInputModeState) recordMode(mode int, enabled bool) {
 			s.mouseEncoding = 0
 		}
 	default:
-		if s.observed == nil {
-			s.observed = make(map[int]bool)
+		if s.Observed == nil {
+			s.Observed = make(map[int]bool)
 		}
-		s.observed[mode] = enabled
+		s.Observed[mode] = enabled
 	}
 }
 
-func (s *terminalInputModeState) fullReset() {
+func (s *InputModes) fullReset() {
 	s.mouseProtocol = 0
 	s.mouseProtocolObserved = true
 	s.mouseEncoding = 0
 	s.mouseEncodingObserved = true
-	if s.observed == nil {
-		s.observed = make(map[int]bool)
+	if s.Observed == nil {
+		s.Observed = make(map[int]bool)
 	}
 	for _, mode := range trackedTerminalInputModes {
 		if !isTerminalMouseProtocol(mode) &&
 			!isSupportedTerminalMouseEncoding(mode) {
-			s.observed[mode] = false
+			s.Observed[mode] = false
 		}
 	}
 }
 
-func (s *terminalInputModeState) softReset() {
-	if s.observed == nil {
-		s.observed = make(map[int]bool)
+func (s *InputModes) softReset() {
+	if s.Observed == nil {
+		s.Observed = make(map[int]bool)
 	}
 	// xterm DECSTR resets CoreService modes, but does not reset
 	// CoreMouseService's active protocol or encoding.
-	s.observed[1] = false
-	s.observed[1004] = false
-	s.observed[2004] = false
+	s.Observed[1] = false
+	s.Observed[1004] = false
+	s.Observed[2004] = false
 }
 
-func (s *terminalInputModeState) appendTransitions(
+// AppendTransitions appends to dst the sequences that take a terminal from
+// baseline to these modes.
+func (s *InputModes) AppendTransitions(
 	dst []byte,
-	baseline terminalInputModeState,
+	baseline InputModes,
 ) []byte {
 	resetModes := make(map[int]bool)
 	setModes := make(map[int]bool)
@@ -278,8 +285,8 @@ func (s *terminalInputModeState) appendTransitions(
 			isSupportedTerminalMouseEncoding(mode) {
 			continue
 		}
-		current, observed := s.observed[mode]
-		baselineCurrent, baselineObserved := baseline.observed[mode]
+		current, observed := s.Observed[mode]
+		baselineCurrent, baselineObserved := baseline.Observed[mode]
 		if !observed || (baselineObserved && baselineCurrent == current) {
 			continue
 		}

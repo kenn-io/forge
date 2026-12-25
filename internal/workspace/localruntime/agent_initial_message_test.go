@@ -144,7 +144,8 @@ func TestAgyInitialMessageWaitsForTrustWithRealCLI(t *testing.T) {
 	}
 	require := require.New(t)
 	home, _ := seedIsolatedAgyHome(t, map[string]any{"modelProvider": "gemini"})
-	ws := evalSymlinksOrClean(t.TempDir())
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(err)
 	tmuxCommand := privateTmuxOwner.Command(t, tmux)
 	mgr := NewTmuxRuntimeFixture(t, tmuxCommand).NewAgentManager(tmuxCommand, Options{
 		Targets: []LaunchTarget{{
@@ -193,7 +194,8 @@ func TestAgyReusesSiblingWorkspaceTrustWithRealCLI(t *testing.T) {
 		t.Skip("tmux unavailable")
 	}
 	require := require.New(t)
-	worktreesRoot := evalSymlinksOrClean(t.TempDir())
+	worktreesRoot, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(err)
 	deletedSibling := filepath.Join(worktreesRoot, "github", "github.com", "acme", "widget", "pr-1")
 	ws := filepath.Join(worktreesRoot, "github", "github.com", "acme", "widget", "pr-2")
 	require.NoError(os.MkdirAll(ws, 0o755))

@@ -72,7 +72,7 @@ func (r *Report) trackApproval(agentID string, state State, now time.Time) bool 
 		}
 	default:
 		r.ApprovalAgentIDs = slices.Delete(r.ApprovalAgentIDs, i, i+1)
-		if r.State != StateApproval || len(r.ApprovalAgentIDs) > 0 {
+		if len(r.ApprovalAgentIDs) > 0 {
 			return true
 		}
 	}

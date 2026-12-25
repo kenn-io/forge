@@ -287,17 +287,41 @@ describe("activity keyboard navigation", () => {
   });
 
   it("reaches comments a long discussion has not shown yet", async () => {
-    await open("threaded", mixed, "/", [discussion(70)]);
+    const limited: MockRouteOverride = (req) => {
+      if (req.method !== "GET" || req.url.pathname !== "/api/v1/settings") return null;
+      return jsonResponse({ ...mockSettings, detail: { ...mockSettings.detail, initial_timeline_entry_limit: 10 } });
+    };
+    await open("threaded", mixed, "/", [limited, discussion(12)]);
     pressKey("j");
-    // The fixture shows 50 entries at first, which include the commit.
-    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(49), WAIT);
+    // The ten entries shown at first include the commit.
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(9), WAIT);
     pressKey("l");
     await vi.waitFor(() => expect(focusedLabel()).toBe("Pull request conversation"));
-    for (let i = 0; i < 49; i++) pressKey("j");
-    expect(focusedComment()).toBe("22");
-    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(70), WAIT);
+    for (let i = 0; i < 9; i++) pressKey("j");
+    expect(focusedComment()).toBe("4");
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(12), WAIT);
     pressKey("j");
-    expect(focusedComment()).toBe("21");
+    expect(focusedComment()).toBe("3");
+  });
+
+  it("closes the detail to reach a list that has no room beside it", async () => {
+    await page.viewport(700, 900);
+    await open("threaded", mixed, "/", [discussion(3)]);
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(3), WAIT);
+    await userEvent.keyboard("l");
+    await vi.waitFor(() => expect(focusedLabel()).toBe("Pull request conversation"));
+    await userEvent.keyboard("j");
+    expect(focusedComment()).not.toBeNull();
+
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(listHasFocus()).toBe(true));
+    expect(selected()).toBeNull();
+    // Each item covers the list, but j still moves on to the next one.
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selected()).toBe("issue:7"));
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selected()).toBe("pr:55"));
   });
 
   it("steps files, not items, while the diff has focus", async () => {

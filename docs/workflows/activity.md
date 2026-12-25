@@ -102,6 +102,7 @@ Browse the queue from the keyboard:
   between comments and their replies, and `↓`/`↑` scroll. `k` on the first
   comment returns to the description.
 - `h` moves the keyboard back to the list. `l` returns to the comment you left.
+  In a window too narrow to show both, `h` closes the detail.
 - `Escape` closes the detail. The next `j` or `k` continues from that item.
 
 A border shows whether the list, the detail, or a single comment has the

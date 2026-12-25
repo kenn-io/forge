@@ -528,9 +528,15 @@
     return focused === null || focused === document.body || activityPane?.contains(focused) === true;
   }
 
-  function focusActivityList(): void {
+  async function focusActivityList(): Promise<void> {
     expandActivityPane();
-    void tick().then(() => feed?.focusList());
+    await tick();
+    // A narrow window shows the detail in place of the list.
+    if (hasActiveDetail && activityPane?.checkVisibility() === false) {
+      handleClose();
+      await tick();
+    }
+    feed?.focusList();
   }
 
   // The comment the keyboard was last on, for coming back from the list.
@@ -684,7 +690,7 @@
         binding: { key: "h" },
         priority: 0,
         when: (ctx) => ctx.page === "activity",
-        handler: focusActivityList,
+        handler: () => void focusActivityList(),
       },
     ]);
   });

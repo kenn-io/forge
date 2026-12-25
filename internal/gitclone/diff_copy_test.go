@@ -1,8 +1,8 @@
 package gitclone
 
 import (
+	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
 func TestDiffCopyDetection(t *testing.T) {
@@ -67,28 +68,41 @@ func TestDiffCopyDetection(t *testing.T) {
 
 func TestDiffFileAgreesWithTheWholeDiff(t *testing.T) {
 	t.Parallel()
-	repo := gitfixture.NewRepository(t, false)
+	// Windows cannot check out some of these names, or the link, so write them straight to Git objects.
+	var stream strings.Builder
+	commit := func() {
+		stream.WriteString("commit refs/heads/main\ncommitter Test <test@example.test> 1700000000 +0000\ndata 0\n")
+	}
+	write := func(mode, path, content string) {
+		fmt.Fprintf(&stream, "M %s inline %q\ndata %d\n%s\n", mode, path, len(content), content)
+	}
+	remove := func(path string) { fmt.Fprintf(&stream, "D %q\n", path) }
+	commit()
 	for _, path := range []string{"dir/edited.txt", "dir/[a]*.txt", "dir/aa.txt", "gone.txt", "link.txt", "same.txt", "source.txt"} {
-		repo.Write(t, path, path+"\ntwo\nthree\n")
+		write("100644", path, path+"\ntwo\nthree\n")
 	}
-	repo.Write(t, "old.txt", "rename me\n")
-	repo.Stage(t, ".")
-	gitfixture.Run(t, repo.Dir, "commit", "-m", "before")
-	base := gitfixture.SHA(t, repo.Dir, "HEAD")
+	write("100644", "old.txt", "rename me\n")
+	commit()
 	for _, path := range []string{"dir/edited.txt", "dir/[a]*.txt", "source.txt"} {
-		repo.Write(t, path, path+"\ntwo\nthree\nfour\n")
+		write("100644", path, path+"\ntwo\nthree\nfour\n")
 	}
-	repo.Write(t, "added.txt", "nothing like the others\n")
-	repo.Write(t, "copy.txt", "source.txt\ntwo\nthree\n")
-	gitfixture.Run(t, repo.Dir, "mv", "old.txt", "renamed.txt")
-	gitfixture.Run(t, repo.Dir, "rm", "gone.txt", "link.txt")
-	require.NoError(t, os.Symlink("same.txt", filepath.Join(repo.Dir, "link.txt")))
-	repo.Stage(t, ".")
-	gitfixture.Run(t, repo.Dir, "commit", "-m", "after")
-	head := gitfixture.SHA(t, repo.Dir, "HEAD")
+	write("100644", "added.txt", "nothing like the others\n")
+	write("100644", "copy.txt", "source.txt\ntwo\nthree\n")
+	remove("old.txt")
+	write("100644", "renamed.txt", "rename me\n")
+	remove("gone.txt")
+	write("120000", "link.txt", "same.txt")
+	remote := gitfixture.ScratchDir(t)
+	gitfixture.Run(t, remote, "init", "--bare")
+	_, stderr, err := gitsafe.Runner().WithConfig("core.protectNTFS", "false").Run(
+		t.Context(), remote, strings.NewReader(stream.String()), "fast-import", "--quiet",
+	)
+	require.NoError(t, err, string(stderr))
+	base := gitfixture.SHA(t, remote, "main~1")
+	head := gitfixture.SHA(t, remote, "main")
 	mgr := New(t.TempDir(), nil)
 	t.Cleanup(mgr.Wait)
-	require.NoError(t, mgr.EnsureClone(t.Context(), "github", "example.com", "test", "repo", repo.Dir))
+	require.NoError(t, mgr.EnsureClone(t.Context(), "github", "example.com", "test", "repo", remote))
 
 	files, err := mgr.DiffFiles(t.Context(), "github", "example.com", "test", "repo", base, head)
 	require.NoError(t, err)

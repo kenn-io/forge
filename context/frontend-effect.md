@@ -103,9 +103,8 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
 - Workflow Actions is a plain app-scoped store that reads on demand and applies server
   events; it owns no polling loops, queues, or reconciliation. The mounted page re-reads
   runs when it shows a repository, and every 30 seconds while visible with a listed run
-  unfinished; a failed read stops the timer. A refresh reads at most six pages: a longer
-  list keeps its older rows, and a shorter one may lose its last rows to newer runs until
-  scrolled. Dispatch follow-through lives on the server
+  unfinished; a failed read stops the timer. A refresh reads at most six pages and replaces
+  the list, so later rows, or rows pushed down by newer runs, return on scroll. Dispatch follow-through lives on the server
   (`internal/server/workflowapi/dispatch_follow.go`).
 - Workflow caches and progress key by provider, host, and permanent repository ID;
   renames keep successful state, while a replacement route occupant gets separate state.

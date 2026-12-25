@@ -203,7 +203,7 @@ describe("workflow actions store", () => {
     await settle();
   }
 
-  it("re-reads at most 300 runs on refresh and keeps older loaded ones", async () => {
+  it("bounds refresh at 300 runs and continues from the refreshed sequence", async () => {
     let status = "queued";
     let fail = false;
     const ids = Array.from({ length: 1050 }, (_, i) => String(i));
@@ -221,13 +221,12 @@ describe("workflow actions store", () => {
     store.refreshRunsIfIdle(ref);
     await settle();
     expect(reads).toEqual(["1", "2", "3", "4", "5", "6"]);
-    expect(store.getRuns(ref).map((item) => item.id)).toEqual(ids.slice(0, 1000));
+    expect(store.getRuns(ref)).toHaveLength(300);
     expect(store.getRuns(ref)[299]?.status).toBe("completed");
-    expect(store.getRuns(ref)[300]?.status).toBe("queued");
-    expect(store.getSnapshot(ref)?.runsPage).toMatchObject({ nextCursor: "21", exhausted: false });
+    expect(store.getSnapshot(ref)?.runsPage).toMatchObject({ nextCursor: "7", exhausted: false });
     store.loadMoreRuns(ref);
     await settle();
-    expect(reads.at(-1)).toBe("21");
+    expect(reads.at(-1)).toBe("7");
     const beforeFailure = store.getRuns(ref).map((item) => item.id);
     const cursorBeforeFailure = store.getSnapshot(ref)?.runsPage.nextCursor;
     fail = true;
@@ -285,6 +284,24 @@ describe("workflow actions store", () => {
     await settle();
     expect(store.getRuns(ref)).toEqual([]);
     expect(store.getSnapshot(ref)?.runsPage.exhausted).toBe(true);
+  });
+
+  it("skips no run after a deletion from a list longer than a refresh reads", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => String(i));
+    routeRunIds(() => ids);
+    await openDeploy();
+    for (let i = 0; i < 6; i++) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    ids.splice(0, 2);
+    store.refreshRunsIfIdle(ref);
+    await settle();
+    while (!store.getSnapshot(ref)?.runsPage.exhausted) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    expect(store.getRuns(ref).map((item) => item.id)).toEqual(ids);
   });
 
   it("continues from the refreshed sixth page after 300 new runs arrive", async () => {

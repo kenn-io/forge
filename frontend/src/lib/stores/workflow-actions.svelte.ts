@@ -115,7 +115,6 @@ type GeneratedApiService = {
 };
 
 const runsPageSize = 50;
-const refreshPages = 6;
 const notLoading: WorkflowActionsLoading = { catalog: false, runs: false, jobs: [] };
 
 export function workflowRepositoryKey(
@@ -194,21 +193,6 @@ function mergeNamedRun(
   const existing = runs.find((candidate) => candidate.id === run.id);
   if (existing && isPartialRun(run)) return { runs, run: existing };
   return { runs: upsertRun(runs, run), run };
-}
-
-/** A refresh reads back at most six pages, so a longer list keeps its older runs and cursor. */
-function listedRuns(
-  snapshot: WorkflowActionsSnapshot,
-  cursor: string | undefined,
-  page: { items: WorkflowRun[]; next_cursor?: string; exhausted: boolean },
-): { runs: readonly WorkflowRun[]; nextCursor: string | null; exhausted: boolean } {
-  const read = { nextCursor: page.next_cursor ?? null, exhausted: page.exhausted };
-  const append = (shown: readonly WorkflowRun[], more: readonly WorkflowRun[]) =>
-    appendBatch({ items: [...shown] }, { items: [...more] }, (run) => run.id).items;
-  if (cursor !== undefined) return { ...read, runs: append(snapshot.runs, page.items) };
-  if (snapshot.runs.length <= refreshPages * runsPageSize) return { ...read, runs: page.items };
-  const { nextCursor, exhausted } = snapshot.runsPage;
-  return { nextCursor, exhausted, runs: append(page.items, snapshot.runs) };
 }
 
 function isOutcomeUncertain(error: WorkflowActionsError): boolean {
@@ -349,7 +333,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
   function readRuns(ref: WorkflowRepositoryRef, workflowId: string, cursor: string | undefined): void {
     const dispatchAtStart = snapshotFor(ref).dispatches[workflowId];
     const count = snapshotFor(ref).runs.length;
-    const pages = cursor === undefined ? Math.min(refreshPages, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
+    const pages = cursor === undefined ? Math.min(6, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
     const generation =
       cursor === undefined ? nextGeneration(ref, "runs") : (generations.get(workflowRepositoryKey(ref))?.runs ?? 0);
     run(
@@ -412,14 +396,14 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
             const retainedRun = cycle?.kind === "succeeded" || cycle?.kind === "timed_out" ? cycle.run : undefined;
             const retainRun =
               retainedRun && (cycle !== dispatchAtStart || !items.some((run) => run.id === retainedRun.id));
-            const listed = listedRuns(snapshot, cursor, { ...page, items });
-            const runs = cursor === undefined && retainRun ? mergeNamedRun(listed.runs, retainedRun).runs : listed.runs;
+            const merged = appendBatch({ items: cursor ? [...snapshot.runs] : [] }, { items }, (run) => run.id).items;
+            const runs = cursor === undefined && retainRun ? mergeNamedRun(merged, retainedRun).runs : merged;
             return {
               ...snapshot,
               runs,
               runsPage: {
-                nextCursor: listed.nextCursor,
-                exhausted: listed.exhausted,
+                nextCursor: page.next_cursor ?? null,
+                exhausted: page.exhausted,
                 loadingMore: false,
                 problem: null,
               },

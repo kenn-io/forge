@@ -296,6 +296,7 @@ func TestACPStdioHelper(t *testing.T) {
 				os.Exit(5)
 			}
 			if code, err := strconv.Atoi(os.Getenv("KENN_FORGE_ACP_EXIT_ON_PROMPT")); err == nil {
+				fmt.Fprintln(os.Stderr, "fixture crashed")
 				os.Exit(code)
 			}
 			if os.Getenv("KENN_FORGE_ACP_ANTIGRAVITY_VERSION") != "" {

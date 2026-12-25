@@ -720,7 +720,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			newCfg.BranchActivityRetention(),
 			newCfg.Activity.DefaultBranchMaxCommits,
 		)
-		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour())
+		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
 		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
 		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())
@@ -1063,6 +1063,17 @@ func (s *Handlers) scheduleReloadPauseRetry(until time.Time) {
 	s.retryAt = until
 	s.retryTimer = time.NewTimer(time.Until(until))
 	s.RunBackground(s.retryReposAfterPause)
+}
+
+// RunPauseRetryNowForTesting fires the scheduled retry and returns the time it
+// was due. The time is zero when no retry is scheduled.
+func (s *Handlers) RunPauseRetryNowForTesting() time.Time {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	if !s.retryAt.IsZero() {
+		s.retryTimer.Reset(0)
+	}
+	return s.retryAt
 }
 
 func (s *Handlers) retryReposAfterPause(ctx context.Context) {

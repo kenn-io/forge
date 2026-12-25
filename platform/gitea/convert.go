@@ -28,6 +28,8 @@ func convertRepository(repo *giteasdk.Repository) (gitealike.RepositoryDTO, erro
 		HTMLURL:              repo.HTMLURL,
 		CloneURL:             repo.CloneURL,
 		DefaultBranch:        repo.DefaultBranch,
+		Fork:                 repo.Fork,
+		Empty:                repo.Empty,
 		Private:              repo.Private,
 		Archived:             repo.Archived,
 		Description:          repo.Description,

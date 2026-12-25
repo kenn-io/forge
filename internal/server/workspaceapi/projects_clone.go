@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/kit/fsname"
 	gitcmd "go.kenn.io/kit/git/cmd"
 
 	"go.kenn.io/forge/internal/db"
@@ -40,7 +41,7 @@ func (s *Handler) cloneProject(
 	if rawURL == "" {
 		return nil, httpapi.Validation("body.url", "url is required")
 	}
-	rawPath := expandHomeCWD(strings.TrimSpace(input.Body.Path))
+	rawPath := expandHomeCWD(strings.TrimSpace(fsname.UnquoteWindowsPath(strings.TrimSpace(input.Body.Path))))
 	if rawPath == "" {
 		return nil, httpapi.Validation("body.path", "path is required")
 	}

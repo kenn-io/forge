@@ -70,10 +70,6 @@ func hasInvalidRepoFilter(value string) bool {
 
 func formatUTCRFC3339(value time.Time) string { return value.UTC().Format(time.RFC3339) }
 
-func labelCatalogStale(freshness db.LabelCatalogFreshness, now time.Time) bool {
-	return freshness.CheckedAt == nil || freshness.CheckedAt.Before(now.Add(-10*time.Minute))
-}
-
 func emptyIfNil(values []string) []string {
 	if values == nil {
 		return []string{}

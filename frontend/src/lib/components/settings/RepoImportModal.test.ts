@@ -82,6 +82,7 @@ const rows = [
     private: false,
     fork: false,
     pushed_at: "2026-04-20T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -94,6 +95,7 @@ const rows = [
     private: true,
     fork: false,
     pushed_at: "2026-04-22T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -106,6 +108,7 @@ const rows = [
     private: false,
     fork: true,
     pushed_at: "2026-04-21T00:00:00Z",
+    never_pushed: false,
     already_configured: true,
   },
   {
@@ -118,6 +121,7 @@ const rows = [
     private: false,
     fork: false,
     pushed_at: null,
+    never_pushed: true,
     already_configured: false,
   },
 ];
@@ -317,6 +321,17 @@ describe("RepoImportModal", () => {
     await fireEvent.keyDown(input, { key: "Enter" });
 
     expect(preview).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not preview on the Enter that confirms input method text", async () => {
+    preview.mockReset();
+    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    const input = screen.getByLabelText(/repository pattern/i);
+    await fireEvent.input(input, { target: { value: "acme/*" } });
+
+    await fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+
+    expect(preview).not.toHaveBeenCalled();
   });
 
   it("sets Forgejo and Gitea default hosts and keeps owner patterns non-nested", async () => {

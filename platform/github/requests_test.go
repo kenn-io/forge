@@ -2152,3 +2152,19 @@ func TestCreateIssueCommentReaction(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphQLWriteHTTPRefusal(t *testing.T) {
+	c := newSplitCredentialClient(t, func(_ string, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"Repository locked"}`)
+	})
+	_, ready := c.MarkPullRequestReadyForReview(t.Context(), "a", "b", 1)
+	_, draft := c.ConvertPullRequestToDraft(t.Context(), "a", "b", 1)
+	_, auto := c.PullRequestAutoMergeState(t.Context(), "a", "b", 1)
+	for _, err := range []error{ready, draft, auto} {
+		var response *gh.ErrorResponse
+		if assert.ErrorAs(t, err, &response) {
+			assert.Equal(t, "Repository locked", response.Message)
+		}
+	}
+}

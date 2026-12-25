@@ -39,7 +39,7 @@
   } from "../../stores/new-workspace.svelte.js";
   import { onDestroy, onMount, tick } from "svelte";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
-  import { Effect, Result, Stream } from "effect";
+  import { Effect, Result } from "effect";
   import { navigate } from "../../stores/router.svelte.ts";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
@@ -101,11 +101,12 @@
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
+    publishWorkspaceListSnapshot,
     removeWorkspaceListEntry,
     workspaceListLifecycle,
     type WorkspaceListSnapshot,
   } from "./workspace-list-workflow.js";
-  import { workspaceEventStream } from "./workspace-event-stream.js";
+  import { workspaceListEventStream } from "./workspace-event-stream.js";
   import {
     decodeWorkspaceList,
     retainDegradedHostWorkspaces,
@@ -721,8 +722,9 @@
           data.aggregateIncomplete ?? false,
         );
         yield* Effect.sync(() => {
-          workflow.snapshot = { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete };
-          applySnapshot(workflow.snapshot);
+          applySnapshot(
+            publishWorkspaceListSnapshot(workflow, { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete }),
+          );
         });
       })),
     );
@@ -1775,14 +1777,7 @@
   }
 
   onMount(() => {
-    const workspaceEvents = workspaceEventStream(eventsStore.subscribeWorkspaceEvents).pipe(
-      Stream.filter((signal) =>
-        signal._tag === "Status" ||
-        signal._tag === "Open" ||
-        signal._tag === "ReconnectStale" ||
-        signal._tag === "Associated"
-      ),
-    );
+    const workspaceEvents = workspaceListEventStream(eventsStore.subscribeWorkspaceEvents);
     const execution = runtime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {

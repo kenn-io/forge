@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 )
 
 func (s *Handler) runWorkspacePRMonitorLoop(ctx context.Context) {
@@ -42,7 +42,7 @@ func (s *Handler) runWorkspacePRMonitorPass(ctx context.Context) {
 }
 
 func (s *Handler) publishWorkspacePRAssociationUpdates(
-	updates []workspace.WorkspacePRAssociation,
+	updates []prmonitor.Association,
 ) {
 	for i := range updates {
 		association := updates[i]
@@ -106,7 +106,7 @@ func (s *Handler) runWorkspacePushedHeadObserverPass(ctx context.Context) {
 // fetches, so an unreachable provider cannot occupy unbounded Git processes.
 const workspaceHeadRefFetchConcurrency = 4
 
-func (s *Handler) runWorkspaceHeadRefFetch(ctx context.Context, fetch workspace.HeadRefFetch) {
+func (s *Handler) runWorkspaceHeadRefFetch(ctx context.Context, fetch prmonitor.HeadRefFetch) {
 	select {
 	case s.workspaceHeadRefFetchSlots <- struct{}{}:
 	case <-ctx.Done():
@@ -127,7 +127,7 @@ func (s *Handler) publishWorkspaceHeadRefRefreshed(workspaceID string) {
 
 func (s *Handler) publishWorkspacePushedHeadResult(
 	ctx context.Context,
-	result workspace.PushedHeadPassResult,
+	result prmonitor.PushedHeadPassResult,
 ) {
 	for i := range result.HeadChanges {
 		change := result.HeadChanges[i]

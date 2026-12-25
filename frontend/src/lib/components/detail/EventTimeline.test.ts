@@ -3347,6 +3347,43 @@ describe("EventTimeline", () => {
     expect(document.querySelectorAll(".system-event-link").length).toBe(0);
   });
 
+  it.each(["compact", "normal"] as const)(
+    "links a transferred item to its destination in %s mode",
+    (activityViewMode) => {
+      renderTimeline({
+        props: {
+          activityViewMode,
+          events: [
+            makeEvent({
+              EventType: "transferred",
+              Author: "",
+              Summary: "acme/other#3",
+              MetadataJSON: JSON.stringify({
+                source_type: "Issue",
+                source_owner: "acme",
+                source_repo: "other",
+                source_number: 3,
+                source_url: "https://github.com/acme/other/issues/3",
+              }),
+            }),
+          ],
+          provider: "github",
+          platformHost: "github.com",
+        },
+      });
+
+      expect(screen.getByText("Transferred to")).toBeTruthy();
+      const link = screen.getByRole("link", { name: "acme/other#3" });
+      expect(link.getAttribute("href")).toBe("/issues/github/acme/other/3");
+      if (activityViewMode === "compact") {
+        // The row is a fixed column grid; the fifth column is the flexible one.
+        const summaryCell = link.closest(".compact-event-summary")!;
+        expect([...summaryCell.parentElement!.children].indexOf(summaryCell)).toBe(4);
+      }
+      expect(screen.queryByText("Unknown")).toBeNull();
+    },
+  );
+
   it("shows filtered empty copy when filters hide all events", () => {
     renderTimeline({
       props: {
@@ -3716,6 +3753,19 @@ describe("EventTimeline", () => {
       expect(screen.getByRole("dialog", { name: "Delete comment?" }).textContent).toContain(shown);
     },
   );
+
+  it("keeps the delete dialog's excerpt from splitting a character", async () => {
+    renderTimeline({
+      props: {
+        events: [makeEvent({ Body: `${"a".repeat(158)}👩‍💻 and more`, EventType: "issue_comment", PlatformID: 44 })],
+        onDeleteComment: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete comment?" });
+    expect(dialog.textContent).toContain(`${"a".repeat(158)}…`);
+  });
 
   it("confirms comment deletion with author and excerpt before calling the provider", async () => {
     const onDeleteComment = vi.fn().mockResolvedValue(null);

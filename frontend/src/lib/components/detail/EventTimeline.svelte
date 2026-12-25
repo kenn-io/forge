@@ -11,6 +11,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import XIcon from "@lucide/svelte/icons/x";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import { onDestroy, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { Effect } from "effect";
@@ -73,6 +74,13 @@
     type ReviewThread,
   } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
+  import {
+    compareEventsAscending,
+    eventDiffThread,
+    eventSortValue,
+    groupCommentThreads,
+    shouldRenderMarkdown,
+  } from "../../utils/comment-threads.js";
   import { canonicalProvider, resolvedPlatformHost } from "../../api/provider-routes.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
 
@@ -82,6 +90,7 @@
     orderingEvents?: Array<PREvent | IssueEvent> | undefined;
     provider?: string | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     repoOwner?: string;
     repoName?: string;
@@ -136,6 +145,7 @@
     orderingEvents = events,
     provider,
     platformHost,
+    itemURL,
     repositoryKey,
     repoOwner,
     repoName,
@@ -265,10 +275,6 @@
 
   const mergedCloseCoalesceWindowMs = 60_000;
 
-  function shouldRenderMarkdown(eventType: string): boolean {
-    return eventType === "issue_comment" || eventType === "review" || eventType === "review_comment";
-  }
-
   type TimelineEntry = {
     key: string;
     event: PREvent | IssueEvent;
@@ -287,25 +293,6 @@
     reviewedHeadSHA: string;
     request: ApplySuggestionRequest["suggestions"][number];
   };
-
-  function threadID(event: PREvent | IssueEvent): string | null {
-    return typeof event.ThreadID === "string" && event.ThreadID.length > 0
-      ? event.ThreadID
-      : null;
-  }
-
-  function timelineThreadID(event: PREvent | IssueEvent): string | null {
-    return threadID(event) ?? reviewThreadFor(event)?.thread.id ?? null;
-  }
-
-  function isThreadedComment(event: PREvent | IssueEvent): boolean {
-    return shouldRenderMarkdown(event.EventType) && timelineThreadID(event) !== null;
-  }
-
-  function eventSortValue(event: PREvent | IssueEvent): number {
-    const timestamp = Date.parse(event.CreatedAt);
-    return Number.isFinite(timestamp) ? timestamp : 0;
-  }
 
   function lifecyclePreferenceScore(event: PREvent | IssueEvent): number {
     return (
@@ -381,10 +368,6 @@
         return true;
       })
       .map((event) => (event.ID === mergedEvent.ID ? displayMergedEvent : event));
-  }
-
-  function compareEventsAscending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
-    return eventSortValue(a) - eventSortValue(b) || a.ID - b.ID;
   }
 
   function compareEventsDescending(a: PREvent | IssueEvent, b: PREvent | IssueEvent): number {
@@ -717,38 +700,9 @@
     orderingSourceEvents: Array<PREvent | IssueEvent>,
   ): TimelineEntry[] {
     const orderedEvents = orderEventsForDisplay(sourceEvents, orderingSourceEvents);
-    const threads: Array<{ id: string; events: Array<PREvent | IssueEvent> }> = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) continue;
-      const thread = threads.find((item) => item.id === id);
-      if (thread) {
-        thread.events = [...thread.events, event];
-      } else {
-        threads.push({ id, events: [event] });
-      }
-    }
-
-    const emittedThreads: string[] = [];
     const entries: TimelineEntry[] = [];
-
-    for (const event of orderedEvents) {
-      const id = timelineThreadID(event);
-      if (!id || !isThreadedComment(event)) {
-        entries.push({
-          key: `event-${event.ID}`,
-          event,
-          reviewThread: reviewThreadFor(event) ?? undefined,
-          replies: [],
-        });
-        continue;
-      }
-
-      if (emittedThreads.includes(id)) continue;
-      emittedThreads.push(id);
-
-      const threadEvents = [...(threads.find((item) => item.id === id)?.events ?? [event])];
+    for (const [id, threadEvents] of groupCommentThreads(orderedEvents)) {
+      const event = threadEvents[0]!;
       const sortedThreadEvents = threadEvents.sort(compareEventsAscending);
       const reviewThread = sortedThreadEvents
         .map((threadEvent) => reviewThreadFor(threadEvent))
@@ -767,7 +721,7 @@
       entries.push({
         key: `thread-${id}`,
         event: root ?? event,
-        threadID: id,
+        threadID: String(id),
         reviewThread,
         replies: replies.sort(compareEventsDescending),
       });
@@ -896,7 +850,7 @@
       eventType === "commit" ||
       eventType === "comment_deleted" ||
       eventType === "force_push" ||
-      eventType === "cross_referenced" ||
+      isReferenceEvent(eventType) ||
       eventType === "renamed_title" ||
       eventType === "base_ref_changed" ||
       eventType === "assigned" ||
@@ -907,6 +861,11 @@
       eventType === "closed" ||
       eventType === "reopened"
     );
+  }
+
+  // Events whose summary is a link to another item.
+  function isReferenceEvent(eventType: string): boolean {
+    return eventType === "cross_referenced" || eventType === "transferred";
   }
 
   function isLifecycleTransitionEvent(eventType: string): boolean {
@@ -934,6 +893,8 @@
     switch (eventType) {
       case "cross_referenced":
         return "Referenced";
+      case "transferred":
+        return "Transferred to";
       case "comment_deleted":
         return "Comment deleted";
       case "renamed_title":
@@ -1056,7 +1017,7 @@
     if (event.EventType === "commit") {
       return commitTitle(event.Body) || event.Summary;
     }
-    if (event.EventType === "cross_referenced") {
+    if (isReferenceEvent(event.EventType)) {
       return crossReferenceLabel(parseMetadata(event), event.Summary);
     }
     if (isLifecycleTransitionEvent(event.EventType)) {
@@ -1172,11 +1133,6 @@
     return sourceUrl ? { href: sourceUrl, internal: false } : null;
   }
 
-  function eventDiffThread(event: PREvent | IssueEvent): ReviewThread | null {
-    if (!("diff_thread" in event)) return null;
-    return (event.diff_thread as ReviewThread | undefined) ?? null;
-  }
-
   function reviewThreadFor(event: PREvent | IssueEvent): TimelineReviewThread | null {
     const thread = eventDiffThread(event);
     return thread ? { thread } : null;
@@ -1282,7 +1238,7 @@
   function commentExcerpt(body: string): string {
     const compact = body.replace(/\s+/g, " ").trim();
     if (compact === "") return "Empty comment";
-    return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
+    return truncate(compact, 160);
   }
 
   function confirmDelete(): void {
@@ -1511,7 +1467,7 @@
 
   const markdownRepo = $derived(
     provider && repoOwner && repoName && repoPath
-      ? { provider, platformHost, owner: repoOwner, name: repoName, repoPath }
+      ? { provider, platformHost, itemURL, owner: repoOwner, name: repoName, repoPath }
       : undefined,
   );
 
@@ -2128,7 +2084,7 @@
         {#if activityViewMode === "compact"}
           {@const compactContext = compactEventContext(event, entry.reviewThread)}
           {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
-          {@const compactMetadata = event.EventType === "cross_referenced" ? parseMetadata(event) : null}
+          {@const compactMetadata = isReferenceEvent(event.EventType) ? parseMetadata(event) : null}
           {@const compactSourceUrl = compactMetadata ? metadataString(compactMetadata, "source_url") : null}
           {@const compactSourceLink = compactMetadata ? crossReferenceLink(compactMetadata, compactSourceUrl) : null}
           {@const canExpandCompact = compactEntryCanExpand(entry)}
@@ -2179,7 +2135,11 @@
                   <span class="event-type compact-event-type">
                     {compactEventLabel(event.EventType)}
                   </span>
-                  {@render eventAuthorByline(event, true)}
+                  {#if event.EventType !== "transferred"}
+                    {@render eventAuthorByline(event, true)}
+                  {:else}
+                    <span aria-hidden="true"></span>
+                  {/if}
                   <span class="compact-event-context" title={compactContext}>
                     {compactContext}
                   </span>
@@ -2256,14 +2216,14 @@
                 {@render commitBody(commitDetails, true)}
               {/if}
             </Card>
-          {:else if event.EventType === "cross_referenced"}
+          {:else if isReferenceEvent(event.EventType)}
             {@const sourceUrl = metadataString(metadata, "source_url")}
             {@const sourceLabel = crossReferenceLabel(metadata, event.Summary)}
             {@const sourceLink = crossReferenceLink(metadata, sourceUrl)}
             <CommentCard
               class="event-card--compact"
               layout="inline"
-              typeLabel="Referenced"
+              typeLabel={systemEventLabel(event.EventType)}
               tone={eventTimelineTone(event.EventType)}
               author={eventAuthor(event) || undefined}
               time={formatRelativeTime(event.CreatedAt)}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -64,6 +65,7 @@ type ACP struct {
 	stdout          io.ReadCloser
 	input           *acpLineLimitReader
 	stderr          *acpStderrTail
+	hostExit        chan string
 	done            chan struct{}
 	client          *acpsdk.ClientSideConnection
 	promptWritten   chan error
@@ -139,6 +141,10 @@ type ACP struct {
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
 	terminals map[string]bool
+	// wakeups holds when each prompt Claude scheduled for itself is due, by job
+	// ID; a repeating job is due when it has surely ended. A zero time never
+	// expires.
+	wakeups map[string]time.Time
 	// stepsCalls holds agy update_steps calls that have not finished; see
 	// acp_antigravity.go.
 	stepsCalls      map[string]bool
@@ -251,6 +257,11 @@ type ACPPermission struct {
 	ID      string                `json:"id"`
 	Title   string                `json:"title"`
 	Options []ACPPermissionOption `json:"options"`
+	// Tool call details. Published state fills what the request left out from
+	// the transcript's entry for the call.
+	ToolContent []ACPToolContent  `json:"toolContent,omitempty"`
+	Locations   []ACPToolLocation `json:"locations,omitempty"`
+	RawInput    string            `json:"rawInput,omitempty"`
 	// toolCallID is the tool call the agent asks to run.
 	toolCallID string
 }
@@ -315,6 +326,9 @@ type ACPState struct {
 	// command it sent to the background runs, or a turn it started itself
 	// does. Only published state sets it; see acp_background.go.
 	Background bool `json:"background,omitempty"`
+	// AgentTurn is true while a turn the agent started itself runs, which a
+	// stop request can interrupt. Only published state sets it.
+	AgentTurn bool `json:"agentTurn,omitempty"`
 	// Stopping is true from a stop request until the turn ends.
 	Stopping  bool `json:"stopping"`
 	Connected bool `json:"connected"`
@@ -329,7 +343,10 @@ type ACPState struct {
 	ExternalReadOnly bool `json:"externalReadOnly,omitempty"`
 	// ExternalAwaitingInput marks a chat mirroring an agent whose turn waits
 	// for an approval or an answer given where that agent runs.
-	ExternalAwaitingInput bool `json:"externalAwaitingInput,omitempty"`
+	ExternalAwaitingInput bool   `json:"externalAwaitingInput,omitempty"`
+	AgentExit             string `json:"agentExit,omitempty"`
+	AgentExitOutput       string `json:"agentExitOutput,omitempty"`
+	AgentNoRestart        bool   `json:"agentNoRestart,omitempty"`
 	// Notices explain a degraded but usable session start. They are not
 	// errors: the chat works, and they last for the life of the session.
 	Notices []string `json:"notices,omitempty"`
@@ -522,6 +539,7 @@ func startACPHostSession(ctx context.Context, conn io.ReadWriteCloser, cwd strin
 	stderr := &acpStderrTail{out: io.Discard, done: make(chan struct{})}
 	close(stderr.done)
 	a := newACP(conn, conn, stderr)
+	a.hostExit = make(chan string, 1)
 	return a.connect(ctx, cwd, mcpServers, saved, onInitialized)
 }
 
@@ -840,9 +858,13 @@ func (a *ACP) Stop(ctx context.Context) error {
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {
-		// Closing a host connection cancels and closes the session there;
-		// the host's other chats keep running.
-		_ = a.stdin.Close()
+		// Wait for the host to mark this chat's sessions closing before
+		// another start can try to load them. Bound the wait for a stuck host.
+		if conn, ok := a.stdin.(*net.UnixConn); ok && conn.SetReadDeadline(time.Now().Add(acpStopExitGrace)) == nil && conn.CloseWrite() == nil {
+			defer conn.Close()
+		} else {
+			_ = a.stdin.Close()
+		}
 		select {
 		case <-a.done:
 			return a.waitBackground(ctx)
@@ -928,18 +950,39 @@ func acpRequestMethod(data []byte) string {
 func (a *ACP) wait() {
 	<-a.client.Done()
 	_ = a.stdout.Close()
+	var status string
 	exitCode := 0
 	if a.cmd != nil {
 		_ = killSessionProcess(a.cmd.Process)
 		exitCode = waitExitCode(a.cmd.Wait())
+		status = a.cmd.ProcessState.String()
 	}
 	a.mu.Lock()
+	if !a.closing && a.recordPath != "" {
+		a.mu.Unlock()
+		if a.cmd != nil {
+			select {
+			case <-a.stderr.done:
+			case <-time.After(acpStderrDrainGrace):
+			}
+		} else {
+			// The SDK may dispatch the host notification after reporting EOF.
+			select {
+			case status = <-a.hostExit:
+			case <-time.After(time.Second):
+			}
+		}
+		a.mu.Lock()
+	}
 	a.stopped = true
 	a.exitCode = exitCode
 	a.state.Connected = false
 	// A failed in-flight prompt may end the record first; a turn the agent
 	// started itself has no prompt response to end it.
 	a.endTurnRecordLocked("", errors.New(acpExitedDuringTurn))
+	if a.state.Busy || a.backgroundLocked() {
+		a.turnCompleted = false
+	}
 	a.state.Busy = false
 	a.state.Stopping = false
 	a.clearPendingLocked()
@@ -947,16 +990,23 @@ func (a *ACP) wait() {
 	a.external = nil
 	a.takeoverPending = false
 	a.terminals = nil
+	a.wakeups = nil
 	a.agentTurn = false
 	a.state.QueuePaused = len(a.state.Queue) > 0
 	a.releaseHeldTextLocked()
-	a.changedLocked()
-	// Keep the saved session and its activity report on shared-host loss
-	// or when a question still needs a person's answer.
-	park := !a.closing && a.loadSession && a.recordPath != "" && (a.cmd == nil || len(a.state.Elicitations) > 0)
+	park := !a.closing && a.recordPath != ""
 	if park {
 		a.parked = true
+		a.state.AgentExit = "The agent exited unexpectedly."
+		if status != "" {
+			a.state.AgentExit = fmt.Sprintf("The agent exited unexpectedly (%s).", status)
+		}
+		if a.cmd != nil {
+			a.state.AgentExitOutput = a.stderr.String()
+		}
+		a.state.AgentNoRestart = a.state.Supervision.held() && !a.loadSession
 	}
+	a.changedLocked()
 	a.mu.Unlock()
 	if park {
 		a.saveTakenEffect("losing the agent connection")
@@ -1009,6 +1059,8 @@ func (a *ACP) Command(command ACPCommand) error {
 		return a.unqueue(command.ID, command.Generation)
 	case "move":
 		return a.move(command.ID, command.Index, command.Generation)
+	case "start":
+		return nil
 	case "resume":
 		return a.resumeQueue(command.Generation)
 	case "dismiss_error":
@@ -1115,6 +1167,8 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 	}
 	a.cancelling = false
+	// A prompt sent while a self-started turn stops is not itself stopping.
+	a.state.Stopping = false
 	// Status from here on describes this prompt, not an earlier takeover.
 	a.takeoverPending = false
 	a.releaseHeldTextLocked()

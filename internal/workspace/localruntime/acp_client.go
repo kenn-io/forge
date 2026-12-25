@@ -2,6 +2,7 @@ package localruntime
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,6 +11,33 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
+
+const acpAgentExited = "_forge/agent_exited"
+
+func (a *ACP) HandleExtensionMethod(_ context.Context, method string, params jsontext.Value) (any, error) {
+	// The SDK closes the connection if its notification queue overflows.
+	// Reserve the last slot for a local marker. The SDK handles notifications
+	// in order, so reaching it frees the whole batch, even for unknown methods
+	// or malformed updates that never reach SessionUpdate.
+	if a.input != nil && a.input.marker != "" && method == a.input.marker {
+		a.input.drained <- struct{}{}
+		return nil, nil
+	}
+	if method != acpAgentExited || a.hostExit == nil {
+		return nil, acpsdk.NewMethodNotFound(method)
+	}
+	var exit struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(params, &exit); err != nil {
+		return nil, err
+	}
+	select {
+	case a.hostExit <- exit.Status:
+	default:
+	}
+	return nil, nil
+}
 
 var _ acpsdk.Client = (*ACP)(nil)
 
@@ -97,6 +125,7 @@ func (a *ACP) SessionUpdate(_ context.Context, params acpsdk.SessionNotification
 	case u.ToolCallUpdate != nil:
 		a.releaseHeldTextLocked()
 		a.trackTerminalLocked(string(u.ToolCallUpdate.ToolCallId), u.ToolCallUpdate.Meta)
+		a.trackWakeupLocked(u.ToolCallUpdate.Meta)
 		a.updateToolLocked(u.ToolCallUpdate)
 		a.refreshBlockedLocked()
 	default:
@@ -263,46 +292,55 @@ func toolCallLineage(meta map[string]any, rawInput any) acpToolLineage {
 	return lineage
 }
 
+// toolCallIndexLocked returns the index of the newest tool call with this ID,
+// or -1.
+func (a *ACP) toolCallIndexLocked(id string) int {
+	for i, message := range slices.Backward(a.state.Messages) {
+		if message.Role == "tool" && message.ToolCallID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // updateToolLocked changes the newest tool call with this ID. An update for a
 // tool call the chat never saw is ignored rather than invented. Present
 // fields replace the stored ones, as ACP specifies; absent fields are kept.
 func (a *ACP) updateToolLocked(update *acpsdk.SessionToolCallUpdate) {
-	for i := len(a.state.Messages) - 1; i >= 0; i-- {
-		item := &a.state.Messages[i]
-		if item.Role != "tool" || item.ToolCallID != string(update.ToolCallId) {
-			continue
-		}
-		if update.Title != nil && *update.Title != "" {
-			item.Text = *update.Title
-		}
-		if update.Status != nil {
-			item.Status = string(*update.Status)
-		}
-		if update.Kind != nil {
-			item.Kind = string(*update.Kind)
-		}
-		if update.Content != nil {
-			item.ToolContent = replaceToolContent(item.ToolContent, acpToolContent(update.Content))
-		}
-		item.ToolContent = applyTerminalMeta(item.ToolContent, update.Meta)
-		if update.Locations != nil {
-			item.Locations = acpToolLocations(update.Locations)
-		}
-		if update.RawInput != nil {
-			item.RawInput = acpRawJSON(update.RawInput)
-		}
-		if update.RawOutput != nil {
-			item.RawOutput = acpRawJSON(update.RawOutput)
-		}
-		// Updates may omit the markers; never clear them once seen.
-		lineage := toolCallLineage(update.Meta, update.RawInput)
-		item.Subagent = item.Subagent || lineage.subagent
-		if item.ParentToolCallID == "" {
-			item.ParentToolCallID = lineage.parent
-		}
-		a.publishMessageLocked(i)
+	i := a.toolCallIndexLocked(string(update.ToolCallId))
+	if i < 0 {
 		return
 	}
+	item := &a.state.Messages[i]
+	if update.Title != nil && *update.Title != "" {
+		item.Text = *update.Title
+	}
+	if update.Status != nil {
+		item.Status = string(*update.Status)
+	}
+	if update.Kind != nil {
+		item.Kind = string(*update.Kind)
+	}
+	if update.Content != nil {
+		item.ToolContent = replaceToolContent(item.ToolContent, acpToolContent(update.Content))
+	}
+	item.ToolContent = applyTerminalMeta(item.ToolContent, update.Meta)
+	if update.Locations != nil {
+		item.Locations = acpToolLocations(update.Locations)
+	}
+	if update.RawInput != nil {
+		item.RawInput = acpRawJSON(update.RawInput)
+	}
+	if update.RawOutput != nil {
+		item.RawOutput = acpRawJSON(update.RawOutput)
+	}
+	// Updates may omit the markers; never clear them once seen.
+	lineage := toolCallLineage(update.Meta, update.RawInput)
+	item.Subagent = item.Subagent || lineage.subagent
+	if item.ParentToolCallID == "" {
+		item.ParentToolCallID = lineage.parent
+	}
+	a.publishMessageLocked(i)
 }
 
 func (a *ACP) RequestPermission(ctx context.Context, params acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
@@ -311,7 +349,11 @@ func (a *ACP) RequestPermission(ctx context.Context, params acpsdk.RequestPermis
 		a.mu.Unlock()
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
-	permission := ACPPermission{ID: a.newRequestIDLocked("p"), toolCallID: string(params.ToolCall.ToolCallId)}
+	permission := ACPPermission{
+		ID: a.newRequestIDLocked("p"), toolCallID: string(params.ToolCall.ToolCallId),
+		ToolContent: acpToolContent(params.ToolCall.Content),
+		Locations:   acpToolLocations(params.ToolCall.Locations), RawInput: acpRawJSON(params.ToolCall.RawInput),
+	}
 	if params.ToolCall.Title != nil {
 		permission.Title = *params.ToolCall.Title
 	}

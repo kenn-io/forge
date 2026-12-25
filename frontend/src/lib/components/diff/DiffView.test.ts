@@ -5,7 +5,7 @@ import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
-import { prDraftKey, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
 import {
   createDiffStore,
   repositoryDownloadingMessage,
@@ -14,6 +14,8 @@ import {
   type LoadWorkspaceDiffOptions,
   type WorkspaceDiffBase,
 } from "../../stores/diff.svelte.js";
+
+import { prDraftKey, readPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
 vi.mock("./DiffFile.svelte", async () => ({
   default: (await import("./DiffViewTestFile.svelte")).default,
@@ -168,6 +170,21 @@ describe("DiffView", () => {
     expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps separate line comment drafts for two PRs", async () => {
+    const lineDraftKey = async (number: number): Promise<string | undefined> => {
+      const view = renderDiffView(makeDiffStore());
+      await view.rerender({ number, repositoryKey: { kind: "id", id: 4321 } });
+      const key = view.container.querySelector<HTMLElement>("[data-line-draft-key]")?.dataset.lineDraftKey;
+      view.unmount();
+      return key;
+    };
+
+    writePRDraft(await lineDraftKey(1), "for the first PR");
+
+    expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
+    expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
+  });
+
   it("shows a repository download as loading, with Retry", async () => {
     const retryDiff = vi.fn();
     const diff = makeDiffStore({
@@ -255,6 +272,38 @@ describe("DiffView", () => {
       expect(retryDiff).toHaveBeenCalledTimes(behind ? 1 : 0);
     },
   );
+
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Alt", { altKey: true }],
+  ])("leaves the diff in place for %s with j or k", async (_name, modifier) => {
+    const requestScrollToFile = vi.fn();
+    const diff = makeDiffStore({ requestScrollToFile });
+
+    renderDiffView(diff);
+    const notPrevented = await Promise.all(["j", "k"].map((key) => fireEvent.keyDown(window, { key, ...modifier })));
+
+    expect(requestScrollToFile).not.toHaveBeenCalled();
+    expect(notPrevented).toEqual([true, true]);
+  });
+
+  it("lists its keys in the shortcut list only while they work", async () => {
+    const listed = (): string[] => getAllCheatsheetEntries().map((entry) => entry.label);
+    const view = renderDiffView(makeDiffStore());
+    await waitFor(() => expect(listed()).toEqual(["Next file", "Previous file", "Previous commit", "Next commit"]));
+
+    await view.rerender({ keyboardActive: false });
+
+    expect(listed()).toEqual([]);
+  });
+
+  it("leaves the commit keys out of the shortcut list for a single commit's diff", async () => {
+    const view = renderDiffView(makeDiffStore());
+    await view.rerender({ number: 0 });
+
+    expect(getAllCheatsheetEntries().map((entry) => entry.label)).toEqual(["Next file", "Previous file"]);
+  });
 
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();
@@ -884,6 +933,7 @@ describe("DiffView", () => {
         getError: () => null,
         isSubmitting: () => false,
         hasPendingCommentEdits: () => false,
+        isFromOlderCommit: () => false,
         setCommentEditState: vi.fn(),
         setContext: vi.fn(),
         clear: vi.fn(),

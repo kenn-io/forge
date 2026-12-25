@@ -11,6 +11,7 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
+  import { readPRDraft, readPRLineDraft, takePRDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -20,6 +21,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
     reviewSideFromValue,
+    reviewThreadVersionPlacement,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -41,6 +43,7 @@
     contextPrefetchIdentity?: string | undefined;
     provider: string;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -50,6 +53,8 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    diffBehindHead?: boolean;
+    lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
     virtualizer?: Virtualizer | undefined;
@@ -62,6 +67,7 @@
     contextPrefetchIdentity = "",
     provider,
     platformHost,
+    itemURL,
     owner,
     name,
     repoPath,
@@ -71,6 +77,8 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    diffBehindHead = false,
+    lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
     virtualizer,
@@ -78,7 +86,7 @@
   // Pierre annotations are mounted outside this component tree. Hand them the
   // whole component context so rendered markdown finds the app runtime.
   const annotationContext = getAllContexts();
-  const repoContext = $derived({ provider, platformHost, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
 
   const collapsed = $derived(diffStore.isFileCollapsed(owner, name, number, file.path));
   const richPreview = $derived(diffStore.getRichPreview());
@@ -137,6 +145,8 @@
   let composerRange = $state<DiffReviewLineRange | null>(null);
   let composerBody = $state("");
   let suppressNextPierreSelection = false;
+  // Only a composer opened by "+" takes focus, not a restored one.
+  let composerTakesFocus = false;
   const selectableLineRefs = $derived.by(() => ({
     left: selectableLines("left"),
     right: selectableLines("right"),
@@ -152,7 +162,8 @@
         });
       }
     }
-    for (const thread of fileReviewThreads) {
+    // Replies stay out of the metadata: a change there remounts the card and drops typed text.
+    for (const { replies: _, ...thread } of fileReviewThreads) {
       if (reviewThreadPlacement(thread) !== "inline") continue;
       annotations.push({
         side: pierreSide(reviewThreadTargetSide(thread)),
@@ -276,9 +287,11 @@
   }
 
   function threadMatchesFile(thread: ReviewThread): boolean {
-    return thread.path === file.path ||
-      thread.path === file.old_path ||
-      (!!thread.old_path && !!file.old_path && thread.old_path === file.old_path);
+    if (thread.path === file.path) return true;
+    const scope = diffStore.getScope();
+    // At the selected commit both sides name one destination, and copies share its old path.
+    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope)) return false;
+    return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 
   function lineMatchesReviewThread(
@@ -320,7 +333,8 @@
 
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
-    if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+    const version = reviewThreadVersionPlacement(thread, diffHeadSHA, diffStore.getScope());
+    if (version) return version;
     if (hasRenderedReviewThread(thread)) return "inline";
     if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";
@@ -332,7 +346,7 @@
   const detachedReviewThreads = $derived(
     fileReviewThreads.filter((thread) => {
       const placement = reviewThreadPlacement(thread);
-      return placement === "outdated" || placement === "unavailable";
+      return placement !== "file" && placement !== "inline";
     }),
   );
 
@@ -408,6 +422,10 @@
     ].join(":");
   }
 
+  function lineTextKey(range: DiffReviewLineRange): string | undefined {
+    return lineDraftKey && `${lineDraftKey}:${rangeKey(range)}`;
+  }
+
   function selectedLinesFor(start: ReviewLineRef, end: ReviewLineRef): SelectedLineRange {
     return {
       start: start.line,
@@ -448,17 +466,16 @@
       return;
     }
     if (!selection) {
-      closeComposer();
+      hideComposer();
       return;
     }
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) !== rangeKey(normalized.range)) {
       composerRange = null;
-      composerBody = "";
     }
     selectedRange = normalized.selected;
   }
@@ -466,24 +483,25 @@
   function handlePierreGutterUtility(selection: SelectedLineRange): void {
     const normalized = normalizedSelection(selection);
     if (!normalized) {
-      closeComposer();
+      hideComposer();
       return;
     }
     if (composerRange && rangeKey(composerRange) === rangeKey(normalized.range)) {
-      closeComposer();
+      hideComposer();
       suppressNextPierreSelection = true;
       return;
     }
     selectedRange = normalized.selected;
-    composerBody = "";
+    composerBody = readPRDraft(lineTextKey(normalized.range)) ?? "";
+    composerTakesFocus = true;
     composerRange = normalized.range;
   }
 
-  function commentSide(comment: DiffReviewDraftComment): ReviewSide {
+  function commentSide(comment: DiffReviewLineRange): ReviewSide {
     return reviewSideFromValue(comment.side);
   }
 
-  function selectedRangeForDraftComment(comment: DiffReviewDraftComment): SelectedLineRange | null {
+  function selectedRangeForDraftComment(comment: DiffReviewLineRange): SelectedLineRange | null {
     if (comment.line_type === "file") return null;
     if (reviewThreadSnapshotState(comment, diffHeadSHA) === "stale") return null;
     const endSide = commentSide(comment);
@@ -545,27 +563,48 @@
           props: {
             runtime,
             thread: metadata.thread,
+            get replies() {
+              return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
+            },
             canReply: metadata.canReply,
             repo: repoContext,
             onreply: replyToThread,
           },
           context,
         })
-        : mount(DiffInlineCommentComposer, {
-          target,
-          props: {
-            runtime,
-            range: metadata.range,
-            body: composerBody,
-            onbodychange: (body) => {
-              if (composerRange && rangeKey(composerRange) === rangeKey(metadata.range)) {
-                composerBody = body;
-              }
-            },
-            onclose: closeComposer,
-          },
-          context,
-        });
+        : mountComposer(target, context, metadata.range);
+  }
+
+  function mountComposer(
+    target: HTMLElement,
+    context: Map<unknown, unknown>,
+    range: DiffReviewLineRange,
+  ): object {
+    // A save can finish after this file has unmounted, so keep the keys it started with.
+    const fileKey = lineDraftKey;
+    const draftKey = lineTextKey(range);
+    return mount(DiffInlineCommentComposer, {
+      target,
+      props: {
+        runtime,
+        range,
+        body: composerBody,
+        draftKey,
+        takeFocus: composerTakesFocus,
+        onbodychange: (body: string) => {
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) {
+            composerBody = body;
+            writePRLineDraft(fileKey, draftKey, { range, body });
+          }
+        },
+        onclose: () => discardComposer(draftKey),
+        onsaved: () => {
+          // The reader may have opened another line while this one was saving.
+          if (composerRange && rangeKey(composerRange) === rangeKey(range)) closeSavedComposer();
+        },
+      },
+      context,
+    });
   }
 
   function renderUnknownAnnotation(annotation: DiffLineAnnotation<unknown>): HTMLElement {
@@ -598,10 +637,20 @@
     detailStore.replyToDiscussion(owner, name, number, thread.id, body, callbacks);
   }
 
-  function closeComposer(): void {
+  // Keeps the unsent text; only Cancel or a saved comment discards it.
+  function hideComposer(): void {
     composerRange = null;
-    composerBody = "";
     selectedRange = null;
+  }
+
+  function closeSavedComposer(): void {
+    composerBody = "";
+    hideComposer();
+  }
+
+  function discardComposer(draftKey: string | undefined): void {
+    takePRDraft(draftKey);
+    closeSavedComposer();
   }
 
   // Tracked here and not in the composer, which unmounts while its text is kept,
@@ -612,13 +661,17 @@
   let reviewContextKey = "";
   $effect(() => {
     const nextKey = reviewEnabled && diffHeadSHA
-      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}`
+      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}:${lineDraftKey ?? ""}`
       : "";
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
-      composerRange = null;
-      composerBody = "";
-      selectedRange = null;
+      const saved = nextKey ? readPRLineDraft(lineDraftKey, lineTextKey) : undefined;
+      // Text from an earlier commit waits for the next "+".
+      const current = saved && reviewThreadSnapshotState(saved.range, diffHeadSHA) !== "stale" ? saved : undefined;
+      composerTakesFocus = false;
+      composerRange = current?.range ?? null;
+      composerBody = current?.body ?? "";
+      selectedRange = current ? selectedRangeForDraftComment(current.range) : null;
     }
   });
 
@@ -689,28 +742,16 @@
   {#if !collapsed}
     <!-- A far file is off screen, so it skips scrollbar setup. -->
     <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
-      {#if showRichPreview}
-        {#key richPreviewKey}
-          <DiffRichPreview
+      {#snippet textDiff(fileCardsShown = false)}
+        {#each fileCardsShown ? [] : fileHeaderReviewThreads as thread (thread.id)}
+          <DiffReviewThreadInlineComment
             {runtime}
-            {file}
-            {provider}
-            {platformHost}
-            {owner}
-            {name}
-            {repoPath}
-            {number}
-            active={inViewport}
-            {viewMode}
-            reviewThreads={fileReviewThreads}
-            {canReplyToThreads}
-            {diffHeadSHA}
+            {thread}
+            repo={repoContext}
+            placement="file"
+            canReply={canReplyToThreads}
             onreply={replyToThread}
           />
-        {/key}
-      {:else}
-        {#each fileHeaderReviewThreads as thread (thread.id)}
-          <DiffReviewThreadInlineComment {runtime} {thread} repo={repoContext} placement="file" />
         {/each}
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
@@ -740,14 +781,42 @@
             {/if}
           </div>
         {/if}
-        {#each detachedReviewThreads as thread (thread.id)}
+        {#each detachedReviewThreads.filter((item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable") as thread (thread.id)}
           <DiffReviewThreadInlineComment
             {runtime}
             {thread}
             repo={repoContext}
             placement={reviewThreadPlacement(thread)}
+            canReply={canReplyToThreads}
+            onreply={replyToThread}
           />
         {/each}
+      {/snippet}
+      {#if showRichPreview}
+        {#key richPreviewKey}
+          <DiffRichPreview
+            {runtime}
+            {file}
+            {provider}
+            {platformHost}
+            {itemURL}
+            {owner}
+            {name}
+            {repoPath}
+            {number}
+            active={inViewport}
+            {viewMode}
+            reviewThreads={fileReviewThreads}
+            {canReplyToThreads}
+            {diffHeadSHA}
+            {diffBehindHead}
+            onreply={replyToThread}
+            {textDiff}
+            loadFileContext={loadDiffContext}
+          />
+        {/key}
+      {:else}
+        {@render textDiff()}
       {/if}
     </div>
   {/if}

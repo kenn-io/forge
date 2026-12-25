@@ -40,9 +40,9 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 	}
 	providerEvent, err := mutator.CreateIssueComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.Body)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"create comment on provider failed",
+			"the comment",
 		)
 	}
 	event := platformdb.DBIssueEvent(issueID, providerEvent)
@@ -76,7 +76,7 @@ func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*
 		return nil, httpapi.NotFound(httpapi.CodeCommentNotFound, "comment not found for issue", nil)
 	}
 	if err := reactor.ReactToComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.CommentID, input.Body.Content); err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the reaction")
 	}
 	return &reactCommentOutput{Status: http.StatusNoContent}, nil
 }
@@ -113,9 +113,9 @@ func (s *Handler) editIssueComment(ctx context.Context, input *editIssueCommentI
 		ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.CommentID, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"edit comment on provider failed",
+			"the comment edit",
 		)
 	}
 	providerEvent.IssueNumber = input.Number
@@ -165,9 +165,9 @@ func (s *Handler) deleteIssueComment(ctx context.Context, input *deleteIssueComm
 		return nil, httpapi.NotFound(httpapi.CodeCommentNotFound, "comment not found for issue", nil)
 	}
 	if err := mutator.DeleteIssueComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.CommentID); err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"delete comment on provider failed",
+			"the comment deletion",
 		)
 	}
 	return &deleteIssueCommentOutput{Status: http.StatusNoContent}, nil
@@ -202,10 +202,10 @@ func (s *Handler) requireVisibleIssue(
 
 // writeIssueLabels replaces an issue's labels. Callers hold the item's labels
 // lock.
-func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInput) (*setLabelsOutput, error) {
+func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInput, checkCatalog []string) (*setLabelsOutput, error) {
 	repo, issue, names, err := s.resolveRequestedLabelNames(
 		ctx, input.Provider, input.PlatformHost, input.Owner, input.Name,
-		input.Number, input.Body.LabelNames(),
+		input.Number, input.Body.LabelNames(), checkCatalog,
 	)
 	if err != nil {
 		return nil, err
@@ -219,8 +219,8 @@ func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInp
 	}
 	providerLabels, err := mutator.SetIssueLabels(ctx, httpapi.PlatformRepoRef(*repo), input.Number, names)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "provider API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "the label change",
 		)
 	}
 	labels := platformdb.DBLabels(providerLabels, time.Now().UTC())
@@ -238,7 +238,7 @@ func (s *Handler) resolveRequestedLabelNames(
 	ctx context.Context,
 	provider, platformHost, owner, name string,
 	number int,
-	names []string,
+	names, checkCatalog []string,
 ) (*db.Repo, *db.Issue, []string, error) {
 	repo, err := s.resolver.LookupRoute(ctx, provider, platformHost, owner, name)
 	if err != nil {
@@ -255,43 +255,9 @@ func (s *Handler) resolveRequestedLabelNames(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if names == nil {
-		return nil, nil, nil, httpapi.Validation("body.labels", "labels must be an array")
-	}
-	catalog, freshness, err := s.db.ListRepoLabelCatalog(ctx, repo.ID)
+	resolved, err := httpapi.ResolveLabelNames(ctx, s.db, s.syncer, repo.Repo, names, checkCatalog)
 	if err != nil {
-		return nil, nil, nil, httpapi.Internal("list repo labels failed")
-	}
-	if labelCatalogStale(freshness, time.Now().UTC()) && s.syncer != nil {
-		_ = s.syncer.RefreshRepoLabelCatalog(ctx, repo.Repo)
-		catalog, _, err = s.db.ListRepoLabelCatalog(ctx, repo.ID)
-		if err != nil {
-			return nil, nil, nil, httpapi.Internal("list repo labels failed")
-		}
-	}
-	catalogByName := make(map[string]struct{}, len(catalog))
-	for _, label := range catalog {
-		catalogByName[label.Name] = struct{}{}
-	}
-	seen := make(map[string]struct{}, len(names))
-	resolved := make([]string, 0, len(names))
-	for _, raw := range names {
-		label := strings.TrimSpace(raw)
-		if label == "" {
-			return nil, nil, nil, httpapi.Validation("body.labels", "label names must not be empty")
-		}
-		if _, ok := seen[label]; ok {
-			return nil, nil, nil, httpapi.Validation("body.labels", fmt.Sprintf("duplicate label %q", label))
-		}
-		if _, ok := catalogByName[label]; !ok {
-			return nil, nil, nil, httpapi.NewProblem(
-				http.StatusBadRequest, httpapi.CodeValidationError,
-				fmt.Sprintf("label %q is not in the repository label catalog", label),
-				map[string]any{"field": "body.labels", "label": label},
-			)
-		}
-		seen[label] = struct{}{}
-		resolved = append(resolved, label)
+		return nil, nil, nil, err
 	}
 	return repo.Row(), issue, resolved, nil
 }
@@ -315,8 +281,8 @@ func (s *Handler) writeIssueAssignees(ctx context.Context, input *setIssueAssign
 	}
 	assignees, err := mutator.SetIssueAssignees(ctx, httpapi.PlatformRepoRef(*repo), input.Number, names)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "provider API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "the assignee change",
 		)
 	}
 	if err := s.db.UpdateIssueAssignees(ctx, repo.ID, issue.ID, assignees); err != nil {
@@ -388,17 +354,17 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 			if clientErr != nil {
 				return nil, httpapi.ProviderCallProblemWithDetail(
 					clientErr, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-					"GitHub API error: "+err.Error(),
+					"Forge couldn't confirm the issue state on GitHub.",
 				)
 			}
 			githubIssue, fetchErr := client.GetIssue(ctx, input.Owner, input.Name, input.Number)
 			if fetchErr == nil {
 				if githubIssue == nil {
-					return nil, httpapi.Upstream("GitHub API returned no issue", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				normalized, normalizeErr := ghclient.NormalizeIssue(repo.ID, githubIssue)
 				if normalizeErr != nil {
-					return nil, httpapi.Upstream("GitHub API error: "+normalizeErr.Error(), string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				_, _ = s.db.UpsertIssue(ctx, normalized)
 				s.markClosedLinkedNotificationsDone(ctx)
@@ -409,8 +375,8 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 				}
 			}
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "GitHub API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the issue state change",
 		)
 	}
 	var closedAt *time.Time

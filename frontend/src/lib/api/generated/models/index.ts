@@ -1065,6 +1065,8 @@ export * from "./updatePrAssigneesOnHostPathParameters.ts";
 export * from "./updatePrAssigneesPathParameters.ts";
 export * from "./updatePrLabelsOnHostPathParameters.ts";
 export * from "./updatePrLabelsPathParameters.ts";
+export * from "./updatePrReviewersOnHostPathParameters.ts";
+export * from "./updatePrReviewersPathParameters.ts";
 export * from "./updatePullBranchOnHostPathParameters.ts";
 export * from "./updatePullBranchPathParameters.ts";
 export * from "./updateRepoPresetInputBody.ts";

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"uuid"
 
+	sdk "github.com/ktrysmt/go-bitbucket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,13 +57,14 @@ func TestRepositoryIdentityAndAuthentication(t *testing.T) {
 				} else {
 					assert.Equal("Bearer bearer-secret", r.Header.Get("Authorization"))
 				}
-				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
+				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","parent":{"type":"repository"},"has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
 			})
 			r, err := c.GetRepository(t.Context(), ref)
 			require.NoError(t, err)
 			assert.Equal(platform.RepositoryUUIDKey(cloudRepositoryUUID), r.Ref.Key)
 			assert.Equal("new-team/renamed", r.Ref.RepoPath)
 			assert.Equal("https://bitbucket.org/new-team/renamed.git", r.CloneURL)
+			assert.True(r.Fork)
 			assert.Equal("main", r.DefaultBranch)
 		})
 	}
@@ -362,6 +364,16 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	require.NoError(t, c.ResolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	require.NoError(t, c.UnresolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	assert.Equal(t, []string{"POST", "DELETE"}, methods)
+
+	c = client(t, "token", func(*http.Request) (int, string) {
+		return http.StatusForbidden, `{"type":"error","error":{"message":"discussion is locked","detail":"extra"}}`
+	})
+	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
+	var response *sdk.UnexpectedResponseStatusError
+	require.ErrorAs(t, err, &response)
+	assert.Contains(t, string(response.Body), "discussion is locked")
 }
 
 func TestListTagsReadsNewestTagsOnce(t *testing.T) {

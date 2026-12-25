@@ -10,6 +10,8 @@
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import type { ReviewThread } from "./review-thread-context.js";
   import { providerItemKey } from "../../stores/provider-key.js";
+  import { registerCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
+  import type { CheatsheetEntry } from "../../stores/keyboard/types.js";
   import ErrorShown from "../shared/ErrorShown.svelte";
 
   const stores = getStores();
@@ -39,6 +41,7 @@
     provider: string;
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
@@ -70,6 +73,7 @@
     provider,
     repositoryKey,
     platformHost,
+    itemURL,
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
@@ -664,6 +668,7 @@
   function handleKeydown(e: KeyboardEvent): void {
     if (handlePageKeydown(e)) return;
     if (isTextEntryTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === "j" || e.key === "k") {
       if (!diff || navigationFiles.length === 0) return;
@@ -681,7 +686,6 @@
     }
 
     if (e.key === "[" || e.key === "]") {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       if (e.key === "[") {
         diffStore.stepPrev();
@@ -710,8 +714,19 @@
 
   $effect(() => {
     if (!keyboardActive) return;
+    const entry = (id: string, label: string, key: string): CheatsheetEntry =>
+      ({ id: `diff-view.${id}`, label, binding: { key }, scope: "detail-pr" });
+    // A single commit's diff (number 0) has no commits to step through.
+    const unregister = registerCheatsheetEntries("diff-view", [
+      entry("next-file", "Next file", "j"),
+      entry("prev-file", "Previous file", "k"),
+      ...(number ? [entry("prev-commit", "Previous commit", "["), entry("next-commit", "Next commit", "]")] : []),
+    ]);
     window.addEventListener("keydown", handleKeydown);
-    return () => window.removeEventListener("keydown", handleKeydown);
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", handleKeydown);
+    };
   });
 
   $effect(() => {
@@ -785,6 +800,7 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {itemURL}
                 {owner}
                 {name}
                 {repoPath}
@@ -794,6 +810,8 @@
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
                 diffHeadSHA={reviewHeadSHA}
+                diffBehindHead={behindHead}
+                lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}

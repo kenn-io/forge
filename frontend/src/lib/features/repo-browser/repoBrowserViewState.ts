@@ -13,8 +13,11 @@ export function formatRepoBrowserFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
   const kib = bytes / 1024;
-  if (kib < 1024) return `${formatDecimal(kib)} KB`;
-  return `${formatDecimal(kib / 1024)} MB`;
+  // Round before picking the unit, so 1023.99 KB reads "1 MB" rather than "1024 KB".
+  if (Math.round(kib) < 1024) return `${formatDecimal(kib)} KB`;
+  const mib = kib / 1024;
+  if (Math.round(mib) < 1024) return `${formatDecimal(mib)} MB`;
+  return `${formatDecimal(mib / 1024)} GB`;
 }
 
 const commitDateFormatter = new Intl.DateTimeFormat(undefined, {

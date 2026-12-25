@@ -74,14 +74,8 @@ func (c *Client) PublishDiffReviewDraft(
 		if sha == "" {
 			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, errors.New("approve_merge_request: missing review head sha"))
 		}
-		_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
-			pid,
-			int64(number),
-			&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(sha)},
-			gitlab.WithContext(ctx),
-		)
-		if err != nil {
-			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, mapGitLabMutationError(c.host, "approve_merge_request", sha, err))
+		if err := c.approve(ctx, pid, number, sha); err != nil {
+			return gitlabPublishFailure(submittedAt, publishedAny, publishedCommentIDs, err)
 		}
 		publishedAny = true
 	}
@@ -282,11 +276,10 @@ func (c *Client) draftPositionError(
 	reason string,
 ) error {
 	return &platform.Error{
-		Code:         code,
-		Provider:     platform.KindGitLab,
-		PlatformHost: c.host,
-		Capability:   "create_draft_note",
-		Err:          fmt.Errorf("%s:%d: %s", lineRange.Path, lineRange.Line, reason),
+		Code: code, Provider: platform.KindGitLab,
+		PlatformHost: c.host, Capability: "create_draft_note",
+		Hint: fmt.Sprintf("%s (%s:%d)", reason, lineRange.Path, lineRange.Line),
+		Err:  fmt.Errorf("%s:%d: %s", lineRange.Path, lineRange.Line, reason),
 	}
 }
 

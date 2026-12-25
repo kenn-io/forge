@@ -38,6 +38,19 @@ func (s *Syncer) publishInitialMRList(ctx context.Context, repo RepoRef, repoID 
 	}
 }
 
+// fillListedTeams writes the pull list's team requests, which GraphQL omits.
+// It runs as soon as the list is read, and again with onlyUnset for rows the
+// bulk fetch created, so it never undoes a refresh that landed in between.
+func (s *Syncer) fillListedTeams(ctx context.Context, repoID int64, mrs []platform.MergeRequest, onlyUnset bool, failed *failScope, cause *error) {
+	for _, mr := range mrs {
+		if err := s.db.UpdateMergeRequestTeamsFromList(ctx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt, onlyUnset); err != nil {
+			*failed |= failMR
+			*cause = retainSyncFailureCause(*cause, err)
+			return
+		}
+	}
+}
+
 // indexSyncRepo performs the cheap index scan: list endpoints only,
 // upserting basic data without detail fetches. This runs every cycle.
 func (s *Syncer) indexSyncRepo(
@@ -180,6 +193,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			// already have indexed rows, keep the refresh incremental:
 			// the list phase updates timestamps and the detail drain
 			// conditionally fetches individual stale PRs.
+			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
 			graphQLDone := false
 			fetcher := s.fetcherForContext(ctx, repo)
 			useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
@@ -255,6 +269,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 								partialCause = retainSyncFailureCause(partialCause, err)
 							}
 						}
+						s.fillListedTeams(detailCtx, repoID, openMRs, true, &failedScope, &partialCause)
 						for _, row := range unread {
 							s.queuePRCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}
@@ -526,7 +541,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 	if failedScope != 0 || partialCause != nil {
 		// Surface the partially-failed cycle to the caller so repo
 		// sync health (last_sync_error, sync status) records it;
-		// without this, per-item failures such as a transferred or
+		// without this, per-item failures such as an
 		// inaccessible item look like a clean sync from the API. The
 		// typed partial error lets consumers that depend only on an
 		// unaffected scope proceed.

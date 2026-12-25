@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/forge/internal/archive/snapshot"
 	"go.kenn.io/forge/internal/db"
@@ -363,11 +364,6 @@ func minObservedAt(times []*time.Time) *time.Time {
 }
 
 func snapshotText(value string, limit int) (string, bool) {
-	if len(value) <= limit {
-		return value, false
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit], true
+	cut := textcut.PrefixBytes(value, limit)
+	return cut, len(cut) < len(value)
 }

@@ -28,7 +28,7 @@ cmd, internal/server, UI     -> neutral interfaces or DB rows only
   provider and `githubapp` packages never import server, SQLite, config, or
   credential discovery.
 - Wire a new provider in `platform/metadata.go`, `platform/<provider>`, and
-  `cmd/kenn-forge/provider_startup.go::defaultProviderFactories`. Implement
+  `internal/cli/providerstartup/startup.go::DefaultFactories`. Implement
   only supported optional interfaces so type assertions and `Capabilities()`
   agree (`interfacecheck`). Run shared Forgejo/Gitea contract tests in
   `internal/testutil/gitealiketest/contract.go`.

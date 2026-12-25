@@ -60,7 +60,11 @@ type Repository struct {
 	Ref         RepoRef
 	Description string
 	// Private is nil when the provider did not report privacy.
-	Private        *bool
+	Private *bool
+	// Both GitHub repository converters leave Fork and Empty unset.
+	// The import list reads these fields directly from the GitHub response.
+	Fork           bool
+	Empty          bool
 	Archived       bool
 	Features       RepositoryFeatures
 	MergeSettings  *RepositoryMergeSettings
@@ -150,6 +154,7 @@ type MergeRequest struct {
 	// responses never wipe synced data.
 	Assignees          []string
 	RequestedReviewers []string
+	RequestedTeams     []string // Team slugs use the same nil and empty semantics.
 
 	// AutoMergeEnabled reports that the provider will merge the pull request
 	// itself once its requirements pass (GitHub auto-merge).

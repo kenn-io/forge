@@ -3,7 +3,7 @@
   import { onMount, untrack } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
-  import { Chip, FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
+  import { Chip, FilterDropdown, overlayScrollbars, PageHeader, foldText } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
@@ -220,11 +220,11 @@
   ]);
 
   const searchedSummaries = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = foldText(searchQuery.trim());
     if (q === "") return summaries;
     return summaries.filter((summary) =>
-      repoKey(summary).toLowerCase().includes(q)
-        || summary.platform_host.toLowerCase().includes(q));
+      foldText(repoKey(summary)).includes(q)
+        || foldText(summary.platform_host).includes(q));
   });
 
   const filteredSummaries = $derived.by(() => {
@@ -354,7 +354,7 @@
     issueSubmittingByRepo[key] = false;
     const message = repoSummaryFailureMessage(state.error, "failed to create issue");
     if (state.kind === "uncertain") {
-      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. Details: ${message}`;
+      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. ${message}`;
       issueOutcomeUnknownByRepo[key] = true;
       issueErrorByRepo[key] = warning;
       return false;

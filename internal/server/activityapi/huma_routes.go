@@ -742,7 +742,7 @@ func (s *Handlers) EnqueueIssueSync(ctx context.Context, input *itemapi.IssueRep
 				return nil
 			}
 			return (*s.Syncer).SyncIssueOnProvider(
-				ctx, kind, host, repo.Owner, repo.Name, input.Number,
+				ctx, kind, host, repo.Owner, repo.Name, input.Number, ghclient.IssueSyncOptions{Background: true},
 			)
 		},
 	)
@@ -920,17 +920,13 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 			return nil, httpapi.Internal("list workspace activity failed")
 		}
 	}
-	repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, snapshot)
-	if err != nil {
-		return nil, httpapi.Internal("list workspace activity failed")
-	}
-	overlays := activityWorkspaceOverlays(snapshot, repositories)
+	overlays := activityWorkspaceOverlays(snapshot)
 	listWorkspaceActivity := input.Projection != "events"
 	var opts db.ListActivityOpts
 	var identitiesByKey map[db.WorkspaceSubjectKey]providerplane.ItemIdentity
 	if listWorkspaceActivity {
 		if (*s.ProviderSource) != nil {
-			identitiesByKey, _ = spokeapi.WorkspaceActivitySubjectIdentities(snapshot, repositories)
+			identitiesByKey, _ = spokeapi.WorkspaceActivitySubjectIdentities(snapshot)
 			if err := (*s.ProviderSource).ApplyHubActivitySubjectState(ctx, &snapshot, identitiesByKey); err != nil {
 				slog.Error("apply hub state to workspace subjects failed", "err", err)
 				return nil, httpapi.Internal("list workspace activity failed")
@@ -943,6 +939,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				return nil, httpapi.Internal("list workspace activity failed")
 			}
 		}
+		var err error
 		opts, err = localWorkspaceActivityOptions(input, (*s.Now)())
 		if err != nil {
 			return nil, err
@@ -981,7 +978,7 @@ func (s *Handlers) prepareLocalActivityWorkspaceSnapshot(
 				hubSubjects[identity] = struct{}{}
 			}
 			items := input.ActivityItemFilterInput
-			parentFiltered := len(httpapi.LabelNames(items.Labels)) > 0 || len(httpapi.LabelNames(items.ExcludeLabels)) > 0 || items.Starred
+			parentFiltered := len(httpapi.TrimNames(items.Labels)) > 0 || len(httpapi.TrimNames(items.ExcludeLabels)) > 0 || items.Starred
 			pullsFiltered := input.Attributes != "" || parentFiltered
 			issuesFiltered := parentFiltered || items.HideBotAuthoredIssues || items.ReferencedByPR != items.NotReferencedByPR
 			listed := snapshot
@@ -1058,7 +1055,6 @@ func localWorkspaceActivityOptions(input *itemapi.ListActivityInput, now time.Ti
 
 func activityWorkspaceOverlays(
 	snapshot workspaceapi.WorkspaceSubjectSnapshot,
-	repositories map[int64]platform.RepositoryIdentity,
 ) map[providerplane.ItemIdentity]workspaceapi.WorkspaceRef {
 	overlays := make(map[providerplane.ItemIdentity]workspaceapi.WorkspaceRef)
 	for key, activity := range snapshot.Subjects {
@@ -1078,12 +1074,8 @@ func activityWorkspaceOverlays(
 			continue
 		}
 		identity := providerplane.ItemIdentity{
-			Repository: platform.RepositoryIdentity{
-				Provider:     activity.Subject.Platform,
-				PlatformHost: activity.Subject.PlatformHost,
-				Key:          activity.Subject.RepoKey,
-			},
-			ItemType: itemType, ItemNumber: key.ItemNumber,
+			Repository: snapshot.Repositories[key.RepoID],
+			ItemType:   itemType, ItemNumber: key.ItemNumber,
 		}.Canonical()
 		if identity.Valid() {
 			overlays[identity] = workspace
@@ -1103,7 +1095,7 @@ func activityWorkspaceOverlays(
 			continue
 		}
 		identity := providerplane.ItemIdentity{
-			Repository: repositories[key.RepoID],
+			Repository: snapshot.Repositories[key.RepoID],
 			ItemType:   itemType,
 			ItemNumber: key.ItemNumber,
 		}.Canonical()
@@ -1563,11 +1555,7 @@ func (s *Handlers) filterWorkspaceSubjectsByAssignment(
 	ctx context.Context, snapshot *workspaceapi.WorkspaceSubjectSnapshot, unassigned bool,
 ) error {
 	if (*s.ProviderSource) != nil {
-		repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, *snapshot)
-		if err != nil {
-			return err
-		}
-		identitiesByKey, candidates := spokeapi.WorkspaceActivitySubjectIdentities(*snapshot, repositories)
+		identitiesByKey, candidates := spokeapi.WorkspaceActivitySubjectIdentities(*snapshot)
 		unassignedSubjects, err := (*s.ProviderSource).FilterUnassignedActivitySubjects(ctx, candidates)
 		if err != nil {
 			return err
@@ -1761,12 +1749,7 @@ func (s *Handlers) ListActivityAuthors(
 			return nil, httpapi.Internal("list activity authors failed")
 		}
 		if response.UseWorkspaceActivityForRecency {
-			repositories, err := s.WorkspaceActivityRepositoryIdentities(ctx, workspaceSnapshot)
-			if err != nil {
-				slog.Error("list workspace activity authors failed", "err", err)
-				return nil, httpapi.Internal("list activity authors failed")
-			}
-			identitiesByKey, _ := spokeapi.WorkspaceActivitySubjectIdentities(workspaceSnapshot, repositories)
+			identitiesByKey, _ := spokeapi.WorkspaceActivitySubjectIdentities(workspaceSnapshot)
 			if err := (*s.ProviderSource).ApplyHubActivitySubjectState(ctx, &workspaceSnapshot, identitiesByKey); err != nil {
 				// The hub's own authors are still good, so keep the picker and offer the local copies' authors.
 				slog.Warn("apply hub state to workspace authors failed", "err", err)

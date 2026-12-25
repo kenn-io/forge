@@ -203,7 +203,8 @@ describe("ACPWorkspace permission card diff (browser)", () => {
           expect(Math.max(...row.map((rect) => rect.right))).toBeLessThanOrEqual(visibleRight + 1);
         }
       }
-      expect(diff.scrollWidth).toBeLessThanOrEqual(diff.clientWidth);
+      // The overlay scrollbar inside the diff moves a frame or two after a resize.
+      await expect.poll(() => diff.scrollWidth - diff.clientWidth).toBeLessThanOrEqual(0);
       expect(diff.scrollHeight).toBeGreaterThan(diff.clientHeight);
       diff.scrollTop = diff.scrollHeight;
       expect(gap(diff)).toBeLessThanOrEqual(1);

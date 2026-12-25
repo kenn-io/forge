@@ -1336,11 +1336,11 @@ func TestRootRefusesWordsNoCommandTakes(t *testing.T) {
 		})
 	}
 	for _, group := range []string{"archive", "config", "docs", "github-app"} {
-		t.Run(group+" help skips flag checks", func(t *testing.T) {
+		t.Run(group+" rejects control flags", func(t *testing.T) {
 			cmd := newCommand()
 			cmd.SetArgs([]string{group, "--server", "http://127.0.0.1:1"})
 
-			require.NoError(t, cmd.Execute())
+			require.ErrorContains(t, cmd.Execute(), "--server can only be used with API control commands")
 		})
 	}
 	t.Run("gh keeps its arguments", func(t *testing.T) {

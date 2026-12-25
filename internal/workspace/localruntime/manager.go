@@ -3297,7 +3297,7 @@ func resolveExecutable(name string) (string, error) {
 		path := procutil.ResolveBinary(name)
 		if path == name {
 			var err error
-			path, err = pathenv.LookPath(name)
+			path, err = exec.LookPath(name)
 			if err != nil {
 				return "", fmt.Errorf(
 					"resolve session command %q via PATH: %w",

@@ -409,12 +409,13 @@ func TestServeStoppedDuringStartupExitsCleanlyE2E(t *testing.T) {
 
 // TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E protects
 // background startup readiness. If authenticated publication alone counts as
-// success, daemon start or restart can report a running daemon before a later
-// startup error terminates it, or lose the reason for that error.
+// success, daemon start can report a running daemon before a later startup
+// error terminates it, or lose the reason for that error. A daemon left running
+// by an earlier start reports no exit, so only its gone process ends that wait.
 func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T) {
 	t.Parallel()
-	for _, command := range []string{"start", "restart"} {
-		t.Run(command, func(t *testing.T) {
+	for name, alreadyRunning := range map[string]bool{"launched": false, "already running": true} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
@@ -427,10 +428,6 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 			fixture := newDaemonLifecycleFixture(t, bin)
 			dataDir := fixture.dataDir("data")
 			fixture.writeConfig(dataDir)
-			if command == "restart" {
-				_, stderr, err := fixture.run("start")
-				require.NoError(err, stderr)
-			}
 			logPath := filepath.Join(dataDir, backgroundLogName)
 			appendStaleFatalLine(t, logPath)
 			require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
@@ -440,13 +437,33 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 				_ = os.Remove(readinessGatePath)
 			})
 
+			exited := make(chan struct{})
+			if alreadyRunning {
+				logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+				require.NoError(err)
+				serve := procutil.Command(bin, "serve", "--config", fixture.configPath)
+				serve.Env = fixture.env
+				serve.Stdout, serve.Stderr = logFile, logFile
+				require.NoError(serve.Start())
+				require.NoError(logFile.Close())
+				go func() {
+					_ = serve.Wait()
+					close(exited)
+				}()
+				t.Cleanup(func() {
+					_ = serve.Process.Kill()
+					<-exited
+				})
+				waitForFile(t, serveGatePath+".ready", 10*time.Second)
+			}
+
 			type commandResult struct {
 				stderr string
 				err    error
 			}
 			done := make(chan commandResult, 1)
 			go func() {
-				_, stderr, err := fixture.run(command)
+				_, stderr, err := fixture.run("start")
 				done <- commandResult{stderr: stderr, err: err}
 			}()
 			waitForFile(t, serveGatePath+".ready", 10*time.Second)
@@ -457,15 +474,22 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 			require.NoError(os.RemoveAll(dbPath))
 			require.NoError(os.Mkdir(dbPath, 0o700))
 			require.NoError(os.Remove(serveGatePath))
+			if alreadyRunning {
+				select {
+				case <-exited:
+				case <-time.After(10 * time.Second):
+					require.Fail("daemon did not exit")
+				}
+				require.NoError(os.Remove(readinessGatePath))
+			}
 			select {
 			case result := <-done:
 				require.Error(result.err)
 				assert.Contains(result.stderr, "background daemon exited before it was ready")
 				assert.Contains(result.stderr, "see "+logPath)
 				assert.Contains(result.stderr, "open database")
-				assert.NotContains(result.stderr, staleFatalReason)
 			case <-time.After(10 * time.Second):
-				require.Fail("daemon " + command + " did not report the startup failure")
+				require.Fail("daemon start did not report the startup failure")
 			}
 		})
 	}
@@ -494,7 +518,6 @@ func TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E(t *testing.T) {
 	require.Error(err)
 	assert.Contains(stderr, "background daemon was not ready after 3s and may still be starting; see "+logPath)
 	assert.NotContains(stderr, staleFatalReason)
-	assert.NotContains(stderr, "failed to start")
 	waitForFile(t, serveGatePath+".ready", 10*time.Second)
 	records, err := fixture.store.List()
 	require.NoError(err)

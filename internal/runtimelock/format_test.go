@@ -153,18 +153,14 @@ func TestFormatStatusHumanNotRunning(t *testing.T) {
   lock file:    /home/u/.kenn/forge/kenn-forge.lock
 `
 	require.Equal(want, buf.String())
-}
 
-func TestFormatStatusNotRunningNamesLog(t *testing.T) {
-	require := require.New(t)
-
-	st := Status{
+	st = Status{
 		DataDir:  "/dd",
 		LockPath: "/dd/kenn-forge.lock",
 		LogPath:  "/dd/forge.background.log",
 	}
 
-	var buf bytes.Buffer
+	buf.Reset()
 	require.NoError(FormatStatus(&buf, st, false))
 	require.Equal(`no running daemon
   data_dir:     /dd

@@ -408,6 +408,46 @@ describe("ActionsPage", () => {
     expect(reads).toBe(4);
   });
 
+  it("stops polling after a failed older-page read and keeps its Retry until it succeeds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    let olderFails = true;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const repo = repoSummary("alpha").repo;
+      if (request.url.searchParams.get("cursor") === "older-page") {
+        if (olderFails) return jsonResponse({ code: "upstreamError", detail: "Unavailable" }, 502);
+        const older = workflowRun("alpha", { id: "older", run_number: 5 });
+        return jsonResponse({ repo, items: [older], exhausted: true });
+      }
+      const item = workflowRun("alpha", { status: "in_progress", conclusion: "" });
+      return jsonResponse({ repo, items: [item], next_cursor: "older-page", exhausted: false });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await waitFor(() => expect(observeEnd).toBeDefined());
+    observeEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await screen.findByRole("button", { name: "Retry" });
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(2);
+
+    const payload = { provider: "github", platform_host: "github.com", platform_repo_id: 1003 };
+    for (const listener of listeners) listener({ type: "workflow_runs_changed", payload });
+    await waitFor(() => expect(reads).toBe(3));
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(3);
+
+    olderFails = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /Run 5 alpha deploy/ })).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(5);
+  });
+
   it("keeps the 30 second poll while run jobs are opened", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let reads = 0;

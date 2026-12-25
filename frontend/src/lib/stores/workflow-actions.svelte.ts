@@ -405,7 +405,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
                 nextCursor: page.next_cursor ?? null,
                 exhausted: page.exhausted,
                 loadingMore: false,
-                problem: null,
+                problem: cursor || page.exhausted ? null : snapshot.runsPage.problem,
               },
               loading: { ...snapshot.loading, runs: false },
               error: null,

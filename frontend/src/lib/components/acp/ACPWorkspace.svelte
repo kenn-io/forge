@@ -1,3 +1,9 @@
+<script module lang="ts">
+  import { Drafts } from "@kenn-io/kit-ui";
+
+  const drafts = new Drafts("forge-chat");
+</script>
+
 <script lang="ts">
   import { Data, Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
@@ -33,7 +39,7 @@
 
   let { websocketPath, sessionKey = "", label = "Agent", status = "running", active = true, disabled = false, onConnectionChange, onHoldingChange, onExit }: {
     websocketPath: string;
-    /** Names the chat in traces. */
+    /** Names the chat in traces, and keeps its unsent text across reloads. */
     sessionKey?: string;
     label?: string; status?: string; active?: boolean; disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
@@ -48,7 +54,7 @@
   let connection = $state<ReturnType<typeof makeChatSession> | null>(null);
   let connected = $state(false);
   let error = $state("");
-  let draft = $state("");
+  let draft = $state(untrack(() => (sessionKey && drafts.get(sessionKey)) || ""));
   let images = $state.raw<{ id: number; name: string; content: ChatContent | null }[]>([]);
   let imageSequence = 0;
   const imageReads = new Map<number, () => void>();
@@ -326,6 +332,12 @@
   $effect(() => {
     const value = holding;
     untrack(() => onHoldingChange?.(value));
+  });
+  $effect(() => {
+    const value = draft;
+    untrack(() => {
+      if (sessionKey) drafts.set(sessionKey, value);
+    });
   });
   // Older messages are inserted above what the reader is looking at. Pin the
   // first row still in view to its on-screen position once they render (and

@@ -7475,6 +7475,9 @@ test.describe("sidebar Reviews tab", () => {
             ? route.fulfill({ json: roborevReview })
             : route.fulfill({ status: 404, json: { error: "Review not found" } }),
       );
+      await page.route("**/api/roborev/api/status", (route) =>
+        route.fulfill({ json: { ...roborevStatus, active_workers: finished ? 0 : 1 } }),
+      );
       let streams = 0;
       let finish: () => void = () => {};
       const release = new Promise<void>((resolve) => (finish = resolve));
@@ -7493,6 +7496,7 @@ test.describe("sidebar Reviews tab", () => {
       await page.locator(".right-sidebar .job-row").click();
       const drawer = page.locator(".review-drawer");
       await expect(drawer.getByText("Review in progress...")).toBeVisible();
+      await expect(page.getByTitle("Active / max workers")).toHaveText(`Workers 1/${roborevStatus.max_workers}`);
 
       finish();
 
@@ -7500,6 +7504,7 @@ test.describe("sidebar Reviews tab", () => {
       await expect(
         drawer.getByText(outcome === "done" ? roborevReview.output : "No review output available."),
       ).toBeVisible();
+      await expect(page.getByTitle("Active / max workers")).toHaveText(`Workers 0/${roborevStatus.max_workers}`);
       await page.clock.fastForward("01:00");
       expect(streams).toBe(1);
     });
@@ -7508,6 +7513,10 @@ test.describe("sidebar Reviews tab", () => {
   test("closing a local review refreshes the visible filtered job list", async ({ page }) => {
     await setupTerminalMocks(page);
     let closed = false;
+    let reviewReads = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/roborev/api/review") reviewReads += 1;
+    });
     await page.route("**/api/roborev/api/review/close", async (route) => {
       closed = true;
       await route.fulfill({ json: { success: true } });
@@ -7528,9 +7537,13 @@ test.describe("sidebar Reviews tab", () => {
     await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
     await page.getByRole("checkbox", { name: "Hide closed" }).check();
     await page.locator(".right-sidebar .job-row").click();
+    await expect(page.getByRole("button", { name: "Close Review", exact: true })).toBeVisible();
+    const readsBeforeClose = reviewReads;
     await page.getByRole("button", { name: "Close Review", exact: true }).click();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
     await expect(page.locator(".right-sidebar .job-row")).toHaveCount(0);
+    // Closing reads the review once to confirm; the row leaving the list adds no reload.
+    expect(reviewReads).toBe(readsBeforeClose + 1);
   });
 
   test("local review comments remain accepted and show a warning when refresh fails", async ({ page }) => {

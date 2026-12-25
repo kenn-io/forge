@@ -12,7 +12,7 @@
 <script lang="ts">
   import { LoadError, Markdown } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
-  import { isTerminalStatus } from "../../utils/roborev-panel.js";
+  import { isTerminalStatus, selectedReviewJob } from "../../utils/roborev-panel.js";
   interface Props {
     /** Review markdown to render instead of the selected local review. */
     output?: string;
@@ -25,9 +25,7 @@
   );
 
   // A failed or canceled job has no review either, and never will.
-  const jobFinished = $derived(
-    isTerminalStatus(stores.roborevReview?.getSelectedJob()?.status ?? ""),
-  );
+  const jobFinished = $derived(isTerminalStatus(selectedReviewJob(stores)?.status ?? ""));
 
   const output = $derived(givenOutput ?? stores.roborevReview?.getOutput() ?? "");
 </script>

@@ -292,13 +292,16 @@ export function createJobsStore(opts: JobsStoreOptions) {
         Option.map((count) => countJobsByStatus(count.data?.jobs ?? [])),
       ),
       countScope,
-      queryScope: JSON.stringify(query),
+      queryScope: listScope(query),
     } satisfies JobsAuthority;
   });
 
+  // The limit only sizes the page; a live reload raises it to cover the loaded rows.
+  const listScope = (query: ListJobsQuery) => JSON.stringify({ ...query, limit: undefined });
+
   const publishJobsAuthority = (authority: JobsAuthority) =>
     Effect.sync(() => {
-      if (JSON.stringify(buildQuery()) !== authority.queryScope) return [];
+      if (listScope(buildQuery()) !== authority.queryScope) return [];
       jobs = sortJobs([...authority.jobs]);
       hasMore = authority.hasMore;
       stats = authority.stats;
@@ -325,10 +328,13 @@ export function createJobsStore(opts: JobsStoreOptions) {
       ),
     );
 
-  const loadJobsRequestEffect = (strictCount = false) =>
+  // A live reload fails on a failed count, and keeps the rows "Load more" added.
+  const loadJobsRequestEffect = (live = false) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
       const query = buildQuery();
+      // A limit of 0 already lists every job.
+      if (live && query.limit) query.limit = Math.max(query.limit, jobs.length);
       return yield* workflow.jobs(
         opts.owner,
         Effect.sync(() => {
@@ -337,7 +343,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
           const countScope = JSON.stringify({ ...query, limit: 0, omit_prompt: "true" });
           if (hasActiveFilters() && filteredStatusCountsScope !== countScope) filteredStatusCounts = undefined;
         }).pipe(
-          Effect.andThen(refreshJobsAuthority(query, strictCount)),
+          Effect.andThen(refreshJobsAuthority(query, live)),
           Effect.asVoid,
           Effect.ensuring(
             Effect.sync(() => {
@@ -760,7 +766,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
         Effect.provideService(RoborevWorkflow, workflow),
         Effect.mapError((cause) =>
           RoborevStreamError.make({
-            operation: "reconcile Roborev jobs before reconnect",
+            operation: "reconcile Roborev jobs",
             retryable: true,
             cause,
           }),
@@ -769,12 +775,13 @@ export function createJobsStore(opts: JobsStoreOptions) {
       yield* workflow.connectEvents({
         owner: eventOwner,
         baseUrl,
-        onOpen: Effect.sync(() => {
-          if (activeEventOwner !== eventOwner) return;
+        // The daemon replays nothing, so each open catches what changed before it.
+        onOpen: Effect.suspend(() => {
+          if (activeEventOwner !== eventOwner) return Effect.void;
           eventStreamConnected = true;
+          return reconcile;
         }),
         onEvent: () => reconcile,
-        onReconnect: () => reconcile,
         onError: () =>
           Effect.sync(() => {
             if (activeEventOwner !== eventOwner) return;

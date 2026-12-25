@@ -7,10 +7,11 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import ReviewContent from "./ReviewContent.svelte";
 
 const retryLoad = vi.hoisted(() => vi.fn());
-const live = vi.hoisted(() => ({ store: undefined as ReviewStore | undefined }));
+const live = vi.hoisted(() => ({ store: undefined as ReviewStore | undefined, jobs: undefined as object | undefined }));
 
 vi.mock("../../context.js", () => ({
   getStores: () => ({
+    roborevJobs: live.jobs,
     roborevReview: live.store ?? {
       getOutput: () => "",
       getError: () => ({ title: "Failed to load review" }),
@@ -26,6 +27,22 @@ describe("ReviewContent", () => {
   afterEach(() => {
     cleanup();
     live.store = undefined;
+    live.jobs = undefined;
+  });
+
+  it("trusts the table row when the review's job lookup fails", () => {
+    live.store = {
+      getOutput: () => "",
+      getError: () => null,
+      isLoading: () => false,
+      isReviewNotFound: () => true,
+      getSelectedJob: () => null,
+    } as unknown as ReviewStore;
+    live.jobs = { getSelectedJobId: () => 42, getVisibleJobs: () => [{ id: 42, status: "failed" }] };
+    render(ReviewContent);
+
+    expect(screen.queryByText("Review in progress...")).toBeNull();
+    expect(screen.getByText("No review output available.")).toBeTruthy();
   });
 
   it("says a review failed to load and offers Try again", async () => {

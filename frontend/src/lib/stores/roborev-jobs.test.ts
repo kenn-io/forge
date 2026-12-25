@@ -425,7 +425,7 @@ describe("createJobsStore event stream", () => {
       ),
     );
 
-    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4)); // list and count, on open and on event
     store.disconnectEventStream(eventOwner);
 
     await vi.waitFor(() => expect(bodyCancelled).toBe(true));
@@ -449,15 +449,50 @@ describe("createJobsStore event stream", () => {
     const event = new TextEncoder().encode(
       '{"type":"review.started","ts":"2026-08-04T13:00:00Z","job_id":42,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
     );
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count on open
     client.GET.mockImplementationOnce(() => new Promise(() => {}));
     body?.enqueue(event);
-    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4));
 
     await loadJobs(store);
     body?.enqueue(event);
 
-    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(6));
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(8));
     expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("reloads once per open and keeps the rows Load more added", async () => {
+    vi.useFakeTimers();
+    const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void bodies.push(controller) })),
+    );
+    const all = Array.from({ length: 60 }, (_, index) => makeJob(60 - index));
+    const limits: number[] = [];
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number; before?: number } } }) => {
+        const { limit, before } = init.params.query;
+        const rows = all.filter((job) => before === undefined || job.id < before);
+        if (limit !== 0) limits.push(limit);
+        const jobs = limit === 0 ? rows : rows.slice(0, limit);
+        return { data: { jobs, has_more: jobs.length < rows.length, stats: { done: 0, closed: 0, open: 0 } } };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    await loadJobs(store);
+    store.loadMore();
+    await vi.waitFor(() => expect(store.getJobs()).toHaveLength(60));
+    limits.length = 0;
+
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(limits).toEqual([60]));
+    bodies[0]?.close();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    await vi.waitFor(() => expect(limits).toEqual([60, 60]));
+
+    expect(store.getJobs()).toHaveLength(60);
     store.disconnectEventStream(eventOwner);
   });
 
@@ -590,7 +625,7 @@ describe("createJobsStore event stream", () => {
     store.disconnectEventStream(eventOwner);
   });
 
-  it("does not reopen the event stream until reconnect reconciliation succeeds", async () => {
+  it("reconnects the event stream when the reload on open fails", async () => {
     vi.useFakeTimers();
     const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
     globalThis.fetch = vi.fn(
@@ -620,15 +655,13 @@ describe("createJobsStore event stream", () => {
     const store = createJobsStore({ client: client as never });
 
     const eventOwner = store.connectEventStream("/api/roborev");
-    await vi.waitFor(() => expect(bodies).toHaveLength(1));
-    bodies[0]?.close();
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // the failed list and count
     await vi.waitFor(() => expect(store.isEventStreamConnected()).toBe(false));
     await vi.advanceTimersByTimeAsync(500);
-    await Promise.resolve();
 
-    expect(bodies).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1_000);
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4));
+    expect(store.isEventStreamConnected()).toBe(true);
     store.disconnectEventStream(eventOwner);
   });
 });

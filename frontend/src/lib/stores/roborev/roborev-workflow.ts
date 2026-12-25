@@ -32,9 +32,8 @@ export interface RoborevWorkflowService {
   readonly connectEvents: (options: {
     readonly owner: string;
     readonly baseUrl: string;
-    readonly onOpen: Effect.Effect<void>;
+    readonly onOpen: Effect.Effect<void, RoborevStreamError>;
     readonly onEvent: (event: RoborevEvent) => Effect.Effect<void, RoborevStreamError>;
-    readonly onReconnect: (checkpoint: string | undefined) => Effect.Effect<void, RoborevStreamError>;
     readonly onError: (failure: RoborevStreamError) => Effect.Effect<void>;
   }) => Effect.Effect<void, never, StreamingFetch>;
   readonly disconnectEvents: (owner: string) => Effect.Effect<void>;
@@ -144,8 +143,6 @@ export const makeRoborevWorkflow: Effect.Effect<RoborevWorkflowService, never, i
     const reviewFibers = yield* FiberMap.make<string, unknown, unknown>();
     const logFibers = yield* FiberMap.make<string, unknown, unknown>();
     const eventFibers = yield* FiberMap.make<string, void, never>();
-    const eventAttempts = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-    const eventCheckpoints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
     const panelCommands = yield* makeLatestCommandByKey<never>("Roborev panel reads");
     const panelGenerations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const panelKeysByOwner = yield* Ref.make<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
@@ -259,68 +256,19 @@ export const makeRoborevWorkflow: Effect.Effect<RoborevWorkflowService, never, i
     const connectEvents = Effect.fn("RoborevWorkflow.connectEvents")(function* (options: {
       readonly owner: string;
       readonly baseUrl: string;
-      readonly onOpen: Effect.Effect<void>;
+      readonly onOpen: Effect.Effect<void, RoborevStreamError>;
       readonly onEvent: (event: RoborevEvent) => Effect.Effect<void, RoborevStreamError>;
-      readonly onReconnect: (checkpoint: string | undefined) => Effect.Effect<void, RoborevStreamError>;
       readonly onError: (failure: RoborevStreamError) => Effect.Effect<void>;
     }) {
-      yield* Ref.update(eventAttempts, (attempts) => {
-        const next = new Map(attempts);
-        next.set(options.owner, 0);
-        return next;
-      });
-      const stream = Stream.unwrap(
-        Ref.modify(eventAttempts, (attempts): readonly [number, ReadonlyMap<string, number>] => {
-          const attempt = attempts.get(options.owner) ?? 0;
-          const next = new Map(attempts);
-          next.set(options.owner, attempt + 1);
-          return [attempt, next];
-        }).pipe(
-          Effect.flatMap((attempt) =>
-            attempt === 0
-              ? Effect.succeed(roborevEventStream(options.baseUrl))
-              : Ref.get(eventCheckpoints).pipe(
-                  Effect.flatMap((checkpoints) => options.onReconnect(checkpoints.get(options.owner))),
-                  Effect.as(roborevEventStream(options.baseUrl)),
-                ),
-          ),
-        ),
-      ).pipe(
-        Stream.tap((event) => {
-          if (event instanceof RoborevStreamOpened) return options.onOpen;
-          return options.onEvent(event).pipe(
-            Effect.andThen(
-              Ref.update(eventCheckpoints, (checkpoints) => {
-                const next = new Map(checkpoints);
-                next.set(options.owner, event.ts);
-                return next;
-              }),
-            ),
-          );
-        }),
+      const stream = roborevEventStream(options.baseUrl).pipe(
+        Stream.tap((event) => (event instanceof RoborevStreamOpened ? options.onOpen : options.onEvent(event))),
         Stream.tapError(options.onError),
         Stream.retry(eventRetrySchedule),
       );
       yield* FiberMap.run(eventFibers, options.owner, Stream.runDrain(stream).pipe(Effect.catch(() => Effect.void)));
     });
 
-    const disconnectEvents = (owner: string) =>
-      FiberMap.remove(eventFibers, owner).pipe(
-        Effect.andThen(
-          Ref.update(eventAttempts, (attempts) => {
-            const next = new Map(attempts);
-            next.delete(owner);
-            return next;
-          }),
-        ),
-        Effect.andThen(
-          Ref.update(eventCheckpoints, (checkpoints) => {
-            const next = new Map(checkpoints);
-            next.delete(owner);
-            return next;
-          }),
-        ),
-      );
+    const disconnectEvents = (owner: string) => FiberMap.remove(eventFibers, owner);
 
     return {
       catalog: <A, E, R>(owner: string, request: Effect.Effect<A, E, R>) =>

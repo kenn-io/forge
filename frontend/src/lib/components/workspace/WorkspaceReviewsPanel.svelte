@@ -9,6 +9,7 @@
   import { createJobsStore } from "../../stores/roborev/jobs.svelte.js";
   import { createReviewStore } from "../../stores/roborev/review.svelte.js";
   import { createLogStore } from "../../stores/roborev/log.svelte.js";
+  import { isActiveStatus, selectedJobRow } from "../../utils/roborev-panel.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { loadReviewWorkspace, resolveRoborevRepoRoot } from "../../stores/roborev/resolve-repo.js";
   import { makeRoborevOwner, RoborevWorkflow } from "../../stores/roborev/roborev-workflow.js";
@@ -94,32 +95,40 @@
     drawerTab = "review";
   });
 
-  // Reload when the job changes status, so a finished review replaces the pending one.
-  const selectedStatus = $derived(
-    jobs.getVisibleJobs().find((job) => job.id === jobs.getSelectedJobId())?.status,
-  );
+  // Load a newly selected review, and reload it when its row's status changes so a finished
+  // review replaces the pending one. A row leaving the list is not a change.
+  let loadedSelection: { id: number; status: string | undefined } | undefined;
   $effect(() => {
     const id = jobs.getSelectedJobId();
-    void selectedStatus;
-    if (id === undefined) return;
-    const execution = untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
+    const status = selectedJobRow(jobs)?.status;
+    if (id === undefined) {
+      loadedSelection = undefined;
+      return;
+    }
+    if (loadedSelection?.id === id && (status === undefined || status === loadedSelection.status)) return;
+    loadedSelection = { id, status };
+    // No teardown: the workflow replaces an earlier load, and deselecting stops it.
+    untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
       operation: "load selected local review", safeContext: { owner, jobId: id }, onFailure: () => {},
     }));
-    return execution.interrupt;
   });
 
-  // Listen to the daemon only while a listed job can still change.
-  const hasActiveJob = $derived(
-    jobs.getJobs().some((job) => job.status === "queued" || job.status === "running"),
+  const activeJobs = $derived(
+    jobs.getJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
   );
+  // Listen to the daemon only while a listed job can still change.
+  const hasActiveJob = $derived(activeJobs !== "");
   $effect(() => {
     if (!hasActiveJob) return;
     const lease = untrack(() => jobs.connectEventStream(roborevBaseUrl));
     return () => jobs.disconnectEventStream(lease);
   });
-  // The daemon replays nothing, so catch a job that finished before the stream opened.
+  // The header's worker count comes from the daemon's status, not the job list.
   $effect(() => {
-    if (jobs.isEventStreamConnected()) untrack(() => jobs.loadJobs());
+    void activeJobs;
+    untrack(() => {
+      if (daemon.isAvailable()) daemon.loadStatus();
+    });
   });
 
   onDestroy(() => {

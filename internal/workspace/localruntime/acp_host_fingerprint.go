@@ -20,7 +20,11 @@ import (
 // and keep running the Forge build that started them until they retire, so
 // increment this whenever that changes; a host recording another version is
 // replaced. A Forge upgrade that leaves it alone keeps the warm hosts.
-const acpHostProtocol = 2
+//
+//   - 2: the host tells its chats the agent's exit status.
+//   - 3: the host marks a disconnected chat's sessions closing before it
+//     closes the connection.
+const acpHostProtocol = 3
 
 // acpHostFingerprint records what a shared host ran, so binding a new chat
 // can tell from metadata alone whether the host or its agent changed since. It

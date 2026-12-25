@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -857,9 +858,13 @@ func (a *ACP) Stop(ctx context.Context) error {
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {
-		// Closing a host connection cancels and closes the session there;
-		// the host's other chats keep running.
-		_ = a.stdin.Close()
+		// Wait for the host to mark this chat's sessions closing before
+		// another start can try to load them. Bound the wait for a stuck host.
+		if conn, ok := a.stdin.(*net.UnixConn); ok && conn.SetReadDeadline(time.Now().Add(acpStopExitGrace)) == nil && conn.CloseWrite() == nil {
+			defer conn.Close()
+		} else {
+			_ = a.stdin.Close()
+		}
 		select {
 		case <-a.done:
 			return a.waitBackground(ctx)

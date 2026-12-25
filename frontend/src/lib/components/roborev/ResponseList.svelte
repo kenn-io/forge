@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getStores } from "../../context.js";
-  import { formatRelativeTime } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   const stores = getStores();
   let commentText = $state("");
   let submitting = $state(false);
@@ -29,7 +29,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isComposingKey(e)) {
       handleSubmit();
     }
   }

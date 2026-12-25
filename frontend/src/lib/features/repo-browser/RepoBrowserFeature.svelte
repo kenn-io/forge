@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption, foldText } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -105,10 +105,10 @@
   const viewMode = $derived(store.getViewMode());
   const canPreview = $derived(selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large);
   const shownFiles = $derived.by(() => {
-    const query = pathFilter.trim().toLowerCase();
+    const query = foldText(pathFilter.trim());
     const files = store.getVisibleFileEntries();
     if (!query) return files;
-    return files.filter((entry) => entry.path.toLowerCase().includes(query));
+    return files.filter((entry) => foldText(entry.path).includes(query));
   });
   const treeEntries = $derived(shownFiles.map((file): FileTreeEntry => ({ path: file.path })));
   const categoryCounts = $derived(store.getFileCategoryCounts());
@@ -120,11 +120,11 @@
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {
-    const query = refPickerQuery.trim().toLowerCase();
+    const query = foldText(refPickerQuery.trim());
     const refs = refPickerType === "branch" ? branchRefs : tagRefs;
     if (!query) return refs;
     return refs.filter((ref) =>
-      [ref.type, ref.name, ref.sha].some((part) => part.toLowerCase().includes(query)),
+      [ref.type, ref.name, ref.sha].some((part) => foldText(part).includes(query)),
     );
   });
   const refPickerOptions = $derived<TypeaheadOption[]>(

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, Spinner, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, Spinner, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import LaptopIcon from "@lucide/svelte/icons/laptop";
   import { normalizeRepositoryPath, type LocalRepositories } from "../../onboarding/local-repositories.svelte.js";
   let { local }: { local: LocalRepositories } = $props();
@@ -35,7 +35,7 @@
     </div>
   {/each}
   <div class="path">
-    <span>Other location</span><div class="path-input"><TextInput block ariaLabel="Other location" placeholder="/path/to/repository" bind:value={local.draft} disabled={local.busy} onkeydown={(event) => { if (event.key === "Enter") addDraft(); }} /></div>
+    <span>Other location</span><div class="path-input"><TextInput block ariaLabel="Other location" placeholder="/path/to/repository" bind:value={local.draft} disabled={local.busy} onkeydown={(event) => { if (event.key === "Enter" && !isComposingKey(event)) addDraft(); }} /></div>
     <Button disabled={local.busy || !normalizeRepositoryPath(local.draft)} onclick={addDraft}>Add</Button>
   </div>
 </div>

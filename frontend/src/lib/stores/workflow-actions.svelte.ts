@@ -21,6 +21,8 @@ import {
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import type { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
 import { repositoryKeyFromWire, repositoryKeyString, type RepositoryKey } from "../api/repository-key.js";
+import { showFlash } from "./flash.svelte.js";
+import { isProviderRefusal, providerMutationFailureMessage } from "./ordered-mutations.js";
 
 export type WorkflowCatalog = WorkflowCatalogResponse;
 export type WorkflowDefinition = WorkflowDefinitionResponse;
@@ -40,13 +42,12 @@ export interface WorkflowDispatchInput {
 }
 
 /**
- * One dispatch cycle per workflow. The POST moves pending to locating or
- * succeeded; server workflow_dispatch_progress events move locating to
- * succeeded or unresolved and refresh the run. Only newDispatchCycle clears it.
+ * One dispatch cycle per workflow. The POST moves pending to succeeded, or to
+ * unresolved when it names no run; server workflow_dispatch_progress events
+ * refresh the run. Only newDispatchCycle clears it.
  */
 export type WorkflowDispatchState =
   | { readonly kind: "pending" }
-  | { readonly kind: "locating"; readonly dispatchId: string }
   | { readonly kind: "timed_out"; readonly dispatchId: string; readonly run?: WorkflowRun }
   | { readonly kind: "succeeded"; readonly dispatchId: string; readonly run?: WorkflowRun }
   | { readonly kind: "unresolved"; readonly dispatchId: string }
@@ -90,6 +91,8 @@ export interface WorkflowActionsStore {
   readonly refreshCatalog: (ref: WorkflowRepositoryRef, workflowId: string) => void;
   readonly selectWorkflow: (ref: WorkflowRepositoryRef, workflowId: string | null) => void;
   readonly refreshRuns: (ref: WorkflowRepositoryRef) => void;
+  /** For automatic re-reads: does nothing while runs are loading, so no read is interrupted. */
+  readonly refreshRunsIfIdle: (ref: WorkflowRepositoryRef) => void;
   readonly loadMoreRuns: (ref: WorkflowRepositoryRef) => void;
   readonly loadJobs: (ref: WorkflowRepositoryRef, runId: string) => void;
   readonly dispatch: (input: WorkflowDispatchInput) => void;
@@ -112,6 +115,7 @@ type GeneratedApiService = {
 };
 
 const runsPageSize = 50;
+const refreshPageLimit = 6;
 const notLoading: WorkflowActionsLoading = { catalog: false, runs: false, jobs: [] };
 
 export function workflowRepositoryKey(
@@ -170,6 +174,13 @@ function emptySnapshot(ref: WorkflowRepositoryRef): WorkflowActionsSnapshot {
 
 function isWorkflowRun(value: unknown): value is WorkflowRun {
   return typeof value === "object" && value !== null && typeof (value as { id?: unknown }).id === "string";
+}
+
+/** Whether the pages read cover the shown list and reach its oldest unfinished run, or a run older than it. */
+function coversShownRuns(shown: readonly WorkflowRun[], read: readonly WorkflowRun[], pages: number): boolean {
+  const oldest = shown.findLastIndex((run) => run.status !== "completed");
+  const reached = (run: WorkflowRun) => read.some((item) => item.id === run.id);
+  return pages * runsPageSize >= shown.length && (oldest < 0 || shown.slice(oldest).some(reached));
 }
 
 function upsertRun(runs: readonly WorkflowRun[], run: WorkflowRun): readonly WorkflowRun[] {
@@ -329,8 +340,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
 
   function readRuns(ref: WorkflowRepositoryRef, workflowId: string, cursor: string | undefined): void {
     const dispatchAtStart = snapshotFor(ref).dispatches[workflowId];
-    const count = snapshotFor(ref).runs.length;
-    const pages = cursor === undefined ? Math.min(6, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
+    const shown = cursor === undefined ? snapshotFor(ref).runs : [];
     const generation =
       cursor === undefined ? nextGeneration(ref, "runs") : (generations.get(workflowRepositoryKey(ref))?.runs ?? 0);
     run(
@@ -342,7 +352,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
           let next = cursor;
           let items: WorkflowRun[] = [];
           let page;
-          for (let index = 0; index < pages; index++) {
+          for (let index = 0; index < refreshPageLimit; index++) {
             page = yield* api
               .execute("GET workflow runs", (signal) =>
                 providerUsesHostRoute(ref)
@@ -360,7 +370,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
               .pipe(Effect.flatMap((response) => verifyRepository(ref, response)));
             items = appendBatch({ items }, { items: page.items ?? [] }, (item) => item.id).items;
             next = page.next_cursor || undefined;
-            if (page.exhausted || !next) break;
+            if (page.exhausted || !next || coversShownRuns(shown, items, index + 1)) break;
           }
           return { ...page!, items };
         }),
@@ -393,10 +403,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
             const retainedRun = cycle?.kind === "succeeded" || cycle?.kind === "timed_out" ? cycle.run : undefined;
             const retainRun =
               retainedRun && (cycle !== dispatchAtStart || !items.some((run) => run.id === retainedRun.id));
-            const merged =
-              cursor === undefined
-                ? items
-                : appendBatch({ items: [...snapshot.runs] }, { items }, (run) => run.id).items;
+            const merged = appendBatch({ items: cursor ? [...snapshot.runs] : [] }, { items }, (run) => run.id).items;
             const runs = cursor === undefined && retainRun ? mergeNamedRun(merged, retainedRun).runs : merged;
             return {
               ...snapshot,
@@ -405,7 +412,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
                 nextCursor: page.next_cursor ?? null,
                 exhausted: page.exhausted,
                 loadingMore: false,
-                problem: null,
+                problem: cursor || page.exhausted ? null : snapshot.runsPage.problem,
               },
               loading: { ...snapshot.loading, runs: false },
               error: null,
@@ -461,10 +468,17 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     readRuns(ref, snapshot.selectedWorkflow.id, undefined);
   }
 
+  function refreshRunsIfIdle(ref: WorkflowRepositoryRef): void {
+    const snapshot = snapshotFor(ref);
+    if (snapshot.loading.runs || snapshot.runsPage.loadingMore) return;
+    refreshRuns(ref);
+  }
+
   function loadJobs(ref: WorkflowRepositoryRef, runId: string): void {
-    if (!enabled || snapshotFor(ref).jobs[runId] !== undefined || snapshotFor(ref).loading.jobs.includes(runId)) return;
+    if (!enabled) return;
     update(ref, (snapshot) => ({
       ...snapshot,
+      jobErrors: { ...snapshot.jobErrors, [runId]: undefined },
       loading: {
         ...snapshot.loading,
         jobs: snapshot.loading.jobs.includes(runId) ? snapshot.loading.jobs : [...snapshot.loading.jobs, runId],
@@ -534,12 +548,17 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
               ),
         ),
       {
-        onFailure: (error) =>
+        onFailure: (error) => {
+          // The dialog showing the outcome may be closed by now.
+          if (isProviderRefusal(error)) {
+            showFlash(providerMutationFailureMessage(error, "failed to run workflow"), { tone: "danger" });
+          }
           setDispatch(
             ref,
             workflowId,
             isOutcomeUncertain(error) ? { kind: "uncertain", error } : { kind: "failed", error },
-          ),
+          );
+        },
         onSuccess: (response) => {
           const dispatchId = response.dispatch_id;
           if (response.run) {
@@ -552,7 +571,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
             });
             setDispatch(ref, workflowId, { kind: "succeeded", dispatchId, run: named });
           } else {
-            setDispatch(ref, workflowId, { kind: "locating", dispatchId });
+            setDispatch(ref, workflowId, { kind: "unresolved", dispatchId });
           }
           const early = earlyProgress.get(dispatchId);
           if (early) {
@@ -614,6 +633,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     refreshCatalog,
     selectWorkflow,
     refreshRuns,
+    refreshRunsIfIdle,
     loadMoreRuns,
     loadJobs,
     dispatch,

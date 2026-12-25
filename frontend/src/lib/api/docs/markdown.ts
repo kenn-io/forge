@@ -1,21 +1,19 @@
-// Docs rendering stays on marked+DOMPurify directly: folder-aware wikilink,
-// relative-link, and image-src rewriting need marked renderer overrides, and
-// external-image blocking needs an element-level DOMPurify hook — both beyond
-// kit-ui renderMarkdown's extensions/codeFence/data-* hook surface.
+// Forge's adjustments to kit-ui's Markdown renderer for folder documents:
+// folder links, trusted images, and a narrower tag list.
 import DOMPurify, {
   type UponSanitizeAttributeHookEvent,
   type UponSanitizeElementHook,
   type UponSanitizeElementHookEvent,
-} from "dompurify"; // kit-ui-check-ignore: element-level sanitize hooks exceed kit markdown hooks
+} from "dompurify"; // kit-ui-check-ignore: kit-ui's sanitizer has no option for a narrower tag list
 import GithubSlugger from "github-slugger";
-// kit-ui-check-ignore: link/image renderer overrides exceed kit markdown hooks
-import { Marked, type MarkedExtension, type Tokens } from "marked";
+// kit-ui-check-ignore: types for the renderer overrides passed to kit-ui
+import type { RendererObject, Tokens } from "marked";
 // escapeHtml is attribute-safe: it escapes double quotes (and ampersands/
 // angle brackets), so the interpolations below into double-quoted href/src/
 // alt/title/data-* attributes rely on that as a contract, not a nicety. If
 // the kit utility ever stopped escaping quotes, these become attribute
 // injection; markdown.test.ts pins the quote-bearing attribute cases.
-import { codeFenceLanguage, escapeHtml } from "@kenn-io/kit-ui/utils/markdown";
+import { createMarkdownRenderer, escapeHtml, type MarkdownRenderer } from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
 import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
@@ -30,8 +28,7 @@ import {
 } from "./folderLinks";
 
 /**
- * Renders a folder markdown document to sanitized HTML. Extends the
- * shared marked/DOMPurify stack used by issue bodies with folder-aware
+ * Renders a folder markdown document to sanitized HTML with folder-aware
  * link resolution: [[wikilinks]], relative .md links, and image src
  * paths are rewritten so the viewer can navigate without a full reload
  * and so embedded images point at the blob endpoint.
@@ -84,6 +81,7 @@ const ALLOWED_TAGS = [
   "code",
   "del",
   "details",
+  "div",
   "em",
   "h1",
   "h2",
@@ -118,6 +116,7 @@ const ALLOWED_ATTR = [
   "data-doc-image-token",
   "data-doc-path",
   "data-external-url",
+  "data-heading-id",
   "data-kata-link",
   "data-kata-mention",
   "data-kata-project",
@@ -138,27 +137,47 @@ const ALLOWED_ATTR = [
   "loading",
   "open",
   "rel",
+  "role",
   "src",
+  "style",
+  "tabindex",
   "target",
   "title",
   "width",
 ];
 
-export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions): string {
-  const { body } = splitFrontmatter(source);
+// The options hold closures and the current path, so each call builds its own
+// renderer rather than reusing kit-ui's cache across documents.
+function createDocsRenderer(options: DocsMarkdownOptions): MarkdownRenderer {
   const imageToken = newImageToken();
-  const md = new Marked();
-  md.use({ gfm: true, breaks: false, async: false } satisfies MarkedExtension);
-  md.use({
+  return createMarkdownRenderer({
+    breaks: false,
+    codeFence: mermaidCodeFence,
     extensions: [
       wikilinkExtension(options, imageToken),
       ...(options.repoContext ? [providerItemRefExtension(options.repoContext)] : []),
       ...(options.repoContext ? [] : [kataLinkExtension()]),
       mentionExtension(),
     ],
+    perRender: () => ({
+      renderer: docsRenderer(options, imageToken),
+      afterSanitize: (root) => restrictDocsHtml(root, options, imageToken),
+    }),
   });
-  md.use({ renderer: docsRenderer(options, imageToken) });
-  const rawHtml = md.parse(body) as string;
+}
+
+// Code fences are colored only if their language is already loaded.
+export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions): string {
+  return restoreLinkTargets(createDocsRenderer(options).renderSync(splitFrontmatter(source).body));
+}
+
+// Loads the code fence languages first.
+export async function renderHighlightedDocsMarkdown(source: string, options: DocsMarkdownOptions): Promise<string> {
+  return restoreLinkTargets(await createDocsRenderer(options).render(splitFrontmatter(source).body));
+}
+
+// Narrows kit-ui's sanitized HTML to what a folder document may hold.
+function restrictDocsHtml(root: HTMLElement, options: DocsMarkdownOptions, imageToken: string): void {
   // DOMPurify hook that scrubs src/href values on every element regardless
   // of whether they came from a marked renderer or raw HTML in the source.
   // Without it, raw `<img src="data:image/svg+xml,...">` in markdown would
@@ -168,11 +187,11 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   DOMPurify.addHook("uponSanitizeElement", resolveDocElements(options, imageToken));
   DOMPurify.addHook("uponSanitizeAttribute", sanitizeDocAttribute);
   try {
-    const sanitized = DOMPurify.sanitize(rawHtml, {
+    const sanitized = DOMPurify.sanitize(root.innerHTML, {
       ALLOWED_TAGS,
       ALLOWED_ATTR,
     });
-    return stripImageTokenAttrs(sanitized);
+    root.innerHTML = stripImageTokenAttrs(sanitized);
   } finally {
     DOMPurify.removeHook("uponSanitizeElement");
     DOMPurify.removeHook("uponSanitizeElement");
@@ -180,10 +199,30 @@ export function renderDocsMarkdown(source: string, options: DocsMarkdownOptions)
   }
 }
 
+// Renames the IDs of HTML headings and anchors, and the names of anchors, one
+// whole attribute at a time, so the parser still keeps the first one.
+function carryLinkTargets(html: string): string {
+  return html.replace(/<(a|h[1-6])(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi, (tag, tagName: string) =>
+    tag.replace(/([^\s/>=]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))/g, (attribute, name: string, value: string) => {
+      if (name.toLowerCase() === "id") return `data-heading-id${value}`;
+      return name.toLowerCase() === "name" && /^a$/i.test(tagName) ? `data-anchor-name${value}` : attribute;
+    }),
+  );
+}
+
+// kit-ui's sanitizer drops IDs such as "links" that name document properties,
+// so the IDs of headings and anchors cross it as data attributes.
+function restoreLinkTargets(html: string): string {
+  return html.replace(/(<(?:a|h[1-6])\s(?:(?:[^<>"']|"[^"]*"|'[^']*')*?\s)?)data-heading-id(?==)/g, "$1id");
+}
+
 function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEvent): void {
-  if (data.attrName === "data-doc-link") data.forceKeepAttr = true;
-  // Headings and anchors need IDs like "links" even when they name document properties.
-  if (data.attrName === "id" && /^(?:A|H[1-6])$/.test(node.tagName)) data.forceKeepAttr = true;
+  if (data.attrName === "data-doc-link") {
+    // Written URI-encoded, because kit-ui's sanitizer trims attribute values.
+    // DOMPurify discards a new attrValue on an attribute it is forced to keep.
+    node.setAttribute(data.attrName, decodeURIComponentSafe(data.attrValue));
+    data.forceKeepAttr = true;
+  }
   if (data.attrName === "width" && node.tagName !== "IMG") data.keepAttr = false;
   if (data.attrName !== "src" && data.attrName !== "href") return;
   if (isUnsafeUri(data.attrValue)) data.keepAttr = false;
@@ -225,7 +264,7 @@ function resolveDocElements(options: DocsMarkdownOptions, imageToken: string): U
 function assignLinkTargets(body: Element, imageToken: string): void {
   const slugger = new GithubSlugger();
   const headings = [...body.querySelectorAll("h1,h2,h3,h4,h5,h6")];
-  const taken = new Set(headings.map((heading) => heading.id).filter(Boolean));
+  const taken = new Set(headings.map((heading) => heading.getAttribute("data-heading-id")).filter(Boolean));
   for (const heading of headings) {
     const visible = heading.cloneNode(true) as Element;
     for (const image of visible.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
@@ -233,14 +272,17 @@ function assignLinkTargets(body: Element, imageToken: string): void {
     // HTML headings often put their text on its own indented line.
     const text = content.includes("\n") ? content.trim() : content;
     let id = slugger.slug(text);
-    if (heading.id) continue;
+    if (heading.getAttribute("data-heading-id")) continue;
     while (taken.has(id)) id = slugger.slug(text);
     taken.add(id);
-    heading.setAttribute("id", id);
+    heading.setAttribute("data-heading-id", id);
   }
-  for (const anchor of body.querySelectorAll("a[name]")) {
-    const name = anchor.getAttribute("name");
-    if (name && !anchor.id && !taken.has(name)) anchor.setAttribute("id", name);
+  for (const anchor of body.querySelectorAll("a[data-anchor-name]")) {
+    const name = anchor.getAttribute("data-anchor-name");
+    anchor.removeAttribute("data-anchor-name");
+    if (name && !anchor.hasAttribute("data-heading-id") && !taken.has(name)) {
+      anchor.setAttribute("data-heading-id", name);
+    }
   }
 }
 
@@ -267,7 +309,7 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
     const item = buildItemReferenceLink(itemRef);
     return { class: "item-ref", href: item.href, ...item.dataAttributes };
   }
-  if (isExternal(href)) return { href, target: "_blank", rel: "noreferrer" };
+  if (isExternal(href)) return { href, target: "_blank", rel: "noopener noreferrer" };
   // In-page anchor — pass through. The viewer wires up scroll behavior.
   if (href.startsWith("#")) return { href, "data-anchor-link": "true" };
   // Split off an optional fragment before checking for a .md target.
@@ -284,7 +326,7 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
   }
   // Image links open the raw asset through the blob endpoint.
   if (isAssetRef(bare)) {
-    return { href: options.buildBlobURL(options.folderID, path), target: "_blank", rel: "noreferrer" };
+    return { href: options.buildBlobURL(options.folderID, path), target: "_blank", rel: "noopener noreferrer" };
   }
   // In a repository, a query-only link points at the current file.
   const finalPath = options.repoContext
@@ -297,7 +339,7 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
   return {
     class: "doc-link",
     href: options.buildDocURL(options.folderID, finalPath, anchor),
-    "data-doc-link": finalPath,
+    "data-doc-link": encodeURIComponent(finalPath),
     "data-folder": options.folderID,
     ...(anchor ? { "data-anchor": anchor } : {}),
   };
@@ -519,7 +561,7 @@ function wikilinkAnchor(
     const candidates = resolution.candidates.join("|");
     return (
       `<a class="wikilink wikilink--ambiguous" href="#"` +
-      ` data-wikilink="ambiguous" data-doc-link="${escapeHtml(candidates)}"` +
+      ` data-wikilink="ambiguous" data-doc-link="${encodeURIComponent(candidates)}"` +
       ` data-folder="${escapeHtml(options.folderID)}"` +
       (anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "") +
       ` title="Multiple notes match — click to pick one">${display}</a>`
@@ -528,19 +570,21 @@ function wikilinkAnchor(
   const url = options.buildDocURL(options.folderID, resolution.path, anchor);
   return (
     `<a class="wikilink" href="${escapeHtml(url)}"` +
-    ` data-wikilink="resolved" data-doc-link="${escapeHtml(resolution.path)}"` +
+    ` data-wikilink="resolved" data-doc-link="${encodeURIComponent(resolution.path)}"` +
     ` data-folder="${escapeHtml(options.folderID)}"` +
     (anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "") +
     `>${display}</a>`
   );
 }
 
-function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
+function docsRenderer(options: DocsMarkdownOptions, imageToken: string): RendererObject {
   return {
-    code(token: Tokens.Code): string | false {
-      return mermaidCodeFence(token.text, codeFenceLanguage(token.lang)) ?? false;
-    },
-    link(this: { parser: { parseInline: (tokens: Tokens.Generic[]) => string } }, token: Tokens.Link) {
+    // Documents show no task boxes.
+    checkbox: () => "",
+    // The source is drawn as written, not as kit-ui's literal text for unknown
+    // tags, and the IDs and names links point at cross kit-ui's sanitizer.
+    html: (token) => carryLinkTargets(token.raw),
+    link(token) {
       const inner = this.parser.parseInline(token.tokens ?? []);
       const href = token.href ?? "";
       const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
@@ -559,7 +603,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string) {
       // resolveDocElements points the link at its target.
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
     },
-    image(token: Tokens.Image) {
+    image(token) {
       const alt = escapeHtml(token.text ?? "");
       const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
       const href = token.href ?? "";

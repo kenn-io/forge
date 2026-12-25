@@ -1025,7 +1025,8 @@ A workspace counts as in use while its page is open in a visible browser tab
 and whenever someone types into one of its terminals or chats from any client.
 An agent stops once it has finished its turn or is waiting on an approval or an
 answer, provided it can resume its conversation and has no pending background
-work or scheduled wakeups. Any pending approval or question is lost; ask again
+work or scheduled wakeups. Background commands from a Claude turn you interrupted
+with Esc don't count and may be stopped. Any pending approval or question is lost; ask again
 after it resumes. A working agent, a terminal agent that was never prompted, and chat agents started before you upgraded Forge keep running, as do
 command sessions and terminals in project worktrees. Shell tabs stop as well,
 along with anything running in them. The workspace terminal stops unless a
@@ -1114,7 +1115,10 @@ base_path = "/"
 - `host` and `port` set the listener address and port.
 - `base_path` adds a URL prefix behind a reverse proxy. It cannot start with
   `api`, `healthz`, or `livez`, which Forge serves at the root.
-- `data_dir` moves app data while leaving config under `KENN_FORGE_HOME`.
+- `data_dir` moves app data while leaving config under `KENN_FORGE_HOME`. `~` is
+  your home folder, and a relative path starts at the config file's real folder,
+  after following any links. Earlier versions resolved both from the folder Forge
+  started in. To keep that database, set `data_dir` to its full path there.
 
 For a trusted reverse proxy or a larger SSE replay window:
 

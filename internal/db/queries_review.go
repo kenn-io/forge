@@ -124,7 +124,7 @@ func (d *DB) CreateMRReviewDraftComment(
 	draftID int64,
 	input MRReviewDraftCommentInput,
 ) (*MRReviewDraftComment, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := d.execContext(ctx, `
 		INSERT INTO forge_mr_review_draft_comments (
 			draft_id, body, path, old_path, side, start_side, start_line,
@@ -158,7 +158,7 @@ func (d *DB) UpdateMRReviewDraftComment(
 	draftID, commentID int64,
 	input MRReviewDraftCommentInput,
 ) (*MRReviewDraftComment, error) {
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	res, err := d.execContext(ctx, `
 		UPDATE forge_mr_review_draft_comments
 		SET body = ?, path = ?, old_path = ?, side = ?, start_side = ?,
@@ -209,6 +209,26 @@ func (d *DB) DeleteMRReviewDraftComment(ctx context.Context, draftID, commentID 
 		return fmt.Errorf("touch mr review draft: %w", err)
 	}
 	return nil
+}
+
+// DeletePublishedMRReviewDraftComments keeps comments added or edited while the provider was publishing the review.
+func (d *DB) DeletePublishedMRReviewDraftComments(ctx context.Context, draft *MRReviewDraft, published []MRReviewDraftComment) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, comment := range published {
+			if _, err := tx.ExecContext(ctx, `
+				DELETE FROM forge_mr_review_draft_comments
+				WHERE draft_id = ? AND id = ? AND updated_at = ?`,
+				draft.ID, comment.ID, comment.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			); err != nil {
+				return fmt.Errorf("delete published review comment: %w", err)
+			}
+		}
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM forge_mr_review_drafts WHERE id = ? AND merge_request_id = ?
+				AND NOT EXISTS (SELECT 1 FROM forge_mr_review_draft_comments WHERE draft_id = ?)`,
+			draft.ID, draft.MergeRequestID, draft.ID)
+		return err
+	})
 }
 
 func (d *DB) DeleteMRReviewDraft(ctx context.Context, mrID int64) error {

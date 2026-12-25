@@ -21,6 +21,8 @@ export const ToolContentSchema = Schema.Struct({
   path: optionalText,
   oldText: optionalText,
   newText: optionalText,
+  // Diff items: "delete" when the change removes the file.
+  kind: optionalText,
   terminalId: optionalText,
   // Terminal items: the command's latest output (up to 64 KiB) and exit code.
   output: optionalText,
@@ -137,6 +139,10 @@ export const ChatStateSchema = Schema.Struct({
       id: Schema.String,
       title: Schema.String,
       options: Schema.Array(Schema.Struct({ optionId: Schema.String, name: Schema.String, kind: Schema.String })),
+      // Details of the tool call the agent asks to run.
+      toolContent: ChatMessageSchema.fields.toolContent,
+      locations: ChatMessageSchema.fields.locations,
+      rawInput: ChatMessageSchema.fields.rawInput,
     }),
   ),
   // Absent or null from daemons that predate elicitation, slash commands,
@@ -166,6 +172,8 @@ export const ChatStateSchema = Schema.Struct({
   // The agent works outside a prompt turn: a command it sent to the
   // background runs, or it replies in a turn it started itself.
   background: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  // A turn the agent started itself runs, which a stop request can interrupt.
+  agentTurn: Schema.optional(Schema.NullOr(Schema.Boolean)),
   connected: Schema.Boolean,
   // The agent is not running and the state is the saved session's; the next
   // message starts it. Starting is true while that start runs.

@@ -114,7 +114,7 @@ describe("DocMarkdownView", () => {
     );
   });
 
-  test("renders safe links with noreferrer and neutralizes unsafe protocols", () => {
+  test("renders safe links and neutralizes unsafe protocols", () => {
     const { container } = renderMarkdownView({
       source:
         "[Docs](https://example.com/docs) [Email](mailto:ops@example.com) [Bad](javascript:alert(1)) [FTP](ftp://example.com/file)",
@@ -123,13 +123,42 @@ describe("DocMarkdownView", () => {
 
     const docsLink = screen.getByRole("link", { name: "Docs" });
     expect(docsLink.getAttribute("href")).toBe("https://example.com/docs");
-    expect(docsLink.getAttribute("rel")).toBe("noreferrer");
     expect(screen.getByRole("link", { name: "Email" }).getAttribute("href")).toBe("mailto:ops@example.com");
 
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
     expect(container.querySelector('a[href^="ftp:"]')).toBeNull();
     expect(screen.getByText("Bad")).toBeTruthy();
     expect(screen.getByText("FTP")).toBeTruthy();
+  });
+
+  test("colors code after its language loads without redrawing the headings", async () => {
+    const onState = vi.fn();
+    const { container } = renderMarkdownView({
+      source: "# Top\n\n```ruby\nputs 1\n```\n\n## Bottom",
+      options: options(),
+      onState,
+      scrollToAnchor: "bottom",
+    });
+    const heading = container.querySelector("#bottom");
+    const block = container.querySelector("pre");
+
+    await vi.waitFor(() => expect(container.querySelector("pre.shiki span[style]")).not.toBeNull());
+    expect(container.querySelector("pre")).toBe(block);
+    expect(container.querySelector("#bottom")).toBe(heading);
+    expect(onState).toHaveBeenLastCalledWith(expect.objectContaining({ activeId: "bottom" }));
+  });
+
+  test("recolors code when only its fence language changes", async () => {
+    const source = (language: string) => `\`\`\`${language}\nx = 1 # note\n\`\`\``;
+    const { container, rerender } = renderMarkdownView({ source: source("nolang"), options: options() });
+    const colored = () => container.querySelector("pre.shiki > code")?.innerHTML;
+
+    await rerender({ componentProps: { source: source("python"), options: options() } });
+    await vi.waitFor(() => expect(colored()).toBeDefined());
+    const python = colored();
+
+    await rerender({ componentProps: { source: source("lua"), options: options() } });
+    await vi.waitFor(() => expect(colored()).not.toBe(python));
   });
 
   test("strips dangerous raw HTML", () => {

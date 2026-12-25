@@ -1182,7 +1182,7 @@ describe("RepoSummaryPage", () => {
     await waitFor(() => {
       expect(
         screen.getByText(
-          /couldn't confirm whether it created the issue.*check the issue list before trying again.*provider response unavailable/i,
+          /couldn't confirm whether it created the issue.*check the issue list before trying again. provider response unavailable/i,
         ),
       ).toBeTruthy();
       expect(flash.getFlash()).toBeNull();

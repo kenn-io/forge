@@ -3,6 +3,8 @@ package db
 import (
 	"slices"
 	"strings"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // SearchTeam identifies a GitHub team (@org/team) or bare handle (@org / @user)
@@ -227,13 +229,9 @@ func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr stri
 // in any single field by the same rule as searchTermSQL.
 func (q SearchQuery) Matches(fields ...string) bool {
 	containsTerm := func(term string) bool {
-		fold := searchFold
-		if isASCII(term) {
-			fold = lowerASCII
-		}
-		term = fold(term)
+		term = textmatch.Fold(term)
 		return slices.ContainsFunc(fields, func(field string) bool {
-			return strings.Contains(fold(field), term)
+			return strings.Contains(textmatch.Fold(field), term)
 		})
 	}
 	for _, term := range q.Include {
@@ -242,16 +240,6 @@ func (q SearchQuery) Matches(fields ...string) bool {
 		}
 	}
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
-}
-
-// lowerASCII lowers the letters whose case LIKE ignores.
-func lowerASCII(text string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, text)
 }
 
 // likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.

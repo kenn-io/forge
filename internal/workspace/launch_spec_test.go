@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 
@@ -209,7 +210,7 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 	require.NoError(database.InsertWorkspace(t.Context(), workspace))
 	require.NoError(database.PutWorkspaceLaunchSpec(t.Context(), workspace.ID, spec))
 	fakeGitDir := t.TempDir()
-	require.NoError(writeExecutable(
+	require.NoError(gitfixture.WriteExecutable(
 		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"),
 	))
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))

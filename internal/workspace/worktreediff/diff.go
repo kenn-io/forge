@@ -1,4 +1,6 @@
-package workspace
+// Package worktreediff compares a worktree, including its uncommitted and
+// untracked files, with a base revision.
+package worktreediff
 
 import (
 	"bytes"
@@ -13,19 +15,19 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/gitclone"
-	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
 )
 
-type WorktreeDiffBase string
+type Base string
 
 const (
-	WorktreeDiffBaseHead        WorktreeDiffBase = "head"
-	WorktreeDiffBasePushed      WorktreeDiffBase = "pushed"
-	WorktreeDiffBaseMergeTarget WorktreeDiffBase = "merge-target"
+	BaseHead        Base = "head"
+	BasePushed      Base = "pushed"
+	BaseMergeTarget Base = "merge-target"
 )
 
 const maxUntrackedTextFileBytes = 1 << 20
@@ -51,10 +53,10 @@ func newUntrackedReadPool(limit int) *untrackedReadPool {
 	}
 }
 
-func WorktreeDiffFiles(
+func Files(
 	ctx context.Context,
 	dir string,
-	base WorktreeDiffBase,
+	base Base,
 	hideWhitespace bool,
 ) ([]gitclone.DiffFile, bool, error) {
 	baseRef, ok, err := worktreeDiffBaseRef(ctx, dir, base)
@@ -65,7 +67,7 @@ func WorktreeDiffFiles(
 	return worktreeDiffFilesFromRef(ctx, dir, baseRef, hideWhitespace)
 }
 
-func WorktreeDiffWhitespaceOnlyCountBetween(
+func WhitespaceOnlyCountBetween(
 	ctx context.Context,
 	dir string,
 	fromRef string,
@@ -153,10 +155,10 @@ func worktreeDiffFilesFromRefs(
 	return files, nil
 }
 
-func WorktreeDiff(
+func Diff(
 	ctx context.Context,
 	dir string,
-	base WorktreeDiffBase,
+	base Base,
 	hideWhitespace bool,
 ) (*gitclone.DiffResult, bool, error) {
 	baseRef, ok, err := worktreeDiffBaseRef(ctx, dir, base)
@@ -167,10 +169,10 @@ func WorktreeDiff(
 	return worktreeDiffFromRef(ctx, dir, baseRef, hideWhitespace)
 }
 
-func WorktreeFileDiff(
+func FileDiff(
 	ctx context.Context,
 	dir string,
-	base WorktreeDiffBase,
+	base Base,
 	hideWhitespace bool,
 	path string,
 ) (*gitclone.DiffResult, bool, error) {
@@ -182,7 +184,7 @@ func WorktreeFileDiff(
 	return worktreeDiffFromRefPath(ctx, dir, baseRef, hideWhitespace, path)
 }
 
-func WorktreeDiffAgainstMergeTarget(
+func AgainstMergeTarget(
 	ctx context.Context,
 	dir string,
 	targetBranch string,
@@ -357,7 +359,7 @@ func worktreeBlobContent(
 	maxBytes int64,
 ) (*gitclone.FileContent, error) {
 	object := ref + ":" + path
-	sizeOut, err := worktreeGitOutput(ctx, dir, "cat-file", "-s", object)
+	sizeOut, err := worktreegit.Output(ctx, dir, "cat-file", "-s", object)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", gitclone.ErrNotFound, err)
 	}
@@ -368,7 +370,7 @@ func worktreeBlobContent(
 	if maxBytes > 0 && size > maxBytes {
 		return nil, fmt.Errorf("%w: %d bytes", gitclone.ErrTooLarge, size)
 	}
-	data, err := worktreeGitOutput(ctx, dir, "cat-file", "blob", object)
+	data, err := worktreegit.Output(ctx, dir, "cat-file", "blob", object)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", gitclone.ErrNotFound, err)
 	}
@@ -380,33 +382,33 @@ func readWorktreeFileContent(
 	path string,
 	maxBytes int64,
 ) (*gitclone.FileContent, error) {
-	opened, err := openWorktreePath(dir, path)
+	opened, err := worktreegit.OpenPath(dir, path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", gitclone.ErrNotFound, err)
 	}
-	if opened.file == nil {
-		data := []byte(opened.symlinkTarget)
+	if opened.File == nil {
+		data := []byte(opened.SymlinkTarget)
 		if maxBytes > 0 && int64(len(data)) > maxBytes {
 			return nil, fmt.Errorf("%w: %d bytes", gitclone.ErrTooLarge, len(data))
 		}
 		return &gitclone.FileContent{Path: path, Data: data, Size: int64(len(data))}, nil
 	}
-	defer opened.file.Close()
-	if maxBytes > 0 && opened.info.Size() > maxBytes {
-		return nil, fmt.Errorf("%w: %d bytes", gitclone.ErrTooLarge, opened.info.Size())
+	defer opened.File.Close()
+	if maxBytes > 0 && opened.Info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes", gitclone.ErrTooLarge, opened.Info.Size())
 	}
-	limit := opened.info.Size()
+	limit := opened.Info.Size()
 	if maxBytes > 0 {
 		limit = maxBytes + 1
 	}
-	data, err := io.ReadAll(io.LimitReader(opened.file, limit))
+	data, err := io.ReadAll(io.LimitReader(opened.File, limit))
 	if err != nil {
 		return nil, err
 	}
 	if maxBytes > 0 && int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("%w: %d bytes", gitclone.ErrTooLarge, len(data))
 	}
-	return &gitclone.FileContent{Path: path, Data: data, Size: opened.info.Size()}, nil
+	return &gitclone.FileContent{Path: path, Data: data, Size: opened.Info.Size()}, nil
 }
 
 func markWorktreeGeneratedFiles(
@@ -426,7 +428,7 @@ func markWorktreeGeneratedFiles(
 			args = append(args, "--source", attributeSource)
 		}
 		args = append(args, "linguist-generated")
-		out, err := worktreeGitOutputWithInput(ctx, dir, input, args...)
+		out, err := worktreegit.OutputWithInput(ctx, dir, input, args...)
 		if err == nil {
 			generated = gitclone.ParseLinguistGeneratedAttributes(out)
 		}
@@ -511,7 +513,7 @@ func worktreeUntrackedFiles(
 	withHunks bool,
 	hideWhitespace bool,
 ) ([]gitclone.DiffFile, error) {
-	out, err := worktreeGitOutput(
+	out, err := worktreegit.Output(
 		ctx, dir, "ls-files", "--others", "--exclude-standard", "-z",
 	)
 	if err != nil {
@@ -541,7 +543,7 @@ func worktreeUntrackedFile(
 	withHunks bool,
 	hideWhitespace bool,
 ) (gitclone.DiffFile, bool, error) {
-	out, err := worktreeGitOutput(
+	out, err := worktreegit.Output(
 		ctx, dir, "ls-files", "--others", "--exclude-standard", "-z",
 		"--", path,
 	)
@@ -616,7 +618,7 @@ func diffAttributes(ctx context.Context, dir string, paths []string) (map[string
 		return nil, nil
 	}
 	input := []byte(strings.Join(paths, "\x00") + "\x00")
-	out, err := worktreeGitOutputWithInput(
+	out, err := worktreegit.OutputWithInput(
 		ctx, dir, input, "-c", "core.fsmonitor=false", "check-attr", "-z", "--stdin", "diff",
 	)
 	if err != nil {
@@ -749,21 +751,21 @@ func readUntrackedFileContent(
 	if err != nil {
 		return nil, false, false, err
 	}
-	opened, err := openWorktreePath(root, clean)
+	opened, err := worktreegit.OpenPath(root, clean)
 	if err != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, false, err
 		}
 		return nil, false, false, nil
 	}
-	if opened.file == nil {
-		return []byte(opened.symlinkTarget), true, true, nil
+	if opened.File == nil {
+		return []byte(opened.SymlinkTarget), true, true, nil
 	}
-	defer opened.file.Close()
-	if opened.info.Size() > maxUntrackedTextFileBytes {
+	defer opened.File.Close()
+	if opened.Info.Size() > maxUntrackedTextFileBytes {
 		return nil, false, false, gitclone.ErrTooLarge
 	}
-	content, err = readAllWithContext(ctx, opened.file, maxUntrackedTextFileBytes+1)
+	content, err = readAllWithContext(ctx, opened.File, maxUntrackedTextFileBytes+1)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, false, false, ctxErr
@@ -982,13 +984,13 @@ func worktreeRawModeChanges(data []byte) map[string]bool {
 func worktreeDiffBaseRef(
 	ctx context.Context,
 	dir string,
-	base WorktreeDiffBase,
+	base Base,
 ) (string, bool, error) {
 	switch base {
-	case WorktreeDiffBaseHead:
+	case BaseHead:
 		return "HEAD", true, nil
-	case WorktreeDiffBasePushed:
-		upstream, _, ok, err := worktreeUpstreamDivergence(ctx, dir)
+	case BasePushed:
+		upstream, _, ok, err := worktreegit.ResolveUpstreamDivergence(ctx, dir)
 		if err != nil || !ok {
 			return "", ok, err
 		}
@@ -1007,15 +1009,15 @@ func worktreeMergeTargetBaseRef(
 	if targetBranch == "" {
 		return "", false, nil
 	}
-	if _, refErr := worktreeGitOutput(
+	if _, refErr := worktreegit.Output(
 		ctx, dir, "check-ref-format", "--branch", targetBranch,
 	); refErr == nil {
 		targetRef := "refs/remotes/origin/" + targetBranch
-		if _, verifyErr := worktreeGitOutput(
+		if _, verifyErr := worktreegit.Output(
 			ctx, dir, "rev-parse", "--verify", "--quiet",
 			targetRef+"^{commit}",
 		); verifyErr == nil {
-			out, err := worktreeGitOutput(
+			out, err := worktreegit.Output(
 				ctx, dir, "merge-base", targetRef, "HEAD",
 			)
 			if err != nil {
@@ -1039,14 +1041,14 @@ func worktreeForkPointBaseRef(
 	dir string,
 	projectPath string,
 ) (string, bool, error) {
-	projectHead, ok, err := gitRefSHA(ctx, projectPath, "HEAD")
+	projectHead, ok, err := worktreegit.RefSHA(ctx, projectPath, "HEAD")
 	if err != nil {
 		return "", false, fmt.Errorf("git rev-parse: %w", err)
 	}
 	if !ok {
 		return "", false, nil
 	}
-	out, err := worktreeGitOutput(ctx, dir, "merge-base", projectHead, "HEAD")
+	out, err := worktreegit.Output(ctx, dir, "merge-base", projectHead, "HEAD")
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 		return "", false, nil
 	}
@@ -1054,14 +1056,6 @@ func worktreeForkPointBaseRef(
 		return "", false, fmt.Errorf("git merge-base: %w", err)
 	}
 	return strings.TrimSpace(string(out)), true, nil
-}
-
-func worktreeGitOutput(
-	ctx context.Context,
-	dir string,
-	args ...string,
-) ([]byte, error) {
-	return worktreeGitOutputWithInput(ctx, dir, nil, args...)
 }
 
 func worktreeDiffGitPhase(
@@ -1072,37 +1066,10 @@ func worktreeDiffGitPhase(
 ) ([]byte, error) {
 	phaseCtx, span := workspaceDiffTracer.Start(ctx, name)
 	defer span.End()
-	out, err := worktreeGitOutput(phaseCtx, dir, args...)
+	out, err := worktreegit.Output(phaseCtx, dir, args...)
 	span.SetAttributes(attribute.Int("workspace.diff.output_bytes", len(out)))
 	if err != nil {
 		span.RecordError(err)
 	}
 	return out, err
-}
-
-func worktreeGitOutputWithInput(
-	ctx context.Context,
-	dir string,
-	input []byte,
-	args ...string,
-) ([]byte, error) {
-	if dir == "" {
-		return nil, errors.New("empty worktree dir")
-	}
-	// procutil.GitRunner provides kenn-forge's required git hygiene for workspace
-	// reads: strip inherited GIT_* hook state, ignore user/system config,
-	// and disable interactive prompts. The procutil wrapper below preserves
-	// the app-wide git subprocess capacity guard for potentially expensive
-	// diff commands.
-	cmd := procutil.GitRunner().Command(ctx, dir, args...)
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := procutil.Output(ctx, cmd, "git workspace diff subprocess capacity")
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
 }

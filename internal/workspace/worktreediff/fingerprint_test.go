@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"crypto/sha256"
@@ -159,7 +159,7 @@ func TestFingerprintDiffSnapshotTracksDiffInputs(t *testing.T) {
 			t.Parallel()
 			repo := gitfixture.NewRepository(t, false)
 			tt.setup(t, repo)
-			spec := DiffSnapshotSpec{WorktreePath: repo.Dir}
+			spec := SnapshotSpec{WorktreePath: repo.Dir}
 			if tt.lastCommit {
 				spec.FromSHA = gitfixture.SHA(t, repo.Dir, "HEAD^")
 				spec.ToSHA = gitfixture.SHA(t, repo.Dir, "HEAD")
@@ -211,7 +211,7 @@ func TestDiffSnapshotWhenDirectoryIsReplaced(t *testing.T) {
 					repo.Stage(t, ".")
 				}
 
-				_, diff := readDiffSnapshot(t, DiffSnapshotSpec{WorktreePath: repo.Dir})
+				_, diff := readDiffSnapshot(t, SnapshotSpec{WorktreePath: repo.Dir})
 
 				require.Len(t, diff.Files, 2)
 				assert.Equal(t, "config", diff.Files[0].Path)
@@ -230,9 +230,9 @@ func TestFingerprintMetadataReadsDoNotRunFsmonitor(t *testing.T) {
 	hookDir := t.TempDir()
 	marker := filepath.Join(hookDir, "ran")
 	hook := filepath.Join(hookDir, "fsmonitor")
-	require.NoError(writeExecutable(hook, []byte("#!/bin/sh\necho ran >> \""+marker+"\"\nexit 1\n")))
+	require.NoError(gitfixture.WriteExecutable(hook, []byte("#!/bin/sh\necho ran >> \""+marker+"\"\nexit 1\n")))
 	gitfixture.Run(t, repo.Dir, "config", "core.fsmonitor", hook)
-	resolved := ResolvedDiffSnapshotSpec{
+	resolved := ResolvedSnapshotSpec{
 		WorktreePath: repo.Dir,
 		BaseOID:      gitfixture.SHA(t, repo.Dir, "HEAD"),
 	}
@@ -246,14 +246,14 @@ func TestFingerprintMetadataReadsDoNotRunFsmonitor(t *testing.T) {
 	assert.NoFileExists(t, marker, "submodules")
 }
 
-func readDiffSnapshot(t *testing.T, spec DiffSnapshotSpec) (DiffFingerprint, *gitclone.DiffResult) {
+func readDiffSnapshot(t *testing.T, spec SnapshotSpec) (Fingerprint, *gitclone.DiffResult) {
 	t.Helper()
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), spec)
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), spec)
 	require.NoError(t, err)
 	require.True(t, ok)
-	fingerprint, err := FingerprintDiffSnapshot(t.Context(), resolved)
+	fingerprint, err := FingerprintSnapshot(t.Context(), resolved)
 	require.NoError(t, err)
-	diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+	diff, err := PrepareSnapshot(t.Context(), resolved)
 	require.NoError(t, err)
 	return fingerprint, diff
 }

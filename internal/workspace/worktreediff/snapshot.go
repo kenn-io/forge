@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"bytes"
@@ -19,12 +19,13 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.opentelemetry.io/otel/attribute"
 )
 
-type DiffSnapshotSpec struct {
+type SnapshotSpec struct {
 	WorktreePath      string
-	Base              WorktreeDiffBase
+	Base              Base
 	MergeTargetBranch string
 	ProjectPath       string
 	FromSHA           string
@@ -32,8 +33,8 @@ type DiffSnapshotSpec struct {
 	HideWhitespace    bool
 }
 
-type ResolvedDiffSnapshotSpec struct {
-	DiffSnapshotSpec
+type ResolvedSnapshotSpec struct {
+	SnapshotSpec
 	BaseRef          string
 	HeadRef          string
 	BaseOID          string
@@ -41,11 +42,9 @@ type ResolvedDiffSnapshotSpec struct {
 	IncludeUntracked bool
 }
 
-type DiffFingerprint string
+type Fingerprint string
 
 const maxDiffContentDigestEntries = 4096
-
-var errWorktreePathNotRegular = errors.New("worktree path is not a regular file or symlink")
 
 var diffContentDigests = struct {
 	sync.Mutex
@@ -58,10 +57,10 @@ type diffContentDigestEntry struct {
 	usedAt   time.Time
 }
 
-// ResolveDiffSnapshotHeadOID resolves only the head ref needed to compare a cached snapshot.
-func ResolveDiffSnapshotHeadOID(
+// ResolveSnapshotHeadOID resolves only the head ref needed to compare a cached snapshot.
+func ResolveSnapshotHeadOID(
 	ctx context.Context,
-	spec DiffSnapshotSpec,
+	spec SnapshotSpec,
 ) (string, error) {
 	absPath, err := filepath.Abs(spec.WorktreePath)
 	if err != nil {
@@ -74,34 +73,34 @@ func ResolveDiffSnapshotHeadOID(
 	return resolveDiffOID(ctx, filepath.Clean(absPath), headRef, "commit")
 }
 
-func ResolveDiffSnapshotSpec(
+func ResolveSnapshotSpec(
 	ctx context.Context,
-	spec DiffSnapshotSpec,
-) (ResolvedDiffSnapshotSpec, bool, error) {
+	spec SnapshotSpec,
+) (ResolvedSnapshotSpec, bool, error) {
 	ctx, span := workspaceDiffTracer.Start(ctx, "workspace.diff.resolve")
 	defer span.End()
 
 	absPath, err := filepath.Abs(spec.WorktreePath)
 	if err != nil {
 		span.RecordError(err)
-		return ResolvedDiffSnapshotSpec{}, false, err
+		return ResolvedSnapshotSpec{}, false, err
 	}
 	spec.WorktreePath = filepath.Clean(absPath)
 
-	resolved := ResolvedDiffSnapshotSpec{DiffSnapshotSpec: spec}
+	resolved := ResolvedSnapshotSpec{SnapshotSpec: spec}
 	if spec.FromSHA != "" || spec.ToSHA != "" {
 		if spec.FromSHA == "" || spec.ToSHA == "" {
-			return ResolvedDiffSnapshotSpec{}, false, errors.New("both diff range refs are required")
+			return ResolvedSnapshotSpec{}, false, errors.New("both diff range refs are required")
 		}
 		resolved.BaseRef = spec.FromSHA
 		resolved.HeadRef = spec.ToSHA
 	} else {
 		if resolved.Base == "" {
-			resolved.Base = WorktreeDiffBaseHead
+			resolved.Base = BaseHead
 		}
 		var ok bool
 		switch resolved.Base {
-		case WorktreeDiffBaseMergeTarget:
+		case BaseMergeTarget:
 			resolved.BaseRef, ok, err = worktreeMergeTargetBaseRef(
 				ctx, resolved.WorktreePath, resolved.MergeTargetBranch,
 			)
@@ -111,7 +110,7 @@ func ResolveDiffSnapshotSpec(
 			)
 			// A never-pushed branch on a local repository compares with
 			// where it forked from the repository's checkout.
-			if err == nil && !ok && resolved.Base == WorktreeDiffBasePushed && resolved.ProjectPath != "" {
+			if err == nil && !ok && resolved.Base == BasePushed && resolved.ProjectPath != "" {
 				resolved.BaseRef, ok, err = worktreeForkPointBaseRef(
 					ctx, resolved.WorktreePath, resolved.ProjectPath,
 				)
@@ -121,7 +120,7 @@ func ResolveDiffSnapshotSpec(
 			if err != nil {
 				span.RecordError(err)
 			}
-			return ResolvedDiffSnapshotSpec{}, ok, err
+			return ResolvedSnapshotSpec{}, ok, err
 		}
 		resolved.IncludeUntracked = true
 	}
@@ -129,7 +128,7 @@ func ResolveDiffSnapshotSpec(
 	resolved.BaseOID, err = resolveDiffOID(ctx, resolved.WorktreePath, resolved.BaseRef, "object")
 	if err != nil {
 		span.RecordError(err)
-		return ResolvedDiffSnapshotSpec{}, false, err
+		return ResolvedSnapshotSpec{}, false, err
 	}
 	headRef := resolved.HeadRef
 	if headRef == "" {
@@ -138,13 +137,13 @@ func ResolveDiffSnapshotSpec(
 	resolved.HeadOID, err = resolveDiffOID(ctx, resolved.WorktreePath, headRef, "commit")
 	if err != nil {
 		span.RecordError(err)
-		return ResolvedDiffSnapshotSpec{}, false, err
+		return ResolvedSnapshotSpec{}, false, err
 	}
 	return resolved, true, nil
 }
 
 func resolveDiffOID(ctx context.Context, dir, ref, objectType string) (string, error) {
-	out, err := worktreeGitOutput(ctx, dir, "rev-parse", "--verify", ref+"^{"+objectType+"}")
+	out, err := worktreegit.Output(ctx, dir, "rev-parse", "--verify", ref+"^{"+objectType+"}")
 	if err != nil {
 		return "", fmt.Errorf("resolve diff ref %q: %w", ref, err)
 	}
@@ -155,14 +154,14 @@ func resolveDiffOID(ctx context.Context, dir, ref, objectType string) (string, e
 	return oid, nil
 }
 
-func FingerprintDiffSnapshot(
+func FingerprintSnapshot(
 	ctx context.Context,
-	resolved ResolvedDiffSnapshotSpec,
-) (DiffFingerprint, error) {
+	resolved ResolvedSnapshotSpec,
+) (Fingerprint, error) {
 	ctx, span := workspaceDiffTracer.Start(ctx, "workspace.diff.fingerprint")
 	defer span.End()
 
-	current, ok, err := ResolveDiffSnapshotSpec(ctx, resolved.DiffSnapshotSpec)
+	current, ok, err := ResolveSnapshotSpec(ctx, resolved.SnapshotSpec)
 	if err != nil {
 		span.RecordError(err)
 		return "", err
@@ -184,7 +183,7 @@ func FingerprintDiffSnapshot(
 	if !current.IncludeUntracked {
 		headRef = current.HeadOID
 	}
-	rawOut, err := worktreeGitOutput(
+	rawOut, err := worktreegit.Output(
 		ctx, current.WorktreePath, appendWorktreeHeadRef(
 			gitclone.DiffArgs("--raw", "-z", "--no-renames", current.BaseOID), headRef,
 		)...,
@@ -204,13 +203,13 @@ func FingerprintDiffSnapshot(
 			span.RecordError(err)
 			return "", err
 		}
-		return DiffFingerprint(hex.EncodeToString(h.Sum(nil))), nil
+		return Fingerprint(hex.EncodeToString(h.Sum(nil))), nil
 	}
 	if err := fingerprintSubmodules(ctx, h, current, changed); err != nil {
 		span.RecordError(err)
 		return "", err
 	}
-	untrackedOut, err := worktreeGitOutput(
+	untrackedOut, err := worktreegit.Output(
 		ctx, current.WorktreePath,
 		"ls-files", "--others", "--exclude-standard", "-z",
 	)
@@ -272,11 +271,11 @@ func FingerprintDiffSnapshot(
 		attribute.Int("workspace.diff.fingerprint_paths", len(orderedPaths)),
 		attribute.Int64("workspace.diff.fingerprint_bytes_read", bytesRead),
 	)
-	return DiffFingerprint(hex.EncodeToString(h.Sum(nil))), nil
+	return Fingerprint(hex.EncodeToString(h.Sum(nil))), nil
 }
 
-func fingerprintDiffSpec(ctx context.Context, h hash.Hash, current ResolvedDiffSnapshotSpec) error {
-	head, err := worktreeGitOutput(ctx, current.WorktreePath, "rev-parse", "--symbolic-full-name", "HEAD")
+func fingerprintDiffSpec(ctx context.Context, h hash.Hash, current ResolvedSnapshotSpec) error {
+	head, err := worktreegit.Output(ctx, current.WorktreePath, "rev-parse", "--symbolic-full-name", "HEAD")
 	if err != nil {
 		return fmt.Errorf("resolve symbolic HEAD: %w", err)
 	}
@@ -300,7 +299,7 @@ func fingerprintRepositoryAttributes(
 	h hash.Hash,
 	dir string,
 ) error {
-	out, err := worktreeGitOutput(ctx, dir, "rev-parse", "--git-path", "info/attributes")
+	out, err := worktreegit.Output(ctx, dir, "rev-parse", "--git-path", "info/attributes")
 	if err != nil {
 		return fmt.Errorf("resolve repository attributes: %w", err)
 	}
@@ -325,7 +324,7 @@ func fingerprintRepositoryAttributes(
 // core.bigFileThreshold. Other sections stay out because Git rewrites them often,
 // for example branch.* on every new upstream.
 func fingerprintDiffConfig(ctx context.Context, h hash.Hash, dir string) error {
-	out, err := worktreeGitOutput(ctx, dir, "config", "-z", "--get-regexp", `^(core|diff|filter)\.`)
+	out, err := worktreegit.Output(ctx, dir, "config", "-z", "--get-regexp", `^(core|diff|filter)\.`)
 	// Git exits with 1 when no setting matches.
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 		err = nil
@@ -364,7 +363,7 @@ func fingerprintPathAttributes(ctx context.Context, h hash.Hash, dir string, pat
 	if len(input) == 0 {
 		return nil
 	}
-	out, err := worktreeGitOutputWithInput(
+	out, err := worktreegit.OutputWithInput(
 		ctx, dir, input, "-c", "core.fsmonitor=false", "check-attr", "-z", "--all", "--stdin",
 	)
 	if err != nil {
@@ -377,7 +376,7 @@ func fingerprintPathAttributes(ctx context.Context, h hash.Hash, dir string, pat
 // fingerprintSubmodules covers the commit checked out in each changed submodule
 // and whether it is dirty. git diff --raw reports neither.
 func fingerprintSubmodules(
-	ctx context.Context, h hash.Hash, resolved ResolvedDiffSnapshotSpec, changed []gitclone.DiffFile,
+	ctx context.Context, h hash.Hash, resolved ResolvedSnapshotSpec, changed []gitclone.DiffFile,
 ) error {
 	args := append([]string{"-c", "core.fsmonitor=false", "--literal-pathspecs"}, gitclone.DiffArgs(resolved.BaseOID, "--")...)
 	pathspecStart := len(args)
@@ -389,7 +388,7 @@ func fingerprintSubmodules(
 	if len(args) == pathspecStart {
 		return nil
 	}
-	out, err := worktreeGitOutput(ctx, resolved.WorktreePath, args...)
+	out, err := worktreegit.Output(ctx, resolved.WorktreePath, args...)
 	if err != nil {
 		return fmt.Errorf("fingerprint submodules: %w", err)
 	}
@@ -405,26 +404,26 @@ func fingerprintWorktreePath(ctx context.Context, dir, path string) ([]byte, int
 	var encoded bytes.Buffer
 	writeDiffFingerprintField(&encoded, []byte(clean))
 	fullPath := filepath.Join(dir, filepath.FromSlash(clean))
-	opened, err := openWorktreePath(dir, clean)
+	opened, err := worktreegit.OpenPath(dir, clean)
 	if errors.Is(err, os.ErrNotExist) {
 		writeDiffFingerprintField(&encoded, []byte("missing"))
 		return encoded.Bytes(), 0, nil
 	}
-	if errors.Is(err, errWorktreePathNotRegular) {
+	if errors.Is(err, worktreegit.ErrPathNotRegular) {
 		writeDiffFingerprintField(&encoded, []byte("nonregular"))
 		return encoded.Bytes(), 0, nil
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	if opened.file == nil {
+	if opened.File == nil {
 		writeDiffFingerprintField(&encoded, []byte("symlink"))
-		writeDiffFingerprintField(&encoded, []byte(opened.symlinkTarget))
+		writeDiffFingerprintField(&encoded, []byte(opened.SymlinkTarget))
 		return encoded.Bytes(), 0, nil
 	}
-	defer opened.file.Close()
-	writeDiffFingerprintField(&encoded, []byte(opened.info.Mode().String()))
-	digest, bytesRead, err := diffContentDigestFile(ctx, fullPath, opened.file, opened.info)
+	defer opened.File.Close()
+	writeDiffFingerprintField(&encoded, []byte(opened.Info.Mode().String()))
+	digest, bytesRead, err := diffContentDigestFile(ctx, fullPath, opened.File, opened.Info)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -433,7 +432,7 @@ func fingerprintWorktreePath(ctx context.Context, dir, path string) ([]byte, int
 }
 
 func diffContentDigest(ctx context.Context, path string) ([sha256.Size]byte, int64, error) {
-	file, info, err := openRegularUntrackedFile(path)
+	file, info, err := worktreegit.OpenRegularFile(path)
 	if err != nil {
 		return [sha256.Size]byte{}, 0, err
 	}
@@ -524,9 +523,9 @@ func writeDiffFingerprintField(w io.Writer, value []byte) {
 	_, _ = w.Write(value)
 }
 
-func PrepareDiffSnapshot(
+func PrepareSnapshot(
 	ctx context.Context,
-	resolved ResolvedDiffSnapshotSpec,
+	resolved ResolvedSnapshotSpec,
 ) (*gitclone.DiffResult, error) {
 	ctx, span := workspaceDiffTracer.Start(ctx, "workspace.diff.prepare")
 	defer span.End()
@@ -551,9 +550,9 @@ func PrepareDiffSnapshot(
 	return result, nil
 }
 
-func ReadDiffSnapshotFile(
+func ReadSnapshotFile(
 	ctx context.Context,
-	resolved ResolvedDiffSnapshotSpec,
+	resolved ResolvedSnapshotSpec,
 	file gitclone.DiffFile,
 	side string,
 	maxBytes int64,

@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"os"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 )
 
@@ -50,7 +51,7 @@ func TestWorktreeCommitsReadAttributionAndSubjects(t *testing.T) {
 			assert := assert.New(t)
 			work := setupDiffTotalsRepo(t)
 			if tc.config[0] != "" {
-				runWorkspaceTestGit(t, work, "config", tc.config[0], tc.config[1])
+				gitfixture.Run(t, work, "config", tc.config[0], tc.config[1])
 			}
 			message := filepath.Join(t.TempDir(), "message")
 			require.NoError(os.WriteFile(message, []byte(tc.message), 0o600))
@@ -63,7 +64,7 @@ func TestWorktreeCommitsReadAttributionAndSubjects(t *testing.T) {
 				"commit", "--allow-empty", "--allow-empty-message", "--cleanup=verbatim", "-F", message)
 			require.NoError(err, string(stderr))
 
-			commits, ok, err := WorktreeCommitsAgainstMergeTarget(t.Context(), work, "main")
+			commits, ok, err := CommitsAgainstMergeTarget(t.Context(), work, "main")
 
 			require.NoError(err)
 			require.True(ok)

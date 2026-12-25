@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func isGitWhitespace(b byte) bool {
@@ -290,16 +291,16 @@ func readWorktreeWhitespaceDigest(
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	opened, err := openWorktreePath(dir, clean)
+	opened, err := worktreegit.OpenPath(dir, clean)
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	if opened.file == nil {
-		data := []byte(opened.symlinkTarget)
+	if opened.File == nil {
+		data := []byte(opened.SymlinkTarget)
 		return gitWhitespaceDigestContext(ctx, bytes.NewReader(data), int64(len(data)))
 	}
-	defer opened.file.Close()
-	return gitWhitespaceDigestContext(ctx, opened.file, opened.info.Size())
+	defer opened.File.Close()
+	return gitWhitespaceDigestContext(ctx, opened.File, opened.Info.Size())
 }
 
 func readWhitespaceBlobDigests(

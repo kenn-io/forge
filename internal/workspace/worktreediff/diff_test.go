@@ -1,4 +1,4 @@
-package workspace
+package worktreediff
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestRunUntrackedPathReadsDoesNotSerializeFiles(t *testing.T) {
@@ -158,8 +159,8 @@ func TestWorktreeDiffFilesAgainstHead(t *testing.T) {
 		filepath.Join(work, "dirty-test.txt"), []byte("test\n"), 0o644,
 	))
 
-	files, ok, err := WorktreeDiffFiles(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	files, ok, err := Files(
+		t.Context(), work, BaseHead, false,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -185,8 +186,8 @@ func TestWorktreeDiffFilesHidesWhitespaceOnlyChanges(t *testing.T) {
 		filepath.Join(work, "dirty-test.txt"), []byte("test\n"), 0o644,
 	))
 
-	files, ok, err := WorktreeDiffFiles(
-		t.Context(), work, WorktreeDiffBaseHead, true,
+	files, ok, err := Files(
+		t.Context(), work, BaseHead, true,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -210,8 +211,8 @@ func TestWorktreeDiffFilesHidesWhitespaceOnlyUntrackedFiles(t *testing.T) {
 		filepath.Join(work, "z-empty.txt"), nil, 0o644,
 	))
 
-	files, ok, err := WorktreeDiffFiles(
-		t.Context(), work, WorktreeDiffBaseHead, true,
+	files, ok, err := Files(
+		t.Context(), work, BaseHead, true,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -238,8 +239,8 @@ func TestWorktreeDiffFilesMarksGeneratedFiles(t *testing.T) {
 		filepath.Join(work, "src.ts"), []byte("export const src = 1;\n"), 0o644,
 	))
 
-	files, ok, err := WorktreeDiffFiles(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	files, ok, err := Files(
+		t.Context(), work, BaseHead, false,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -263,17 +264,17 @@ func TestWorktreeDiffIgnoresExternalDiffConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "external-diff.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(writeExecutable(
+	require.NoError(gitfixture.WriteExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
 	))
-	runWorkspaceTestGit(t, work, "config", "diff.external", script)
+	gitfixture.Run(t, work, "config", "diff.external", script)
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("dirty\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BaseHead, false,
 	)
 
 	require.NoError(err)
@@ -292,22 +293,22 @@ func TestWorktreeDiffIgnoresTextconvConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "textconv.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(writeExecutable(
+	require.NoError(gitfixture.WriteExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
 	))
-	runWorkspaceTestGit(t, work, "config", "diff.demo.textconv", script)
+	gitfixture.Run(t, work, "config", "diff.demo.textconv", script)
 	require.NoError(os.WriteFile(
 		filepath.Join(work, ".gitattributes"), []byte("*.txt diff=demo\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".gitattributes")
-	runWorkspaceTestGit(t, work, "commit", "-m", "add diff attributes")
+	gitfixture.Run(t, work, "add", ".gitattributes")
+	gitfixture.Run(t, work, "commit", "-m", "add diff attributes")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("dirty\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BaseHead, false,
 	)
 
 	require.NoError(err)
@@ -334,13 +335,13 @@ func TestWorktreeDiffIgnoresDisplayConfig(t *testing.T) {
 			plan := filepath.Join(work, "a", "plan.md")
 			require.NoError(os.Mkdir(filepath.Dir(plan), 0o755))
 			require.NoError(os.WriteFile(plan, []byte("before\n"), 0o644))
-			runWorkspaceTestGit(t, work, "add", ".")
-			runWorkspaceTestGit(t, work, "commit", "-m", "add plan")
-			runWorkspaceTestGit(t, work, "config", "--local", tt.key, tt.value)
+			gitfixture.Run(t, work, "add", ".")
+			gitfixture.Run(t, work, "commit", "-m", "add plan")
+			gitfixture.Run(t, work, "config", "--local", tt.key, tt.value)
 			require.NoError(os.WriteFile(plan, []byte("after\n"), 0o644))
 
-			diff, ok, err := WorktreeDiff(
-				t.Context(), work, WorktreeDiffBaseHead, false,
+			diff, ok, err := Diff(
+				t.Context(), work, BaseHead, false,
 			)
 
 			require.NoError(err)
@@ -366,16 +367,16 @@ func TestWorktreeDiffIgnoresSubmoduleFormatConfig(t *testing.T) {
 	source.Stage(t, ".")
 	gitfixture.Run(t, source.Dir, "commit", "-m", "next")
 	work := gitfixture.DivergenceWorktree(t)
-	runWorkspaceTestGit(t, work, "clone", source.Dir, "lib")
+	gitfixture.Run(t, work, "clone", source.Dir, "lib")
 	lib := filepath.Join(work, "lib")
-	runWorkspaceTestGit(t, lib, "checkout", "--detach", recorded)
-	runWorkspaceTestGit(t, work, "add", "lib")
-	runWorkspaceTestGit(t, work, "commit", "-m", "add lib")
-	runWorkspaceTestGit(t, work, "config", "--local", "diff.submodule", "log")
+	gitfixture.Run(t, lib, "checkout", "--detach", recorded)
+	gitfixture.Run(t, work, "add", "lib")
+	gitfixture.Run(t, work, "commit", "-m", "add lib")
+	gitfixture.Run(t, work, "config", "--local", "diff.submodule", "log")
 	next := gitfixture.SHA(t, source.Dir, "HEAD")
-	runWorkspaceTestGit(t, lib, "checkout", "--detach", next)
+	gitfixture.Run(t, lib, "checkout", "--detach", next)
 
-	diff, ok, err := WorktreeDiff(t.Context(), work, WorktreeDiffBaseHead, false)
+	diff, ok, err := Diff(t.Context(), work, BaseHead, false)
 
 	require.NoError(err)
 	require.True(ok)
@@ -397,8 +398,8 @@ func TestWorktreeFileDiffAgainstHeadScopesPatchToOnePath(t *testing.T) {
 		filepath.Join(work, "dirty-test.txt"), []byte("test\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeFileDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false, "f.txt",
+	diff, ok, err := FileDiff(
+		t.Context(), work, BaseHead, false, "f.txt",
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -427,8 +428,8 @@ func TestWorktreeFileDiffAgainstHeadBuildsPatchForUntrackedPath(t *testing.T) {
 		filepath.Join(work, "second.go"), []byte("package second\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeFileDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false, "first.go",
+	diff, ok, err := FileDiff(
+		t.Context(), work, BaseHead, false, "first.go",
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -459,14 +460,14 @@ func TestWorktreeDiffAgainstPushedBranchIncludesLocalCommitsAndDirtyChanges(t *t
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "committed.go"), []byte("package committed\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "local commit")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "local commit")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "dirty.go"), []byte("package dirty\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBasePushed, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BasePushed, false,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -486,24 +487,24 @@ func TestWorktreeDiffWhitespaceOnlyCountBetweenUsesRangeRefs(t *testing.T) {
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	baseSHA := strings.TrimSpace(
-		string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD")),
+		string(gitfixture.Run(t, work, "rev-parse", "HEAD")),
 	)
 
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("f1  \n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "whitespace change")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "whitespace change")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "base.txt"), []byte("base changed\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "content change")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "content change")
 	headSHA := strings.TrimSpace(
-		string(runWorkspaceTestGit(t, work, "rev-parse", "HEAD")),
+		string(gitfixture.Run(t, work, "rev-parse", "HEAD")),
 	)
 
-	count, ok, err := WorktreeDiffWhitespaceOnlyCountBetween(
+	count, ok, err := WhitespaceOnlyCountBetween(
 		t.Context(), work, baseSHA, headSHA,
 	)
 	require.NoError(err)
@@ -519,27 +520,27 @@ func TestWorktreeDiffAgainstMergeTargetUsesMergeBase(t *testing.T) {
 
 	other := filepath.Join(filepath.Dir(work), "other")
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
-	runWorkspaceTestGit(t, filepath.Dir(work), "clone", remote, other)
-	runWorkspaceTestGit(t, other, "config", "user.email", "o@test.com")
-	runWorkspaceTestGit(t, other, "config", "user.name", "Other")
+	gitfixture.Run(t, filepath.Dir(work), "clone", remote, other)
+	gitfixture.Run(t, other, "config", "user.email", "o@test.com")
+	gitfixture.Run(t, other, "config", "user.name", "Other")
 	require.NoError(os.WriteFile(
 		filepath.Join(other, "target-only.txt"), []byte("target\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, other, "add", ".")
-	runWorkspaceTestGit(t, other, "commit", "-m", "target branch advance")
-	runWorkspaceTestGit(t, other, "push", "origin", "main")
-	runWorkspaceTestGit(t, work, "fetch", "origin", "main")
+	gitfixture.Run(t, other, "add", ".")
+	gitfixture.Run(t, other, "commit", "-m", "target branch advance")
+	gitfixture.Run(t, other, "push", "origin", "main")
+	gitfixture.Run(t, work, "fetch", "origin", "main")
 
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "committed.go"), []byte("package committed\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "local commit")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "local commit")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "dirty.go"), []byte("package dirty\n"), 0o644,
 	))
 
-	diff, ok, err := WorktreeDiffAgainstMergeTarget(
+	diff, ok, err := AgainstMergeTarget(
 		t.Context(), work, "main", false,
 	)
 	require.NoError(err)
@@ -559,19 +560,19 @@ func TestWorktreeDiffAgainstMergeTargetUsesMergeBase(t *testing.T) {
 func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	work := filepath.Join(root, "work")
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	gitfixture.Run(t, root, "init", "--initial-branch=main", work)
+	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, work, "config", "user.name", "Test")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "x.txt"), []byte("x\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "init")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "init")
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBasePushed, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BasePushed, false,
 	)
 	require.NoError(err)
 	require.False(ok)
@@ -587,23 +588,23 @@ func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 	work := filepath.Join(root, "work")
 	commit := func(dir, name string) {
 		require.NoError(os.WriteFile(filepath.Join(dir, name), []byte(name+"\n"), 0o644))
-		runWorkspaceTestGit(t, dir, "add", ".")
-		runWorkspaceTestGit(t, dir, "commit", "-m", name)
+		gitfixture.Run(t, dir, "add", ".")
+		gitfixture.Run(t, dir, "commit", "-m", name)
 	}
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", repo)
-	runWorkspaceTestGit(t, repo, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, repo, "config", "user.name", "Test")
+	gitfixture.Run(t, root, "init", "--initial-branch=main", repo)
+	gitfixture.Run(t, repo, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, repo, "config", "user.name", "Test")
 	commit(repo, "base.txt")
-	runWorkspaceTestGit(t, repo, "worktree", "add", "-b", "feature", work)
+	gitfixture.Run(t, repo, "worktree", "add", "-b", "feature", work)
 	commit(work, "first.txt")
 	commit(work, "second.txt")
 	commit(repo, "later.txt")
 
-	spec := DiffSnapshotSpec{WorktreePath: work, Base: WorktreeDiffBasePushed, ProjectPath: repo}
-	resolved, ok, err := ResolveDiffSnapshotSpec(t.Context(), spec)
+	spec := SnapshotSpec{WorktreePath: work, Base: BasePushed, ProjectPath: repo}
+	resolved, ok, err := ResolveSnapshotSpec(t.Context(), spec)
 	require.NoError(err)
 	require.True(ok)
-	diff, err := PrepareDiffSnapshot(t.Context(), resolved)
+	diff, err := PrepareSnapshot(t.Context(), resolved)
 	require.NoError(err)
 	paths := make([]string, 0, len(diff.Files))
 	for _, file := range diff.Files {
@@ -611,9 +612,9 @@ func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 	}
 	assert.ElementsMatch([]string{"first.txt", "second.txt"}, paths)
 
-	runWorkspaceTestGit(t, repo, "checkout", "--orphan", "pages")
+	gitfixture.Run(t, repo, "checkout", "--orphan", "pages")
 	commit(repo, "page.txt")
-	_, ok, err = ResolveDiffSnapshotSpec(t.Context(), spec)
+	_, ok, err = ResolveSnapshotSpec(t.Context(), spec)
 	require.NoError(err)
 	assert.False(ok)
 }
@@ -622,22 +623,22 @@ func TestWorktreeDiffRendersUntrackedSymlinkTarget(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	root := t.TempDir()
+	root := gitfixture.ScratchDir(t)
 	work := filepath.Join(root, "work")
 	secret := filepath.Join(root, "secret.txt")
-	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", work)
-	runWorkspaceTestGit(t, work, "config", "user.email", "t@test.com")
-	runWorkspaceTestGit(t, work, "config", "user.name", "Test")
+	gitfixture.Run(t, root, "init", "--initial-branch=main", work)
+	gitfixture.Run(t, work, "config", "user.email", "t@test.com")
+	gitfixture.Run(t, work, "config", "user.name", "Test")
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "tracked.txt"), []byte("tracked\n"), 0o644,
 	))
-	runWorkspaceTestGit(t, work, "add", ".")
-	runWorkspaceTestGit(t, work, "commit", "-m", "init")
+	gitfixture.Run(t, work, "add", ".")
+	gitfixture.Run(t, work, "commit", "-m", "init")
 	require.NoError(os.WriteFile(secret, []byte("do not expose\n"), 0o644))
 	requireSymlink(t, secret, filepath.Join(work, "secret-link"))
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BaseHead, false,
 	)
 	require.NoError(err)
 	require.True(ok)
@@ -665,7 +666,7 @@ func TestOpenRegularUntrackedFileRejectsSymlinks(t *testing.T) {
 	require.NoError(os.WriteFile(secret, []byte("do not expose\n"), 0o644))
 	requireSymlink(t, secret, link)
 
-	file, _, err := openRegularUntrackedFile(link)
+	file, _, err := worktreegit.OpenRegularFile(link)
 	require.Error(err)
 	require.Nil(file)
 }
@@ -693,8 +694,8 @@ func TestWorktreeDiffMarksLargeUntrackedFileBinary(t *testing.T) {
 		0o644,
 	))
 
-	diff, ok, err := WorktreeDiff(
-		t.Context(), work, WorktreeDiffBaseHead, false,
+	diff, ok, err := Diff(
+		t.Context(), work, BaseHead, false,
 	)
 	require.NoError(err)
 	require.True(ok)

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 // TestPruneMissingTmuxSessionsKeepsReadyWorkspacesWhenServerIsEmpty pins
@@ -36,7 +37,7 @@ func TestPruneMissingTmuxSessionsKeepsReadyWorkspacesWhenServerIsEmpty(
 		`  fi` + "\n" +
 		"done\n" +
 		"exit 0\n"
-	require.NoError(writeExecutable(script, []byte(body)))
+	require.NoError(gitfixture.WriteExecutable(script, []byte(body)))
 
 	d := openTestDB(t)
 	mgr := newWorkspaceTestManager(t, d, t.TempDir())

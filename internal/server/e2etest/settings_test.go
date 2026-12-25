@@ -734,6 +734,30 @@ func TestRepoConfigAPIE2EQuotedWorktreeBasePath(t *testing.T) {
 	assert.NotEqual(http.StatusInternalServerError, resp.StatusCode)
 }
 
+func TestRepoConfigAPIE2EQuotedBlankWindowsPathClearsWorktreeBase(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows removes quotes around a path")
+	}
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, _, cfgPath := setupTestServerWithConfig(t)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	resp := doServerJSON(
+		t, ts.Client(), http.MethodPut,
+		ts.URL+"/api/v1/repo/github/acme/widget/worktree-base",
+		generated.RepoWorktreeBaseRequest{WorktreeBasePath: `"   "`},
+	)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(err)
+	require.Equal(http.StatusOK, resp.StatusCode, string(body))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.Empty(cfg.Repos[0].WorktreeBasePath)
+}
+
 func TestRepoConfigAPIE2EAcceptsForkStyleWorktreeBase(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

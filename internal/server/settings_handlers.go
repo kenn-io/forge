@@ -909,7 +909,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 		return nil, err
 	}
 
-	worktreeBasePath := fsname.UnquoteWindowsPath(strings.TrimSpace(rawPath))
+	worktreeBasePath := strings.TrimSpace(fsname.UnquoteWindowsPath(strings.TrimSpace(rawPath)))
 	if worktreeBasePath != "" {
 		allowInsecureHTTP := s.clones != nil && s.clones.AllowsInsecureHTTP(
 			provider, targetRef.PlatformHostOrDefault(),

@@ -91,6 +91,8 @@ export interface WorkflowActionsStore {
   readonly refreshCatalog: (ref: WorkflowRepositoryRef, workflowId: string) => void;
   readonly selectWorkflow: (ref: WorkflowRepositoryRef, workflowId: string | null) => void;
   readonly refreshRuns: (ref: WorkflowRepositoryRef) => void;
+  /** For automatic re-reads: does nothing while runs are loading, or when a refresh would drop loaded runs. */
+  readonly refreshRunsKeepingLoaded: (ref: WorkflowRepositoryRef) => void;
   readonly loadMoreRuns: (ref: WorkflowRepositoryRef) => void;
   readonly loadJobs: (ref: WorkflowRepositoryRef, runId: string) => void;
   readonly dispatch: (input: WorkflowDispatchInput) => void;
@@ -113,6 +115,7 @@ type GeneratedApiService = {
 };
 
 const runsPageSize = 50;
+const refreshPages = 6;
 const notLoading: WorkflowActionsLoading = { catalog: false, runs: false, jobs: [] };
 
 export function workflowRepositoryKey(
@@ -331,7 +334,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
   function readRuns(ref: WorkflowRepositoryRef, workflowId: string, cursor: string | undefined): void {
     const dispatchAtStart = snapshotFor(ref).dispatches[workflowId];
     const count = snapshotFor(ref).runs.length;
-    const pages = cursor === undefined ? Math.min(6, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
+    const pages = cursor === undefined ? Math.min(refreshPages, Math.max(1, Math.ceil(count / runsPageSize))) : 1;
     const generation =
       cursor === undefined ? nextGeneration(ref, "runs") : (generations.get(workflowRepositoryKey(ref))?.runs ?? 0);
     run(
@@ -460,6 +463,13 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     // readRuns interrupts that request and fences out its response.
     update(ref, (current) => ({ ...current, loading: { ...current.loading, runs: true } }));
     readRuns(ref, snapshot.selectedWorkflow.id, undefined);
+  }
+
+  function refreshRunsKeepingLoaded(ref: WorkflowRepositoryRef): void {
+    const snapshot = snapshotFor(ref);
+    if (snapshot.loading.runs || snapshot.runsPage.loadingMore) return;
+    if (snapshot.runs.length > refreshPages * runsPageSize) return;
+    refreshRuns(ref);
   }
 
   function loadJobs(ref: WorkflowRepositoryRef, runId: string): void {
@@ -621,6 +631,7 @@ export function createWorkflowActionsStore(options: WorkflowActionsStoreOptions)
     refreshCatalog,
     selectWorkflow,
     refreshRuns,
+    refreshRunsKeepingLoaded,
     loadMoreRuns,
     loadJobs,
     dispatch,

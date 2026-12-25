@@ -218,6 +218,10 @@ describe("workflow actions store", () => {
     }
     status = "completed";
     reads.length = 0;
+    store.refreshRunsKeepingLoaded(ref);
+    await settle();
+    expect(reads).toEqual([]);
+    expect(store.getRuns(ref)).toHaveLength(1000);
     store.refreshRuns(ref);
     await settle();
     expect(reads).toEqual(["1", "2", "3", "4", "5", "6"]);

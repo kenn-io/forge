@@ -382,6 +382,32 @@ describe("ActionsPage", () => {
     expect(reads).toBe(2);
   });
 
+  it("stops polling after a failed read until Retry succeeds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      if (++reads === 2) return jsonResponse({ code: "rateLimited", detail: "Rate limited" }, 429);
+      const item = workflowRun("alpha", { status: "in_progress", conclusion: "" });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(2);
+
+    await fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByText("Workflow data may be stale.")).toBeNull());
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(4);
+  });
+
   it("re-reads the stored runs when the page is opened again", async () => {
     let reads = 0;
     const runs: MockRouteOverride = (request) => {

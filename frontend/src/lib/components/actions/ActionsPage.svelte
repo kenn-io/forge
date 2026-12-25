@@ -281,7 +281,7 @@
       untrack(() => {
         workflowActions.loadCatalog(ref);
         // Runs kept from an earlier visit may have changed since.
-        workflowActions.refreshRuns(ref);
+        workflowActions.refreshRunsKeepingLoaded(ref);
       });
       return events.subscribeWorkspaceEvents((event) => {
         if (event.type === "reconnect.stale") return workflowActions.refreshRuns(ref);
@@ -300,22 +300,14 @@
   function pollUnfinishedRuns(ref: WorkflowRepositoryRef | null): Attachment {
     return () => {
       if (!ref) return;
-      const poll = runtime.runCommand(
-        pollWhileVisible(
-          Effect.sync(() => {
-            // Never interrupt a slow read or an older page still loading.
-            const current = workflowActions.getSnapshot(ref);
-            if (current?.loading.runs || current?.runsPage.loadingMore) return;
-            workflowActions.refreshRuns(ref);
-          }),
-          "30 seconds",
-        ),
+      const poll = untrack(() => runtime.runCommand(
+        pollWhileVisible(Effect.sync(() => workflowActions.refreshRunsKeepingLoaded(ref)), "30 seconds"),
         {
           operation: "actions.runs.poll",
           safeContext: { surface: "actions" },
           onFailure: () => undefined,
         },
-      );
+      ));
       return () => poll.interrupt();
     };
   }
@@ -360,7 +352,7 @@
   class="actions-page"
   aria-label="Actions"
   {@attach loadSelectedCatalog(selectedRef)}
-  {@attach pollUnfinishedRuns(hasUnfinishedRun ? selectedRef : null)}
+  {@attach pollUnfinishedRuns(hasUnfinishedRun && !snapshot?.error ? selectedRef : null)}
 >
   <div class="actions-page__bar">
     <PageHeader title="Actions" size="small">

@@ -143,9 +143,10 @@ handled. See [Work through a worklist](workflows/worklists.md).
 3. Fill in any typed inputs and run the workflow.
 
 Recent runs show their status, jobs, and steps. While a run is unfinished, the
-list updates every 30 seconds. Older runs load as you scroll, and retryable
-failures offer **Retry**. Follow the provider link on a run to inspect its full
-logs. You can also start available workflows from a pull
+list updates every 30 seconds, until an update fails or you have loaded more
+than 300 runs. Older runs load as you scroll, and retryable failures offer
+**Retry**. Follow the provider link on a run to inspect its full logs. You can
+also start available workflows from a pull
 request's **Actions** menu. Open same-repository pull requests start from the
 head branch, whereas fork and merged pull requests start from the target
 branch.

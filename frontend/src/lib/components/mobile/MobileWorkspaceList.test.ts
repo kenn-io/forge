@@ -188,6 +188,36 @@ describe("MobileWorkspaceList", () => {
     expect(screen.queryByText("site · /business/site")).toBeNull();
   });
 
+  it("adds the machine when two of them hold the same local path", async () => {
+    const local = {
+      ...fixture,
+      item_type: "adhoc",
+      item_number: 0,
+      platform_host: "",
+      repo_owner: "",
+      repo_name: "site",
+      repo: undefined,
+      project_path: "/work/site",
+    };
+    const workspaces = [
+      { ...local, id: "ws-self", project_id: "p1" },
+      { ...local, id: "ws-builder", project_id: "p2", fleet_host_key: "builder", fleet_host_name: "Builder" },
+      { ...local, id: "ws-spare", project_id: "p3", fleet_host_key: "spare" },
+      { ...local, id: "ws-other", project_id: "p4", project_path: "/other/site" },
+    ];
+    mockGet.mockResolvedValue({ data: { hosts: [], workspaces } });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+    for (const name of [
+      "site · /work/site · This machine",
+      "site · /work/site · Builder",
+      "site · /work/site · spare",
+      "site · /other/site",
+    ]) {
+      expect(await screen.findByRole("heading", { name: new RegExp(`^${name}\\s*1$`) })).toBeTruthy();
+    }
+  });
+
   it("filters workspace rows by author and clears the selection", async () => {
     mockGet.mockResolvedValue({
       data: {

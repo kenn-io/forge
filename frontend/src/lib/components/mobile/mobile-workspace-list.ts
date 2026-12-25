@@ -1,4 +1,4 @@
-import { createRepoLabelFormatter, repoIdentityKey, type RepoLabelIdentity } from "../../utils/repo-label.js";
+import { createRepoLabelFormatter } from "../../utils/repo-label.js";
 import {
   isEmptySearchQuery,
   matchesSearchQuery,
@@ -6,6 +6,7 @@ import {
   type SearchTeamRosterLookup,
 } from "../../utils/search-query.js";
 import type { WorkspaceListItem } from "../terminal/workspace-list-schema.js";
+import { workspaceGroupKey, workspaceRepoIdentity } from "../terminal/workspace-repository.js";
 import {
   workspaceAgentStatePriority,
   workspaceAgentStateSortTime,
@@ -124,41 +125,30 @@ export function sortMobileWorkspaces(
   return [...workspaces].sort((left, right) => stamp(right) - stamp(left) || left.id.localeCompare(right.id));
 }
 
-function repositoryIdentity(workspace: WorkspaceListItem): RepoLabelIdentity {
-  return {
-    provider: workspace.repo?.provider ?? "",
-    platformHost: workspace.platform_host,
-    owner: workspace.repo_owner,
-    name: workspace.repo_name,
-    repoPath: workspace.repo?.repo_path,
-  };
-}
-
-function repositoryGroupKey(workspace: WorkspaceListItem): string {
-  return workspace.project_id
-    ? `project:${workspace.fleet_host_key ?? "self"}:${workspace.project_id}`
-    : repoIdentityKey(repositoryIdentity(workspace));
-}
-
 /**
  * Names local repositories, with the path when another repository has the same
- * name. Pass every workspace, not only the filtered ones, so a search does not
- * drop the path. Repositories from a provider get null.
+ * name, and the machine when that one also has the same path. Pass every
+ * workspace, not only the filtered ones, so a search does not shorten a name.
+ * Repositories from a provider get null.
  */
 export function createLocalRepositoryLabel(
   workspaces: readonly WorkspaceListItem[],
 ): (workspace: WorkspaceListItem) => string | null {
-  const keysByName = new Map<string, Set<string>>();
+  const withPath = (workspace: WorkspaceListItem) => `${workspace.repo_name} · ${workspace.project_path}`;
+  const keysByLabel = new Map<string, Set<string>>();
   for (const workspace of workspaces) {
-    const keys = keysByName.get(workspace.repo_name) ?? new Set();
-    keysByName.set(workspace.repo_name, keys.add(repositoryGroupKey(workspace)));
+    for (const label of [workspace.repo_name, withPath(workspace)]) {
+      const keys = keysByLabel.get(label) ?? new Set();
+      keysByLabel.set(label, keys.add(workspaceGroupKey(workspace)));
+    }
   }
+  const shared = (label: string) => (keysByLabel.get(label)?.size ?? 0) > 1;
   return (workspace) => {
     if (!workspace.project_id) return null;
-    const shared = (keysByName.get(workspace.repo_name)?.size ?? 0) > 1;
-    return shared && workspace.project_path
-      ? `${workspace.repo_name} · ${workspace.project_path}`
-      : workspace.repo_name;
+    if (!workspace.project_path || !shared(workspace.repo_name)) return workspace.repo_name;
+    const label = withPath(workspace);
+    if (!shared(label)) return label;
+    return `${label} · ${workspace.fleet_host_name?.trim() || workspace.fleet_host_key || "This machine"}`;
   };
 }
 
@@ -167,15 +157,15 @@ export function groupMobileWorkspaces(
   showOrgNames: boolean,
   localLabel = createLocalRepositoryLabel(workspaces),
 ): MobileWorkspaceGroup[] {
-  const formatter = createRepoLabelFormatter(workspaces.map(repositoryIdentity), { showOrgNames });
+  const formatter = createRepoLabelFormatter(workspaces.map(workspaceRepoIdentity), { showOrgNames });
   const groups = new Map<string, MobileWorkspaceGroup>();
   for (const workspace of workspaces) {
-    const key = repositoryGroupKey(workspace);
+    const key = workspaceGroupKey(workspace);
     const existing = groups.get(key);
     if (existing) {
       existing.items.push(workspace);
     } else {
-      const label = localLabel(workspace) ?? formatter.format(repositoryIdentity(workspace));
+      const label = localLabel(workspace) ?? formatter.format(workspaceRepoIdentity(workspace));
       groups.set(key, { key, label, items: [workspace] });
     }
   }

@@ -70,11 +70,7 @@
   import PullStatusTokens from "../shared/PullStatusTokens.svelte";
   import SidebarTitlePopover from "../sidebar/SidebarTitlePopover.svelte";
   import type { WorkspaceItemIdentity } from "../../workspace-inline.js";
-  import {
-    createRepoLabelFormatter,
-    repoIdentityKey,
-    type RepoLabelIdentity,
-  } from "../../utils/repo-label.js";
+  import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
   import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
@@ -131,6 +127,7 @@
   import { workspaceItemAccent, workspaceItemState, type WorkspaceItemState } from "./workspace-item-state.js";
   import { workspaceHoverDetails } from "./workspace-hover-details.js";
   import { workspacePullStatus } from "./workspace-pull-status.js";
+  import { workspaceGroupKey, workspaceRepoIdentity } from "./workspace-repository.js";
   import { isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
 
   type Workspace = WorkspaceListItem;
@@ -1048,20 +1045,6 @@
 
   function shortBranch(ref: string): string {
     return ref.replace(/^refs\/heads\//, "");
-  }
-
-  function workspaceRepoIdentity(ws: Workspace): RepoLabelIdentity {
-    return {
-      provider: ws.repo?.provider ?? "",
-      platformHost: ws.platform_host,
-      owner: ws.repo_owner,
-      name: ws.repo_name,
-      repoPath: ws.repo?.repo_path,
-    };
-  }
-
-  function workspaceGroupKey(ws: Workspace): string {
-    return ws.project_id ? `project:${ws.fleet_host_key ?? "self"}:${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
   }
 
   function workspaceRepoFilterIdentity(ws: Workspace): RepoFilterIdentity {

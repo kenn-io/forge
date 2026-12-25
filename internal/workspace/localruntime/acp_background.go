@@ -82,10 +82,9 @@ func backgroundTaskID(meta map[string]any) string {
 	return id
 }
 
-// acpWakeupSlack is how far from its due time a wake-up may still be about to
-// run: Claude fires some early, and the turn it starts takes a while to send
-// output. It must stay under acpOwnerIdleTimeout, so that a wake-up dropped for
-// an unrelated turn just before it still runs before the chat can park.
+// acpWakeupSlack is how long past its due time a wake-up still counts, so the
+// turn it starts has time to send output. No turn removes a wake-up: Claude
+// also starts turns for other reasons, such as a background command ending.
 const acpWakeupSlack = 5 * time.Minute
 
 // trackWakeupLocked follows Claude's scheduled prompts through its tool
@@ -132,7 +131,7 @@ func (a *ACP) setWakeupLocked(id string, due time.Time) {
 	a.wakeups[id] = due
 }
 
-// expireWakeupsLocked drops the wake-ups that can no longer run and publishes
+// expireWakeupsLocked drops the wake-ups past their time and publishes
 // the change, so an open chat stops reading as working.
 func (a *ACP) expireWakeupsLocked(now time.Time) {
 	count := len(a.wakeups)
@@ -151,17 +150,6 @@ func (a *ACP) expireWakeupsLocked(now time.Time) {
 func (a *ACP) agentOutputLocked() *ACPTurn {
 	if !a.state.Busy && a.reportsTurnCost && !a.agentTurn {
 		a.agentTurn = true
-		// This turn may be a wake-up that was due about now. A turn runs one
-		// wake-up, so only the earliest goes.
-		next, found := "", false
-		for id, due := range a.wakeups {
-			if time.Until(due).Abs() < acpWakeupSlack && (!found || due.Before(a.wakeups[next])) {
-				next, found = id, true
-			}
-		}
-		if found {
-			delete(a.wakeups, next)
-		}
 		a.changedLocked()
 		if a.promptIndex == nil && !a.takeoverPending {
 			return &ACPTurn{}

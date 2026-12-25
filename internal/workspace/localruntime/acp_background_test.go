@@ -333,9 +333,35 @@ func TestACPWaitsForAScheduledWakeupUntilItRuns(t *testing.T) {
 
 		acpText(t, agent, "CI passed.")
 		acpTurnCost(t, agent)
+		advance(acpWakeupSlack)
+		agent.parkIfIdle(time.Now(), acpOwnerIdleTimeout)
 		assert.False(t, publishedACPState(t, agent).Background)
 		assert.Equal(t, agentactivity.StateDone, acpActivity(agent))
 		assert.True(t, acpParkable(agent))
+	})
+}
+
+func TestACPKeepsAWakeupThroughAnUnrelatedTurnJustBeforeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, peer := newScriptedACP(t)
+		agent.loadSession = true
+		agent.recordPath = filepath.Join(t.TempDir(), "chat.json")
+		require.NoError(t, agent.Prompt("build, and check CI in 40 minutes", ACPSender{Kind: ACPSenderUser}))
+		acpTerminalCall(t, agent, "build")
+		acpBackgrounded(t, agent, "build")
+		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(40 * time.Minute)})
+		acpTurnCost(t, agent)
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+
+		advance(36 * time.Minute)
+		acpTerminalExit(t, agent, "build")
+		acpText(t, agent, "Build finished.")
+		acpTurnCost(t, agent)
+		advance(time.Minute)
+
+		assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
+		assert.False(t, acpParkable(agent), "parking would drop the wake-up")
 	})
 }
 
@@ -393,21 +419,8 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 		{"a recurring job past twice its age", []func(*testing.T, *ACP){cron(true), after(49 * time.Hour)}, false},
 		{"a recurring job first run after twice its age", []func(*testing.T, *ACP){job("job", 72*time.Hour, 24*time.Hour, true), after(60 * time.Hour)}, true},
 		{"a recurring job with no end", []func(*testing.T, *ACP){job("job", time.Hour, 0, true), after(30 * 24 * time.Hour), turn}, true},
-		{
-			"the later of two close wake-ups",
-			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 64*time.Minute, 0, false), after(time.Hour), turn},
-			true,
-		},
-		{
-			"both close wake-ups run",
-			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 64*time.Minute, 0, false), after(time.Hour), turn, after(4 * time.Minute), turn},
-			false,
-		},
-		{
-			"a wake-up that ran after one that never did",
-			[]func(*testing.T, *ACP){job("a", time.Hour, 0, false), job("b", 2*time.Hour, 0, false), after(2 * time.Hour), turn},
-			false,
-		},
+		{"a one-shot job that just ran", []func(*testing.T, *ACP){cron(false), after(time.Hour), turn}, true},
+		{"a one-shot job that ran, past the slack", []func(*testing.T, *ACP){cron(false), after(time.Hour), turn, after(acpWakeupSlack)}, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

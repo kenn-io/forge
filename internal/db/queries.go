@@ -47,8 +47,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	args := make([]any, 0, len(terms))
 	for _, term := range terms {
-		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
-		args = append(args, term)
+		contains, value := searchTermSQL(term)
+		parts = append(parts, contains(column))
+		args = append(args, value)
 	}
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }

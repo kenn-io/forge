@@ -251,10 +251,15 @@ func TestNotificationSearchMatchesPunctuationLiterally(t *testing.T) {
 		{"11", "Reduce build-time by 500 ms"},
 		{"12", "Update docs"},
 		{"13", `Escape C:\tmp paths`},
+		{"14", "Straße closure"},
+		{"15", "Ship the parser"},
 	}
 	for i, thread := range threads {
 		n := notificationFixture(thread.id, "mention", baseTime().Add(time.Duration(i)*time.Minute))
 		n.SubjectTitle = thread.title
+		if thread.id == "15" {
+			n.ItemAuthor = "Müller"
+		}
 		require.NoError(t, d.UpsertNotifications(t.Context(), []Notification{n}))
 	}
 
@@ -270,6 +275,8 @@ func TestNotificationSearchMatchesPunctuationLiterally(t *testing.T) {
 		{`\`, []string{"13"}},
 		{"500 ms", []string{"11"}},
 		{"reduce", []string{"11", "10"}},
+		{"strasse", []string{"14"}},
+		{"muller", []string{"15"}},
 	} {
 		t.Run(tc.search, func(t *testing.T) {
 			t.Parallel()

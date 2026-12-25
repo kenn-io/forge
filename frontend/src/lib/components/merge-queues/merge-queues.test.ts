@@ -110,6 +110,11 @@ describe("filterMergeQueuePulls", () => {
     expect(numbers(filterMergeQueuePulls(pulls, { ...none, query: "caching hubot" }))).toEqual([]);
   });
 
+  it("finds an accented author typed with plain letters", () => {
+    const accented = [mkPR("acme/api", 4, { AuthorDisplayName: "Müller", ...entry(1, "2026-07-10T15:00:00Z") })];
+    expect(numbers(filterMergeQueuePulls(accented, { ...none, query: "muller" }))).toEqual([4]);
+  });
+
   it("keeps only the chosen statuses and authors", () => {
     expect(pulls.map(mergeQueueStatusKey)).toEqual(["queued", "queued", "removed"]);
     expect(numbers(filterMergeQueuePulls(pulls, { ...none, statuses: ["removed"] }))).toEqual([3]);

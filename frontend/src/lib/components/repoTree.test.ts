@@ -9,6 +9,7 @@ import {
   type RepoTreeOption,
   type VisibleRow,
 } from "./repoTree.js";
+import { textMatchExamples } from "../../test/textMatchExamples.js";
 
 function opt(platformHost: string, repoPath: string, provider = "github"): RepoTreeOption {
   const segments = repoPath.split("/");
@@ -370,5 +371,14 @@ describe("selection helpers", () => {
       "github|github.com/acme/api",
       "github|github.com/acme/web",
     ]);
+  });
+});
+
+describe("visibleRows text matching", () => {
+  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
+    // Only the repository name carries letters, so nothing else in the row can match.
+    const tree = buildRepoTree([{ value: `_/0/${text}`, owner: "0", name: text, provider: "_", platformHost: "_" }]);
+    const rows = visibleRows(tree, { isCollapsed: () => false, query });
+    expect(rows.some((row) => row.node.kind === "repo")).toBe(match);
   });
 });

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // Hard limits enforced by the body scanner. Constants so tests can
@@ -59,8 +59,8 @@ type BodyHit struct {
 // indicates a recoverable per-file condition (oversize, token-too-long)
 // that callers should surface to the user.
 //
-// foldedQuery MUST already be folded with foldCase - scanBody does the
-// case-folding on the file side only.
+// foldedQuery MUST already be folded with textmatch.Fold - scanBody does the
+// folding on the file side only.
 func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
 	if foldedQuery == "" {
 		return BodyHit{}, "", nil
@@ -90,7 +90,7 @@ func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if !containsFold(text, foldedQuery) {
+		if !strings.Contains(textmatch.Fold(text), foldedQuery) {
 			continue
 		}
 		matched++
@@ -110,25 +110,6 @@ func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
 	}
 	first.Score = min(matched*10, MaxScoreCap)
 	return first, "", nil
-}
-
-// foldCase folds text for case-insensitive comparison, one character at a time, so σ equals ς
-// and ß equals ss. Unicode folding alone turns İ into i plus a combining dot, which "istanbul"
-// would not match, so text is lowercased first. For ASCII, lowercasing is all folding does.
-func foldCase(text string) string {
-	if isASCII(text) {
-		return strings.ToLower(text)
-	}
-	return cases.Fold().String(strings.ToLower(text))
-}
-
-func isASCII(text string) bool {
-	return strings.IndexFunc(text, func(r rune) bool { return r >= utf8.RuneSelf }) < 0
-}
-
-// containsFold reports whether text contains foldedQuery, case-insensitively.
-func containsFold(text, foldedQuery string) bool {
-	return strings.Contains(foldCase(text), foldedQuery)
 }
 
 // buildSnippet produces a code-point-windowed view of text centered on
@@ -164,47 +145,21 @@ func buildSnippet(text, foldedQuery string) BodySnippet {
 	return BodySnippet{Text: snipText, Matches: adjusted}
 }
 
-// findRuneMatches returns the positions in text whose folded form contains
-// foldedQuery. Offsets are code-point indices, not byte indices, so the
-// frontend doesn't have to deal with Go's mixed byte/rune model. A character
-// that folds to several is marked whole when the match covers part of it.
+// findRuneMatches returns the positions in text that match foldedQuery. Offsets
+// are code-point indices, not byte indices, so the frontend doesn't have to deal
+// with Go's mixed byte/rune model. A letter is marked whole when the match covers
+// part of it.
 func findRuneMatches(text, foldedQuery string) []SnippetRange {
-	if foldedQuery == "" {
-		return nil
-	}
-	folded := foldCase(text)
-	// source[i] is the code point of text that byte i of folded came from. In ASCII text it is
-	// i itself, so source stays nil.
-	var source []int
-	if !isASCII(text) {
-		source = make([]int, 0, len(folded))
-		for i, r := range []rune(text) {
-			for range len(foldCase(string(r))) {
-				source = append(source, i)
-			}
-		}
-	}
-	codePoint := func(i int) int {
-		if source == nil {
-			return i
-		}
-		return source[i]
-	}
 	var out []SnippetRange
-	at := 0
+	at, runes := 0, 0
 	for {
-		offset := strings.Index(folded[at:], foldedQuery)
-		if offset < 0 {
+		start, end, _ := textmatch.Find(text[at:], foldedQuery, true)
+		if start < 0 {
 			return out
 		}
-		start := codePoint(at + offset)
-		at += offset + len(foldedQuery)
-		end := codePoint(at-1) + 1
-		if n := len(out); n > 0 && start < out[n-1].End {
-			// Both matches cover part of the same character.
-			out[n-1].End = end
-			continue
-		}
-		out = append(out, SnippetRange{Start: start, End: end})
+		first := runes + utf8.RuneCountInString(text[at:at+start])
+		runes = first + utf8.RuneCountInString(text[at+start:at+end])
+		out = append(out, SnippetRange{Start: first, End: runes})
+		at += end
 	}
 }

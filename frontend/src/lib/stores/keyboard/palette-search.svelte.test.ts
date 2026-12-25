@@ -14,6 +14,7 @@ import {
 } from "./palette-search.svelte.js";
 import type { Action } from "./types.js";
 import type { ActivitySubject, Issue, PullRequest } from "../../api/types.js";
+import { textMatchExamples } from "../../../test/textMatchExamples.js";
 
 const noop = (): void => {};
 const trueWhen = (): boolean => true;
@@ -139,6 +140,10 @@ describe("parsePaletteQuery", () => {
 });
 
 describe("scorePaletteText", () => {
+  it.each(textMatchExamples)("finds $query in $text without fuzzy matching: $match", ({ query, text, match }) => {
+    expect(scorePaletteText(text, query, { allowFuzzy: false }) > 0).toBe(match);
+  });
+
   it("ranks exact > prefix > word boundary > mid-word > fuzzy subsequence", () => {
     const exact = scorePaletteText("Settings", "settings");
     const prefix = scorePaletteText("Settings page", "settings");

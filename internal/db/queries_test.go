@@ -4404,9 +4404,9 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 1"},
 		},
 		{
-			name:  "accented letters ignore case",
+			name:  "accents and case are ignored",
 			items: []item{{"pull", 1, "Repair CAFÉ export"}, {"pull", 2, "Repair cafe export"}}, query: "café",
-			want: []string{"pull 1"},
+			want: []string{"pull 2", "pull 1"},
 		},
 	}
 	for _, tt := range tests {

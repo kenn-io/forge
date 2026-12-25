@@ -137,6 +137,11 @@ describe("repo import selection helpers", () => {
     expect(filterRows(rows, "", "unselected", selected).map((row) => row.name)).toEqual(["api", "empty"]);
   });
 
+  it("finds an accented description typed with plain letters", () => {
+    const accented = [{ ...rows[0]!, description: "Müller tools" }];
+    expect(filterRows(accented, "muller", "all")).toHaveLength(1);
+  });
+
   it("filters private repositories and forks independently", () => {
     expect(filterRows(rows, "", "all", new Set(), { hidePrivate: true }).map((row) => row.name)).toEqual([
       "worker",

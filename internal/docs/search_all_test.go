@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
 func newCrossFolderRegistry(t *testing.T) *Registry {
@@ -235,6 +237,32 @@ func TestSearchFindsGreekWordEndingInEitherSigma(t *testing.T) {
 	}
 }
 
+func TestSearchFollowsTextMatchExamples(t *testing.T) {
+	for _, example := range textmatchtest.Examples() {
+		t.Run(fmt.Sprintf("%+q in %+q", example.Query, example.Text), func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			byName, byBody := t.TempDir(), t.TempDir()
+			require.NoError(os.WriteFile(filepath.Join(byName, example.Text+".md"), nil, 0o644))
+			require.NoError(os.WriteFile(filepath.Join(byBody, "_.md"), []byte(example.Text+"\n"), 0o644))
+			r := NewRegistry([]config.DocFolder{
+				{ID: "names", Name: "Names", Path: byName},
+				{ID: "bodies", Name: "Bodies", Path: byBody},
+			})
+
+			names, err := r.Search("names", example.Query, 0)
+			require.NoError(err)
+			assert.Equal(example.Match, len(names) == 1, "file name")
+
+			all, err := r.SearchAll(t.Context(), example.Query, 10)
+			require.NoError(err)
+			assert.Equal(example.Match, slices.ContainsFunc(all.Hits, func(hit CrossFolderHit) bool {
+				return hit.Folder == "bodies" && hit.Snippet != nil && len(hit.Snippet.Matches) > 0
+			}), "body")
+		})
+	}
+}
+
 func TestSearchAllHighlightsCharactersThatFoldToAnotherLength(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -249,7 +277,9 @@ func TestSearchAllHighlightsCharactersThatFoldToAnotherLength(t *testing.T) {
 		{"dotted capital I before the match", "İİ budget", "BUDGET", []SnippetRange{{Start: 3, End: 9}}},
 		{"combining accent before the match", "cafe\u0301 budget", "budget", []SnippetRange{{Start: 6, End: 12}}},
 		{"combining accent inside the match", "un CAFE\u0301 noir", "cafe\u0301", []SnippetRange{{Start: 3, End: 8}}},
-		{"overlapping matches in a sharp s join", "sßs", "ss", []SnippetRange{{Start: 0, End: 3}}},
+		{"match resumes after a whole sharp s", "sßs", "ss", []SnippetRange{{Start: 0, End: 2}}},
+		{"plain letters mark an accented word", "un caf\u00e9 noir", "cafe", []SnippetRange{{Start: 3, End: 7}}},
+		{"plain letters mark a decomposed accent", "un cafe\u0301 noir", "cafe", []SnippetRange{{Start: 3, End: 8}}},
 		{"plain letters find every match", "Budget, BUDGET", "budget", []SnippetRange{{Start: 0, End: 6}, {Start: 8, End: 14}}},
 		{"adjacent matches stay separate", "ΣςσΣ", "σς", []SnippetRange{{Start: 0, End: 2}, {Start: 2, End: 4}}},
 	}

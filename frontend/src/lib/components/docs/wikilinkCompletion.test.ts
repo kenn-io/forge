@@ -68,6 +68,12 @@ describe("buildWikilinkCompletionSource", () => {
     expect(labels).toContain("Projects/Alpha");
   });
 
+  test("finds an accented doc typed with plain letters", () => {
+    const accented = buildFolderIndex(dir("", "", [file("Müller.md"), file("Beta.md")]));
+    const result = buildWikilinkCompletionSource(() => accented)(makeContext("[[muller"));
+    expect(result!.options.map((o) => o.label)).toEqual(["Müller"]);
+  });
+
   test("returns null when the line lacks `[[`", () => {
     expect(source(makeContext("plain text"))).toBeNull();
   });

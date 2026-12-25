@@ -73,6 +73,23 @@ describe("UserPicker", () => {
     expect(screen.getByRole("menuitemcheckbox", { name: /alice/i })).toBeTruthy();
   });
 
+  it("finds an accented user typed with plain letters", async () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["Müller", "bob"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    await fireEvent.input(screen.getByLabelText("Filter users"), { target: { value: "muller" } });
+
+    expect(screen.queryByRole("menuitemcheckbox", { name: /bob/i })).toBeNull();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Müller/ })).toBeTruthy();
+  });
+
   it("dedupes selected users that also appear as candidates", () => {
     render(UserPicker, {
       props: {

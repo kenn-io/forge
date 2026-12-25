@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { textMatchExamples } from "../../test/textMatchExamples.js";
 import {
   matchesSearchQuery,
   parseSearchQuery,
@@ -176,5 +177,13 @@ describe("searchQueryHighlights", () => {
       { kind: "operator", text: "NOT" },
       { kind: "team", text: "@acme/bots" },
     ]);
+  });
+});
+
+describe("matchesSearchQuery text matching", () => {
+  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
+    // Built directly, because a typed lone "!" negates instead of searching.
+    const search = { include: [query], exclude: [], includeTeams: [], excludeTeams: [] };
+    expect(matchesSearchQuery(search, [text])).toBe(match);
   });
 });

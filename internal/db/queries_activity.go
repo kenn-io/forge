@@ -1761,10 +1761,6 @@ func DecodeCursor(cursor string) (
 	return time.Unix(seconds, nanoseconds).UTC(), parts[2], sourceID, nil
 }
 
-func lowerLikePattern(term string) string {
-	return "%" + strings.ToLower(term) + "%"
-}
-
 // The cached author records original authorship even when the actor is a committer.
 func activityCommitAuthorSQL(alias string) string {
 	return "NULLIF(" + alias + ".commit_author, '')"

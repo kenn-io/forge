@@ -197,7 +197,7 @@ function restrictDocsHtml(root: HTMLElement, imageToken: string): void {
 // so heading IDs cross it as data attributes. Restored in place, since the
 // outline reads a heading's ID as its first attribute.
 function restoreHeadingIDs(html: string): string {
-  return html.replace(/(<h[1-6]\s(?:[^<>]*?\s)?)data-heading-id(?==)/g, "$1id");
+  return html.replace(/(<h[1-6]\s(?:(?:[^<>"']|"[^"]*"|'[^']*')*?\s)?)data-heading-id(?==)/g, "$1id");
 }
 
 function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEvent): void {
@@ -451,7 +451,8 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
     checkbox: () => "",
     // The source is drawn as written, not as kit-ui's literal text for unknown
     // tags, and heading IDs written in it are carried like generated ones.
-    html: (token) => token.raw.replace(/(<h[1-6]\s(?:[^<>]*?\s)?)id(?=\s*=)/gi, "$1data-heading-id"),
+    html: (token) =>
+      token.raw.replace(/(<h[1-6]\s(?:(?:[^<>"']|"[^"]*"|'[^']*')*?\s)?)id(?=\s*=)/gi, "$1data-heading-id"),
     link(token) {
       const inner = this.parser.parseInline(token.tokens ?? []);
       const href = token.href ?? "";

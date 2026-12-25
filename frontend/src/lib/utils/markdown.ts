@@ -256,7 +256,7 @@ function forgeRender(
     // both forms stay inside kenn-forge instead of opening the provider site.
     link(token) {
       const ref = repo ? parseProviderItemURL(token.href, repo) : null;
-      if (!ref) return false;
+      if (!ref) return /^kenn:/i.test(token.href) ? this.parser.parseInline(token.tokens) : false;
       const text = this.parser.parseInline(token.tokens);
       return `<a ${itemReferenceAnchorAttributes(ref)}>${text}</a>`;
     },

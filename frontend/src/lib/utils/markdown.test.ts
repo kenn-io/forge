@@ -10,6 +10,15 @@ import {
   type RepoContext,
 } from "./markdown.js";
 
+describe("renderMarkdown kenn addresses", () => {
+  it.each(["See kenn://notes/abc.", "[note](kenn://notes/abc)"])("stay unlinked: %s", async (source) => {
+    const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+
+    expect(await renderMarkdown(source, repo)).not.toContain("<a");
+    expect(renderMarkdownSync(source, repo)).not.toContain("<a");
+  });
+});
+
 describe("renderMarkdown task lists", () => {
   it.each([
     ["gitea", "group/project/issues/42", "/attachments/u1"],

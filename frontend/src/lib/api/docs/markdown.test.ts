@@ -90,6 +90,13 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('<h2 id="links" class="a">Links</h2>');
   });
 
+  test.each(['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo data-heading-id=bar">Links</h2>'])(
+    "leaves quoted attribute text alone: %s",
+    (source) => {
+      expect(renderDocsMarkdown(source, baseOptions)).toContain(source);
+    },
+  );
+
   test("renders a GitHub note as a callout", () => {
     const html = renderDocsMarkdown("> [!NOTE]\n> Read this first.", baseOptions);
     expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');

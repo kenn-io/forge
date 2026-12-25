@@ -73623,6 +73623,7 @@ type HookEvent struct {
 	BackgroundTasks      *any            `json:"background_tasks,omitempty"`
 	Cwd                  string          `json:"cwd"`
 	HookEventName        string          `json:"hook_event_name"`
+	Message              *string         `json:"message,omitempty"`
 	NotificationType     *string         `json:"notification_type,omitempty"`
 	Reason               *string         `json:"reason,omitempty"`
 	SessionCrons         *any            `json:"session_crons,omitempty"`
@@ -73687,6 +73688,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("error reading 'hook_event_name': %w", err)
 		}
 		delete(object, "hook_event_name")
+	}
+	if raw, found := object["message"]; found {
+		if err := json.Unmarshal(raw, &h.Message); err != nil {
+			return fmt.Errorf("error reading 'message': %w", err)
+		}
+		delete(object, "message")
 	}
 	if raw, found := object["notification_type"]; found {
 		if err := json.Unmarshal(raw, &h.NotificationType); err != nil {
@@ -73783,6 +73790,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'hook_event_name': %w", err)
 	}
 
+	if h.Message != nil {
+		object["message"], err = json.Marshal(h.Message)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'message': %w", err)
+		}
+	}
 	if h.NotificationType != nil {
 		object["notification_type"], err = json.Marshal(h.NotificationType)
 		if err != nil {

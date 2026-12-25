@@ -323,7 +323,7 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		}, want}
 	}
 	notice := func(want State) step {
-		return step{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"}, want}
+		return step{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"}, want}
 	}
 	background := step{map[string]any{
 		"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}},
@@ -374,6 +374,20 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"the main agent asks first": {
 			prompt, main("PermissionRequest", StateApproval), notice(StateApproval),
 			sub("PermissionRequest", "lint", StateApproval), sub("PostToolUse", "lint", StateApproval),
+		},
+		"network": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+			sub("PostToolUse", "lint", StateApproval),
+		},
+		"network, first answered before its notice": {
+			prompt, sub("PermissionRequest", "lint", StateWorking),
+			{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
+			sub("PostToolUse", "lint", StateApproval),
+		},
+		"interrupted": {
+			prompt, main("Interrupt", StateDone), sub("PermissionRequest", "lint", StateDone), notice(StateApproval),
+			sub("PostToolUse", "lint", StateWaiting), main("Stop", StateDone),
 		},
 		"the main agent asks second": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),

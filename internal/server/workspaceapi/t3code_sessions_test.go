@@ -401,7 +401,7 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 		state agentactivity.State
 	}{
 		{map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"}, agentactivity.StateWorking},
-		{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"}, agentactivity.StateApproval},
+		{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"}, agentactivity.StateApproval},
 		{map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}, agentactivity.StateWorking},
 	} {
 		step.hook["session_id"], step.hook["cwd"] = "claude-sub-1", f.worktree

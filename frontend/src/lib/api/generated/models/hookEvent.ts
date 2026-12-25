@@ -9,6 +9,7 @@ export interface HookEvent {
   background_tasks?: unknown;
   cwd: string;
   hook_event_name: string;
+  message?: string;
   notification_type?: string;
   reason?: string;
   session_crons?: unknown;

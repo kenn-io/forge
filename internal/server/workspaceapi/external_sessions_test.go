@@ -322,7 +322,7 @@ func TestAdoptedSessionSubagentApprovalKeepsSavedSession(t *testing.T) {
 	}
 	f.hookWith(t, "claude", "session-1", "PermissionRequest", subagent, runningAgentHeaders())
 	f.hookWith(t, "claude", "session-1", "Notification",
-		map[string]any{"notification_type": "permission_prompt"}, runningAgentHeaders())
+		map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission"}, runningAgentHeaders())
 	assert.Equal(t, agentactivity.StateApproval, state())
 	f.hookWith(t, "claude", "session-1", "PostToolUse", subagent, runningAgentHeaders())
 	assert.Equal(t, agentactivity.StateWorking, state())

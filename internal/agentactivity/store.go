@@ -80,6 +80,7 @@ type HookEvent struct {
 	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
 	NotificationType string         `json:"notification_type,omitempty"`
 	AgentID          string         `json:"agent_id,omitempty"`
+	Message          string         `json:"message,omitempty"`
 	// Source is how a SessionStart session began: startup, resume, clear, compact or fork.
 	Source string `json:"source,omitempty"`
 	// Reason is why a SessionEnd session ended, as the agent names it. Claude
@@ -200,7 +201,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		report.keepOpenRequests(previous, hook.HookEventName, hook.NotificationType)
+		report.keepOpenRequests(previous, hook)
 		report.UpdatedAt = s.now().UTC()
 		if ok {
 			if hook.HookEventName != "Stop" {
@@ -220,14 +221,16 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 
 // keepOpenRequests carries previous's open subagent requests into r, the main
 // agent's next report. They survive the notice announcing one, any other hook
-// that leaves the state alone, and a move between working and waiting, which
-// also becomes the state to restore. The main agent's own request drops them,
-// so a subagent's result can't clear it.
-func (r *Report) keepOpenRequests(previous Report, event, notification string) {
+// but a notice that leaves the state alone, and a move between working and
+// waiting, which also becomes the state to restore. The main agent's own
+// request and any other notice, such as a network prompt, drop them, so a
+// subagent's result can't clear those.
+func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
 	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
-	if moved || event == "Notification" && notification == "permission_prompt" ||
-		r.State == previous.State && event != "PermissionRequest" {
+	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
+	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
+	if moved || announced || unchanged {
 		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
 	}
 	if moved {
@@ -257,6 +260,9 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 	if hook.HookEventName == "PermissionRequest" {
 		if len(report.OpenRequests) == 0 {
 			report.ResumeState = report.State
+			if report.State == StateDone {
+				report.ResumeState = StateWaiting
+			}
 		}
 		report.OpenRequests = append(report.OpenRequests, key)
 	} else {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	gh "github.com/google/go-github/v93/github"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1306,18 +1307,43 @@ func TestRootUnknownCommandDoesNotStartServer(t *testing.T) {
 	require.False(started)
 }
 
-func TestRootGitHubAppRejectsUnknownSubcommand(t *testing.T) {
-	cmd := newRootCommand(cliOptions{
-		Stdin:     strings.NewReader(""),
-		Stdout:    io.Discard,
-		Stderr:    io.Discard,
-		RunServer: func(serve.Options) error { return errors.New("serve should not start") },
+func TestRootRefusesWordsNoCommandTakes(t *testing.T) {
+	newCommand := func() *cobra.Command {
+		return newRootCommand(cliOptions{
+			Stdin:     strings.NewReader(""),
+			Stdout:    io.Discard,
+			Stderr:    io.Discard,
+			RunServer: func(serve.Options) error { return errors.New("serve should not start") },
+		})
+	}
+	for _, args := range [][]string{
+		{"agent", "stup"},
+		{"agent-hook", "instal"},
+		{"config", "raed", "host"},
+		{"devbox", "brokr"},
+		{"embeddings", "lcoal"},
+		{"github-app", "creat"},
+		{"quickstart", "pulls"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			cmd := newCommand()
+			cmd.SetArgs(args)
+
+			require.ErrorContains(t, cmd.Execute(), fmt.Sprintf("unknown command %q", args[1]))
+		})
+	}
+	t.Run("group help skips flag checks", func(t *testing.T) {
+		cmd := newCommand()
+		cmd.SetArgs([]string{"config", "--server", "http://127.0.0.1:1"})
+
+		require.NoError(t, cmd.Execute())
 	})
-	cmd.SetArgs([]string{"github-app", "creat"})
+	t.Run("gh keeps its arguments", func(t *testing.T) {
+		gh, args, err := newCommand().Find([]string{"gh", "pr", "view", "1"})
 
-	err := cmd.Execute()
-
-	require.ErrorContains(t, err, `unknown command "creat"`)
+		require.NoError(t, err)
+		require.NoError(t, gh.ValidateArgs(args))
+	})
 }
 
 func TestRootNestedHelpExposesCommandFlags(t *testing.T) {

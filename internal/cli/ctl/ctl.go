@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/apiclient/generated"
 	configpkg "go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/daemonclient"
+	"go.kenn.io/kit/cliargs"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -206,7 +207,8 @@ func installControlFlagValidation(root *cobra.Command) {
 	previous := root.PersistentPreRun
 	root.PersistentPreRun = nil
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		if !isControlCommand(cmd) {
+		// A command group printing its help has no flags to check.
+		if cmd.Annotations[cliargs.HelpOnlyAnnotation] != "true" && !isControlCommand(cmd) {
 			for _, name := range []string{"server", "output", "timeout"} {
 				if root.PersistentFlags().Changed(name) {
 					return fmt.Errorf("--%s can only be used with API control commands", name)

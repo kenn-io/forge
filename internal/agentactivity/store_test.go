@@ -351,6 +351,14 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			main("PreToolUse", StateWorking), main("PostToolUse", StateWorking),
 			notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
 		},
+		"the main agent stops on background work before the notice": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), background,
+			notice(StateApproval), sub("PostToolUse", "lint", StateWaiting),
+		},
+		"the main agent resumes before the notice": {
+			prompt, background, sub("PermissionRequest", "lint", StateWaiting), main("PreToolUse", StateWorking),
+			notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+		},
 		"the main agent acts after a denial": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			main("PostToolUse", StateWorking), sub("PostToolUse", "lint", StateWorking),

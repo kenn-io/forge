@@ -200,13 +200,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		// Open subagent requests survive the notice announcing one, and any
-		// other hook that leaves the state alone. The main agent's own request
-		// drops them, so a subagent's result can't clear it.
-		if hook.HookEventName == "Notification" && hook.NotificationType == "permission_prompt" ||
-			report.State == previous.State && hook.HookEventName != "PermissionRequest" {
-			report.OpenRequests, report.ResumeState = previous.OpenRequests, previous.ResumeState
-		}
+		report.keepOpenRequests(previous, hook.HookEventName, hook.NotificationType)
 		report.UpdatedAt = s.now().UTC()
 		if ok {
 			if hook.HookEventName != "Stop" {
@@ -222,6 +216,23 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return s.writeReport(report, previous.State)
 	}
 	return nil
+}
+
+// keepOpenRequests carries previous's open subagent requests into r, the main
+// agent's next report. They survive the notice announcing one, any other hook
+// that leaves the state alone, and a move between working and waiting, which
+// also becomes the state to restore. The main agent's own request drops them,
+// so a subagent's result can't clear it.
+func (r *Report) keepOpenRequests(previous Report, event, notification string) {
+	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
+	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
+	if moved || event == "Notification" && notification == "permission_prompt" ||
+		r.State == previous.State && event != "PermissionRequest" {
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
+	}
+	if moved {
+		r.ResumeState = r.State
+	}
 }
 
 // trackSubagentRequest records a subagent's permission request and, once every

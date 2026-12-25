@@ -34,6 +34,11 @@ export class LocalRepositories {
         onSuccess: ({ repositories, home_dir, searched_dirs }) => {
           this.homeDir = home_dir;
           this.searchedDirs = searched_dirs;
+          // Paths added while the scan ran could not expand "~" yet.
+          for (const row of this.rows.splice(0)) {
+            row.path = this.normalize(row.path);
+            if (!this.rows.some((item) => item.path === row.path)) this.rows.push(row);
+          }
           for (const repo of repositories) {
             const existing = this.rows.find((row) => row.path === repo.local_path);
             if (existing) {
@@ -55,8 +60,14 @@ export class LocalRepositories {
     );
   }
 
+  normalize(path: string) {
+    const typed = normalizeRepositoryPath(path);
+    const home = this.homeDir.replace(/[\\/]+$/, "");
+    return home ? typed.replace(/^~(?=$|[\\/])/, () => home) : typed;
+  }
+
   add(path: string) {
-    path = normalizeRepositoryPath(path);
+    path = this.normalize(path);
     if (!path || this.busy) return;
     const existing = this.rows.find((row) => row.path === path);
     if (existing) existing.checked = true;

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +24,7 @@ type programSettings struct {
 	ServeGatePath     string
 	ReadinessGatePath string
 	ShutdownDelay     string
+	StartTimeout      string
 }
 
 const programSettingsSuffix = ".test-settings.json"
@@ -98,5 +100,11 @@ func applyProgramSettings() bool {
 	runtimeServeGatePath = settings.ServeGatePath
 	backgroundReadinessGatePath = settings.ReadinessGatePath
 	runtimeShutdownDelay = settings.ShutdownDelay
+	if settings.StartTimeout != "" {
+		backgroundStartTimeout, err = time.ParseDuration(settings.StartTimeout)
+		if err != nil {
+			panic(err)
+		}
+	}
 	return true
 }

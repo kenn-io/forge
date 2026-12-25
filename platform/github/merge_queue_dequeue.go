@@ -49,10 +49,10 @@ func (c *Client) DequeuePullRequest(ctx context.Context, owner, repo string, num
 		return fmt.Errorf("reading the node ID of %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if len(state.Errors) > 0 {
-		return fmt.Errorf(
-			"reading the node ID of %s/%s#%d: %s",
+		return c.graphQLProblem(state.Errors, "merge_queue_mutation", fmt.Errorf(
+			"reading the node ID of %s/%s#%d: %w",
 			owner, repo, number, joinGraphQLErrorMessages(state.Errors),
-		)
+		))
 	}
 	if state.Data.Repository == nil || state.Data.Repository.PullRequest == nil ||
 		state.Data.Repository.PullRequest.ID == "" {
@@ -75,18 +75,10 @@ func (c *Client) DequeuePullRequest(ctx context.Context, owner, repo string, num
 		return nil
 	}
 	if len(result.Errors) > 0 {
-		err := fmt.Errorf(
-			"removing %s/%s#%d from the merge queue: %s",
+		return c.graphQLProblem(result.Errors, "merge_queue_mutation", fmt.Errorf(
+			"removing %s/%s#%d from the merge queue: %w",
 			owner, repo, number, joinGraphQLErrorMessages(result.Errors),
-		)
-		if !graphQLRefusal(result.Errors) {
-			return err
-		}
-		return &platform.Error{
-			Code: platform.ErrCodeConflict, Provider: platform.KindGitHub,
-			PlatformHost: c.platformHost, Capability: "merge_queue_mutation",
-			Err: err,
-		}
+		))
 	}
 	return fmt.Errorf("removing %s/%s#%d from the merge queue: GitHub's answer does not confirm the removal", owner, repo, number)
 }

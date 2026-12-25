@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 	gitworktree "go.kenn.io/kit/git/worktree"
+	"go.kenn.io/kit/pathenv"
 )
 
 const (
@@ -126,7 +127,7 @@ func (b *cappedOutputBuffer) Write(p []byte) (int, error) {
 func runRepositoryHookTool(
 	ctx context.Context, workspacePath, tool string, args ...string,
 ) error {
-	resolved, err := exec.LookPath(tool)
+	resolved, err := pathenv.LookPath(tool)
 	if err != nil {
 		return fmt.Errorf("required repository hook tool %q is not installed", tool)
 	}

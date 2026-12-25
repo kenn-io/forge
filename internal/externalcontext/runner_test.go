@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,12 @@ func TestExternalContextHelper(t *testing.T) {
 		time.Sleep(time.Second) //nolint:kennlint // sleeptest: holds inherited subprocess pipes open beyond WaitDelay
 		os.Exit(0)
 	}
+	if mode == "echo" {
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", args[2])
+		require.NoError(t, err)
+		_, _ = io.Copy(conn, conn)
+		os.Exit(0)
+	}
 	data, err := io.ReadAll(os.Stdin)
 	require.NoError(t, err)
 	var request struct {
@@ -59,8 +66,16 @@ func TestExternalContextHelper(t *testing.T) {
 	if mode == "gate-action-exit" && request.Operation == "action" {
 		os.Exit(3)
 	}
+	if mode == "helper-wait" || mode == "helper-exit" {
+		cmd := procutil.Command(os.Args[0], "-test.run=^TestExternalContextHelper$", "--", "echo", dir, args[2])
+		if mode == "helper-wait" {
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		}
+		require.NoError(t, cmd.Start())
+		require.NoError(t, cmd.Process.Release())
+	}
 	switch mode {
-	case "timeout":
+	case "timeout", "helper-wait":
 		time.Sleep(time.Minute) //nolint:kennlint // sleeptest: keeps the external command alive until the runner kills it at its timeout
 	case "stdout":
 		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", 1024*1024+1))
@@ -411,8 +426,30 @@ func TestActionCompletionInvalidatesReadsOnSuccessAndFailure(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsInflightCommand(t *testing.T) {
-	source, dir := fixtureSource(t, "gate")
+func helperListener(t *testing.T) *net.TCPListener {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener
+}
+
+// acceptHelper returns the connection of the helper the command started.
+// Closing it ends a helper that is still running.
+func acceptHelper(t *testing.T, listener *net.TCPListener) net.Conn {
+	t.Helper()
+	require.NoError(t, listener.SetDeadline(time.Now().Add(10*time.Second)))
+	conn, err := listener.Accept()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
+	return conn
+}
+
+func TestCloseStopsWhatTheCommandStarted(t *testing.T) {
+	listener := helperListener(t)
+	source, _ := fixtureSource(t, "helper-wait", listener.Addr().String())
+	source.Timeout = "30s"
 	runner := New([]config.ExternalContextSource{source})
 	t.Cleanup(runner.Close)
 	readDone := make(chan error, 1)
@@ -420,9 +457,29 @@ func TestCloseCancelsInflightCommand(t *testing.T) {
 		_, err := runner.Read(t.Context(), "metrics", fixturePull(), false)
 		readDone <- err
 	}()
-	require.Eventually(t, func() bool { return len(invocations(t, dir)) == 1 }, 3*time.Second, time.Millisecond)
+	conn := acceptHelper(t, listener)
 	runner.Close()
 	require.ErrorIs(t, <-readDone, ErrInvocation)
+	_, err := conn.Read(make([]byte, 1))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "the helper is still running")
+}
+
+func TestFinishedCommandLeavesItsBackgroundJobRunning(t *testing.T) {
+	listener := helperListener(t)
+	source, _ := fixtureSource(t, "helper-exit", listener.Addr().String())
+	runner := New([]config.ExternalContextSource{source})
+	t.Cleanup(runner.Close)
+	result, err := runner.Read(t.Context(), "metrics", fixturePull(), false)
+	require.NoError(t, err)
+	require.NotNil(t, result.Card)
+	conn := acceptHelper(t, listener)
+	_, err = io.WriteString(conn, "ping")
+	require.NoError(t, err)
+	reply := make([]byte, len("ping"))
+	_, err = io.ReadFull(conn, reply)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(reply))
 }
 
 func TestReadRecommendation(t *testing.T) {

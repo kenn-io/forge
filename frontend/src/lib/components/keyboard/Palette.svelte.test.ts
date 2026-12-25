@@ -183,6 +183,24 @@ describe("Palette", () => {
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 
+  // Chrome flags the keydown; Safari only sends key code 229.
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves Enter to an input method (%o)", async (ime) => {
+    const handler = vi.fn();
+    registerScopedActions("test-ime", [
+      { id: "test.ime", label: "Test IME", scope: "global", binding: null, priority: 0, when: trueWhen, handler },
+    ]);
+    const { rerender } = render(Palette, { props: {} });
+    openPalette();
+    await rerender({});
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+
+    await fireEvent.keyDown(input, { key: "Enter", ...ime });
+    await rerender({});
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  });
+
   it("runs an Effect-valued command selected from the palette", async () => {
     let ran = false;
     registerScopedActions("test-run-effect", [

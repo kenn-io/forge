@@ -27,11 +27,11 @@
   // budget must stay on screen and must not be saved as the nearest bound.
   // The draft applies only while the saved budget is unchanged, so a later
   // settings update replaces it.
-  let budgetDraft = $state<{ from: number; value: number | null } | null>(null);
+  let budgetDraft = $state<{ from: number | undefined; value: number | null } | null>(null);
   const budgetValue = $derived(
     budgetDraft !== null && budgetDraft.from === sync.budget_per_hour
       ? budgetDraft.value
-      : sync.budget_per_hour,
+      : (sync.budget_per_hour ?? null),
   );
 
   function wholeBudget(value: number | null): value is number {
@@ -41,7 +41,10 @@
       && value <= budgetBounds.maximum;
   }
 
-  const budgetValid = $derived(wholeBudget(budgetValue));
+  // The field stays empty until someone sets a budget.
+  const budgetValid = $derived(
+    wholeBudget(budgetValue) || (budgetValue === null && sync.budget_per_hour === undefined),
+  );
 
   function onBudgetInput(value: number | null): void {
     budgetDraft = { from: sync.budget_per_hour, value };
@@ -90,6 +93,7 @@
     <span class="setting-description">
       API requests background sync may spend each hour, per provider account. Applies
       immediately. Raising it spends more of your provider quota; it does not increase that quota.
+      Until you set one, GitHub gets 2,500 and other providers 500.
     </span>
   </div>
   <div class="setting-control">
@@ -98,6 +102,7 @@
         id="sync-budget-per-hour"
         block
         step={100}
+        placeholder="Default"
         value={budgetValue}
         disabled={saving}
         invalid={!budgetValid}

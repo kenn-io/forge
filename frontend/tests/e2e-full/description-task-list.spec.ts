@@ -71,6 +71,29 @@ test.describe("PR description task list", () => {
     }
   });
 
+  test("spaces a leading note and task boxes like the Markdown around them", async ({ page }) => {
+    const server = await openPullDetail(page);
+    try {
+      await page.locator(".edit-body-btn").click();
+      await page.locator(".body-edit-textarea").fill("> [!NOTE]\n> Run the migration.\n\n- [ ] Add the endpoint");
+      await page.locator(".body-edit .title-edit-save").click();
+
+      const body = page.locator(".body-section .markdown-body");
+      await expect(body.locator(".kit-markdown-alert")).toHaveCSS("margin-top", "0px");
+      const gap = await body.locator(".task-list-item").evaluate((li) => {
+        const box = li.querySelector(".kit-checkbox")!;
+        const text = [...li.childNodes].find((node) => node.textContent?.includes("Add the endpoint"))!;
+        const range = document.createRange();
+        range.setStart(text, text.textContent!.indexOf("Add"));
+        range.setEnd(text, text.textContent!.indexOf("Add") + 1);
+        return range.getBoundingClientRect().left - box.getBoundingClientRect().right;
+      });
+      expect(gap).toBeGreaterThanOrEqual(8);
+    } finally {
+      await server.stop();
+    }
+  });
+
   test("renders highlighted code fences and strips forged Shiki styles through PR detail", async ({ page }) => {
     const server = await openPullDetail(page);
     try {

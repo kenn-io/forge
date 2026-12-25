@@ -93,6 +93,13 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 	mgr.SetTmuxCommand([]string{tmux})
 	seedWorkspaceBareCloneAt(t, clone)
 	configureOriginHeadForIssueWorkspace(t, clone)
+	tracking := "refs/remotes/origin/" + ws.GitHeadRef
+	runWorkspaceTestGit(t, clone, "update-ref", tracking, "HEAD")
+	_, _, err = mgr.addWorktree(t.Context(), workspaceGitDir{path: clone, remote: originRemoteName}, ws, workspaceGitFetchOptions{})
+	require.ErrorContains(err, ws.GitHeadRef)
+	require.ErrorContains(err, "already exists on origin")
+	require.NoDirExists(ws.WorktreePath)
+	runWorkspaceTestGit(t, clone, "update-ref", "-d", tracking)
 	runWorkspaceTestGit(t, clone, "branch", ws.GitHeadRef, "HEAD")
 	before, _, err := worktreegit.RefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
 	require.NoError(err)

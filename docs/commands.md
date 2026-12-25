@@ -95,6 +95,11 @@ kenn-forge workspaces agent-sessions ID
 kenn-forge sync --help
 ```
 
+These commands find the running local daemon and use its address, base path,
+and sign-in token. To query another Forge server, pass its URL with
+`--server`, including any base path. Forge never sends the local token to
+another server.
+
 `workspaces get ID` reads one workspace, `workspaces targets ID` lists its
 owning item and tracked targets, and `workspaces agent-sessions ID` lists live
 coding sessions that have reported in that workspace.

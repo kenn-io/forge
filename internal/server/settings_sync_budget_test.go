@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/platform"
 )
 
 func setupSyncBudgetTestServer(t *testing.T) (*Server, string) {
@@ -32,7 +33,7 @@ func setupSyncBudgetTestServer(t *testing.T) (*Server, string) {
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}},
 		database, nil, nil, time.Minute, nil,
 		map[string]*ghclient.SyncBudget{
-			"github.com": ghclient.NewSyncBudgetWithEssentialReserve(cfg.BudgetPerHour()),
+			"github.com": ghclient.NewSyncBudgetWithEssentialReserve(cfg.BudgetPerHour(platform.KindGitHub)),
 		},
 	)
 	t.Cleanup(syncer.Stop)
@@ -85,7 +86,7 @@ func TestConfigReloadWaitsForWithConfig(t *testing.T) {
 	var seenBudget int
 	go func() {
 		done <- srv.WithConfig(t.Context(), func(cfg *config.Config) error {
-			seenBudget = cfg.BudgetPerHour()
+			seenBudget = cfg.BudgetPerHour(platform.KindGitHub)
 			close(entered)
 			<-release
 			return nil

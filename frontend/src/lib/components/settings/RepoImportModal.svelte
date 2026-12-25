@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
+  import { Button, SelectDropdown, type SelectDropdownOption, isComposingKey } from "@kenn-io/kit-ui";
   import { TextInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy } from "svelte";
@@ -284,7 +284,7 @@
             value={patternInput}
             placeholder={providerMeta.ownerPatternPlaceholder}
             oninput={handlePatternInput}
-            onkeydown={(event) => { if (event.key === "Enter" && !loading) handlePreview(); }}
+            onkeydown={(event) => { if (event.key === "Enter" && !isComposingKey(event) && !loading) handlePreview(); }}
           />
         </label>
         <Button

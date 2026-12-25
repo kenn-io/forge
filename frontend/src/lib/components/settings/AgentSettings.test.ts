@@ -334,6 +334,39 @@ describe("AgentSettings", () => {
     );
   });
 
+  it("keeps an edited row under the filter until the filter changes, including after save", async () => {
+    const review = { key: "review", label: "Review Agent", command: ["/opt/reviewer"], enabled: true };
+    const agents = [{ key: "old-tool", label: "Old Tool", command: ["/opt/legacy"], enabled: true }, review];
+    mockPersistSettings.mockResolvedValue({
+      agents: [
+        { key: "old-tool", label: "Old Tool", command: ["/opt/next"], enabled: true },
+        { ...review, key: "renamed-tool" },
+      ],
+    });
+    const onUpdate = vi.fn();
+    renderAgentSettings({ agents, onUpdate });
+    await expandAgent("Review Agent");
+    await fireEvent.input(screen.getByLabelText("Custom agent key"), { target: { value: "renamed-tool" } });
+    const filter = screen.getByRole("searchbox", { name: "Filter workspace agents" });
+    await fireEvent.input(filter, { target: { value: "legacy" } });
+    await expandAgent("Old Tool");
+    const binary = screen.getByLabelText<HTMLInputElement>("Old Tool binary");
+    binary.focus();
+
+    await fireEvent.input(binary, { target: { value: "/opt/next" } });
+    expect(screen.getByLabelText("Old Tool binary")).toBe(binary);
+    expect(document.activeElement).toBe(binary);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Save workspace agents" }));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+    expect(screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent?.trim())).toEqual([
+      "Old Tool",
+    ]);
+
+    await fireEvent.input(filter, { target: { value: "legac" } });
+    expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  });
+
   it("preserves quoted empty arguments when saving", async () => {
     mockPersistSettings.mockResolvedValue({
       agents: [

@@ -21,6 +21,28 @@ func TestValidateBackgroundConfigRejectsUnsafeDirectVerification(t *testing.T) {
 	require.ErrorContains(t, err, "loopback TCP listener")
 }
 
+// TestBackgroundStartErrorShowsOnlyTheLoggedError protects the message a
+// failed start prints: the cause, without the log record around it.
+func TestBackgroundStartErrorShowsOnlyTheLoggedError(t *testing.T) {
+	const record = "time=2026-01-01T00:00:00Z level=ERROR msg=fatal err="
+	for _, tc := range []struct {
+		name, logged, reason string
+	}{
+		{"quoted", record + `"open database: file is not a database"` + "\n", "open database: file is not a database"},
+		{"bare", record + "boom\n", "boom"},
+		{"followed by more lines", record + `"parse \"x\""` + "\nclose log file: bad\n", `parse "x"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), backgroundLogName)
+			require.NoError(t, os.WriteFile(logPath, []byte(tc.logged), 0o600))
+
+			err := backgroundAttempt{logPath: logPath}.failure("start failed", nil)
+
+			assert.EqualError(t, err, "start failed: "+tc.reason+"; see "+logPath)
+		})
+	}
+}
+
 // TestBackgroundManagerRejectsMismatchedPingIdentity protects the attachment
 // boundary rather than a particular implementation of the proof check. If all
 // identity validation is removed, a record for one runtime can claim another

@@ -252,46 +252,55 @@ func (s *Handler) recordExternalAgentHook(ctx context.Context, agent string, inp
 		s.externalSessions.forget(externalSessionID{agent, sessionID})
 		return nil
 	}
-	// A subagent's events only update its session's activity, not the session's
-	// saved record or adoption.
-	if hook.AgentID == "" {
-		// With adoption off, Forge tracks no new sessions; ones it already follows
-		// keep reporting to their chats.
-		if saved == nil && !s.configSnapshot().AdoptExternalAgents {
-			return nil
-		}
-		id := externalSessionID{agent, sessionID}
-		// A session first seen at its end is recorded too: its pull request may
-		// still sync within the adoption window. A bare SessionEnd without
-		// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
-		// recorded T3 Code thread ownership across process exit.
-		t3CodeThread := strings.TrimSpace(input.T3CodeThread)
-		if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
-			t3CodeThread = saved.T3CodeThreadID
-		}
-		processID, _ := strconv.Atoi(input.AgentPID)
-		if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
-			Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
-			ProcessID: processID, ProcessStart: input.AgentStart,
-			HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
-			Prompted: hookShowsPrompt(hook),
-		}); err != nil {
-			slog.Warn("record external agent session", "agent", agent, "err", err)
-			return nil
-		}
-		if hook.HookEventName == "SessionEnd" {
-			if err := s.db.MarkExternalAgentSessionEnded(ctx, agent, sessionID, time.Now()); err != nil {
-				slog.Warn("record external agent session end", "agent", agent, "err", err)
-				return nil
-			}
-			s.externalSessions.forget(id)
-		} else if t3CodeThread != "" {
-			// Only the T3 Code inventory gives a T3 Code thread a workspace.
-			s.externalSessions.forget(id)
-		} else {
-			s.externalSessions.markDue(id, hook)
-		}
+	// A subagent's events update its session's activity without recording or
+	// adopting the session.
+	if hook.AgentID != "" {
+		return s.recordMirroredActivity(ctx, agent, hook, saved)
 	}
+	// With adoption off, Forge tracks no new sessions; ones it already follows
+	// keep reporting to their chats.
+	if saved == nil && !s.configSnapshot().AdoptExternalAgents {
+		return nil
+	}
+	id := externalSessionID{agent, sessionID}
+	// A session first seen at its end is recorded too: its pull request may
+	// still sync within the adoption window. A bare SessionEnd without
+	// T3CODE_THREAD_ID never proves the session left T3 Code, so preserve any
+	// recorded T3 Code thread ownership across process exit.
+	t3CodeThread := strings.TrimSpace(input.T3CodeThread)
+	if hook.HookEventName == "SessionEnd" && t3CodeThread == "" && saved != nil && saved.T3CodeThreadID != "" {
+		t3CodeThread = saved.T3CodeThreadID
+	}
+	processID, _ := strconv.Atoi(input.AgentPID)
+	if err := s.db.RecordExternalAgentSession(ctx, db.ExternalAgentSession{
+		Agent: agent, SessionID: sessionID, CWD: hook.CWD, TranscriptPath: hook.TranscriptPath,
+		ProcessID: processID, ProcessStart: input.AgentStart,
+		HerdrPaneID: input.HerdrPane, HerdrSocketPath: input.HerdrSocket, T3CodeThreadID: t3CodeThread,
+		Prompted: hookShowsPrompt(hook),
+	}); err != nil {
+		slog.Warn("record external agent session", "agent", agent, "err", err)
+		return nil
+	}
+	if hook.HookEventName == "SessionEnd" {
+		if err := s.db.MarkExternalAgentSessionEnded(ctx, agent, sessionID, time.Now()); err != nil {
+			slog.Warn("record external agent session end", "agent", agent, "err", err)
+			return nil
+		}
+		s.externalSessions.forget(id)
+	} else if t3CodeThread != "" {
+		// Only the T3 Code inventory gives a T3 Code thread a workspace.
+		s.externalSessions.forget(id)
+	} else {
+		s.externalSessions.markDue(id, hook)
+	}
+	return s.recordMirroredActivity(ctx, agent, hook, saved)
+}
+
+// recordMirroredActivity reports an outside session's hook to the chat that
+// mirrors it, if one does.
+func (s *Handler) recordMirroredActivity(
+	ctx context.Context, agent string, hook agentactivity.HookEvent, saved *db.ExternalAgentSession,
+) error {
 	if saved == nil || saved.RuntimeSessionKey == "" || s.agentActivity == nil {
 		return nil
 	}

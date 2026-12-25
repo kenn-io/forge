@@ -314,12 +314,21 @@ func TestAdoptedSessionSubagentApprovalKeepsSavedSession(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(saved)
 
-	f.hookWith(t, "claude", "session-1", "PermissionRequest",
-		map[string]any{"agent_id": "a", "cwd": t.TempDir(), "transcript_path": "/tmp/subagent.jsonl"}, runningAgentHeaders())
-
-	snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{rows[0].SessionKey})
-	require.True(ok)
-	assert.Equal(t, agentactivity.StateApproval, snapshot.State)
+	subagent := map[string]any{"agent_id": "a", "cwd": t.TempDir(), "transcript_path": "/tmp/subagent.jsonl"}
+	state := func() agentactivity.State {
+		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{rows[0].SessionKey})
+		require.True(ok)
+		return snapshot.State
+	}
+	f.hookWith(t, "claude", "session-1", "PermissionRequest", subagent, runningAgentHeaders())
+	f.hookWith(t, "claude", "session-1", "Notification",
+		map[string]any{"notification_type": "permission_prompt"}, runningAgentHeaders())
+	assert.Equal(t, agentactivity.StateApproval, state())
+	saved, err = f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(err)
+	require.NotNil(saved)
+	f.hookWith(t, "claude", "session-1", "PostToolUse", subagent, runningAgentHeaders())
+	assert.Equal(t, agentactivity.StateWorking, state())
 	after, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
 	require.NoError(err)
 	require.NotNil(after)

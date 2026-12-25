@@ -306,257 +306,89 @@ func TestStoreLiveReportsExcludeWrongWorkspaceDeadAndNestedSessions(t *testing.T
 	assert.Equal(StateDone, reports[0].State)
 }
 
-// A denied command sends no result, so the subagent's next tool call is the
-// first sign its prompt was answered.
-func TestStoreSubagentNextToolEventEndsItsApproval(t *testing.T) {
+// Each step is a hook in one session and the state shown after it.
+func TestStoreSubagentPermissionRequests(t *testing.T) {
 	t.Parallel()
-	for _, result := range []string{"PostToolUse", "PostToolUseFailure", "PreToolUse"} {
-		t.Run(result, func(t *testing.T) {
+	type step struct {
+		hook map[string]any
+		want State
+	}
+	main := func(event string, want State) step {
+		return step{map[string]any{"hook_event_name": event, "tool_name": "Read"}, want}
+	}
+	sub := func(event, command string, want State) step {
+		return step{map[string]any{
+			"hook_event_name": event, "agent_id": "a",
+			"tool_name": "Bash", "tool_input": map[string]any{"command": command},
+		}, want}
+	}
+	notice := func(want State) step {
+		return step{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"}, want}
+	}
+	background := step{map[string]any{
+		"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}},
+	}, StateWaiting}
+	prompt := main("UserPromptSubmit", StateWorking)
+
+	for name, steps := range map[string][]step{
+		"an approved command finishes": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"an approved command fails": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			sub("PostToolUseFailure", "lint", StateWorking),
+		},
+		"a parallel call finishes first": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			sub("PostToolUse", "fetch", StateApproval), sub("PreToolUse", "lint", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"two requests are open": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			sub("PermissionRequest", "fetch", StateApproval),
+			sub("PostToolUse", "fetch", StateApproval), sub("PostToolUse", "lint", StateWorking),
+		},
+		"the main agent runs a tool before the notice": {
+			prompt, sub("PermissionRequest", "lint", StateWorking),
+			main("PreToolUse", StateWorking), main("PostToolUse", StateWorking),
+			notice(StateApproval), sub("PostToolUse", "lint", StateWorking),
+		},
+		"the main agent acts after a denial": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			main("PostToolUse", StateWorking), sub("PostToolUse", "lint", StateWorking),
+		},
+		"the next prompt follows a denial": {
+			prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
+			prompt, sub("PostToolUse", "lint", StateWorking),
+		},
+		"the main agent waits on background work": {
+			prompt, background, sub("PermissionRequest", "lint", StateWaiting), notice(StateApproval),
+			sub("PostToolUse", "lint", StateWaiting),
+		},
+		"the main agent asks first": {
+			prompt, main("PermissionRequest", StateApproval), notice(StateApproval),
+			sub("PermissionRequest", "lint", StateApproval), sub("PostToolUse", "lint", StateApproval),
+		},
+		"the main agent asks second": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			store := NewStore(t.TempDir())
 			workspace := t.TempDir()
-			subagentDir := t.TempDir()
-			report := func(input map[string]any) State {
-				input["session_id"] = "chat"
-				if input["cwd"] == nil {
-					input["cwd"] = workspace
-				}
+			for i, step := range steps {
+				input := maps.Clone(step.hook)
+				input["session_id"], input["cwd"] = "chat", workspace
 				reportAgentHook(t, store, "claude", "runtime", input)
 				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
 				require.True(ok)
-				return snapshot.State
+				assert.Equal(step.want, snapshot.State, "step %d: %v", i, step.hook["hook_event_name"])
 			}
-
-			report(map[string]any{"hook_event_name": "UserPromptSubmit"})
-			assert.Equal(StateApproval, report(map[string]any{
-				"hook_event_name": "PermissionRequest", "agent_id": "a", "cwd": subagentDir,
-			}))
-			report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a", "type": "subagent", "status": "running"}}})
-			assert.Equal(StateApproval, report(map[string]any{
-				"hook_event_name": "Notification", "notification_type": "permission_prompt",
-			}))
-			// The main agent's turn is still over.
-			assert.Equal(StateWaiting, report(map[string]any{
-				"hook_event_name": result, "agent_id": "a", "cwd": subagentDir,
-			}))
-			assert.Equal(StateWaiting, report(map[string]any{
-				"hook_event_name": "Notification", "notification_type": "idle_prompt",
-			}))
-		})
-	}
-}
-
-func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	store := NewStore(t.TempDir())
-	workspace := t.TempDir()
-	report := func(event, agentID string) State {
-		reportAgentHook(t, store, "claude", "runtime", map[string]any{
-			"session_id": "chat", "cwd": workspace,
-			"hook_event_name": event, "agent_id": agentID,
-			"notification_type": "permission_prompt",
-		})
-		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-		require.True(ok)
-		return snapshot.State
-	}
-
-	report("UserPromptSubmit", "")
-	report("PermissionRequest", "a")
-	report("PermissionRequest", "b")
-	assert.Equal(StateApproval, report("PreToolUse", "a"))
-	assert.Equal(StateApproval, report("PostToolUse", "a"))
-	assert.Equal(StateWorking, report("PostToolUse", "b"))
-
-	// The later prompt is answered first.
-	report("PermissionRequest", "a")
-	report("PermissionRequest", "b")
-	assert.Equal(StateApproval, report("PostToolUse", "b"))
-	assert.Equal(StateWorking, report("PostToolUse", "a"))
-
-	// A turn that ends with nothing running drops a denied prompt.
-	report("PermissionRequest", "a")
-	report("Stop", "")
-	report("PermissionRequest", "b")
-	assert.Equal(StateWorking, report("PostToolUse", "b"))
-
-	report("PermissionRequest", "a")
-	report("PermissionRequest", "")
-	assert.Equal(StateApproval, report("PostToolUse", "a"))
-
-	// A subagent's prompt doesn't take over the main agent's open one.
-	report("PermissionRequest", "b")
-	assert.Equal(StateApproval, report("PostToolUse", "b"))
-}
-
-// A main-agent question returns once a subagent's prompt is answered, and a
-// subagent's own question leaves its denied prompt tracked.
-func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	store := NewStore(t.TempDir())
-	workspace := t.TempDir()
-	report := func(event, agentID, tool string) State {
-		reportAgentHook(t, store, "claude", "runtime", map[string]any{
-			"session_id": "chat", "cwd": workspace,
-			"hook_event_name": event, "agent_id": agentID, "tool_name": tool,
-			"notification_type": "permission_prompt",
-		})
-		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-		require.True(ok)
-		return snapshot.State
-	}
-
-	report("UserPromptSubmit", "", "")
-	report("PermissionRequest", "a", "Bash")
-	assert.Equal(StateApproval, report("PreToolUse", "a", "AskUserQuestion"))
-	assert.Equal(StateWorking, report("PostToolUse", "a", "AskUserQuestion"))
-
-	report("PreToolUse", "", "AskUserQuestion")
-	assert.Equal(StateApproval, report("PermissionRequest", "a", "Bash"))
-	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
-
-	report("UserPromptSubmit", "", "")
-	report("PermissionRequest", "a", "Bash")
-	assert.Equal(StateApproval, report("PreToolUse", "", "AskUserQuestion"))
-	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
-}
-
-// A result answers only the prompt for its own call, so the subagent's other
-// calls can finish while one still waits.
-func TestStoreSubagentResultAnswersOnlyItsOwnPrompt(t *testing.T) {
-	t.Parallel()
-	for name, started := range map[string][]string{
-		"one of two calls waits":   {"PreToolUse first", "PreToolUse second", "PermissionRequest second"},
-		"both calls ask to be run": {"PermissionRequest first", "PermissionRequest second"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert := assert.New(t)
-			require := require.New(t)
-			store := NewStore(t.TempDir())
-			workspace := t.TempDir()
-			report := func(step string) State {
-				event, command, _ := strings.Cut(step, " ")
-				input := map[string]any{"command": command}
-				if event == "PermissionRequest" {
-					// Codex explains its request only on the prompt.
-					input["description"] = "needs network access"
-				}
-				reportAgentHook(t, store, "claude", "runtime", map[string]any{
-					"session_id": "chat", "cwd": workspace, "hook_event_name": event,
-					"agent_id": "a", "tool_name": "Bash", "tool_input": input,
-				})
-				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-				require.True(ok)
-				return snapshot.State
-			}
-
-			reportAgentHook(t, store, "claude", "runtime", map[string]any{
-				"session_id": "chat", "cwd": workspace, "hook_event_name": "UserPromptSubmit",
-			})
-			for _, step := range started {
-				report(step)
-			}
-			assert.Equal(StateApproval, report("PostToolUse first"))
-			assert.Equal(StateWorking, report("PostToolUse second"))
-		})
-	}
-}
-
-// A prompt raised and answered after the main agent's turn ended leaves the
-// session waiting on its background work, not working.
-func TestStoreSubagentResultRestoresWaiting(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	store := NewStore(t.TempDir())
-	workspace := t.TempDir()
-	report := func(input map[string]any) State {
-		input["session_id"], input["cwd"] = "chat", workspace
-		reportAgentHook(t, store, "claude", "runtime", input)
-		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-		require.True(ok)
-		return snapshot.State
-	}
-
-	report(map[string]any{"hook_event_name": "UserPromptSubmit"})
-	report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}}})
-	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
-	report(map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"})
-	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}))
-	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}))
-}
-
-// A subagent's open prompt stays on show whatever the main agent does next.
-func TestStoreMainAgentEventsKeepSubagentApproval(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	store := NewStore(t.TempDir())
-	workspace := t.TempDir()
-	report := func(input map[string]any) State {
-		input["session_id"], input["cwd"] = "chat", workspace
-		reportAgentHook(t, store, "claude", "runtime", input)
-		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-		require.True(ok)
-		return snapshot.State
-	}
-
-	report(map[string]any{"hook_event_name": "UserPromptSubmit"})
-	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
-	for _, event := range []string{"PreToolUse", "PostToolUse", "UserPromptSubmit"} {
-		assert.Equal(StateApproval, report(map[string]any{"hook_event_name": event}), event)
-	}
-	assert.Equal(StateApproval, report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}}}))
-	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}))
-
-	// A resumed session has no subagent left to answer.
-	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
-	assert.Equal(StateIdle, report(map[string]any{"hook_event_name": "SessionStart", "source": "resume"}))
-}
-
-// Each permission request stays open until its own call is answered.
-func TestStoreKeepsEveryOpenPermissionRequest(t *testing.T) {
-	t.Parallel()
-	// Each call is the command it runs, then the subagent's ID if it has one.
-	for name, calls := range map[string][2]string{
-		"main agent asks first": {"lint", "fetch a"},
-		"subagent asks first":   {"fetch a", "lint"},
-		"main agent asks twice": {"lint", "fetch"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert := assert.New(t)
-			require := require.New(t)
-			store := NewStore(t.TempDir())
-			workspace := t.TempDir()
-			report := func(event, call string) State {
-				command, agentID, _ := strings.Cut(call, " ")
-				reportAgentHook(t, store, "claude", "runtime", map[string]any{
-					"session_id": "chat", "cwd": workspace, "hook_event_name": event,
-					"tool_name": "Bash", "tool_input": map[string]any{"command": command}, "agent_id": agentID,
-				})
-				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
-				require.True(ok)
-				return snapshot.State
-			}
-
-			report("UserPromptSubmit", "")
-			report("PermissionRequest", calls[0])
-			report("PermissionRequest", calls[1])
-			// The main agent's call finishes first, whoever asked first.
-			first, second := calls[0], calls[1]
-			if strings.HasSuffix(first, " a") {
-				first, second = second, first
-			}
-			assert.Equal(StateApproval, report("PostToolUse", first))
-			assert.Equal(StateWorking, report("PostToolUse", second))
 		})
 	}
 }

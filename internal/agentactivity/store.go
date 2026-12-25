@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,83 +50,11 @@ type Report struct {
 	// it can fire mid-turn.
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
-	// MainState is the main agent's latest state apart from permission prompts.
-	MainState State `json:"main_state,omitempty"`
-	// Prompts are the permission requests that may still be open. The session
-	// awaits approval while there are any.
-	Prompts   []Prompt  `json:"prompts,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-// Prompt identifies the tool call an agent asked permission for. A permission
-// request carries no call ID, so the tool and its input stand in.
-type Prompt struct {
-	// AgentID is empty for the main agent.
-	AgentID     string `json:"agent_id,omitempty"`
-	ToolName    string `json:"tool_name,omitempty"`
-	InputDigest string `json:"input_digest,omitempty"`
-}
-
-// trackPrompts records a permission request, or removes the ones its agent has
-// moved past. A call's result answers only its own prompt, while the agent's
-// next tool call or answered question ends all of its prompts, since a denied
-// call has no result.
-func (r *Report) trackPrompts(hook HookEvent) {
-	prompt := Prompt{AgentID: hook.AgentID, ToolName: hook.ToolName, InputDigest: toolInputDigest(hook.ToolInput)}
-	question := isUserInputTool(hook.ToolName)
-	switch {
-	case hook.HookEventName == "PermissionRequest":
-		r.Prompts = append(r.Prompts, prompt)
-	case hook.HookEventName == "Notification" && hook.NotificationType == "permission_prompt",
-		hook.AgentID != "" && hook.HookEventName == "PreToolUse" && question:
-		// A permission notice isn't progress, and a subagent's question still
-		// waits on a person.
-	case (hook.HookEventName == "PostToolUse" || hook.HookEventName == "PostToolUseFailure") && !question:
-		if i := slices.Index(r.Prompts, prompt); i >= 0 {
-			r.Prompts = slices.Delete(r.Prompts, i, i+1)
-		}
-	default:
-		r.Prompts = slices.DeleteFunc(r.Prompts, func(p Prompt) bool { return p.AgentID == hook.AgentID })
-	}
-}
-
-// trackSubagent applies a subagent's hook and reports whether it opened or
-// ended a prompt.
-func (r *Report) trackSubagent(hook HookEvent, now time.Time) bool {
-	open := len(r.Prompts)
-	r.trackPrompts(hook)
-	if len(r.Prompts) == open {
-		return false
-	}
-	switch {
-	case len(r.Prompts) > 0:
-		r.State = StateApproval
-	case r.MainState == StateWaiting || r.MainState == StateInput:
-		r.State = r.MainState
-	default:
-		r.State = StateWorking
-	}
-	r.UpdatedAt = now
-	return true
-}
-
-// toolInputDigest identifies a tool call's input. Codex adds its reason for
-// asking as a description on the permission request only.
-func toolInputDigest(input any) string {
-	if fields, ok := input.(map[string]any); ok {
-		fields = maps.Clone(fields)
-		delete(fields, "description")
-		input = fields
-	}
-	if input == nil {
-		return ""
-	}
-	data, err := json.Marshal(input, json.Deterministic(true))
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	// OpenRequests identifies the subagent permission requests still waiting
+	// for a tool result, and ResumeState is the state from before the first.
+	OpenRequests []string  `json:"open_requests,omitempty"`
+	ResumeState  State     `json:"resume_state,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type Snapshot struct {
@@ -210,13 +137,6 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
-	if hook.AgentID != "" {
-		switch hook.HookEventName {
-		case "PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure":
-		default:
-			return nil
-		}
-	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
 	runtimeSessionKey = strings.TrimSpace(runtimeSessionKey)
@@ -232,15 +152,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	}
 	defer func() { <-s.reportLock }()
 	if hook.AgentID != "" {
-		// A subagent reports only its permission prompt and what follows the
-		// answer. It may run in its own worktree, so the session's report
-		// keeps its saved workspace.
-		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
-		previous := report.State
-		if !saved || !report.trackSubagent(*hook, s.now().UTC()) {
-			return nil
-		}
-		return s.writeReport(report, previous)
+		return s.trackSubagentRequest(agent, *hook, runtimeSessionKey)
 	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
@@ -287,18 +199,12 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		report.MainState, report.Prompts = previous.MainState, previous.Prompts
-		if state != StateApproval {
-			report.MainState = state
-		}
-		report.trackPrompts(*hook)
-		// An ended turn drops denied prompts, and a restarted session has no
-		// subagent left to answer one.
-		if state == StateDone || hook.HookEventName == "SessionStart" && hook.Source != "compact" {
-			report.Prompts = nil
-		}
-		if len(report.Prompts) > 0 {
-			report.State = StateApproval
+		// Open subagent requests survive the notice announcing one, and any
+		// other hook that leaves the state alone. The main agent's own request
+		// drops them, so a subagent's result can't clear it.
+		if hook.HookEventName == "Notification" && hook.NotificationType == "permission_prompt" ||
+			report.State == previous.State && hook.HookEventName != "PermissionRequest" {
+			report.OpenRequests, report.ResumeState = previous.OpenRequests, previous.ResumeState
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {
@@ -315,6 +221,47 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return s.writeReport(report, previous.State)
 	}
 	return nil
+}
+
+// trackSubagentRequest records a subagent's permission request and, once every
+// open request has its tool result, restores the state from before the first.
+// Other subagent hooks change nothing. A subagent may run in its own worktree,
+// so the session's report keeps its saved workspace.
+func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessionKey string) error {
+	switch hook.HookEventName {
+	case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
+	default:
+		return nil
+	}
+	report, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+	if !ok {
+		return nil
+	}
+	// A permission request carries no call ID, so the agent, tool and input
+	// stand in. The digest keeps a large input within the report's read limit.
+	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput}, json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("encode subagent tool call: %w", err)
+	}
+	sum := sha256.Sum256(call)
+	key := hex.EncodeToString(sum[:])
+	previous := report.State
+	if hook.HookEventName == "PermissionRequest" {
+		if len(report.OpenRequests) == 0 {
+			report.ResumeState = report.State
+		}
+		report.OpenRequests = append(report.OpenRequests, key)
+	} else {
+		i := slices.Index(report.OpenRequests, key)
+		if i < 0 {
+			return nil
+		}
+		report.OpenRequests = slices.Delete(report.OpenRequests, i, i+1)
+		if len(report.OpenRequests) == 0 && report.State != report.ResumeState {
+			report.State, report.UpdatedAt = report.ResumeState, s.now().UTC()
+		}
+	}
+	return s.writeReport(report, previous)
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a

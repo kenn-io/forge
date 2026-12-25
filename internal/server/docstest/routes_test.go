@@ -348,6 +348,29 @@ func TestDocsBrowseEndpointListsDirectoriesOnly(t *testing.T) {
 	assert.False(hasFile)
 }
 
+func TestDocsBrowseEndpointOpensListedFolderWithTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops trailing spaces from file names")
+	}
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _ := setupDocsRouteServer(t)
+	root := t.TempDir()
+	require.NoError(os.MkdirAll(filepath.Join(root, "Notes "), 0o755))
+	browse := func(path string) generated.DocsBrowseOutputBody {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(path), nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var body generated.DocsBrowseOutputBody
+		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+		return body
+	}
+	listed := browse(root).Entries
+	require.Len(listed, 1)
+
+	assert.Equal(listed[0].Path, browse(listed[0].Path).Path)
+}
+
 func TestDocsBrowseEndpointExpandsHomeShortcut(t *testing.T) { //nolint:paralleltest // t.Setenv writes HOME
 	assert := assert.New(t)
 	require := require.New(t)
@@ -375,7 +398,7 @@ func TestDocsFolderEndpointsAcceptQuotedWindowsPath(t *testing.T) {
 	// the file name, so the folder is not found.
 	windows := runtime.GOOS == "windows"
 
-	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(" "+quoted+" "), nil)
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(quoted), nil)
 	assert.Equal(windows, rr.Code == http.StatusOK, rr.Body.String())
 
 	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders", generated.CreateDocsFolderBody{Path: &quoted})

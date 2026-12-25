@@ -181,6 +181,6 @@ export function lineDiff(oldText: string | null | undefined, newText: string | n
       end = block.additionLineIndex + block.additions;
     }
   }
-  if (end < diff.additionLines.length) lines.push({ kind: "gap", text: "" });
+  if (diff.additionLines.length > Math.max(end, 0)) lines.push({ kind: "gap", text: "" });
   return lines;
 }

@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import JobRow from "./JobRow.svelte";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
@@ -27,6 +27,20 @@ function makeJob(tokenUsage?: string): ReviewJob {
 describe("JobRow", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
+  });
+
+  it("ticks the elapsed time of a running job", async () => {
+    vi.useFakeTimers({ now: new Date("2026-04-10T12:03:05Z") });
+    const { finished_at: _, ...running } = makeJob();
+    render(JobRow, {
+      props: { job: { ...running, status: "running" }, selected: false, highlighted: false, onclick: () => {} },
+    });
+    expect(screen.getByText("5s")).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(screen.getByText("8s")).toBeTruthy();
   });
 
   it("renders priced roborev token usage as an estimated cost", () => {
@@ -40,6 +54,19 @@ describe("JobRow", () => {
     });
 
     expect(screen.getByText("~$0.42")).toBeTruthy();
+  });
+
+  it("does not show a sub-cent cost as free", () => {
+    render(JobRow, {
+      props: {
+        job: makeJob('{"cost_usd":0.003,"has_cost":true}'),
+        selected: false,
+        highlighted: false,
+        onclick: () => {},
+      },
+    });
+
+    expect(screen.getByText("<$0.01")).toBeTruthy();
   });
 
   describe("panel rows", () => {

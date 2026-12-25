@@ -4,6 +4,7 @@
     Button,
     FitStages,
     IconButton,
+    LoadError,
   } from "@kenn-io/kit-ui";
   import { truncate } from "@kenn-io/kit-ui/utils/time";
   import BanIcon from "@lucide/svelte/icons/ban";
@@ -93,6 +94,8 @@
     selectedJob?.status === "queued" ||
       selectedJob?.status === "running",
   );
+
+  const loadFailure = $derived(stores.roborevReview?.getError());
 
   const hasReview = $derived(
     stores.roborevReview?.getReview() != null,
@@ -290,6 +293,11 @@
         <LogViewer
           jobId={selectedJob.id}
           jobStatus={selectedJob.status}
+        />
+      {:else if loadFailure}
+        <LoadError
+          {...loadFailure}
+          onretry={() => stores.roborevReview?.retryLoad()}
         />
       {/if}
     {:else if activeTab === "prompt"}

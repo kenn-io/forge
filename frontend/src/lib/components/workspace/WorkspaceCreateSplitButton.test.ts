@@ -283,7 +283,7 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     const ghost = screen.getByRole("menuitem", { name: /Ghost/ }) as HTMLButtonElement;
     expect(document.activeElement).toBe(rebase);
     expect(deepReview.disabled).toBe(true);
-    expect(deepReview.getAttribute("title")).toBe("review-agent not found on PATH");
+    expect(deepReview.getAttribute("title")).toBe("Review Agent · review-agent not found on PATH");
     // The reason is visible text, not only a hover title, so it can be read
     // without pointer hover or focus on the disabled item.
     expect(deepReview.textContent).toContain("review-agent not found on PATH");
@@ -409,6 +409,30 @@ describe("WorkspaceCreateSplitButton quick actions", () => {
     const item = screen.getByRole("menuitem", { name: /Chat/ }) as HTMLButtonElement;
     expect(item.disabled).toBe(true);
     expect(item.textContent).toContain("T3 Code is not available on other machines");
+  });
+
+  it("names the agent of disabled quick actions that share a label", async () => {
+    const disabled = targets
+      .filter(({ key }) => key === "claude" || key === "codex")
+      .map((target) => ({ ...target, available: false, disabled_reason: "disabled by config" }));
+    render(WorkspaceCreateSplitButton, {
+      props: {
+        label: "Create Workspace",
+        launchTargets: disabled,
+        onCreate: vi.fn(),
+        onQuickAction: vi.fn(),
+        quickActions: [
+          { label: "Review", agent: "claude", prompt: "review" },
+          { label: "Review", agent: "codex", prompt: "review" },
+        ],
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+      "Review Claude · disabled by config",
+      "Review Codex · disabled by config",
+    ]);
   });
 
   it("lists quick actions by title, ignoring case", async () => {

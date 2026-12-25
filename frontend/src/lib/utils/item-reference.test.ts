@@ -115,6 +115,15 @@ describe("Bitbucket item references", () => {
     expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
   });
 
+  it.each(["diff", "commits", "activity"])("previews the %s tab after a title but leaves its click alone", (tab) => {
+    const url = `https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/${tab}`;
+    expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
+    expect(parseProviderItemURL(url, { provider: "bitbucket" }, { pullRequestTabs: true })).toMatchObject({
+      number: 7,
+      itemType: "pr",
+    });
+  });
+
   it("builds Cloud issue links", () => {
     expect(buildCanonicalProviderItemURL({ ...pull, itemType: "issue" })).toBe(
       "https://bitbucket.org/EX/widgets/issues/7",
@@ -134,12 +143,6 @@ describe("links to a tab of a pull request", () => {
     ["forgejo", "code.example.com", "https://code.example.com/acme/widgets/pulls/42", ["files", "commits"]],
     ["gitea", "git.example.com", "https://git.example.com/acme/widgets/pulls/42", ["files", "commits"]],
     ["bitbucket", undefined, "https://bitbucket.org/acme/widgets/pull-requests/42", ["diff", "commits", "activity"]],
-    [
-      "bitbucket",
-      undefined,
-      "https://bitbucket.org/acme/widgets/pull-requests/42/add-setup-guide",
-      ["diff", "commits", "activity"],
-    ],
     [
       "bitbucket",
       "bitbucket.example.com",

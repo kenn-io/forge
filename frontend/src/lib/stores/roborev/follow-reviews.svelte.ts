@@ -16,10 +16,7 @@ export interface FollowRoborevReviewsOptions {
   isRefreshing: () => boolean;
 }
 
-/**
- * Keeps listed local reviews and the selected one current. Call while a component initializes.
- * Returns a function that a refresh calls to read the selected review again once it ends.
- */
+/** Keeps listed and selected reviews current; call during component setup. A refresh calls the result to reread. */
 export function followRoborevReviews(opts: FollowRoborevReviewsOptions): () => void {
   const { runtime, jobs, review, owner, baseUrl } = opts;
 

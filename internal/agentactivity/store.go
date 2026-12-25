@@ -226,13 +226,13 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 
 // keepOpenRequests carries previous's open subagent requests into r, the main
 // agent's next report. They survive the notice announcing one, any other hook
-// but a notice that leaves the state alone, and a move between working and
-// waiting, which also becomes the state to restore. UserPromptSubmit and a
-// completed or failed Agent tool return clear them. While Approval is showing
-// for open requests, working, waiting, input, and a Codex Stop keep Approval
-// and update the state to restore.
+// but a notice that leaves the state alone, and a move among working, waiting,
+// and input, which also becomes the state to restore. UserPromptSubmit and a
+// completed or failed Agent tool return clear them. A main PermissionRequest or
+// working, waiting, input, or a Codex Stop while Approval is showing keeps
+// Approval and updates the state to restore.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
-	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
+	busy := func(state State) bool { return state == StateWorking || state == StateWaiting || state == StateInput }
 	var response struct {
 		Status string `json:"status"`
 	}
@@ -243,8 +243,8 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	if hook.HookEventName == "UserPromptSubmit" || agentReturn {
 		return
 	}
-	openApproval := previous.State == StateApproval && len(previous.OpenRequests) > 0
-	if openApproval && (busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop")) {
+	openApproval := previous.State == StateApproval && (busy(r.State) || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
+	if len(previous.OpenRequests) > 0 && (hook.HookEventName == "PermissionRequest" || openApproval) {
 		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
 		return
 	}

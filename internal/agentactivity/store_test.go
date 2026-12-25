@@ -417,6 +417,39 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"the main agent asks second": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+			main("PostToolUse", StateWorking),
+		},
+		"the main agent asks second and answers first": {
+			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
+			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"the main agent asks before notice and answers first": {
+			prompt, sub("PermissionRequest", "lint", StateWorking),
+			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"the main agent asks before notice and subagent answers first": {
+			prompt, sub("PermissionRequest", "lint", StateWorking),
+			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+			main("PostToolUse", StateWorking),
+		},
+		"codex main asks second and answers first": {
+			prompt, sub("PermissionRequest", "lint", StateApproval),
+			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
+			sub("PostToolUse", "lint", StateWorking),
+		},
+		"codex main asks second and subagent answers first": {
+			prompt, sub("PermissionRequest", "lint", StateApproval),
+			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
+			main("PostToolUse", StateWorking),
+		},
+		"main question before notice keeps approval": {
+			prompt, sub("PermissionRequest", "lint", StateWorking),
+			{map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}, StateInput},
+			notice(StateApproval),
+			{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"}, StateApproval},
+			sub("PostToolUse", "lint", StateWorking),
 		},
 		"main question keeps approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
@@ -441,10 +474,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 			notice(StateApproval), sub("PostToolUse", "fetch", StateWorking),
 			sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "completed"}}, StateWorking},
-		},
-		"early denial before notice followed by main permission": {
-			prompt, sub("PermissionRequest", "lint", StateWorking),
-			main("PermissionRequest", StateApproval), main("PostToolUse", StateWorking),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

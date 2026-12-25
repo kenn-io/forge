@@ -63,12 +63,12 @@ type Report struct {
 func (r *Report) trackApproval(agentID string, state State, now time.Time) bool {
 	i := slices.Index(r.ApprovalAgentIDs, agentID)
 	switch {
+	case i < 0 && (state != StateApproval || r.State == StateApproval && len(r.ApprovalAgentIDs) == 0):
+		return false // no prompt to answer, or the main agent's is open
 	case state == StateApproval:
 		if i < 0 {
 			r.ApprovalAgentIDs = append(r.ApprovalAgentIDs, agentID)
 		}
-	case i < 0:
-		return false
 	default:
 		r.ApprovalAgentIDs = slices.Delete(r.ApprovalAgentIDs, i, i+1)
 		if r.State != StateApproval || len(r.ApprovalAgentIDs) > 0 {

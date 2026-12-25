@@ -384,6 +384,10 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	report("PermissionRequest", "a")
 	report("PermissionRequest", "")
 	assert.Equal(StateApproval, report("PostToolUse", "a"))
+
+	// A subagent's prompt doesn't take over the main agent's open one.
+	report("PermissionRequest", "b")
+	assert.Equal(StateApproval, report("PostToolUse", "b"))
 }
 
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {

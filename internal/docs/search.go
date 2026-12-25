@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // Hit is a single search result. Score is unstable across releases but
@@ -27,7 +28,7 @@ func (r *Registry) Search(folderID, query string, limit int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := foldCase(strings.TrimSpace(query))
+	q := textmatch.Fold(strings.TrimSpace(query))
 	if q == "" {
 		return nil, nil
 	}
@@ -40,8 +41,8 @@ func (r *Registry) Search(folderID, query string, limit int) ([]Hit, error) {
 				visit(child)
 				continue
 			}
-			name := foldCase(child.Name)
-			rel := foldCase(child.RelPath)
+			name := textmatch.Fold(child.Name)
+			rel := textmatch.Fold(child.RelPath)
 			score := scoreMatch(name, rel, q)
 			if score == 0 {
 				continue
@@ -128,7 +129,7 @@ const searchAllWorkerLimit = 8
 // are surfaced via Warnings, not as an error. SearchAll returns an
 // error only when ALL folders failed.
 func (r *Registry) SearchAll(ctx context.Context, query string, limit int) (SearchAllResult, error) {
-	foldedQuery := foldCase(strings.TrimSpace(query))
+	foldedQuery := textmatch.Fold(strings.TrimSpace(query))
 	if foldedQuery == "" || limit <= 0 {
 		return SearchAllResult{}, nil
 	}
@@ -224,8 +225,8 @@ func scanFolder(
 			if ctx.Err() != nil {
 				return
 			}
-			foldedName := foldCase(filepath.Base(f.relPath))
-			foldedRel := foldCase(f.relPath)
+			foldedName := textmatch.Fold(filepath.Base(f.relPath))
+			foldedRel := textmatch.Fold(f.relPath)
 			filenameScore := scoreMatch(foldedName, foldedRel, foldedQuery)
 			// Containment check: drop entries whose symlink target leaves
 			// the folder root. Without this an in-folder .md symlink

@@ -153,11 +153,11 @@ describe("RepoTreePicker", () => {
     expect(screen.getByText("/work/a/widgets")).toBeTruthy();
   });
 
-  it("filters repositories by path", async () => {
+  it.each(["Alpha", "Álpha"])("filters repositories by path for the folder %s", async (folder) => {
     client.GET.mockResolvedValue({
       data: {
         repos: [
-          { root_path: "/work/Alpha/widgets", name: "widgets", count: 1 },
+          { root_path: `/work/${folder}/widgets`, name: "widgets", count: 1 },
           { root_path: "/work/beta/widgets", name: "widgets", count: 2 },
         ],
       },
@@ -168,7 +168,7 @@ describe("RepoTreePicker", () => {
 
     await fireEvent.input(screen.getByPlaceholderText("Filter repos..."), { target: { value: "alpha" } });
 
-    expect(screen.getByText("/work/Alpha/widgets")).toBeTruthy();
+    expect(screen.getByText(`/work/${folder}/widgets`)).toBeTruthy();
     expect(screen.queryByText("/work/beta/widgets")).toBeNull();
   });
 

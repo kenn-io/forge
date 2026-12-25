@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption, isComposingKey } from "@kenn-io/kit-ui";
+  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { onDestroy, untrack } from "svelte";
@@ -243,11 +243,11 @@
       retainedSessionsDraft <= retentionBounds.maximum,
   );
   const canSave = $derived(!saving && isDirty && retentionValid);
-  const normalizedFontFilter = $derived(fontFilterDraft.trim().toLowerCase());
+  const normalizedFontFilter = $derived(foldText(fontFilterDraft.trim()));
   const filteredCommonMonospaceFonts = $derived(
     normalizedFontFilter === ""
       ? commonMonospaceFonts
-      : commonMonospaceFonts.filter((family) => family.toLowerCase().includes(normalizedFontFilter)),
+      : commonMonospaceFonts.filter((family) => foldText(family).includes(normalizedFontFilter)),
   );
   const localMonospaceFonts = $derived.by(() => {
     if (!localFonts) return [];
@@ -265,8 +265,7 @@
     normalizedFontFilter === ""
       ? localMonospaceFonts
       : localMonospaceFonts.filter((font) =>
-          `${font.family} ${font.fullName} ${font.postscriptName} ${font.style}`
-            .toLowerCase()
+          foldText(`${font.family} ${font.fullName} ${font.postscriptName} ${font.style}`)
             .includes(normalizedFontFilter),
         ),
   );

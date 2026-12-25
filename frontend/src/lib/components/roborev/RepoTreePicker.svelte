@@ -1,7 +1,7 @@
 <script lang="ts">
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 
-  import { Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -71,7 +71,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   const filteredRepos = $derived(
     search
       ? repos.filter((r) =>
-          [r.name, r.root_path].some((s) => s.toLowerCase().includes(search.toLowerCase())),
+          [r.name, r.root_path].some((s) => foldText(s).includes(foldText(search))),
         )
       : repos,
   );

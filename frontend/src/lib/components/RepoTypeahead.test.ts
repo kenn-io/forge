@@ -688,6 +688,36 @@ describe("RepoTypeahead", () => {
     });
   });
 
+  it("marks the letters that matched when the typed spelling differs", async () => {
+    settingsStore.setConfiguredRepos([
+      {
+        issue_pr_references: false,
+        provider: "github",
+        platform_host: "github.com",
+        owner: "import-lab",
+        name: "Straße",
+        repo_path: "import-lab/Straße",
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+      },
+    ]);
+
+    render(RepoTypeahead, {
+      props: { selected: undefined, onchange: vi.fn() },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: /global/i }));
+    await fireEvent.input(screen.getByPlaceholderText("Filter repos..."), {
+      target: { value: "strasse " },
+    });
+
+    await waitFor(() => {
+      const option = screen.getByRole("option", { name: "github/github.com/import-lab/Straße" });
+      expect(option.querySelector("mark")?.textContent).toBe("Straße");
+    });
+  });
+
   it("clicking an owner row body expands/collapses without selecting", async () => {
     const onchange = vi.fn();
     // Two repos under import-lab so it renders a collapsible owner row; a

@@ -6,7 +6,7 @@
   import { getStores } from "../../context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, isComposingKey } from "@kenn-io/kit-ui";
+  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, foldText, isComposingKey } from "@kenn-io/kit-ui";
 
   interface Props {
     disabled?: boolean;
@@ -28,9 +28,9 @@
 
   const files = $derived(diff.getVisibleFileList()?.files ?? diff.getVisibleDiffFiles());
   const filteredFiles = $derived.by(() => {
-    const normalizedQuery = query.trim().toLowerCase();
+    const normalizedQuery = foldText(query.trim());
     if (!normalizedQuery) return files;
-    return files.filter((file) => file.path.toLowerCase().includes(normalizedQuery));
+    return files.filter((file) => foldText(file.path).includes(normalizedQuery));
   });
   const activeFile = $derived(diff.getActiveFile());
 

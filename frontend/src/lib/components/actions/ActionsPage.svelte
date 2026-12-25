@@ -11,6 +11,7 @@
     SearchInput,
     SplitResizeHandle,
     type SplitResizeEvent,
+    foldText,
   } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onMount, untrack } from "svelte";
@@ -110,10 +111,10 @@
   ]);
 
   function railOrder(list: RepoSummaryCard[]): RepoSummaryCard[] {
-    const query = railSearch.trim().toLowerCase();
+    const query = foldText(railSearch.trim());
     const matches = query === ""
       ? list
-      : list.filter((summary) => repoKey(summary).toLowerCase().includes(query));
+      : list.filter((summary) => foldText(repoKey(summary)).includes(query));
     return [...matches].sort((a, b) =>
       (railSort === "activity"
         ? (b.most_recent_activity_at ?? "").localeCompare(a.most_recent_activity_at ?? "")

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, highlightSegments, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Button, highlightSegments, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import FolderGit2Icon from "@lucide/svelte/icons/folder-git-2";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
@@ -486,6 +486,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (isComposingKey(e)) return;
     const fixedRowCount = repoPresets.length + 1;
     const total = rows.length + fixedRowCount;
     if (e.key === "ArrowDown") {

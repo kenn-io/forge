@@ -258,6 +258,20 @@ describe("PRReviewTimeline", () => {
     await waitFor(() => expect(listings()).toBe(before + 1));
   });
 
+  it("shows tags written in review text and keeps diagram blocks in both drawers", async () => {
+    stubServer({ daemonAvailable: true });
+    const written = "Run kata show <ref> on a Vec<u8>\n\n```mermaid\ngraph TD; A-->B\n```\n";
+    reviewOutput = `Local: ${written}`;
+    renderTimeline("ws-1", false, [{ ...providerComment, Body: `${providerComment.Body}\nProvider: ${written}` }]);
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+
+    for (const [index, source] of ["Provider", "Local"].entries()) {
+      await fireEvent.click(within(screen.getAllByRole("listitem")[index] as HTMLElement).getByRole("button"));
+      await waitFor(() => expect(screen.getByText(`${source}: Run kata show <ref> on a Vec<u8>`)).toBeTruthy());
+      expect(document.querySelector("pre.mermaid")?.textContent).toContain("graph TD; A-->B");
+    }
+  });
+
   it("shows the latest text of an open roborev-ci review after the comment is edited", async () => {
     stubServer({ daemonAvailable: true });
     const view = renderTimeline(null);

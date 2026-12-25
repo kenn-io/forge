@@ -1086,7 +1086,7 @@ describe("ACPWorkspace busy composer", () => {
       expect(composer().value).toBe("Describe this image");
     });
 
-    it("keeps the chat held as a pending removal becomes a draft across a reconnect", async () => {
+    it("holds the chat until a pending removal becomes a draft across a reconnect", async () => {
       const onHoldingChange = vi.fn();
       await openChat(state, { onHoldingChange });
       expect(onHoldingChange).toHaveBeenLastCalledWith(false);
@@ -1096,7 +1096,7 @@ describe("ACPWorkspace busy composer", () => {
       socket.options!.onOpen?.();
       await push({ ...state, queue: [{ id: "q2", text: "Run the full suite" }], withdrawn: ["q1"] });
       expect(composer().value).toBe("Describe this image");
-      expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+      expect(onHoldingChange).toHaveBeenLastCalledWith(false);
     });
 
     // Its message can be outside the transcript the chat loaded, so only the
@@ -2607,13 +2607,11 @@ describe("ACPWorkspace transcript paging", () => {
     expect(prompts()).toEqual(["Older", "Older", "Newer"]);
   });
 
-  it("holds the chat until the unsent draft is cleared", async () => {
+  it("does not hold the chat for unsent text alone", async () => {
     const onHoldingChange = vi.fn();
     await openChat({}, { onHoldingChange });
     const input = screen.getByRole("textbox", { name: "Message agent" });
     await fireEvent.input(input, { target: { value: "Check the parser" } });
-    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
-    await fireEvent.input(input, { target: { value: "" } });
     expect(onHoldingChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -2642,7 +2640,7 @@ describe("ACPWorkspace transcript paging", () => {
 
     await fireEvent.click(within(bubble).getByRole("button", { name: "Edit" }));
     expect(composer().value).toBe("Never delivered\n\nAnother");
-    expect(onHoldingChange).toHaveBeenLastCalledWith(true);
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
   });
 
   it("sends again once a replacement connection recovers the chat", async () => {

@@ -67,6 +67,7 @@ describe("tokenUsageStats", () => {
     [0, "~$0.00"],
     [0.003, "<$0.01"],
     [0.01, "~$0.01"],
+    [123.45, "~$123.45"],
   ])("shows a cost of %s as %s", (cost, value) => {
     const usage = parseTokenUsage(JSON.stringify({ cost_usd: cost, has_cost: true }));
     expect(tokenUsageStats(usage!)).toEqual([{ label: "cost", value }]);

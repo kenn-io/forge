@@ -48,8 +48,9 @@ export function parseCostUsd(tokenUsage: string | undefined): number | null {
 
 // Estimated job cost. "<$0.01" is already a bound, so it takes no "~".
 export function formatJobCost(costUsd: number): string {
+  // Above that, keep the cents: formatCost drops them from $100.
   const cost = formatCost(costUsd);
-  return cost.startsWith("<") ? cost : `~${cost}`;
+  return cost.startsWith("<") ? cost : `~$${costUsd.toFixed(2)}`;
 }
 
 // Compact footer stats: short labels with abbreviated counts.

@@ -277,12 +277,11 @@ function assignLinkTargets(body: Element, imageToken: string): void {
     taken.add(id);
     heading.setAttribute("data-heading-id", id);
   }
-  for (const anchor of body.querySelectorAll("a[data-anchor-name]")) {
-    const name = anchor.getAttribute("data-anchor-name");
+  for (const anchor of body.querySelectorAll("a[data-heading-id], a[data-anchor-name]")) {
+    const id = anchor.getAttribute("data-heading-id") || anchor.getAttribute("data-anchor-name");
+    anchor.removeAttribute("data-heading-id");
     anchor.removeAttribute("data-anchor-name");
-    if (name && !anchor.hasAttribute("data-heading-id") && !taken.has(name)) {
-      anchor.setAttribute("data-heading-id", name);
-    }
+    if (id && !taken.has(id)) anchor.setAttribute("data-heading-id", id);
   }
 }
 

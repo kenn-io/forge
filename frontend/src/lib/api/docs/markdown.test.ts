@@ -473,9 +473,12 @@ describe("raw HTML", () => {
     expect([...render(source).querySelectorAll("h2")].map((heading) => heading.id)).toEqual(ids);
   });
 
-  test("keeps links on a heading when an anchor has the same name", () => {
-    const html = render('<a name="install">Intro</a>\n\n## Install');
-    expect(html.querySelector("#install")?.tagName).toBe("H2");
+  test.each([
+    '<a name="install">Intro</a>\n\n## Install',
+    '<a id="install">Intro</a>\n\n## Install',
+    '<a id="install" name="intro">Intro</a>\n\n<h2>Install</h2>',
+  ])("keeps links on a heading when an anchor claims its ID: %j", (source) => {
+    expect([...render(source).querySelectorAll("#install")].map((target) => target.tagName)).toEqual(["H2"]);
   });
 
   test("lets links reach named HTML anchors without keeping name attributes", () => {

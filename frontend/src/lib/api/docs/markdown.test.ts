@@ -111,6 +111,15 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
     expect(html).toContain('role="note"');
     expect(html).not.toContain("[!NOTE]");
+    expect(html).toMatch(/<svg class="kit-markdown-alert__icon"[^>]*><path d="[^"]+"><\/path><\/svg>Note/);
+  });
+
+  test("removes drawings written in HTML", () => {
+    const html = renderDocsMarkdown(
+      'before <svg viewBox="0 0 9 9"><path d="M0 0h9v9z"></path></svg> after',
+      baseOptions,
+    );
+    expect(html).toBe("<p>before  after</p>\n");
   });
 
   test("removes videos and forms written in HTML", () => {

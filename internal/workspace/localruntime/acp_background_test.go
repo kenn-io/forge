@@ -327,9 +327,9 @@ func TestACPWaitsForAScheduledWakeupUntilItRuns(t *testing.T) {
 		synctest.Wait()
 
 		advance(40 * time.Minute)
+		assert.False(t, agent.parkIfIdle(time.Now(), acpOwnerIdleTimeout), "parking would drop the wake-up")
 		assert.True(t, publishedACPState(t, agent).Background)
 		assert.Equal(t, agentactivity.StateWaiting, acpActivity(agent))
-		assert.False(t, acpParkable(agent), "parking would drop the wake-up")
 
 		acpText(t, agent, "CI passed.")
 		acpTurnCost(t, agent)

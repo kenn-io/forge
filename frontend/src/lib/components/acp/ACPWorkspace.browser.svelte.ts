@@ -1559,9 +1559,10 @@ describe("ACPWorkspace following late layout (browser)", () => {
       return Response.json({ content: [] });
     });
     try {
-      // kit-ui-check-ignore: agent-authored widget HTML fixture
-      const html = `<style>body { margin: 0; } summary { display: block; height: 32px; line-height: 32px; }</style>
-        <details><summary>First</summary><div style="height: 360px"></div></details>`;
+      const html =
+        `<style>body { margin: 0; } summary { display: block; height: 32px; line-height: 32px; }</style>` +
+        // kit-ui-check-ignore: agent-authored widget HTML fixture
+        `<details><summary>First</summary><div style="height: 360px"></div></details>`;
       const widget = {
         role: "assistant",
         text: "",

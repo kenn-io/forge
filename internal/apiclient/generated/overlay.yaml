@@ -12,6 +12,9 @@ actions:
   - target: $.components.schemas.HookEvent.properties.tool_input
     update:
       x-go-type: jsontext.Value
+  - target: $.components.schemas.HookEvent.properties.tool_response
+    update:
+      x-go-type: jsontext.Value
   - target: $.components.schemas.ProblemError.properties.details
     update:
       additionalProperties:

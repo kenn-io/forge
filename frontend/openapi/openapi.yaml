@@ -4586,6 +4586,7 @@ components:
         tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -78,6 +79,7 @@ type HookEvent struct {
 	ToolName       string `json:"tool_name,omitempty"`
 	// ToolInput stays raw: decoding it would round large integers.
 	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
+	ToolResponse     jsontext.Value `json:"tool_response,omitempty"`
 	NotificationType string         `json:"notification_type,omitempty"`
 	AgentID          string         `json:"agent_id,omitempty"`
 	Message          string         `json:"message,omitempty"`
@@ -193,6 +195,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			PendingWork:       pendingWork,
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+		if hook.HookEventName == "SessionStart" && hook.Source == "compact" && len(previous.OpenRequests) > 0 {
+			return nil
+		}
 		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
@@ -221,14 +226,29 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 
 // keepOpenRequests carries previous's open subagent requests into r, the main
 // agent's next report. They survive the notice announcing one, any other hook
-// but a notice that leaves the state alone, and a move between working and
-// waiting, which also becomes the state to restore. The main agent's own
-// request and any other notice, such as a network prompt, drop them, so a
-// subagent's result can't clear those.
+// but a notice that leaves the state alone, and a move among working, waiting,
+// and input, which also becomes the state to restore. UserPromptSubmit and a
+// completed Agent tool return clear them. While Approval is showing for open
+// requests, working, waiting, input, a main PermissionRequest, or a Codex Stop
+// keeps Approval and updates the state to restore.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
-	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
-	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
+	busy := func(state State) bool { return state == StateWorking || state == StateWaiting || state == StateInput }
+	var response struct {
+		Status string `json:"status"`
+	}
+	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
+		_ = json.Unmarshal(hook.ToolResponse, &response)
+	}
+	if hook.HookEventName == "UserPromptSubmit" || response.Status == "completed" {
+		return
+	}
+	openApproval := previous.State == StateApproval && (busy(r.State) || hook.HookEventName == "PermissionRequest" || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
+	if len(previous.OpenRequests) > 0 && openApproval {
+		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
+		return
+	}
 	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
+	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
 	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
 	if moved || announced || unchanged {
 		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
@@ -240,8 +260,9 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 
 // trackSubagentRequest records a subagent's permission request and, once every
 // open request has its tool result, restores the state from before the first.
-// Other subagent hooks change nothing. A subagent may run in its own worktree,
-// so the session's report keeps its saved workspace.
+// Codex sends no permission Notification, so its request shows Approval at once
+// and restores Done directly. Other subagent hooks change nothing. A subagent
+// may run in its own worktree, so the session's report keeps its saved workspace.
 func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessionKey string) error {
 	switch hook.HookEventName {
 	case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
@@ -252,7 +273,7 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 	if !ok {
 		return nil
 	}
-	key, err := requestKey(hook)
+	key, err := requestKey(agent, hook)
 	if err != nil {
 		return err
 	}
@@ -260,11 +281,14 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 	if hook.HookEventName == "PermissionRequest" {
 		if len(report.OpenRequests) == 0 {
 			report.ResumeState = report.State
-			if report.State == StateDone {
+			if report.State == StateDone && agent != string(agenthook.AgentCodex) {
 				report.ResumeState = StateWaiting
 			}
 		}
 		report.OpenRequests = append(report.OpenRequests, key)
+		if agent == string(agenthook.AgentCodex) {
+			report.State, report.UpdatedAt = StateApproval, s.now().UTC()
+		}
 	} else {
 		i := slices.Index(report.OpenRequests, key)
 		if i < 0 {
@@ -280,10 +304,21 @@ func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessio
 
 // requestKey identifies the tool call a subagent asked permission for. A
 // permission request carries no call ID, so the agent, tool and input stand in.
-// The digest keeps a large input within the report's read limit.
-func requestKey(hook HookEvent) (string, error) {
+// Codex sends extra permission fields on the request that are absent from its
+// result, so Codex tool calls with a command hash only the command. The digest
+// keeps a large input within the report's read limit.
+func requestKey(agent string, hook HookEvent) (string, error) {
+	input := hook.ToolInput
+	if agent == string(agenthook.AgentCodex) {
+		var toolInput struct {
+			Command jsontext.Value `json:"command"`
+		}
+		if err := json.Unmarshal(input, &toolInput); err == nil && toolInput.Command != nil {
+			input = toolInput.Command
+		}
+	}
 	// Sorting keys means their order in a hook doesn't matter.
-	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput}, jsontext.ReorderRawObjects(true))
+	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, input}, jsontext.ReorderRawObjects(true))
 	if err != nil {
 		return "", fmt.Errorf("encode subagent tool call: %w", err)
 	}

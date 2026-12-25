@@ -73631,6 +73631,7 @@ type HookEvent struct {
 	Source               *string         `json:"source,omitempty"`
 	ToolInput            *jsontext.Value `json:"tool_input,omitempty"`
 	ToolName             *string         `json:"tool_name,omitempty"`
+	ToolResponse         *jsontext.Value `json:"tool_response,omitempty"`
 	TranscriptPath       *string         `json:"transcript_path,omitempty"`
 	AdditionalProperties map[string]any  `json:"-"`
 }
@@ -73737,6 +73738,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "tool_name")
 	}
+	if raw, found := object["tool_response"]; found {
+		if err := json.Unmarshal(raw, &h.ToolResponse); err != nil {
+			return fmt.Errorf("error reading 'tool_response': %w", err)
+		}
+		delete(object, "tool_response")
+	}
 	if raw, found := object["transcript_path"]; found {
 		if err := json.Unmarshal(raw, &h.TranscriptPath); err != nil {
 			return fmt.Errorf("error reading 'transcript_path': %w", err)
@@ -73836,6 +73843,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		object["tool_name"], err = json.Marshal(h.ToolName)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'tool_name': %w", err)
+		}
+	}
+	if h.ToolResponse != nil {
+		object["tool_response"], err = json.Marshal(h.ToolResponse)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_response': %w", err)
 		}
 	}
 	if h.TranscriptPath != nil {

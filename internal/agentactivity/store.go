@@ -230,9 +230,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 // waiting, which also becomes the state to restore. UserPromptSubmit and a
 // completed or failed Agent tool return clear them. While Approval is showing
 // for open requests, working, waiting, input, and a Codex Stop keep Approval
-// and update the state to restore; any other Approval hook, such as a main
-// PermissionRequest or network prompt, carries open requests with Approval as
-// ResumeState so answering either prompt leaves the other showing.
+// and update the state to restore.
 func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
 	var response struct {
@@ -247,18 +245,10 @@ func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
 	}
 	openApproval := previous.State == StateApproval && len(previous.OpenRequests) > 0
 	if openApproval && (busy(r.State) || r.State == StateInput || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop")) {
-		resume := r.State
-		if previous.ResumeState == StateApproval && hook.HookEventName != "PostToolUse" && hook.HookEventName != "PostToolUseFailure" {
-			resume = StateApproval
-		}
-		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, resume, StateApproval
+		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
 		return
 	}
 	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
-	if openApproval && r.State == StateApproval && !announced {
-		r.OpenRequests, r.ResumeState = previous.OpenRequests, r.State
-		return
-	}
 	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
 	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
 	if moved || announced || unchanged {
@@ -324,7 +314,7 @@ func requestKey(agent string, hook HookEvent) (string, error) {
 		var toolInput struct {
 			Command jsontext.Value `json:"command"`
 		}
-		if err := json.Unmarshal(input, &toolInput); err == nil && len(toolInput.Command) > 0 && toolInput.Command.Kind() != 'n' {
+		if err := json.Unmarshal(input, &toolInput); err == nil && toolInput.Command != nil {
 			input = toolInput.Command
 		}
 	}

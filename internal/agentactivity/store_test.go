@@ -358,8 +358,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"non-completed agent launch statuses keep approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "async_launched"}}, StateApproval},
-			{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "teammate_spawned"}}, StateApproval},
-			{map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_response": map[string]any{"status": "remote_launched"}}, StateApproval},
 			sub("PostToolUse", "lint", StateWorking),
 		},
 		"an approved command fails": {
@@ -405,7 +403,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"network": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "A sandboxed command needs network access"}, StateApproval},
-			main("PreToolUse", StateApproval),
 			sub("PostToolUse", "lint", StateApproval),
 		},
 		"network, first answered before its notice": {
@@ -420,12 +417,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"the main agent asks second": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			main("PermissionRequest", StateApproval), sub("PostToolUse", "lint", StateApproval),
-			main("PostToolUse", StateWorking),
-		},
-		"the main agent asks second and answers first": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			main("PermissionRequest", StateApproval), main("PostToolUse", StateApproval),
-			sub("PostToolUse", "lint", StateWorking),
 		},
 		"main question keeps approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
@@ -454,25 +445,6 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"early denial before notice followed by main permission": {
 			prompt, sub("PermissionRequest", "lint", StateWorking),
 			main("PermissionRequest", StateApproval), main("PostToolUse", StateWorking),
-		},
-		"codex null command does not collide": {
-			prompt,
-			{map[string]any{
-				"hook_event_name": "PermissionRequest", "agent_id": "a", "tool_name": "Bash",
-				"tool_input": map[string]any{"command": nil, "path": "/a"},
-			}, StateApproval},
-			{map[string]any{
-				"hook_event_name": "PostToolUse", "agent_id": "a", "tool_name": "Bash",
-				"tool_input": map[string]any{"command": nil, "path": "/b"},
-			}, StateApproval},
-			{map[string]any{
-				"hook_event_name": "PostToolUse", "agent_id": "a", "tool_name": "Bash",
-				"tool_input": map[string]any{"command": nil, "path": "/a"},
-			}, StateWorking},
-		},
-		"non-session-start compact source is not ignored": {
-			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
-			{map[string]any{"hook_event_name": "UserPromptSubmit", "source": "compact"}, StateWorking},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

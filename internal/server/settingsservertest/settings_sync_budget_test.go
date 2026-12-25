@@ -67,9 +67,12 @@ func TestSyncBudgetSettingAppliesToLiveCeilingAndPersists(t *testing.T) {
 
 	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	var initial spokeapi.SettingsResponse
+	var initial struct {
+		Sync map[string]any `json:"sync"`
+	}
 	require.NoError(json.NewDecoder(rr.Body).Decode(&initial))
-	assert.Zero(initial.Sync.BudgetPerHour, "no limit is set, so each provider has its default")
+	assert.Contains(initial.Sync, "interval")
+	assert.NotContains(initial.Sync, "budget_per_hour", "no limit is set, so each provider has its default")
 	assert.Equal(2500, liveSyncCeiling(t, srv).Limit)
 
 	// Setting GitHub's default on purpose is a limit for every provider.

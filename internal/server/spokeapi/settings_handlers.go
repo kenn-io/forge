@@ -56,7 +56,7 @@ type WorkspaceSettingsResponse struct {
 type SyncSettingsResponse struct {
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
-	BudgetPerHour   int    `json:"budget_per_hour,omitempty" minimum:"50" maximum:"15000"`
+	BudgetPerHour   int    `json:"budget_per_hour,omitzero" minimum:"50" maximum:"15000"`
 }
 
 type NotificationsSettingsResponse struct {

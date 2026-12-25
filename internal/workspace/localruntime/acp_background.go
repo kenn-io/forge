@@ -1,6 +1,7 @@
 package localruntime
 
 import (
+	"maps"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -87,14 +88,6 @@ func backgroundTaskID(meta map[string]any) string {
 // an unrelated turn just before it still runs before the chat can park.
 const acpWakeupSlack = 5 * time.Minute
 
-// acpWakeup is a prompt Claude scheduled. A zero due never expires; a
-// recurring one is due when its job ends, and stays pending until Claude
-// starts a turn of its own after that.
-type acpWakeup struct {
-	due       time.Time
-	recurring bool
-}
-
 // trackWakeupLocked follows Claude's scheduled prompts through its tool
 // results. A ScheduleWakeup result has no ID and each replaces the last, so it
 // is kept under the empty ID.
@@ -111,19 +104,19 @@ func (a *ACP) trackWakeupLocked(meta map[string]any) {
 			return
 		}
 		at, _ := response["scheduledFor"].(float64)
-		a.setWakeupLocked("", acpWakeup{due: time.UnixMilli(int64(at))})
+		a.setWakeupLocked("", time.UnixMilli(int64(at)))
 	case "CronCreate":
 		at, _ := response["nextFireAt"].(float64)
-		wakeup := acpWakeup{due: time.UnixMilli(int64(at))}
-		if wakeup.recurring, _ = response["recurring"].(bool); wakeup.recurring {
-			// A job ends with one last fire after maxAgeMs; 0 never ends.
+		due := time.UnixMilli(int64(at))
+		if recurring, _ := response["recurring"].(bool); recurring {
+			// A job's last fire follows maxAgeMs, so keep it twice that long; 0 never ends.
 			if maxAge, _ := response["maxAgeMs"].(float64); maxAge == 0 {
-				wakeup.due = time.Time{}
-			} else if end := time.Now().Add(time.Duration(maxAge) * time.Millisecond); end.After(wakeup.due) {
-				wakeup.due = end
+				due = time.Time{}
+			} else if end := time.Now().Add(2 * time.Duration(maxAge) * time.Millisecond); end.After(due) {
+				due = end
 			}
 		}
-		a.setWakeupLocked(id, wakeup)
+		a.setWakeupLocked(id, due)
 	case "CronDelete":
 		delete(a.wakeups, id)
 		if ended, _ := response["endedLoopWakeup"].(bool); ended {
@@ -132,11 +125,23 @@ func (a *ACP) trackWakeupLocked(meta map[string]any) {
 	}
 }
 
-func (a *ACP) setWakeupLocked(id string, wakeup acpWakeup) {
+func (a *ACP) setWakeupLocked(id string, due time.Time) {
 	if a.wakeups == nil {
-		a.wakeups = make(map[string]acpWakeup)
+		a.wakeups = make(map[string]time.Time)
 	}
-	a.wakeups[id] = wakeup
+	a.wakeups[id] = due
+}
+
+// expireWakeupsLocked drops the wake-ups that can no longer run and publishes
+// the change, so an open chat stops reading as working.
+func (a *ACP) expireWakeupsLocked(now time.Time) {
+	count := len(a.wakeups)
+	maps.DeleteFunc(a.wakeups, func(_ string, due time.Time) bool {
+		return !due.IsZero() && now.Sub(due) >= acpWakeupSlack
+	})
+	if len(a.wakeups) < count {
+		a.changedLocked()
+	}
 }
 
 // agentOutputLocked notes output the agent sends. Output while no prompt turn
@@ -146,20 +151,12 @@ func (a *ACP) setWakeupLocked(id string, wakeup acpWakeup) {
 func (a *ACP) agentOutputLocked() *ACPTurn {
 	if !a.state.Busy && a.reportsTurnCost && !a.agentTurn {
 		a.agentTurn = true
-		// This turn may be a one-shot wake-up that was due about now, or the
-		// last run of a job past its end. A turn runs one wake-up, so only the
-		// earliest one-shot goes.
+		// This turn may be a wake-up that was due about now. A turn runs one
+		// wake-up, so only the earliest goes.
 		next, found := "", false
-		for id, wakeup := range a.wakeups {
-			switch {
-			case wakeup.recurring:
-				if !wakeup.due.IsZero() && time.Now().After(wakeup.due) {
-					delete(a.wakeups, id)
-				}
-			case time.Until(wakeup.due).Abs() < acpWakeupSlack:
-				if !found || wakeup.due.Before(a.wakeups[next].due) {
-					next, found = id, true
-				}
+		for id, due := range a.wakeups {
+			if time.Until(due).Abs() < acpWakeupSlack && (!found || due.Before(a.wakeups[next])) {
+				next, found = id, true
 			}
 		}
 		if found {
@@ -203,10 +200,5 @@ func (a *ACP) backgroundLocked() bool {
 			return true
 		}
 	}
-	for _, wakeup := range a.wakeups {
-		if wakeup.recurring || time.Until(wakeup.due.Add(acpWakeupSlack)) > 0 {
-			return true
-		}
-	}
-	return false
+	return len(a.wakeups) > 0
 }

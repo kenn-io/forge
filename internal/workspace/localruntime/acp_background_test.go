@@ -365,7 +365,6 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 	result := func(tool string, response map[string]any) func(*testing.T, *ACP) {
 		return func(t *testing.T, agent *ACP) {
 			t.Helper()
-			t.Helper()
 			acpToolResult(t, agent, tool, response)
 		}
 	}
@@ -385,7 +384,14 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 		{"a recurring job between fires", []func(*testing.T, *ACP){cron(true), after(2 * time.Hour)}, true},
 		{"a recurring job run before its end", []func(*testing.T, *ACP){cron(true), after(2 * time.Hour), turn}, true},
 		{"an expired recurring job before its last run", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour)}, true},
-		{"an expired recurring job after its last run", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour), turn}, false},
+		{"a recurring job after an unrelated turn past its end", []func(*testing.T, *ACP){cron(true), after(25 * time.Hour), turn}, true},
+		{
+			"two jobs ending hours apart after a turn past both ends",
+			[]func(*testing.T, *ACP){job("a", time.Hour, 24*time.Hour, true), job("b", time.Hour, 30*time.Hour, true), after(31 * time.Hour), turn},
+			true,
+		},
+		{"a recurring job past twice its age", []func(*testing.T, *ACP){cron(true), after(49 * time.Hour)}, false},
+		{"a recurring job first run after twice its age", []func(*testing.T, *ACP){job("job", 72*time.Hour, 24*time.Hour, true), after(60 * time.Hour)}, true},
 		{"a recurring job with no end", []func(*testing.T, *ACP){job("job", time.Hour, 0, true), after(30 * 24 * time.Hour), turn}, true},
 		{
 			"the later of two close wake-ups",
@@ -410,8 +416,26 @@ func TestACPScheduledPromptsAreForgotten(t *testing.T) {
 				for _, step := range test.steps {
 					step(t, agent)
 				}
+				// The owner's idle check drops expired wake-ups.
+				agent.parkIfIdle(time.Now(), acpOwnerIdleTimeout)
 				assert.Equal(t, test.pending, publishedACPState(t, agent).Background)
 			})
 		})
 	}
+}
+
+func TestACPPublishesAWakeupThatExpiresWithoutRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent := newDetachedACP(t)
+		acpToolResult(t, agent, "ScheduleWakeup", map[string]any{"scheduledFor": acpIn(40 * time.Minute)})
+		defer agent.viewing()()
+		updates, unsubscribe := agent.Subscribe()
+		defer unsubscribe()
+		<-updates
+
+		advance(46 * time.Minute)
+		assert.False(t, agent.parkIfIdle(time.Now(), acpOwnerIdleTimeout), "an open chat must not park")
+		assert.Len(t, updates, 1, "the open chat must hear that it stopped working")
+		assert.False(t, publishedACPState(t, agent).Background)
+	})
 }

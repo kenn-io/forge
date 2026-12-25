@@ -140,8 +140,10 @@ type ACP struct {
 	// agent started itself, which only an agent that reportsTurnCost can end.
 	// See acp_background.go.
 	terminals map[string]bool
-	// wakeups holds the prompts Claude scheduled for itself, by job ID.
-	wakeups map[string]acpWakeup
+	// wakeups holds when each prompt Claude scheduled for itself is due, by job
+	// ID; a repeating job is due when it has surely ended. A zero time never
+	// expires.
+	wakeups map[string]time.Time
 	// stepsCalls holds agy update_steps calls that have not finished; see
 	// acp_antigravity.go.
 	stepsCalls      map[string]bool

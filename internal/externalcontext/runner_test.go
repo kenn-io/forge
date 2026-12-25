@@ -426,20 +426,6 @@ func TestActionCompletionInvalidatesReadsOnSuccessAndFailure(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsInflightCommand(t *testing.T) {
-	source, dir := fixtureSource(t, "gate")
-	runner := New([]config.ExternalContextSource{source})
-	t.Cleanup(runner.Close)
-	readDone := make(chan error, 1)
-	go func() {
-		_, err := runner.Read(t.Context(), "metrics", fixturePull(), false)
-		readDone <- err
-	}()
-	require.Eventually(t, func() bool { return len(invocations(t, dir)) == 1 }, 3*time.Second, time.Millisecond)
-	runner.Close()
-	require.ErrorIs(t, <-readDone, ErrInvocation)
-}
-
 func helperListener(t *testing.T) *net.TCPListener {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})

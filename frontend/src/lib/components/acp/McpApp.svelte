@@ -43,11 +43,10 @@
 </section>
 
 <style>
-  .mcp-app { position: relative; width: 100%; min-width: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
+  .mcp-app { width: 100%; min-width: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; }
   header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); font-size: var(--font-size-sm); }
   header span { color: var(--text-muted); font-size: var(--font-size-xs); }
-  /* Over the header, so opening a link doesn't move the control that asked for it. */
-  .link-request { position: absolute; top: 0; right: 0; left: 0; background: var(--bg-surface); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--font-size-sm); }
+  .link-request { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); font-size: var(--font-size-sm); }
   .link-request a { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--accent-blue); }
   .link-request button { color: var(--text-secondary); cursor: pointer; }
   iframe { display: block; width: 100%; border: 0; background: var(--bg-primary); }

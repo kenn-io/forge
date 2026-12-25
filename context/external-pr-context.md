@@ -29,6 +29,9 @@ generated: { by: unknown/gpt-6, at: "2026-11-13T14:49:08Z" }
   submission when execution started (`internal/externalcontext/runner.go::Runner.Action`).
 - External reads and actions together run at most two processes. Each invocation owns its
   timeout; cancelling one reader only stops that reader's wait (`internal/externalcontext/runner.go::Runner`).
+- A timeout, output limit, or shutdown also stops what the command started; a job left after the
+  command exits keeps running. On Linux and macOS, a helper that moves to its own process group
+  isn't stopped (`internal/externalcontext/runner.go::Runner.invoke`).
 - Card payloads remain in memory. Do not add them to provider comments/checks, timelines,
   notifications, agent context, federation payloads, or Forge MCP responses. A CLI adapter may
   use any upstream transport; no second Forge transport is planned.

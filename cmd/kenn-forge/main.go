@@ -378,6 +378,12 @@ func writeRuntimeStatus(dataDir string, asJSON bool, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read runtime status: %w", err)
 	}
+	if !st.Running {
+		logPath := filepath.Join(dataDir, backgroundLogName)
+		if _, err := os.Stat(logPath); err == nil {
+			st.LogPath = logPath
+		}
+	}
 
 	return runtimelock.FormatStatus(stdout, st, asJSON)
 }

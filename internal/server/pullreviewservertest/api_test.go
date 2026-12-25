@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
 	"go.kenn.io/forge/internal/server/pullapi"
@@ -2397,6 +2398,34 @@ func setupActualGitLabReviewServer(
 func writeRawJSONForTest(w http.ResponseWriter, body string) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
+}
+
+func TestGitLabIssueWritesCanUseBackgroundReserve(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, _, syncer := setupGitLabCapabilityServerWithProvider(t, &platform.Capabilities{
+		ReadRepositories: true, ReadIssues: true, ReadComments: true,
+		CommentMutation: true, StateMutation: true,
+	})
+	const host = "gitlab.example.com"
+	rt := ghclient.NewPlatformRateTracker(database, "gitlab", host, "host", "rest")
+	syncer.RateTrackers()[rt.BucketKey()] = rt
+	reset := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	for _, remaining := range []int{99, 0, 1} {
+		rt.UpdateFromRate(platform.Rate{Limit: 100, Remaining: remaining, Reset: reset})
+		assert.True(t, rt.IsPaused(), "background sync should respect the reserve")
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/host/gitlab.example.com/issues/gitlab/group/project/11", nil)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var body issueapi.IssueDetailResponse
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		ops := body.Repo.Operations
+		require.NotNil(t, ops)
+		assert.Equal(t, remaining > 0, ops.AddComment.Available)
+		assert.Equal(t, remaining > 0, ops.CloseIssue.Available)
+		if remaining == 0 {
+			assert.Equal(t, operationapi.AvailabilityCodeRateLimited, ops.AddComment.Code)
+			assert.Equal(t, reset.Format(time.RFC3339), ops.CloseIssue.RetryAt)
+		}
+	}
 }
 
 func TestAPIApplyReviewSuggestionRejectsRateLimitedOperationBeforeProviderCall(t *testing.T) {

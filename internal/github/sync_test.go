@@ -15419,6 +15419,12 @@ func TestDetailDrainUsesProviderReadersForNonGitHub(t *testing.T) {
 	require.NotNil(issue)
 	assert.Equal("fresh issue detail", issue.Title)
 	assert.NotNil(issue.DetailFetchedAt)
+
+	// An unchanged GitLab list after a detail fetch must not schedule
+	// GitHub's conditional comment reads for either kind of item.
+	require.NoError(syncer.indexSyncRepo(ctx, repo, repoID, false))
+	assert.Empty(syncer.pendingPRCommentSyncs)
+	assert.Empty(syncer.pendingIssueCommentSyncs)
 }
 
 func TestDetailDrainDisambiguatesSameHostOwnerNameAcrossProviders(t *testing.T) {

@@ -113,21 +113,18 @@ describe("ACPWorkspace unsent text", () => {
   }
 
   it("is still there when the same chat is opened again", async () => {
-    await openChat({}, { sessionKey: "chat-a" });
+    const onHoldingChange = vi.fn();
+    await openChat({}, { sessionKey: "chat-a", onHoldingChange });
     await fireEvent.input(composerBox()!, { target: { value: "half typed" } });
+    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
 
     await reopenChat("chat-b");
     expect(composerBox()!.value).toBe("");
 
     await reopenChat("chat-a");
     expect(composerBox()!.value).toBe("half typed");
-  });
-
-  it("is gone once sent", async () => {
-    await openChat({}, { sessionKey: "chat-a" });
-    await fireEvent.input(composerBox()!, { target: { value: "Review this change" } });
     await fireEvent.keyDown(composerBox()!, { key: "Enter" });
-    expect(sentCommands()).toContainEqual(expect.objectContaining({ type: "prompt", text: "Review this change" }));
+    expect(sentCommands()).toContainEqual(expect.objectContaining({ type: "prompt", text: "half typed" }));
 
     await reopenChat("chat-a");
     expect(composerBox()!.value).toBe("");
@@ -2605,14 +2602,6 @@ describe("ACPWorkspace transcript paging", () => {
 
     await push({});
     expect(prompts()).toEqual(["Older", "Older", "Newer"]);
-  });
-
-  it("does not hold the chat for unsent text alone", async () => {
-    const onHoldingChange = vi.fn();
-    await openChat({}, { onHoldingChange });
-    const input = screen.getByRole("textbox", { name: "Message agent" });
-    await fireEvent.input(input, { target: { value: "Check the parser" } });
-    expect(onHoldingChange).toHaveBeenLastCalledWith(false);
   });
 
   it("marks unsent prompts not sent once the connection stops for good", async () => {

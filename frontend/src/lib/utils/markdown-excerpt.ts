@@ -43,7 +43,8 @@ export function summarizeMarkdownBody(raw: string | null | undefined, maxLength 
   if (!text) return "";
   if (text.length <= maxLength) return text;
 
-  const sliced = truncate(text, maxLength).slice(0, -1);
+  // The added space makes truncate always cut, so only its "…" is dropped.
+  const sliced = truncate(`${text} `, maxLength + 1).slice(0, -1);
   const lastSpace = sliced.lastIndexOf(" ");
   const cut = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
   return `${cut.replace(/[.,;:!?-]+$/, "").trimEnd()}…`;

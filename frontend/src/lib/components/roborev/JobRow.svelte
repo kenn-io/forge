@@ -61,7 +61,7 @@
   }
 
   function shortRef(ref: string): string {
-    if (ref.length > 10) return ref.slice(0, 8);
+    if (ref.length > 10) return Array.from(ref).slice(0, 8).join("");
     return ref;
   }
 </script>

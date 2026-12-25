@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -166,7 +167,8 @@ func dialError(err error, response *http.Response) error {
 	if readErr != nil || len(body) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w: %s", err, body)
+	// The dialer keeps only the start of the reply and can split its last rune.
+	return fmt.Errorf("%w: %s", err, strings.ToValidUTF8(string(body), ""))
 }
 
 func jitteredRetryDelay(failures int) time.Duration {

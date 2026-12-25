@@ -129,6 +129,21 @@ describe("UserPicker", () => {
     expect(screen.getByRole("menuitemcheckbox", { name: /manual-user/i }).textContent).toContain("M");
   });
 
+  it("takes a whole character as the avatar initial", () => {
+    render(UserPicker, {
+      props: {
+        title: "Edit assignees",
+        candidates: ["👩‍💻dev"],
+        selected: [],
+        ontoggle: vi.fn(),
+        onclose: vi.fn(),
+      },
+    });
+
+    const row = screen.getByRole("menuitemcheckbox", { name: /dev/ });
+    expect(row.querySelector(".kit-avatar")?.textContent?.trim()).toBe("👩‍💻");
+  });
+
   it("notifies query changes so callers can fetch matching candidates", async () => {
     const onQuery = vi.fn();
     render(UserPicker, {

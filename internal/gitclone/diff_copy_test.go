@@ -1,7 +1,11 @@
 package gitclone
 
 import (
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +63,60 @@ func TestDiffCopyDetection(t *testing.T) {
 		}
 		assert.Equal(want, result.Files)
 	}
+}
+
+func TestDiffFileAgreesWithTheWholeDiff(t *testing.T) {
+	t.Parallel()
+	repo := gitfixture.NewRepository(t, false)
+	for _, path := range []string{"dir/edited.txt", "dir/[a]*.txt", "dir/aa.txt", "gone.txt", "link.txt", "same.txt", "source.txt"} {
+		repo.Write(t, path, path+"\ntwo\nthree\n")
+	}
+	repo.Write(t, "old.txt", "rename me\n")
+	repo.Stage(t, ".")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "before")
+	base := gitfixture.SHA(t, repo.Dir, "HEAD")
+	for _, path := range []string{"dir/edited.txt", "dir/[a]*.txt", "source.txt"} {
+		repo.Write(t, path, path+"\ntwo\nthree\nfour\n")
+	}
+	repo.Write(t, "added.txt", "nothing like the others\n")
+	repo.Write(t, "copy.txt", "source.txt\ntwo\nthree\n")
+	gitfixture.Run(t, repo.Dir, "mv", "old.txt", "renamed.txt")
+	gitfixture.Run(t, repo.Dir, "rm", "gone.txt", "link.txt")
+	require.NoError(t, os.Symlink("same.txt", filepath.Join(repo.Dir, "link.txt")))
+	repo.Stage(t, ".")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "after")
+	head := gitfixture.SHA(t, repo.Dir, "HEAD")
+	mgr := New(t.TempDir(), nil)
+	t.Cleanup(mgr.Wait)
+	require.NoError(t, mgr.EnsureClone(t.Context(), "github", "example.com", "test", "repo", repo.Dir))
+
+	files, err := mgr.DiffFiles(t.Context(), "github", "example.com", "test", "repo", base, head)
+	require.NoError(t, err)
+	want := map[string]string{}
+	for _, file := range files {
+		want[file.Path] = file.Status + " " + file.OldPath
+	}
+	require.Equal(t, map[string]string{
+		"added.txt": "added added.txt", "copy.txt": "copied source.txt", "renamed.txt": "renamed old.txt",
+		"gone.txt": "deleted gone.txt", "link.txt": "modified link.txt", "source.txt": "modified source.txt",
+		"dir/edited.txt": "modified dir/edited.txt", "dir/[a]*.txt": "modified dir/[a]*.txt",
+	}, want)
+
+	paths := append(slices.Collect(maps.Keys(want)), "dir/aa.txt", "same.txt", "old.txt", "missing.txt", "dir", "dir/", ".", "../x", ":(top)source.txt")
+	for _, path := range paths {
+		file, found, err := mgr.DiffFile(t.Context(), "github", "example.com", "test", "repo", base, head, path)
+		require.NoError(t, err, path)
+		listed, isListed := want[path]
+		assert.Equal(t, isListed, found, path)
+		if found {
+			assert.Equal(t, listed, file.Status+" "+file.OldPath, path)
+		}
+	}
+
+	_, _, err = mgr.DiffFile(t.Context(), "github", "example.com", "test", "absent", base, head, "source.txt")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, _, err = mgr.DiffFile(t.Context(), "github", "example.com", "test", "repo", base, strings.Repeat("1", 40), "source.txt")
+	require.ErrorIs(t, err, ErrNotFound)
 }
 
 func TestDiffIgnoresDisplayConfig(t *testing.T) {

@@ -97,8 +97,9 @@
     </div>
   </div>
 
-  <!-- Safari has already emptied the field when a composing Escape arrives,
-       so it would reach the popover and close it. -->
+  <!-- kit-ui's popover already ignores a composing Escape. This stops it from
+       reaching the surrounding Escape handlers (PullDetail, IssueDetail),
+       which would close the picker. -->
   <div
     class="label-picker__filter"
     onkeydowncapture={(event) => {

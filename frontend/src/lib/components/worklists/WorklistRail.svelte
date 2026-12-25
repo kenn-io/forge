@@ -5,7 +5,6 @@
     FilterDropdown,
     formatRelativeTime,
     IconButton,
-    isComposingKey,
     overlayScrollbars,
     ScrollBox,
     SegmentedControl,
@@ -257,7 +256,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && !isComposingKey(event) && selection.active) {
+    if (event.key === "Escape" && selection.active) {
       event.preventDefault();
       selection.clear();
     } else if (isSelectAllShortcut(event)) {

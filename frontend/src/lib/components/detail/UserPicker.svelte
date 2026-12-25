@@ -124,8 +124,9 @@
     class="user-picker__filter"
     onkeydowncapture={(event) => {
       if (event.key !== "Escape") return;
-      // Safari has already emptied the field when a composing Escape arrives,
-      // so it would reach the popover and close it.
+      // kit-ui's popover already ignores a composing Escape. This stops it
+      // from reaching the surrounding Escape handler (UserListEditor), which
+      // would close the picker.
       if (isComposingKey(event)) event.stopPropagation();
       else if (query !== "" && event.target instanceof HTMLInputElement) event.preventDefault();
     }}

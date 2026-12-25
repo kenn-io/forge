@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { PullRequest } from "../../api/types.js";
+import { textMatchExamples } from "../../../test/textMatchExamples.js";
 import { cycleLabelFilter } from "../../utils/label-filter.js";
 import {
   filterMergeQueuePulls,
@@ -110,9 +111,9 @@ describe("filterMergeQueuePulls", () => {
     expect(numbers(filterMergeQueuePulls(pulls, { ...none, query: "caching hubot" }))).toEqual([]);
   });
 
-  it("finds an accented author typed with plain letters", () => {
-    const accented = [mkPR("acme/api", 4, { AuthorDisplayName: "Müller", ...entry(1, "2026-07-10T15:00:00Z") })];
-    expect(numbers(filterMergeQueuePulls(accented, { ...none, query: "muller" }))).toEqual([4]);
+  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
+    const pulls = [mkPR("acme/api", 4, { Title: text, ...entry(1, "2026-07-10T15:00:00Z") })];
+    expect(numbers(filterMergeQueuePulls(pulls, { ...none, query }))).toEqual(match ? [4] : []);
   });
 
   it("keeps only the chosen statuses and authors", () => {

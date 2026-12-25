@@ -1,5 +1,5 @@
-// textmatch-examples.json is a copy of kit's search/textmatch/textmatchtest/examples.json.
-import examples from "./textmatch-examples.json";
+// kit-ui ships the shared matching examples with its tests but does not export them.
+import examples from "../../node_modules/@kenn-io/kit-ui/tests/unit/textmatch-examples.json";
 
 const forms = (value: string) => [...new Set([value.normalize("NFC"), value.normalize("NFD")])];
 

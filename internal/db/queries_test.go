@@ -4374,6 +4374,11 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 12", "issue 12", "issue 127"},
 		},
 		{
+			name:  "full-width digits match the number",
+			items: []item{{"issue", 12, "Notes"}, {"issue", 127, "Notes"}, {"issue", 9, "Notes"}}, query: "１２",
+			want: []string{"issue 12", "issue 127"},
+		},
+		{
 			name:  "a kind keeps its own exact number",
 			items: []item{{"issue", 12, "Notes"}, {"pull", 12, "Notes"}, {"issue", 127, "Notes"}}, query: "12", kind: "issue",
 			want: []string{"issue 12", "issue 127"},

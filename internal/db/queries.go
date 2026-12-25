@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 var ErrWorkspaceSetupInProgress = errors.New("workspace setup is still in progress")
@@ -4894,6 +4896,7 @@ func (d *DB) listCommentAutocompleteReferences(
 	itemKind = strings.TrimSpace(itemKind)
 	contains, titleTerm := searchTermSQL(query)
 	titleMatches := contains("title")
+	numberTerm := textmatch.Fold(query)
 
 	// A row whose number does not match is here for its title, so ranking checks only the others.
 	querySQL := commentAutocompleteReferenceCandidatesSQL + `
@@ -4910,9 +4913,9 @@ func (d *DB) listCommentAutocompleteReferences(
 	args := []any{
 		platform, platformHost, owner, name,
 		itemKind, itemKind,
-		query, titleTerm,
-		query, query,
-		query, titleTerm,
+		numberTerm, titleTerm,
+		numberTerm, numberTerm,
+		numberTerm, titleTerm,
 		limit,
 	}
 	if query == "" {

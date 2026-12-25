@@ -9,6 +9,7 @@ import {
   sortRows,
   type RepoImportRow,
 } from "./repoImportSelection.js";
+import { textMatchExamples } from "../../../test/textMatchExamples.js";
 import { repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
 
 const rows: RepoImportRow[] = [
@@ -137,9 +138,8 @@ describe("repo import selection helpers", () => {
     expect(filterRows(rows, "", "unselected", selected).map((row) => row.name)).toEqual(["api", "empty"]);
   });
 
-  it("finds an accented description typed with plain letters", () => {
-    const accented = [{ ...rows[0]!, description: "Müller tools" }];
-    expect(filterRows(accented, "muller", "all")).toHaveLength(1);
+  it.each(textMatchExamples)("finds $query in $text: $match", ({ query, text, match }) => {
+    expect(filterRows([{ ...rows[0]!, description: text }], query, "all")).toHaveLength(match ? 1 : 0);
   });
 
   it("filters private repositories and forks independently", () => {

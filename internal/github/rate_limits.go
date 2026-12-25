@@ -66,14 +66,36 @@ func (s *Syncer) Budgets() map[string]*SyncBudget {
 	return s.hosts().budgets
 }
 
-// SetBudgetLimit applies a new hourly ceiling to every sync budget. Each
-// budget keeps the spend already recorded in its current window.
-func (s *Syncer) SetBudgetLimit(limit int) {
+// SetBudgetLimit applies each provider's hourly ceiling to its sync budgets and
+// reports whether one was raised. Each budget keeps the spend already recorded
+// in its current window.
+func (s *Syncer) SetBudgetLimit(limit func(platform.Kind) int) (raised bool) {
+	hosts := s.hosts()
+	for key, budget := range hosts.budgets {
+		if budget == nil {
+			continue
+		}
+		kind := platform.KindGitHub
+		if tracker := hosts.rateTrackers[key]; tracker != nil {
+			kind = platform.Kind(tracker.Provider())
+		}
+		next := limit(kind)
+		raised = raised || next > budget.Limit()
+		budget.SetLimit(next)
+	}
+	return raised
+}
+
+// BudgetLimit returns the highest hourly ceiling of any sync budget, or zero
+// without one.
+func (s *Syncer) BudgetLimit() int {
+	highest := 0
 	for _, budget := range s.hosts().budgets {
 		if budget != nil {
-			budget.SetLimit(limit)
+			highest = max(highest, budget.Limit())
 		}
 	}
+	return highest
 }
 
 func (s *Syncer) SetQuotaRegistry(registry *QuotaRegistry) {

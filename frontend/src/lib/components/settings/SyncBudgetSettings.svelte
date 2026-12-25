@@ -88,8 +88,9 @@
   <div class="setting-copy">
     <label class="setting-label" for="sync-budget-per-hour">Hourly sync budget</label>
     <span class="setting-description">
-      API requests background sync may spend each hour, per provider account. Applies
-      immediately. Raising it spends more of your provider quota; it does not increase that quota.
+      API requests background sync may spend each hour, per provider account. The
+      default is 2,500 for GitHub and 500 for other providers. Applies immediately. Raising
+      it spends more of your provider quota; it does not increase that quota.
     </span>
   </div>
   <div class="setting-control">

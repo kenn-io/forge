@@ -447,8 +447,9 @@ Changes take effect without restarting Forge.
 ## Sync budget
 
 `sync_budget_per_hour` limits how many API requests Forge spends on live
-background sync each hour, with a default of 500. For a large or active
-repository, raise **Hourly sync budget** under **Settings → Sync**, or set it
+background sync each hour. The default is 2,500 for GitHub, half of what GitHub
+grants a user, and 500 for other providers. To use one limit for all of them,
+change **Hourly sync budget** under **Settings → Sync**, or set it
 in `~/.kenn/forge/config.toml`:
 
 ```toml
@@ -461,8 +462,9 @@ applies without a restart and keeps the count of requests already spent this
 hour.
 
 The value must be between 50 and 15,000, the largest hourly quota GitHub grants
-a single account. Omitting it or setting it to `0` uses the 500-request
-default; zero does not disable the ceiling.
+a single account. Omitting it or setting it to `0` uses the defaults; zero does
+not disable the ceiling. If other tools share your GitHub token and need most of
+its quota, set a lower limit.
 
 The same configured limit applies to each budget. GitHub repositories share a
 budget when they use the same GitHub user or App installation on a host, while

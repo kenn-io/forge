@@ -155,6 +155,8 @@ func (a *ACP) expireWakeupsLocked(now time.Time) {
 func (a *ACP) agentOutputLocked() *ACPTurn {
 	if !a.state.Busy && a.reportsTurnCost && !a.agentTurn {
 		a.agentTurn = true
+		// A stop ends the turns before it, not this one.
+		a.cancelling = false
 		a.changedLocked()
 		if a.promptIndex == nil && !a.takeoverPending {
 			return &ACPTurn{}
@@ -177,6 +179,9 @@ func (a *ACP) usageLocked(usage *acpsdk.SessionUsageUpdate) bool {
 		return false
 	}
 	a.agentTurn = false
+	if !a.state.Busy && !a.state.Steering {
+		a.state.Stopping = false
+	}
 	a.turnCompleted = true
 	return true
 }

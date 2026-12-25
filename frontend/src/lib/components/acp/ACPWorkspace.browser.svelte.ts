@@ -458,8 +458,22 @@ describe("ACPWorkspace turn status (browser)", () => {
 
     // Stopping adds visible text to the row, and must still fit beside the
     // queue, stop, and steer controls.
+    const stopColor = () => getComputedStyle(page.getByRole("button", { name: "Stop reply" }).element()).color;
+    const enabledColor = stopColor();
     await pushTurn({ busy: true, steeringSupported: true, stopping: true });
     expect(layout(host)).toEqual(idle);
+    expect(stopColor()).not.toBe(enabledColor);
+
+    // A turn the agent started itself has no Queue button, so its Stopping
+    // text sits next to Stop.
+    await pushTurn({ busy: false, background: true, agentTurn: true, steeringSupported: true, stopping: true });
+    const words = document.createRange();
+    words.selectNodeContents(status);
+    const gap =
+      page.getByRole("button", { name: "Stop reply" }).element().getBoundingClientRect().left -
+      words.getBoundingClientRect().right;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(8);
 
     await pushTurn({ busy: false, steeringSupported: true });
     expect(host.querySelector(".toolbar .kit-spinner")).toBeNull();

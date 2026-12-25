@@ -1582,8 +1582,15 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
 
+    // A turn the agent started itself can be stopped.
+    await push({ background: true, agentTurn: true });
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Stop reply" }));
+    expect(sentCommands()).toEqual([{ type: "cancel" }]);
+
     await push({});
     expect(statusText()).toBe("");
+    expect(screen.queryByRole("button", { name: "Stop reply" })).toBeNull();
   });
 
   it("reads Needs your answer while a permission or elicitation is pending", async () => {

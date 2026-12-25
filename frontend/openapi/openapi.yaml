@@ -13657,6 +13657,8 @@ components:
           type: string
         agentNoRestart:
           type: boolean
+        agentTurn:
+          type: boolean
         background:
           type: boolean
         blocked:

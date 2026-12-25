@@ -325,6 +325,9 @@ type ACPState struct {
 	// command it sent to the background runs, or a turn it started itself
 	// does. Only published state sets it; see acp_background.go.
 	Background bool `json:"background,omitempty"`
+	// AgentTurn is true while a turn the agent started itself runs, which a
+	// stop request can interrupt. Only published state sets it.
+	AgentTurn bool `json:"agentTurn,omitempty"`
 	// Stopping is true from a stop request until the turn ends.
 	Stopping  bool `json:"stopping"`
 	Connected bool `json:"connected"`
@@ -1159,6 +1162,8 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 	}
 	a.cancelling = false
+	// A prompt sent while a self-started turn stops is not itself stopping.
+	a.state.Stopping = false
 	// Status from here on describes this prompt, not an earlier takeover.
 	a.takeoverPending = false
 	a.releaseHeldTextLocked()

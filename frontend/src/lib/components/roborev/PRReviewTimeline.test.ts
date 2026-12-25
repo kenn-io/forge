@@ -247,7 +247,8 @@ describe("PRReviewTimeline", () => {
     await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
     await waitFor(() => expect(screen.getByText("Review in progress...")).toBeTruthy());
     // Opening the stream lists the jobs again; wait for that so only the event can deliver the result.
-    const listings = () => calls.filter((url) => url.pathname === "/api/roborev/api/jobs" && !url.searchParams.has("id"));
+    const listings = () =>
+      calls.filter((url) => url.pathname === "/api/roborev/api/jobs" && !url.searchParams.has("id"));
     await waitFor(() => expect(listings()).toHaveLength(2));
     // A rerender reloads a shown panel, which would deliver the result without the event.
     if (!panelShown) await view.rerender({ panelShown });

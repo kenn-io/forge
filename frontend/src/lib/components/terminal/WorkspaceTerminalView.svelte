@@ -73,6 +73,7 @@
   } from "../../stores/session-host.svelte.ts";
   import {
     getInlineWorkspaceController,
+    publishHostedRepo,
     publishHostedSessions,
     registerWorkspaceControls,
     registerWorkspaceLauncher,
@@ -423,6 +424,15 @@
     onWorkspaceTabChange?.(workspace
     ? { hostKey: workspace.fleet_host_key, id: workspace.id, name: mobileWorkspaceDisplayName(workspace) } : null);
     return () => onWorkspaceTabChange?.(null);
+  });
+  $effect(() => {
+    if (!workspace) return;
+    const { provider, platform_host: platformHost, owner, name, repo_path: repoPath } = workspace.repo;
+    publishHostedRepo({
+      key: { workspaceId: workspace.id, hostKey: workspace.fleet_host_key },
+      repo: { provider, platformHost, owner, name, repoPath },
+    });
+    return () => publishHostedRepo(null);
   });
   let workspaceReadinessGeneration = 0;
   let runtime = $state.raw<WorkspaceRuntimeState | null>(null);

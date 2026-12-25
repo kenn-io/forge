@@ -1116,9 +1116,9 @@ base_path = "/"
 - `base_path` adds a URL prefix behind a reverse proxy. It cannot start with
   `api`, `healthz`, or `livez`, which Forge serves at the root.
 - `data_dir` moves app data while leaving config under `KENN_FORGE_HOME`. `~` is
-  your home folder, and a relative path starts at the config file's folder.
-  Earlier versions resolved both from the folder Forge started in. To keep that
-  database, set `data_dir` to its full path there.
+  your home folder, and a relative path starts at the config file's real folder,
+  after following any links. Earlier versions resolved both from the folder Forge
+  started in. To keep that database, set `data_dir` to its full path there.
 
 For a trusted reverse proxy or a larger SSE replay window:
 

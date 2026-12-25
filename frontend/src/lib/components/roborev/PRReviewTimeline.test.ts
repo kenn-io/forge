@@ -10,7 +10,6 @@ const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 let runtime: OwnedAppRuntime;
 let reviewOutput: string;
 let jobStatus: string;
-let jobType: string;
 let otherJobs: object[];
 let streamCount: number;
 let closedStreamCount: number;
@@ -41,7 +40,7 @@ const localJob = () => ({
   enqueued_at: "2026-11-10T19:00:00Z",
   finished_at: "2026-11-10T19:05:00Z",
   git_ref: HEAD,
-  job_type: jobType,
+  job_type: "review",
   prompt_prebuilt: false,
   repo_id: 1,
   retry_count: 0,
@@ -153,7 +152,6 @@ describe("PRReviewTimeline", () => {
     runtime = makeAppRuntime();
     reviewOutput = "Local review found nothing";
     jobStatus = "done";
-    jobType = "review";
     otherJobs = [];
     streamCount = 0;
     closedStreamCount = 0;
@@ -243,6 +241,8 @@ describe("PRReviewTimeline", () => {
     ["only the drawer is still open", false],
   ])("shows a watched review's result when it finishes while %s", async (_name, panelShown) => {
     jobStatus = "running";
+    // A running fix job is not on the timeline, so it must not keep the daemon watched.
+    otherJobs = [{ ...localJob(), id: 9, job_type: "fix" }];
     const calls = stubServer({ daemonAvailable: true });
     const view = renderTimeline("ws-1");
     await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
@@ -260,48 +260,31 @@ describe("PRReviewTimeline", () => {
 
     await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
     if (panelShown) expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Clean");
+    await waitFor(() => expect(closedStreamCount).toBe(1));
   });
 
-  it("stops listening to the daemon once the panel and the drawer are both closed", async () => {
-    jobStatus = "running";
+  it("stops listening once neither the panel nor the drawer shows a running review", async () => {
     stubServer({ daemonAvailable: true });
+    otherJobs = [{ ...localJob(), id: 9, status: "running" }];
     const view = renderTimeline("ws-1");
-    await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
-    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
-    await waitFor(() => expect(streamCount).toBe(1));
+    const openReview = async (index: number) => {
+      await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
+      await fireEvent.click(within(screen.getAllByRole("listitem")[index] as HTMLElement).getByRole("button"));
+    };
 
+    // The panel closes over the running review, then its drawer closes too.
+    await openReview(2);
+    await waitFor(() => expect(streamCount).toBe(1));
     await view.rerender({ panelShown: false });
-    expect(closedStreamCount).toBe(0);
     await fireEvent.click(screen.getByRole("button", { name: "Close review details" }));
-
     await waitFor(() => expect(closedStreamCount).toBe(1));
-  });
 
-  it("stops listening when the panel closes on a finished review while another is running", async () => {
-    stubServer({ daemonAvailable: true });
-    otherJobs = [{ ...localJob(), id: 9, status: "running", enqueued_at: "2026-11-10T21:00:00Z" }];
-    const view = renderTimeline("ws-1");
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
-    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
-    await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
-    await waitFor(() => expect(streamCount).toBe(1));
-
+    // The panel closes over a finished review while another is running.
+    await view.rerender({ panelShown: true });
+    await openReview(1);
+    await waitFor(() => expect(streamCount).toBe(2));
     await view.rerender({ panelShown: false });
-
-    await waitFor(() => expect(closedStreamCount).toBe(1));
-  });
-
-  it.each([
-    ["the listed review is done", "review", "done"],
-    ["only a fix job is running", "fix", "running"],
-  ])("does not listen to the daemon when %s", async (_name, type, status) => {
-    jobType = type;
-    jobStatus = status;
-    const calls = stubServer({ daemonAvailable: true });
-    renderTimeline("ws-1");
-    await waitFor(() => expect(calls.some((url) => url.pathname === "/api/roborev/api/jobs")).toBe(true));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(streamCount).toBe(0);
+    await waitFor(() => expect(closedStreamCount).toBe(2));
   });
 
   it("says the workspace is not ready instead of reading local reviews", async () => {

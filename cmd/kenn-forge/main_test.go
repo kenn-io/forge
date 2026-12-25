@@ -1319,11 +1319,14 @@ func TestRootRefusesWordsNoCommandTakes(t *testing.T) {
 	for _, args := range [][]string{
 		{"agent", "stup"},
 		{"agent-hook", "instal"},
+		{"archive", "stauts"},
 		{"config", "raed", "host"},
 		{"devbox", "brokr"},
+		{"docs", "list-folder"},
 		{"embeddings", "lcoal"},
 		{"github-app", "creat"},
 		{"quickstart", "pulls"},
+		{"repos", "sumaries"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			cmd := newCommand()
@@ -1332,12 +1335,14 @@ func TestRootRefusesWordsNoCommandTakes(t *testing.T) {
 			require.ErrorContains(t, cmd.Execute(), fmt.Sprintf("unknown command %q", args[1]))
 		})
 	}
-	t.Run("group help skips flag checks", func(t *testing.T) {
-		cmd := newCommand()
-		cmd.SetArgs([]string{"config", "--server", "http://127.0.0.1:1"})
+	for _, group := range []string{"archive", "config", "docs", "github-app"} {
+		t.Run(group+" help skips flag checks", func(t *testing.T) {
+			cmd := newCommand()
+			cmd.SetArgs([]string{group, "--server", "http://127.0.0.1:1"})
 
-		require.NoError(t, cmd.Execute())
-	})
+			require.NoError(t, cmd.Execute())
+		})
+	}
 	t.Run("gh keeps its arguments", func(t *testing.T) {
 		gh, args, err := newCommand().Find([]string{"gh", "pr", "view", "1"})
 

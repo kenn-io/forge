@@ -3,6 +3,7 @@ package tangled_test
 import (
 	"encoding/json/v2"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,7 +36,8 @@ func repoRef(t *testing.T) platform.RepoRef {
 }
 
 // fakeAPI answers XRPC calls by method name. Enriched calls are answered
-// under the inner method's name, and calls records every name in order.
+// under the inner method's name, and calls records every name in order. A
+// request that sends a cursor is answered under "name@cursor".
 type fakeAPI struct {
 	replies map[string]string
 	status  int
@@ -46,12 +48,18 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	name := strings.TrimPrefix(r.URL.Path, "/xrpc/")
 	if name == "org.tangled.query.enrichResponse" {
 		var body struct {
-			XRPC string `json:"xrpc"`
+			XRPC   string `json:"xrpc"`
+			Params struct {
+				Cursor string `json:"cursor"`
+			} `json:"params"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			return nil, err
 		}
 		name = body.XRPC
+		if body.Params.Cursor != "" {
+			name += "@" + body.Params.Cursor
+		}
 	}
 	f.calls = append(f.calls, name)
 	reply, ok := f.replies[name]
@@ -129,6 +137,7 @@ func TestOpenPullRequestsReadPatchesOnlyWhenTheirCountChanges(t *testing.T) {
 	unchanged, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
 	require.NoError(err)
 	assert.Equal(headOne, unchanged[0].HeadSHA)
+	assert.True(unchanged[0].HeadRepoCloneURLUnknown, "a renamed fork must not get its old address back")
 	assert.NotContains(api.calls, "org.tangled.temp.review.listPatches")
 
 	api.replies["org.tangled.repo.listPulls"] = pullList("2")
@@ -175,13 +184,71 @@ func TestCompletedPullRequestIsMergedByWhoCompletedIt(t *testing.T) {
 	assert.Equal(time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC), mr.UpdatedAt)
 }
 
+func TestReopenedTicketsCountTheReopenAsActivityAndAreNotClosed(t *testing.T) {
+	reopenedAt := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	replies := func(target string) map[string]string {
+		return map[string]string{
+			"org.tangled.track.getTicketView":         ticketView("open", target),
+			"org.tangled.feed.listComments":           `{"total":0,"items":[]}`,
+			"org.tangled.temp.track.listTicketEvents": stateEvents,
+			"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
+		}
+	}
+
+	mr, err := newClient(t, &fakeAPI{replies: replies("main")}).GetMergeRequest(t.Context(), repoRef(t), 7)
+	require.NoError(t, err)
+	assert.Equal(t, reopenedAt, mr.LastActivityAt)
+	assert.Equal(t, time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC), mr.UpdatedAt)
+	assert.Nil(t, mr.ClosedAt)
+
+	issue, err := newClient(t, &fakeAPI{replies: replies("")}).GetIssue(t.Context(), repoRef(t), 7)
+	require.NoError(t, err)
+	assert.Equal(t, reopenedAt, issue.LastActivityAt)
+	assert.Nil(t, issue.ClosedAt)
+	assert.Empty(t, issue.ClosedBy)
+}
+
+func TestTimelineReadsEveryPageOrFails(t *testing.T) {
+	const otherData = `"did:plc:other":{"org.tangled.actor.profile:.repo":{"blue.microcosm.identity.resolveMiniDoc":{"handle":"other.example"}}}`
+	comment := func(uri, editor string) string {
+		return `{"uri":"` + uri + `","editor":"` + editor + `","body":{"text":"hi"},"createdAt":"2026-01-02T05:00:00Z"}`
+	}
+	event := func(actor, at, state string) string {
+		return `{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + actor + `","createdAt":"` + at + `","state":"` + state + `"}`
+	}
+	pages := map[string]string{
+		"org.tangled.feed.listComments":              `{"output":{"cursor":"c2","items":[` + comment("at://c/1", authorDID) + `]},"data":{` + accountsData + `}}`,
+		"org.tangled.feed.listComments@c2":           `{"output":{"items":[` + comment("at://c/2", "did:plc:other") + `]},"data":{` + otherData + `}}`,
+		"org.tangled.temp.track.listTicketEvents":    `{"output":{"cursor":"e2","events":[` + event(authorDID, "2026-01-03T00:00:00Z", "closed") + `]},"data":{` + accountsData + `}}`,
+		"org.tangled.temp.track.listTicketEvents@e2": `{"output":{"events":[` + event("did:plc:other", "2026-01-04T00:00:00Z", "open") + `]},"data":{` + otherData + `}}`,
+	}
+
+	events, err := newClient(t, &fakeAPI{replies: pages}).ListIssueEvents(t.Context(), repoRef(t), 7)
+	require.NoError(t, err)
+	var got []string
+	for _, event := range events {
+		got = append(got, event.EventType+" "+event.Author)
+	}
+	assert.Equal(t, []string{
+		"issue_comment author.example", "issue_comment other.example", "closed author.example", "reopened other.example",
+	}, got)
+
+	for _, second := range []string{"org.tangled.feed.listComments@c2", "org.tangled.temp.track.listTicketEvents@e2"} {
+		broken := maps.Clone(pages)
+		delete(broken, second)
+		_, err := newClient(t, &fakeAPI{replies: broken}).ListIssueEvents(t.Context(), repoRef(t), 7)
+		require.Error(t, err, second)
+	}
+}
+
 func TestTicketKindDecidesWhichReadFindsIt(t *testing.T) {
 	for name, target := range map[string]string{"pull request": "main", "issue": ""} {
 		t.Run(name, func(t *testing.T) {
 			client := newClient(t, &fakeAPI{replies: map[string]string{
-				"org.tangled.track.getTicketView":     ticketView("open", target),
-				"org.tangled.feed.listComments":       `{"total":0,"items":[]}`,
-				"org.tangled.temp.review.listPatches": patchList("1", headOne, "2026-01-02T04:00:00Z"),
+				"org.tangled.track.getTicketView":         ticketView("open", target),
+				"org.tangled.feed.listComments":           `{"total":0,"items":[]}`,
+				"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+				"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
 			}})
 
 			_, pullErr := client.GetMergeRequest(t.Context(), repoRef(t), 7)

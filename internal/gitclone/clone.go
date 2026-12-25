@@ -167,7 +167,8 @@ func WithRequiredCredential(ctx context.Context) context.Context {
 }
 
 // RequireCredentialRoute admits workspace work only when the executing daemon
-// has an exact repository mutation credential that resolves to a non-empty token.
+// has an exact repository mutation credential that resolves to a non-empty token,
+// or an explicitly anonymous route.
 func (m *Manager) RequireCredentialRoute(
 	ctx context.Context, platform, host, owner, name string,
 ) error {
@@ -199,7 +200,7 @@ func requireCredentialSource(ctx context.Context, source tokenauth.Source, owner
 		}
 		return fmt.Errorf("%w: %w", ErrCredentialUnavailable, err)
 	}
-	if strings.TrimSpace(token) == "" {
+	if strings.TrimSpace(token) == "" && !source.Descriptor().Anonymous() {
 		return fmt.Errorf("%w for %s/%s", ErrCredentialUnavailable, owner, name)
 	}
 	return nil

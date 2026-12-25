@@ -231,6 +231,11 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 			}
 		}
 		current[number] = latest
+		if latest.count == known[number].count {
+			// The patch cannot change, but its source repository can be renamed.
+			// Leave the address unknown so sync keeps the one it stored.
+			latest.sourceCloneURL = ""
+		}
 		row.Value.State = row.State
 		mr, err := row.Value.mergeRequest(ref, number, data.handle(row.Author), data.handles(row.Value.Assignees),
 			ticketLabels(ref, row.Value.Labels, labels), latest)
@@ -321,17 +326,16 @@ func (c *Client) readTicket(ctx context.Context, ref platform.RepoRef, number in
 	if len(comments.Items) != 0 {
 		detail.lastCommentAt = comments.Items[0].CreatedAt.UTC()
 	}
-	if view.State != "open" {
-		events, eventData, err := c.ticketEvents(ctx, detail.uri)
-		if err != nil {
-			return ticketDetail{}, err
-		}
-		for _, event := range events {
-			if event.Type == eventStateChanged && event.State == view.State &&
-				(detail.stateChangedAt == nil || event.CreatedAt.After(*detail.stateChangedAt)) {
-				detail.stateChangedAt = new(event.CreatedAt.UTC())
-				detail.stateChangedBy = eventData.handle(event.Actor)
-			}
+	// An open ticket needs its history too: a reopen is activity.
+	events, eventData, err := c.ticketEvents(ctx, detail.uri)
+	if err != nil {
+		return ticketDetail{}, err
+	}
+	for _, event := range events {
+		if event.Type == eventStateChanged && event.State == view.State &&
+			(detail.stateChangedAt == nil || event.CreatedAt.After(*detail.stateChangedAt)) {
+			detail.stateChangedAt = new(event.CreatedAt.UTC())
+			detail.stateChangedBy = eventData.handle(event.Actor)
 		}
 	}
 	return detail, nil
@@ -385,7 +389,9 @@ func (c *Client) GetIssue(ctx context.Context, ref platform.RepoRef, number int)
 	}
 	issue.CommentCount = detail.commentCount
 	issue.LastActivityAt = detail.lastActivity(issue.UpdatedAt)
-	issue.ClosedAt, issue.ClosedBy = detail.stateChangedAt, detail.stateChangedBy
+	if issue.State == "closed" {
+		issue.ClosedAt, issue.ClosedBy = detail.stateChangedAt, detail.stateChangedBy
+	}
 	return issue, nil
 }
 
@@ -406,6 +412,9 @@ func (c *Client) ticketEvents(ctx context.Context, uri string) ([]ticketEvent, s
 		maps.Copy(merged, data)
 		if next.Cursor == "" {
 			return events, merged, nil
+		}
+		if next.Cursor == params["cursor"] {
+			return nil, nil, contract("cursor", errors.New("history repeated its cursor"))
 		}
 		params["cursor"] = next.Cursor
 	}

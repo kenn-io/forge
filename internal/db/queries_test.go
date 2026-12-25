@@ -2371,6 +2371,7 @@ func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparall
 		{query: "0001", want: []int{1}},
 		{query: "01", want: []int{1}},
 		{query: " #0001 ", want: []int{1}},
+		{query: "#０００１", want: []int{1}},
 		{query: "0009", want: []int{}},
 		{query: "1", want: []int{2}},
 		{query: "release 0001", want: []int{2}},

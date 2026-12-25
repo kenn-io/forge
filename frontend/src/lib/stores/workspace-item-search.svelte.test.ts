@@ -27,4 +27,18 @@ describe("workspace item search", () => {
     expect(store.search(query).pulls.map((item) => item.Number)).toEqual(match ? [1] : []);
     await Effect.runPromise(runtime.disposeEffect);
   });
+
+  it("finds a pull request by its zero-padded number typed in full-width digits", async () => {
+    const client = {
+      PullRequestsService: { listPulls: async () => [pull] },
+      IssuesService: { listIssues: async () => [] },
+    } as unknown as GeneratedClient;
+    const runtime = makeAppRuntime(client);
+    const store = createWorkspaceItemSearchStore(runtime);
+
+    await runtime.runCommand(store.refreshEffect, { operation: "test", safeContext: {}, onFailure: () => {} }).exit;
+
+    expect(store.search("#０１").pulls.map((item) => item.Number)).toEqual([1]);
+    await Effect.runPromise(runtime.disposeEffect);
+  });
 });

@@ -95,7 +95,7 @@ export function parsePaletteQuery(input: string): ParsedQuery {
 }
 
 function parsePositiveInt(digits: string): number | null {
-  if (digits.length === 0) return null;
+  digits = foldText(digits);
   for (let i = 0; i < digits.length; i++) {
     const code = digits.charCodeAt(i);
     if (code < 48 || code > 57) return null;

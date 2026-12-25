@@ -2333,7 +2333,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	if opts.Search != "" {
 		// Zero padding opts into an exact PR number before pagination, so old
 		// PRs remain reachable without changing ordinary substring searches.
-		numberText := strings.TrimPrefix(strings.TrimSpace(opts.Search), "#")
+		numberText := strings.TrimPrefix(textmatch.Fold(strings.TrimSpace(opts.Search)), "#")
 		number, err := strconv.ParseUint(numberText, 10, 63)
 		if err == nil && len(numberText) > 1 && numberText[0] == '0' {
 			conds = append(conds, "p.number = ?")

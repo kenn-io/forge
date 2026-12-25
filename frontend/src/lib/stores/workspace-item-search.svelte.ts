@@ -102,10 +102,10 @@ export function createWorkspaceItemSearchStore(runtime: AppRuntime) {
       ].map(foldText);
       return terms.every((term) => fields.some((field) => term.test(field)));
     };
-    const exactPRNumber = /^#?0\d+$/.test(query.trim()) ? Number(query.trim().replace(/^#/, "")) : undefined;
+    const exactPRNumber = /^#?(0\d+)$/.exec(foldText(query.trim()))?.[1];
     return {
       pulls: (items?.pulls ?? [])
-        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === exactPRNumber))
+        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === Number(exactPRNumber)))
         .slice(0, 30),
       issues: (items?.issues ?? []).filter(matches).slice(0, 30),
     };

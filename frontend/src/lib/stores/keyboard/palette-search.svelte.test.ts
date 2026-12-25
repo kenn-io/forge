@@ -399,6 +399,11 @@ describe("parseItemNumberQuery", () => {
     });
   });
 
+  it("reads full-width digits as normal ones", () => {
+    expect(parseItemNumberQuery("widgets#１２")).toEqual({ number: 12, explicitHash: true, repoHint: "widgets" });
+    expect(parsePaletteQuery("#１２")).toEqual({ scope: "items", query: "#12" });
+  });
+
   it("returns null for non-number or multi-word queries", () => {
     expect(parseItemNumberQuery("")).toBeNull();
     expect(parseItemNumberQuery("0")).toBeNull();

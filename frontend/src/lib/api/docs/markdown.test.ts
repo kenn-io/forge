@@ -85,6 +85,33 @@ describe("renderDocsMarkdown", () => {
     for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
   });
 
+  test("preserves such IDs on headings written in HTML", () => {
+    const html = renderDocsMarkdown('<h2 id="links" class="a">Links</h2>', baseOptions);
+    expect(html).toContain('<h2 id="links" class="a">Links</h2>');
+  });
+
+  test("renders a GitHub note as a callout", () => {
+    const html = renderDocsMarkdown("> [!NOTE]\n> Read this first.", baseOptions);
+    expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
+    expect(html).toContain('role="note"');
+    expect(html).not.toContain("[!NOTE]");
+  });
+
+  test("removes videos and forms written in HTML", () => {
+    const html = renderDocsMarkdown(
+      '<video src="https://example.com/a.mp4" autoplay></video>\n\n<form action="https://example.com"><input></form>',
+      baseOptions,
+    );
+    expect(html).not.toMatch(/<(video|form|input)/);
+  });
+
+  test("keeps text after an unclosed comment in an HTML block hidden", () => {
+    const html = renderDocsMarkdown("<div>Shown <!-- open\n- hidden item\n", baseOptions);
+    expect(html).toContain("Shown");
+    expect(html).not.toContain("hidden item");
+    expect(html).not.toContain("open");
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');
@@ -137,7 +164,7 @@ describe("renderDocsMarkdown", () => {
   test("opens external links in a new tab", () => {
     const html = renderDocsMarkdown("[Example Docs](https://docs.example.com)", baseOptions);
     expect(html).toContain('target="_blank"');
-    expect(html).toContain('rel="noreferrer"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 
   test("tags kata issue links so the app can intercept them", () => {

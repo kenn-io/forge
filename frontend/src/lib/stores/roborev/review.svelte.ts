@@ -115,7 +115,6 @@ export function createReviewStore(opts: ReviewStoreOptions) {
           yield* Effect.sync(() => {
             loading = true;
             reviewNotFound = false;
-            storeError = null;
             review = null;
             selectedJob = null;
             responses = [];

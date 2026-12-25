@@ -138,4 +138,17 @@ describe("LogViewer", () => {
 
     expect(log.querySelectorAll(".log-line")).toHaveLength(4);
   });
+
+  it("reports a refused stream once", async () => {
+    const onError = vi.fn();
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 502 }));
+    runtime = makeTestAppRuntime({} as never);
+    const store = createLogStore({ runtime, baseUrl: "http://localhost/api/roborev", onError });
+
+    store.startStreaming(42);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
 });

@@ -75,7 +75,6 @@ export function createLogStore(opts: LogStoreOptions) {
             lines = [...lines, logLineFromPayload(payload)];
           }),
         ).pipe(
-          Effect.catch(reportLogFailure(logOwner)),
           Effect.ensuring(
             Effect.sync(() => {
               if (activeLogOwner !== logOwner) return;
@@ -84,6 +83,7 @@ export function createLogStore(opts: LogStoreOptions) {
           ),
           // The stream can miss or cut off a finished job's output.
           Effect.andThen(loadSavedLines(jobId, logOwner)),
+          Effect.catch(reportLogFailure(logOwner)),
         ),
       );
     });

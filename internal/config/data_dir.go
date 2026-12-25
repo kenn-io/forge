@@ -13,8 +13,9 @@ import (
 // resolveFileDataDir reads a data_dir value as written in the config file at
 // configPath: ~ is the user's home, and a relative path starts at the config
 // file's folder. relative reports the latter. A path from the root of no named
-// drive (Windows) is on the config file's drive. A linked config file resolves
-// to its target first, so every spelling of its path reaches one data directory.
+// drive (Windows) is on the config file's drive; a drive without a full path is
+// an error. A linked config file resolves to its target first, so every spelling
+// of its path reaches one data directory.
 func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
 	// ToSlash lets ~\ name home on Windows, where \ separates path parts.
 	expanded, err := ExpandTilde(filepath.ToSlash(strings.TrimSpace(written)))
@@ -27,6 +28,9 @@ func resolveFileDataDir(configPath, written string) (dataDir string, relative bo
 	expanded = filepath.Clean(expanded)
 	if filepath.IsAbs(expanded) {
 		return expanded, false, nil
+	}
+	if filepath.VolumeName(expanded) != "" {
+		return "", false, fmt.Errorf("resolve data directory: %q needs a full path", written)
 	}
 	if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
 		configPath = resolved

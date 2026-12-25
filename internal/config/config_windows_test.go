@@ -85,3 +85,21 @@ func TestLoadReadsWindowsDataDirAsWritten(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadRejectsDriveRelativeDataDir protects the database a user chose: a
+// drive without a root is not a folder beside the config file.
+func TestLoadRejectsDriveRelativeDataDir(t *testing.T) {
+	for _, written := range []string{"C:", "D:data"} {
+		t.Run(written, func(t *testing.T) {
+			require := require.New(t)
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			require.NoError(os.WriteFile(
+				configPath, fmt.Appendf(nil, "data_dir = %q\n", written), 0o600,
+			))
+
+			_, err := Load(configPath)
+			require.ErrorContains(err, "resolve data directory")
+			require.ErrorContains(err, "full path")
+		})
+	}
+}

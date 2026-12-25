@@ -167,7 +167,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			return nil
 		}
 		previous := report.State
-		report.State, report.Continued, report.UpdatedAt = state, false, s.now().UTC()
+		report.State, report.UpdatedAt = state, s.now().UTC()
 		if asked {
 			report.ApprovalAgentID = hook.AgentID
 		}
@@ -219,9 +219,8 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			return nil
 		}
 		report.ApprovalAgentID = previous.ApprovalAgentID
-		// A main-agent request takes over the approval, and a finished turn
-		// leaves no prompt, so forget which subagent asked.
-		if hook.HookEventName == "PermissionRequest" || state == StateDone {
+		// A main-agent request takes over the approval.
+		if hook.HookEventName == "PermissionRequest" {
 			report.ApprovalAgentID = ""
 		}
 		report.UpdatedAt = s.now().UTC()

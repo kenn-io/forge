@@ -1,19 +1,15 @@
 <script lang="ts">
   import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
-  import { untrack } from "svelte";
   import { getStores } from "../../context.js";
 
   interface Props {
     jobId: number;
     jobStatus: string;
-    /** Changes when the job starts a new run. */
-    startedAt?: string | undefined;
   }
-  let { jobId, jobStatus, startedAt }: Props = $props();
+  let { jobId, jobStatus }: Props = $props();
 
   const stores = getStores();
   const logStore = stores.roborevLog;
-  let viewer = $state<HTMLDivElement>();
   let container = $state<HTMLDivElement>();
   let atBottom = $state(true);
   let wasFollowing = false;
@@ -23,18 +19,16 @@
   const isStreaming = $derived(logStore?.isStreaming() ?? false);
   const followMode = $derived(logStore?.getFollowMode() ?? false);
 
-  // Restart only for another job or another run of it: a list refresh or a
-  // finishing job must keep the reader's place.
+  // Derived, so a list refresh that changes neither does not restart the log
+  // and lose the reader's place.
   const logJobId = $derived(jobId);
-  const runStartedAt = $derived(startedAt);
+  const logStatus = $derived(jobStatus);
 
   $effect(() => {
     if (!logStore) return;
-    void runStartedAt;
-    const status = untrack(() => jobStatus);
     logStore.clear();
     const logOwner =
-      status === "running" || status === "queued"
+      logStatus === "running" || logStatus === "queued"
         ? logStore.startStreaming(logJobId)
         : logStore.loadSnapshot(logJobId);
     return () => logStore.stopStreaming(logOwner);
@@ -75,7 +69,7 @@
   }
 </script>
 
-<div class="log-viewer" bind:this={viewer}>
+<div class="log-viewer">
   <div class="log-toolbar">
     <span class="log-status">
       {#if isStreaming}
@@ -99,7 +93,7 @@
     class="log-container"
     bind:this={container}
     onscroll={(event) => (atBottom = isAtBottom(event.currentTarget))}
-    {@attach overlayScrollbars({ axis: "y", host: viewer })}
+    {@attach overlayScrollbars({ axis: "y" })}
   >
     {#if logStore}
       {#each lines as line, index (`${line.ts}:${index}`)}
@@ -122,11 +116,9 @@
 
 <style>
   .log-viewer {
-    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
-    overflow: clip;
   }
 
   .log-toolbar {
@@ -169,7 +161,6 @@
 
   .log-container {
     flex: 1;
-    min-height: 0;
     overflow-y: auto;
     background: var(--bg-inset);
     padding: 8px 12px;

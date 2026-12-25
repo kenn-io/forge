@@ -19,7 +19,7 @@ export interface LogStoreOptions {
 function logLineFromPayload(payload: RoborevLogLinePayload): LogLine {
   return {
     ts: payload.ts ?? "",
-    text: payload.text,
+    text: payload.text ?? "",
     lineType: payload.line_type ?? "",
   };
 }
@@ -30,24 +30,6 @@ export function createLogStore(opts: LogStoreOptions) {
   let followMode = $state(true);
   let connectedJobId = $state<number | undefined>(undefined);
   let activeLogOwner: string | undefined;
-
-  const reportLogFailure = (logOwner: string) => (failure: { readonly message: string }) =>
-    Effect.sync(() => {
-      if (activeLogOwner !== logOwner) return;
-      opts.onError?.(failure.message);
-    });
-
-  // A failed load keeps the lines already shown.
-  const loadSavedLines = (jobId: number, logOwner: string) =>
-    loadRoborevJobOutput(opts.baseUrl, jobId).pipe(
-      Effect.tap((snapshot) =>
-        Effect.sync(() => {
-          if (activeLogOwner !== logOwner) return;
-          lines = (snapshot.lines ?? []).map(logLineFromPayload);
-        }),
-      ),
-      Effect.catch(reportLogFailure(logOwner)),
-    );
 
   const startStreamingEffect = (
     jobId: number,
@@ -75,15 +57,18 @@ export function createLogStore(opts: LogStoreOptions) {
             lines = [...lines, logLineFromPayload(payload)];
           }),
         ).pipe(
+          Effect.catch((failure) =>
+            Effect.sync(() => {
+              if (activeLogOwner !== logOwner) return;
+              opts.onError?.(failure.message);
+            }),
+          ),
           Effect.ensuring(
             Effect.sync(() => {
               if (activeLogOwner !== logOwner) return;
               streaming = false;
             }),
           ),
-          // The stream can miss or cut off a finished job's output.
-          Effect.andThen(loadSavedLines(jobId, logOwner)),
-          Effect.catch(reportLogFailure(logOwner)),
         ),
       );
     });
@@ -140,7 +125,24 @@ export function createLogStore(opts: LogStoreOptions) {
         lines = [];
       });
       if (previousOwner !== undefined && previousOwner !== logOwner) yield* workflow.stopLog(previousOwner);
-      yield* workflow.log(logOwner, jobId, loadSavedLines(jobId, logOwner));
+      yield* workflow.log(
+        logOwner,
+        jobId,
+        loadRoborevJobOutput(opts.baseUrl, jobId).pipe(
+          Effect.tap((snapshot) =>
+            Effect.sync(() => {
+              if (activeLogOwner !== logOwner) return;
+              lines = (snapshot.lines ?? []).map(logLineFromPayload);
+            }),
+          ),
+          Effect.catch((failure) =>
+            Effect.sync(() => {
+              if (activeLogOwner !== logOwner) return;
+              opts.onError?.(failure.message);
+            }),
+          ),
+        ),
+      );
     });
 
   function loadSnapshot(jobId: number): string {

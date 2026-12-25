@@ -292,7 +292,6 @@
         <LogViewer
           jobId={selectedJob.id}
           jobStatus={selectedJob.status}
-          startedAt={selectedJob.started_at}
         />
       {:else if loadFailure}
         <LoadError

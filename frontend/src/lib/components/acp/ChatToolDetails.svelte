@@ -7,9 +7,10 @@
   import { preserveContentScroll, type ContentScrollPositions } from "./chat-content-scroll.js";
   import type { ChatMessage } from "./chat-types.js";
 
-  let { message, id, contentScroll, rawInputOpen, rawOutputOpen, onRawToggle }: {
+  let { message, id, contentScroll, rawInputOpen, rawOutputOpen, onRawToggle, fullPaths = false }: {
     message: ChatMessage; id: string; contentScroll: ContentScrollPositions; rawInputOpen: boolean; rawOutputOpen: boolean;
     onRawToggle: (field: "input" | "output", open: boolean) => void;
+    fullPaths?: boolean;
   } = $props();
 
   // Image and app outputs are already visible below the tool group.
@@ -23,6 +24,7 @@
   // full path stays available on hover. Windows agents use backslashes.
   function shortPath(path: string | null | undefined): string {
     if (!path) return "file";
+    if (fullPaths) return path;
     // A backslash is a legal filename character on POSIX, so only drive-letter and UNC paths are Windows paths.
     const windows = /^([a-zA-Z]:[\\/]|\\\\)/.test(path);
     const separator = windows ? "\\" : "/";

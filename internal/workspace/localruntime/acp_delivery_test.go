@@ -171,6 +171,96 @@ func TestACPUpdatesOnlyKnownToolCallsNewestFirst(t *testing.T) {
 	assert.Equal(t, "completed", state.Messages[1].Status)
 }
 
+// askPermissionFor asks to run call and returns the request's published form.
+func askPermissionFor(t *testing.T, agent *ACP, call acpsdk.ToolCallUpdate) ACPPermission {
+	t.Helper()
+	go func() {
+		_, _ = agent.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{ToolCall: call})
+	}()
+	synctest.Wait()
+	permissions := publishedACPState(t, agent).Permissions
+	require.Len(t, permissions, 1)
+	return permissions[0]
+}
+
+// Codex sends an edit's diff only with the tool call, and asks by its ID.
+func TestACPPermissionShowsTheDiffOfItsToolCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, _ := newScriptedACP(t)
+		oldText := "old"
+		diff := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}
+		acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+			ToolCallId: "edit", Title: "Edit files", Kind: acpsdk.ToolKindEdit,
+			Content: []acpsdk.ToolCallContent{diff}, Locations: []acpsdk.ToolCallLocation{{Path: "/repo/app.go"}},
+		}})
+
+		permission := askPermissionFor(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "edit"})
+
+		assert.Equal(t, "Edit files", permission.Title)
+		assert.Equal(t, "edit", permission.Kind)
+		assert.Equal(t, []ACPToolContent{{Type: "diff", Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}, permission.ToolContent)
+		assert.Equal(t, []ACPToolLocation{{Path: "/repo/app.go"}}, permission.Locations)
+	})
+}
+
+func TestACPPermissionToolCallDetails(t *testing.T) {
+	terminal := acpsdk.ToolCallContent{Terminal: &acpsdk.ToolCallContentTerminal{TerminalId: "run"}}
+	text := acpsdk.ToolCallContent{Content: &acpsdk.ToolCallContentContent{Content: acpsdk.TextBlock("Lists files")}}
+
+	t.Run("shows a request whose call never arrived", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			kind := acpsdk.ToolKindExecute
+			permission := askPermissionFor(t, agent, acpsdk.ToolCallUpdate{
+				ToolCallId: "run", Kind: &kind, RawInput: map[string]any{"command": "ls"},
+				Content: []acpsdk.ToolCallContent{terminal},
+			})
+
+			assert.Equal(t, "execute", permission.Kind)
+			assert.JSONEq(t, `{"command": "ls"}`, permission.RawInput)
+			assert.Empty(t, permission.ToolContent, "terminals hold output")
+		})
+	})
+
+	t.Run("fills from a call that arrives after its request", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			askPermissionFor(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "run", Content: []acpsdk.ToolCallContent{terminal}})
+
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "ls", RawInput: map[string]any{"command": "ls"},
+				Content: []acpsdk.ToolCallContent{terminal, text},
+			}})
+
+			updates, err := decodedACPUpdates(t, agent, 0)
+			require.NoError(t, err)
+			require.Len(t, updates.Permissions, 1)
+			permission := updates.Permissions[0]
+			assert.Equal(t, "ls", permission.Title)
+			assert.JSONEq(t, `{"command": "ls"}`, permission.RawInput)
+			require.Len(t, permission.ToolContent, 1)
+			assert.Equal(t, "content", permission.ToolContent[0].Type)
+		})
+	})
+
+	t.Run("keeps what the request says over the call", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "ls", RawInput: map[string]any{"command": "ls"},
+			}})
+			title := "ls -a"
+
+			permission := askPermissionFor(t, agent, acpsdk.ToolCallUpdate{
+				ToolCallId: "run", Title: &title, RawInput: map[string]any{"command": "ls -a"},
+			})
+
+			assert.Equal(t, "ls -a", permission.Title)
+			assert.JSONEq(t, `{"command": "ls -a"}`, permission.RawInput)
+		})
+	})
+}
+
 func TestACPTurnEndCancelsOpenPermissions(t *testing.T) {
 	agent := newDetachedACP(t)
 	agent.state.Busy = true

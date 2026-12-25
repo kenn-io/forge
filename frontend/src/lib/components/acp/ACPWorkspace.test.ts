@@ -2818,3 +2818,57 @@ describe("ACPWorkspace supervision", () => {
     expect(composer().disabled).toBe(false);
   });
 });
+
+describe("ACPWorkspace permission cards", () => {
+  const options = [{ optionId: "allow", name: "Allow once", kind: "allow_once" }];
+  const rawInput = () => screen.getByText("Raw input").closest("details")!;
+
+  it("shows the input of a command that asks for more access", async () => {
+    const additionalPermissions = { fileSystem: { write: ["/etc"] } };
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "make install",
+          options,
+          kind: "execute",
+          rawInput: JSON.stringify({ command: "make install", additionalPermissions }),
+        },
+      ],
+    });
+
+    expect(rawInput().open).toBe(true);
+    expect(rawInput().textContent).toContain('"write":["/etc"]');
+    await fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(sentCommands()).toContainEqual({ type: "permission", id: "p1", optionId: "allow" });
+  });
+
+  it("shows an edit's full path and changed lines", async () => {
+    const path = "/home/dev/projects/widgets/docs/index.md";
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "Edit files",
+          options,
+          kind: "edit",
+          toolContent: [{ type: "diff", path, oldText: "old line", newText: "new line" }],
+          locations: [{ path }],
+        },
+      ],
+    });
+
+    expect(screen.getByText(path, { selector: "figcaption code" })).toBeTruthy();
+    const diff = within(screen.getByRole("list", { name: `Changes to ${path}` }));
+    expect(diff.getByText("old line")).toBeTruthy();
+    expect(diff.getByText("new line")).toBeTruthy();
+  });
+
+  it("keeps the heading of an untitled request", async () => {
+    await openChat({
+      permissions: [{ id: "p1", title: "", options, rawInput: JSON.stringify({ url: "https://example.com" }) }],
+    });
+
+    expect(screen.getByText("Agent requests permission")).toBeTruthy();
+  });
+});

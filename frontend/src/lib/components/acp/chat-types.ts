@@ -137,6 +137,11 @@ export const ChatStateSchema = Schema.Struct({
       id: Schema.String,
       title: Schema.String,
       options: Schema.Array(Schema.Struct({ optionId: Schema.String, name: Schema.String, kind: Schema.String })),
+      // Details of the tool call the agent asks to run.
+      kind: ChatMessageSchema.fields.kind,
+      toolContent: ChatMessageSchema.fields.toolContent,
+      locations: ChatMessageSchema.fields.locations,
+      rawInput: ChatMessageSchema.fields.rawInput,
     }),
   ),
   // Absent or null from daemons that predate elicitation, slash commands,

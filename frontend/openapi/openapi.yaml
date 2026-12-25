@@ -130,12 +130,24 @@ components:
       properties:
         id:
           type: string
+        kind:
+          type: string
+        locations:
+          items:
+            $ref: "#/components/schemas/ACPToolLocation"
+          type: array
         options:
           items:
             $ref: "#/components/schemas/ACPPermissionOption"
           type: array
+        rawInput:
+          type: string
         title:
           type: string
+        toolContent:
+          items:
+            $ref: "#/components/schemas/ACPToolContent"
+          type: array
       required:
         - id
         - title

@@ -193,6 +193,16 @@ function restrictDocsHtml(root: HTMLElement, imageToken: string): void {
   }
 }
 
+// Renames every ID on an HTML heading tag, one whole attribute at a time, so
+// the parser still keeps the first one.
+function carryHeadingIDs(html: string): string {
+  return html.replace(/<h[1-6](?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*>/gi, (tag) =>
+    tag.replace(/([^\s/>=]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))/g, (attribute, name: string, value: string) =>
+      name.toLowerCase() === "id" ? `data-heading-id${value}` : attribute,
+    ),
+  );
+}
+
 // kit-ui's sanitizer drops IDs such as "links" that name document properties,
 // so heading IDs cross it as data attributes. Restored in place, since the
 // outline reads a heading's ID as its first attribute.
@@ -451,8 +461,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
     checkbox: () => "",
     // The source is drawn as written, not as kit-ui's literal text for unknown
     // tags, and heading IDs written in it are carried like generated ones.
-    html: (token) =>
-      token.raw.replace(/(<h[1-6]\s(?:(?:[^<>"']|"[^"]*"|'[^']*')*?\s)?)id(?=\s*=)/gi, "$1data-heading-id"),
+    html: (token) => carryHeadingIDs(token.raw),
     link(token) {
       const inner = this.parser.parseInline(token.tokens ?? []);
       const href = token.href ?? "";

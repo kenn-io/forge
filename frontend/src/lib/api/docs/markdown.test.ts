@@ -90,6 +90,15 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('<h2 id="links" class="a">Links</h2>');
   });
 
+  test.each(['<h2 title="foo"id="links">Links</h2>', '<h2 id="links" id="other">Links</h2>'])(
+    "preserves the first ID the HTML parser reads: %s",
+    (source) => {
+      const heading = document.createElement("template");
+      heading.innerHTML = renderDocsMarkdown(source, baseOptions);
+      expect(heading.content.querySelector("h2")?.id).toBe("links");
+    },
+  );
+
   test.each(['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo data-heading-id=bar">Links</h2>'])(
     "leaves quoted attribute text alone: %s",
     (source) => {

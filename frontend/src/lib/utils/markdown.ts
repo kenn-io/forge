@@ -329,8 +329,10 @@ function finishDocument(root: HTMLElement, repo: RepoContext | undefined, mediaN
 }
 
 // kit-ui keeps kenn:// links, typed as Markdown or as HTML; here they stay text.
+// The URL parser ignores the leading whitespace that kit-ui leaves in place.
 function unlinkKennAddresses(root: HTMLElement): void {
-  for (const link of root.querySelectorAll('a[href^="kenn:" i]')) link.replaceWith(...link.childNodes);
+  for (const link of root.querySelectorAll<HTMLAnchorElement>("a[href]"))
+    if (link.protocol === "kenn:") link.replaceWith(...link.childNodes);
 }
 
 // kit-ui names every task box "Task", so clickable ones would sound alike.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Avatar, Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Avatar, Button, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -123,7 +123,7 @@
   <div
     class="user-picker__filter"
     onkeydowncapture={(event) => {
-      if (event.key === "Escape" && query !== "" && event.target instanceof HTMLInputElement && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === "Escape" && query !== "" && event.target instanceof HTMLInputElement && !isComposingKey(event)) {
         event.preventDefault();
       }
     }}

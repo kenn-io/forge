@@ -10,7 +10,7 @@
   import ListPlus from "@lucide/svelte/icons/list-plus";
   import ChatOptionMenu from "./ChatOptionMenu.svelte";
   import ChatSessionOptions from "./ChatSessionOptions.svelte";
-  import { Button, Card, overlayScrollbars, Spinner, Tooltip } from "@kenn-io/kit-ui";
+  import { Button, Card, overlayScrollbars, Spinner, Tooltip, isComposingKey } from "@kenn-io/kit-ui";
   import { AlertIcon } from "../../icons.js";
   import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -506,7 +506,7 @@
   function commandKeydown(event: KeyboardEvent): boolean {
     const count = commandMatches.length;
     const command = commandMatches[activeCommand];
-    if (!command || event.isComposing) return false;
+    if (!command || isComposingKey(event)) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       void highlightCommand((activeCommand + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
     } else if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
@@ -602,7 +602,7 @@
   let recalled: { id: string; text: string } | null = null;
   function recallKeydown(event: KeyboardEvent): boolean {
     const up = event.key === "ArrowUp";
-    if ((!up && event.key !== "ArrowDown") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    if ((!up && event.key !== "ArrowDown") || isComposingKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (!textarea || images.length) return false;
     const prompts = sentPrompts(chatState?.messages ?? []);
     const current = recalled?.text === draft ? prompts.findIndex((prompt) => prompt.id === recalled?.id) : -1;
@@ -627,7 +627,7 @@
   }
   function keydown(event: KeyboardEvent) {
     if (commandKeydown(event) || recallKeydown(event)) return;
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !window.matchMedia("(pointer: coarse)").matches) {
+    if (event.key === "Enter" && !event.shiftKey && !isComposingKey(event) && !window.matchMedia("(pointer: coarse)").matches) {
       event.preventDefault();
       send(!running ? "send" : event.altKey ? "queue" : busyMode);
     }

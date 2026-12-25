@@ -301,9 +301,9 @@ func TestAdoptedChatShowsTheAgentWorkingBeforeItsNextHook(t *testing.T) {
 	}
 }
 
-// A subagent's approved command ends the approval in an adopted session too,
-// without changing what Forge saved about the session.
-func TestAdoptedSessionSubagentResultEndsItsApproval(t *testing.T) {
+// A subagent's events reach an adopted session's activity without changing what
+// Forge saved about the session.
+func TestAdoptedSessionSubagentApprovalKeepsSavedSession(t *testing.T) {
 	require := require.New(t)
 	f := newExternalSessionFixture(t)
 	f.openPull(t, "feature/login", f.head)
@@ -313,19 +313,13 @@ func TestAdoptedSessionSubagentResultEndsItsApproval(t *testing.T) {
 	saved, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
 	require.NoError(err)
 	require.NotNil(saved)
-	subagent := map[string]any{"agent_id": "a", "cwd": t.TempDir(), "transcript_path": "/tmp/subagent.jsonl"}
-	state := func() agentactivity.State {
-		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{rows[0].SessionKey})
-		require.True(ok)
-		return snapshot.State
-	}
 
-	f.hookWith(t, "claude", "session-1", "PermissionRequest", subagent, runningAgentHeaders())
-	f.hookWith(t, "claude", "session-1", "Notification", map[string]any{"notification_type": "permission_prompt"}, runningAgentHeaders())
-	assert.Equal(t, agentactivity.StateApproval, state())
-	f.hookWith(t, "claude", "session-1", "PostToolUse", subagent, runningAgentHeaders())
-	assert.Equal(t, agentactivity.StateWorking, state())
+	f.hookWith(t, "claude", "session-1", "PermissionRequest",
+		map[string]any{"agent_id": "a", "cwd": t.TempDir(), "transcript_path": "/tmp/subagent.jsonl"}, runningAgentHeaders())
 
+	snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{rows[0].SessionKey})
+	require.True(ok)
+	assert.Equal(t, agentactivity.StateApproval, snapshot.State)
 	after, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
 	require.NoError(err)
 	require.NotNil(after)

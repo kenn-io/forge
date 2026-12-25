@@ -333,7 +333,7 @@ func TestStoreSubagentNextToolEventEndsItsApproval(t *testing.T) {
 			assert.Equal(StateApproval, report(map[string]any{
 				"hook_event_name": "PermissionRequest", "agent_id": "a", "cwd": subagentDir,
 			}))
-			report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{"a"}})
+			report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a", "type": "subagent", "status": "running"}}})
 			assert.Equal(StateApproval, report(map[string]any{
 				"hook_event_name": "Notification", "notification_type": "permission_prompt",
 			}))

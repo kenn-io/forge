@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -48,9 +49,13 @@ type Report struct {
 	// Continued marks an idle session that resumed or forked an earlier
 	// conversation, rather than one that started fresh. A compaction is not one:
 	// it can fire mid-turn.
-	Continued   bool      `json:"continued,omitempty"`
-	PendingWork bool      `json:"pending_work,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Continued   bool `json:"continued,omitempty"`
+	PendingWork bool `json:"pending_work,omitempty"`
+	// OpenRequests identifies the subagent permission requests still waiting
+	// for a tool result, and ResumeState is the state from before the first.
+	OpenRequests []string  `json:"open_requests,omitempty"`
+	ResumeState  State     `json:"resume_state,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type Snapshot struct {
@@ -66,13 +71,16 @@ type storedReport struct {
 // HookEvent is the agent-neutral lifecycle payload shared by hook integrations.
 // Agent-specific payload fields are ignored unless they affect activity or idle stop.
 type HookEvent struct {
-	SessionID        string `json:"session_id"`
-	CWD              string `json:"cwd"`
-	TranscriptPath   string `json:"transcript_path,omitempty"`
-	HookEventName    string `json:"hook_event_name"`
-	ToolName         string `json:"tool_name,omitempty"`
-	NotificationType string `json:"notification_type,omitempty"`
-	AgentID          string `json:"agent_id,omitempty"`
+	SessionID      string `json:"session_id"`
+	CWD            string `json:"cwd"`
+	TranscriptPath string `json:"transcript_path,omitempty"`
+	HookEventName  string `json:"hook_event_name"`
+	ToolName       string `json:"tool_name,omitempty"`
+	// ToolInput stays raw: decoding it would round large integers.
+	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
+	NotificationType string         `json:"notification_type,omitempty"`
+	AgentID          string         `json:"agent_id,omitempty"`
+	Message          string         `json:"message,omitempty"`
 	// Source is how a SessionStart session began: startup, resume, clear, compact or fork.
 	Source string `json:"source,omitempty"`
 	// Reason is why a SessionEnd session ended, as the agent names it. Claude
@@ -131,9 +139,6 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
-	if hook.AgentID != "" {
-		return nil
-	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
 	runtimeSessionKey = strings.TrimSpace(runtimeSessionKey)
@@ -148,6 +153,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
+	if hook.AgentID != "" {
+		return s.trackSubagentRequest(agent, *hook, runtimeSessionKey)
+	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
 		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
@@ -193,6 +201,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
+		report.keepOpenRequests(previous, hook)
 		report.UpdatedAt = s.now().UTC()
 		if ok {
 			if hook.HookEventName != "Stop" {
@@ -208,6 +217,78 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return s.writeReport(report, previous.State)
 	}
 	return nil
+}
+
+// keepOpenRequests carries previous's open subagent requests into r, the main
+// agent's next report. They survive the notice announcing one, any other hook
+// but a notice that leaves the state alone, and a move between working and
+// waiting, which also becomes the state to restore. The main agent's own
+// request and any other notice, such as a network prompt, drop them, so a
+// subagent's result can't clear those.
+func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
+	busy := func(state State) bool { return state == StateWorking || state == StateWaiting }
+	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
+	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
+	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
+	if moved || announced || unchanged {
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
+	}
+	if moved {
+		r.ResumeState = r.State
+	}
+}
+
+// trackSubagentRequest records a subagent's permission request and, once every
+// open request has its tool result, restores the state from before the first.
+// Other subagent hooks change nothing. A subagent may run in its own worktree,
+// so the session's report keeps its saved workspace.
+func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessionKey string) error {
+	switch hook.HookEventName {
+	case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
+	default:
+		return nil
+	}
+	report, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+	if !ok {
+		return nil
+	}
+	key, err := requestKey(hook)
+	if err != nil {
+		return err
+	}
+	previous := report.State
+	if hook.HookEventName == "PermissionRequest" {
+		if len(report.OpenRequests) == 0 {
+			report.ResumeState = report.State
+			if report.State == StateDone {
+				report.ResumeState = StateWaiting
+			}
+		}
+		report.OpenRequests = append(report.OpenRequests, key)
+	} else {
+		i := slices.Index(report.OpenRequests, key)
+		if i < 0 {
+			return nil
+		}
+		report.OpenRequests = slices.Delete(report.OpenRequests, i, i+1)
+		if len(report.OpenRequests) == 0 && report.State != report.ResumeState {
+			report.State, report.UpdatedAt = report.ResumeState, s.now().UTC()
+		}
+	}
+	return s.writeReport(report, previous)
+}
+
+// requestKey identifies the tool call a subagent asked permission for. A
+// permission request carries no call ID, so the agent, tool and input stand in.
+// The digest keeps a large input within the report's read limit.
+func requestKey(hook HookEvent) (string, error) {
+	// Sorting keys means their order in a hook doesn't matter.
+	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, hook.ToolInput}, jsontext.ReorderRawObjects(true))
+	if err != nil {
+		return "", fmt.Errorf("encode subagent tool call: %w", err)
+	}
+	sum := sha256.Sum256(call)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a

@@ -14,6 +14,7 @@ import (
 )
 
 func TestObserveChanges(t *testing.T) {
+	t.Parallel()
 	repo := gitfixture.NewRepository(t, false)
 	ws := Workspace{Status: "ready", WorktreePath: repo.Dir, GitHeadRef: "other", ExternalWorktree: true}
 	manager := new(Manager)
@@ -70,6 +71,7 @@ func TestObserveChanges(t *testing.T) {
 }
 
 func TestObserveChangesConflictAndRename(t *testing.T) {
+	t.Parallel()
 	repo := gitfixture.NewRepository(t, false)
 	repo.Write(t, "both sides", "base\n")
 	repo.Write(t, "old name", "a file long enough for Git to call it a rename\n")
@@ -90,6 +92,7 @@ func TestObserveChangesConflictAndRename(t *testing.T) {
 
 // Names Git accepts are evidence even when a user could not propose them.
 func TestObserveChangesUnusualNames(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not allow these names")
 	}
@@ -101,6 +104,7 @@ func TestObserveChangesUnusualNames(t *testing.T) {
 }
 
 func TestObserveChangesBranchWithoutCommits(t *testing.T) {
+	t.Parallel()
 	repo := gitfixture.NewRepository(t, false)
 	gitfixture.Run(t, repo.Dir, "checkout", "--orphan", "fresh")
 	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
@@ -110,6 +114,7 @@ func TestObserveChangesBranchWithoutCommits(t *testing.T) {
 }
 
 func TestObserveChangesReplacementCheckout(t *testing.T) {
+	t.Parallel()
 	repo := gitfixture.NewRepository(t, false)
 	ws := Workspace{ID: "managed", Status: "ready", WorktreePath: filepath.Join(t.TempDir(), "checkout")}
 	gitfixture.Run(t, repo.Dir, "worktree", "add", "--detach", ws.WorktreePath, "HEAD")
@@ -126,7 +131,17 @@ func TestObserveChangesReplacementCheckout(t *testing.T) {
 	assert.Empty(t, obs.Head)
 }
 
+func TestObserveChangesNonUTF8Path(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires byte-oriented filenames")
+	}
+	repo := gitfixture.NewRepository(t, false)
+	repo.Write(t, "bad\xff", "")
+	assertUnavailablePaths(t, repo.Dir)
+}
+
 func TestObserveChangesUnreadableDirectory(t *testing.T) {
+	t.Parallel()
 	repo := gitfixture.NewRepository(t, false)
 	repo.Write(t, "hidden/file", "untracked")
 	dir := filepath.Join(repo.Dir, "hidden")
@@ -135,7 +150,13 @@ func TestObserveChangesUnreadableDirectory(t *testing.T) {
 	if _, err := os.ReadDir(dir); err == nil {
 		t.Skip("filesystem permits reading the directory")
 	}
-	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: repo.Dir, ExternalWorktree: true})
+	assertUnavailablePaths(t, repo.Dir)
+}
+
+func assertUnavailablePaths(t *testing.T, dir string) {
+	t.Helper()
+	obs := new(Manager).ObserveChanges(t.Context(), &Workspace{Status: "ready", WorktreePath: dir, ExternalWorktree: true})
+	assert.Equal(t, "main", obs.Branch)
 	assert.Equal(t, "unavailable", obs.Reason)
 	assert.Nil(t, obs.Paths)
 }

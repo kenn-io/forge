@@ -72,10 +72,10 @@ func (s *Handler) writePullAssignees(
 		ctx, platformRepoRefFromDB(*repo), input.Number, names,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the assignee change",
 		)
 	}
 	if err := s.db.UpdateMergeRequestAssignees(ctx, repo.ID, mr.ID, assignees); err != nil {
@@ -84,7 +84,6 @@ func (s *Handler) writePullAssignees(
 	return &setAssigneesOutput{Body: httpapi.ItemAssigneesResponse{Assignees: emptyIfNil(assignees)}}, nil
 }
 
-// setIssueAssignees replaces the full assignee set on an issue.
 func (s *Handler) setPullReviewers(
 	ctx context.Context,
 	input *setPullReviewersInput,
@@ -98,7 +97,28 @@ func (s *Handler) setPullReviewers(
 		return nil, err
 	}
 
-	mr, err := s.visibleMergeRequest(ctx, repo.ID, input.Number)
+	return s.writePullReviewers(ctx, repo, input.Number, func([]string) []string { return names })
+}
+
+func (s *Handler) updatePullReviewersOnHost(ctx context.Context, input *updatePullMembershipHostInput) (*setReviewersOutput, error) {
+	return s.updatePullReviewers(ctx, input.route())
+}
+
+func (s *Handler) updatePullReviewers(ctx context.Context, input *updatePullMembershipInput) (*setReviewersOutput, error) {
+	repo, err := s.userMutationRepo(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, capabilityReviewerMutation)
+	if err != nil {
+		return nil, err
+	}
+	return s.writePullReviewers(ctx, repo, input.Number, func(current []string) []string {
+		return httpapi.ApplyMembership(current, input.Body, strings.EqualFold)
+	})
+}
+
+func (s *Handler) writePullReviewers(
+	ctx context.Context, repo *db.Repo, number int, desired func([]string) []string,
+) (*setReviewersOutput, error) {
+	defer httpapi.LockItemMembership("pull", repo.ID, number, "reviewers")()
+	mr, err := s.visibleMergeRequest(ctx, repo.ID, number)
 	if err != nil {
 		return nil, httpapi.Internal("get pull failed")
 	}
@@ -117,20 +137,21 @@ func (s *Handler) setPullReviewers(
 	// never reported), and either would make the diff below silently
 	// skip removals. An empty request is the providers' read primitive.
 	ref := platformRepoRefFromDB(*repo)
-	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, input.Number, nil)
+	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, number, nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the reviewer change",
 		)
 	}
 
+	names := desired(current)
 	toAdd := diffUserNames(names, current)
 	toRemove := diffUserNames(current, names)
 	reviewers := current
 	if len(toAdd) > 0 {
-		reviewers, err = mutator.RequestMergeRequestReviewers(ctx, ref, input.Number, toAdd)
+		reviewers, err = mutator.RequestMergeRequestReviewers(ctx, ref, number, toAdd)
 		// Persist any successful provider change immediately so a
 		// failure in the later removal step cannot leave the DB
 		// describing pre-mutation state while the provider moved on.
@@ -140,20 +161,20 @@ func (s *Handler) setPullReviewers(
 			}
 		}
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}
 	if len(toRemove) > 0 {
-		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, input.Number, toRemove)
+		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, number, toRemove)
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}
@@ -163,8 +184,17 @@ func (s *Handler) setPullReviewers(
 	return &setReviewersOutput{Body: itemReviewersResponse{Reviewers: emptyIfNil(reviewers)}}, nil
 }
 
-// resolveUserMutationRequest performs the shared route lookup, capability
-// check, and username validation for assignee/reviewer mutations.
+func (s *Handler) userMutationRepo(ctx context.Context, provider, platformHost, owner, name, capability string) (*db.Repo, error) {
+	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
+	if err != nil {
+		return nil, providerRouteLookupError(err)
+	}
+	if s.syncer == nil || !capabilityEnabled(s.capabilitiesForRepo(repo.Repo), capability) {
+		return nil, unsupportedCapabilityProblem(repo.Repo, capability)
+	}
+	return repo.Row(), nil
+}
+
 func (s *Handler) resolveUserMutationRequest(
 	ctx context.Context,
 	provider, platformHost, owner, name string,
@@ -172,15 +202,9 @@ func (s *Handler) resolveUserMutationRequest(
 	field string,
 	raw *[]string,
 ) (*db.Repo, []string, error) {
-	repo, err := s.lookupRepoByProviderRoute(ctx, provider, platformHost, owner, name)
+	repo, err := s.userMutationRepo(ctx, provider, platformHost, owner, name, capability)
 	if err != nil {
-		return nil, nil, providerRouteLookupError(err)
-	}
-	if !capabilityEnabled(s.capabilitiesForRepo(repo.Repo), capability) {
-		return nil, nil, unsupportedCapabilityProblem(repo.Repo, capability)
-	}
-	if s.syncer == nil {
-		return nil, nil, unsupportedCapabilityProblem(repo.Repo, capability)
+		return nil, nil, err
 	}
 	if raw == nil {
 		return nil, nil, httpapi.Validation(field, "value must be an array of usernames")
@@ -200,7 +224,7 @@ func (s *Handler) resolveUserMutationRequest(
 		seen[key] = struct{}{}
 		resolved = append(resolved, username)
 	}
-	return repo.Row(), resolved, nil
+	return repo, resolved, nil
 }
 
 // diffUserNames returns the entries of want that are absent from have,
@@ -275,7 +299,7 @@ func (s *Handler) getReviewerAccounts(ctx context.Context, input *reviewerAccoun
 	}
 	accounts, err := directory.ListReviewerAccounts(ctx, platformRepoRefFromDB(repo.Repo), input.Number)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "provider API error: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the reviewer list refresh")
 	}
 	return &reviewerAccountsOutput{Body: accounts}, nil
 }

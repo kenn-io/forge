@@ -20,7 +20,7 @@ import { createIssuesStore } from "./stores/issues.svelte.js";
 import { createDetailStore } from "./stores/detail.svelte.js";
 import { createActivityStore } from "./stores/activity.svelte.js";
 import { createSyncStore } from "./stores/sync.svelte.js";
-import { createDiffStore } from "./stores/diff.svelte.js";
+import { createDiffStore, repositoryDownloadingMessage } from "./stores/diff.svelte.js";
 import { createDiffReviewDraftStore } from "./stores/diff-review-draft.svelte.js";
 import { createRepoBrowserStore } from "./stores/repo-browser.svelte.js";
 import { createGroupingStore } from "./stores/grouping.svelte.js";
@@ -204,8 +204,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       }),
   });
 
-  function handleConfigChanged(event: { valid: boolean }) {
-    if (!event.valid) return Effect.void;
+  function reloadSettings() {
     return Effect.gen(function* () {
       yield* (yield* ExternalContextWorkflow).invalidate;
       const terminalHydration = yield* Effect.sync(() => beginTerminalSettingsHydration(settingsStore));
@@ -225,6 +224,13 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
           acpHydration,
         );
       });
+    });
+  }
+
+  function handleConfigChanged(event: { valid: boolean }) {
+    if (!event.valid) return Effect.void;
+    return Effect.gen(function* () {
+      yield* reloadSettings();
       yield* Effect.all([refreshVisibleData(), refreshWorkspaceItemSearch(), refreshWorklistSummaries()], {
         concurrency: "unbounded",
         discard: true,
@@ -312,6 +318,12 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       : Effect.void;
   }
 
+  // A diff that failed mid-clone has no poll of its own.
+  const retryFailedDiff = Effect.sync(() => {
+    if (diffStore.getDiffError() !== null) diffStore.retryDiff();
+    else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
+  });
+
   function reconcileProviderState() {
     return Effect.all(
       [
@@ -319,11 +331,20 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
         refreshRetainedActivity(),
         issuesStore.refreshActiveIssueDetailEffect(),
         syncStore.reconcileSyncStatusEffect,
+        retryFailedDiff,
         refreshWorkspaceItemSearch(),
         refreshWorklistSummaries(),
       ],
       { concurrency: "unbounded", discard: true },
     );
+  }
+
+  // The other pages reread their open pull request with their list.
+  function refreshOpenPull() {
+    const page = gp();
+    return page === "pulls" || page === "mobile-pulls" || page === "focus"
+      ? observeHubFailure(detailStore.refreshActiveDetailEffect())
+      : Effect.void;
   }
 
   // A connected hub leaves availability as it is while the visible view
@@ -358,6 +379,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
             issuesStore.refreshActiveIssueDetailEffect(),
             refreshWorkspaceItemSearch(),
             refreshWorklistSummaries(),
+            retryFailedDiff,
           ],
           {
             concurrency: "unbounded",
@@ -478,13 +500,20 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
           }
         });
       }),
-    // The replay ring rolled past the client's cursor while it was
-    // disconnected. Missed events cannot be assumed to replay, so reconcile
-    // the visible view.
+    // With no cursor or an expired one, the server cannot replay missed events.
+    // The open pull request may be gone, so neither it nor the settings may
+    // stop the lists from refreshing.
     onReconnectStale: ({ hub_connected }) =>
       hub_connected === false
         ? Effect.sync(() => syncStore.setProviderAvailable(false))
-        : reconcileProviderStateAfterHubConnection(),
+        : Effect.all(
+            [
+              reconcileProviderStateAfterHubConnection(),
+              refreshOpenPull().pipe(Effect.ignore),
+              reloadSettings().pipe(Effect.ignore),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ),
   });
 
   const si: StoreInstances = {

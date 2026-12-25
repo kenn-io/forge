@@ -13,6 +13,7 @@ import (
 )
 
 func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -52,6 +53,7 @@ func TestRetryPreservesWorkspaceCommitsAndUntrackedFiles(t *testing.T) {
 }
 
 func TestIssueRecoveryChecksOutExistingBranchWithSavedCommits(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	mgr := newTestManager(t, openTestDB(t), t.TempDir())
 	clone := filepath.Join(t.TempDir(), "clone.git")
@@ -73,6 +75,7 @@ func TestIssueRecoveryChecksOutExistingBranchWithSavedCommits(t *testing.T) {
 }
 
 func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	seedRepo(t, database, "github.com", "acme", "widget")
@@ -88,6 +91,13 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 	mgr.SetTmuxCommand([]string{tmux})
 	seedWorkspaceBareCloneAt(t, clone)
 	configureOriginHeadForIssueWorkspace(t, clone)
+	tracking := "refs/remotes/origin/" + ws.GitHeadRef
+	runWorkspaceTestGit(t, clone, "update-ref", tracking, "HEAD")
+	_, _, err = mgr.addWorktree(t.Context(), workspaceGitDir{path: clone, remote: originRemoteName}, ws, workspaceGitFetchOptions{})
+	require.ErrorContains(err, ws.GitHeadRef)
+	require.ErrorContains(err, "already exists on origin")
+	require.NoDirExists(ws.WorktreePath)
+	runWorkspaceTestGit(t, clone, "update-ref", "-d", tracking)
 	runWorkspaceTestGit(t, clone, "branch", ws.GitHeadRef, "HEAD")
 	before, _, err := gitRefSHA(t.Context(), clone, "refs/heads/"+ws.GitHeadRef)
 	require.NoError(err)
@@ -103,8 +113,10 @@ func TestNewKataWorkspaceDoesNotAdoptCollidingBranch(t *testing.T) {
 }
 
 func TestMissingAdoptedCheckoutRetainsHeadAcrossFailedRecovery(t *testing.T) {
+	t.Parallel()
 	for _, detached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()
@@ -157,8 +169,10 @@ func TestMissingAdoptedCheckoutRetainsHeadAcrossFailedRecovery(t *testing.T) {
 }
 
 func TestSetupReusesAdoptedPRCheckoutWithLocalCommits(t *testing.T) {
+	t.Parallel()
 	for _, detached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("detached=%t", detached), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()
@@ -192,6 +206,7 @@ func TestSetupReusesAdoptedPRCheckoutWithLocalCommits(t *testing.T) {
 }
 
 func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
@@ -212,7 +227,7 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 	runWorkspaceTestGit(t, ws.WorktreePath, "add", "staged.txt")
 	require.NoError(os.RemoveAll(ws.WorktreePath))
 	tmux := filepath.Join(t.TempDir(), "tmux")
-	require.NoError(os.WriteFile(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n"), 0o755))
+	require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 	mgr.SetTmuxCommand([]string{tmux})
 	require.Error(mgr.Setup(ctx, ws))
 	assert.Equal(before, runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))
@@ -228,8 +243,10 @@ func TestRestoredAdHocCheckoutSurvivesLaterSetupFailure(t *testing.T) {
 }
 
 func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
+	t.Parallel()
 	for _, adoptBranch := range []bool{false, true} {
 		t.Run(fmt.Sprintf("adopt=%t", adoptBranch), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			assert := assert.New(t)
 			ctx := t.Context()
@@ -247,7 +264,7 @@ func TestEmptyPRBranchDoesNotPreserveFreshFailedCheckout(t *testing.T) {
 			ws.WorkspaceBranch = ""
 			require.NoError(database.UpdateWorkspaceBranch(ctx, ws.ID, ""))
 			tmux := filepath.Join(t.TempDir(), "tmux")
-			require.NoError(os.WriteFile(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n"), 0o755))
+			require.NoError(writeExecutable(tmux, []byte("#!/bin/sh\necho 'cannot connect to server' >&2\nexit 1\n")))
 			mgr.SetTmuxCommand([]string{tmux})
 			require.ErrorContains(mgr.Setup(ctx, ws), "tmux new-session")
 			assert.NoDirExists(ws.WorktreePath)

@@ -42,9 +42,10 @@ export interface ProviderTimelineEntry extends TimelineEntryBase {
 export type RoborevTimelineEntry = LocalTimelineEntry | ProviderTimelineEntry;
 
 const HEADING = /^## roborev: (.+?)(?: \(`([0-9a-f]{7,40})`\))?\s*$/m;
-const FINDINGS_VERDICT = /\*\*Verdict:\*\* Changes require fixes for (\d+) findings?\./;
+const FINDINGS_VERDICT = /^\*\*Verdict:\*\* Changes require fixes for (\d+) findings?\./m;
 const OMITTED_FINDINGS = /^(\d+) more findings? in the full review/m;
-const CLEAN_VERDICT = /\*\*Verdict:\*\* No (?:issues found|findings at or above \w+ severity)\./;
+const CLEAN_VERDICT =
+  /^\*\*Verdict:\*\* No (?:issues found|fixes needed before merge|findings at or above \w+ severity)\./m;
 
 function sameCommit(a: string, b: string): boolean {
   const left = a.toLowerCase();
@@ -62,17 +63,20 @@ function providerVerdict(
   title: string,
   body: string,
 ): Pick<ProviderTimelineEntry, "verdict" | "findings" | "verdictStated"> {
-  const findings = FINDINGS_VERDICT.exec(body);
+  const line = /^(?:### |\*\*Verdict:\*\*).*/m.exec(body)?.[0] ?? "";
+  if (/^\*\*Verdict:\*\* Changes require fixes before merge\./.test(line)) {
+    return { verdict: "findings", findings: null, verdictStated: true };
+  }
+  const findings = FINDINGS_VERDICT.exec(line);
   if (findings) {
     const omitted = OMITTED_FINDINGS.exec(body);
-    // The verdict line counts only the findings shown, so omitted ones make the totals differ.
     return {
       verdict: "findings",
       findings: Number(findings[1]) + (omitted ? Number(omitted[1]) : 0),
       verdictStated: omitted === null,
     };
   }
-  if (CLEAN_VERDICT.test(body)) return { verdict: "clean", findings: 0, verdictStated: true };
+  if (CLEAN_VERDICT.test(line)) return { verdict: "clean", findings: 0, verdictStated: true };
   if (title === "Pass" || title.startsWith("Review Passed")) {
     return { verdict: "clean", findings: 0, verdictStated: false };
   }

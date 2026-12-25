@@ -17,6 +17,7 @@ import (
 )
 
 func TestDeleteRecordedSameRepositorySymlinkPreservesGitArtifacts(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name         string
 		dirty, force bool
@@ -26,6 +27,7 @@ func TestDeleteRecordedSameRepositorySymlinkPreservesGitArtifacts(t *testing.T) 
 		{name: "forced dirty", dirty: true, force: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			path := filepath.Join(t.TempDir(), "target")
@@ -76,6 +78,7 @@ func TestDeleteRecordedSameRepositorySymlinkPreservesGitArtifacts(t *testing.T) 
 }
 
 func TestExistingWorkspaceBranchStatesSurviveDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, branch, status     string
 		keepCheckout, keepBranch bool
@@ -86,6 +89,7 @@ func TestExistingWorkspaceBranchStatesSurviveDeletion(t *testing.T) {
 		{name: "pending adoption", branch: "__kenn_forge_recovery_pending__..state", status: "error", keepCheckout: true, keepBranch: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			path := filepath.Join(t.TempDir(), "issue-7")
@@ -126,6 +130,7 @@ func TestExistingWorkspaceBranchStatesSurviveDeletion(t *testing.T) {
 // workspace. Markers written by Forge before kwt must keep that authority, and
 // a marker naming another workspace must keep its checkout and branch.
 func TestRollbackReadsPreKwtOwnershipMarker(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		marker  string
 		removed bool
@@ -134,6 +139,7 @@ func TestRollbackReadsPreKwtOwnershipMarker(t *testing.T) {
 		{marker: "another-workspace\n"},
 	} {
 		t.Run(strings.TrimSpace(tt.marker), func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			cloneDir := setupBareCloneForWorkspaceGitTest(t)
 			branch := syntheticPRWorktreeBranch(49)
@@ -243,6 +249,7 @@ func worktreeGitDir(ctx context.Context, path string) (string, error) {
 // workspace whose checkout is already gone must still prune that
 // registration and its branch.
 func TestDeleteMissingCheckoutPrunesRelativeRegistration(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	runWorkspaceTestGit(t, root, "config", "worktree.useRelativePaths", "true")
@@ -277,6 +284,7 @@ func TestDeleteMissingCheckoutPrunesRelativeRegistration(t *testing.T) {
 // Git refuses to remove a worktree it has locked. The delete fails, keeps the
 // checkout, and tells the user how to release the lock.
 func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	path := filepath.Join(t.TempDir(), "Work Trees", "issue-7")
@@ -303,6 +311,7 @@ func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 // An editor or agent can finish saving a file while a delete stops sessions.
 // A normal delete must refuse then too, and must succeed once the edit is gone.
 func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		duringKill    bool
@@ -313,6 +322,7 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 		{name: "forced", force: true, remove: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			path := filepath.Join(t.TempDir(), "issue-7")
@@ -334,7 +344,7 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 			if tt.duringKill {
 				stopRuntimes = nil
 				script := filepath.Join(t.TempDir(), "fake-tmux")
-				require.NoError(os.WriteFile(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n"), 0o755))
+				require.NoError(writeExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
 				manager.SetTmuxCommand([]string{script})
 			}
 
@@ -369,8 +379,10 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 // A repository can hide submodule edits from everyday status output. Deleting
 // the workspace would still discard them, so they block a normal delete.
 func TestDeleteRefusesSubmoduleEditsHiddenByIgnoreSetting(t *testing.T) {
+	t.Parallel()
 	for _, ignore := range []string{"dirty", "all"} {
 		t.Run(ignore, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			lib := gitfixture.ScratchDir(t)
@@ -441,6 +453,7 @@ func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
 // An agent can commit as it shuts down. The checkout is clean afterwards, but
 // deleting its branch would leave no ref to the commit.
 func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		after         []string
@@ -454,6 +467,7 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 		{name: "forced", force: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			manager, ws, _ := lateDeleteFixture(t)
 			if tt.detachedStart {
@@ -496,6 +510,7 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 // The branch is removed only at the commit the delete started from, so a commit
 // survives even when the checkout is gone and there is nothing left to refuse.
 func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	manager, ws, root := lateDeleteFixture(t)
 	var commit string
@@ -514,11 +529,13 @@ func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
 // Renaming or deleting the branch puts no commit at risk while HEAD stays put,
 // so it does not block a normal delete.
 func TestDeleteAllowsBranchGoneDuringShutdown(t *testing.T) {
+	t.Parallel()
 	for name, steps := range map[string][][]string{
 		"renamed": {{"branch", "-m", "kept"}},
 		"deleted": {{"checkout", "--detach"}, {"branch", "-D", "kenn-forge/issue-7"}, {"branch", "kept"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			manager, ws, root := lateDeleteFixture(t)
 
@@ -540,11 +557,13 @@ func TestDeleteAllowsBranchGoneDuringShutdown(t *testing.T) {
 // A repository can hide untracked files from everyday status output. Deleting
 // the workspace would still discard them.
 func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct{ dir, want string }{
 		"in the worktree": {dir: ".", want: "notes.txt"},
 		"in a submodule":  {dir: "lib", want: "lib"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			manager, ws, _ := lateDeleteFixture(t)
 			dir := filepath.Join(ws.WorktreePath, tt.dir)

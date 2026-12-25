@@ -410,7 +410,8 @@ func gitUpstreamState(
 	mergeRef, mergeErr := gitConfigValue(
 		ctx, dir, "branch."+branch+".merge",
 	)
-	if remoteErr == nil && mergeErr == nil {
+	// Git uses "." when the upstream is another local branch.
+	if remoteErr == nil && mergeErr == nil && remoteName != "." {
 		state.hasTracking = true
 		state.remoteName = remoteName
 		state.branchName = strings.TrimPrefix(mergeRef, "refs/heads/")

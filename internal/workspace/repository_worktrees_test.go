@@ -68,6 +68,7 @@ func TestExecutionWorkerConfigurationSharesRepositoryLock(t *testing.T) {
 // Another workspace's setup can hold the repository lock across a fetch, and
 // choosing a name must not wait for it.
 func TestBranchNameSelectionDoesNotWaitForRepositoryLock(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	manager := newWorkspaceTestManager(t, nil, t.TempDir())
@@ -88,7 +89,7 @@ func TestBranchNameSelectionDoesNotWaitForRepositoryLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
-	branch, err := manager.workspaceBranchForExistingLocalBranch(ctx, root, "kenn-forge/new-work", false, true)
+	branch, err := manager.workspaceBranchForExistingLocalBranch(ctx, workspaceRepoRef{}, workspaceGitDir{path: root, localBase: true}, "kenn-forge/new-work", false)
 	require.NoError(err)
 	require.Equal("kenn-forge/new-work", branch)
 	_, _, err = manager.nextAvailableAdHocBranchName(ctx, root, "feature/topic", "ws-new", 0)

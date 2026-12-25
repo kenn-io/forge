@@ -1026,6 +1026,35 @@ describe("IssueDetail inline workspace handoff", () => {
     expect(contextClient.POST).not.toHaveBeenCalled();
   });
 
+  it("opens the workspace on a branch already on the server", async () => {
+    const controller = createTestController("split");
+    const apiClient = {
+      GET: vi.fn(),
+      POST: vi
+        .fn()
+        .mockResolvedValueOnce({
+          error: { ...workspaceBranchConflict(), details: { ...workspaceBranchConflict().details, remote: true } },
+        })
+        .mockResolvedValueOnce({ data: { id: "ws-pushed", status: "provisioning" } }),
+    };
+    renderIssueDetail(issueDetail(), undefined, { inlineWorkspace: controller }, apiClient);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Create Workspace" }));
+    const usePushedBranch = await screen.findByRole("button", { name: "Use Pushed Branch" });
+    expect(screen.getByText("Use the pushed branch")).toBeTruthy();
+    expect(
+      screen.getByText("Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."),
+    ).toBeTruthy();
+    expect(screen.getByText(/has already been pushed\./)).toBeTruthy();
+    await fireEvent.click(usePushedBranch);
+
+    await vi.waitFor(() =>
+      expect(apiClient.POST.mock.calls[1]?.[1]).toMatchObject({
+        body: { git_head_ref: "kenn-forge/issue-7-original-title", reuse_existing_branch: true },
+      }),
+    );
+  });
+
   it("recovers the expected existing workspace directory", async () => {
     const controller = createTestController("split");
     const conflict = workspaceBranchConflict("kenn-forge/issue-7-original-title", true);
@@ -1117,7 +1146,7 @@ describe("IssueDetail inline workspace handoff", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Use Existing Branch" }));
 
     expect(
-      await screen.findByText("This branch is already checked out in another worktree. Create a new branch instead."),
+      await screen.findByText("This branch is checked out in another worktree or clashes with a local branch name."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Use Existing Directory" })).toBeNull();
     if (!launch) expect(telemetry).not.toHaveBeenCalled();
@@ -2085,6 +2114,8 @@ describe("IssueDetail task body saves", () => {
     const detail = issueDetail();
     detail.issue.Body = "- [ ] ship the change";
     const view = renderIssueDetail(detail);
+    const base = { body: "- [ ] ship the change" };
+    view.issuesStore.setLocalIssueBody.mockReturnValue(base);
     const checkbox = await waitFor(() => {
       const found = view.container.querySelector<HTMLInputElement>(".markdown-body input[type='checkbox']");
       if (found === null) throw new Error("task list checkbox not rendered");
@@ -2107,6 +2138,7 @@ describe("IssueDetail task body saves", () => {
         platformHost: "github.com",
         repoPath: "acme/widget",
       },
+      base,
     );
   });
 });

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -346,6 +348,29 @@ func TestDocsBrowseEndpointListsDirectoriesOnly(t *testing.T) {
 	assert.False(hasFile)
 }
 
+func TestDocsBrowseEndpointOpensListedFolderWithTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops trailing spaces from file names")
+	}
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _ := setupDocsRouteServer(t)
+	root := t.TempDir()
+	require.NoError(os.MkdirAll(filepath.Join(root, "Notes "), 0o755))
+	browse := func(path string) generated.DocsBrowseOutputBody {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(path), nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var body generated.DocsBrowseOutputBody
+		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+		return body
+	}
+	listed := browse(root).Entries
+	require.Len(listed, 1)
+
+	assert.Equal(listed[0].Path, browse(listed[0].Path).Path)
+}
+
 func TestDocsBrowseEndpointExpandsHomeShortcut(t *testing.T) { //nolint:paralleltest // t.Setenv writes HOME
 	assert := assert.New(t)
 	require := require.New(t)
@@ -359,6 +384,25 @@ func TestDocsBrowseEndpointExpandsHomeShortcut(t *testing.T) { //nolint:parallel
 	var body generated.DocsBrowseOutputBody
 	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
 	assert.Equal(home, body.Path)
+}
+
+func TestDocsFolderEndpointsAcceptQuotedWindowsPath(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	srv, _, _ := setupPersistentDocsRouteServer(t)
+	root := filepath.Join(t.TempDir(), "handbook")
+	require.NoError(os.MkdirAll(root, 0o755))
+	quoted := `"` + root + `"`
+	// Windows adds the quotes on "Copy as path"; elsewhere they are part of
+	// the file name, so the folder is not found.
+	windows := runtime.GOOS == "windows"
+
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/browse?path="+url.QueryEscape(quoted), nil)
+	assert.Equal(windows, rr.Code == http.StatusOK, rr.Body.String())
+
+	rr = testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders", generated.CreateDocsFolderBody{Path: &quoted})
+	assert.Equal(windows, rr.Code == http.StatusCreated, rr.Body.String())
 }
 
 func TestDocsBrowseEndpointRejectsNonLoopback(t *testing.T) {
@@ -404,25 +448,60 @@ func TestDocsFileEndpointReadsAndWritesMarkdown(t *testing.T) {
 	require := require.New(t)
 	srv, root := setupDocsRouteServer(t)
 
-	readRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", nil)
-	require.Equal(http.StatusOK, readRR.Code, readRR.Body.String())
-	var readBody generated.DocsReadFileOutputBody
-	require.NoError(json.NewDecoder(readRR.Body).Decode(&readBody))
-	assert.Equal("notes/ideas.md", readBody.RelPath)
-	assert.Equal("# Ideas\n", readBody.Content)
+	const url = "/api/v1/docs/folders/notes/file?path=notes/ideas.md"
+	path := filepath.Join(root, "notes/ideas.md")
+	read := func() generated.DocsReadFileOutputBody {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, url, nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var body generated.DocsReadFileOutputBody
+		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+		return body
+	}
+	save := func(base, content string) *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, url, generated.WriteDocsFileBody{BaseDigest: base, Content: &content})
+	}
+	original := read()
+	assert.Equal("notes/ideas.md", original.RelPath)
+	assert.Equal("# Ideas\n", original.Content)
 
-	writeRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", generated.WriteDocsFileBody{
-		Content: new("# Updated\n"),
-	})
+	outside := []byte("# Ideas\nexternal edit")
+	require.NoError(os.WriteFile(path, outside, 0o644))
+	require.Equal(http.StatusConflict, save(original.Digest, "draft").Code)
+	got, err := os.ReadFile(path)
+	require.NoError(err)
+	require.Equal(outside, got)
 
-	require.Equal(http.StatusOK, writeRR.Code, writeRR.Body.String())
-	var writeBody generated.DocsFileWriteBody
-	require.NoError(json.NewDecoder(writeRR.Body).Decode(&writeBody))
-	assert.Equal("notes/ideas.md", writeBody.RelPath)
-	assert.Equal(int64(len("# Updated\n")), writeBody.Size)
-	got, err := os.ReadFile(filepath.Join(root, "notes/ideas.md"))
+	rr := save(read().Digest, "# Updated\n")
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var body generated.DocsFileWriteBody
+	require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+	assert.Equal("notes/ideas.md", body.RelPath)
+	assert.Equal(int64(len("# Updated\n")), body.Size)
+	got, err = os.ReadFile(path)
 	require.NoError(err)
 	assert.Equal("# Updated\n", string(got))
+
+	require.Equal(http.StatusOK, save(body.Digest, "next").Code)
+}
+
+func TestDocsFileEndpointReportsUTF8Validity(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	srv, root := setupDocsRouteServer(t)
+	target := filepath.Join(root, "notes/ideas.md")
+
+	for _, tc := range []struct {
+		bytes string
+		valid string
+	}{
+		{"Caf\xe9", `"valid_utf8":false`},
+		{"Caf\uFFFD", `"valid_utf8":true`},
+	} {
+		require.NoError(os.WriteFile(target, []byte(tc.bytes), 0o644))
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/folders/notes/file?path=notes/ideas.md", nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		require.Contains(rr.Body.String(), tc.valid)
+	}
 }
 
 func TestDocsSearchEndpointsReturnArrays(t *testing.T) {
@@ -831,7 +910,7 @@ func TestDocsFileWriteAllowsBodyBelowEditorLimit(t *testing.T) {
 	require := require.New(t)
 	srv, _ := setupDocsRouteServer(t)
 	content := strings.Repeat("a", 2<<20)
-	body, err := json.Marshal(generated.WriteDocsFileBody{Content: new(content)})
+	body, err := json.Marshal(generated.WriteDocsFileBody{BaseDigest: docs.FileDigest([]byte("# Ideas\n")), Content: new(content)})
 	require.NoError(err)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,

@@ -21,6 +21,7 @@ TMP_ROOT="$REPO_ROOT/tmp/roborev-e2e"
 mkdir -p "$TMP_ROOT"
 DB_PATH="$(mktemp "$TMP_ROOT/reviews.XXXXXX")"
 ENV_FILE="$(mktemp "$TMP_ROOT/env.XXXXXX")"
+FIXTURE_DIR="$(mktemp -d "$TMP_ROOT/managed-clone.XXXXXX")"
 FAILED=0
 
 cleanup() {
@@ -32,6 +33,7 @@ cleanup() {
   cd "$REPO_ROOT/tests/integration" && \
     docker compose --env-file "$ENV_FILE" down -v 2>/dev/null || true
   rm -f "$DB_PATH" "${DB_PATH}-wal" "${DB_PATH}-shm" "$ENV_FILE"
+  rm -rf "$FIXTURE_DIR"
 }
 trap cleanup EXIT
 trap 'FAILED=1' ERR
@@ -59,11 +61,18 @@ echo "--- seed database ---"
 cd "$REPO_ROOT"
 go run ./internal/testutil/cmd/seed-roborev -out "$DB_PATH"
 
+# The container must run as the user who owns the mounted files. Rootless Docker
+# shows the caller's files as root's, and its root is the caller.
+CONTAINER_USER="$(id -u):$(id -g)"
+case "$(docker info --format '{{.SecurityOptions}}')" in
+  *name=rootless*) CONTAINER_USER=0:0 ;;
+esac
+
 # 3. Write env file for docker compose.
 # Uses a per-run temp file — never touches tests/integration/.env.
-printf 'ROBOREV_SRC=%s\nROBOREV_REF=%s\nROBOREV_DB_PATH=%s\nCOMPOSE_DIR=%s\nROBOREV_PORT=%s\n' \
+printf 'ROBOREV_SRC=%s\nROBOREV_REF=%s\nROBOREV_DB_PATH=%s\nCOMPOSE_DIR=%s\nROBOREV_PORT=%s\nROBOREV_USER=%s\nROBOREV_FIXTURE_DIR=%s\n' \
   "$ROBOREV_SRC" "$ROBOREV_REF" "$DB_PATH" \
-  "$REPO_ROOT/tests/integration" "$ROBOREV_PORT" \
+  "$REPO_ROOT/tests/integration" "$ROBOREV_PORT" "$CONTAINER_USER" "$FIXTURE_DIR" \
   > "$ENV_FILE"
 
 # 4. Start roborev daemon in Docker
@@ -74,12 +83,16 @@ cd "$REPO_ROOT/tests/integration" && \
 # 5. Verify Forge's managed-clone contract against the real pinned CLI.
 echo "--- verify managed-clone init ---"
 cd "$REPO_ROOT/tests/integration"
-docker compose --env-file "$ENV_FILE" exec -T roborev sh -eu -c '
-  fixture="$(mktemp -d /data/forge-managed-clone.XXXXXX)"
-  trap '\''rm -rf "$fixture"'\'' EXIT
-  source="$fixture/source"
-  clone="$fixture/clone.git"
-  repo="$fixture/worktree"
+(
+  # Keep the host's Git settings, such as commit signing, out of the fixture.
+  # A Git hook sets variables such as GIT_DIR, which would point these commands
+  # at the caller's checkout.
+  # shellcheck disable=SC2046 # one variable name per line
+  unset $(git rev-parse --local-env-vars)
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  source="$FIXTURE_DIR/source"
+  clone="$FIXTURE_DIR/clone.git"
+  repo="$FIXTURE_DIR/worktree"
   git init -q -b main "$source"
   git -C "$source" config user.name "Forge E2E"
   git -C "$source" config user.email "forge-e2e@example.invalid"
@@ -90,22 +103,23 @@ docker compose --env-file "$ENV_FILE" exec -T roborev sh -eu -c '
   git -C "$clone" config --file "$git_dir/config.worktree" core.bare false
   git -C "$clone" config extensions.worktreeConfig true
   hooks="$clone/hooks"
-  printf '\''#!/bin/sh\n# existing hook\n'\'' > "$hooks/post-commit"
+  mkdir -p "$hooks"
+  printf '#!/bin/sh\n# existing hook\n' > "$hooks/post-commit"
   chmod +x "$hooks/post-commit"
   exclude="$git_dir/forge-roborev-exclude"
-  printf '\''/.roborev/\n'\'' > "$exclude"
+  printf '/.roborev/\n' > "$exclude"
   git -C "$repo" config --worktree core.excludesFile "$exclude"
 
-  cd "$repo"
-  roborev --server 127.0.0.1:7373 init --no-daemon
+  docker compose --env-file "$ENV_FILE" exec -T --workdir "$repo" roborev \
+    roborev --server 127.0.0.1:7373 init --no-daemon
   test -x "$hooks/post-commit"
   test -x "$hooks/post-rewrite"
   grep -Fq "existing hook" "$hooks/post-commit"
   grep -Fiq "roborev post-commit hook" "$hooks/post-commit"
   grep -Fiq "roborev post-rewrite hook" "$hooks/post-rewrite"
-  test -z "$(git status --porcelain)"
-  curl -sf http://127.0.0.1:7373/api/repos | grep -Fq "$repo"
-'
+  test -z "$(git -C "$repo" status --porcelain)"
+  curl -sf "http://127.0.0.1:$ROBOREV_PORT/api/repos" | grep -Fq "$repo"
+)
 
 # 6. Install Playwright browsers if needed
 echo "--- install playwright ---"

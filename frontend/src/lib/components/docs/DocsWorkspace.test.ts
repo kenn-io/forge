@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
@@ -33,6 +34,19 @@ afterEach(() => {
   // popstate that lands in the next test.
   if (typeof window !== "undefined") window.history.replaceState(null, "", window.location.pathname);
 });
+
+async function editAndSave(): Promise<void> {
+  await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const save = await screen.findByRole("button", { name: "Save" });
+  const content = await waitFor(() => {
+    const element = document.querySelector<HTMLElement>(".cm-content");
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: "Edited.\n" } });
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  await fireEvent.click(save);
+}
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
   const route: DocsRoute = { ...defaultDocsRoute, ...overrides };
@@ -181,7 +195,7 @@ describe("DocsWorkspace", () => {
     const readFile = vi.fn((folderID: string, relPath: string, signal?: AbortSignal) => {
       if (folderID === "notes") {
         obsoleteSignal = signal;
-        return new Promise<string>(() => {});
+        return new Promise<Awaited<ReturnType<typeof backend.readFile>>>(() => {});
       }
       return backend.readFile(folderID, relPath);
     });
@@ -480,10 +494,28 @@ describe("DocsWorkspace", () => {
     expect(screen.getByRole("heading", { name: /Welcome to Notes/ })).toBeTruthy();
   });
 
+  test("edit is disabled with a reason until the note reads as UTF-8", async () => {
+    const backend = createMockDocsBackend();
+    const reason = "This file isn't UTF-8. Convert it to UTF-8, then reload to edit.";
+    let file = { content: "# J\uFFFDrg", digest: "latin-1", valid_utf8: false };
+    const api = { ...backend, readFile: vi.fn(async () => file) };
+    const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };
+    const { rerender } = render(DocsWorkspace, { props: { route, onRouteChange: vi.fn(), api } });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "J\uFFFDrg" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+    // A UTF-8 note may hold a literal replacement character.
+    file = { content: "# Jörg \uFFFD", digest: "utf-8", valid_utf8: true };
+    await rerender({ route: { ...route, doc: "projects.md" } });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Jörg \uFFFD" })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
   test("finishes saving when the write response is lost but the document read confirms the content", async () => {
     const backend = createMockDocsBackend();
-    const writeFile = vi.fn(async (folderID: string, path: string, content: string, signal?: AbortSignal) => {
-      await backend.writeFile(folderID, path, content, signal);
+    const writeFile = vi.fn(async (...args: Parameters<typeof backend.writeFile>) => {
+      await backend.writeFile(...args);
       throw new Error("response lost after commit");
     });
     const api = { ...backend, writeFile };
@@ -500,6 +532,35 @@ describe("DocsWorkspace", () => {
     await fireEvent.click(await screen.findByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy());
+  });
+
+  test("keeps the draft open when a lost save response is followed by a read that isn't UTF-8", async () => {
+    const backend = createMockDocsBackend();
+    let submitted: string | null = null;
+    const writeFile = vi.fn(async (_folderID: string, _path: string, content: string) => {
+      submitted = content;
+      throw new Error("response lost");
+    });
+    const readFile = vi.fn(async (folderID: string, path: string, signal?: AbortSignal) =>
+      submitted === null
+        ? backend.readFile(folderID, path, signal)
+        : { content: submitted, digest: "latin-1", valid_utf8: false },
+    );
+    render(DocsWorkspace, {
+      props: {
+        route: { mode: "docs", folder: "notes", doc: "README.md" },
+        onRouteChange: vi.fn(),
+        api: { ...backend, writeFile, readFile },
+      },
+    });
+    await screen.findByRole("heading", { name: /Welcome to Notes/ });
+
+    await editAndSave();
+
+    // The button reads "Saving…" until the save settles.
+    expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
+    expect(submitted).toContain("Edited.");
+    expect(document.querySelector(".cm-content")?.textContent).toContain("Edited.");
   });
 
   test("Add folder action opens the AddFolderDialog", async () => {

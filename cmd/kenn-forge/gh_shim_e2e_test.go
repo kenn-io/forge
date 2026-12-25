@@ -20,7 +20,7 @@ import (
 )
 
 func TestGHShimPassesUnsupportedCallsToRealGH(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	realDir := t.TempDir()
 	// The real gh calls gh again for "nested", as gh extensions do.
 	require.NoError(t, os.WriteFile(filepath.Join(realDir, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nif [ \"$1\" = nested ]; then gh inner; fi\nexit 7\n"), 0o700))
@@ -118,7 +118,7 @@ func writeGHWrapper(bin, prefix, extraArg string, maxHops int) func(*testing.T, 
 }
 
 func TestGHShimStopsWrapperThatChangesArguments(t *testing.T) {
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	shimDir, home := t.TempDir(), t.TempDir()
 	// Each hop appends an argument, so the call never matches its handoff.
 	// The script's own limit sits above the shim's depth limit.

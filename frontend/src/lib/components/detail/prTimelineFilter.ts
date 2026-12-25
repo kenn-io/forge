@@ -1,5 +1,7 @@
+import { isBitbucketCloud } from "../../utils/bot-author.js";
 import { visitSetting } from "../../stores/visit-setting.js";
 import type { PREvent } from "../../api/types.js";
+import { compareEventsAscending, timelineThreadID } from "../../utils/comment-threads.js";
 
 export interface PRTimelineFilterState {
   showMessages: boolean;
@@ -28,25 +30,6 @@ const BOT_SUFFIXES = ["[bot]", "-bot", "bot"];
 export function isBotAuthor(author: string): boolean {
   const lower = author.toLowerCase();
   return BOT_SUFFIXES.some((suffix) => lower.endsWith(suffix));
-}
-
-function eventSortValue(event: PREvent): number {
-  const timestamp = Date.parse(event.CreatedAt);
-  return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
-function isEarlierEvent(a: PREvent, b: PREvent): boolean {
-  return eventSortValue(a) < eventSortValue(b) || (eventSortValue(a) === eventSortValue(b) && a.ID < b.ID);
-}
-
-function reviewThreadID(event: PREvent): string | null {
-  if (!("diff_thread" in event)) return null;
-  const thread = event.diff_thread as { id?: unknown } | undefined;
-  return typeof thread?.id === "string" && thread.id.length > 0 ? thread.id : null;
-}
-
-function timelineThreadID(event: PREvent): string | null {
-  return event.ThreadID || reviewThreadID(event);
 }
 
 export function timelineEventBucket(event: PREvent): PRTimelineEventBucket {
@@ -99,7 +82,12 @@ export function savePRTimelineFilter(filter: PRTimelineFilterState): void {
   timelineFilterSetting.set(filter);
 }
 
-export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState): PREvent[] {
+export function filterPREvents(
+  events: PREvent[],
+  filter: PRTimelineFilterState,
+  provider?: string,
+  host?: string,
+): PREvent[] {
   const threadRoots = new Map<string, PREvent>();
   for (const event of events) {
     const threadID = timelineThreadID(event);
@@ -107,14 +95,14 @@ export function filterPREvents(events: PREvent[], filter: PRTimelineFilterState)
       continue;
     }
     const currentRoot = threadRoots.get(threadID);
-    if (currentRoot === undefined || isEarlierEvent(event, currentRoot)) {
+    if (currentRoot === undefined || compareEventsAscending(event, currentRoot) < 0) {
       threadRoots.set(threadID, event);
     }
   }
 
   return events.filter((event) => {
     const threadID = timelineThreadID(event);
-    if (filter.hideBots && isBotAuthor(event.Author)) return false;
+    if (filter.hideBots && !isBitbucketCloud(provider, host) && isBotAuthor(event.Author)) return false;
     if (!filter.showReplies && threadID && threadRoots.get(threadID)?.ID !== event.ID) {
       return false;
     }

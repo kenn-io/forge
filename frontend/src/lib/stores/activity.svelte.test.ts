@@ -19,7 +19,7 @@ import {
   notificationDbId,
 } from "./activity.svelte.js";
 import type { Snippet } from "svelte";
-import { activityFilterMenu } from "../components/activityFilters.js";
+import { activityFilterMenu, activitySubjectVisible } from "../components/activityFilters.js";
 import { dismissFlash, getFlash, getFlashes } from "./flash.svelte.js";
 import type { GroupingStore } from "./grouping.svelte.js";
 import type { IssuesStore } from "./issues.svelte.js";
@@ -1700,6 +1700,23 @@ describe("activity store workspace activity", () => {
     },
   );
 
+  it("keeps saved defaults for invalid Activity link filters", () => {
+    window.history.replaceState(null, "", "/?hide_closed=typo&hide_merge_queued=2&hide_bots=&hide_drafts=true");
+    const store = makeStore();
+    store.initializeFromMount();
+    store.hydrateDefaults({
+      ...settings(false),
+      hide_closed: true,
+      hide_merge_queued: true,
+      hide_bots: true,
+      hide_drafts: true,
+    });
+    expect(store.getHideClosedMerged()).toBe(true);
+    expect(store.getHideMergeQueued()).toBe(true);
+    expect(store.getHideBots()).toBe(true);
+    expect(store.getHideDrafts()).toBe(true);
+  });
+
   it("leaves saved Draft and Merge queued defaults alone when another PR condition changes", () => {
     const defaults = { ...settings(false), hide_drafts: true, hide_merge_queued: true };
     const store = makeStore();
@@ -1871,6 +1888,108 @@ describe("activity store workspace activity", () => {
     ]) {
       expect(lastQuery(), key).not.toHaveProperty(key);
     }
+  });
+
+  it("keeps filters omitted from a partial Activity link", () => {
+    const store = makeStore();
+    window.history.replaceState(null, "", "/?hide_bots=only&labels=docs&attributes=approved&starred=1");
+    store.syncFromURL();
+    window.history.replaceState(null, "", "/?hide_drafts=1");
+    store.syncFromURL();
+    expect(store.getDraft()).toBe("exclude");
+    expect(store.getBots()).toBe("require");
+    expect(store.getStarred()).toBe(true);
+    expect(store.getLabelFilters().get("docs")?.mode).toBe("require");
+    expect(store.getPullAttributeFilters()).toEqual(["approved"]);
+  });
+
+  it("reopens a bookmarked Activity queue with the same filters", async () => {
+    const get = vi.fn(async () => ({ data: { items: [], capped: false }, error: null }));
+    const client = { GET: get } as unknown as GeneratedClient;
+    const first = createActivityStore({ client });
+    first.setViewMode("flat");
+    first.setTimeRange("30d");
+    first.setActivityState("closed");
+    first.setStarred(true);
+    first.cycleLabelFilter("docs");
+    first.cyclePullAttributeFilter("approved", "not_approved");
+    first.syncToURL();
+    await Effect.runPromise(runtime!.disposeEffect);
+    get.mockClear();
+
+    const restored = createActivityStore({ client });
+    restored.initializeFromMount();
+    restored.loadActivity();
+    await vi.waitFor(() => expect(restored.isActivityLoading()).toBe(false));
+    expect(restored.getViewMode()).toBe("flat");
+    expect(restored.getTimeRange()).toBe("30d");
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({
+        params: {
+          query: expect.objectContaining({
+            closed_merged: true,
+            starred: true,
+            labels: ["docs"],
+            attributes: "approved",
+          }),
+        },
+      }),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("omits cleared Bots and Drafts from shared links", () => {
+    const store = makeStore();
+    store.setBots("require");
+    store.setDraft("exclude");
+    store.syncToURL();
+    store.setBots(undefined);
+    store.setDraft(undefined);
+    store.syncToURL();
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has("hide_bots")).toBe(false);
+    expect(params.has("hide_drafts")).toBe(false);
+  });
+
+  it("restores required and excluded filters over late defaults and clears labels in the link", async () => {
+    const first = makeStore();
+    first.setBots("require");
+    first.setDraft("require");
+    first.setMergeQueued("require");
+    first.setReferencedByPR("exclude");
+    first.setHideBotAuthoredIssues(true);
+    first.setInvolvesMe("exclude");
+    first.setUnassigned("require");
+    first.setPullAttributeFilters(["failed_ci", "no_workspace"]);
+    first.syncToURL();
+    first.cycleLabelFilter("UI, UX");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("docs");
+    await Effect.runPromise(runtime!.disposeEffect);
+    localStorage.clear();
+
+    const restored = makeStore();
+    restored.initializeFromMount();
+    restored.hydrateDefaults({ ...settings(false), hide_bots: true, hide_drafts: true, hide_merge_queued: true });
+    expect(restored.getBots()).toBe("require");
+    expect(restored.getDraft()).toBe("require");
+    expect(restored.getMergeQueued()).toBe("require");
+    expect(restored.getReferencedByPR()).toBe("exclude");
+    expect(restored.getHideBotAuthoredIssues()).toBe(true);
+    expect(restored.getInvolvesMe()).toBe("exclude");
+    expect(restored.getUnassigned()).toBe("require");
+    expect(restored.getPullAttributeFilters()).toEqual(["failed_ci", "no_workspace"]);
+    expect([...restored.getLabelFilters().values()]).toEqual([
+      { name: "UI, UX", mode: "require" },
+      { name: "docs", mode: "require" },
+      { name: "bug", mode: "exclude" },
+    ]);
+    restored.clearLabelFilters();
+    restored.syncFromURL();
+    expect(restored.getLabelFilters().size).toBe(0);
   });
 
   it("sends State, Bots, Draft, and the pull request conditions in their required and hidden forms", async () => {
@@ -4138,6 +4257,38 @@ describe("activity store URL hydration", () => {
 });
 
 describe("activity store author candidates", () => {
+  it("keeps Bitbucket names ending in bot", () => {
+    const s = makeStore();
+    s.setBots("exclude");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "bitbucket.org";
+    subject.item_author = "Jane Talbot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+  });
+  it("includes Bitbucket Data Center logins when requiring bots", () => {
+    const s = makeStore();
+    s.setBots("require");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "code.example.com";
+    subject.item_author = "build-bot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+  });
+
+  it("shows a restored author name before opening the picker", async () => {
+    window.history.replaceState(null, "", "/?author=%7Bone%7D");
+    const get = vi.fn<RouteMethod>(async (path) => {
+      if (path === "/activity/authors")
+        return { data: { authors: ["{one}"], display_names: { "{one}": "Cat Ruiz" } }, error: null };
+      return { data: { items: [], capped: false }, error: null };
+    });
+    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    s.initializeFromMount();
+    s.loadActivity();
+    await vi.waitFor(() => expect(s.authorLabel("{one}")).toBe("Cat Ruiz"));
+  });
+
   it.each([{ authors: ["Alice"] }, { authors: [] }])(
     "keeps loaded candidates available during same-scope refreshes: $authors",
     async ({ authors }) => {

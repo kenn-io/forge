@@ -33,6 +33,7 @@ func TestServeStartsProfilerListenerE2E(t *testing.T) {
 	// Config validation requires a non-zero port; bindListeners binds an
 	// ephemeral loopback listener directly so the test never races on a
 	// pre-reserved port.
+	installFailingGitHubCLI(t)
 	writeMinimalConfig(t, cfgPath, dataDir, 8091)
 
 	type readyAddrs struct {

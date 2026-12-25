@@ -316,10 +316,14 @@ groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agen
 
 - `starting` or `running` for a live agent. A T3 Code thread always reads
   `running`, even if T3 Code has exited.
-- `parked` for an agent stopped while idle, or a saved chat that Forge has not
-  opened since the daemon started. Such a chat may still be running; read its
-  workspace with `workspace_id` to check.
+- `parked` for an agent that stopped while idle or exited unexpectedly, or for a
+  saved chat that Forge hasn’t opened since the daemon started. An unopened chat
+  may still be running; read its workspace with `workspace_id` to check.
 - `error` for a saved agent that is unavailable.
+
+After a crash, the chat keeps its messages and shows why the agent exited when
+you open it in Forge, even under supervision. The chat HTTP API reports it only
+as `exited`.
 
 A chat that follows an agent running outside Forge can read `parked` while that
 agent is busy. Its `target_key` names the target Forge would use to take it over.

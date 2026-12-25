@@ -18,6 +18,39 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
+// publishInitialMRList saves new rows without waiting for author lookups or
+// Git. The regular index pass owns enrichment, retries, and failure reporting.
+func (s *Syncer) publishInitialMRList(ctx context.Context, repo RepoRef, repoID int64, mrs []platform.MergeRequest, requestedAt time.Time) {
+	saved := false
+	for _, mr := range mrs {
+		existing, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, mr.Number)
+		if err != nil || existing != nil {
+			continue
+		}
+		row := platformdb.DBMergeRequest(repoID, mr)
+		row.MergeableStateObservedAt = &requestedAt
+		if _, _, accepted, err := s.CommitMergeRequestParentSnapshot(ctx, repo, row); err == nil && accepted {
+			saved = true
+		}
+	}
+	if saved && s.onInitialMRList != nil {
+		s.onInitialMRList()
+	}
+}
+
+// fillListedTeams writes the pull list's team requests, which GraphQL omits.
+// It runs as soon as the list is read, and again with onlyUnset for rows the
+// bulk fetch created, so it never undoes a refresh that landed in between.
+func (s *Syncer) fillListedTeams(ctx context.Context, repoID int64, mrs []platform.MergeRequest, onlyUnset bool, failed *failScope, cause *error) {
+	for _, mr := range mrs {
+		if err := s.db.UpdateMergeRequestTeamsFromList(ctx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt, onlyUnset); err != nil {
+			*failed |= failMR
+			*cause = retainSyncFailureCause(*cause, err)
+			return
+		}
+	}
+}
+
 // indexSyncRepo performs the cheap index scan: list endpoints only,
 // upserting basic data without detail fetches. This runs every cycle.
 func (s *Syncer) indexSyncRepo(
@@ -26,6 +59,10 @@ func (s *Syncer) indexSyncRepo(
 	repoID int64,
 	cloneFetchOK bool,
 ) error {
+	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
+}
+
+func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) bool) error {
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
 	caps, err := s.clients.Capabilities(repoPlatform(repo), repoHost(repo))
@@ -156,9 +193,16 @@ func (s *Syncer) indexSyncRepo(
 			// already have indexed rows, keep the refresh incremental:
 			// the list phase updates timestamps and the detail drain
 			// conditionally fetches individual stale PRs.
+			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
 			graphQLDone := false
-			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
-				s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs)) {
+			fetcher := s.fetcherForContext(ctx, repo)
+			useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
+			// Decide bulk eligibility before publishing the first rows: they
+			// must not make a new repository look fully indexed.
+			if onList != nil {
+				cloneFetchOK = onList(openMRs, listRequestedAt)
+			}
+			if useBulk {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
 					stored, storedErr := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{RepoID: repoID, State: "open", ProviderState: true})
 					if storedErr != nil {
@@ -225,6 +269,7 @@ func (s *Syncer) indexSyncRepo(
 								partialCause = retainSyncFailureCause(partialCause, err)
 							}
 						}
+						s.fillListedTeams(detailCtx, repoID, openMRs, true, &failedScope, &partialCause)
 						for _, row := range unread {
 							s.queuePRCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}
@@ -496,7 +541,7 @@ func (s *Syncer) indexSyncRepo(
 	if failedScope != 0 || partialCause != nil {
 		// Surface the partially-failed cycle to the caller so repo
 		// sync health (last_sync_error, sync status) records it;
-		// without this, per-item failures such as a transferred or
+		// without this, per-item failures such as an
 		// inaccessible item look like a clean sync from the API. The
 		// typed partial error lets consumers that depend only on an
 		// unaffected scope proceed.

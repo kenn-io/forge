@@ -2371,6 +2371,7 @@ func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparall
 		{query: "0001", want: []int{1}},
 		{query: "01", want: []int{1}},
 		{query: " #0001 ", want: []int{1}},
+		{query: "#０００１", want: []int{1}},
 		{query: "0009", want: []int{}},
 		{query: "1", want: []int{2}},
 		{query: "release 0001", want: []int{2}},
@@ -3988,7 +3989,7 @@ func TestListCommentAutocompleteUsersUsesAuthorIndexes(t *testing.T) {
 	}
 	require.NoError(d.Optimize(ctx))
 	plan := explainQueryPlan(t, d.ReadDB(), commentAutocompleteUsersSQL,
-		"github", "github.com", "acme", "widget", "pull", int64(1), "pull", int64(1), "us", "%us%", "us", "us%", 10)
+		"github", "github.com", "acme", "widget", "pull", int64(1), "pull", int64(1), "us", 10)
 	var searches int
 	for _, step := range plan {
 		fields := strings.Fields(step)
@@ -4072,6 +4073,69 @@ func TestListCommentAutocompleteUsers(t *testing.T) {
 	users, err = d.ListCommentAutocompleteUsers(ctx, "github", "github.com", "acme", "widget", "bert", nil, 10)
 	require.NoError(err)
 	assert.Equal([]string{"albert"}, users)
+}
+
+func TestListCommentAutocompleteUsersCountsOneAccountOnce(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		platform string
+		authors  []string // oldest first
+		query    string
+		want     []string
+	}{
+		{
+			name: "GitHub spellings share a slot under the latest one", platform: "github",
+			authors: []string{"alex", "archer", "aria", "ash", "avery", "austin", "ari", "Alice", "alice"},
+			query:   "a", want: []string{"alice", "ari", "austin", "avery", "ash", "aria", "archer", "alex"},
+		},
+		{name: "GitLab ignores case", platform: "gitlab", authors: []string{"lee", "Lee"}, want: []string{"Lee"}},
+		{name: "Gitea ignores case", platform: "gitea", authors: []string{"Lee", "lee"}, want: []string{"lee"}},
+		{name: "Forgejo ignores case", platform: "forgejo", authors: []string{"Lee", "lee"}, want: []string{"lee"}},
+		{name: "Bitbucket spellings stay apart", platform: "bitbucket", authors: []string{"lee", "Lee"}, want: []string{"Lee", "lee"}},
+		{name: "a longer login stays apart", platform: "github", authors: []string{"lee", "leena"}, query: "lee", want: []string{"leena", "lee"}},
+		{name: "accented git author names stay apart", platform: "gitlab", authors: []string{"René", "RENÉ"}, want: []string{"RENÉ", "René"}},
+		{
+			name: "an underscore matches only itself", platform: "gitlab",
+			authors: []string{"dev_ops", "dev1ops", "dev2ops", "dev3ops", "dev4ops", "dev5ops", "dev6ops", "dev7ops", "dev8ops"},
+			query:   "dev_ops", want: []string{"dev_ops"},
+		},
+		{name: "a dotted capital I finds a plain one", platform: "gitlab", authors: []string{"irem"}, query: "İrem", want: []string{"irem"}},
+		{name: "a percent sign matches only itself", platform: "github", authors: []string{"lee"}, query: "%", want: []string{}},
+		{name: "a backslash matches only itself", platform: "github", authors: []string{"lee"}, query: `\`, want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			repoID, err := seedTestRepo(t.Context(), d, verifiedTestRepoIdentity(tt.platform, "code.example", "acme", "widget"))
+			require.NoError(err)
+			for i, author := range tt.authors {
+				insertTestMRWithOptions(t, d, testMR(repoID, i+1, withMRAuthor(author), withMRActivity(baseTime().Add(time.Duration(i)*time.Hour))))
+			}
+
+			users, err := d.ListCommentAutocompleteUsers(t.Context(), tt.platform, "code.example", "acme", "widget", tt.query, nil, 8)
+			require.NoError(err)
+			assert.Equal(t, tt.want, users)
+		})
+	}
+}
+
+func TestListCommentAutocompleteUsersRanksParticipantUnderAnySpelling(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "acme", "widget")
+	mrID := insertTestMRWithOptions(t, d, testMR(repoID, 1, withMRAuthor("ash"), withMRActivity(baseTime())))
+	require.NoError(d.UpdateMergeRequestAssignees(t.Context(), repoID, mrID, []string{"Lee"}))
+	insertTestMRWithOptions(t, d, testMR(repoID, 2, withMRAuthor("lee"), withMRActivity(baseTime().Add(time.Hour))))
+	insertTestMRWithOptions(t, d, testMR(repoID, 3, withMRAuthor("zed"), withMRActivity(baseTime().Add(2*time.Hour))))
+
+	users, err := d.ListCommentAutocompleteUsers(t.Context(), "github", "github.com", "acme", "widget", "",
+		&CommentAutocompleteItem{Kind: "pull", Number: 1}, 10)
+	require.NoError(err)
+	assert.Equal(t, []string{"lee", "ash", "zed"}, users)
 }
 
 func TestListCommentAutocompleteUsersRanksCurrentItemParticipantsFirst(t *testing.T) {
@@ -4277,6 +4341,104 @@ func TestListCommentAutocompleteReferences(t *testing.T) {
 	assert.Equal([]CommentAutocompleteReference{
 		{Kind: "pull", Number: 12, Title: "Polish mentions", State: "open"},
 	}, refs)
+}
+
+func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *testing.T) {
+	t.Parallel()
+	type item struct {
+		kind   string
+		number int
+		title  string
+	}
+	manyPulls := func(first, step int) []item {
+		items := make([]item, 0, 8)
+		for i := range 8 {
+			items = append(items, item{"pull", first + i*step, "Maintenance"})
+		}
+		return items
+	}
+	tests := []struct {
+		name  string
+		items []item // oldest first
+		query string
+		kind  string
+		want  []string
+	}{
+		{
+			name:  "the exact number leads newer longer ones",
+			items: append([]item{{"issue", 12, "Release notes"}}, manyPulls(120, 1)...), query: "12",
+			want: []string{"issue 12", "pull 127", "pull 126", "pull 125", "pull 124", "pull 123", "pull 122", "pull 121"},
+		},
+		{
+			name:  "an exact pull request and issue keep recency order",
+			items: []item{{"issue", 12, "Notes"}, {"pull", 12, "Notes"}, {"issue", 127, "Notes"}}, query: "12",
+			want: []string{"pull 12", "issue 12", "issue 127"},
+		},
+		{
+			name:  "full-width digits match the number",
+			items: []item{{"issue", 12, "Notes"}, {"issue", 127, "Notes"}, {"issue", 9, "Notes"}}, query: "１２",
+			want: []string{"issue 12", "issue 127"},
+		},
+		{
+			name:  "a kind keeps its own exact number",
+			items: []item{{"issue", 12, "Notes"}, {"pull", 12, "Notes"}, {"issue", 127, "Notes"}}, query: "12", kind: "issue",
+			want: []string{"issue 12", "issue 127"},
+		},
+		{
+			name:  "a longer number whose title also matches leads the others",
+			items: []item{{"pull", 127, "Port 12 parsers"}, {"pull", 128, "Notes"}, {"pull", 9, "Use 12 workers"}}, query: "12",
+			want: []string{"pull 127", "pull 128", "pull 9"},
+		},
+		{
+			name:  "an underscore matches a title and no number",
+			items: append(manyPulls(102, 10), item{"issue", 9, "Release 1_2"}), query: "1_2",
+			want: []string{"issue 9"},
+		},
+		{
+			name:  "a percent sign matches only itself",
+			items: []item{{"pull", 1, "Cut 50% of builds"}, {"pull", 2, "Cut 500 builds"}}, query: "50%",
+			want: []string{"pull 1"},
+		},
+		{
+			name:  "a backslash matches only itself",
+			items: []item{{"pull", 1, `Fix C:\tmp`}, {"pull", 2, "Fix tmp"}}, query: `\`,
+			want: []string{"pull 1"},
+		},
+		{
+			name:  "a dotted capital I finds a plain one",
+			items: []item{{"pull", 1, "Port the Istanbul parser"}}, query: "İstanbul",
+			want: []string{"pull 1"},
+		},
+		{
+			name:  "accents and case are ignored",
+			items: []item{{"pull", 1, "Repair CAFÉ export"}, {"pull", 2, "Repair cafe export"}}, query: "café",
+			want: []string{"pull 2", "pull 1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			repoID := insertTestRepo(t, d, "acme", "widget")
+			for i, item := range tt.items {
+				activity := baseTime().Add(time.Duration(i) * time.Hour)
+				if item.kind == "pull" {
+					insertTestMR(t, d, repoID, item.number, item.title, activity)
+				} else {
+					insertTestIssue(t, d, repoID, item.number, item.title, activity)
+				}
+			}
+
+			refs, err := d.ListCommentAutocompleteReferences(t.Context(), "github", "github.com", "acme", "widget", tt.query, tt.kind, 8)
+			require.NoError(err)
+			got := make([]string, 0, len(refs))
+			for _, ref := range refs {
+				got = append(got, fmt.Sprintf("%s %d", ref.Kind, ref.Number))
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 type commentReferencePlanQueryer struct {
@@ -6496,6 +6658,44 @@ func TestListIssues_FilterByAssignee(t *testing.T) {
 	assert.Len(issues, 2)
 	numbers = []int{issues[0].Number, issues[1].Number}
 	assert.ElementsMatch([]int{2, 3}, numbers)
+}
+
+func TestListIssuesAssigneeFilterUsesProviderLoginRules(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		platform string
+		assignee string
+		want     []int
+	}{
+		{"github", "Lee", []int{1}},
+		{"github", "lee", []int{1}},
+		{"github", "l_e", nil},
+		{"gitlab", "lee", []int{1}},
+		{"gitea", "lee", []int{1}},
+		{"forgejo", "lee", []int{1}},
+		{"bitbucket", "lee", nil},
+		{"bitbucket", "Lee", []int{1}},
+	} {
+		t.Run(tt.platform+" "+tt.assignee, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			repoID, err := seedTestRepo(t.Context(), d, verifiedTestRepoIdentity(tt.platform, "code.example", "acme", "widget"))
+			require.NoError(err)
+			for number, assignees := range map[int][]string{1: {"Lee"}, 2: {"leena"}, 3: nil} {
+				issueID := insertTestIssue(t, d, repoID, number, "Issue", baseTime())
+				require.NoError(d.UpdateIssueAssignees(t.Context(), repoID, issueID, assignees))
+			}
+
+			issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Assignee: tt.assignee, State: "all"})
+			require.NoError(err)
+			var got []int
+			for _, issue := range issues {
+				got = append(got, issue.Number)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestListIssues_PopulatesAssignees(t *testing.T) {

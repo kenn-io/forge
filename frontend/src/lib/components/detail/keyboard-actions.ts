@@ -24,7 +24,7 @@
  *        if disabled -> return
  *        submitting = true
  *        POST providerItemPath("pulls", ref, "/approve") with
- *          body: { body: body.trim() }
+ *          body: { body }
  *        on error -> throw `error.detail ?? error.title ??
  *                            "failed to approve pull request"`
  *        on success, the component closes and clears the form before
@@ -222,12 +222,14 @@ export interface PRDetailActionInput {
   // context carries provider side-effect detail (details.context):
   // an approval that could not be revoked, posted review text a
   // retry would repeat. Present only when the server reported one.
+  // refusedByProvider means the problem's message carries the provider's refusal.
   onHeadConflict?: (
     reason: "stale_state" | "head_unknown",
     context: string | undefined,
     expectedHeadSha: string,
     ref: ProviderRouteRef,
     number: number,
+    refusedByProvider: boolean,
   ) => void;
   /** Owned by PullDetail; runOpenMerge flips this to true. */
   setMergeModalOpen?: (open: boolean) => void;
@@ -275,7 +277,8 @@ function approvalCallbacks(input: PRDetailActionInput, expectedHeadSha: string):
       const reason = isProblem(problem) ? problemConflictReason(problem) : undefined;
       if (reason !== "stale_state" && reason !== "head_unknown") return;
       const context = isProblem(problem) ? problemConflictContext(problem) : undefined;
-      input.onHeadConflict?.(reason, context, expectedHeadSha, input.ref, input.number);
+      const refusedByProvider = isProblem(problem) && problem.details?.["provider"] !== undefined;
+      input.onHeadConflict?.(reason, context, expectedHeadSha, input.ref, input.number, refusedByProvider);
     },
   };
 }
@@ -283,7 +286,8 @@ function approvalCallbacks(input: PRDetailActionInput, expectedHeadSha: string):
 export function runApprovePR(input: PRDetailActionInput): void {
   if (!canApprovePR(input)) return;
   const { ref, number } = input;
-  const body = (input.approveCommentBody ?? "").trim();
+  const comment = input.approveCommentBody ?? "";
+  const body = comment.trim() === "" ? "" : comment;
   // Include the latest synced PR head when available. Providers that
   // support SHA guards can reject stale approvals; others attach the
   // review to the supplied commit or approve the current head. Fall back

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
@@ -116,14 +116,17 @@ afterAll(() => {
 });
 
 import DiffFile from "./DiffFileRuntimeHarness.svelte";
+import DiffView from "./DiffViewRuntimeHarness.svelte";
 import type { DiffFile as DiffFileType, FilePreview } from "../../api/types.js";
 import { STORES_KEY } from "../../context.js";
 import type { DiffReviewDraftComment, DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
-import type { FilePreviewCallbacks } from "../../stores/diff.svelte.js";
+import type { DiffScope, FilePreviewCallbacks } from "../../stores/diff.svelte.js";
 import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
 import { createDiffStore } from "../../stores/diff.svelte.js";
 import { renderedCodeSide } from "./pierre-dom.js";
 import type { ReviewThread } from "./review-thread-context.js";
+import { reviewComment } from "../../testing/api-fixtures.js";
+import { hunkText } from "../../testing/hunk-text.js";
 
 type LoadFilePreview = (
   owner: string,
@@ -278,21 +281,27 @@ function uniqueOwner(): string {
 function renderDiffFile(
   file: DiffFileType,
   options: {
+    repository?: { provider: string; platformHost: string; itemURL: string };
     previousFilePath?: string;
     nextFilePath?: string;
     richPreview?: boolean;
     richPreviewEnabled?: boolean;
     contextExpansionEnabled?: boolean;
     reviewEnabled?: boolean;
+    scope?: DiffScope;
     diffHeadSHA?: string;
     nativeMultilineRanges?: boolean;
     owner?: string;
     draftComments?: DiffReviewDraftComment[];
     reviewThreads?: ReviewThread[];
-    createComment?: (body: string, range: DiffReviewLineRange) => Promise<boolean>;
+    createComment?: (body: string, range: DiffReviewLineRange, callbacks: MutationCallbacks) => void;
+    lineDraftKey?: string;
     canReplyToThreads?: boolean;
     viewMode?: "unified" | "split";
     loadFilePreview?: LoadFilePreview;
+    loadFileContextPreviews?: ReturnType<typeof createDiffStore>["loadFileContextPreviews"];
+    /** Whole-file text for Markdown rich preview; defaults to the hunks' lines, `null` fails the load. */
+    documents?: { before: string | null; after: string | null } | null;
     replyToDiscussion?: (
       owner: string,
       name: string,
@@ -304,14 +313,34 @@ function renderDiffFile(
   } = {},
 ) {
   const diff = createDiffStore({ runtime });
+  if (options.scope) vi.spyOn(diff, "getScope").mockReturnValue(options.scope);
   if (options.richPreview) diff.setRichPreview(true);
   if (options.viewMode) diff.setViewMode(options.viewMode);
+  if (options.richPreview) {
+    const documents =
+      options.documents === undefined
+        ? { before: hunkText(file, "old"), after: hunkText(file, "new") }
+        : options.documents;
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation((_owner, _name, _number, source, callbacks) => {
+      if (documents === null) {
+        callbacks?.onFailure?.("file preview is too large");
+      } else {
+        const side = (text: string | null) => (text === null ? null : textPreview(source.path, text));
+        callbacks?.onSuccess?.({ old: side(documents.before), new: side(documents.after) });
+      }
+      callbacks?.onSettled?.();
+    });
+  }
+  if (options.loadFileContextPreviews) {
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation(options.loadFileContextPreviews);
+  }
   if (options.loadFilePreview) vi.spyOn(diff, "loadFilePreview").mockImplementation(options.loadFilePreview);
   const diffReviewDraft = {
     getComments: () => options.draftComments ?? [],
+    isFromOlderCommit: () => false,
     isSubmitting: () => false,
     getError: () => null,
-    createComment: options.createComment ?? (() => Promise.resolve(true)),
+    createComment: options.createComment ?? (() => {}),
     deleteComment: () => Promise.resolve(true),
     editComment: () => Promise.resolve(true),
     setCommentEditState: vi.fn(),
@@ -326,6 +355,7 @@ function renderDiffFile(
       nextFilePath: options.nextFilePath,
       provider: "github",
       platformHost: "github.com",
+      ...options.repository,
       owner,
       name: "n",
       repoPath: `${owner}/n`,
@@ -350,6 +380,9 @@ function renderDiffFile(
       }),
       ...(options.reviewThreads !== undefined && {
         reviewThreads: options.reviewThreads,
+      }),
+      ...(options.lineDraftKey !== undefined && {
+        lineDraftKey: options.lineDraftKey,
       }),
     },
     context: new Map([
@@ -441,28 +474,53 @@ describe("DiffFile", () => {
     });
   });
 
-  it("shows a loading state before viewport-gated Pierre rendering starts", async () => {
+  function controlIntersections(): { report: (isIntersecting: boolean) => void; restore: () => void } {
     const visibleObserver = (globalThis as GlobalWithIO).IntersectionObserver;
-    class PendingIntersectionObserverStub {
-      root: Element | null = null;
-      rootMargin = "";
-      thresholds: readonly number[] = [];
-      observe(): void {}
+    let report = (_isIntersecting: boolean): void => {};
+    (globalThis as GlobalWithIO).IntersectionObserver = class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element): void {
+        report = (isIntersecting) =>
+          this.callback(
+            [{ isIntersecting, target } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+      }
       unobserve(): void {}
       disconnect(): void {}
       takeRecords(): IntersectionObserverEntry[] {
         return [];
       }
-    }
-    (globalThis as GlobalWithIO).IntersectionObserver = PendingIntersectionObserverStub;
+    };
+    return {
+      report: (isIntersecting) => report(isIntersecting),
+      restore: () => {
+        (globalThis as GlobalWithIO).IntersectionObserver = visibleObserver;
+      },
+    };
+  }
 
+  function reservedBody(): HTMLElement {
+    return document.querySelector<HTMLElement>(".text-diff")!;
+  }
+
+  it("reserves a far file's height and draws it only once it comes near", async () => {
+    const observer = controlIntersections();
     try {
       renderDiffFile(makeFile());
 
-      expect(screen.getByRole("status", { name: "Loading diff" })).toBeTruthy();
-      expect(document.querySelector(".kit-pierre-diff__container--pending")).toBeTruthy();
+      expect(document.querySelector(".kit-pierre-diff")).toBeNull();
+      expect(reservedBody().style.minHeight).toBe("76px");
+
+      observer.report(true);
+      await expectPierreDiffText(/old linenew line/);
+      const host = document.querySelector(".kit-pierre-diff__container");
+
+      observer.report(false);
+      await Promise.resolve();
+      expect(document.querySelector(".kit-pierre-diff__container")).toBe(host);
     } finally {
-      (globalThis as GlobalWithIO).IntersectionObserver = visibleObserver;
+      observer.restore();
     }
   });
 
@@ -518,6 +576,181 @@ describe("DiffFile", () => {
       expect(screen.queryByLabelText("After markdown preview")).toBeNull();
       expect(document.querySelector(".kit-markdown-diff__surface--unified del")?.textContent).toBe("old");
       expect(document.querySelector(".kit-markdown-diff__surface--unified ins")?.textContent).toBe("new");
+    });
+  });
+
+  // A hunk that starts inside a table and a code block, as a real docs edit does.
+  const docsFile = () =>
+    makeFile({
+      path: "docs/deploy.md",
+      old_path: "docs/deploy.md",
+      hunks: [
+        {
+          old_start: 4,
+          old_count: 1,
+          new_start: 4,
+          new_count: 1,
+          lines: [
+            { type: "delete", content: "| retries | 3 |", old_num: 4 },
+            { type: "add", content: "| retries | 5 |", new_num: 4 },
+          ],
+        },
+        {
+          old_start: 8,
+          old_count: 3,
+          new_start: 8,
+          new_count: 3,
+          lines: [
+            { type: "context", content: "./restart", old_num: 8, new_num: 8 },
+            { type: "context", content: "```", old_num: 9, new_num: 9 },
+            { type: "context", content: "Check the logs.", old_num: 10, new_num: 10 },
+          ],
+        },
+      ],
+    });
+  const docsText = (retries: number) =>
+    `| Setting | Default |\n|---|---|\n| port | 80 |\n| retries | ${retries} |\n\n\`\`\`sh\n./build\n./restart\n\`\`\`\nCheck the logs.\n`;
+
+  it("builds the markdown rich preview from the whole file, not the diff excerpts", async () => {
+    renderDiffFile(docsFile(), { richPreview: true, documents: { before: docsText(3), after: docsText(5) } });
+
+    await waitFor(() => {
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
+      expect(preview?.querySelectorAll("table")).toHaveLength(1);
+      expect(preview?.querySelector("pre")?.textContent).toContain("./build");
+      expect(preview?.querySelector("pre")?.textContent).not.toContain("Check the logs.");
+      expect(preview?.querySelector("p")?.textContent).toBe("Check the logs.");
+      expect(preview?.querySelector("ins")?.textContent).toBe("5");
+    });
+  });
+
+  it("keeps the built markdown rich preview when its file scrolls away", async () => {
+    const observer = controlIntersections();
+    try {
+      renderDiffFile(docsFile(), { richPreview: true, documents: { before: docsText(3), after: docsText(5) } });
+      observer.report(true);
+      await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified table")).toBeTruthy());
+      const table = document.querySelector(".kit-markdown-diff__surface--unified table");
+
+      observer.report(false);
+      await Promise.resolve();
+      observer.report(true);
+      await Promise.resolve();
+
+      expect(document.querySelector(".kit-markdown-diff__surface--unified table")).toBe(table);
+    } finally {
+      observer.restore();
+    }
+  });
+
+  it("keeps the Markdown between a leading rule and a later one", async () => {
+    const page = "---\n\nName | Value\n---|---\nalpha | 1\n\nBetween the rules.\n\n---\n\nAfter.\n";
+    renderDiffFile(makeFile({ path: "docs/deploy.md", old_path: "docs/deploy.md" }), {
+      richPreview: true,
+      documents: { before: page, after: page },
+    });
+
+    await waitFor(() => {
+      const preview = document.querySelector(".kit-markdown-diff__surface--unified");
+      expect(preview?.querySelectorAll("table")).toHaveLength(1);
+      expect(preview?.querySelectorAll("hr")).toHaveLength(2);
+      expect(preview?.querySelector("pre")).toBeNull();
+    });
+  });
+
+  it("previews an added markdown file that has no old side", async () => {
+    renderDiffFile(makeFile({ path: "NEW.md", old_path: "NEW.md", status: "added" }), {
+      richPreview: true,
+      documents: { before: null, after: "# Fresh page\n" },
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector(".kit-markdown-diff__surface--unified h1")?.textContent).toBe("Fresh page");
+    });
+  });
+
+  it("shows the text diff and why when the whole markdown file cannot be loaded", async () => {
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      documents: null,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread({ path: "README.md", diff_head_sha: "diff-head" })],
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Couldn't load the full file for a rich preview, so here are the line-by-line changes."),
+      ).toBeTruthy();
+    });
+    await expectPierreDiffText(/old linenew line/);
+    expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeNull();
+  });
+
+  it("keeps an unchanged list unmarked when a review thread sits outside the diff hunks", async () => {
+    const text = "# Title\n\nintro\n\nmore\n\n- one\n- two\n- three\n";
+    renderDiffFile(
+      makeFile({
+        path: "README.md",
+        old_path: "README.md",
+        hunks: [
+          {
+            old_start: 1,
+            old_count: 1,
+            new_start: 1,
+            new_count: 1,
+            lines: [{ type: "context", content: "# Title", old_num: 1, new_num: 1 }],
+          },
+        ],
+      }),
+      {
+        richPreview: true,
+        documents: { before: text, after: text },
+        diffHeadSHA: "diff-head",
+        reviewThreads: [
+          makeReviewThread({
+            path: "README.md",
+            old_path: "README.md",
+            line: 8,
+            new_line: 8,
+            body: "Note beside the second item",
+            diff_head_sha: "diff-head",
+          }),
+        ],
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Note beside the second item")).toBeTruthy();
+    });
+    const comment = document.querySelector("[data-review-thread-id='thread-1']");
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeTruthy();
+    expect(document.querySelector(".kit-markdown-diff__surface--unified :is(ins, del)")).toBeNull();
+  });
+
+  it("uses the pull request origin for attachments in markdown rich preview", async () => {
+    renderDiffFile(
+      makeFile({
+        path: "README.md",
+        old_path: "README.md",
+        hunks: [
+          {
+            old_start: 1,
+            old_count: 0,
+            new_start: 1,
+            new_count: 1,
+            lines: [{ type: "add", content: "[log](/attachments/u1) ![shot](/attachments/u2)", new_num: 1 }],
+          },
+        ],
+      }),
+      {
+        richPreview: true,
+        repository: { provider: "forgejo", platformHost: "git.example", itemURL: "http://git.example/group/n/pulls/1" },
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("log").getAttribute("href")).toBe("http://git.example/attachments/u1");
+      expect(screen.getByAltText("shot").getAttribute("src")).toBe("http://git.example/attachments/u2");
     });
   });
 
@@ -613,6 +846,175 @@ describe("DiffFile", () => {
       expect(afterPreview?.querySelector("del")).toBeNull();
       expect(afterPreview?.querySelector("ins")?.textContent).toBe("new");
     });
+  });
+
+  it("keeps Markdown file and outdated review cards visible while the whole file loads", async () => {
+    let resolveDocuments = () => {};
+    const thread = (id: string, body: string, overrides: Partial<ReviewThread>) =>
+      makeReviewThread({ id, body, path: "README.md", old_path: "README.md", diff_head_sha: "head", ...overrides });
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      diffHeadSHA: "head",
+      loadFileContextPreviews: (_owner, _name, _number, source, callbacks) => {
+        resolveDocuments = () => {
+          const page = textPreview(source.path, "# Title\n");
+          callbacks?.onSuccess?.({ old: page, new: page });
+          callbacks?.onSettled?.();
+        };
+      },
+      reviewThreads: [
+        thread("file", "About the whole file", { line_type: "file" }),
+        thread("old", "About an earlier version", { diff_head_sha: "earlier-head" }),
+        thread("line", "About a line", { line: 40, new_line: 40 }),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByText("Loading preview")).toBeTruthy());
+    expect(screen.getByText("About the whole file")).toBeTruthy();
+    expect(screen.getByText("About an earlier version")).toBeTruthy();
+    expect(screen.queryByText("About a line")).toBeNull();
+
+    resolveDocuments();
+    await waitFor(() => expect(screen.getByText("About a line")).toBeTruthy());
+    expect(screen.getByText("About the whole file")).toBeTruthy();
+    expect(screen.getByText("About an earlier version")).toBeTruthy();
+  });
+
+  it("keeps each comment card and its unsent reply when the Markdown preview falls back to the text diff", async () => {
+    let failDocuments = () => {};
+    const replyToDiscussion = vi.fn((_owner, _name, _number, _discussionID, _body, callbacks) => {
+      callbacks.onSuccess?.();
+      callbacks.onSettled?.();
+    });
+    const thread = (id: string, body: string, overrides: Partial<ReviewThread>) =>
+      makeReviewThread({ id, body, path: "README.md", old_path: "README.md", diff_head_sha: "head", ...overrides });
+    renderDiffFile(makeFile({ path: "README.md", old_path: "README.md" }), {
+      richPreview: true,
+      diffHeadSHA: "head",
+      canReplyToThreads: true,
+      replyToDiscussion,
+      loadFileContextPreviews: (_owner, _name, _number, _source, callbacks) => {
+        failDocuments = () => {
+          callbacks?.onFailure?.("file preview is too large");
+          callbacks?.onSettled?.();
+        };
+      },
+      reviewThreads: [
+        thread("file", "About the whole file", { line_type: "file" }),
+        thread("old", "About an earlier version", { diff_head_sha: "earlier-head" }),
+        thread("line", "About a line", { line: 40, new_line: 40 }),
+      ],
+    });
+    const card = (id: string) => document.querySelector<HTMLElement>(`[data-review-thread-id='${id}']`)!;
+
+    await waitFor(() => expect(screen.getByText("Loading preview")).toBeTruthy());
+    const typed = [];
+    for (const id of ["file", "old"]) {
+      await fireEvent.click(within(card(id)).getByRole("button", { name: "Reply" }));
+      const textarea = within(card(id)).getByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+      await fireEvent.input(textarea, { target: { value: `Unsent reply to ${id}` } });
+      typed.push({ id, textarea });
+    }
+
+    failDocuments();
+    await expectPierreDiffText(/old linenew line/);
+    for (const { id, textarea } of typed) {
+      expect(within(card(id)).getByPlaceholderText("Reply to thread")).toBe(textarea);
+      expect(textarea.value).toBe(`Unsent reply to ${id}`);
+    }
+    for (const body of ["About the whole file", "About an earlier version", "About a line"]) {
+      expect(screen.getAllByText(body)).toHaveLength(1);
+    }
+
+    await fireEvent.click(within(card("line")).getByRole("button", { name: "Reply" }));
+    await fireEvent.input(within(card("line")).getByPlaceholderText("Reply to thread"), {
+      target: { value: "Reply from the text diff" },
+    });
+    await fireEvent.click(within(card("line")).getByRole("button", { name: "Reply" }));
+    expect(replyToDiscussion).toHaveBeenCalledWith(
+      expect.any(String),
+      "n",
+      1,
+      "line",
+      "Reply from the text diff",
+      expect.anything(),
+    );
+  });
+
+  it("offers Reply on the text diff's file-level and outdated cards", async () => {
+    renderDiffFile(makeFile(), {
+      diffHeadSHA: "head",
+      canReplyToThreads: true,
+      reviewThreads: [
+        makeReviewThread({ id: "file", line_type: "file", diff_head_sha: "head" }),
+        makeReviewThread({ id: "old", diff_head_sha: "earlier-head" }),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Reply" })).toHaveLength(2));
+  });
+
+  // The whole files are read at the newest stored head, which a diff left on screen can be behind.
+  it.each([
+    ["before its preview is opened", "head-b"],
+    ["while the whole file is loading", "head-a"],
+  ])("shows the diff's own lines when the pull request moves on %s", async (_when, openedAtHead) => {
+    const notice = "Reload to get a rich preview. Until then, here are the line-by-line changes.";
+    const file = makeFile({ path: "README.md", old_path: "README.md" });
+    const diff = createDiffStore({ runtime });
+    diff.setRichPreview(true);
+    vi.spyOn(diff, "getDiff").mockReturnValue({
+      stale: false,
+      whitespace_only_count: 0,
+      files: [file],
+      diff_head_sha: "head-a",
+    });
+    vi.spyOn(diff, "getVisibleDiffFiles").mockReturnValue([file]);
+    const answers: (() => void)[] = [];
+    vi.spyOn(diff, "loadFileContextPreviews").mockImplementation((_owner, _name, _number, source, callbacks) => {
+      answers.push(() => {
+        const page = textPreview(source.path, "# Newer title\n");
+        callbacks?.onSuccess?.({ old: page, new: page });
+        callbacks?.onSettled?.();
+      });
+    });
+    const props = {
+      runtime,
+      provider: "github",
+      platformHost: "github.com",
+      owner: uniqueOwner(),
+      name: "n",
+      repoPath: "acme/n",
+      number: 1,
+      loadOnMount: false,
+    };
+    const view = render(DiffView, {
+      props: { ...props, currentHeadSHA: openedAtHead },
+      context: new Map([[STORES_KEY, { diff }]]),
+    });
+
+    if (openedAtHead === "head-a") {
+      await waitFor(() => expect(answers).toHaveLength(1));
+      await view.rerender({ ...props, currentHeadSHA: "head-b" });
+    }
+    answers.forEach((answer) => answer());
+
+    await expectPierreDiffText(/old linenew line/);
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.queryByText("Newer title")).toBeNull();
+    expect(answers).toHaveLength(openedAtHead === "head-a" ? 1 : 0);
+
+    // Once the shown diff is current again, the preview loads.
+    await view.rerender({ ...props, currentHeadSHA: "head-a" });
+    await waitFor(() => expect(answers.length).toBeGreaterThan(openedAtHead === "head-a" ? 1 : 0));
+    answers.at(-1)!();
+    await waitFor(() => expect(screen.getByText("Newer title")).toBeTruthy());
+    expect(screen.queryByText(notice)).toBeNull();
+
+    // A preview already on screen matches its diff, so a later push leaves it alone.
+    await view.rerender({ ...props, currentHeadSHA: "head-b" });
+    expect(screen.getByText("Newer title")).toBeTruthy();
+    expect(screen.queryByText(notice)).toBeNull();
   });
 
   it("keeps non-Markdown rich preview review cards visible while loading", async () => {
@@ -888,6 +1290,196 @@ describe("DiffFile", () => {
 
     expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
     expect(selectedPierreLines()).toHaveLength(0);
+  });
+
+  it.each(["Cancel", "Add comment"])(
+    "keeps an unsent line comment and its range across remounts until %s",
+    async (action) => {
+      const options = {
+        reviewEnabled: true,
+        diffHeadSHA: "diff-head",
+        lineDraftKey: `line-draft-${action}`,
+        createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) =>
+          callbacks.onSuccess?.(),
+      };
+      renderDiffFile(makeFile(), options);
+      await clickLineCommentButton(2, "right");
+      await fireEvent.input(screen.getByPlaceholderText("Leave a comment"), {
+        target: { value: "please guard this" },
+      });
+
+      cleanup();
+      renderDiffFile(makeFile(), options);
+
+      const restored = await screen.findByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+      expect(restored.value).toBe("please guard this");
+      await waitFor(() => expect(selectedPierreLines()).toHaveLength(4));
+
+      await fireEvent.click(screen.getByText(action));
+      cleanup();
+      renderDiffFile(makeFile(), options);
+      await expectPierreDiffText(/new line/);
+      expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    },
+  );
+
+  const lineDraftOptions = (lineDraftKey: string) => {
+    const saves: MutationCallbacks[] = [];
+    return {
+      saves,
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      lineDraftKey,
+      createComment: (_body: string, _range: DiffReviewLineRange, callbacks: MutationCallbacks) => {
+        saves.push(callbacks);
+      },
+    };
+  };
+  const commentBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Leave a comment");
+  const typeComment = (value: string) => fireEvent.input(commentBox(), { target: { value } });
+
+  it("keeps each line's unsent text when another line is typed on", async () => {
+    renderDiffFile(makeFile(), lineDraftOptions("line-draft-other-line"));
+    await clickLineCommentButton(2, "right");
+    await typeComment("about line 2");
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("");
+    await typeComment("about line 1");
+
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("about line 2");
+    await fireEvent.click(screen.getByText("Cancel"));
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("about line 1");
+  });
+
+  it("locks a comment being saved and restores nothing once it succeeds", async () => {
+    const options = lineDraftOptions("line-draft-late-success");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+    await waitFor(() => expect(commentBox().disabled).toBe(true));
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().disabled).toBe(true);
+    options.saves[0]!.onSuccess?.();
+    options.saves[0]!.onSettled?.();
+
+    await waitFor(() => expect(commentBox().disabled).toBe(false));
+    expect(commentBox().value).toBe("");
+  });
+
+  it("puts a failed comment back on its own line, into a box already open there", async () => {
+    const options = lineDraftOptions("line-draft-late-failure");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("first");
+    await fireEvent.click(screen.getByText("Add comment"));
+    await clickLineCommentButton(1, "right");
+    await typeComment("other");
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("");
+
+    // A save rejected before it is sent only settles.
+    options.saves[0]!.onSettled?.();
+
+    await waitFor(() => expect(commentBox().value).toBe("first"));
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("other");
+  });
+
+  it("ignores a saved range it cannot read", async () => {
+    const key = "line-draft-unreadable";
+    const stored = (suffix: string) => `kit-ui:draft:forge-pull-request:${encodeURIComponent(key + suffix)}`;
+    localStorage.setItem(stored(""), JSON.stringify("text"));
+    localStorage.setItem(stored(":range"), JSON.stringify("{"));
+
+    renderDiffFile(makeFile(), lineDraftOptions(key));
+
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+  });
+
+  it("offers text from an earlier commit at that line's + without opening it", async () => {
+    const options = lineDraftOptions("line-draft-new-push");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("survives the push");
+
+    cleanup();
+    const pushed = { ...options, diffHeadSHA: "diff-head-2" };
+    renderDiffFile(makeFile(), pushed);
+    await expectPierreDiffText(/new line/);
+    expect(screen.queryByPlaceholderText("Leave a comment")).toBeNull();
+
+    await clickLineCommentButton(1, "right");
+    expect(commentBox().value).toBe("");
+    await clickLineCommentButton(2, "right");
+    expect(commentBox().value).toBe("survives the push");
+  });
+
+  it("says when loaded text was written before the latest push", async () => {
+    const options = lineDraftOptions("line-draft-written-before-push");
+    const note = () => screen.queryByText("Written before the latest push.");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await typeComment("about the old line 2");
+    // Typing on a second line must not lose what is known about the first.
+    await clickLineCommentButton(1, "right");
+    await typeComment("about the old line 1");
+    expect(note()).toBeNull();
+
+    cleanup();
+    renderDiffFile(makeFile(), { ...options, diffHeadSHA: "diff-head-2" });
+    await expectPierreDiffText(/new line/);
+    await clickLineCommentButton(2, "right");
+    expect(note()?.id).toBeTruthy();
+    // A screen reader reads the note when the editor takes focus.
+    expect(commentBox().getAttribute("aria-describedby")).toBe(note()?.id);
+
+    // Editing the old text does not make it new.
+    await typeComment("about the old line 2, edited");
+    expect(note()).not.toBeNull();
+
+    await typeComment("");
+    await typeComment("about the new line 2");
+    await waitFor(() => expect(note()).toBeNull());
+  });
+
+  it("does not move focus to a restored composer", async () => {
+    const options = lineDraftOptions("line-draft-focus");
+    renderDiffFile(makeFile(), options);
+    await clickLineCommentButton(2, "right");
+    await waitFor(() => expect(commentBox()).toBe(document.activeElement));
+    await typeComment("later");
+
+    cleanup();
+    renderDiffFile(makeFile(), options);
+    await waitFor(() => expect(commentBox().value).toBe("later"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commentBox()).not.toBe(document.activeElement);
+  });
+
+  it("submits indented code from the inline composer as written", async () => {
+    const createComment = vi.fn(() => Promise.resolve(true));
+    renderDiffFile(makeFile(), { reviewEnabled: true, diffHeadSHA: "diff-head", createComment });
+
+    await clickLineCommentButton(2, "right");
+    const textarea = screen.getByPlaceholderText("Leave a comment");
+    await fireEvent.input(textarea, { target: { value: "    # Enable tracing\n    trace = true" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+    expect(createComment).toHaveBeenCalledWith(
+      "    # Enable tracing\n    trace = true",
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it("keeps the final line visible when opening an inline composer", async () => {
@@ -1195,6 +1787,20 @@ describe("DiffFile", () => {
     expect(screen.getByText("Existing draft on this line")).toBeTruthy();
   });
 
+  it("uses the pull request origin for review attachments", async () => {
+    renderDiffFile(makeFile(), {
+      repository: { provider: "forgejo", platformHost: "git.example", itemURL: "http://git.example/group/n/pulls/1" },
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread({ body: "[log](/attachments/u1) ![shot](/attachments/u2)" })],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("log").getAttribute("href")).toBe("http://git.example/attachments/u1");
+      expect(screen.getByAltText("shot").getAttribute("src")).toBe("http://git.example/attachments/u2");
+    });
+  });
+
   it("renders published review threads under their matching diff line", async () => {
     renderDiffFile(makeFile(), {
       reviewEnabled: true,
@@ -1227,6 +1833,26 @@ describe("DiffFile", () => {
 
     await waitFor(() => expect(screen.getByText("Second").tagName).toBe("STRONG"));
     expect(screen.queryByText("First")).toBeNull();
+  });
+
+  it("shows a new reply without losing the reply draft", async () => {
+    const view = renderDiffFile(makeFile(), {
+      canReplyToThreads: true,
+      reviewEnabled: true,
+      diffHeadSHA: "diff-head",
+      reviewThreads: [makeReviewThread()],
+    });
+    await waitFor(() => expect(screen.getByText("Published review note")).toBeTruthy());
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const replyBox = () => screen.getByPlaceholderText<HTMLTextAreaElement>("Reply to thread");
+    await fireEvent.input(replyBox(), { target: { value: "I can fix this" } });
+
+    const reply = reviewComment(2, { Body: "Not yet, this blocks the release" });
+    await view.rerender({ reviewThreads: [makeReviewThread({ replies: [reply] })] });
+
+    await waitFor(() => expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy());
+    expect(replyBox().value).toBe("I can fix this");
   });
 
   it("releases a mounted review thread when the diff surface unmounts", async () => {
@@ -2061,7 +2687,7 @@ describe("DiffFile", () => {
     expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("does not anchor markdown rich preview threads to hidden source gaps inside spanning blocks", async () => {
+  it("anchors markdown rich preview threads on lines the diff hunks left out", async () => {
     renderDiffFile(
       makeFile({
         path: "README.md",
@@ -2098,7 +2724,7 @@ describe("DiffFile", () => {
             old_path: "README.md",
             line: 6,
             new_line: 6,
-            body: "Gap line review note",
+            body: "Note on a line outside the hunks",
             diff_head_sha: "diff-head",
           }),
         ],
@@ -2106,14 +2732,11 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Gap line review note")).toBeTruthy();
+      expect(screen.getByText("Note on a line outside the hunks")).toBeTruthy();
     });
     const comment = document.querySelector("[data-review-thread-id='thread-1']");
-    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeNull();
-    expect(comment?.classList.contains("inline-review-thread--file-level")).toBe(true);
-    expect(comment?.textContent).toContain("Line unavailable");
-    const preview = document.querySelector(".kit-markdown-diff__surface--unified");
-    expect((preview?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(comment?.closest(".kit-markdown-diff__surface--unified")).toBeTruthy();
+    expect(comment?.textContent).not.toContain("Line unavailable");
   });
 
   it("keeps stale markdown rich preview threads after the rendered preview", async () => {
@@ -2202,11 +2825,98 @@ describe("DiffFile", () => {
     expect((diff?.compareDocumentPosition(comment!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("keeps a stale review thread detached when its numeric line still exists", async () => {
+  it.each([
+    [{ kind: "commit", sha: "earlier" }, false],
+    [{ kind: "range", fromSha: "first", toSha: "earlier" }, false],
+    [{ kind: "commit", sha: "head" }, true],
+    [{ kind: "range", fromSha: "earlier", toSha: "head" }, true],
+  ] satisfies [DiffScope, boolean][])(
+    "places review comments against the displayed revisions: %j",
+    async (scope, atHead) => {
+      renderDiffFile(makeFile(), {
+        scope,
+        diffHeadSHA: "head",
+        reviewThreads: [
+          makeReviewThread({ diff_head_sha: "head" }),
+          makeReviewThread({
+            id: "removed",
+            diff_head_sha: "head",
+            side: "left",
+            old_line: 2,
+            line_type: "delete",
+            body: "Removed line",
+          }),
+        ],
+      });
+
+      const added = await screen.findByText("Published review note");
+      const removed = screen.getByText("Removed line");
+      expect(!!added.closest("[slot='annotation-additions-2']")).toBe(atHead);
+      expect(removed.closest("[slot^='annotation-']")).toBeNull();
+      expect(screen.getAllByText("On another version")).toHaveLength(atHead ? 1 : 2);
+    },
+  );
+
+  it("uses the latest head for a range when the provider supplies no diff head", async () => {
     renderDiffFile(makeFile(), {
+      scope: { kind: "range", fromSha: "first", toSha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [makeReviewThread({ commit_sha: "other" })],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+  });
+
+  it("keeps comments off a different rename destination in the selected commit", async () => {
+    renderDiffFile(makeFile({ path: "c.ts", old_path: "a.ts", status: "renamed" }), {
+      scope: { kind: "commit", sha: "head" },
+      diffHeadSHA: "head",
+      reviewThreads: [
+        makeReviewThread({ path: "b.ts", old_path: "a.ts", diff_head_sha: "head", body: "Copy note" }),
+        makeReviewThread({
+          id: "removed",
+          path: "b.ts",
+          old_path: "a.ts",
+          diff_head_sha: "head",
+          side: "left",
+          old_line: 2,
+          line_type: "delete",
+          body: "Removed copy note",
+        }),
+        makeReviewThread({ id: "rename", path: "c.ts", diff_head_sha: "head" }),
+      ],
+    });
+
+    const note = await screen.findByText("Published review note");
+    expect(note.closest("[slot='annotation-additions-2']")).toBeTruthy();
+    expect(screen.queryByText("Copy note")).toBeNull();
+    expect(screen.queryByText("Removed copy note")).toBeNull();
+  });
+
+  it("sets another version's comment apart in rich preview of an earlier commit", async () => {
+    renderDiffFile(makeFile({ path: "notes.md", old_path: "notes.md" }), {
+      scope: { kind: "commit", sha: "earlier" },
+      richPreview: true,
+      diffHeadSHA: "head",
+      reviewThreads: [makeReviewThread({ path: "notes.md", diff_head_sha: "head" })],
+    });
+
+    await waitFor(() => expect(document.querySelector(".kit-markdown-diff__surface--unified")).toBeTruthy());
+    expect(screen.getByText("On another version")).toBeTruthy();
+    expect(screen.getByText("Published review note").closest(".kit-markdown-diff__surface--unified")).toBeNull();
+  });
+
+  it.each([
+    { kind: "head" },
+    { kind: "commit", sha: "stale-head" },
+    { kind: "range", fromSha: "first", toSha: "stale-head" },
+  ] satisfies DiffScope[])("keeps a stale review thread detached when its line exists in %j", async (scope) => {
+    renderDiffFile(makeFile(), {
+      scope,
       reviewEnabled: true,
       diffHeadSHA: "current-head",
-      reviewThreads: [makeReviewThread({ diff_head_sha: "stale-head" })],
+      reviewThreads: [makeReviewThread({ commit_sha: "stale-head", diff_head_sha: "stale-head" })],
     });
 
     await waitFor(() => {

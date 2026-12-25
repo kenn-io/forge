@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/spokeapi"
-	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/platform"
 )
 
@@ -115,35 +114,4 @@ func (s *Handlers) federationFilterUnassignedActivitySubjects(
 	return &federationUnassignedActivitySubjectsOutput{Body: spokeapi.FederationUnassignedActivitySubjectsResponse{
 		Subjects: unassigned,
 	}}, nil
-}
-
-func (s *Handlers) WorkspaceActivityRepositoryIdentities(
-	ctx context.Context, snapshot workspaceapi.WorkspaceSubjectSnapshot,
-) (map[int64]platform.RepositoryIdentity, error) {
-	repositories := make(map[int64]platform.RepositoryIdentity, len(snapshot.Subjects))
-	for key, activity := range snapshot.Subjects {
-		repositories[key.RepoID] = platform.RepositoryIdentity{
-			Provider:     activity.Subject.Platform,
-			PlatformHost: activity.Subject.PlatformHost,
-			Key:          activity.Subject.RepoKey,
-		}.Canonical()
-	}
-	for key := range snapshot.OwnReferences {
-		if _, ok := repositories[key.RepoID]; ok {
-			continue
-		}
-		repository, err := s.Db.GetRepoByID(ctx, key.RepoID)
-		if err != nil {
-			return nil, err
-		}
-		if repository == nil {
-			continue
-		}
-		repositories[key.RepoID] = platform.RepositoryIdentity{
-			Provider:     repository.Platform,
-			PlatformHost: repository.PlatformHost,
-			Key:          repository.Key,
-		}.Canonical()
-	}
-	return repositories, nil
 }

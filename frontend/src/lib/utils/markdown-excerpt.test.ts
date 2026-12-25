@@ -9,6 +9,12 @@ describe("summarizeMarkdownBody", () => {
     expect(summarizeMarkdownBody(undefined)).toBe("");
   });
 
+  it("drops the marker line of a GitHub note", () => {
+    expect(summarizeMarkdownBody("> [!NOTE]\r\n> Read this.\r\n\r\n> [!tip]\n> Try that.")).toBe(
+      "Read this. Try that.",
+    );
+  });
+
   it("strips HTML comments, fenced code blocks, images, and markdown formatting", () => {
     const raw = [
       "<!-- Describe your changes here -->",
@@ -36,5 +42,14 @@ describe("summarizeMarkdownBody", () => {
       "First sentence describes the architecture change in detail so the hover card stays compact and readable.";
     const summary = summarizeMarkdownBody(raw, 55);
     expect(summary).toBe("First sentence describes the architecture change in…");
+  });
+
+  it("never splits an emoji at the limit", () => {
+    expect(summarizeMarkdownBody(`${"a".repeat(8)}👩‍💻 and more`, 10)).toBe("aaaaaaaa…");
+    expect(summarizeMarkdownBody(`${"a".repeat(9)}😀`, 10)).toBe("aaaaaaaaa…");
+  });
+
+  it("keeps as many characters as the limit allows", () => {
+    expect(summarizeMarkdownBody("a".repeat(11), 10)).toBe(`${"a".repeat(10)}…`);
   });
 });

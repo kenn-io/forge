@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineCommentRuntimeHarness.svelte";
+import { reviewComment } from "../../testing/api-fixtures.js";
 import type { ReviewThread } from "./review-thread-context.js";
 
 type GlobalWithResizeObserver = { ResizeObserver?: unknown };
@@ -81,6 +82,44 @@ describe("DiffReviewThreadInlineComment", () => {
     });
   });
 
+  it("shows each reply under the first comment with its author", () => {
+    render(DiffReviewThreadInlineComment, {
+      props: {
+        thread: makeReviewThread({
+          metadata_json: '{"provider_hidden":true}',
+          replies: [
+            reviewComment(2, { Body: "Not yet, this blocks the release" }),
+            reviewComment(3, { Author: "hidden-author", Body: "Spam", MetadataJSON: '{"provider_hidden":true}' }),
+          ],
+        }),
+      },
+    });
+
+    expect(screen.getByText("colleague")).toBeTruthy();
+    expect(screen.getByText("Not yet, this blocks the release")).toBeTruthy();
+    // The first comment and the second reply are hidden on the provider; the other reply still shows.
+    expect(screen.getAllByRole("button", { name: "Show comment" })).toHaveLength(2);
+    expect(screen.queryByText("Published review note")).toBeNull();
+    expect(screen.queryByText("Spam")).toBeNull();
+  });
+
+  it("shows a reply added to the thread and keeps the open draft", async () => {
+    const first = reviewComment(2, { Body: "First answer" });
+    const view = render(DiffReviewThreadInlineComment, {
+      props: { thread: makeReviewThread({ replies: [first] }), canReply: true },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await fireEvent.input(screen.getByPlaceholderText("Reply to thread"), { target: { value: "My draft" } });
+    await view.rerender({
+      thread: makeReviewThread({ replies: [first, reviewComment(3, { Body: "Second answer" })] }),
+      canReply: true,
+    });
+
+    expect(await screen.findByText("Second answer")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("My draft");
+  });
+
   it("keeps a failed reply open without adding a duplicate inline action error", async () => {
     const onreply = vi.fn((_thread, _body, callbacks) => callbacks.onSettled?.());
     render(DiffReviewThreadInlineComment, {
@@ -93,18 +132,18 @@ describe("DiffReviewThreadInlineComment", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
     await fireEvent.input(screen.getByPlaceholderText("Reply to thread"), {
-      target: { value: "Please take another look" },
+      target: { value: "    # Enable tracing\n    trace = true" },
     });
     await fireEvent.click(screen.getByRole("button", { name: "Reply" }));
 
     await waitFor(() => {
       expect(onreply).toHaveBeenCalledWith(
         expect.objectContaining({ id: "thread-1" }),
-        "Please take another look",
+        "    # Enable tracing\n    trace = true",
         expect.objectContaining({ onSettled: expect.any(Function), onSuccess: expect.any(Function) }),
       );
     });
-    expect(screen.getByDisplayValue("Please take another look")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("    # Enable tracing\n    trace = true");
     expect(screen.queryByText("Could not reply to thread")).toBeNull();
   });
 

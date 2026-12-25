@@ -86,7 +86,8 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
-	tracker.Pause(time.Now().Add(10 * time.Second))
+	pausedUntil := time.Now().Add(time.Hour)
+	tracker.Pause(pausedUntil)
 	const provider = `
 [[platforms]]
 type = "gitlab"
@@ -100,6 +101,12 @@ token_env = "TEST_GITLAB_TOKEN"
 		require.True(t, event.Valid, event.Error)
 		require.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == entry.name }))
 	}
+
+	contextsMu.Lock()
+	assert.Empty(t, recovered, "a paused provider must not be called")
+	contextsMu.Unlock()
+	tracker.EndPauseForTesting()
+	assert.WithinDuration(t, pausedUntil, srv.configreload.RunPauseRetryNowForTesting(), 0, "the retry is due when the pause ends")
 
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })

@@ -29,6 +29,7 @@ func TestWorkspaceGitEnvironmentOmitsForgeRoborevKey(t *testing.T) {
 }
 
 func TestRoborevManagedCloneServerAddress(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		endpoint string
 		want     string
@@ -43,6 +44,7 @@ func TestRoborevManagedCloneServerAddress(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.endpoint, func(t *testing.T) {
+			t.Parallel()
 			got, err := roborevManagedCloneServerAddress(tt.endpoint)
 			if tt.wantErr {
 				require.Error(t, err)
@@ -55,6 +57,7 @@ func TestRoborevManagedCloneServerAddress(t *testing.T) {
 }
 
 func TestAllowedRoborevSnapshotDir(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	assert.True(roborevSnapshotDirAllowed("reviews", "reviews"))
 	assert.True(roborevSnapshotDirAllowed(".roborev", "reviews"))
@@ -241,7 +244,7 @@ func TestValidateManagedCloneHooksDirRejectsExistingEffectiveHooks(t *testing.T)
 	require.NoError(os.MkdirAll(customHooks, 0o755))
 	hookPath := filepath.Join(customHooks, "pre-push")
 	hookContent := []byte("#!/bin/sh\n# existing security hook\n")
-	require.NoError(os.WriteFile(hookPath, hookContent, 0o755))
+	require.NoError(writeExecutable(hookPath, hookContent))
 
 	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", source)
 	runWorkspaceTestGit(t, source, "config", "user.email", "test@example.com")

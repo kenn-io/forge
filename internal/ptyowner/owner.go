@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 const maxOutputReplay = 64 * 1024
@@ -168,10 +169,8 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		removeSocketDir(paths)
 		return err
 	}
-	defer os.Remove(paths.Socket)
-	defer removeSocketDir(paths)
 	defer func() {
-		runErr = errors.Join(runErr, removeOwnerState(paths))
+		runErr = errors.Join(runErr, removeOwnerFiles(ctx, paths, listener))
 	}()
 
 	go func() {
@@ -218,6 +217,25 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		<-o.done
 		return err
 	}
+}
+
+// removeOwnerFiles closes listener and removes the session's socket and state.
+// The next owner of the session uses the same paths, so this holds the lock
+// that starts it. Until then the owner still answers, and a start that already
+// holds the lock finds it running.
+func removeOwnerFiles(ctx context.Context, paths SessionPaths, listener net.Listener) error {
+	unlock, err := acquireStartLock(context.WithoutCancel(ctx), paths)
+	if err == nil {
+		defer unlock()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lock pty owner files: %w", err)
+	}
+	// A missing root holds no lock or state, but a short socket directory sits
+	// outside it.
+	_ = listener.Close()
+	_ = os.Remove(paths.Socket)
+	removeSocketDir(paths)
+	return removeOwnerState(paths)
 }
 
 func resizeOwnerPTY(p gopty.Pty, geometry ptysize.Geometry) error {
@@ -624,7 +642,7 @@ func resolveExecutable(name string) (string, error) {
 		return name, nil
 	}
 	if !strings.ContainsRune(name, filepath.Separator) {
-		path, err := exec.LookPath(name)
+		path, err := pathenv.LookPath(name)
 		if err != nil {
 			return "", fmt.Errorf(
 				"resolve session command %q via PATH: %w",

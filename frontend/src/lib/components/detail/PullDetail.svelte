@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft, readPRDraftBase } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -32,7 +32,7 @@
     RepoOperations,
   } from "../../api/types.js";
   import type { DetailSyncMode } from "../../stores/detail.svelte.js";
-  import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+  import type { BodyBase, MutationCallbacks } from "../../stores/ordered-mutations.js";
   import type { CommentReactionContent } from "./comment-reactions.js";
   import {
     isProblem,
@@ -64,6 +64,7 @@
   import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { bucketForCheck, parseCIChecks } from "../../utils/ci-buckets.js";
   import { autoMergeCancelTitle, autoMergeDetailNotice } from "../../utils/auto-merge.js";
+  import { authorName } from "../../utils/author-name.js";
   import {
     ciChecksHavePending,
     behindBlocksMerge,
@@ -406,7 +407,7 @@
   );
   const timelineEvents = $derived(detailStore.getDetail()?.events ?? []);
   const filteredTimelineEvents = $derived.by(() =>
-    filterPREvents(timelineEvents, timelineFilter),
+    filterPREvents(timelineEvents, timelineFilter, provider, resolvedPlatformHost(provider, platformHost)),
   );
   const hasActiveTimelineFilters = $derived(
     activePRTimelineFilterCount(timelineFilter) > 0,
@@ -882,25 +883,30 @@
     labelCatalog = [];
   });
 
-  // Reopen the editors for unsent title and body edits when a PR is selected
-  // or its repository key resolves after load.
+  // Reopen each editor for its unsent edit when a PR is selected, its repository
+  // key resolves after load, or its stored draft changes.
+  const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
+  const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
+  const storedTitle = $derived(readTitleDraft(titleDraftKey));
+  const storedBody = $derived(readPRDraft(bodyDraftKey));
+
   $effect(() => {
-    const titleKey = prDraftKey(mutationRef, number, "title");
-    const bodyKey = prDraftKey(mutationRef, number, "body");
-    const storedTitle = readPRDraft(titleKey);
-    const storedBody = readPRDraft(bodyKey);
-    untrack(() => {
-      if (!editingTitle && storedTitle !== undefined) {
-        titleDraft = storedTitle;
-        editingTitle = true;
-      }
-      if (!editingBody && storedBody !== undefined) {
-        bodyDraft = storedBody;
-        editingBody = true;
-      }
-    });
+    const key = titleDraftKey;
+    const stored = storedTitle;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    titleDraft = stored;
+    editingTitle = true;
   });
 
+  $effect(() => {
+    const key = bodyDraftKey;
+    const stored = storedBody;
+    // Watch a pending send only while the editor is closed, so finishing one reopens it.
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    untrack(() => loadBodyDraft(stored, readPRDraftBase(key)));
+    editingBody = true;
+  });
 
   let copiedBranch = $state<string | null>(null);
   let branchCopyExecution: AppExecution<void, never> | undefined;
@@ -944,6 +950,29 @@
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
 
+  // Joined title drafts hold a line break, which the one-line title box would drop.
+  function readTitleDraft(key: string | undefined): string | undefined {
+    return readPRDraft(key)?.replace(/\n/g, " ");
+  }
+
+  // base is the description the text was typed against, for description edits.
+  function saveEdit(
+    key: string | undefined,
+    text: string,
+    stored: string | undefined,
+    base: string | null | undefined,
+    save: () => Promise<void>,
+  ) {
+    const other = stored === text ? undefined : readPRDraft(key);
+    const otherBase = readPRDraftBase(key);
+    writePRDraft(key, text, base);
+    return sendPRDraft(key, () => {
+      // Sending takes this tab's text. Put the other tab's edit back immediately.
+      if (other !== undefined) writePRDraft(key, other, otherBase);
+      return save();
+    });
+  }
+
   function currentPR() {
     return detailStore.getDetail()?.merge_request;
   }
@@ -953,7 +982,7 @@
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    titleDraft = readPRDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
     editingTitle = true;
   }
 
@@ -976,14 +1005,16 @@
     const mr = currentPR();
     const trimmed = titleDraft.trim();
     if (!trimmed) return;
+    const key = prDraftKey(mutationRef, number, "title");
     if (trimmed === mr?.Title) {
-      cancelEditTitle();
+      if (readTitleDraft(key) === titleDraft) takePRDraft(key);
+      editingTitle = false;
+      titleDraft = "";
       return;
     }
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "title");
     savingTitle = true;
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
+    void saveEdit(key, titleDraft, readTitleDraft(key), undefined, () => new Promise<void>((resolve, reject) => {
       detailStore.updatePRContent(routeRef, number, { title: trimmed }, {
         onSuccess: () => {
           resolve();
@@ -997,7 +1028,10 @@
           savingTitle = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "title") === key) titleDraft = readTitleDraft(key) ?? titleDraft;
+    });
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
@@ -1013,14 +1047,31 @@
   let editingBody = $state(false);
   let bodyDraft = $state("");
   let savingBody = $state(false);
+  // The description the editor's text was typed against, stored with the draft.
+  // Unknown for a draft stored without one; null for one joined from text typed
+  // against different descriptions, which matches none.
+  let bodyOrigin = $state<string | null | undefined>();
+  // The description Save expects to replace: bodyOrigin until "Show latest".
+  let bodyBase = $state<string | null | undefined>();
+  // Whether bodyBase is printed above the text box, after "Show latest".
+  let bodyLatestShown = $state(false);
 
   function startEditBody(): void {
     if (stalePR || contentGate.unavailable || bodySending) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
     if (!mr) return;
-    bodyDraft = readPRDraft(prDraftKey(mutationRef, number, "body")) ?? mr.Body;
+    const key = prDraftKey(mutationRef, number, "body");
+    const stored = readPRDraft(key);
+    loadBodyDraft(stored ?? mr.Body, stored === undefined ? mr.Body : readPRDraftBase(key));
     editingBody = true;
+  }
+
+  function loadBodyDraft(text: string, base: string | null | undefined): void {
+    bodyDraft = text;
+    bodyOrigin = base;
+    bodyBase = base;
+    bodyLatestShown = false;
   }
 
   function cancelEditBody(): void {
@@ -1029,19 +1080,45 @@
     bodyDraft = "";
   }
 
-  function saveBody(): void {
+  // The editor's notice explains a refused save, if its text box is on screen.
+  function bodyNoticeShowing(key: string | undefined): boolean {
+    return currentPR()?.Body !== bodyBase && [...document.querySelectorAll<HTMLElement>("[data-body-draft]")]
+      .some((el) => el.dataset.bodyDraft === key);
+  }
+
+  // Stores the typed text with the description it was typed against.
+  function keepBodyDraft(text: string): void {
+    writePRDraft(prDraftKey(mutationRef, number, "body"), text, bodyOrigin);
+  }
+
+  // Lets Save replace the current description. Not stored, so a restored draft warns again.
+  function showLatestBody(): void {
+    // Keeps untyped text across navigation; a stored draft may be another tab's.
+    if (readPRDraft(prDraftKey(mutationRef, number, "body")) === undefined) keepBodyDraft(bodyDraft);
+    bodyBase = currentPR()?.Body;
+    bodyLatestShown = true;
+  }
+
+  // overwrite saves over whatever the description holds now.
+  function saveBody(overwrite = false): void {
     if (stalePR || contentGate.unavailable) return;
     if (!currentCapabilities().state_mutation) return;
     const mr = currentPR();
-    if (bodyDraft === mr?.Body) {
-      cancelEditBody();
+    const key = prDraftKey(mutationRef, number, "body");
+    if (!overwrite && bodyDraft === mr?.Body) {
+      if (readPRDraft(key) === bodyDraft) takePRDraft(key);
+      editingBody = false;
+      bodyDraft = "";
       return;
     }
+    const expected = overwrite ? {} : { expected_body: bodyBase! }; // Save is disabled without one
     const requestGeneration = mutationRouteGeneration;
-    const key = prDraftKey(mutationRef, number, "body");
+    // The text printed as latest is stale by now if this overwrites a newer one.
+    if (overwrite) bodyLatestShown = false;
     savingBody = true;
-    void sendPRDraft(key, () => new Promise<void>((resolve, reject) => {
-      detailStore.updatePRContent(routeRef, number, { body: bodyDraft }, {
+    void saveEdit(key, bodyDraft, readPRDraft(key), bodyOrigin, () => new Promise<void>((resolve, reject) => {
+      flushBodySave(); // a tick still waiting to send would otherwise overwrite this save
+      detailStore.updatePRContent(routeRef, number, { body: bodyDraft, ...expected }, {
         onSuccess: () => {
           resolve();
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
@@ -1049,12 +1126,21 @@
           bodyDraft = "";
         },
         onFailure: () => reject(new Error("body save failed")),
+        // The notice is about a changed description, which cannot be why an overwrite failed.
+        ...(!overwrite && { explainsRefusal: () => bodyNoticeShowing(key) }),
         onSettled: () => {
           if (componentDestroyed || requestGeneration !== mutationRouteGeneration) return;
           savingBody = false;
         },
       });
-    }));
+    })).then(() => {
+      // A failed save joins in what another tab typed, so show that in the open editor.
+      if (prDraftKey(mutationRef, number, "body") !== key) return;
+      const text = readPRDraft(key);
+      const base = readPRDraftBase(key);
+      // Text from another tab is checked against what it was typed against, not what this one was.
+      if (text !== undefined && (text !== bodyDraft || base !== bodyOrigin)) loadBodyDraft(text, base);
+    });
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
@@ -1149,6 +1235,11 @@
   // The queued merge button cancels the provider auto-merge or Forge worker.
   const deferredMergePending = $derived(
     detailStore.getDetail()?.deferred_merge_pending ?? false,
+  );
+  // The server clears the last failure on retry or success and hides it
+  // while the pull request isn't open.
+  const deferredMergeFailure = $derived(
+    detailStore.getDetail()?.deferred_merge_failure,
   );
   const autoMergeEnabled = $derived(
     detailStore.getDetail()?.auto_merge_enabled ?? false,
@@ -1658,6 +1749,10 @@
   const labels = $derived(detailStore.getDetail()?.merge_request?.labels ?? []);
   const prAssignees = $derived(detailStore.getDetail()?.merge_request?.assignees ?? []);
   const prReviewers = $derived(detailStore.getDetail()?.merge_request?.requested_reviewers ?? []);
+  const prTeamReviewers = $derived.by(() => {
+    const detail = detailStore.getDetail();
+    return (detail?.merge_request?.requested_teams ?? []).map((slug) => `${detail?.repo_owner}/${slug}`);
+  });
   let labelPickerOpen = $state(false);
   let labelCatalog = $state<Label[]>([]);
   let labelCatalogSyncing = $state(false);
@@ -2399,18 +2494,21 @@
     name: string;
     number: number;
     body: string;
+    base: BodyBase | undefined;
     provider: string;
     platformHost?: string | undefined;
     repoPath: string;
+    draftKey: string | undefined;
   };
   let bodySaveExecution: AppExecution<void, never> | undefined;
   let pendingBodySave: PendingBodySave | null = null;
   const BODY_SAVE_DEBOUNCE_MS = 400;
 
-  function scheduleBodySave(body: string): void {
+  function scheduleBodySave(body: string, base: BodyBase | undefined): void {
     pendingBodySave = {
-      owner, name, number, body,
+      owner, name, number, body, base,
       provider, platformHost, repoPath,
+      draftKey: prDraftKey(mutationRef, number, "body"),
     };
     bodySaveExecution?.interrupt();
     bodySaveExecution = runtime.runCommand(
@@ -2450,6 +2548,8 @@
       },
       target.number,
       target.body,
+      target.base,
+      () => bodyNoticeShowing(target.draftKey),
     );
   }
 
@@ -2474,10 +2574,10 @@
     // optimistic store update rather than the browser's default toggle
     // (which would race with our re-render).
     event.preventDefault();
-    detailStore.setLocalPRBody(
+    const base = detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   // Drag-to-reorder for task-list items. The handle (rendered by the
@@ -2598,18 +2698,12 @@
     if (stalePR || !currentCapabilities().state_mutation || contentGate.unavailable) return;
     const mr = currentPR();
     if (!mr || mr.Body !== dragSourceBody) return;
-    // "before X" with from < X means landing one slot earlier than X
-    // after the splice; "after X" means landing on X. Adjust target.
-    let target = to;
-    if (from < to && side === "before") target = to - 1;
-    else if (from > to && side === "after") target = to + 1;
-    if (target === from) return;
-    const newBody = moveTaskListItem(mr.Body, from, target);
+    const newBody = moveTaskListItem(mr.Body, from, to, side);
     if (newBody === mr.Body) return;
-    detailStore.setLocalPRBody(
+    const base = detailStore.setLocalPRBody(
       provider, platformHost, owner, name, number, newBody,
     );
-    scheduleBodySave(newBody);
+    scheduleBodySave(newBody, base);
   }
 
   function onBodyDragEnd(event: DragEvent): void {
@@ -2797,6 +2891,7 @@
         <DiffFilesLayout
           {provider}
           {platformHost}
+          itemURL={pr.URL}
           {owner}
           {name}
           {repoPath}
@@ -2924,7 +3019,7 @@
         <span class="meta-sep">·</span>
         <CopyItemNumber kind="pull" number={pr.Number} url={pr.URL} />
         <span class="meta-sep">·</span>
-        <span class="meta-item">{pr.Author}</span>
+        <span class="meta-item">{authorName(pr, detail.repo)}</span>
         <span class="meta-sep">·</span>
         <span class="meta-item">{formatRelativeTime(pr.CreatedAt)}</span>
         {#if pr.HeadBranch}
@@ -3051,6 +3146,7 @@
         />
         {#if pr.ReviewDecision && (pr.State === "open" || !reviewIsRequired(pr))}
           <ReviewDecisionChip
+            repo={detail.repo}
             decision={pr.ReviewDecision}
             events={detail.events}
           />
@@ -3097,7 +3193,6 @@
           canEdit={capabilities.reviewer_mutation}
           disabled={stalePR || reviewerGate.unavailable}
           disabledReason={reviewerGate.unavailable ? reviewerGate.reason : undefined}
-          tooltipNote="User review requests only; team requests are not shown"
           loadCandidates={loadUserCandidates}
           avatarUrlForUser={userAvatarURL}
           onchange={(next, callbacks) => detailStore.setPullReviewers(owner, name, number, next, callbacks)}
@@ -3107,6 +3202,17 @@
           {/snippet}
         </UserListEditor>
         {/key}
+        <UserListEditor
+          label="Team reviewers"
+          users={prTeamReviewers}
+          canEdit={false}
+          loadCandidates={loadUserCandidates}
+          onchange={() => {}}
+        >
+          {#snippet icon()}
+            <UserCheckIcon size={12} aria-hidden="true" />
+          {/snippet}
+        </UserListEditor>
         {#if labelPickerOpen}
           {#snippet labelPicker()}
             <LabelPicker
@@ -3985,6 +4091,11 @@
                 {/if}
               </p>
             {/if}
+            {#if deferredMergeFailure}
+              <p class="deferred-merge-failure-notice" role="status">
+                Merge after CI failed for commit {deferredMergeFailure.head_sha.slice(0, 7)}: {deferredMergeFailure.message.replace(/\.$/, "")}.
+              </p>
+            {/if}
             {#if stateConflict === "stale_state"}
               <span class="action-error action-error--state" role="status">
                 The head commit changed since this pull request was reviewed. Re-review the latest changes before approving or merging.
@@ -4098,24 +4209,55 @@
       <!-- PR body -->
       <div class="section body-section">
         {#if editingBody}
+          {@const bodyOutdated = !savingBody && bodyBase !== pr.Body}
           <div class="section-header">
             <span class="section-title-inline">Description</span>
           </div>
           <div class="body-edit">
+            {#if bodyLatestShown && !bodyOutdated && bodyBase !== undefined}
+              <section class="body-latest" aria-label="Latest description">
+                <span class="body-latest__label">Latest description. Save replaces this, so copy what you want to keep into your draft.</span>
+                {#if bodyBase}
+                  <!-- Source, not Markdown: rendering hides comments and link targets that Save would erase. -->
+                  <div class="body-latest__text">{bodyBase}</div>
+                {:else}
+                  <span class="body-latest__empty">The description is empty.</span>
+                {/if}
+              </section>
+            {/if}
             <!-- svelte-ignore a11y_autofocus -->
             <textarea
               class="body-edit-textarea"
+              data-body-draft={visible ? prDraftKey(mutationRef, number, "body") : undefined}
               bind:value={bodyDraft}
-              oninput={(event) => writePRDraft(prDraftKey(mutationRef, number, "body"), event.currentTarget.value)}
+              oninput={(event) => keepBodyDraft(event.currentTarget.value)}
               onkeydown={onBodyKeydown}
               disabled={savingBody}
               autofocus
             ></textarea>
+            {#if bodyOutdated}
+              <div class="body-edit-notice">
+                <span class="action-error" role="status">
+                  {bodyBase === undefined
+                    ? "This unsent draft is from an earlier version of Forge."
+                    : "The description changed since you started editing."}
+                </span>
+                <button class="body-edit-choice" onclick={showLatestBody}>Show latest</button>
+                <button
+                  class="body-edit-choice"
+                  onclick={() => saveBody(true)}
+                  disabled={contentGate.unavailable}
+                  title={contentGate.unavailable ? contentGate.reason : undefined}
+                >
+                  Save mine anyway
+                </button>
+              </div>
+            {/if}
             <div class="body-edit-actions">
               <button
                 class="title-edit-save"
-                onclick={saveBody}
-                disabled={savingBody || contentGate.unavailable}
+                onclick={() => saveBody()}
+                disabled={savingBody || contentGate.unavailable || bodyOutdated}
                 title={contentGate.unavailable ? contentGate.reason : undefined}
               >
                 {savingBody ? "Saving..." : "Save"}
@@ -4162,7 +4304,7 @@
               >
                 <MarkdownHtml
                   raw={pr.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath }}
+                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: pr.URL }}
                   options={{
                     interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                     collapseSingleLineBreaks: true,
@@ -4243,6 +4385,7 @@
             orderingEvents={timelineEvents}
             {provider}
             {platformHost}
+            itemURL={pr.URL}
             {repositoryKey}
             repoOwner={owner}
             repoName={name}
@@ -4436,7 +4579,8 @@
   }
 
   .title-edit-save,
-  .title-edit-cancel {
+  .title-edit-cancel,
+  .body-edit-choice {
     font-size: var(--font-size-2xs);
     padding: 4px 10px;
     border-radius: var(--radius-sm);
@@ -4455,13 +4599,15 @@
     cursor: not-allowed;
   }
 
-  .title-edit-cancel {
+  .title-edit-cancel,
+  .body-edit-choice {
     background: transparent;
     color: var(--text-secondary);
     border: 1px solid var(--border-default);
   }
 
-  .title-edit-cancel:disabled {
+  .title-edit-cancel:disabled,
+  .body-edit-choice:disabled {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
@@ -4953,7 +5099,8 @@
     margin: 0;
   }
 
-  .merge-queue-removal-notice {
+  .merge-queue-removal-notice,
+  .deferred-merge-failure-notice {
     box-sizing: border-box;
     margin: 6px 0 0;
     padding: var(--space-3) var(--space-4);
@@ -5098,6 +5245,46 @@
     gap: 6px;
   }
 
+  .body-edit-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    /* Sets the notice and its choices apart from Save and Cancel. */
+    margin-bottom: 6px;
+  }
+
+  .body-latest {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+  }
+
+  .body-latest__label {
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-secondary);
+  }
+
+  .body-latest__text {
+    max-height: 320px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .body-latest__empty {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+  }
+
   .add-description-btn {
     background: none;
     border: 1px dashed var(--border-default);
@@ -5173,6 +5360,7 @@
     .meta-row,
     .chips-row,
     .actions-row,
+    .body-edit-notice,
     .body-edit-actions {
       gap: var(--detail-mobile-space-xs);
     }
@@ -5185,6 +5373,8 @@
     .section-title-inline,
     .files-stat,
     .action-error,
+    .body-latest__label,
+    .body-latest__empty,
     .loading-placeholder,
     .detail-tabs :global(.kit-tabs__tab) {
       font-size: var(--font-size-sm);
@@ -5197,9 +5387,11 @@
 
     .inset-box__content,
     .body-edit-textarea,
+    .body-latest__text,
     .title-edit-input,
     .title-edit-save,
     .title-edit-cancel,
+    .body-edit-choice,
     .add-description-btn,
     .detail-load-error,
     :global(.markdown-body) {

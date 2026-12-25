@@ -18,6 +18,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -202,7 +203,7 @@ func (p *ProblemError) MarshalJSON() ([]byte, error) {
 	safe.Instance = tokenauth.RedactKnownSecrets(safe.Instance)
 	safe.Errors = sanitizeProblemErrors(safe.Errors)
 	safe.Details = sanitizeProblemDetails(safe.Details)
-	return json.Marshal(problemErrorJSON(safe))
+	return json.Marshal(problemErrorJSON(safe), jsontext.AllowInvalidUTF8(true))
 }
 
 // GetStatus satisfies huma.StatusError.
@@ -382,6 +383,13 @@ func Conflict(code ProblemCode, detail string, details map[string]any) huma.Stat
 	return NewProblem(http.StatusConflict, code, detail, details)
 }
 
+// DescriptionChangedConflict refuses a description edit whose expected_body no
+// longer matches the provider's description.
+func DescriptionChangedConflict() huma.StatusError {
+	return Conflict(CodeConflict, "The description changed since you opened it, so this edit was not saved",
+		map[string]any{"reason": "stale_state"})
+}
+
 // problemForbidden returns a 403.
 func Forbidden(detail string, details map[string]any) huma.StatusError {
 	return NewProblem(http.StatusForbidden, CodeForbidden, detail, details)
@@ -543,15 +551,84 @@ func ProviderCallProblem(err error, provider, host string) huma.StatusError {
 	return ProviderCallProblemWithDetail(err, provider, host, "")
 }
 
+// ProviderActionProblem keeps the recovery contract separate from the message shown to users.
+func ProviderActionProblem(err error, provider, host, action string) huma.StatusError {
+	return WithProviderAction(ProviderCallProblem(err, provider, host), err, provider, action)
+}
+
+func providerLabel(provider string) string {
+	if metadata, ok := platform.MetadataFor(platform.Kind(provider)); ok {
+		return metadata.Label
+	}
+	return provider
+}
+
+// WithProviderAction preserves operation-specific status and recovery details.
+func WithProviderAction(mapped huma.StatusError, err error, provider, action string) huma.StatusError {
+	problem, ok := mapped.(*ProblemError)
+	if !ok || problem.Code == CodeUnsupportedCapability || errors.Is(err, platform.ErrSyncDisabled) {
+		return mapped
+	}
+	recovery := problem.Detail
+	if reason := ProviderReason(err); reason != "" {
+		problem.Detail = providerLabel(provider) + " refused " + action + ": " + reason
+	} else {
+		problem.Detail = actionFailure(err, providerLabel(provider), action)
+	}
+	// Tells clients this refusal came from the provider, not from Forge's own checks.
+	if problem.Details == nil {
+		problem.Details = map[string]any{}
+	}
+	problem.Details["provider"] = provider
+	if problem.Details["reason"] == "stale_state" {
+		problem.Detail = appendRecovery(problem.Detail, recovery)
+	}
+	if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Hint != "" && problem.Details["reason"] != "stale_state" {
+		problem.Detail = appendRecovery(problem.Detail, pe.Hint)
+	}
+	return problem
+}
+
+func appendRecovery(detail, recovery string) string {
+	return strings.TrimSuffix(detail, ".") + ". " + strings.ToUpper(recovery[:1]) + recovery[1:]
+}
+
+func actionFailure(err error, label, action string) string {
+	subject := strings.ToUpper(action[:1]) + action[1:]
+	if errors.Is(err, tokenauth.ErrMissingToken) || errors.Is(err, platform.ErrMissingToken) {
+		return subject + " wasn't sent: Forge has no " + label + " token."
+	}
+	if errors.Is(err, platform.ErrRateLimited) || githubRateLimited(err) {
+		return subject + " failed because " + label + "'s rate limit was reached. Wait before trying again."
+	}
+	return actionFailureMessage(err, label, action)
+}
+
+func actionFailureMessage(err error, label, action string) string {
+	switch action {
+	case "the merge":
+		if status := providerStatus(err); !errors.Is(err, platform.ErrStaleState) && (status < 400 || status >= 500 || status == http.StatusRequestTimeout) {
+			return label + " didn't confirm the merge."
+		}
+	case "the suggestion":
+		if pe, ok := errors.AsType[*platform.Error](err); ok && pe.Code == platform.ErrCodeInvalidArgument && pe.Err != nil {
+			if message := cleanReason(0, pe.Err.Error()); message != "" {
+				return strings.ToUpper(message[:1]) + strings.TrimSuffix(message[1:], ".") + "."
+			}
+		}
+	}
+	return strings.ToUpper(action[:1]) + action[1:] + " failed on " + label + "."
+}
+
 // ProviderMutationProblem preserves provider responses that prove a mutation
 // was rejected. Transport, contract, and otherwise unclassified failures are
 // ambiguous after dispatch and must fence retries with mutationOutcomeUnknown.
-func ProviderMutationProblem(err error, provider, host string) huma.StatusError {
+func ProviderMutationProblem(err error, provider, host, action string) huma.StatusError {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, tokenauth.ErrMissingToken) {
-		return ProviderCallProblem(err, provider, host)
+	if errors.Is(err, tokenauth.ErrMissingToken) || githubRateLimited(err) {
+		return ProviderActionProblem(err, provider, host, action)
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok {
 		switch pe.Code {
@@ -569,13 +646,15 @@ func ProviderMutationProblem(err error, provider, host string) huma.StatusError 
 			platform.ErrCodeMergeQueueRequired,
 			platform.ErrCodeUnsupportedMediaType,
 			platform.ErrCodeRangeNotSatisfiable:
-			return ProviderCallProblem(err, provider, host)
+			return ProviderActionProblem(err, provider, host, action)
 		case platform.ErrCodeProviderContract, platform.ErrCodePageLimit, platform.ErrCodeTransient:
 			// Contract, page-limit, and transient failures are ambiguous after dispatch.
 		}
+	} else if status := providerStatus(err); status >= 400 && status < 500 && status != http.StatusRequestTimeout {
+		return ProviderActionProblem(err, provider, host, action)
 	}
 	return MutationOutcomeUnknown(
-		"The provider could not confirm whether the mutation was applied.",
+		providerLabel(provider)+" didn't confirm whether it applied "+action+".",
 		provider,
 		host,
 	)
@@ -604,6 +683,9 @@ func ProviderCallProblemWithDetail(
 		if mapped := MapPlatformError(err); mapped != nil {
 			return mapped
 		}
+	}
+	if githubRateLimited(err) {
+		return RateLimited(provider, host, githubRetryAt(err))
 	}
 	if detail == "" {
 		detail = err.Error()
@@ -771,7 +853,8 @@ func init() {
 	huma.DefaultArrayNullable = false
 	huma.DefaultJSONFormat = huma.Format{
 		Marshal: func(w io.Writer, value any) error {
-			return json.MarshalWrite(w, value)
+			// Diffs and notes can contain bytes from legacy encodings.
+			return json.MarshalWrite(w, value, jsontext.AllowInvalidUTF8(true))
 		},
 		Unmarshal: func(data []byte, value any) error {
 			return json.Unmarshal(data, value)

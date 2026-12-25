@@ -1,4 +1,6 @@
+import { foldText } from "@kenn-io/kit-ui";
 import { Effect, Semaphore } from "effect";
+import { authorName } from "../utils/author-name.js";
 import { executeGeneratedApiRequest } from "../api/generated-api.js";
 import { isTransientPickerReadFailure, retryIdempotentRead } from "../api/retry-policy.js";
 import type { Issue, PullRequest } from "../api/types.js";
@@ -26,7 +28,7 @@ function searchTerms(query: string): RegExp[] {
   return terms.map(
     (value) =>
       new RegExp(
-        value
+        foldText(value)
           .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
           .replaceAll("%", ".*")
           .replaceAll("_", "."),
@@ -91,18 +93,19 @@ export function createWorkspaceItemSearchStore(runtime: AppRuntime) {
     const matches = (item: PullRequest | Issue) => {
       const fields = [
         `#${item.Number} ${item.Title}`,
-        item.Author,
+        `${item.Author} ${authorName(item, item.repo)}`,
+        "AuthorAccountID" in item ? (item.AuthorAccountID ?? "") : "",
         item.repo.repo_path,
         item.repo.owner,
         item.repo.name,
         ...(item.labels ?? []).map((label) => label.name),
-      ];
+      ].map(foldText);
       return terms.every((term) => fields.some((field) => term.test(field)));
     };
-    const exactPRNumber = /^#?0\d+$/.test(query.trim()) ? Number(query.trim().replace(/^#/, "")) : undefined;
+    const exactPRNumber = /^#?(0\d+)$/.exec(foldText(query.trim()))?.[1];
     return {
       pulls: (items?.pulls ?? [])
-        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === exactPRNumber))
+        .filter((item) => (exactPRNumber === undefined ? matches(item) : item.Number === Number(exactPRNumber)))
         .slice(0, 30),
       issues: (items?.issues ?? []).filter(matches).slice(0, 30),
     };

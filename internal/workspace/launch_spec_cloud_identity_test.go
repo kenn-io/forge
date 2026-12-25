@@ -11,6 +11,7 @@ import (
 )
 
 func TestValidateWorkspaceLaunchSpecRejectsOtherBitbucketCloudUUID(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	repoUUID := uuid.MustParse("11111111-1111-4111-8111-111111111111")

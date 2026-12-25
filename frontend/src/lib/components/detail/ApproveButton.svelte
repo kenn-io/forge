@@ -158,9 +158,10 @@
       stores: { detail },
       approveCommentBody: withComment && canComment ? submitted : "",
       ...(pinAtOpen !== "" && { expectedHeadSha: pinAtOpen }),
-      onHeadConflict: (...args) => {
-        callbacks.onHandledHeadConflict();
-        handleHeadConflict(...args);
+      onHeadConflict: (reason, context, headSha, ref, itemNumber, refusedByProvider) => {
+        // The head-conflict banner doesn't carry the provider's reason, so it still flashes.
+        if (!refusedByProvider) callbacks.onHandledHeadConflict();
+        handleHeadConflict(reason, context, headSha, ref, itemNumber);
       },
       onCompleted: callbacks.onCompleted,
       onError: callbacks.onError,
@@ -247,14 +248,14 @@
       ref,
       number,
       {
-        body: submitted.trim(),
+        body: submitted,
         ...(pinAtOpen !== "" && { expected_head_sha: pinAtOpen }),
       },
       {
         onProblem: (problem) => {
           const reason = isProblem(problem) ? problemConflictReason(problem) : undefined;
           if (reason === "stale_state" || reason === "head_unknown") {
-            handledHeadConflict = true;
+            handledHeadConflict = problem.details?.["provider"] === undefined;
             handleHeadConflict(
               reason,
               isProblem(problem) ? problemConflictContext(problem) : undefined,

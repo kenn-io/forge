@@ -39,6 +39,9 @@ describe("repo browser view state", () => {
     expect(formatRepoBrowserFileSize(512)).toBe("512 B");
     expect(formatRepoBrowserFileSize(1536)).toBe("1.5 KB");
     expect(formatRepoBrowserFileSize(1024 * 1024 * 2.25)).toBe("2.3 MB");
+    expect(formatRepoBrowserFileSize(2 * 1024 ** 3)).toBe("2 GB");
+    expect(formatRepoBrowserFileSize(1024 ** 2 - 1)).toBe("1 MB");
+    expect(formatRepoBrowserFileSize(1024 ** 3 - 1)).toBe("1 GB");
   });
 
   it("formats commit timestamps as stable local dates", () => {
@@ -73,5 +76,17 @@ describe("Bitbucket source links", () => {
         "docs/setup guide.md",
       ),
     ).toBe(expected);
+  });
+});
+
+describe("buildForgeHref", () => {
+  it("offers no link for a name that is not UTF-8", () => {
+    expect(
+      buildForgeHref(
+        { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" },
+        { type: "branch", name: "main", sha: "0123456789abcdef", stale: false },
+        "docs/caf\u0000\\xE9.md",
+      ),
+    ).toBeNull();
   });
 });

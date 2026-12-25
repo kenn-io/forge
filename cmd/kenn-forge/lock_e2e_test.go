@@ -10,11 +10,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -30,65 +31,9 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 )
 
-var (
-	forgeBuildDir   string // Owned and removed by TestMain.
-	forgeBuildMu    sync.Mutex
-	forgeBuildCache = make(map[string]struct {
-		path string
-		err  error
-	})
-)
-
-// buildForge uses buildForgeWithLDFlags to share the default test binary.
-func buildForge(t *testing.T) string {
-	t.Helper()
-	return buildForgeWithLDFlags(t, "")
-}
-
-func buildForgeVersion(t *testing.T, runtimeVersion string) string {
-	t.Helper()
-	ldflags := ""
-	if runtimeVersion != "" {
-		ldflags = "-X main.version=" + runtimeVersion
-	}
-	return buildForgeWithLDFlags(t, ldflags)
-}
-
-func buildForgeWithLDFlags(t *testing.T, ldflags string) string {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("test builds and launches a real kenn-forge daemon")
-	}
-	forgeBuildMu.Lock()
-	defer forgeBuildMu.Unlock()
-	build, ok := forgeBuildCache[ldflags]
-	if !ok {
-		binDir, err := os.MkdirTemp(forgeBuildDir, "forge-")
-		build.err = err
-		if err == nil {
-			build.path = filepath.Join(binDir, "kenn-forge")
-			if runtime.GOOS == "windows" {
-				build.path += ".exe"
-			}
-			args := []string{"build", "-o", build.path}
-			if ldflags != "" {
-				args = append(args, "-ldflags="+ldflags)
-			}
-			args = append(args, ".")
-			cmd := procutil.Command("go", args...)
-			cmd.Stdout = os.Stderr
-			cmd.Stderr = os.Stderr
-			build.err = cmd.Run()
-		}
-		forgeBuildCache[ldflags] = build
-	}
-	require.NoError(t, build.err, "go build ./cmd/kenn-forge")
-	return build.path
-}
-
-func runDaemonLifecycle(bin string, args ...string) (string, string, error) {
+func runDaemonLifecycle(env []string, bin string, args ...string) (string, string, error) {
 	cmd := procutil.Command(bin, append([]string{"daemon"}, args...)...)
-	cmd.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -122,6 +67,7 @@ type daemonLifecycleFixture struct {
 	bin        string
 	root       string
 	configPath string
+	env        []string
 	store      daemon.RuntimeStore
 }
 
@@ -130,12 +76,12 @@ func newDaemonLifecycleFixture(t *testing.T, bin string) *daemonLifecycleFixture
 	root := t.TempDir()
 	runtimeDir := filepath.Join(root, "runtime")
 	require.NoError(t, os.MkdirAll(runtimeDir, 0o700))
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
 	fixture := &daemonLifecycleFixture{
 		t:          t,
 		bin:        bin,
 		root:       root,
 		configPath: filepath.Join(runtimeDir, "config.toml"),
+		env:        programEnv(t, runtimeDir),
 		store:      daemon.RuntimeStore{Dir: runtimeDir},
 	}
 	cleanupDaemonRecords(t, fixture.store)
@@ -159,7 +105,7 @@ func (f *daemonLifecycleFixture) writeConfig(dataDir string) {
 func (f *daemonLifecycleFixture) run(args ...string) (string, string, error) {
 	f.t.Helper()
 	return runDaemonLifecycle(
-		f.bin, append(args, "--config", f.configPath)...,
+		f.env, f.bin, append(args, "--config", f.configPath)...,
 	)
 }
 
@@ -223,14 +169,15 @@ func (f *daemonLifecycleFixture) writeUnauthenticatedRuntime(
 // simultaneous callers can launch competing children or a later call can
 // replace the verified runtime instead of reusing it.
 func TestStartBackgroundSerializesAndReusesCompatibleRuntime(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
-	dataDir := filepath.Join(root, "data")
-	require.NoError(os.MkdirAll(dataDir, 0o700))
 	runtimeDir := filepath.Join(root, "config-home")
 	require.NoError(os.MkdirAll(runtimeDir, 0o700))
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	dataDir := filepath.Join(runtimeDir, "data")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	env := programEnv(t, runtimeDir)
 	configPath := filepath.Join(runtimeDir, "config.toml")
 	writeMinimalConfig(t, configPath, "./data", reserveFreePort(t))
 
@@ -243,7 +190,7 @@ func TestStartBackgroundSerializesAndReusesCompatibleRuntime(t *testing.T) {
 		cmd.Dir = root
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		cmd.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+		cmd.Env = env
 		return commandResult{stderr: stderr.String(), err: cmd.Run()}
 	}
 
@@ -286,14 +233,13 @@ func TestStartBackgroundSerializesAndReusesCompatibleRuntime(t *testing.T) {
 }
 
 func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	root := t.TempDir()
 	gatePath := filepath.Join(root, "runtime-publish-gate")
 	require.NoError(os.WriteFile(gatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(
-		t, fmt.Sprintf(`-X "main.runtimePublishGatePath=%s"`, gatePath),
-	)
+	bin := forgeProgram(t, programSettings{PublishGatePath: gatePath})
 
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -301,7 +247,7 @@ func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T
 	require.NoError(os.MkdirAll(firstDataDir, 0o700))
 	require.NoError(os.MkdirAll(secondDataDir, 0o700))
 	require.NoError(os.MkdirAll(runtimeDir, 0o700))
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	configPath := filepath.Join(runtimeDir, "config.toml")
 	writeMinimalConfig(t, configPath, firstDataDir, reserveFreePort(t))
 	store := daemon.RuntimeStore{Dir: runtimeDir}
@@ -315,7 +261,7 @@ func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T
 		err    error
 	}
 	runStart := func() commandResult {
-		_, stderr, err := runDaemonLifecycle(bin, "start", "--config", configPath)
+		_, stderr, err := runDaemonLifecycle(env, bin, "start", "--config", configPath)
 		return commandResult{stderr: stderr, err: err}
 	}
 	firstDone := make(chan commandResult, 1)
@@ -344,7 +290,7 @@ func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T
 	require.NoError(err)
 	assert.Equal(canonicalFirstDataDir, records[0].Metadata["data_dir"])
 
-	_, stderr, err := runDaemonLifecycle(bin, "stop", "--config", configPath)
+	_, stderr, err := runDaemonLifecycle(env, bin, "stop", "--config", configPath)
 	require.NoError(err, stderr)
 }
 
@@ -353,6 +299,7 @@ func TestDaemonStartSerializesConfigMoveBeforeRuntimePublicationE2E(t *testing.T
 // identity proof endpoint is ready, daemon start rejects the authoritative
 // lock holder instead of reusing it.
 func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	gateDir := t.TempDir()
@@ -360,10 +307,9 @@ func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
 	readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
 	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
 	require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(t, fmt.Sprintf(
-		"-X main.runtimeServeGatePath=%s -X main.backgroundReadinessGatePath=%s",
-		serveGatePath, readinessGatePath,
-	))
+	bin := forgeProgram(t, programSettings{
+		ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -371,7 +317,7 @@ func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
 	foreground := procutil.Command(bin, "serve", "--config", fixture.configPath)
 	var foregroundStderr bytes.Buffer
 	foreground.Stderr = &foregroundStderr
-	foreground.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	foreground.Env = fixture.env
 	require.NoError(foreground.Start())
 	foregroundDone := make(chan struct{})
 	var foregroundErr error
@@ -434,52 +380,261 @@ func TestDaemonStartReusesForegroundDuringStartupE2E(t *testing.T) {
 	}
 }
 
+// TestServeStoppedDuringStartupExitsCleanlyE2E protects service managers and
+// scripts, which treat a non-zero exit after a requested stop as a crash.
+func TestServeStoppedDuringStartupExitsCleanlyE2E(t *testing.T) {
+	require := require.New(t)
+	gatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
+	require.NoError(os.WriteFile(gatePath, []byte("hold\n"), 0o600))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{ServeGatePath: gatePath}))
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+
+	serve := procutil.Command(fixture.bin, "serve", "--config", fixture.configPath)
+	var stderr bytes.Buffer
+	serve.Stderr = &stderr
+	require.NoError(serve.Start())
+	t.Cleanup(func() {
+		if serve.ProcessState == nil {
+			_ = serve.Process.Kill()
+			_ = serve.Wait()
+		}
+	})
+
+	// The gate holds startup, so the signal always arrives before it finishes.
+	waitForFile(t, gatePath+".ready", 10*time.Second)
+	require.NoError(serve.Process.Signal(syscall.SIGTERM))
+	require.NoError(serve.Wait(), stderr.String())
+	require.NoFileExists(runtimelock.MetadataPath(dataDir))
+}
+
+// TestServeHangupExitsCleanlyE2E protects context commands when a terminal
+// closes: a repeated SIGHUP must not kill serve before it has shut down.
+func TestServeHangupExitsCleanlyE2E(t *testing.T) {
+	if runtime.GOOS == "windows" || signal.Ignored(syscall.SIGHUP) {
+		t.Skip("serve cannot receive SIGHUP here")
+	}
+	require := require.New(t)
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+
+	serve := procutil.Command(fixture.bin, "serve", "--config", fixture.configPath)
+	var stderr bytes.Buffer
+	serve.Stderr = &stderr
+	serve.Env = fixture.env
+	require.NoError(serve.Start())
+	done := make(chan error, 1)
+	exited := make(chan struct{})
+	go func() {
+		done <- serve.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = serve.Process.Kill()
+		<-exited
+	})
+	// A running serve has a full shutdown for a second hangup to land in.
+	require.Eventually(func() bool {
+		records, err := fixture.store.List()
+		return err == nil && len(records) == 1
+	}, 10*time.Second, 10*time.Millisecond)
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.After(10 * time.Second)
+	for {
+		_ = serve.Process.Signal(syscall.SIGHUP)
+		select {
+		case err := <-done:
+			require.NoError(err, stderr.String())
+			require.NoFileExists(runtimelock.MetadataPath(dataDir))
+			return
+		case <-deadline:
+			require.FailNow("serve did not stop")
+		case <-ticker.C:
+		}
+	}
+}
+
 // TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E protects
 // background startup readiness. If authenticated publication alone counts as
 // success, daemon start can report a running daemon before a later startup
-// error terminates it.
+// error terminates it, or lose the reason for that error. A daemon left running
+// by an earlier start reports no exit, so only its gone process ends that wait.
 func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T) {
+	t.Parallel()
+	for name, alreadyRunning := range map[string]bool{"launched": false, "already running": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			gateDir := t.TempDir()
+			serveGatePath := filepath.Join(gateDir, "runtime-serve-gate")
+			readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
+			bin := forgeProgram(t, programSettings{
+				ServeGatePath: serveGatePath, ReadinessGatePath: readinessGatePath,
+			})
+			fixture := newDaemonLifecycleFixture(t, bin)
+			dataDir := fixture.dataDir("data")
+			fixture.writeConfig(dataDir)
+			logPath := filepath.Join(dataDir, backgroundLogName)
+			appendStaleFatalLine(t, logPath)
+			require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
+			require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
+			t.Cleanup(func() {
+				_ = os.Remove(serveGatePath)
+				_ = os.Remove(readinessGatePath)
+			})
+
+			exited := make(chan struct{})
+			if alreadyRunning {
+				logFile, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+				require.NoError(err)
+				serve := procutil.Command(bin, "serve", "--config", fixture.configPath)
+				serve.Env = fixture.env
+				serve.Stdout, serve.Stderr = logFile, logFile
+				require.NoError(serve.Start())
+				require.NoError(logFile.Close())
+				go func() {
+					_ = serve.Wait()
+					close(exited)
+				}()
+				t.Cleanup(func() {
+					_ = serve.Process.Kill()
+					<-exited
+				})
+				waitForFile(t, serveGatePath+".ready", 10*time.Second)
+			}
+
+			type commandResult struct {
+				stderr string
+				err    error
+			}
+			done := make(chan commandResult, 1)
+			go func() {
+				_, stderr, err := fixture.run("start")
+				done <- commandResult{stderr: stderr, err: err}
+			}()
+			waitForFile(t, serveGatePath+".ready", 10*time.Second)
+			waitForFile(t, readinessGatePath+".ready", 10*time.Second)
+
+			// The replacement has not opened the database yet.
+			dbPath := filepath.Join(dataDir, "forge.db")
+			require.NoError(os.RemoveAll(dbPath))
+			require.NoError(os.Mkdir(dbPath, 0o700))
+			require.NoError(os.Remove(serveGatePath))
+			if alreadyRunning {
+				select {
+				case <-exited:
+				case <-time.After(10 * time.Second):
+					require.Fail("daemon did not exit")
+				}
+				require.NoError(os.Remove(readinessGatePath))
+			}
+			select {
+			case result := <-done:
+				require.Error(result.err)
+				assert.Contains(result.stderr, "background daemon exited before it was ready")
+				assert.Contains(result.stderr, "see "+logPath)
+				assert.Contains(result.stderr, ": open database")
+				assert.NotContains(result.stderr, `msg=fatal err=\"`)
+			case <-time.After(10 * time.Second):
+				require.Fail("daemon start did not report the startup failure")
+			}
+		})
+	}
+}
+
+// TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E protects a slow
+// start: the daemon may still become ready, so the caller is told where to
+// look and is not shown an earlier attempt's error.
+func TestDaemonStartTimeoutNamesLogAndLeavesDaemonRunningE2E(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
 	require := require.New(t)
-	gateDir := t.TempDir()
-	serveGatePath := filepath.Join(gateDir, "runtime-serve-gate")
-	readinessGatePath := filepath.Join(gateDir, "background-readiness-gate")
+	serveGatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
 	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
-	require.NoError(os.WriteFile(readinessGatePath, []byte("hold\n"), 0o600))
-	bin := buildForgeWithLDFlags(t, fmt.Sprintf(
-		"-X main.runtimeServeGatePath=%s -X main.backgroundReadinessGatePath=%s",
-		serveGatePath, readinessGatePath,
-	))
+	bin := forgeProgram(t, programSettings{
+		ServeGatePath: serveGatePath, StartTimeout: "3s",
+	})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
-	require.NoError(os.Mkdir(filepath.Join(dataDir, "forge.db"), 0o700))
-	t.Cleanup(func() {
-		_ = os.Remove(serveGatePath)
-		_ = os.Remove(readinessGatePath)
-	})
+	logPath := filepath.Join(dataDir, backgroundLogName)
+	appendStaleFatalLine(t, logPath)
 
-	type commandResult struct {
-		stderr string
-		err    error
-	}
-	startDone := make(chan commandResult, 1)
-	go func() {
-		_, stderr, startErr := fixture.run("start")
-		startDone <- commandResult{stderr: stderr, err: startErr}
-	}()
+	_, stderr, err := fixture.run("start")
+
+	require.Error(err)
+	assert.Contains(stderr, "background daemon was not ready after 3s and may still be starting; see "+logPath)
+	assert.NotContains(stderr, staleFatalReason)
 	waitForFile(t, serveGatePath+".ready", 10*time.Second)
-	waitForFile(t, readinessGatePath+".ready", 10*time.Second)
+	records, err := fixture.store.List()
+	require.NoError(err)
+	require.Len(records, 1)
+	assert.True(daemon.ProcessAlive(records[0].PID))
+}
 
-	require.NoError(os.Remove(serveGatePath))
-	waitForNoFile(t, serveGatePath+".ready", 10*time.Second)
-	require.NoError(os.Remove(readinessGatePath))
-	select {
-	case result := <-startDone:
-		require.Error(result.err)
-		require.Contains(result.stderr, "daemon exited before becoming ready")
-	case <-time.After(10 * time.Second):
-		require.Fail("daemon start did not report the startup failure")
+// TestDaemonStatusNamesLogAfterFailedWebRestartE2E protects the only trace of
+// a restart requested from the web page: no command is waiting for it.
+func TestDaemonStatusNamesLogAfterFailedWebRestartE2E(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	serveGatePath := filepath.Join(t.TempDir(), "runtime-serve-gate")
+	bin := forgeProgram(t, programSettings{ServeGatePath: serveGatePath})
+	fixture := newDaemonLifecycleFixture(t, bin)
+	dataDir := fixture.dataDir("data")
+	fixture.writeConfig(dataDir)
+	_, stderr, err := fixture.run("start")
+	require.NoError(err, stderr)
+	record := fixture.verifiedRuntime(dataDir)
+
+	require.NoError(os.WriteFile(serveGatePath, []byte("hold\n"), 0o600))
+	t.Cleanup(func() { _ = os.Remove(serveGatePath) })
+	baseURL := "http://" + record.Address
+	req, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, baseURL+"/api/v1/settings/restart", nil,
+	)
+	require.NoError(err)
+	req.Header.Set("Origin", baseURL)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(err)
+	require.NoError(resp.Body.Close())
+	require.Equal(http.StatusAccepted, resp.StatusCode)
+
+	// The restarted server has closed the database and not yet reopened it.
+	waitForFile(t, serveGatePath+".ready", 30*time.Second)
+	dbPath := filepath.Join(dataDir, "forge.db")
+	for _, path := range []string{dbPath + "-wal", dbPath + "-shm"} {
+		require.NoError(os.RemoveAll(path))
 	}
+	require.NoError(os.WriteFile(dbPath, []byte("this is not a database\n"), 0o600))
+	require.NoError(os.Remove(serveGatePath))
+	require.Eventually(func() bool {
+		return !daemon.ProcessAlive(record.PID)
+	}, 30*time.Second, 50*time.Millisecond)
+
+	stdout, stderr, err := fixture.run("status")
+	require.NoError(err, stderr)
+	logPath := filepath.Join(dataDir, backgroundLogName)
+	require.Contains(stdout, "log file:     "+logPath)
+	body, err := os.ReadFile(logPath)
+	require.NoError(err)
+	require.Contains(string(body), "file is not a database")
+}
+
+const staleFatalReason = "failure from an earlier attempt"
+
+func appendStaleFatalLine(t *testing.T, logPath string) {
+	t.Helper()
+	file, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(file,
+		"time=2000-01-01T00:00:00Z level=ERROR msg=fatal err=%q\n", staleFatalReason)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
 }
 
 // TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E protects the
@@ -487,9 +642,10 @@ func TestDaemonStartReportsFailureAfterAuthenticatedPublicationE2E(t *testing.T)
 // while its data-directory lock is held, daemon start can replace an ambiguous
 // live owner instead of requiring authoritative identity proof.
 func TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
 
@@ -518,15 +674,16 @@ func TestDaemonStartPreservesUnauthenticatedLiveRuntimeE2E(t *testing.T) {
 // has multiple winners, discovery cannot authenticate the runtime that won the
 // authoritative data-directory lock.
 func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	require.NoError(os.Chmod(root, 0o700))
 	dataDir := filepath.Join(root, "data")
 	runtimeDir := filepath.Join(root, "config-home")
 	require.NoError(os.MkdirAll(runtimeDir, 0o700))
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	configPath := filepath.Join(runtimeDir, "config.toml")
 	writeMinimalConfig(t, configPath, dataDir, reserveFreePort(t))
 	store := daemon.RuntimeStore{Dir: runtimeDir}
@@ -534,13 +691,13 @@ func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
 	foreground := procutil.Command(bin, "serve", "--config", configPath)
 	var foregroundStderr bytes.Buffer
 	foreground.Stderr = &foregroundStderr
-	foreground.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	foreground.Env = env
 	background := procutil.Command(
 		bin, "daemon", "start", "--config", configPath,
 	)
 	var backgroundStderr bytes.Buffer
 	background.Stderr = &backgroundStderr
-	background.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	background.Env = env
 	t.Cleanup(func() {
 		killDaemonRecords(store)
 		if foreground.Process != nil {
@@ -583,14 +740,15 @@ func TestForegroundAndBackgroundStartShareAuthToken(t *testing.T) {
 // URL. If discovery drops the startup-bound prefix, the reported location
 // points at an unmounted route and returns 404.
 func TestStartBackgroundReportsConfiguredBasePath(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
 	runtimeDir := filepath.Join(root, "config-home")
 	require.NoError(os.MkdirAll(runtimeDir, 0o700))
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	configPath := filepath.Join(runtimeDir, "config.toml")
 	port := reserveFreePort(t)
 	writeMinimalConfigWithBasePath(
@@ -605,7 +763,7 @@ func TestStartBackgroundReportsConfiguredBasePath(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	cmd.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	cmd.Env = env
 	require.NoError(cmd.Run(), stderr.String())
 
 	records, err := store.List()
@@ -627,10 +785,11 @@ func TestStartBackgroundReportsConfiguredBasePath(t *testing.T) {
 }
 
 func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	oldBin := buildForgeVersion(t, "v-old")
-	newBin := buildForgeVersion(t, "v-new")
+	oldBin := forgeProgram(t, programSettings{Version: "v-old"})
+	newBin := forgeProgram(t, programSettings{Version: "v-new"})
 	fixture := newDaemonLifecycleFixture(t, oldBin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -639,7 +798,7 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	t.Cleanup(func() {
 		if !stopped {
 			_, _, _ = runDaemonLifecycle(
-				newBin, "stop", "--config", fixture.configPath,
+				fixture.env, newBin, "stop", "--config", fixture.configPath,
 			)
 		}
 	})
@@ -651,14 +810,14 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	assert.Equal("v-old", first.Version)
 
 	stdout, stderr, err = runDaemonLifecycle(
-		newBin, "status", "--json", "--config", fixture.configPath,
+		fixture.env, newBin, "status", "--json", "--config", fixture.configPath,
 	)
 	require.NoError(err, stderr)
 	assert.Contains(stdout, `"running": true`)
 	assert.Contains(stdout, fmt.Sprintf(`"pid": %d`, first.PID))
 
 	stdout, stderr, err = runDaemonLifecycle(
-		newBin, "stop", "--config", fixture.configPath,
+		fixture.env, newBin, "stop", "--config", fixture.configPath,
 	)
 	require.NoError(err, stderr)
 	assert.Contains(stdout, fmt.Sprintf("pid %d", first.PID))
@@ -668,7 +827,7 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	require.NoError(err, stderr)
 	first = makeRuntimeLegacy(t, fixture.store, dataDir)
 	stdout, stderr, err = runDaemonLifecycle(
-		newBin, "restart", "--config", fixture.configPath,
+		fixture.env, newBin, "restart", "--config", fixture.configPath,
 	)
 	require.NoError(err, stderr)
 	assert.Contains(stdout, "kenn-forge running at")
@@ -678,7 +837,7 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	assert.False(daemon.ProcessAlive(first.PID))
 
 	stdout, stderr, err = runDaemonLifecycle(
-		newBin, "stop", "--config", fixture.configPath,
+		fixture.env, newBin, "stop", "--config", fixture.configPath,
 	)
 	require.NoError(err, stderr)
 	assert.Contains(stdout, fmt.Sprintf("pid %d", second.PID))
@@ -690,16 +849,17 @@ func TestDaemonLifecycleStartStatusRestartStopE2E(t *testing.T) {
 	require.NoError(err)
 
 	stdout, stderr, err = runDaemonLifecycle(
-		newBin, "status", "--json", "--config", fixture.configPath,
+		fixture.env, newBin, "status", "--json", "--config", fixture.configPath,
 	)
 	require.NoError(err, stderr)
 	assert.Contains(stdout, `"running": false`)
 }
 
 func TestDaemonStatusAndStopSurviveInvalidConfigE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
 
@@ -721,8 +881,9 @@ func TestDaemonStatusAndStopSurviveInvalidConfigE2E(t *testing.T) {
 	assert.False(daemon.ProcessAlive(record.PID))
 }
 
-func TestDaemonStopWaitsForLongGracefulShutdownE2E(t *testing.T) {
-	bin := buildForgeWithLDFlags(t, "-X main.runtimeShutdownDelay=16s")
+func TestDaemonStopWaitsForSlowGracefulShutdownE2E(t *testing.T) {
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{ShutdownDelay: "1s"})
 	fixture := newDaemonLifecycleFixture(t, bin)
 	dataDir := fixture.dataDir("data")
 	fixture.writeConfig(dataDir)
@@ -737,9 +898,10 @@ func TestDaemonStopWaitsForLongGracefulShutdownE2E(t *testing.T) {
 }
 
 func TestDaemonRestartReplacesRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -761,7 +923,8 @@ func TestDaemonRestartReplacesRuntimeAfterConfiguredDataDirectoryChangesE2E(t *t
 }
 
 func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	aliases := []struct {
 		name  string
 		build func(*testing.T, *daemonLifecycleFixture) string
@@ -804,6 +967,7 @@ func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
 	}
 	for _, alias := range aliases {
 		t.Run(alias.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			fixture := newDaemonLifecycleFixture(t, bin)
@@ -813,7 +977,7 @@ func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
 			configAlias := alias.build(t, fixture)
 
 			_, stderr, err := runDaemonLifecycle(
-				bin, "start", "--config", configAlias,
+				fixture.env, bin, "start", "--config", configAlias,
 			)
 			require.NoError(err, stderr)
 			first := fixture.verifiedRuntime(firstDataDir)
@@ -832,9 +996,10 @@ func TestDaemonRestartTreatsConfigAliasesAsSameIdentityE2E(t *testing.T) {
 }
 
 func TestDaemonLifecycleTreatsDataDirectoryCaseAliasesAsSameIdentityE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	dataDir := fixture.dataDir("DataDir")
 	caseAlias := filepath.Join(fixture.root, "datadir")
 	if _, err := os.Stat(caseAlias); os.IsNotExist(err) {
@@ -867,9 +1032,10 @@ func TestDaemonLifecycleTreatsDataDirectoryCaseAliasesAsSameIdentityE2E(t *testi
 }
 
 func TestDaemonStartRejectsRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -890,7 +1056,8 @@ func TestDaemonStartRejectsRuntimeAfterConfiguredDataDirectoryChangesE2E(t *test
 }
 
 func TestDaemonStartDiscardsUnauthenticatedRuntimeE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	tests := []struct {
 		name        string
 		sameDataDir bool
@@ -902,6 +1069,7 @@ func TestDaemonStartDiscardsUnauthenticatedRuntimeE2E(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			fixture := newDaemonLifecycleFixture(t, bin)
@@ -934,9 +1102,10 @@ func TestDaemonStartDiscardsUnauthenticatedRuntimeE2E(t *testing.T) {
 }
 
 func TestDaemonStatusDiscardsUnauthenticatedConfigRuntimeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	configuredDataDir := fixture.dataDir("configured-data")
 	staleDataDir := fixture.dataDir("stale-data")
 	fixture.writeConfig(configuredDataDir)
@@ -951,13 +1120,15 @@ func TestDaemonStatusDiscardsUnauthenticatedConfigRuntimeE2E(t *testing.T) {
 }
 
 func TestDaemonRestartDiscardsShadowedUnauthenticatedRuntimeE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	for _, deletedDataDir := range []bool{false, true} {
 		name := "same-data-dir"
 		if deletedDataDir {
 			name = "deleted-data-dir"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			fixture := newDaemonLifecycleFixture(t, bin)
@@ -1000,23 +1171,23 @@ func TestDaemonRestartDiscardsShadowedUnauthenticatedRuntimeE2E(t *testing.T) {
 }
 
 func TestDaemonLifecycleCreatesRuntimeStoreForExplicitConfigE2E(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	homeDir := filepath.Join(root, "home")
 	runtimeDir := filepath.Join(homeDir, ".kenn", "forge")
 	configDir := filepath.Join(root, "explicit-config")
 	dataDir := filepath.Join(root, "custom-data")
 	require.NoError(os.MkdirAll(configDir, 0o700))
-	t.Setenv("HOME", homeDir)
-	t.Setenv("KENN_FORGE_HOME", "")
+	env := programEnv(t, "", "HOME="+homeDir)
 	configPath := filepath.Join(configDir, "config.toml")
 	writeMinimalConfig(t, configPath, dataDir, reserveFreePort(t))
 	store := daemon.RuntimeStore{Dir: runtimeDir}
 
 	cleanupDaemonRecords(t, store)
 
-	_, stderr, err := runDaemonLifecycle(bin, "start", "--config", configPath)
+	_, stderr, err := runDaemonLifecycle(env, bin, "start", "--config", configPath)
 	require.NoError(err, stderr)
 	require.DirExists(runtimeDir)
 	runtimeInfo, err := os.Stat(runtimeDir)
@@ -1029,7 +1200,7 @@ func TestDaemonLifecycleCreatesRuntimeStoreForExplicitConfigE2E(t *testing.T) {
 	require.NoError(err)
 	require.Len(records, 1)
 
-	_, stderr, err = runDaemonLifecycle(bin, "stop", "--config", configPath)
+	_, stderr, err = runDaemonLifecycle(env, bin, "stop", "--config", configPath)
 	require.NoError(err, stderr)
 	require.Eventually(func() bool {
 		return !daemon.ProcessAlive(records[0].PID)
@@ -1037,9 +1208,10 @@ func TestDaemonLifecycleCreatesRuntimeStoreForExplicitConfigE2E(t *testing.T) {
 }
 
 func TestDaemonStartMigratesLegacyDefaultThroughSymlinkedHomeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	realHome := filepath.Join(root, "real-home")
 	homeAlias := filepath.Join(root, "home")
@@ -1047,9 +1219,7 @@ func TestDaemonStartMigratesLegacyDefaultThroughSymlinkedHomeE2E(t *testing.T) {
 	if err := os.Symlink(realHome, homeAlias); err != nil {
 		t.Skipf("home symlink unavailable: %v", err)
 	}
-	t.Setenv("HOME", homeAlias)
-	t.Setenv("KENN_FORGE_HOME", "")
-	installFailingGitHubCLI(t)
+	env := programEnv(t, "", "HOME="+homeAlias)
 
 	legacyHome := filepath.Join(homeAlias, ".config", "middleman")
 	forgeHome := filepath.Join(homeAlias, ".kenn", "forge")
@@ -1068,12 +1238,12 @@ base_path = "/legacy/"
 	store := daemon.RuntimeStore{Dir: forgeHome}
 	cleanupDaemonRecords(t, store)
 
-	_, stderr, err := runDaemonLifecycle(bin, "start")
+	_, stderr, err := runDaemonLifecycle(env, bin, "start")
 	if err != nil {
 		backgroundLog, _ := os.ReadFile(filepath.Join(forgeHome, "forge.background.log"))
 		require.NoError(err, stderr+"\n"+string(backgroundLog))
 	}
-	migrated, err := config.Load(config.DefaultConfigPath())
+	migrated, err := config.Load(filepath.Join(forgeHome, "config.toml"))
 	require.NoError(err)
 	assert.Equal(legacyPort, migrated.Port)
 	assert.Equal("/legacy/", migrated.BasePath)
@@ -1083,9 +1253,10 @@ base_path = "/legacy/"
 }
 
 func TestDaemonStatusAndStopFindRuntimeAfterConfiguredDataDirectoryChangesE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	firstDataDir := fixture.dataDir("first-data")
 	secondDataDir := fixture.dataDir("second-data")
 	fixture.writeConfig(firstDataDir)
@@ -1111,9 +1282,10 @@ func TestDaemonStatusAndStopFindRuntimeAfterConfiguredDataDirectoryChangesE2E(t 
 }
 
 func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1126,7 +1298,7 @@ func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.
 	require.NoError(err)
 	secondDataDir, err = filepath.EvalSymlinks(secondDataDir)
 	require.NoError(err)
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	firstConfigPath := filepath.Join(root, "first.toml")
 	secondConfigPath := filepath.Join(root, "second.toml")
 	writeMinimalConfig(t, firstConfigPath, firstDataDir, reserveFreePort(t))
@@ -1135,7 +1307,7 @@ func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.
 
 	cleanupDaemonRecords(t, store)
 
-	_, stderr, err := runDaemonLifecycle(bin, "start", "--config", secondConfigPath)
+	_, stderr, err := runDaemonLifecycle(env, bin, "start", "--config", secondConfigPath)
 	require.NoError(err, stderr)
 	second, _, found, err := daemonruntime.FindVerified(t.Context(), store, secondDataDir)
 	require.NoError(err)
@@ -1144,7 +1316,7 @@ func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.
 	_, err = store.Write(second)
 	require.NoError(err)
 
-	_, stderr, err = runDaemonLifecycle(bin, "restart", "--config", firstConfigPath)
+	_, stderr, err = runDaemonLifecycle(env, bin, "restart", "--config", firstConfigPath)
 	require.Error(err)
 	assert.Contains(stderr, "no authoritative match")
 	assert.True(daemon.ProcessAlive(second.PID))
@@ -1155,9 +1327,10 @@ func TestDaemonRestartRejectsForgedConfigRedirectToAnotherRuntimeE2E(t *testing.
 }
 
 func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1170,7 +1343,7 @@ func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
 	require.NoError(err)
 	secondDataDir, err = filepath.EvalSymlinks(secondDataDir)
 	require.NoError(err)
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	firstConfigPath := filepath.Join(root, "first.toml")
 	secondConfigPath := filepath.Join(root, "second.toml")
 	writeMinimalConfig(t, firstConfigPath, firstDataDir, reserveFreePort(t))
@@ -1179,14 +1352,14 @@ func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
 
 	cleanupDaemonRecords(t, store)
 
-	_, stderr, err := runDaemonLifecycle(bin, "start", "--config", firstConfigPath)
+	_, stderr, err := runDaemonLifecycle(env, bin, "start", "--config", firstConfigPath)
 	require.NoError(err, stderr)
-	_, stderr, err = runDaemonLifecycle(bin, "start", "--config", secondConfigPath)
+	_, stderr, err = runDaemonLifecycle(env, bin, "start", "--config", secondConfigPath)
 	require.NoError(err, stderr)
 	first := makeRuntimeLegacy(t, store, firstDataDir)
 	second := makeRuntimeLegacy(t, store, secondDataDir)
 
-	_, stderr, err = runDaemonLifecycle(bin, "restart", "--config", firstConfigPath)
+	_, stderr, err = runDaemonLifecycle(env, bin, "restart", "--config", firstConfigPath)
 	require.NoError(err, stderr)
 	replacement, _, found, err := daemonruntime.FindVerified(
 		t.Context(), store, firstDataDir,
@@ -1203,9 +1376,10 @@ func TestDaemonRestartIgnoresUnrelatedLegacyRuntimeE2E(t *testing.T) {
 // startup leaves the caller waiting out the whole start deadline and reporting
 // only a context deadline instead of why the daemon died.
 func TestDaemonStartReportsChildStartupFailureE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	fixture := newDaemonLifecycleFixture(t, buildForge(t))
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
 	occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(err)
 	t.Cleanup(func() { _ = occupied.Close() })
@@ -1220,9 +1394,10 @@ func TestDaemonStartReportsChildStartupFailureE2E(t *testing.T) {
 }
 
 func TestDaemonRestartRejectsMovedLegacyRuntimeE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	firstDataDir := filepath.Join(root, "first-data")
 	secondDataDir := filepath.Join(root, "second-data")
@@ -1235,19 +1410,19 @@ func TestDaemonRestartRejectsMovedLegacyRuntimeE2E(t *testing.T) {
 	require.NoError(err)
 	secondDataDir, err = filepath.EvalSymlinks(secondDataDir)
 	require.NoError(err)
-	t.Setenv("KENN_FORGE_HOME", runtimeDir)
+	env := programEnv(t, runtimeDir)
 	configPath := filepath.Join(runtimeDir, "config.toml")
 	writeMinimalConfig(t, configPath, firstDataDir, reserveFreePort(t))
 	store := daemon.RuntimeStore{Dir: runtimeDir}
 
 	cleanupDaemonRecords(t, store)
 
-	_, stderr, err := runDaemonLifecycle(bin, "start", "--config", configPath)
+	_, stderr, err := runDaemonLifecycle(env, bin, "start", "--config", configPath)
 	require.NoError(err, stderr)
 	first := makeRuntimeLegacy(t, store, firstDataDir)
 
 	writeMinimalConfig(t, configPath, secondDataDir, reserveFreePort(t))
-	_, stderr, err = runDaemonLifecycle(bin, "restart", "--config", configPath)
+	_, stderr, err = runDaemonLifecycle(env, bin, "restart", "--config", configPath)
 	require.Error(err)
 	assert.Contains(stderr, "stop it before changing data_dir")
 	assert.True(daemon.ProcessAlive(first.PID))
@@ -1258,9 +1433,10 @@ func TestDaemonRestartRejectsMovedLegacyRuntimeE2E(t *testing.T) {
 }
 
 func TestDetachedServeRejectsChangedDataDirectoryE2E(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "configured-data")
 	expectedDataDir := filepath.Join(root, "locked-data")
@@ -1274,8 +1450,8 @@ func TestDetachedServeRejectsChangedDataDirectoryE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cmd := procutil.CommandContext(ctx, bin, "serve", "--config", cfgPath)
-	cmd.Env = append(
-		os.Environ(),
+	cmd.Env = programEnv(
+		t, filepath.Join(root, "home"),
 		"KENN_FORGE_EXPECTED_DATA_DIR="+expectedDataDir,
 	)
 	var stderr bytes.Buffer
@@ -1287,17 +1463,28 @@ func TestDetachedServeRejectsChangedDataDirectoryE2E(t *testing.T) {
 	assert.Contains(stderr.String(), "background launch expected data_dir")
 }
 
-// reserveFreePort opens a listener on 127.0.0.1:0, closes it, and
-// returns the port the kernel assigned. The window between Close and
-// the subprocess's own Listen is wide in theory but is the same idiom
-// used elsewhere in the repo for "pick me a free port".
+var nextTestPort atomic.Uint32
+
+// reserveFreePort returns a loopback port no other caller in this process
+// gets. It picks below the ranges Linux, macOS and Windows use for port 0 and
+// for outgoing connections, so nothing else running in parallel takes the port
+// before the launched program listens on it.
 func reserveFreePort(t *testing.T) int {
 	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	require.NoError(t, ln.Close())
-	return port
+	const first, count = 20000, 12000
+	for range count { //nolint:kennlint // benchtest: port search, stops at the first free one
+		port := first + (os.Getpid()*61+int(nextTestPort.Add(1)))%count
+		ln, err := (&net.ListenConfig{}).Listen(
+			t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		)
+		if err != nil {
+			continue
+		}
+		require.NoError(t, ln.Close())
+		return port
+	}
+	require.FailNow(t, "no free loopback port")
+	return 0
 }
 
 // writeMinimalConfig writes a config that binds to the chosen port
@@ -1312,7 +1499,6 @@ func writeMinimalConfigWithBasePath(
 	t *testing.T, configPath, dataDir string, port int, basePath string,
 ) {
 	t.Helper()
-	installFailingGitHubCLI(t)
 	basePathConfig := ""
 	if basePath != "" {
 		basePathConfig = fmt.Sprintf("base_path = %q\n", basePath)
@@ -1332,7 +1518,10 @@ time_range = "7d"
 	require.NoError(t, os.WriteFile(configPath, []byte(body), 0o600))
 }
 
-func installFailingGitHubCLI(t *testing.T) {
+const lockE2ETokenEnv = "KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E"
+
+// failingGitHubCLIPath returns a PATH whose gh always fails.
+func failingGitHubCLIPath(t *testing.T) string {
 	t.Helper()
 	binDir := t.TempDir()
 	ghName := "gh"
@@ -1344,15 +1533,36 @@ func installFailingGitHubCLI(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(binDir, ghName), []byte(ghBody), 0o700,
 	))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E", "")
+	return binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+// installFailingGitHubCLI is for tests that run the server in this process.
+func installFailingGitHubCLI(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", failingGitHubCLIPath(t))
+	t.Setenv(lockE2ETokenEnv, "")
+}
+
+// programEnv returns the environment for a launched kenn-forge with its own
+// KENN_FORGE_HOME and no GitHub login. Passing it to each command, instead of
+// changing this process's environment, lets these tests run in parallel.
+func programEnv(t *testing.T, home string, extra ...string) []string {
+	t.Helper()
+	return append(append(os.Environ(),
+		"KENN_FORGE_HOME="+home,
+		"KENN_FORGE_LOG_LEVEL=warn",
+		"PATH="+failingGitHubCLIPath(t),
+		lockE2ETokenEnv+"=",
+	), extra...)
 }
 
 func TestStartupLockCollisionAndStatus(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	canonicalDataDir, err := filepath.EvalSymlinks(dataDir)
@@ -1374,6 +1584,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 	// `kenn-forge daemon status` while the lock is held before WriteMetadata:
 	// reports running, but metadata is unavailable.
 	startupStatusCmd := procutil.Command(bin, "daemon", "status", "--config", cfgPath)
+	startupStatusCmd.Env = env
 	var startupStatusOut bytes.Buffer
 	startupStatusCmd.Stdout = &startupStatusOut
 	startupStatusCmd.Stderr = os.Stderr
@@ -1384,6 +1595,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 
 	// `kenn-forge daemon status --json`: same lock-held/missing-metadata state.
 	startupJSONCmd := procutil.Command(bin, "daemon", "status", "--json", "--config", cfgPath)
+	startupJSONCmd.Env = env
 	var startupJSONOut bytes.Buffer
 	startupJSONCmd.Stdout = &startupJSONOut
 	startupJSONCmd.Stderr = os.Stderr
@@ -1402,12 +1614,9 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 	// leaves the metadata file behind. Send SIGTERM explicitly when we
 	// want a graceful shutdown.
 	first := procutil.Command(bin, "serve", "--config", cfgPath)
+	first.Env = env
 	first.Stdout = os.Stderr
 	first.Stderr = os.Stderr
-	first.Env = append(os.Environ(),
-		"KENN_FORGE_LOG_LEVEL=warn",
-		"KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E=",
-	)
 	require.NoError(first.Start())
 	firstStopped := false
 	t.Cleanup(func() {
@@ -1424,6 +1633,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 	// Second subprocess against the same data_dir + port. Should exit 1
 	// with the banner on stderr.
 	second := procutil.Command(bin, "serve", "--config", cfgPath)
+	second.Env = env
 	var stderr bytes.Buffer
 	second.Stderr = &stderr
 	err = second.Run()
@@ -1439,6 +1649,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 	// `kenn-forge daemon status` against the same config: reports running with
 	// metadata.
 	statusCmd := procutil.Command(bin, "daemon", "status", "--config", cfgPath)
+	statusCmd.Env = env
 	var statusOut bytes.Buffer
 	statusCmd.Stdout = &statusOut
 	statusCmd.Stderr = os.Stderr
@@ -1450,6 +1661,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 
 	// `kenn-forge daemon status --json`: same data, JSON shape.
 	jsonCmd := procutil.Command(bin, "daemon", "status", "--json", "--config", cfgPath)
+	jsonCmd.Env = env
 	var jsonOut bytes.Buffer
 	jsonCmd.Stdout = &jsonOut
 	jsonCmd.Stderr = os.Stderr
@@ -1470,6 +1682,7 @@ func TestStartupLockCollisionAndStatus(t *testing.T) {
 
 	// `kenn-forge daemon status` now reports not-running.
 	statusCmd2 := procutil.Command(bin, "daemon", "status", "--config", cfgPath)
+	statusCmd2.Env = env
 	var statusOut2 bytes.Buffer
 	statusCmd2.Stdout = &statusOut2
 	statusCmd2.Stderr = os.Stderr

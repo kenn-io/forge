@@ -60,7 +60,11 @@ type Repository struct {
 	Ref         RepoRef
 	Description string
 	// Private is nil when the provider did not report privacy.
-	Private        *bool
+	Private *bool
+	// Both GitHub repository converters leave Fork and Empty unset.
+	// The import list reads these fields directly from the GitHub response.
+	Fork           bool
+	Empty          bool
 	Archived       bool
 	Features       RepositoryFeatures
 	MergeSettings  *RepositoryMergeSettings
@@ -95,6 +99,7 @@ type RepositoryMergeSettings struct {
 }
 
 type MergeRequest struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -131,15 +136,17 @@ type MergeRequest struct {
 	MergeCommitSHA string
 	CommentCount   int
 	ReviewDecision string
-	CIStatus       string
-	MergeableState string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	LastActivityAt time.Time
-	MergedAt       *time.Time
-	MergedBy       string
-	ClosedAt       *time.Time
-	Labels         []Label
+	// ReviewDecisionUnknown is true when the reviews weren't read.
+	ReviewDecisionUnknown bool
+	CIStatus              string
+	MergeableState        string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	LastActivityAt        time.Time
+	MergedAt              *time.Time
+	MergedBy              string
+	ClosedAt              *time.Time
+	Labels                []Label
 	// Assignees and RequestedReviewers carry usernames. nil means the
 	// provider response did not include the field (unknown), while an
 	// empty non-nil slice means the provider reported none. Persistence
@@ -147,6 +154,7 @@ type MergeRequest struct {
 	// responses never wipe synced data.
 	Assignees          []string
 	RequestedReviewers []string
+	RequestedTeams     []string // Team slugs use the same nil and empty semantics.
 
 	// AutoMergeEnabled reports that the provider will merge the pull request
 	// itself once its requirements pass (GitHub auto-merge).
@@ -157,6 +165,7 @@ type MergeRequest struct {
 }
 
 type Issue struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -190,6 +199,7 @@ type Label struct {
 }
 
 type MergeRequestEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -212,6 +222,7 @@ type MergeRequestEvent struct {
 }
 
 type IssueEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	PlatformID         int64
 	PlatformExternalID string
@@ -387,6 +398,7 @@ func (e *DiffReviewPublishPartialError) Unwrap() error {
 }
 
 type MergeRequestReviewThread struct {
+	BitbucketNames     map[string]string `json:"-"`
 	Repo               RepoRef
 	MergeRequestNumber int
 	ProviderThreadID   string

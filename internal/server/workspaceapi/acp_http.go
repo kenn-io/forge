@@ -138,6 +138,9 @@ func (s *Handler) getWorkspaceChat(ctx context.Context, input *getWorkspaceChatI
 	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, httpapi.Internal("decode chat: " + err.Error())
 	}
+	if state.AgentExit != "" {
+		return &getWorkspaceChatOutput{Body: WorkspaceChat{Exited: true}}, nil
+	}
 	return &getWorkspaceChatOutput{Body: newWorkspaceChat(state)}, nil
 }
 

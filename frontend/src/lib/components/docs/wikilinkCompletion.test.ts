@@ -68,6 +68,14 @@ describe("buildWikilinkCompletionSource", () => {
     expect(labels).toContain("Projects/Alpha");
   });
 
+  test("matches accented and plain spellings in both directions", () => {
+    const spellings = buildFolderIndex(dir("", "", [file("Müller.md"), file("Muller.md")]));
+    for (const query of ["muller", "Müller"]) {
+      const result = buildWikilinkCompletionSource(() => spellings)(makeContext(`[[${query}`));
+      expect(result!.options.map((o) => o.label).sort()).toEqual(["Muller", "Müller"]);
+    }
+  });
+
   test("returns null when the line lacks `[[`", () => {
     expect(source(makeContext("plain text"))).toBeNull();
   });

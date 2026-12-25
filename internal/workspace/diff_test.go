@@ -146,6 +146,7 @@ func TestReadUntrackedFileContentRejectsIntermediateSymlink(t *testing.T) { //no
 }
 
 func TestWorktreeDiffFilesAgainstHead(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -172,6 +173,7 @@ func TestWorktreeDiffFilesAgainstHead(t *testing.T) {
 }
 
 func TestWorktreeDiffFilesHidesWhitespaceOnlyChanges(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -193,6 +195,7 @@ func TestWorktreeDiffFilesHidesWhitespaceOnlyChanges(t *testing.T) {
 }
 
 func TestWorktreeDiffFilesHidesWhitespaceOnlyUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -218,6 +221,7 @@ func TestWorktreeDiffFilesHidesWhitespaceOnlyUntrackedFiles(t *testing.T) {
 }
 
 func TestWorktreeDiffFilesMarksGeneratedFiles(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -251,6 +255,7 @@ func TestWorktreeDiffFilesMarksGeneratedFiles(t *testing.T) {
 }
 
 func TestWorktreeDiffIgnoresExternalDiffConfig(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -258,10 +263,9 @@ func TestWorktreeDiffIgnoresExternalDiffConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "external-diff.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
-		0o755,
 	))
 	runWorkspaceTestGit(t, work, "config", "diff.external", script)
 	require.NoError(os.WriteFile(
@@ -280,6 +284,7 @@ func TestWorktreeDiffIgnoresExternalDiffConfig(t *testing.T) {
 }
 
 func TestWorktreeDiffIgnoresTextconvConfig(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -287,10 +292,9 @@ func TestWorktreeDiffIgnoresTextconvConfig(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := filepath.Join(scriptDir, "textconv.sh")
 	marker := filepath.Join(scriptDir, "marker")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		script,
 		[]byte("#!/bin/sh\nprintf ran > \"$(dirname \"$0\")/marker\"\nexit 42\n"),
-		0o755,
 	))
 	runWorkspaceTestGit(t, work, "config", "diff.demo.textconv", script)
 	require.NoError(os.WriteFile(
@@ -381,6 +385,7 @@ func TestWorktreeDiffIgnoresSubmoduleFormatConfig(t *testing.T) {
 }
 
 func TestWorktreeFileDiffAgainstHeadScopesPatchToOnePath(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -410,6 +415,7 @@ func TestWorktreeFileDiffAgainstHeadScopesPatchToOnePath(t *testing.T) {
 }
 
 func TestWorktreeFileDiffAgainstHeadBuildsPatchForUntrackedPath(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -445,6 +451,7 @@ func TestWorktreeFileDiffAgainstHeadBuildsPatchForUntrackedPath(t *testing.T) {
 }
 
 func TestWorktreeDiffAgainstPushedBranchIncludesLocalCommitsAndDirtyChanges(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -475,6 +482,7 @@ func TestWorktreeDiffAgainstPushedBranchIncludesLocalCommitsAndDirtyChanges(t *t
 }
 
 func TestWorktreeDiffWhitespaceOnlyCountBetweenUsesRangeRefs(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	baseSHA := strings.TrimSpace(
@@ -504,6 +512,7 @@ func TestWorktreeDiffWhitespaceOnlyCountBetweenUsesRangeRefs(t *testing.T) {
 }
 
 func TestWorktreeDiffAgainstMergeTargetUsesMergeBase(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -548,6 +557,7 @@ func TestWorktreeDiffAgainstMergeTargetUsesMergeBase(t *testing.T) {
 }
 
 func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
@@ -569,6 +579,7 @@ func TestWorktreeDiffAgainstPushedBranchWithoutTrackingBranch(t *testing.T) {
 }
 
 func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	root := gitfixture.ScratchDir(t)
@@ -608,6 +619,7 @@ func TestWorktreeDiffAgainstBranchStartOnLocalRepository(t *testing.T) {
 }
 
 func TestWorktreeDiffRendersUntrackedSymlinkTarget(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	root := t.TempDir()
@@ -645,6 +657,7 @@ func TestWorktreeDiffRendersUntrackedSymlinkTarget(t *testing.T) {
 }
 
 func TestOpenRegularUntrackedFileRejectsSymlinks(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	root := t.TempDir()
 	secret := filepath.Join(root, "secret.txt")
@@ -670,6 +683,7 @@ func requireSymlink(t *testing.T, oldname string, newname string) {
 }
 
 func TestWorktreeDiffMarksLargeUntrackedFileBinary(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)

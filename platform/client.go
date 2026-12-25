@@ -77,6 +77,9 @@ type MarkdownMediaReader interface {
 	OpenMarkdownMedia(ctx context.Context, ref RepoRef, sourceURL, byteRange string) (MarkdownMedia, error)
 }
 
+// MergeRequestEventLoader loads the timeline for one pull request snapshot.
+type MergeRequestEventLoader func(context.Context) (events []MergeRequestEvent, requestedReviewers []string, err error)
+
 type MergeRequestReader interface {
 	ListOpenMergeRequests(ctx context.Context, ref RepoRef) ([]MergeRequest, error)
 	GetMergeRequest(ctx context.Context, ref RepoRef, number int) (MergeRequest, error)
@@ -458,6 +461,10 @@ type MergeRequestContentMutator interface {
 		number int,
 		title *string,
 		body *string,
+		// expectedBody is the description body was edited from. A provider whose
+		// write carries a version it reads first returns stale_state when the
+		// description it read differs, along with the merge request it read.
+		expectedBody *string,
 	) (MergeRequest, error)
 }
 

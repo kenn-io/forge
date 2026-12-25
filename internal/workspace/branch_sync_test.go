@@ -29,6 +29,7 @@ func branchSyncTestManager(t *testing.T) *Manager {
 }
 
 func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
+	t.Parallel()
 	base := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(base), "remote.git")
 	clones := gitclone.New(t.TempDir(), nil)
@@ -70,6 +71,7 @@ func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
 }
 
 func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
@@ -93,15 +95,15 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 }
 
 func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	marker := filepath.Join(filepath.Dir(work), "pre-push-ran")
 	hook := filepath.Join(work, ".git", "hooks", "pre-push")
-	require.NoError(os.WriteFile(
+	require.NoError(writeExecutable(
 		hook,
 		[]byte("#!/bin/sh\nprintf ran > "+marker+"\n"),
-		0o755,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("ahead\n"), 0o644,
@@ -134,13 +136,13 @@ func TestPushWorktreeBranchCreatesMissingRemoteBranch(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	require.NoError(err)
 	fakeDir := t.TempDir()
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 if [ "${1:-}" = "ls-remote" ]; then
 	echo "remote: informational diagnostic" >&2
 fi
 exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -157,6 +159,7 @@ exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
 }
 
 func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -179,6 +182,7 @@ func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.
 }
 
 func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("local\n"), 0o644))
@@ -211,6 +215,7 @@ func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
 }
 
 func TestPullWorktreeBranchFastForwardsBehindBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -420,12 +425,12 @@ func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
 		realGit, err := exec.LookPath("git")
 		require.NoError(err)
 		fakeDir := t.TempDir()
-		require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+		require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 "${KENN_FORGE_TEST_REAL_GIT:?}" "$@" || exit
 if [ "${1:-}" = "-C" ] && [ "${3:-}" = "status" ]; then
 	"$KENN_FORGE_TEST_REAL_GIT" -C "$2" checkout --quiet backup
 fi
-`), 0o755))
+`)))
 		t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 		t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -553,6 +558,7 @@ fi
 }
 
 func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -581,6 +587,7 @@ func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
 }
 
 func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	runWorkspaceTestGit(t, work, "config", "branch.feature.remote", ".")
 
@@ -594,6 +601,7 @@ func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
 }
 
 func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -636,6 +644,7 @@ func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
 }
 
 func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -670,6 +679,7 @@ func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
 }
 
 func TestPullWorktreeBranchRejectsDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -706,7 +716,7 @@ func TestPushWorktreeBranchUsesAuthenticatedRunnerAndMutationAuth(t *testing.T) 
 	require.NoError(err)
 	fakeDir := t.TempDir()
 	capturePath := filepath.Join(fakeDir, "credentials.txt")
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(writeExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 `+gitfake.CredentialHelperRunner+`
 real="${KENN_FORGE_TEST_REAL_GIT:?}"
@@ -741,7 +751,7 @@ push|fetch|ls-remote)
 	;;
 esac
 exec "$real" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("KENN_FORGE_TEST_GIT_CAPTURE", capturePath)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -788,6 +798,7 @@ exec "$real" "$@"
 }
 
 func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	spec := launchSpecForTest()
@@ -817,6 +828,7 @@ func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
 }
 
 func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -874,6 +886,7 @@ func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
 }
 
 func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -909,6 +922,7 @@ func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
 }
 
 func TestDirtyFilesKeepsFullPaths(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	// Unstaged edit: porcelain prints " M path" with a leading space.

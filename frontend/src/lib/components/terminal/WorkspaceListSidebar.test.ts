@@ -3760,6 +3760,51 @@ describe("WorkspaceListSidebar", () => {
     expect(screen.queryByText("Local workspace")).toBeNull();
   });
 
+  it("keeps a deleted workspace out of a list the server built before the delete finished", async () => {
+    const doomed = workspaceFixture({
+      id: "ws-doomed",
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+      number: 42,
+      title: "Doomed workspace",
+    });
+    const kept = { ...doomed, id: "ws-kept", mr_title: "Kept workspace" };
+    const staleList = deferred<{ data: { workspaces: (typeof doomed)[] } }>();
+    const deletion = deferred<{ response: { ok: boolean; status: number } }>();
+    mockGet.mockResolvedValue({ data: { workspaces: [doomed, kept] } });
+    mockDelete.mockReturnValue(deletion.promise);
+    render(WorkspaceListSidebar, { props: { selectedId: "" } });
+    await screen.findByText("Doomed workspace");
+
+    mockGet.mockClear();
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/workspaces/local-only-commits") return Promise.resolve({ data: { count: 0 } });
+      return path === "/snapshot" ? staleList.promise : new Promise(() => {});
+    });
+    await fireEvent.contextMenu(screen.getByText("Doomed workspace").closest(".ws-row")!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
+    const confirmation = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    await fireEvent.click(within(confirmation).getByRole("button", { name: "Delete workspace" }));
+    emitWorkspaceStatus();
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/snapshot", expect.anything()));
+    deletion.resolve({ response: { ok: true, status: 204 } });
+    await waitFor(() => expect(screen.queryByText("Doomed workspace")).toBeNull());
+
+    staleList.resolve({
+      data: {
+        workspaces: [
+          { ...doomed, status: "deleting" },
+          { ...kept, mr_title: "Kept workspace, refreshed" },
+        ],
+      },
+    });
+
+    expect(await screen.findByText("Kept workspace, refreshed")).toBeTruthy();
+    expect(screen.queryByText("Doomed workspace")).toBeNull();
+  });
+
   it("keeps a workspace when context menu deletion is cancelled in-app", async () => {
     vi.stubGlobal(
       "confirm",

@@ -3,6 +3,8 @@ package db
 import (
 	"slices"
 	"strings"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // SearchTeam identifies a GitHub team (@org/team) or bare handle (@org / @user)
@@ -223,17 +225,13 @@ func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr stri
 	return "(" + strings.Join(conds, " AND ") + ")", args
 }
 
-// Matches reports whether the fields satisfy the query, comparing each term
-// case-insensitively as a substring of any single field.
+// Matches reports whether the fields satisfy the query, looking for each term
+// in any single field by the same rule as searchTermSQL.
 func (q SearchQuery) Matches(fields ...string) bool {
-	lowered := make([]string, len(fields))
-	for i, field := range fields {
-		lowered[i] = strings.ToLower(field)
-	}
 	containsTerm := func(term string) bool {
-		term = strings.ToLower(term)
-		return slices.ContainsFunc(lowered, func(field string) bool {
-			return strings.Contains(field, term)
+		term = textmatch.Fold(term)
+		return slices.ContainsFunc(fields, func(field string) bool {
+			return strings.Contains(textmatch.Fold(field), term)
 		})
 	}
 	for _, term := range q.Include {
@@ -249,29 +247,25 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // sqlCondition ANDs termCondition once per term, wrapping excluded terms in
 // NOT COALESCE(..., 0) so NULL columns never hide rows from a negated search.
-// termCondition must contain argsPerTerm "LIKE ?" comparisons, each bound to
-// the escaped term's LIKE pattern built by pattern. sqlCondition adds the
-// matching ESCAPE clause, so terms match literally as in Matches.
-func (q SearchQuery) sqlCondition(termCondition string, argsPerTerm int, pattern func(string) string) (string, []any) {
+// termCondition must pass argsPerTerm expressions in all to contains.
+func (q SearchQuery) sqlCondition(termCondition func(contains textContains) string, argsPerTerm int) (string, []any) {
 	if q.Empty() {
 		return "", nil
 	}
-	termCondition = strings.ReplaceAll(termCondition, "LIKE ?", `LIKE ? ESCAPE '\'`)
 	conds := make([]string, 0, len(q.Include)+len(q.Exclude))
 	args := make([]any, 0, (len(q.Include)+len(q.Exclude))*argsPerTerm)
-	appendArgs := func(term string) {
-		like := pattern(likeEscaper.Replace(term))
+	conditionFor := func(term string) string {
+		contains, value := searchTermSQL(term)
 		for range argsPerTerm {
-			args = append(args, like)
+			args = append(args, value)
 		}
+		return termCondition(contains)
 	}
 	for _, term := range q.Include {
-		conds = append(conds, "("+termCondition+")")
-		appendArgs(term)
+		conds = append(conds, "("+conditionFor(term)+")")
 	}
 	for _, term := range q.Exclude {
-		conds = append(conds, "NOT COALESCE(("+termCondition+"), 0)")
-		appendArgs(term)
+		conds = append(conds, "NOT COALESCE(("+conditionFor(term)+"), 0)")
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", args
 }

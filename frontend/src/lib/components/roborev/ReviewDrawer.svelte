@@ -4,7 +4,9 @@
     Button,
     FitStages,
     IconButton,
+    LoadError,
   } from "@kenn-io/kit-ui";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import BanIcon from "@lucide/svelte/icons/ban";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -18,9 +20,11 @@
   import LogViewer from "./LogViewer.svelte";
   import PromptViewer from "./PromptViewer.svelte";
   import {
+    isActiveStatus,
     isPanelParent,
     isTerminalStatus,
     panelReviewHeader,
+    selectedReviewJob,
   } from "../../utils/roborev-panel.js";
   import {
     parseTokenUsage,
@@ -36,16 +40,7 @@
 
   const stores = getStores();
 
-  // Prefer the live table row (updated by SSE/mutations).
-  // Fall back to the review store's fetched job for
-  // off-page deep links where the job isn't in the table.
-  const selectedJob = $derived(
-    stores.roborevJobs?.getVisibleJobs().find(
-      (j) =>
-        j.id ===
-        stores.roborevJobs?.getSelectedJobId(),
-    ) ?? stores.roborevReview?.getSelectedJob(),
-  );
+  const selectedJob = $derived(selectedReviewJob(stores));
 
   const isOpen = $derived(
     stores.roborevJobs?.getSelectedJobId() !== undefined,
@@ -56,7 +51,7 @@
   }
 
   function shortRef(ref: string): string {
-    if (ref.length > 10) return ref.slice(0, 8);
+    if (ref.length > 10) return truncate(ref, 9).slice(0, -1) || "…";
     return ref;
   }
 
@@ -88,10 +83,9 @@
     }
   }
 
-  const canCancel = $derived(
-    selectedJob?.status === "queued" ||
-      selectedJob?.status === "running",
-  );
+  const canCancel = $derived(isActiveStatus(selectedJob?.status));
+
+  const loadFailure = $derived(stores.roborevReview?.getError());
 
   const hasReview = $derived(
     stores.roborevReview?.getReview() != null,
@@ -289,6 +283,11 @@
         <LogViewer
           jobId={selectedJob.id}
           jobStatus={selectedJob.status}
+        />
+      {:else if loadFailure}
+        <LoadError
+          {...loadFailure}
+          onretry={() => stores.roborevReview?.retryLoad()}
         />
       {/if}
     {:else if activeTab === "prompt"}

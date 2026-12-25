@@ -294,6 +294,8 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(SessionStatusParked, parked.Status, "losing the shared agent parks its chats")
 	assert.False(manager.Exited(chats["bravo"].Key))
+	saved := savedACPSession(t, manager, parked.Key)
+	assert.Contains(saved.State.AgentExit, "signal: killed")
 
 	bravo := chats["bravo"]
 	require.Eventually(t, func() bool {
@@ -751,6 +753,43 @@ func TestACPHostDisconnectKeepsAReloadedSession(t *testing.T) {
 	host.disconnect(owners[0])
 	assert.Same(t, owners[1], host.sessions["s1"], "the reloaded session keeps its new route")
 	assert.Empty(t, toAgent.String(), "the session is neither cancelled nor closed")
+}
+
+// A chat that stopped reading holds up neither the other chats' exit notice
+// nor the closing of their connections.
+func TestACPHostAgentExitSkipsAChatThatStoppedReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &acpHost{owners: make(map[*acpHostOwner]struct{})}
+		stuckChat, stuckHost := net.Pipe()
+		healthyChat, healthyHost := net.Pipe()
+		host.owners[&acpHostOwner{conn: stuckHost}] = struct{}{}
+		host.owners[&acpHostOwner{conn: healthyHost}] = struct{}{}
+		received := make(chan string, 1)
+		go func() {
+			data, _ := io.ReadAll(healthyChat)
+			received <- string(data)
+		}()
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			host.agentExited("exit status 1")
+		}()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case <-exited:
+		default:
+			assert.Fail(t, "the exit notice is still blocked on the chat that stopped reading")
+			// Unblock it so the bubble can end.
+			_ = stuckChat.Close()
+			<-exited
+		}
+		_, err := stuckHost.Write([]byte("x"))
+		require.ErrorIs(t, err, io.ErrClosedPipe, "the stuck chat's connection closes")
+		assert.Contains(t, <-received, "exit status 1", "the healthy chat gets its notice and then EOF")
+		_ = stuckChat.Close()
+	})
 }
 
 // An agent's configured environment reaches its process over Forge's

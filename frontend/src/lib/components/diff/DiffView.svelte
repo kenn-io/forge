@@ -6,10 +6,12 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import { getStores } from "../../context.js";
-  import type { DiffScrollTarget } from "../../stores/diff.svelte.js";
+  import { repositoryDownloadingMessage, type DiffScrollTarget } from "../../stores/diff.svelte.js";
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import type { ReviewThread } from "./review-thread-context.js";
   import { providerItemKey } from "../../stores/provider-key.js";
+  import { registerCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
+  import type { CheatsheetEntry } from "../../stores/keyboard/types.js";
   import ErrorShown from "../shared/ErrorShown.svelte";
 
   const stores = getStores();
@@ -39,6 +41,7 @@
     provider: string;
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
@@ -70,6 +73,7 @@
     provider,
     repositoryKey,
     platformHost,
+    itemURL,
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
@@ -331,15 +335,26 @@
     return null;
   }
 
+  function lineTargetElement(target: DiffScrollTarget): HTMLElement | null {
+    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
+    return queryDiffElement(
+      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
+    );
+  }
+
+  // A comment Pierre holds but hasn't slotted into a drawn line has no box.
+  function draftCommentElement(id: string): HTMLElement | null {
+    const el = queryDiffElement(`[data-draft-comment-id="${CSS.escape(id)}"]`);
+    return el && el.getClientRects().length > 0 ? el : null;
+  }
+
   function scrollToTarget(target: DiffScrollTarget): boolean {
     if (!diffArea) return false;
     if (target.line == null) return scrollToFile(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) {
+    const commentEl = target.draftCommentID === undefined ? null : draftCommentElement(target.draftCommentID);
+    const targetEl = commentEl ?? lineTargetElement(target);
+    if (!targetEl) {
       // Lines far from the viewport are not drawn; scroll to where this one will be.
       const file = diffFileElement(target.path);
       const lineTop = file ? diffVirtualizer?.lineTop(file, target.line, target.side) : undefined;
@@ -351,13 +366,15 @@
       return false;
     }
 
-    scrollWithinDiffArea(lineEl, 72);
-    lineEl.focus({ preventScroll: true });
-    lineEl.dispatchEvent(new CustomEvent("diff-line-reached", {
+    scrollWithinDiffArea(targetEl, 72);
+    targetEl.dispatchEvent(new CustomEvent("diff-line-reached", {
       bubbles: true,
       composed: true,
       detail: { line: target.line, side: target.side ?? "right" },
     }));
+    // Its line is on screen, but the draft comment itself is still to come.
+    if (target.draftCommentID !== undefined && !commentEl) return false;
+    targetEl.focus({ preventScroll: true });
     return true;
   }
 
@@ -402,14 +419,13 @@
     if (!diffArea) return false;
     if (target.line == null) return isFileVisible(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) return false;
+    const targetEl = target.draftCommentID === undefined
+      ? lineTargetElement(target)
+      : draftCommentElement(target.draftCommentID);
+    if (!targetEl) return false;
 
     const areaRect = diffArea.getBoundingClientRect();
-    const elRect = lineEl.getBoundingClientRect();
+    const elRect = targetEl.getBoundingClientRect();
     return areaRect.height > 0 &&
       elRect.height > 0 &&
       elRect.bottom > areaRect.top &&
@@ -424,25 +440,17 @@
     const shell = el.querySelector(".kit-pierre-diff__shell");
     if (shell?.getAttribute("aria-busy") === "true") return false;
     const host = el.querySelector<HTMLElement>(".kit-pierre-diff__container");
-    return !host || host.shadowRoot?.querySelector("pre[data-diff]") != null;
+    return host ? host.shadowRoot?.querySelector("pre[data-diff]") != null : !el.querySelector(".text-diff");
   }
 
+  // Where no text diff is drawn, the jump ends at the file.
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
-    if (!diffArea) return;
-    const el = queryDiffElement(
-      `[data-draft-comment-id="${CSS.escape(comment.id)}"]`,
-    );
-    // A comment on an undrawn line has no box yet, so jump to its line.
-    if (!el || el.getClientRects().length === 0) {
-      diffStore.requestScrollToLine(comment.path, comment.line, reviewSideFromValue(comment.side));
-      return;
-    }
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - 72;
-    wakeDiffVirtualizer();
-    el.focus({ preventScroll: true });
-    finishProgrammaticScroll();
+    const side = reviewSideFromValue(comment.side);
+    const drawable = draftCommentElement(comment.id) !== null ||
+      diffStore.isFileCollapsed(owner, name, number, comment.path) ||
+      diffFileElement(comment.path)?.querySelector(".text-diff") != null;
+    if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
+    else diffStore.requestScrollToFile(comment.path);
   }
 
   function wakeDiffVirtualizer(): void {
@@ -520,8 +528,8 @@
         visibleFrames = 0;
         // After a failed file load the line is never drawn.
         if (openedHiddenLines && diffFileElement(target.path)?.querySelector(".kit-pierre-diff__context-error")) break;
-        // Line 0 is a whole-file comment, which sits under no bar.
-        if (target.line && openedHiddenLines !== "line") {
+        // Line 0 is a whole-file comment, which sits under no bar, and a drawn line only awaits its draft.
+        if (target.line && openedHiddenLines !== "line" && !lineTargetElement(target)) {
           openedHiddenLines = openHiddenLines(target.path, target.line, target.side, openedHiddenLines === "file");
         }
         continue;
@@ -564,7 +572,8 @@
     return !!left &&
       left.path === right.path &&
       left.line === right.line &&
-      left.side === right.side;
+      left.side === right.side &&
+      left.draftCommentID === right.draftCommentID;
   }
 
   function normalizeScrollTarget(
@@ -659,6 +668,7 @@
   function handleKeydown(e: KeyboardEvent): void {
     if (handlePageKeydown(e)) return;
     if (isTextEntryTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     if (e.key === "j" || e.key === "k") {
       if (!diff || navigationFiles.length === 0) return;
@@ -676,7 +686,6 @@
     }
 
     if (e.key === "[" || e.key === "]") {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       if (e.key === "[") {
         diffStore.stepPrev();
@@ -705,8 +714,19 @@
 
   $effect(() => {
     if (!keyboardActive) return;
+    const entry = (id: string, label: string, key: string): CheatsheetEntry =>
+      ({ id: `diff-view.${id}`, label, binding: { key }, scope: "detail-pr" });
+    // A single commit's diff (number 0) has no commits to step through.
+    const unregister = registerCheatsheetEntries("diff-view", [
+      entry("next-file", "Next file", "j"),
+      entry("prev-file", "Previous file", "k"),
+      ...(number ? [entry("prev-commit", "Previous commit", "["), entry("next-commit", "Next commit", "]")] : []),
+    ]);
     window.addEventListener("keydown", handleKeydown);
-    return () => window.removeEventListener("keydown", handleKeydown);
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", handleKeydown);
+    };
   });
 
   $effect(() => {
@@ -743,10 +763,12 @@
   {/if}
 
   <div class="diff-body">
-    {#if loading && !diff}
+    {#if (loading && !diff) || error === repositoryDownloadingMessage}
+      {@const loadingLabel = error ?? "Loading diff"}
       <div class="diff-state">
-        <Spinner size={20} label="Loading diff" />
-        <p class="diff-state-msg">Loading diff</p>
+        <Spinner size={20} label={loadingLabel} />
+        <p class="diff-state-msg">{loadingLabel}</p>
+        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
       {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}
@@ -778,6 +800,7 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {itemURL}
                 {owner}
                 {name}
                 {repoPath}
@@ -787,6 +810,8 @@
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
                 diffHeadSHA={reviewHeadSHA}
+                diffBehindHead={behindHead}
+                lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}

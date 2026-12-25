@@ -22,6 +22,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: false,
     pushed_at: "2026-04-20T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -34,6 +35,7 @@ const rows: RepoImportRow[] = [
     private: true,
     fork: false,
     pushed_at: "2026-04-22T00:00:00Z",
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -46,6 +48,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: false,
     pushed_at: null,
+    never_pushed: false,
     already_configured: false,
   },
   {
@@ -58,6 +61,7 @@ const rows: RepoImportRow[] = [
     private: false,
     fork: true,
     pushed_at: "2026-04-21T00:00:00Z",
+    never_pushed: false,
     already_configured: true,
   },
 ];
@@ -131,6 +135,13 @@ describe("repo import selection helpers", () => {
     const selected = new Set([rowKey(rows[0]!)]);
     expect(filterRows(rows, "", "selected", selected).map((row) => row.name)).toEqual(["worker"]);
     expect(filterRows(rows, "", "unselected", selected).map((row) => row.name)).toEqual(["api", "empty"]);
+  });
+
+  it("matches accented and plain spellings in both directions", () => {
+    const spellings = ["Müller", "Muller"].map((description) => ({ ...rows[0]!, description }));
+    for (const query of ["muller", "Müller"]) {
+      expect(filterRows(spellings, query, "all")).toEqual(spellings);
+    }
   });
 
   it("filters private repositories and forks independently", () => {

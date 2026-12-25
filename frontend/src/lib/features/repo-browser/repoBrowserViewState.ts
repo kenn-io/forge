@@ -13,8 +13,11 @@ export function formatRepoBrowserFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
   const kib = bytes / 1024;
-  if (kib < 1024) return `${formatDecimal(kib)} KB`;
-  return `${formatDecimal(kib / 1024)} MB`;
+  // Round before picking the unit, so 1023.99 KB reads "1 MB" rather than "1024 KB".
+  if (Math.round(kib) < 1024) return `${formatDecimal(kib)} KB`;
+  const mib = kib / 1024;
+  if (Math.round(mib) < 1024) return `${formatDecimal(mib)} MB`;
+  return `${formatDecimal(mib / 1024)} GB`;
 }
 
 const commitDateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -73,7 +76,7 @@ export function buildForgeHref(
   ref: RepoBrowserRef | null,
   path: string | null,
 ): string | null {
-  if (!ref || !path) return null;
+  if (!ref || !path || path.includes("\0")) return null;
   const host = value.platformHost ?? providerDefaultHost(value.provider);
   if (!host) return null;
   const encodedRepo = value.repoPath.split("/").map(encodeURIComponent).join("/");

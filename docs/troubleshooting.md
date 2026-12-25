@@ -131,7 +131,7 @@ Local discovery follows `KATA_HOME` and `KATA_DB`, while storage configured
 through `KATA_DSN` or `[storage].dsn` requires a catalog entry with a URL. If
 Kata is stopped, `local` appears as down with a `kata daemon start` hint.
 
-The catalog entry must be connected and report a supported Kata API schema. If a daemon is incompatible, the UI keeps it visible and tells you whether Kata or Forge needs an upgrade.
+The catalog entry must be connected. Forge does not check the daemon's Kata version, so if actions fail on a connected daemon, upgrade Kata.
 
 ## A Kata workspace has no repository
 

@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/forge/internal/platformdb"
 
+	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -43,38 +44,29 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 // stale closures. Manual and relay refreshes record the outcome like a pass
 // does, so a direct success clears a failure warning while sync is paused.
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
-	resolved := repo
+	observedRepo := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(ctx)
-	err := s.syncRepoResolving(repoCtx, repo, &resolved)
+	err := s.syncRepoResolving(repoCtx, repo, &observedRepo)
 	if ctx.Err() == nil {
-		s.recordRepoSync(resolved, err)
+		s.recordRepoSync(observedRepo.resolved, err)
 		if err == nil {
-			s.saveListETags(ctx, resolved, observed)
+			s.saveListETags(ctx, observedRepo.resolved, observed)
 		}
 	}
 	return err
 }
 
-// syncRepoResolving is syncRepo that also stores the provider-resolved ref in
-// resolved once identity resolution succeeds. The pass snapshot can name a
-// route the provider has since renamed.
-func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *RepoRef) error {
+// Keep the catalog ID with the resolved route for a final read if the repo was archived.
+func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, observation *repoObservation) error {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
 		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
 	}
+	*observation = repoObservation{tracked: repo, resolved: resolvedRef, id: repoID}
 	repo = resolvedRef
-	if resolved != nil {
-		*resolved = repo
-	}
 	if repo.Archived {
-		// Identity resolution already published the archived flag, so
-		// the repo drops out of future passes; stop before any live
-		// clone, overview, or item syncing touches the archived repo.
-		slog.Info("repo archived upstream; skipping live sync",
-			"repo", repo.Owner+"/"+repo.Name,
-		)
+		slog.Info("repo archived upstream; skipping live sync", "repo", repo.Owner+"/"+repo.Name)
 		return nil
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
@@ -94,8 +86,7 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 		return fmt.Errorf("mark sync started for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 
-	// Fetch bare clone before PR data so refs are available for merge-base.
-	cloneFetchOK := false
+	// Capture the previous tip before fetching new refs.
 	defaultBranch := s.defaultBranchForActivity(ctx, repoID, repo)
 	var previousTip *db.BranchTip
 	if defaultBranch != "" {
@@ -110,19 +101,35 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 			previousTip = tip
 		}
 	}
-	if s.clones != nil {
+	initialClone := s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+	cloneFetchOK := false
+	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
-				slog.Warn("bare clone fetch failed",
-					"repo", repo.Owner+"/"+repo.Name, "err", err,
-				)
+				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
-		} else {
-			cloneFetchOK = true
-			s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
+			return
 		}
+		cloneFetchOK = true
+		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
+	var syncErr error
+	if initialClone {
+		listed := false
+		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) bool {
+			listed = true
+			s.publishInitialMRList(ctx, repo, repoID, mrs, requestedAt)
+			fetchClone()
+			return cloneFetchOK
+		})
+		// Still clone if listing failed or the provider doesn't support PRs.
+		if !listed {
+			fetchClone()
+		}
+	} else if s.clones != nil {
+		fetchClone()
+	}
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
 		s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
 	} else {
@@ -132,7 +139,9 @@ func (s *Syncer) syncRepoResolving(ctx context.Context, repo RepoRef, resolved *
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
 	s.syncRepoSecurity(ctx, repo, repoID)
 
-	syncErr := s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+	if !initialClone {
+		syncErr = s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if timeout := first.Load(); timeout != nil && !errors.Is(syncErr, *timeout) {
 			syncErr = errors.Join(syncErr, *timeout)
@@ -372,4 +381,77 @@ func (s *Syncer) SyncRepoOnProvider(
 	return s.syncRepo(withRepositoryFeatureCooldownBypass(
 		ctx, s.featureCooldowns.currentGeneration(),
 	), repo)
+}
+
+type archivedItems struct {
+	mrs, issues []int
+}
+
+// Keep an empty worklist after success: genuinely open items must not
+// become polling targets while another item is failing.
+func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) (bool, error) {
+	cached, ok := s.archivedItems.Load(repoID)
+	pending, _ := cached.(archivedItems)
+	if !ok {
+		var err error
+		pending.mrs, err = s.db.GetPreviouslyOpenMRNumbers(ctx, repoID, nil)
+		if err != nil {
+			return false, err
+		}
+		pending.issues, err = s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
+		if err != nil {
+			return false, err
+		}
+	}
+	ctx = WithSyncSpendKind(ctx, SyncSpendDetail)
+	var retry archivedItems
+	var mrErr, issueErr error
+	if len(pending.mrs) > 0 {
+		reader, err := s.mergeRequestReaderFor(repo)
+		if err != nil {
+			mrErr = err
+			retry.mrs = pending.mrs
+		} else {
+			retry.mrs, mrErr = s.readArchivedNumbers(repo, platform.RepositoryFeatureMergeRequests, pending.mrs, func(number int) error {
+				return s.fetchAndUpdateClosedMergeRequest(ctx, reader, repo, repoID, number, false)
+			})
+		}
+	}
+	type gitHubIssueLister interface {
+		ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
+	}
+	updateIssue := s.fetchAndUpdateClosedPlatformIssue
+	if len(pending.issues) > 0 {
+		reader, _ := s.issueReaderFor(repo)
+		_, hasGitHubClient := s.optionalGitHubClientFor(repo)
+		if _, ok := reader.(gitHubIssueLister); ok && hasGitHubClient {
+			updateIssue = s.fetchAndUpdateClosedIssue
+		}
+	}
+	retry.issues, issueErr = s.readArchivedNumbers(repo, platform.RepositoryFeatureIssues, pending.issues, func(number int) error {
+		return updateIssue(ctx, repo, repoID, number)
+	})
+	s.archivedItems.Store(repoID, retry)
+	firstErr := retainSyncFailureCause(mrErr, issueErr)
+	if firstErr != nil {
+		firstErr = &PartialSyncError{MergeRequests: len(retry.mrs) > 0, Issues: len(retry.issues) > 0, Cause: firstErr}
+	}
+	return len(pending.mrs) > 0, firstErr
+}
+
+// readArchivedNumbers returns the numbers to retry. A disabled feature ends
+// reads of that item type without failing the repo, as in live sync.
+func (s *Syncer) readArchivedNumbers(
+	repo RepoRef, feature string, numbers []int, read func(int) error,
+) (retry []int, cause error) {
+	for _, number := range numbers {
+		if err := read(number); err != nil {
+			if s.recordGitHubRepositoryFeatureDisabled(repo, feature, err) {
+				return nil, nil
+			}
+			cause = retainSyncFailureCause(cause, err)
+			retry = append(retry, number)
+		}
+	}
+	return retry, cause
 }

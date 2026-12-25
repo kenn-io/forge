@@ -45,11 +45,12 @@ type user struct {
 	DisplayName string `json:"displayName"`
 }
 type repository struct {
-	ID          int64  `json:"id"`
-	Slug        string `json:"slug"`
-	Description string `json:"description"`
-	Public      *bool  `json:"public"`
-	Archived    bool   `json:"archived"`
+	Origin      *struct{} `json:"origin"`
+	ID          int64     `json:"id"`
+	Slug        string    `json:"slug"`
+	Description string    `json:"description"`
+	Public      *bool     `json:"public"`
+	Archived    bool      `json:"archived"`
 	Project     struct {
 		Key    string `json:"key"`
 		Public *bool  `json:"public"`
@@ -74,7 +75,7 @@ func (r repository) normalize(host string) (platform.Repository, error) {
 		return platform.Repository{}, platform.ProviderContract(platform.KindBitbucket, host, "repository", errors.New("missing repository identity"))
 	}
 	ref := platform.RepoRef{Platform: platform.KindBitbucket, Host: host, Owner: r.Project.Key, Name: r.Slug, RepoPath: r.Project.Key + "/" + r.Slug, Key: platform.RepositoryIDKey(r.ID), WebURL: r.Links.webURL(), CloneURL: r.Links.cloneURL()}
-	return platform.Repository{Ref: ref, Description: r.Description, Private: r.private(), Archived: r.Archived, WebURL: ref.WebURL, CloneURL: ref.CloneURL, Features: platform.RepositoryFeatures{IssuesEnabled: new(false), MergeRequestsEnabled: new(true)}}, nil
+	return platform.Repository{Ref: ref, Description: r.Description, Fork: r.Origin != nil, Private: r.private(), Archived: r.Archived, WebURL: ref.WebURL, CloneURL: ref.CloneURL, Features: platform.RepositoryFeatures{IssuesEnabled: new(false), MergeRequestsEnabled: new(true)}}, nil
 }
 
 type branch struct {

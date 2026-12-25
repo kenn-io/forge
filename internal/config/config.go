@@ -536,11 +536,13 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
-		ref, err := parseRepoRef(raw, r.Platform)
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
+		}
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -630,7 +632,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -663,6 +665,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {
@@ -679,9 +691,27 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	}
 
 	path = cleanPath(path)
-	if refPlatform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost &&
+	if refPlatform == string(platformpkg.KindBitbucket) && normalizePublicHost(host) != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
-		path = strings.TrimPrefix(path, "scm/")
+		parts := strings.SplitN(path, "/", 5)
+		if len(parts) >= 3 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+			if parts[1] == "" {
+				field := "project key"
+				if parts[0] == "users" {
+					field = "username"
+				}
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing %s", raw, field)
+			}
+			if len(parts) < 4 || parts[3] == "" {
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing repository slug", raw)
+			}
+			path = parts[1] + "/" + parts[3]
+			if parts[0] == "users" {
+				path = "~" + path
+			}
+		} else {
+			path = strings.TrimPrefix(path, "scm/")
+		}
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)
@@ -726,18 +756,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }
@@ -1680,10 +1708,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a

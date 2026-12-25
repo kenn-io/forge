@@ -85,6 +85,10 @@ func newMCPStartupHandler() http.Handler {
 }
 
 func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error) {
+	return bindDaemonListenersWith(cfg, (&net.ListenConfig{}).Listen)
+}
+
+func bindDaemonListenersWith(cfg *config.Config, listen func(context.Context, string, string) (net.Listener, error)) (net.Listener, net.Listener, error) {
 	primaryAddr := cfg.ListenAddr()
 	network := "tcp"
 	if ip := net.ParseIP(cfg.Host); ip != nil && ip.IsUnspecified() {
@@ -93,7 +97,7 @@ func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error)
 			network = "tcp4"
 		}
 	}
-	primary, err := (&net.ListenConfig{}).Listen(context.Background(), network, primaryAddr)
+	primary, err := listen(context.Background(), network, primaryAddr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", primaryAddr, err)
 	}
@@ -101,7 +105,7 @@ func bindDaemonListeners(cfg *config.Config) (net.Listener, net.Listener, error)
 		return primary, nil, nil
 	}
 	mcpAddr := cfg.MCPListenAddr()
-	mcpListener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", mcpAddr)
+	mcpListener, err := listen(context.Background(), "tcp", mcpAddr)
 	if err != nil {
 		_ = primary.Close()
 		return nil, nil, fmt.Errorf("listen for MCP on %s: %w", mcpAddr, err)
@@ -374,6 +378,12 @@ func writeRuntimeStatus(dataDir string, asJSON bool, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read runtime status: %w", err)
 	}
+	if !st.Running {
+		logPath := filepath.Join(dataDir, backgroundLogName)
+		if _, err := os.Stat(logPath); err == nil {
+			st.LogPath = logPath
+		}
+	}
 
 	return runtimelock.FormatStatus(stdout, st, asJSON)
 }
@@ -416,6 +426,20 @@ func restartShutdownResult(result error, shutdownErrs []mainShutdownError) error
 		return result
 	}
 	return fmt.Errorf("restart aborted, shutdown incomplete: %w", errors.Join(errs...))
+}
+
+// startupStopResult makes a stop during startup exit like a stop afterwards. A
+// startup step that the stop interrupted returns context.Canceled, which is not
+// a failure. Other errors still count, even if a stop arrives at the same time.
+func startupStopResult(ctx context.Context, result error) error {
+	if ctx.Err() == nil || !errors.Is(result, context.Canceled) {
+		return result
+	}
+	slog.Info("shutting down", "interrupted", result)
+	if errors.Is(context.Cause(ctx), errRestartRequested) {
+		return errRestartRequested
+	}
+	return nil
 }
 
 func run(opts serve.Options) error {
@@ -487,11 +511,15 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		}
 	}()
 
-	ctx, stopSignals := signal.NotifyContext(
-		parent,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-	)
+	shutdownSignals := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	// A closing terminal sends SIGHUP, unless nohup had it ignored.
+	if !signal.Ignored(syscall.SIGHUP) {
+		shutdownSignals = append(shutdownSignals, syscall.SIGHUP)
+		// It can arrive twice. Keep catching it after stopSignals so the
+		// second one doesn't cut shutdown short.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	ctx, stopSignals := signal.NotifyContext(parent, shutdownSignals...)
 	ctx, cancelRestart := context.WithCancelCause(ctx)
 	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)
@@ -696,6 +724,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	var backgroundLoops *backgroundLoopHandle
 	var semanticIndexer *semantic.Indexer
 	defer func() {
+		// Decide before the shutdown below cancels ctx itself.
+		runErr = startupStopResult(ctx, runErr)
 		if err := waitForRuntimeShutdownDelay(); err != nil {
 			slog.Warn("test shutdown delay", "err", err)
 		}
@@ -872,10 +902,6 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		identityResolver, opts.DisableSync,
 	)
 	if err != nil {
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			slog.Info("shutting down")
-			return nil
-		}
 		return err
 	}
 	if ctx.Err() != nil {

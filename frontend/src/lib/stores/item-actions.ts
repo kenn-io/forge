@@ -16,7 +16,7 @@ import {
 } from "../components/detail/merge-policy.js";
 import { firstUnavailableGate, type OperationGate } from "../components/detail/operation-gates.js";
 import { showFlash } from "./flash.svelte.js";
-import { ProviderMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
+import { ProviderMutations, providerMutationFailureMessage, asSentence } from "./ordered-mutations.js";
 import { providerMutationKey } from "./provider-key.js";
 import {
   finishPullMerge,
@@ -213,14 +213,14 @@ type MergeOutcome = {
 
 /**
  * Runs one action on one item through the shared provider mutation queue,
- * returning the merge outcome for merges.
+ * returning null for a skipped request and the merge outcome for merges.
  */
 function submitAction(target: ListItemTarget, action: ListItemAction) {
   let outcome: MergeOutcome | undefined;
   const commit = actionRequest(target, action, (result) => {
     outcome = result;
   });
-  if (commit === null) return Effect.succeed(outcome);
+  if (commit === null) return Effect.succeed(null);
   const { item } = target;
   return Effect.gen(function* () {
     const mutations = yield* ProviderMutations;
@@ -475,25 +475,35 @@ export function runListItemAction(
           options.afterChange?.();
           const failures = outcomes.flatMap(({ target, result }) =>
             Result.isFailure(result)
-              ? [`${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}.`]
+              ? [
+                  asSentence(
+                    `${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}`,
+                  ),
+                ]
               : [],
           );
-          const done = outcomes.length - failures.length;
+          const skipped = outcomes.filter(({ result }) => Result.isSuccess(result) && result.success === null).length;
+          const done = outcomes.length - failures.length - skipped;
           const merges = outcomes.flatMap(({ target, result }) =>
             Result.isSuccess(result) && result.success ? [{ target, outcome: result.success }] : [],
           );
-          const summary =
+          const updated =
             action.type === "merge"
               ? mergeSummary(merges)
-              : `${doneVerbs[action.type]} ${done} ${listTargetsNoun(targets, done)}.`;
+              : done > 0
+                ? `${doneVerbs[action.type]} ${done} ${listTargetsNoun(targets, done)}.`
+                : "";
+          const summary = skipped
+            ? `${updated} Skipped ${skipped} ${listTargetsNoun(targets, skipped)}.`.trim()
+            : updated;
           if (failures.length === 0) {
             if (action.type === "star") return;
             const warn = merges.some(({ outcome }) => outcome.cleanupWarning || outcome.kind === "alreadyWaiting");
-            showFlash(summary, { tone: warn ? "warning" : "success" });
+            showFlash(summary, { tone: done === 0 ? "neutral" : warn ? "warning" : "success" });
             return;
           }
           showFlash(
-            `${done > 0 ? `${summary} ` : ""}Could not ${failVerbs[action.type]} ${failures.length} of ${outcomes.length} ${listTargetsNoun(targets, outcomes.length)}. ${failures.join(" ")}`,
+            `${summary ? `${summary} ` : ""}Could not ${failVerbs[action.type]} ${failures.length} of ${outcomes.length} ${listTargetsNoun(targets, outcomes.length)}. ${failures.join(" ")}`,
             { tone: done > 0 ? "warning" : "danger" },
           );
         }),

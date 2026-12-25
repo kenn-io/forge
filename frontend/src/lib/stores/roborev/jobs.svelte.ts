@@ -1,6 +1,6 @@
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 import { sharedStoredText } from "../../utils/stored-text.js";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Exit, Fiber, Option, Ref } from "effect";
 import type { AppRuntime } from "../../app/runtime.js";
 import { executeRoborevRequest, type RoborevClient, RoborevStreamError } from "../../api/roborev/client.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
@@ -95,6 +95,14 @@ function setBooleanFilterPreference(key: BooleanFilterKey, value: boolean, origi
   writeBooleanPreference(key === "hideClosed" ? HIDE_CLOSED_STORAGE_KEY : SHOW_AUTO_DESIGN_STORAGE_KEY, value);
   notifyBooleanFilterSubscribers(origin);
 }
+
+// Loads share one request slot and the newest wins it, so a background load waits its turn
+// instead of cancelling one the user asked for.
+const builtWhenIdle = <A>(wait: boolean, busy: () => boolean, build: () => A) =>
+  Effect.gen(function* () {
+    while (wait && busy()) yield* Effect.sleep("50 millis");
+    return build();
+  });
 
 export function createJobsStore(opts: JobsStoreOptions) {
   const client = opts.client;
@@ -292,13 +300,16 @@ export function createJobsStore(opts: JobsStoreOptions) {
         Option.map((count) => countJobsByStatus(count.data?.jobs ?? [])),
       ),
       countScope,
-      queryScope: JSON.stringify(query),
+      queryScope: listScope(query),
     } satisfies JobsAuthority;
   });
 
+  // The limit only sizes the page; a live reload raises it to cover the loaded rows.
+  const listScope = (query: ListJobsQuery) => JSON.stringify({ ...query, limit: undefined });
+
   const publishJobsAuthority = (authority: JobsAuthority) =>
     Effect.sync(() => {
-      if (JSON.stringify(buildQuery()) !== authority.queryScope) return [];
+      if (listScope(buildQuery()) !== authority.queryScope) return [];
       jobs = sortJobs([...authority.jobs]);
       hasMore = authority.hasMore;
       stats = authority.stats;
@@ -325,10 +336,13 @@ export function createJobsStore(opts: JobsStoreOptions) {
       ),
     );
 
-  const loadJobsRequestEffect = (strictCount = false) =>
+  // A live reload publishes the list even if the count fails, and keeps the rows "Load more" added.
+  const loadJobsRequestEffect = (live = false) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
-      const query = buildQuery();
+      const query = yield* builtWhenIdle(live, () => loading, buildQuery);
+      // A limit of 0 already lists every job.
+      if (live && query.limit) query.limit = Math.max(query.limit, jobs.length);
       return yield* workflow.jobs(
         opts.owner,
         Effect.sync(() => {
@@ -337,7 +351,7 @@ export function createJobsStore(opts: JobsStoreOptions) {
           const countScope = JSON.stringify({ ...query, limit: 0, omit_prompt: "true" });
           if (hasActiveFilters() && filteredStatusCountsScope !== countScope) filteredStatusCounts = undefined;
         }).pipe(
-          Effect.andThen(refreshJobsAuthority(query, strictCount)),
+          Effect.andThen(refreshJobsAuthority(query, false)),
           Effect.asVoid,
           Effect.ensuring(
             Effect.sync(() => {
@@ -459,8 +473,8 @@ export function createJobsStore(opts: JobsStoreOptions) {
   }
 
   function setRepoBranchFilter(repo: string | undefined, branch: string | undefined): void {
-    filterRepo = repo;
-    filterBranch = branch;
+    if (filterBranch !== branch) [jobs, selectedJobId] = [[], undefined];
+    [filterRepo, filterBranch] = [repo, branch];
   }
 
   function setSortColumn(col: SortColumn): void {
@@ -752,11 +766,15 @@ export function createJobsStore(opts: JobsStoreOptions) {
   const connectEventStreamEffect = (baseUrl: string, eventOwner: string) =>
     Effect.gen(function* () {
       const workflow = yield* RoborevWorkflow;
+      // A newer load interrupts this one; that must not interrupt the stream.
       const reconcile = loadJobsRequestEffect(true).pipe(
+        Effect.forkChild,
+        Effect.flatMap(Fiber.await),
+        Effect.flatMap((exit) => (Exit.hasInterrupts(exit) ? Effect.void : exit)),
         Effect.provideService(RoborevWorkflow, workflow),
         Effect.mapError((cause) =>
           RoborevStreamError.make({
-            operation: "reconcile Roborev jobs before reconnect",
+            operation: "reconcile Roborev jobs",
             retryable: true,
             cause,
           }),
@@ -765,12 +783,13 @@ export function createJobsStore(opts: JobsStoreOptions) {
       yield* workflow.connectEvents({
         owner: eventOwner,
         baseUrl,
-        onOpen: Effect.sync(() => {
-          if (activeEventOwner !== eventOwner) return;
+        // The daemon replays nothing, so each open catches what changed before it.
+        onOpen: Effect.suspend(() => {
+          if (activeEventOwner !== eventOwner) return Effect.void;
           eventStreamConnected = true;
+          return reconcile;
         }),
-        onEvent: () => reconcile,
-        onReconnect: () => reconcile,
+        onEvent: (event) => (filterRepo && event.repo !== filterRepo ? Effect.void : reconcile),
         onError: () =>
           Effect.sync(() => {
             if (activeEventOwner !== eventOwner) return;

@@ -48,7 +48,8 @@ func DBReviewThreads(threads []platform.MergeRequestReviewThread) ([]db.MREvent,
 		threadIDCopy := threadID
 		events = append(events, db.MREvent{
 			PlatformExternalID: externalID, EventType: "review_comment",
-			Author: thread.AuthorLogin, AuthorAssociation: thread.AuthorAssociation, Body: thread.Body, CreatedAt: thread.CreatedAt,
+			BitbucketNames: thread.BitbucketNames,
+			Author:         thread.AuthorLogin, AuthorAssociation: thread.AuthorAssociation, Body: thread.Body, CreatedAt: thread.CreatedAt,
 			MetadataJSON: thread.MetadataJSON,
 			DedupeKey:    "review_comment:" + externalID, DirectURL: thread.DirectURL,
 			ThreadID: &threadIDCopy,
@@ -148,6 +149,7 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 		Number:                  mr.Number,
 		URL:                     mr.URL,
 		Title:                   mr.Title,
+		BitbucketNames:          mr.BitbucketNames,
 		Author:                  mr.Author,
 		AuthorAccountType:       mr.AuthorAccountType,
 		AuthorAssociation:       mr.AuthorAssociation,
@@ -181,6 +183,7 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 		ClosedAt:                mr.ClosedAt,
 		AssigneesJSON:           MarshalUserNamesJSON(mr.Assignees),
 		ReviewersJSON:           MarshalUserNamesJSON(mr.RequestedReviewers),
+		RequestedTeamsJSON:      MarshalUserNamesJSON(mr.RequestedTeams),
 	}
 	out.Labels = DBLabels(mr.Labels, itemLabelUpdatedAt(mr.UpdatedAt, mr.CreatedAt))
 	return out
@@ -194,6 +197,7 @@ func DBIssue(repoID int64, issue platform.Issue) *db.Issue {
 		Number:             issue.Number,
 		URL:                issue.URL,
 		Title:              issue.Title,
+		BitbucketNames:     issue.BitbucketNames,
 		Author:             issue.Author,
 		AuthorAssociation:  issue.AuthorAssociation,
 		State:              issue.State,
@@ -214,6 +218,7 @@ func DBMREvent(mrID int64, event platform.MergeRequestEvent) db.MREvent {
 		MergeRequestID:     mrID,
 		PlatformExternalID: event.PlatformExternalID,
 		EventType:          event.EventType,
+		BitbucketNames:     event.BitbucketNames,
 		Author:             event.Author,
 		AuthorAssociation:  event.AuthorAssociation,
 		Summary:            event.Summary,
@@ -241,6 +246,7 @@ func DBIssueEvent(issueID int64, event platform.IssueEvent) db.IssueEvent {
 		IssueID:            issueID,
 		PlatformExternalID: event.PlatformExternalID,
 		EventType:          event.EventType,
+		BitbucketNames:     event.BitbucketNames,
 		Author:             event.Author,
 		Summary:            event.Summary,
 		Body:               event.Body,

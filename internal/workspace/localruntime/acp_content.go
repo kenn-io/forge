@@ -3,6 +3,7 @@ package localruntime
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 )
@@ -30,9 +31,13 @@ type ACPToolContent struct {
 	OldText    *string     `json:"oldText,omitempty"`
 	NewText    string      `json:"newText,omitempty"`
 	TerminalID string      `json:"terminalId,omitempty"`
+	// Kind is a diff's _meta.kind: "delete" when the change removes the file.
+	Kind string `json:"kind,omitempty"`
 	// Output and ExitCode are a terminal command's streamed output and exit.
 	Output   string `json:"output,omitempty"`
 	ExitCode *int   `json:"exitCode,omitempty"`
+	// Only the live terminal appends. Earlier snapshots keep their string prefix.
+	output *strings.Builder
 }
 
 // applyTerminalMeta records command output and exit that agents stream in
@@ -56,7 +61,12 @@ func applyTerminalMeta(items []ACPToolContent, meta map[string]any) []ACPToolCon
 			continue
 		}
 		item := terminal(id)
-		item.Output += data
+		if item.output == nil {
+			item.output = new(strings.Builder)
+			item.output.WriteString(item.Output)
+		}
+		item.output.WriteString(data)
+		item.Output = item.output.String()
 	}
 	if exit, _ := meta["terminal_exit"].(map[string]any); exit != nil {
 		id, _ := exit["terminal_id"].(string)
@@ -78,6 +88,7 @@ func replaceToolContent(previous, next []ACPToolContent) []ACPToolContent {
 		for _, old := range previous {
 			if old.Type == "terminal" && old.TerminalID == next[i].TerminalID {
 				next[i].Output, next[i].ExitCode = old.Output, old.ExitCode
+				next[i].output = old.output
 			}
 		}
 	}
@@ -145,12 +156,17 @@ func acpToolContent(items []acpsdk.ToolCallContent) []ACPToolContent {
 			}
 			out = append(out, ACPToolContent{Type: "content", Content: content})
 		case item.Diff != nil:
-			out = append(out, ACPToolContent{Type: "diff", Path: item.Diff.Path, OldText: item.Diff.OldText, NewText: item.Diff.NewText})
+			out = append(out, acpDiffContent(item.Diff))
 		case item.Terminal != nil:
 			out = append(out, ACPToolContent{Type: "terminal", TerminalID: item.Terminal.TerminalId})
 		}
 	}
 	return out
+}
+
+func acpDiffContent(diff *acpsdk.ToolCallContentDiff) ACPToolContent {
+	kind, _ := diff.Meta["kind"].(string)
+	return ACPToolContent{Type: "diff", Path: diff.Path, OldText: diff.OldText, NewText: diff.NewText, Kind: kind}
 }
 
 func acpToolLocations(locations []acpsdk.ToolCallLocation) []ACPToolLocation {

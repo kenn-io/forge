@@ -1,10 +1,13 @@
 package db
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
 func TestParseSearchQuery(t *testing.T) {
@@ -76,16 +79,63 @@ func TestParseSearchQuery(t *testing.T) {
 	}
 }
 
-func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
+func TestTitleSearchFollowsTextMatchExamples(t *testing.T) {
 	t.Parallel()
 
 	d := openTestDB(t)
 	repoID := insertTestRepo(t, d, "owner", "repo")
-	for number, title := range map[int]string{
+	numbers := map[string]int{}
+	for _, example := range textmatchtest.Examples() {
+		if numbers[example.Text] != 0 {
+			continue
+		}
+		number := len(numbers) + 1
+		numbers[example.Text] = number
+		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(example.Text)))
+		insertTestIssueWithOptions(t, d, testIssue(repoID, number, withIssueTitle(example.Text)))
+	}
+
+	for _, example := range textmatchtest.Examples() {
+		t.Run(fmt.Sprintf("%+q in %+q", example.Query, example.Text), func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			number := numbers[example.Text]
+
+			prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: example.Query})
+			require.NoError(err)
+			assert.Equal(example.Match, slices.ContainsFunc(prs, func(pr MergeRequest) bool {
+				return pr.Number == number
+			}), "pull requests")
+
+			issues, err := d.ListIssues(t.Context(), ListIssuesOpts{TitleContains: example.Query})
+			require.NoError(err)
+			assert.Equal(example.Match, slices.ContainsFunc(issues, func(issue Issue) bool {
+				return issue.Number == number
+			}), "issues")
+
+			query := SearchQuery{Include: []string{example.Query}}
+			assert.Equal(example.Match, query.Matches(example.Text), "in memory")
+		})
+	}
+}
+
+func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
+	t.Parallel()
+
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	titles := map[int]string{
 		1: "Repair build_id at 50%",
 		2: "Repair buildXid at 500",
 		3: `Repair build\id`,
-	} {
+		4: "Repair CAFÉ export",
+		5: "Repair CAFE export",
+		6: "Straße closure",
+		7: "Port the Istanbul parser",
+		8: "Port the İSTANBUL parser",
+	}
+	for number, title := range titles {
 		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(title)))
 		insertTestIssueWithOptions(t, d, testIssue(repoID, number, withIssueTitle(title)))
 	}
@@ -95,11 +145,19 @@ func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
 		want   []int
 	}{
 		{search: `"build_id"`, want: []int{1}},
-		{search: `!"build_id"`, want: []int{2, 3}},
+		{search: `!"build_id"`, want: []int{2, 3, 4, 5, 6, 7, 8}},
 		{search: `"50%"`, want: []int{1}},
-		{search: `!"50%"`, want: []int{2, 3}},
+		{search: `!"50%"`, want: []int{2, 3, 4, 5, 6, 7, 8}},
 		{search: `"build\id"`, want: []int{3}},
-		{search: `!"build\id"`, want: []int{1, 2}},
+		{search: `!"build\id"`, want: []int{1, 2, 4, 5, 6, 7, 8}},
+		{search: "café", want: []int{4, 5}},
+		{search: "CAFÉ", want: []int{4, 5}},
+		{search: "cafe", want: []int{4, 5}},
+		{search: "!café", want: []int{1, 2, 3, 6, 7, 8}},
+		{search: "STRAßE", want: []int{6}},
+		{search: "strasse", want: []int{6}},
+		{search: "İstanbul", want: []int{7, 8}},
+		{search: "istanbul", want: []int{7, 8}},
 	} {
 		t.Run(tt.search, func(t *testing.T) {
 			t.Parallel()
@@ -141,6 +199,14 @@ func TestListSearchMatchesPatternCharactersLiterally(t *testing.T) {
 				got = append(got, subject.Subject.Key.ItemNumber)
 			}
 			assert.ElementsMatch(tt.want, got, "activity subjects")
+
+			got = nil
+			for number, title := range titles {
+				if ParseSearchQuery(tt.search).Matches(title) {
+					got = append(got, number)
+				}
+			}
+			assert.ElementsMatch(tt.want, got, "in memory")
 		})
 	}
 }

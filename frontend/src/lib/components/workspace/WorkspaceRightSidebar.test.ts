@@ -51,7 +51,6 @@ function renderSidebar(refreshToken = 0, gitState: WorkspaceDiffGitState = {}) {
     ownerItemType: "pull_request" as const,
     ownerItemNumber: 7,
     associatedPRNumber: 7,
-    branch: "feature/widgets",
     roborevBaseUrl: "http://localhost/api/roborev",
     refreshToken,
     diffRefreshToken: 0,
@@ -86,7 +85,6 @@ function renderDisabledSidebar() {
         ownerItemType: "pull_request",
         ownerItemNumber: 7,
         associatedPRNumber: 7,
-        branch: "feature/widgets",
         roborevBaseUrl: "http://localhost/api/roborev",
         disabled: true,
       },
@@ -111,7 +109,6 @@ function renderKataSidebarWithoutPR() {
         ownerItemType: "kata_task",
         ownerItemNumber: 0,
         associatedPRNumber: null,
-        branch: "kenn-forge/kata/task-123",
         roborevBaseUrl: "http://localhost/api/roborev",
       },
     },
@@ -139,7 +136,6 @@ function renderKataLinksSidebar(
         ownerItemType,
         ownerItemNumber: ownerItemType === "adhoc" ? 0 : 7,
         associatedPRNumber: null,
-        branch: "feature/widgets",
         roborevBaseUrl: "http://localhost/api/roborev",
       },
     },
@@ -237,7 +233,6 @@ describe("WorkspaceRightSidebar", () => {
           ownerItemType: "adhoc",
           ownerItemNumber: 0,
           associatedPRNumber: null,
-          branch: "work",
           roborevBaseUrl: "/api/roborev",
           onselect,
         },
@@ -280,7 +275,6 @@ describe("WorkspaceRightSidebar", () => {
         repoPath: "acme/widgets",
         number: 55,
       },
-      branch: "feature/widgets",
       roborevBaseUrl: "/api/roborev",
     };
     const view = render(WorkspaceRightSidebarTestHarness, {
@@ -316,7 +310,6 @@ describe("WorkspaceRightSidebar", () => {
         ownerItemType,
         ownerItemNumber: number,
         associatedPRNumber: activeTab === "pr" ? number : null,
-        branch: "work",
         roborevBaseUrl: "/api/roborev",
         refreshToken: 0,
       };
@@ -361,7 +354,6 @@ describe("WorkspaceRightSidebar", () => {
       ownerItemType: "pull_request" as const,
       ownerItemNumber: 42,
       associatedPRNumber: 42,
-      branch: "work",
       roborevBaseUrl: "/api/roborev",
       visible: false,
       refreshToken: 0,
@@ -396,7 +388,6 @@ describe("WorkspaceRightSidebar", () => {
       ownerItemType: "pull_request" as const,
       ownerItemNumber: 42,
       associatedPRNumber: 42,
-      branch: "work",
       roborevBaseUrl: "/api/roborev",
     };
     const view = render(WorkspaceRightSidebarTestHarness, {
@@ -459,7 +450,6 @@ describe("WorkspaceRightSidebar", () => {
         ownerItemType: activeTab === "pr" ? ("pull_request" as const) : ("issue" as const),
         ownerItemNumber: number,
         associatedPRNumber: activeTab === "pr" ? number : null,
-        branch: "feature/widgets",
         roborevBaseUrl: "/api/roborev",
       };
       const otherSidebarProps = {

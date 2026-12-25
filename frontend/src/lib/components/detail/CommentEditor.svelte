@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onMount } from "svelte";
   import Document from "@tiptap/extension-document";
@@ -89,7 +89,7 @@
   }: Props = $props();
 
   let editor = $state<Editor | null>(null);
-  let syncingFromProps = false;
+  const parseOptions = { preserveWhitespace: true };
   let suggestionExecution: AppExecution<SuggestionItem[], never> | null = null;
   const deferredEditorCommands = new Set<AppExecution<void, never>>();
   let pointerFocusPending = false;
@@ -120,7 +120,7 @@
 
   function htmlFromPlainText(text: string): string {
     if (text === "") return "<p></p>";
-    return `<p>${escapeHTML(text).replaceAll("\n", "<br>")}</p>`;
+    return `<p>${escapeHTML(text.replace(/\r\n?/g, "\n")).replaceAll("\n", "<br>")}</p>`;
   }
 
   function plainTextFromEditor(current: CoreEditor): string {
@@ -359,7 +359,7 @@
       },
       onKeyDown(props: SuggestionKeyDownProps) {
         if (!currentProps || currentProps.items.length === 0) return false;
-        if (props.event.isComposing || props.event.keyCode === 229) {
+        if (isComposingKey(props.event)) {
           return false;
         }
 
@@ -459,7 +459,7 @@
   function handleEditorKeydown(event: KeyboardEvent): boolean {
     event.stopPropagation();
 
-    if (event.isComposing || event.keyCode === 229) {
+    if (isComposingKey(event)) {
       return false;
     }
 
@@ -501,6 +501,7 @@
         }),
       ],
       content: htmlFromPlainText(value),
+      parseOptions,
       editable: !disabled,
       editorProps: {
         attributes: {
@@ -532,10 +533,6 @@
       },
       onUpdate: ({ editor: updated }) => {
         const nextValue = plainTextFromEditor(updated);
-        if (syncingFromProps) {
-          syncingFromProps = false;
-          return;
-        }
         if (nextValue === value) return;
         if (!updated.isFocused) return;
         oninput(nextValue);
@@ -575,8 +572,7 @@
     if (!editor) return;
     const currentValue = plainTextFromEditor(editor);
     if (currentValue === value) return;
-    syncingFromProps = true;
-    editor.commands.setContent(htmlFromPlainText(value));
+    editor.commands.setContent(htmlFromPlainText(value), { parseOptions, emitUpdate: false });
   });
 </script>
 

@@ -122,6 +122,6 @@ describe("JobRow", () => {
       },
     });
 
-    expect(screen.getByText("release👩")).toBeTruthy();
+    expect(screen.getByText("release")).toBeTruthy();
   });
 });

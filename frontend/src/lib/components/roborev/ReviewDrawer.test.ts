@@ -151,7 +151,7 @@ describe("ReviewDrawer", () => {
     job.git_ref = "release👩‍💻notes";
     try {
       render(ReviewDrawer);
-      expect(screen.getByText("release👩")).toBeTruthy();
+      expect(screen.getByText("release")).toBeTruthy();
     } finally {
       job.git_ref = ref;
     }

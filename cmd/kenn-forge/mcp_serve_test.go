@@ -546,6 +546,37 @@ func TestMCPServeDoesNotFollowRedirectsWithBearerToken(t *testing.T) {
 	assert.Contains(rpcResp.Error.Error(), "307")
 }
 
+func TestMCPServeErrorSnippetDropsSplitCharacter(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	// The relay reads mcpServeMaxErrorBytes, which ends inside the last letter.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, strings.Repeat("a", mcpServeMaxErrorBytes-1)+"é")
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout bytes.Buffer
+	cmd := newMCPCommand(io.Discard, func(_ context.Context, _ string, _ time.Duration) (mcpQuickstartInfo, error) {
+		return daemonMCPQuickstart(mcpSettingsInfo{Enabled: true, ActiveURL: server.URL + "/mcp"}, ""), nil
+	})
+	cmd.SetIn(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n"))
+	cmd.SetOut(&stdout)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"serve"})
+
+	require.NoError(cmd.ExecuteContext(t.Context()))
+
+	msg, err := jsonrpc.DecodeMessage(bytes.TrimSpace(stdout.Bytes()))
+	require.NoError(err)
+	rpcResp, ok := msg.(*jsonrpc.Response)
+	require.True(ok)
+	require.Error(rpcResp.Error)
+	message := rpcResp.Error.Error()
+	assert.True(strings.HasSuffix(message, "aaa"), "message ends %q", message[max(len(message)-12, 0):])
+}
+
 func TestMCPServeRejectsNonPositiveTimeout(t *testing.T) {
 	for _, flag := range []string{"0s", "-1s"} {
 		t.Run(flag, func(t *testing.T) {

@@ -144,8 +144,8 @@ func (a backgroundAttempt) failure(summary string, err error) error {
 	}
 }
 
-// exited reports a daemon that is gone. exitErr is nil when another command
-// launched it, so its exit status is unknown.
+// exited reports a daemon that is gone. exitErr is nil when its exit status is
+// unknown.
 func (a backgroundAttempt) exited(exitErr error) error {
 	summary := "background daemon exited before it was ready"
 	if exitErr != nil {
@@ -161,7 +161,6 @@ func waitForBackgroundReadiness(
 	attempt backgroundAttempt,
 ) error {
 	readinessGatePath := backgroundReadinessGatePath
-	gone := false
 	for {
 		ready, err := daemonruntime.IsVerifiedReady(ctx, record, dataDir)
 		if err != nil {
@@ -177,12 +176,7 @@ func waitForBackgroundReadiness(
 		// A failing daemon releases the lock before it logs why, so wait
 		// until its process is gone.
 		if !status.Running && !daemon.RuntimeProcessAlive(record) {
-			// For a daemon this command launched, the exit callback cancels
-			// ctx with the exit status just after the process goes.
-			if gone {
-				return attempt.exited(nil)
-			}
-			gone = true
+			return attempt.exited(nil)
 		}
 		if readinessGatePath != "" {
 			if err := waitForRuntimeGate(

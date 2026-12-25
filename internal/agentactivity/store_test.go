@@ -393,8 +393,8 @@ func TestStoreSubagentResultKeepsAnotherAgentsApproval(t *testing.T) {
 	assert.Equal(StateApproval, report("PostToolUse", "b"))
 }
 
-// A main-agent question stays open whatever a subagent does, and a subagent's
-// own question leaves its denied prompt tracked.
+// A main-agent question returns once a subagent's prompt is answered, and a
+// subagent's own question leaves its denied prompt tracked.
 func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
@@ -418,12 +418,12 @@ func TestStoreSubagentKeepsQuestionsOpen(t *testing.T) {
 	assert.Equal(StateWorking, report("PostToolUse", "a", "AskUserQuestion"))
 
 	report("PreToolUse", "", "AskUserQuestion")
-	assert.Equal(StateInput, report("PermissionRequest", "a", "Bash"))
+	assert.Equal(StateApproval, report("PermissionRequest", "a", "Bash"))
 	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
 
 	report("UserPromptSubmit", "", "")
 	report("PermissionRequest", "a", "Bash")
-	assert.Equal(StateInput, report("PreToolUse", "", "AskUserQuestion"))
+	assert.Equal(StateApproval, report("PreToolUse", "", "AskUserQuestion"))
 	assert.Equal(StateInput, report("PostToolUse", "a", "Bash"))
 }
 
@@ -491,6 +491,74 @@ func TestStoreSubagentResultRestoresWaiting(t *testing.T) {
 	report(map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt"})
 	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}))
 	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}))
+}
+
+// A subagent's open prompt stays on show whatever the main agent does next.
+func TestStoreMainAgentEventsKeepSubagentApproval(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+	report := func(input map[string]any) State {
+		input["session_id"], input["cwd"] = "chat", workspace
+		reportAgentHook(t, store, "claude", "runtime", input)
+		snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+		require.True(ok)
+		return snapshot.State
+	}
+
+	report(map[string]any{"hook_event_name": "UserPromptSubmit"})
+	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
+	for _, event := range []string{"PreToolUse", "PostToolUse", "UserPromptSubmit"} {
+		assert.Equal(StateApproval, report(map[string]any{"hook_event_name": event}), event)
+	}
+	assert.Equal(StateApproval, report(map[string]any{"hook_event_name": "Stop", "background_tasks": []any{map[string]any{"id": "a"}}}))
+	assert.Equal(StateWaiting, report(map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}))
+
+	// A resumed session has no subagent left to answer.
+	report(map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"})
+	assert.Equal(StateIdle, report(map[string]any{"hook_event_name": "SessionStart", "source": "resume"}))
+}
+
+// Each permission request stays open until its own call is answered.
+func TestStoreKeepsEveryOpenPermissionRequest(t *testing.T) {
+	t.Parallel()
+	// Each call is the command it runs, then the subagent's ID if it has one.
+	for name, calls := range map[string][2]string{
+		"main agent asks first": {"lint", "fetch a"},
+		"subagent asks first":   {"fetch a", "lint"},
+		"main agent asks twice": {"lint", "fetch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := assert.New(t)
+			require := require.New(t)
+			store := NewStore(t.TempDir())
+			workspace := t.TempDir()
+			report := func(event, call string) State {
+				command, agentID, _ := strings.Cut(call, " ")
+				reportAgentHook(t, store, "claude", "runtime", map[string]any{
+					"session_id": "chat", "cwd": workspace, "hook_event_name": event,
+					"tool_name": "Bash", "tool_input": map[string]any{"command": command}, "agent_id": agentID,
+				})
+				snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime"})
+				require.True(ok)
+				return snapshot.State
+			}
+
+			report("UserPromptSubmit", "")
+			report("PermissionRequest", calls[0])
+			report("PermissionRequest", calls[1])
+			// The main agent's call finishes first, whoever asked first.
+			first, second := calls[0], calls[1]
+			if strings.HasSuffix(first, " a") {
+				first, second = second, first
+			}
+			assert.Equal(StateApproval, report("PostToolUse", first))
+			assert.Equal(StateWorking, report("PostToolUse", second))
+		})
+	}
 }
 
 func TestStoreRemovesZeroLengthReportsDuringScan(t *testing.T) {

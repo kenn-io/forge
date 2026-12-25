@@ -51,59 +51,63 @@ type Report struct {
 	// it can fire mid-turn.
 	Continued   bool `json:"continued,omitempty"`
 	PendingWork bool `json:"pending_work,omitempty"`
-	// TurnWaiting marks a main agent whose turn ended while its background work
-	// still runs. A permission notice leaves it set.
-	TurnWaiting bool `json:"turn_waiting,omitempty"`
-	// SubagentPrompts are the subagents' permission prompts that may still be
-	// open.
-	SubagentPrompts []SubagentPrompt `json:"subagent_prompts,omitempty"`
-	UpdatedAt       time.Time        `json:"updated_at"`
+	// MainState is the main agent's latest state apart from permission prompts.
+	MainState State `json:"main_state,omitempty"`
+	// Prompts are the permission requests that may still be open. The session
+	// awaits approval while there are any.
+	Prompts   []Prompt  `json:"prompts,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// SubagentPrompt identifies the tool call a subagent asked permission for. A
-// permission request carries no call ID, so the tool and its input stand in.
-type SubagentPrompt struct {
-	AgentID     string `json:"agent_id"`
+// Prompt identifies the tool call an agent asked permission for. A permission
+// request carries no call ID, so the tool and its input stand in.
+type Prompt struct {
+	// AgentID is empty for the main agent.
+	AgentID     string `json:"agent_id,omitempty"`
 	ToolName    string `json:"tool_name,omitempty"`
 	InputDigest string `json:"input_digest,omitempty"`
 }
 
-// trackApproval applies a subagent's permission prompt, or what follows its
-// answer, and reports whether the report changed. The session keeps awaiting
-// approval until every prompt is answered. A call's result answers only its own
-// prompt, while the subagent's next tool call or answered question ends all of
-// them, since a denied call has no result. A subagent can't take over a
-// main-agent prompt or question.
-func (r *Report) trackApproval(hook HookEvent, state State, now time.Time) bool {
-	prompt := SubagentPrompt{AgentID: hook.AgentID, ToolName: hook.ToolName, InputDigest: toolInputDigest(hook.ToolInput)}
-	open := len(r.SubagentPrompts)
-	switch state {
-	case StateInput:
-		return false // a subagent's question
-	case StateApproval:
-		if open == 0 && (r.State == StateApproval || r.State == StateInput) {
-			return false // the main agent is waiting
+// trackPrompts records a permission request, or removes the ones its agent has
+// moved past. A call's result answers only its own prompt, while the agent's
+// next tool call or answered question ends all of its prompts, since a denied
+// call has no result.
+func (r *Report) trackPrompts(hook HookEvent) {
+	prompt := Prompt{AgentID: hook.AgentID, ToolName: hook.ToolName, InputDigest: toolInputDigest(hook.ToolInput)}
+	question := isUserInputTool(hook.ToolName)
+	switch {
+	case hook.HookEventName == "PermissionRequest":
+		r.Prompts = append(r.Prompts, prompt)
+	case hook.HookEventName == "Notification" && hook.NotificationType == "permission_prompt",
+		hook.AgentID != "" && hook.HookEventName == "PreToolUse" && question:
+		// A permission notice isn't progress, and a subagent's question still
+		// waits on a person.
+	case (hook.HookEventName == "PostToolUse" || hook.HookEventName == "PostToolUseFailure") && !question:
+		if i := slices.Index(r.Prompts, prompt); i >= 0 {
+			r.Prompts = slices.Delete(r.Prompts, i, i+1)
 		}
-		r.SubagentPrompts = append(r.SubagentPrompts, prompt)
 	default:
-		if hook.HookEventName == "PreToolUse" || isUserInputTool(hook.ToolName) {
-			r.SubagentPrompts = slices.DeleteFunc(r.SubagentPrompts, func(p SubagentPrompt) bool {
-				return p.AgentID == hook.AgentID
-			})
-		} else if i := slices.Index(r.SubagentPrompts, prompt); i >= 0 {
-			r.SubagentPrompts = slices.Delete(r.SubagentPrompts, i, i+1)
-		}
-		if len(r.SubagentPrompts) == open {
-			return false // no prompt to answer
-		}
-		if len(r.SubagentPrompts) > 0 {
-			return true
-		}
-		if r.TurnWaiting {
-			state = StateWaiting
-		}
+		r.Prompts = slices.DeleteFunc(r.Prompts, func(p Prompt) bool { return p.AgentID == hook.AgentID })
 	}
-	r.State, r.UpdatedAt = state, now
+}
+
+// trackSubagent applies a subagent's hook and reports whether it opened or
+// ended a prompt.
+func (r *Report) trackSubagent(hook HookEvent, now time.Time) bool {
+	open := len(r.Prompts)
+	r.trackPrompts(hook)
+	if len(r.Prompts) == open {
+		return false
+	}
+	switch {
+	case len(r.Prompts) > 0:
+		r.State = StateApproval
+	case r.MainState == StateWaiting || r.MainState == StateInput:
+		r.State = r.MainState
+	default:
+		r.State = StateWorking
+	}
+	r.UpdatedAt = now
 	return true
 }
 
@@ -233,7 +237,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		// keeps its saved workspace.
 		report, saved := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
 		previous := report.State
-		if !saved || !report.trackApproval(*hook, state, s.now().UTC()) {
+		if !saved || !report.trackSubagent(*hook, s.now().UTC()) {
 			return nil
 		}
 		return s.writeReport(report, previous)
@@ -283,11 +287,18 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
-		report.TurnWaiting = state == StateWaiting || hook.HookEventName == "Notification" && previous.TurnWaiting
-		report.SubagentPrompts = previous.SubagentPrompts
-		// A main-agent request or question takes over; an ended turn drops denied prompts.
-		if hook.HookEventName == "PermissionRequest" || state == StateInput || state == StateDone {
-			report.SubagentPrompts = nil
+		report.MainState, report.Prompts = previous.MainState, previous.Prompts
+		if state != StateApproval {
+			report.MainState = state
+		}
+		report.trackPrompts(*hook)
+		// An ended turn drops denied prompts, and a restarted session has no
+		// subagent left to answer one.
+		if state == StateDone || hook.HookEventName == "SessionStart" && hook.Source != "compact" {
+			report.Prompts = nil
+		}
+		if len(report.Prompts) > 0 {
+			report.State = StateApproval
 		}
 		report.UpdatedAt = s.now().UTC()
 		if ok {

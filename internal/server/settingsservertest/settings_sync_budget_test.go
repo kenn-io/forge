@@ -69,10 +69,20 @@ func TestSyncBudgetSettingAppliesToLiveCeilingAndPersists(t *testing.T) {
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
 	var initial spokeapi.SettingsResponse
 	require.NoError(json.NewDecoder(rr.Body).Decode(&initial))
-	assert.Equal(2500, initial.Sync.BudgetPerHour)
+	assert.Zero(initial.Sync.BudgetPerHour, "no limit is set, so each provider has its default")
 	assert.Equal(2500, liveSyncCeiling(t, srv).Limit)
 
-	budget := 3000
+	// Setting GitHub's default on purpose is a limit for every provider.
+	budget := 2500
+	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+		Sync: &spokeapi.SyncSettingsUpdate{BudgetPerHour: &budget},
+	})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	persisted, err := config.Load(cfgPath)
+	require.NoError(err)
+	assert.Equal(2500, persisted.BudgetPerHour(platform.KindGitLab))
+
+	budget = 3000
 	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
 		Sync: &spokeapi.SyncSettingsUpdate{BudgetPerHour: &budget},
 	})
@@ -84,7 +94,7 @@ func TestSyncBudgetSettingAppliesToLiveCeilingAndPersists(t *testing.T) {
 	ceiling := liveSyncCeiling(t, srv)
 	assert.Equal(3000, ceiling.Limit, "the running budget must not wait for a restart")
 	assert.Equal(2700, ceiling.BackgroundLimit)
-	persisted, err := config.Load(cfgPath)
+	persisted, err = config.Load(cfgPath)
 	require.NoError(err)
 	assert.Equal(3000, persisted.BudgetPerHour(platform.KindGitHub))
 }

@@ -417,7 +417,6 @@ func TestSetBudgetLimitAsksForEachProvider(t *testing.T) {
 
 	assert.True(syncer.SetBudgetLimit(limits(2500, 500)))
 	assert.Equal([]int{2500, 500}, []int{gitHub.Limit(), gitLab.Limit()})
-	assert.Equal(2500, syncer.BudgetLimit())
 	assert.False(syncer.SetBudgetLimit(limits(800, 500)), "no budget was raised")
 	assert.True(syncer.SetBudgetLimit(limits(800, 800)))
 }

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -40,12 +39,7 @@ func (s *Server) buildLocalSettingsResponse(
 	pinnedFilters := append([]config.PinnedFilter{}, s.cfg.PinnedFilters...)
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
-	// The default depends on the provider, so show the ceiling in effect.
-	budgetPerHour := s.cfg.BudgetPerHour(platform.KindGitHub)
-	if s.syncer != nil {
-		budgetPerHour = cmp.Or(s.syncer.BudgetLimit(), budgetPerHour)
-	}
-	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: budgetPerHour, Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
+	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.SyncBudgetPerHour, Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
 	pullRequests := s.cfg.PullRequests
 	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues

@@ -86,18 +86,6 @@ func (s *Syncer) SetBudgetLimit(limit func(platform.Kind) int) (raised bool) {
 	return raised
 }
 
-// BudgetLimit returns the highest hourly ceiling of any sync budget, or zero
-// without one.
-func (s *Syncer) BudgetLimit() int {
-	highest := 0
-	for _, budget := range s.hosts().budgets {
-		if budget != nil {
-			highest = max(highest, budget.Limit())
-		}
-	}
-	return highest
-}
-
 func (s *Syncer) SetQuotaRegistry(registry *QuotaRegistry) {
 	s.quotaRegistry = registry
 }

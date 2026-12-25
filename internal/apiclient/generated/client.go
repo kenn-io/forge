@@ -76587,7 +76587,7 @@ type SubmitInitialMessageInputBody struct {
 }
 
 type SyncSettingsResponse struct {
-	BudgetPerHour   int64  `json:"budget_per_hour"`
+	BudgetPerHour   *int64 `json:"budget_per_hour,omitempty"`
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
 }

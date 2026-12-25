@@ -536,7 +536,7 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
     },
     checkbox({ checked }) {
       // kit-ui-check-ignore: sanitized HTML cannot instantiate a Svelte Checkbox
-      return `<input ${trustedImageAttr(imageToken)} type="checkbox" disabled${checked ? " checked" : ""}> `;
+      return `<input ${trustedImageAttr(imageToken)} type="checkbox" aria-label="Task" disabled${checked ? " checked" : ""}> `;
     },
     image(token) {
       const alt = escapeHtml(token.text ?? "");

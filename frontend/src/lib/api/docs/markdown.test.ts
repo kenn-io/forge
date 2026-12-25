@@ -415,6 +415,7 @@ describe("task lists", () => {
 
   test("shows done and open tasks as disabled checkboxes", () => {
     const boxes = inputs("- [x] ship release\n- [ ] write notes\n\n1. [X] loose\n\n2. plain");
+    expect(boxes.map((box) => box.getAttribute("aria-label"))).toEqual(["Task", "Task", "Task"]);
     expect(boxes.map((box) => [box.type, box.checked, box.disabled])).toEqual([
       ["checkbox", true, true],
       ["checkbox", false, true],

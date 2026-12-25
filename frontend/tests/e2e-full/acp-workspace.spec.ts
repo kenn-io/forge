@@ -445,6 +445,10 @@ test("ACP workspace streams, approves tools, and reconnects on desktop and phone
     await expect(recallComposer).toHaveValue("Inspect the workspace");
     await recallComposer.press("ArrowDown");
     await expect(recallComposer).toHaveValue("");
+    await recallComposer.fill("Unsent text");
+    await page.reload();
+    await expect(recallComposer).toHaveValue("Unsent text");
+    await recallComposer.fill("");
     // Prompts have no size limit, even once JSON escapes double their frame.
     await chat.getByRole("textbox", { name: "Message agent" }).fill('"'.repeat(256 * 1024));
     await chat.getByRole("button", { name: "Send", exact: true }).click();

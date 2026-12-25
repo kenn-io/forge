@@ -2326,6 +2326,19 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabPipelinesURL(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/group/project-owner/widgets/-/pipelines"
+`))
+	require.NoError(t, err)
+	require.Len(t, cfg.Repos, 1)
+	assert.Equal(t, "group/project-owner", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
+}
+
 func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [[repos]]
@@ -2489,6 +2502,42 @@ name = "https://gitlab.com/acme"
 	_, err := Load(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "incomplete GitLab reference")
+}
+
+func TestLoadRejectsGitLabGroupPage(t *testing.T) {
+	for _, tc := range []struct{ fields, page string }{
+		{`owner = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/Groups/acme/-/epics"`, "Groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/team/-/issues"`, "groups/acme/team"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme"`, "groups/acme"},
+		{`repo_path = "groups/acme/-/epics"`, "groups/acme"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+`+tc.fields))
+			require.ErrorContains(t, err, `GitLab group page "`+tc.page)
+			assert.ErrorContains(t, err, "is not a project")
+		})
+	}
+}
+
+func TestLoadAcceptsGitLabSubgroupNamedGroups(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/acme/groups/widgets"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "acme/groups", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
 }
 
 func TestRepoPlatformHostOrDefault(t *testing.T) {

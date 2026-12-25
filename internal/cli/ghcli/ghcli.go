@@ -44,6 +44,7 @@ func NewCommand() *cobra.Command {
 		Use:                "gh [gh arguments]",
 		Short:              "Answer supported gh pull request queries from Forge and pass the rest to gh",
 		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if code := Run(cmd.Context(), args); code != 0 {
 				return &ExitError{Code: code}

@@ -54,7 +54,7 @@ func assertDamagedBlobLeavesLaterLandingProvable(t *testing.T, damage func(path 
 		return source, r.Head()
 	}
 	var first strings.Builder
-	for i := range 2000 {
+	for i := range 2000 { //nolint:kennlint // benchtest: the blob has to be large enough to break partway
 		fmt.Fprintf(&first, "line %d only in the first change\n", i)
 	}
 	firstSource, firstHead := squash("first", "a.txt", first.String())

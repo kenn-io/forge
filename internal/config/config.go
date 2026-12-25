@@ -756,18 +756,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }
@@ -1710,10 +1708,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a

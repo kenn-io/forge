@@ -1,7 +1,7 @@
 <script lang="ts">
   import CheckIcon from "@lucide/svelte/icons/check";
   import MinusIcon from "@lucide/svelte/icons/minus";
-  import { SearchInput } from "@kenn-io/kit-ui";
+  import { SearchInput, foldText } from "@kenn-io/kit-ui";
 
   import type { LabelFilterChoice, LabelFilterMode } from "../../utils/label-filter.js";
 
@@ -17,9 +17,9 @@
   let query = $state("");
 
   const visibleChoices = $derived.by(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return choices;
-    return choices.filter((choice) => choice.key.includes(needle));
+    return choices.filter((choice) => foldText(choice.name).includes(needle));
   });
 
   const stateText: Record<LabelFilterMode | "neutral", string> = {

@@ -163,7 +163,6 @@ func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64) {
 	defer a.mu.Unlock()
 	state := a.publishedMetadataLocked()
 	state.MessageCursor = after
-	state.Permissions = slices.Clone(state.Permissions)
 	state.Elicitations = slices.Clone(state.Elicitations)
 	state.Queue = slices.Clone(state.Queue)
 	state.Steers = slices.Clone(state.Steers)

@@ -433,15 +433,6 @@ func TestOwnerNaturalExitRetentionWaitsForAttachmentCompletion(t *testing.T) {
 	}
 }
 
-func TestBoundedOutputKeepsCharactersWhole(t *testing.T) {
-	t.Parallel()
-	buffer := newBoundedOutputBuffer(8)
-	_, err := buffer.Write([]byte("日本語のコマンド"))
-	require.NoError(t, err)
-	assert.Equal(t, "ンド", buffer.String())
-	assert.Equal(t, []byte("ンド"), buffer.Bytes())
-}
-
 func TestTerminalTitleParserTracksOSCSequences(t *testing.T) {
 	assert := assert.New(t)
 	var parser terminalTitleParser

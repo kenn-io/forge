@@ -20,8 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"go.kenn.io/forge/internal/ptyowner"
+	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/agentactivity"
 	"go.kenn.io/forge/internal/codexhooks"
@@ -2822,10 +2821,30 @@ func (s *session) updateTerminalSequenceTailLocked(chunk []byte) {
 func (s *session) appendOutputBufferLocked(chunk []byte) {
 	s.outputBuffer = append(s.outputBuffer, chunk...)
 	if len(s.outputBuffer) > 2*maxSessionOutputReplay {
-		start := ptyowner.ReplaySuffixStart(s.outputBuffer, len(s.outputBuffer)-maxSessionOutputReplay)
+		start := replaySuffixStart(s.outputBuffer, len(s.outputBuffer)-maxSessionOutputReplay)
 		n := copy(s.outputBuffer, s.outputBuffer[start:])
 		s.outputBuffer = s.outputBuffer[:n]
 	}
+}
+
+// replaySuffixStart advances a size-based cutoff only when it demonstrably
+// splits a valid UTF-8 rune. Invalid continuation bytes are preserved because
+// terminals may use them as raw C1 controls.
+func replaySuffixStart(data []byte, start int) int {
+	if start <= 0 || start >= len(data) || utf8.RuneStart(data[start]) {
+		return start
+	}
+	for candidate := start - 1; candidate >= max(0, start-utf8.UTFMax+1); candidate-- {
+		if !utf8.RuneStart(data[candidate]) {
+			continue
+		}
+		_, size := utf8.DecodeRune(data[candidate:])
+		if size > 1 && candidate+size > start {
+			return candidate + size
+		}
+		return start
+	}
+	return start
 }
 
 func alternateScreenEvents(data []byte) []alternateScreenEvent {
@@ -2897,7 +2916,7 @@ func (s *session) subscribeInternal(
 	if includeReplay {
 		replay := make([]byte, 0)
 		if !s.alternateScreenActive {
-			start := ptyowner.ReplaySuffixStart(s.outputBuffer, max(0, len(s.outputBuffer)-maxSessionOutputReplay))
+			start := replaySuffixStart(s.outputBuffer, max(0, len(s.outputBuffer)-maxSessionOutputReplay))
 			replay = append(replay, s.outputBuffer[start:]...)
 		}
 		var replayModes terminalInputModeState

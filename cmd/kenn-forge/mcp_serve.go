@@ -325,7 +325,7 @@ func (r *mcpStdioRelay) forward(
 				}
 			}
 		}
-		snippet := strings.TrimSpace(strings.ToValidUTF8(string(body), ""))
+		snippet := strings.TrimSpace(string(body))
 		if snippet != "" {
 			return fmt.Errorf("kenn-forge MCP returned %s: %s", resp.Status, snippet)
 		}

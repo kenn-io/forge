@@ -13,7 +13,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/libp2p/go-yamux/v5"
-	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -167,8 +166,7 @@ func dialError(err error, response *http.Response) error {
 	if readErr != nil || len(body) == 0 {
 		return err
 	}
-	// The dialer already cuts at 1024 bytes; end on a whole character.
-	return fmt.Errorf("%w: %s", err, textcut.PrefixBytes(string(body), 1000))
+	return fmt.Errorf("%w: %s", err, body)
 }
 
 func jitteredRetryDelay(failures int) time.Duration {

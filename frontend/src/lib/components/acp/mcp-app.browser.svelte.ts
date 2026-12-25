@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { makeAppRuntime } from "../../app/runtime.js";
 import { decodeAppDescriptor, hostApp } from "./mcp-app.js";
 import renderer from "../../../../../internal/mcpserver/app.html?raw";
@@ -167,6 +168,79 @@ it("lets generated widgets play inline media", async () => {
   );
   await expect.poll(() => calls).toEqual([{ name: "media", arguments: { violations: [] } }]);
   expect(app.state.status).toBe("Ready");
+});
+
+it("reports trusted press, Enter, and Space inside a widget, and ignores Tab and script clicks", async () => {
+  const events: string[] = [];
+  let interactions = 0;
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  try {
+    await using app = await hostTestApp(
+      `<style>
+        body { margin: 0; }
+        button, #custom { display: block; height: 32px; width: 120px; }
+      </style>
+      <button id="press" type="button">Press</button>
+      <div id="custom" role="button" tabindex="0">Custom</div>
+      <script>
+        const report = (event) => app.callServerTool({ name: "event", arguments: { event } });
+        document.addEventListener("click", () => report("click"), true);
+        document.getElementById("press").addEventListener("pointerdown", (event) => {
+          event.currentTarget.remove();
+          report("pointerdown");
+        });
+        document.getElementById("custom").addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            report("key:" + event.key);
+          }
+        });
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Tab") report("key:Tab");
+        });
+        document.getElementById("press").click();
+      </script>`,
+      (call) => {
+        if (call.name === "event" && typeof call.arguments.event === "string") events.push(call.arguments.event);
+      },
+    );
+    app.frame.addEventListener("widget-interaction", () => {
+      interactions += 1;
+    });
+
+    // Script-generated click runs on render and must not report user input.
+    await expect.poll(() => events).toContain("click");
+    expect(interactions).toBe(0);
+
+    // Tabbing from outside into #press, then onto #custom, fires Tab keydown inside the widget.
+    outside.focus();
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => events).toContain("key:Tab");
+    expect(interactions).toBe(0);
+
+    // Enter and Space on a non-native control report without emitting a click.
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => events).toContain("key:Enter");
+    await expect.poll(() => interactions).toBe(1);
+
+    await userEvent.keyboard(" ");
+    await expect.poll(() => events).toContain("key: ");
+    await expect.poll(() => interactions).toBe(2);
+
+    // Dragging off the iframe fires pointerdown inside the widget without a click.
+    await userEvent.dragAndDrop(app.frame, outside, {
+      sourcePosition: { x: 40, y: 16 },
+      targetPosition: { x: 4, y: 4 },
+    });
+    await expect.poll(() => events).toContain("pointerdown");
+    await expect.poll(() => interactions).toBe(3);
+    expect(events.filter((event) => event === "click")).toHaveLength(1);
+  } finally {
+    outside.remove();
+  }
 });
 
 it("only promotes valid Forge app descriptors to executable widgets", () => {

@@ -71918,9 +71918,12 @@ type ACPElicitationSchema struct {
 }
 
 type ACPPermission struct {
-	ID      string                `json:"id"`
-	Options []ACPPermissionOption `json:"options"`
-	Title   string                `json:"title"`
+	ID          string                `json:"id"`
+	Locations   []ACPToolLocation     `json:"locations,omitempty"`
+	Options     []ACPPermissionOption `json:"options"`
+	RawInput    *string               `json:"rawInput,omitempty"`
+	Title       string                `json:"title"`
+	ToolContent []ACPToolContent      `json:"toolContent,omitempty"`
 }
 
 type ACPPermissionOption struct {
@@ -71966,6 +71969,7 @@ type ACPSupervision struct {
 type ACPToolContent struct {
 	Content    *ACPContent `json:"content,omitempty"`
 	ExitCode   *int64      `json:"exitCode,omitempty"`
+	Kind       *string     `json:"kind,omitempty"`
 	NewText    *string     `json:"newText,omitempty"`
 	OldText    *string     `json:"oldText,omitempty"`
 	Output     *string     `json:"output,omitempty"`

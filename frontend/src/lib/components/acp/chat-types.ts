@@ -21,6 +21,8 @@ export const ToolContentSchema = Schema.Struct({
   path: optionalText,
   oldText: optionalText,
   newText: optionalText,
+  // Diff items: "delete" when the change removes the file.
+  kind: optionalText,
   terminalId: optionalText,
   // Terminal items: the command's latest output (up to 64 KiB) and exit code.
   output: optionalText,

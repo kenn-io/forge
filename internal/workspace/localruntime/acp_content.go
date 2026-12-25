@@ -31,6 +31,8 @@ type ACPToolContent struct {
 	OldText    *string     `json:"oldText,omitempty"`
 	NewText    string      `json:"newText,omitempty"`
 	TerminalID string      `json:"terminalId,omitempty"`
+	// Kind is a diff's _meta.kind: "delete" when the change removes the file.
+	Kind string `json:"kind,omitempty"`
 	// Output and ExitCode are a terminal command's streamed output and exit.
 	Output   string `json:"output,omitempty"`
 	ExitCode *int   `json:"exitCode,omitempty"`
@@ -154,7 +156,8 @@ func acpToolContent(items []acpsdk.ToolCallContent) []ACPToolContent {
 			}
 			out = append(out, ACPToolContent{Type: "content", Content: content})
 		case item.Diff != nil:
-			out = append(out, ACPToolContent{Type: "diff", Path: item.Diff.Path, OldText: item.Diff.OldText, NewText: item.Diff.NewText})
+			kind, _ := item.Diff.Meta["kind"].(string)
+			out = append(out, ACPToolContent{Type: "diff", Path: item.Diff.Path, OldText: item.Diff.OldText, NewText: item.Diff.NewText, Kind: kind})
 		case item.Terminal != nil:
 			out = append(out, ACPToolContent{Type: "terminal", TerminalID: item.Terminal.TerminalId})
 		}

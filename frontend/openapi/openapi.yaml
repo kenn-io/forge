@@ -259,6 +259,8 @@ components:
         exitCode:
           format: int64
           type: integer
+        kind:
+          type: string
         newText:
           type: string
         oldText:

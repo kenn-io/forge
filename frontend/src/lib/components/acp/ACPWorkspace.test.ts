@@ -2859,4 +2859,23 @@ describe("ACPWorkspace permission cards", () => {
     expect(diff.getByText("old line")).toBeTruthy();
     expect(diff.getByText("new line")).toBeTruthy();
   });
+
+  it("says an edit deletes its file, with no hidden lines", async () => {
+    const path = "/home/dev/projects/widgets/docs/index.md";
+    await openChat({
+      permissions: [
+        {
+          id: "p1",
+          title: "Edit files",
+          options,
+          toolContent: [{ type: "diff", path, oldText: "old line\n", newText: "", kind: "delete" }],
+        },
+      ],
+    });
+
+    expect(screen.getByText(path, { selector: "figcaption code" }).parentElement!.textContent).toBe(
+      `${path} · deleted`,
+    );
+    expect(screen.queryByLabelText("Unchanged lines hidden")).toBeNull();
+  });
 });

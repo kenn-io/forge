@@ -71969,6 +71969,7 @@ type ACPSupervision struct {
 type ACPToolContent struct {
 	Content    *ACPContent `json:"content,omitempty"`
 	ExitCode   *int64      `json:"exitCode,omitempty"`
+	Kind       *string     `json:"kind,omitempty"`
 	NewText    *string     `json:"newText,omitempty"`
 	OldText    *string     `json:"oldText,omitempty"`
 	Output     *string     `json:"output,omitempty"`

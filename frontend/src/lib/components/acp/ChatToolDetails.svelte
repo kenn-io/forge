@@ -48,7 +48,7 @@
     {#if item.type === "diff"}
       {@const line = diffLine(item.path)}
       <figure class="diff">
-        <figcaption><code title={item.path ?? undefined}>{shortPath(item.path)}{line != null ? `:${line}` : ""}</code>{item.oldText == null ? " · new file" : ""}</figcaption>
+        <figcaption><code title={item.path ?? undefined}>{shortPath(item.path)}{line != null ? `:${line}` : ""}</code>{item.kind === "delete" ? " · deleted" : item.oldText == null ? " · new file" : ""}</figcaption>
         <ol aria-label={`Changes to ${item.path ?? "file"}`} {@attach preserveContentScroll(contentScroll, message.id, ["diff", item.path ?? "", index])} {@attach overlayScrollbars({ axis: "both" })}>
           {#each lineDiff(item.oldText, item.newText) as line, lineIndex (lineIndex)}
             {#if line.kind === "gap"}

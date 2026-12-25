@@ -215,6 +215,25 @@ func TestACPPermissionToolCallDetails(t *testing.T) {
 		})
 	})
 
+	t.Run("says when the call deletes the file", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			// How codex-acp sends a deletion.
+			removed := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{
+				Path: "/repo/app.go", OldText: &oldText, Meta: map[string]any{"kind": "delete"},
+			}}
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "Edit files", Content: []acpsdk.ToolCallContent{removed},
+			}})
+
+			permission := askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "run"})
+
+			content, err := json.Marshal(permission.ToolContent)
+			require.NoError(t, err)
+			assert.JSONEq(t, `[{"type": "diff", "path": "/repo/app.go", "oldText": "old", "kind": "delete"}]`, string(content))
+		})
+	})
+
 	t.Run("keeps what the request says over the call", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			agent, _ := newScriptedACP(t)

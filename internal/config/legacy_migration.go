@@ -184,15 +184,12 @@ func configuredDataDir(configPath string) (string, error) {
 	if _, err := toml.Decode(string(body), &raw); err != nil {
 		return "", fmt.Errorf("parse config %s: %w", configPath, err)
 	}
-	if raw.DataDir == "" {
-		return DefaultDataDir(), nil
-	}
-	if filepath.IsAbs(raw.DataDir) {
-		return filepath.Clean(raw.DataDir), nil
-	}
-	abs, err := filepath.Abs(raw.DataDir)
+	dataDir, _, err := resolveFileDataDir(configPath, raw.DataDir)
 	if err != nil {
 		return "", err
 	}
-	return abs, nil
+	if dataDir == "" {
+		return DefaultDataDir(), nil
+	}
+	return dataDir, nil
 }

@@ -466,6 +466,24 @@ func TestLoadOrCreateRenamesDatabaseInConfiguredDataDirectory(t *testing.T) {
 	assert.FileExists(filepath.Join(dataDir, legacyLockFile))
 }
 
+func TestLoadOrCreateRenamesDatabaseBesideConfigForRelativeDataDir(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	configDir := t.TempDir()
+	dataDir := filepath.Join(configDir, "state")
+	configPath := filepath.Join(configDir, "config.toml")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	require.NoError(os.WriteFile(configPath, []byte("data_dir = \"state\"\n"), 0o600))
+	require.NoError(os.WriteFile(filepath.Join(dataDir, legacyDatabaseFile), []byte("database"), 0o600))
+	t.Chdir(t.TempDir())
+
+	_, err := LoadOrCreate(configPath)
+	require.NoError(err)
+
+	assert.FileExists(filepath.Join(dataDir, forgeDatabaseFile))
+	assert.NoFileExists(filepath.Join(dataDir, legacyDatabaseFile))
+}
+
 func TestLoadOrCreateMovesLegacyDatabaseToEnvironmentDataDir(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

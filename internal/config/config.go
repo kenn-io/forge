@@ -1708,10 +1708,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a

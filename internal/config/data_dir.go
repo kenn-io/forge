@@ -9,6 +9,25 @@ import (
 	"go.kenn.io/forge/internal/pathidentity"
 )
 
+// resolveFileDataDir reads a data_dir value as written in the config file at
+// configPath: ~ is the user's home, and a relative path starts at the config
+// file's folder. relative reports the latter. A linked config file resolves to
+// its target first, so every spelling of its path reaches one data directory.
+func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
+	expanded := normalizeTokenFilePath("", written)
+	if expanded == "" || filepath.IsAbs(expanded) {
+		return expanded, false, nil
+	}
+	if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
+		configPath = resolved
+	}
+	dataDir, err = filepath.Abs(filepath.Join(filepath.Dir(configPath), expanded))
+	if err != nil {
+		return "", true, fmt.Errorf("resolve data directory: %w", err)
+	}
+	return dataDir, true, nil
+}
+
 // CanonicalDataDir returns one stable identity for a configured data directory.
 // Existing symlink and filename-case aliases resolve to the filesystem's stored
 // path; a not-yet-created path is still made absolute so reload comparisons do

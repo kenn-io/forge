@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -1035,6 +1035,7 @@
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "Enter") {
       e.preventDefault();
       saveTitle();
@@ -1144,6 +1145,7 @@
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "Escape") {
       cancelEditBody();
     }

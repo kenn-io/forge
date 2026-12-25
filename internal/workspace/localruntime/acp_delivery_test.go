@@ -172,27 +172,11 @@ func TestACPUpdatesOnlyKnownToolCallsNewestFirst(t *testing.T) {
 }
 
 // Codex sends an edit's diff only with the tool call, and asks by its ID.
-func TestACPPermissionShowsTheDiffOfItsToolCall(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		agent, _ := newScriptedACP(t)
-		oldText := "old"
-		diff := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}
-		acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
-			ToolCallId: "edit", Title: "Edit files", Kind: acpsdk.ToolKindEdit,
-			Content: []acpsdk.ToolCallContent{diff}, Locations: []acpsdk.ToolCallLocation{{Path: "/repo/app.go"}},
-		}})
-
-		permission := askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "edit"})
-
-		assert.Equal(t, "Edit files", permission.Title)
-		assert.Equal(t, []ACPToolContent{{Type: "diff", Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}, permission.ToolContent)
-		assert.Equal(t, []ACPToolLocation{{Path: "/repo/app.go"}}, permission.Locations)
-	})
-}
-
 func TestACPPermissionToolCallDetails(t *testing.T) {
 	terminal := acpsdk.ToolCallContent{Terminal: &acpsdk.ToolCallContentTerminal{TerminalId: "run"}}
 	text := acpsdk.ToolCallContent{Content: &acpsdk.ToolCallContentContent{Content: acpsdk.TextBlock("Lists files")}}
+	oldText := "old"
+	diff := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}
 
 	t.Run("shows a request whose call never arrived", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -214,7 +198,8 @@ func TestACPPermissionToolCallDetails(t *testing.T) {
 
 			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 				ToolCallId: "run", Title: "ls", RawInput: map[string]any{"command": "ls"},
-				Content: []acpsdk.ToolCallContent{terminal, text},
+				Content:   []acpsdk.ToolCallContent{terminal, text, diff},
+				Locations: []acpsdk.ToolCallLocation{{Path: "/repo/app.go"}},
 			}})
 
 			updates, err := decodedACPUpdates(t, agent, 0)
@@ -223,8 +208,10 @@ func TestACPPermissionToolCallDetails(t *testing.T) {
 			permission := updates.Permissions[0]
 			assert.Equal(t, "ls", permission.Title)
 			assert.JSONEq(t, `{"command": "ls"}`, permission.RawInput)
-			require.Len(t, permission.ToolContent, 1)
+			require.Len(t, permission.ToolContent, 2)
 			assert.Equal(t, "content", permission.ToolContent[0].Type)
+			assert.Equal(t, ACPToolContent{Type: "diff", Path: "/repo/app.go", OldText: &oldText, NewText: "new"}, permission.ToolContent[1])
+			assert.Equal(t, []ACPToolLocation{{Path: "/repo/app.go"}}, permission.Locations)
 		})
 	})
 

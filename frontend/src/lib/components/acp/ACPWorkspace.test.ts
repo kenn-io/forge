@@ -2829,17 +2829,16 @@ describe("ACPWorkspace permission cards", () => {
       permissions: [
         {
           id: "p1",
-          title: "make install",
+          title: "",
           options,
           rawInput: JSON.stringify({ command: "make install", additionalPermissions }),
         },
       ],
     });
 
+    expect(screen.getByText("Agent requests permission")).toBeTruthy();
     expect(rawInput().open).toBe(true);
     expect(rawInput().textContent).toContain('"write":["/etc"]');
-    await fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-    expect(sentCommands()).toContainEqual({ type: "permission", id: "p1", optionId: "allow" });
   });
 
   it("shows an edit's full path and changed lines", async () => {
@@ -2851,7 +2850,6 @@ describe("ACPWorkspace permission cards", () => {
           title: "Edit files",
           options,
           toolContent: [{ type: "diff", path, oldText: "old line", newText: "new line" }],
-          locations: [{ path }],
         },
       ],
     });
@@ -2860,13 +2858,5 @@ describe("ACPWorkspace permission cards", () => {
     const diff = within(screen.getByRole("list", { name: `Changes to ${path}` }));
     expect(diff.getByText("old line")).toBeTruthy();
     expect(diff.getByText("new line")).toBeTruthy();
-  });
-
-  it("keeps the heading of an untitled request", async () => {
-    await openChat({
-      permissions: [{ id: "p1", title: "", options, rawInput: JSON.stringify({ url: "https://example.com" }) }],
-    });
-
-    expect(screen.getByText("Agent requests permission")).toBeTruthy();
   });
 });

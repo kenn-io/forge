@@ -449,6 +449,40 @@ describe("ActionsPage", () => {
     expect(reads).toBe(4);
   });
 
+  it("shows the outcome of a watched run that a new arrival pushes onto the second page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let arrived = false;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      const repo = repoSummary("alpha").repo;
+      const finished = Array.from({ length: 49 }, (_, i) =>
+        workflowRun("alpha", { id: `run-${50 - i}`, run_number: 50 - i }),
+      );
+      const watched = workflowRun("alpha", {
+        id: "watched",
+        run_number: 1,
+        status: arrived ? "completed" : "in_progress",
+        conclusion: arrived ? "failure" : "",
+      });
+      if (request.url.searchParams.get("cursor") === "page-2") {
+        return jsonResponse({ repo, items: [watched], exhausted: true });
+      }
+      if (!arrived) return jsonResponse({ repo, items: [...finished, watched], exhausted: true });
+      const arrival = workflowRun("alpha", { id: "run-51", run_number: 51 });
+      return jsonResponse({ repo, items: [arrival, ...finished], next_cursor: "page-2", exhausted: false });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 1 alpha deploy/ });
+
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await screen.findByRole("button", { name: /Run 51 alpha deploy/ });
+    await waitFor(() => expect(screen.getByRole("table").textContent).toContain("failure"));
+  });
+
   it("keeps the 30 second poll while run jobs are opened", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let reads = 0;

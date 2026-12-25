@@ -352,7 +352,8 @@ func TestStoreSubagentPermissionRequests(t *testing.T) {
 		"main work and background stop keep approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),
 			main("PreToolUse", StateApproval), main("PostToolUse", StateApproval),
-			{background.hook, StateApproval}, sub("PostToolUse", "lint", StateWaiting),
+			{background.hook, StateApproval},
+			sub("PostToolUse", "lint", StateWaiting),
 		},
 		"non-completed agent launch statuses keep approval": {
 			prompt, sub("PermissionRequest", "lint", StateWorking), notice(StateApproval),

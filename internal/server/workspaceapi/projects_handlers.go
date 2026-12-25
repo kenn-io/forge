@@ -331,7 +331,7 @@ type projectWorktreeRuntimeSessionOutput struct {
 func (s *Handler) registerProject(
 	ctx context.Context, input *registerProjectInput,
 ) (*registerProjectOutput, error) {
-	rawPath := expandHomeCWD(strings.TrimSpace(input.Body.LocalPath))
+	rawPath := strings.TrimSpace(input.Body.LocalPath)
 	if rawPath == "" {
 		return nil, httpapi.Validation("body.local_path", "local_path is required")
 	}

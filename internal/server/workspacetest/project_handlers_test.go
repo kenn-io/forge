@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -387,34 +386,6 @@ port = 8091
 	assert.Equal("ghe.example.com", identity["platform_host"])
 	assert.Equal("acme", identity["owner"])
 	assert.Equal("widget", identity["name"])
-}
-
-func TestRegisterProject_ExpandsHomePath(t *testing.T) { //nolint:paralleltest // t.Setenv writes HOME
-	acquireWorkspaceGitSlot(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	require := require.New(t)
-
-	fakeHome := t.TempDir()
-	t.Setenv("HOME", fakeHome)
-	repoDir := filepath.Join(fakeHome, "code", "repo")
-	require.NoError(os.MkdirAll(repoDir, 0o755))
-	require.NoError(initLocalOnlyGitRepo(t.Context(), repoDir))
-
-	srv, _ := setupProjectServer(t)
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	body := mustMarshal(t, map[string]any{"local_path": "~/code/repo"})
-	resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", body)
-	defer resp.Body.Close()
-	require.Equal(http.StatusCreated, resp.StatusCode)
-	var created struct {
-		LocalPath string `json:"local_path"`
-	}
-	require.NoError(json.NewDecoder(resp.Body).Decode(&created))
-	require.Equal(repoDir, created.LocalPath)
 }
 
 func TestRegisterProject_RejectsNonexistentPath(t *testing.T) {

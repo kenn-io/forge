@@ -77200,6 +77200,7 @@ type WorkspaceChat struct {
 	AgentExit       *string           `json:"agentExit,omitempty"`
 	AgentExitOutput *string           `json:"agentExitOutput,omitempty"`
 	AgentNoRestart  *bool             `json:"agentNoRestart,omitempty"`
+	AgentTurn       *bool             `json:"agentTurn,omitempty"`
 	Background      *bool             `json:"background,omitempty"`
 	Blocked         *bool             `json:"blocked,omitempty"`
 	Busy            *bool             `json:"busy,omitempty"`

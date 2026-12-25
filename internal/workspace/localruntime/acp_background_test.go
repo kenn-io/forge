@@ -100,10 +100,12 @@ func TestACPWaitsWhileABackgroundCommandRunsAndWorksInTheTurnItStarts(t *testing
 		// Claude answers the finished command in a turn it started itself.
 		acpText(t, agent, "Job done.")
 		assert.True(t, publishedACPState(t, agent).Background)
+		assert.True(t, publishedACPState(t, agent).AgentTurn, "the turn can be stopped")
 		assert.Equal(t, agentactivity.StateWorking, acpActivity(agent))
 		assert.False(t, acpParkable(agent), "parking would stop the turn")
 		acpTurnCost(t, agent)
 		assert.False(t, publishedACPState(t, agent).Background)
+		assert.False(t, publishedACPState(t, agent).AgentTurn)
 		assert.Equal(t, agentactivity.StateDone, acpActivity(agent))
 		assert.True(t, acpParkable(agent))
 	})

@@ -40,7 +40,7 @@
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
   import DocOutline from "./DocOutline.svelte";
   import FolderTree from "./FolderTree.svelte";
-  import Modal from "../shared/Modal.svelte";
+  import Modal, { setModalHostShown } from "../shared/Modal.svelte";
   import AddFolderDialog from "./AddFolderDialog.svelte";
   import { buildIssueCompletionSource } from "./issueCompletion";
   import { buildDocsIssueCompletionOptions } from "./docsIssueCompletionOptions";
@@ -60,6 +60,8 @@
 
   interface Props {
     route: DocsRoute;
+    // False while another page is shown and this workspace stays mounted.
+    active?: boolean;
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI | undefined;
     onOpenKataReference?: ((
@@ -73,6 +75,7 @@
 
   let {
     route,
+    active = true,
     onRouteChange,
     api = createDocsAPI(),
     onOpenKataReference,
@@ -82,6 +85,7 @@
   const kataDaemons = createKataDaemonsStore();
   const docsOwner = makeDocsOwner("docs-workspace");
   const docsPresentationSurface = "docs-workspace";
+  setModalHostShown(() => active);
 
   const issueCompletionSource = buildIssueCompletionSource(
     buildDocsIssueCompletionOptions({
@@ -360,6 +364,23 @@
     editorExecution = execution;
   }
 
+  // A route change made while hidden would bring the user back to Docs, so it
+  // waits, and applies only if they return to the same place.
+  let waitingRoute: { from: string; change: Parameters<typeof onRouteChange> } | null = null;
+
+  function changeRoute(...change: Parameters<typeof onRouteChange>): void {
+    if (active) onRouteChange(...change);
+    else waitingRoute = { from: currentRouteKey, change };
+  }
+
+  $effect(() => {
+    const returnedTo = currentRouteKey;
+    if (!active || !waitingRoute) return;
+    const waiting = waitingRoute;
+    waitingRoute = null;
+    if (waiting.from === returnedTo) untrack(() => onRouteChange(...waiting.change));
+  });
+
   $effect(() => {
     loadFolders();
   });
@@ -442,14 +463,13 @@
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
-    // Left before the files loaded: opening a page would pull the reader back,
-    // and a hidden workspace has no width. Decide once Docs is shown again.
-    if (workspaceRoot?.closest("[hidden]")) return;
+    // A hidden workspace has no width. Decide once Docs is shown again.
+    if (!active) return;
     autoOpenedFor = route.folder;
     if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
-    onRouteChange(
+    changeRoute(
       { mode: "docs", folder: route.folder, doc: landing },
       { replace: true },
     );
@@ -633,12 +653,12 @@
               foldersError = null;
               const routeFolderExists = route.folder !== null && result.some((folder) => folder.id === route.folder);
               if (route.folder && !routeFolderExists) {
-                onRouteChange({ mode: "docs", folder: result[0]?.id ?? null, doc: null }, { replace: true });
+                changeRoute({ mode: "docs", folder: result[0]?.id ?? null, doc: null }, { replace: true });
               } else if (!route.folder && result.length > 0) {
                 const target = result[0]!.id;
                 const targetDoc = route.doc;
                 if (targetDoc) autoOpenedFor = target;
-                onRouteChange({ mode: "docs", folder: target, doc: targetDoc }, { replace: true });
+                changeRoute({ mode: "docs", folder: target, doc: targetDoc }, { replace: true });
               }
             }),
         }),
@@ -784,21 +804,21 @@
 
   function selectFolder(id: string) {
     if (id === route.folder) return;
-    onRouteChange({ mode: "docs", folder: id, doc: null });
+    changeRoute({ mode: "docs", folder: id, doc: null });
   }
 
   function selectDoc(relPath: string, anchor?: string) {
     pendingAnchor = anchor ?? null;
     const next: DocsRoute = { mode: "docs", folder: route.folder, doc: relPath, anchor };
-    if (relPath !== route.doc) onRouteChange(next);
+    if (relPath !== route.doc) changeRoute(next);
     // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
-    else if (anchor) onRouteChange(next, { replace: true });
+    else if (anchor) changeRoute(next, { replace: true });
   }
 
   // A narrow workspace shows the note or the file list, never both. This is the
   // note's way back to the list.
   function showFileList(): void {
-    onRouteChange({ mode: "docs", folder: route.folder, doc: null });
+    changeRoute({ mode: "docs", folder: route.folder, doc: null });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -1116,7 +1136,7 @@
           newFileOpen = false;
           showReplacedFile(folderID, name);
           if (route.folder === folderID) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: name });
+            changeRoute({ mode: "docs", folder: folderID, doc: name });
           }
         },
         onDone: () => {
@@ -1174,7 +1194,7 @@
           applyTreeReconciliation(folderID, reconciliation);
           showReplacedFile(folderID, to);
           if (route.folder === folderID && route.doc === from) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: to }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: to }, { replace: true });
           }
         },
       },
@@ -1243,7 +1263,7 @@
           renameTarget = null;
           showReplacedFile(folderID, newPath);
           if (route.folder === folderID && route.doc === docPath) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
           }
         },
         onDone: () => {
@@ -1295,7 +1315,7 @@
           applyTreeReconciliation(folderID, reconciliation);
           deleteTarget = null;
           if (route.folder === folderID && route.doc === docPath) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: null }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: null }, { replace: true });
           }
         },
         onDone: () => {
@@ -1355,7 +1375,7 @@
   function handleFolderAdded(folder: Folder): void {
     addFolderOpen = false;
     loadFolders();
-    onRouteChange({ mode: "docs", folder: folder.id, doc: null });
+    changeRoute({ mode: "docs", folder: folder.id, doc: null });
   }
 
   function openRenameFolder(folder: Folder) {
@@ -1461,7 +1481,7 @@
           if (route.folder === target.id) {
             autoOpenedFor = null;
             const fallback = remaining[0]?.id ?? null;
-            onRouteChange({ mode: "docs", folder: fallback, doc: null });
+            changeRoute({ mode: "docs", folder: fallback, doc: null });
           }
         },
         onDone: () => {

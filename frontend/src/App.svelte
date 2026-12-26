@@ -241,10 +241,13 @@
   let onboardingState = $state<OnboardingState | null>(readOnboardingState());
   let onboardingHasLocalProjects = $state<boolean | null>(null);
   let docsFeatureLoadExecution: AppExecution<void, never> | undefined;
-  let docsRoute = $state<DocsRouteState>({
-    mode: "docs",
-    folder: null,
-    doc: null,
+  let lastDocsRoute: DocsRouteState = { mode: "docs", folder: null, doc: null };
+  // Keeps the last note while another page is open. Derived, so that it never
+  // lags behind the page Docs is told it is on.
+  const docsRoute = $derived.by(() => {
+    const route = getRoute();
+    if (route.page === "docs") lastDocsRoute = { mode: "docs", folder: route.folder, doc: route.doc };
+    return lastDocsRoute;
   });
   let cleanupFullAppShell: (() => void) | undefined;
   const appIconSrc = __FORGE_APP_ICON__;
@@ -413,6 +416,17 @@
     else navigate(href);
   }
 
+  let docsSurface = $state<HTMLElement | null>(null);
+  let docsParking = $state<HTMLElement | null>(null);
+
+  function docsSlot(slot: HTMLElement): (() => void) | undefined {
+    const surface = docsSurface;
+    const parking = docsParking;
+    if (!surface || !parking) return;
+    slot.append(surface);
+    return () => parking.append(surface);
+  }
+
   function importDocsFeature(retryAttempt: number): Effect.Effect<DocsFeatureComponent, Error> {
     if (retryAttempt > 1) {
       return Effect.tryPromise({
@@ -549,14 +563,7 @@
   $effect(syncWorkflowActionsAvailability);
 
   $effect(() => {
-    const route = getRoute();
-    if (route.page !== "docs") return;
-    docsRoute = {
-      mode: "docs",
-      folder: route.folder,
-      doc: route.doc,
-    };
-    loadDocsFeature();
+    if (getRoute().page === "docs") loadDocsFeature();
   });
 
 
@@ -1741,25 +1748,7 @@
         {/if}
       {/if}
 
-      {#if appReady && DocsFeature}
-        <section
-          class="feature-shell docs-shell"
-          hidden={getPage() !== "docs"}
-          aria-hidden={getPage() !== "docs"}
-        >
-          <DocsFeature
-            route={docsRoute}
-            onRouteChange={(next, options) => {
-              if (options?.replace) replaceUrl(docsHref(next));
-              else navigate(docsHref(next));
-            }}
-            searchReferences={searchKataReferences}
-            onOpenKataReference={(reference, project, daemonId, kind) => {
-              void openKataReference(reference, project, daemonId, kind);
-            }}
-          />
-        </section>
-      {/if}
+      <div class="docs-surface" {@attach docsSlot}></div>
 
       <!-- Mounted once across every desktop-shell page (this element is
            never torn down by the page-branch {#if} chain above) so the
@@ -1786,6 +1775,34 @@
 
     <StatusBar />
   {/if}
+
+  <!-- Docs outlives the shells: phone and focus layouts replace the desktop
+       shell, and an unsaved edit must survive that. The desktop shell's slot
+       borrows this element while it is mounted. -->
+  <div hidden bind:this={docsParking}>
+    <div class="docs-surface" bind:this={docsSurface}>
+      {#if appReady && DocsFeature}
+        <section
+          class="feature-shell docs-shell"
+          hidden={getPage() !== "docs"}
+          aria-hidden={getPage() !== "docs"}
+        >
+          <DocsFeature
+            route={docsRoute}
+            active={getPage() === "docs"}
+            onRouteChange={(next, options) => {
+              if (options?.replace) replaceUrl(docsHref(next));
+              else navigate(docsHref(next));
+            }}
+            searchReferences={searchKataReferences}
+            onOpenKataReference={(reference, project, daemonId, kind) => {
+              void openKataReference(reference, project, daemonId, kind);
+            }}
+          />
+        </section>
+      {/if}
+    </div>
+  </div>
 
     {#if !onboardingActive}
       <AddRepositoryDialog />
@@ -2194,6 +2211,10 @@
   .provider-unavailable-state p {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  .docs-surface {
+    display: contents;
   }
 
   .feature-shell {

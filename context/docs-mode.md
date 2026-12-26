@@ -25,6 +25,11 @@ filesystem operations, search, and git pull/publish behavior.
 - Route changes cancel obsolete Docs presentation work but never accepted
   reconciliation; accepted mutations serialize application-wide
   (`frontend/src/lib/stores/docs-workflow.ts::DocsWorkflow`).
+- One Docs workspace outlives the desktop, phone, and focus shells, so an unsaved
+  edit and a running save survive every mode switch
+  (`frontend/src/App.svelte::docsSlot`). While hidden it must not navigate or
+  mount a dialog; its route changes wait until it is shown again
+  (`frontend/src/lib/components/docs/DocsWorkspace.svelte::changeRoute`).
 - Reconcile an ambiguous file or folder mutation with an authoritative read:
   matching state is recovered success, contradictory state keeps the failure,
   and an inconclusive read blocks unsafe retry.

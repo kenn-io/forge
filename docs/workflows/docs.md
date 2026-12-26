@@ -68,6 +68,9 @@ Select **Edit** to change the current Markdown file, or use the file controls
 to create, rename, and delete Markdown files. Saving writes the file back to
 disk.
 
+Unsaved text stays in the editor while you use another mode. Reloading or
+closing the browser tab discards it after a warning.
+
 Docs never overwrites an existing destination during create or rename. If a
 file changed or disappeared on disk after you opened it, **Save** writes nothing
 and keeps your text in the editor. Copy your text, then select **Cancel**. If

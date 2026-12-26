@@ -649,8 +649,6 @@ func TestRunWaitsForStopLockBeforeStartingReplacementStack(t *testing.T) {
 		errCh <- Run(t.Context(), []string{
 			"-config", sourcePath,
 			"-work-dir", workDir,
-			"-backend-port", "39511",
-			"-frontend-port", "39512",
 		})
 	}()
 	select {
@@ -666,8 +664,10 @@ func TestRunWaitsForStopLockBeforeStartingReplacementStack(t *testing.T) {
 	status := waitForStatusFile(t, statusPath, errCh)
 	assert.NotEqual(oldBackend.Process.Pid, status.BackendPID)
 	assert.NotEqual(oldFrontend.Process.Pid, status.FrontendPID)
-	assert.Equal("http://127.0.0.1:39511", status.BackendURL)
-	assert.Equal("http://127.0.0.1:39512", status.FrontendURL)
+	assert.NotZero(status.BackendPort)
+	assert.NotZero(status.FrontendPort)
+	assert.Equal(fmt.Sprintf("http://127.0.0.1:%d", status.BackendPort), status.BackendURL)
+	assert.Equal(fmt.Sprintf("http://127.0.0.1:%d", status.FrontendPort), status.FrontendURL)
 
 	status.PID = 0
 	require.NoError(writeStatusFile(statusPath, status))
@@ -943,8 +943,6 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 		errCh <- Run(ctx, []string{
 			"-config", sourcePath,
 			"-work-dir", workDir,
-			"-backend-port", "39501",
-			"-frontend-port", "39502",
 			"--",
 			"--host", "127.0.0.1",
 		})
@@ -955,8 +953,10 @@ func TestRunWritesStatusAndReusesLiveDefaultStack(t *testing.T) {
 	assert.NotZero(status.PID)
 	assert.NotZero(status.BackendPID)
 	assert.NotZero(status.FrontendPID)
-	assert.Equal("http://127.0.0.1:39501", status.BackendURL)
-	assert.Equal("http://127.0.0.1:39502", status.FrontendURL)
+	assert.NotZero(status.BackendPort)
+	assert.NotZero(status.FrontendPort)
+	assert.Equal(fmt.Sprintf("http://127.0.0.1:%d", status.BackendPort), status.BackendURL)
+	assert.Equal(fmt.Sprintf("http://127.0.0.1:%d", status.FrontendPort), status.FrontendURL)
 	assert.Equal("workflow state", readSQLiteMarker(t, filepath.Join(workDir, "data", "forge.db")))
 
 	var reuseErr error

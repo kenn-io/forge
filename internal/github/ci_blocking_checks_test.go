@@ -433,6 +433,7 @@ func TestCIRefreshDropsJobsOfACancelledRunThatALaterRunReplaced(t *testing.T) {
 // require it. Its detail was fetched well before any test runs.
 type retarget struct {
 	syncer  *Syncer
+	mock    *mockClient
 	repo    RepoRef
 	repoID  int64
 	reads   int   // direct CI reads
@@ -440,8 +441,9 @@ type retarget struct {
 	ruleErr error // fails the rules request
 	// extraRuns are check runs beside the passing build.
 	extraRuns []*gh.CheckRun
-	onRead    func() // runs during the check-run request
-	onRules   func() // runs during the rules request
+	onRead    func()   // runs during the check-run request
+	onRules   func()   // runs during the rules request
+	author    *gh.User // the author of pull requests that bulkSync and listSync read
 }
 
 var retargetDetailFetchedAt = time.Date(2026, 4, 28, 12, 30, 0, 0, time.UTC)
@@ -470,6 +472,7 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 			return platformgithub.RequiredChecks{Contexts: []string{"build"}}, nil
 		},
 	}
+	f.mock = mock
 	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, mock, "")
 	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
 	require.NoError(t, err)
@@ -494,7 +497,7 @@ func (f *retarget) bulkSync(t *testing.T, base string, hour int, edit func(*Bulk
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
 	bulk := bulkRollupPR(now, blockingChecksHead)
-	bulk.PR.Base.Ref = &base
+	bulk.PR.Base.Ref, bulk.PR.User = &base, f.author
 	bulk.ReviewThreadsComplete, bulk.TimelineComplete = true, true
 	if edit != nil {
 		edit(bulk)
@@ -507,7 +510,9 @@ func (f *retarget) bulkSync(t *testing.T, base string, hour int, edit func(*Bulk
 func (f *retarget) listSync(t *testing.T, hour int) {
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
-	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), buildOpenPRWithSHA(1, now, blockingChecksHead))
+	pr := buildOpenPRWithSHA(1, now, blockingChecksHead)
+	pr.User = f.author
+	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), pr)
 	require.NoError(t, err)
 	require.NoError(t, f.syncer.indexUpsertMergeRequest(t.Context(), f.repo, f.repoID, listed, now, false))
 }

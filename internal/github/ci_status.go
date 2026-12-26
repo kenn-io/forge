@@ -314,6 +314,8 @@ func (s *Syncer) fetchGitHubCIStatus(
 // rollup write for the same head: the rollup has no entry for a check that
 // never reported or a run that created no check, and no required flag. A
 // rollup entry of the same name replaces the placeholder of a required context.
+// A required check that had not passed and that the rollup does not list becomes
+// the placeholder a REST read would store for it, so that CI cannot pass without it.
 // A failed run and a required workflow stay until a REST read clears them,
 // because an entry's name says nothing about which workflow it belongs to.
 func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, error) {
@@ -336,9 +338,15 @@ func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, 
 		rollup[i].Required = required[rollup[i].Name]
 	}
 	for _, check := range stored {
-		if awaitsWorkflow(check) ||
-			(check.Origin == platform.CICheckOriginRequiredRule && !reported[check.Name]) {
+		switch {
+		case awaitsWorkflow(check):
 			rollup = append(rollup, check)
+		case check.Required && !reported[check.Name] && deriveCIStatusFromChecks([]db.CICheck{check}) != "success":
+			reported[check.Name] = true
+			rollup = append(rollup, db.CICheck{
+				Name: check.Name, Status: platform.CICheckStatusExpected,
+				Required: true, Origin: platform.CICheckOriginRequiredRule,
+			})
 		}
 	}
 	slices.SortStableFunc(rollup, db.CICheck.Compare)

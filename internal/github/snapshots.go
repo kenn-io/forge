@@ -37,11 +37,9 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 ) (int64, int64, bool, error) {
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 	clearUnknownMergeableStateTime(mr)
-	if err := s.holdCIForUnreadRules(ctx, repo, mr); err != nil {
-		return 0, 0, false, err
-	}
 	mrID, revision, accepted, err := s.db.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
-		ctx, mr, s.terminalLivenessComputer(ctx, repo, mr),
+		ctx, mr, func(stored *db.MergeRequest) { settleParentCI(repo, stored, mr) },
+		s.terminalLivenessComputer(ctx, repo, mr),
 	)
 	if err != nil || !accepted {
 		return mrID, revision, accepted, err
@@ -58,27 +56,25 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 	return mrID, revision, accepted, err
 }
 
-// holdCIForUnreadRules keeps an open GitHub pull request that changed base or
-// reopened from passing CI until a CI read applies the base's rules (see
-// ciRulesUnread). The checks stay: they ran on the same head. A pull request that
-// closes first settles from them, because rules bind only an open one. Other
-// providers' CI does not depend on the base.
-func (s *Syncer) holdCIForUnreadRules(ctx context.Context, repo RepoRef, mr *db.MergeRequest) error {
+// settleParentCI sets the CI of the GitHub pull request mr, which is about to
+// replace stored. GitHub's pull request carries no CI, so on the same head the
+// write leaves the stored CI alone: what the caller read earlier may be replaced
+// by now. An open pull request that changed base or reopened may not pass until a
+// CI read applies the base's rules (see ciRulesUnread). The checks stay: they ran
+// on the same head. A pull request that closes first settles from them, because
+// rules bind only an open one. Other providers' CI does not depend on the base.
+func settleParentCI(repo RepoRef, stored, mr *db.MergeRequest) {
 	if repoPlatform(repo) != platform.KindGitHub {
-		return nil
+		return
 	}
-	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, mr.RepoID, mr.Number)
-	if err != nil {
-		return fmt.Errorf("get stored MR #%d: %w", mr.Number, err)
-	}
-	if stored == nil {
-		return nil
+	if mr.PlatformHeadSHA != "" {
+		carryCIStateOnSameHead(mr, stored)
 	}
 	if mr.State != db.MergeRequestStateOpen {
 		if ciRulesUnread(stored) {
 			mr.CIStatus = ciStatusOfStoredChecks(mr.CIChecksJSON)
 		}
-		return nil
+		return
 	}
 	reopened := stored.State != db.MergeRequestStateOpen
 	if reopened || stored.BaseBranch != mr.BaseBranch || ciRulesUnread(stored) {
@@ -88,7 +84,6 @@ func (s *Syncer) holdCIForUnreadRules(ctx context.Context, repo RepoRef, mr *db.
 		}
 		mr.CIObservedAt = nil
 	}
-	return nil
 }
 
 // commitIssueCommentsSnapshot binds the child snapshot to the parent issue ID

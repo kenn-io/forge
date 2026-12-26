@@ -78,7 +78,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
   required workflows, and preserve them across GraphQL rollups on the same head
-  and base. After a new base or a reopen, CI has no observation time and stays
+  and base, along with any required check the rollup leaves out. A pull request
+  write keeps the CI stored at that moment, never CI its caller read earlier. After a new base or a reopen, CI has no observation time and stays
   `pending`, or `failure` when a stored check failed, until a direct read applies
   the rules (`ciRulesUnread`); no rollup replaces it.
   No check or status name satisfies a required workflow. GitHub fails a whole

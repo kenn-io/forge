@@ -1639,7 +1639,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	ctx context.Context,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
-	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
+	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil, nil)
 }
 
 // MREventMetadataComputer derives metadata_json replacements (keyed by event
@@ -1656,10 +1656,14 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
-// rejected snapshots never invoke it.
+// rejected snapshots never invoke it. settleCI, when non-nil, runs before the
+// write and may change mr. It receives the stored row, of which only the state,
+// base, head, and CI are set, as no concurrent writer can change it. A new row
+// skips it.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
+	settleCI func(stored *MergeRequest),
 	terminalEventMetadata MREventMetadataComputer,
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
@@ -1675,22 +1679,25 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	var accepted bool
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
 		terminalTransition := false
-		if terminalEventMetadata != nil && mr.State != MergeRequestStateOpen {
-			var priorState string
-			err := tx.QueryRowContext(ctx,
-				`SELECT state FROM forge_merge_requests
-				 WHERE repo_id = ? AND number = ?`,
-				mr.RepoID, mr.Number,
-			).Scan(&priorState)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-			case err != nil:
-				return fmt.Errorf("read prior mr state: %w", err)
-			default:
-				terminalTransition = priorState == string(MergeRequestStateOpen)
+		var stored MergeRequest
+		err := tx.QueryRowContext(ctx, `
+			SELECT state, base_branch, platform_head_sha, ci_status, ci_checks_json, ci_observed_at
+			FROM forge_merge_requests
+			WHERE repo_id = ? AND number = ?`,
+			mr.RepoID, mr.Number,
+		).Scan(&stored.State, &stored.BaseBranch, &stored.PlatformHeadSHA,
+			&stored.CIStatus, &stored.CIChecksJSON, &stored.CIObservedAt)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("read prior mr: %w", err)
+		default:
+			terminalTransition = terminalEventMetadata != nil &&
+				mr.State != MergeRequestStateOpen && stored.State == MergeRequestStateOpen
+			if settleCI != nil {
+				settleCI(&stored)
 			}
 		}
-		var err error
 		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
 		if err != nil || !accepted || !terminalTransition {
 			return err

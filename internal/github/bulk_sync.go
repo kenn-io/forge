@@ -392,7 +392,8 @@ func (s *Syncer) syncOpenMRFromBulk(
 		// CI is tied to the head SHA. If the head moved we must clear
 		// the previous values; otherwise an incomplete bulk CI fetch
 		// (CIComplete=false skips the UpdateMRCIStatus write below)
-		// would leave stale checks attached to the new commit.
+		// would leave stale checks attached to the new commit. The parent
+		// write replaces these values with what is stored by then.
 		if !headChanged {
 			normalized.CIStatus = existing.CIStatus
 			normalized.CIChecksJSON = existing.CIChecksJSON
@@ -618,9 +619,10 @@ func (s *Syncer) syncOpenMRFromBulk(
 	var ciJSON []byte
 	if bulk.CIComplete {
 		// The rollup does not say what the base branch requires, so only a direct
-		// read settles outstanding rules.
+		// read settles outstanding rules. If another one settled them since this
+		// read began, the rollup is the older answer and must not replace it.
 		var direct ciStatusFetchResult
-		if ciRulesUnread(normalized) {
+		if ciRulesUnread(normalized) || (existing != nil && !headChanged && ciRulesUnread(existing)) {
 			direct, err = s.fetchGitHubCIStatus(
 				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
 			)
@@ -636,12 +638,10 @@ func (s *Syncer) syncOpenMRFromBulk(
 			ciJSON = []byte(direct.ChecksJSON)
 		} else {
 			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-			ciChecks := normalizeBulkCI(bulk)
-			if existing != nil && !headChanged {
-				ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
-				if err != nil {
-					return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
-				}
+			// The parent write above left in normalized the CI stored for this head.
+			ciChecks, err := carryBlockingChecks(normalized.CIChecksJSON, normalizeBulkCI(bulk))
+			if err != nil {
+				return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
 			}
 			if ciChecks == nil {
 				ciChecks = []db.CICheck{}

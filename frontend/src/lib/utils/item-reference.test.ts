@@ -126,7 +126,9 @@ describe("Bitbucket item references", () => {
 
   it("previews a tab after a title that has the name of a tab", () => {
     const url = "https://bitbucket.org/EX/widgets/pull-requests/7/activity/diff";
-    expect(parseProviderItemURL(url, { provider: "bitbucket" }, { pullRequestTabs: true })).toMatchObject({ number: 7 });
+    expect(parseProviderItemURL(url, { provider: "bitbucket" }, { pullRequestTabs: true })).toMatchObject({
+      number: 7,
+    });
     expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
   });
 

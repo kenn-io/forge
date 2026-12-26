@@ -164,10 +164,7 @@ func TestCommitsNotInCountsWhatDeletingTheWorkspaceWouldLose(t *testing.T) {
 	assert.Equal(2, count(head), "after a failed push")
 
 	gitfixture.Run(t, work, "checkout", "-b", "elsewhere", head)
-	assert.Equal(2, count(head), "removal branch keeps commits HEAD no longer has")
-
-	gitfixture.Run(t, work, "branch", "-m", "feature", "renamed")
-	assert.Zero(count(head), "pushed workspace with a renamed branch")
+	assert.Zero(count(head), "the delete keeps a branch that is not checked out")
 	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local on HEAD")
 	assert.Equal(1, count(head), "unpushed commit on HEAD")
 

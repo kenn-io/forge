@@ -148,7 +148,8 @@ func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) 
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx := t.Context()
+	relayCtx, cancel := context.WithCancel(ctx)
 	syncer := github.NewSyncer(nil, dbtest.Open(t), nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 	hub := syncevents.NewEventHub()
@@ -162,7 +163,7 @@ func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) 
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		syncer.RunRelay(ctx, github.RelayOptions{URL: relay.URL, Client: relay.Client()})
+		syncer.RunRelay(relayCtx, github.RelayOptions{URL: relay.URL, Client: relay.Client()})
 	}()
 	t.Cleanup(func() { cancel(); <-stopped })
 	nextEvent := func() syncevents.RecordedEvent {
@@ -187,6 +188,15 @@ func TestWireSyncStatusDoesNotReloadDataForRelayConnectionChanges(t *testing.T) 
 		}
 	}
 	assert.Empty(connected.Relay.Recent)
+
+	// The subscription worker and startup loop can both publish connected
+	// status. Stop and join them before checking the ordinary sync sequence,
+	// and verify that their remaining updates do not refresh visible data.
+	cancel()
+	<-stopped
+	for len(events) > 0 {
+		require.Equal("sync_status", nextEvent().Event.Type, "relay connection changes must not broadcast data_changed")
+	}
 
 	// Ordinary sync completion must still refresh visible data, once.
 	syncer.RunOnce(ctx)

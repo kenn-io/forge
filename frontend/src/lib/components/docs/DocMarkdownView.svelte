@@ -143,7 +143,7 @@
 
   function extractHeadings(rawHtml: string): HeadingEntry[] {
     const result: HeadingEntry[] = [];
-    const headingRe = /<h([1-6])\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/h[1-6]>/g;
+    const headingRe = /<h([1-6])\s(?:[^>]*\s)?id="([^"]+)"[^>]*>([\s\S]*?)<\/h[1-6]>/g;
     let match: RegExpExecArray | null;
     while ((match = headingRe.exec(rawHtml)) !== null) {
       const level = Number.parseInt(match[1]!, 10);

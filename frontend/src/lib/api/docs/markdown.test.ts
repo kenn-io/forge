@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { renderDocsMarkdown, splitFrontmatter } from "./markdown";
+import { renderDocsMarkdown, splitFrontmatter, type DocsMarkdownOptions } from "./markdown";
 import { buildFolderIndex } from "./folderLinks";
 import type { TreeNode } from "./types";
 
@@ -99,12 +99,12 @@ describe("renderDocsMarkdown", () => {
     },
   );
 
-  test.each(['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo data-heading-id=bar">Links</h2>'])(
-    "leaves quoted attribute text alone: %s",
-    (source) => {
-      expect(renderDocsMarkdown(source, baseOptions)).toContain(source);
-    },
-  );
+  test.each([
+    ['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo id=bar" id="links">Links</h2>'],
+    ['<h2 title="foo data-heading-id=bar">Links</h2>', '<h2 title="foo data-heading-id=bar" id="links">Links</h2>'],
+  ])("leaves quoted attribute text alone: %s", (source, expected) => {
+    expect(renderDocsMarkdown(source, baseOptions)).toContain(expected);
+  });
 
   test("renders a GitHub note as a callout", () => {
     const html = renderDocsMarkdown("> [!NOTE]\n> Read this first.", baseOptions);
@@ -426,6 +426,179 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('<h3 id="you-can-add-a-header">You can add a header</h3>');
     expect(html).toContain("<p>You can add text within a collapsed section.</p>");
     expect(html).toContain("</details>");
+  });
+});
+
+describe("raw HTML", () => {
+  const repoContext = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+  const readme = { ...baseOptions, currentDocPath: "README.md", allowExternalImages: false, repoContext };
+
+  function render(source: string, options: DocsMarkdownOptions = readme): DocumentFragment {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, options);
+    return template.content;
+  }
+
+  test("resolves relative HTML links like Markdown links", () => {
+    const html = render(
+      '<p align="center">\n  <a href="docs/quickstart.md#install" title="Start">Quick Start</a> ·\n  <a href="LICENSE">License</a>\n</p>\n\nSee <a href="assets/logo.png">the logo</a>.',
+    );
+    const [start, license, logo] = html.querySelectorAll("a");
+    expect(start?.getAttribute("data-doc-link")).toBe("docs/quickstart.md");
+    expect(start?.getAttribute("data-anchor")).toBe("install");
+    expect(start?.getAttribute("href")).toBe("/docs?folder=notes&doc=docs%2Fquickstart.md#install");
+    expect(start?.getAttribute("title")).toBe("Start");
+    expect(license?.getAttribute("data-doc-link")).toBe("LICENSE");
+    expect(logo?.getAttribute("href")).toBe("/api/v1/docs/folders/notes/blob?path=assets%2Flogo.png");
+  });
+
+  test("opens external and provider item HTML links like Markdown links", () => {
+    const html = render(
+      '<a href="https://example.com/x">Site</a> <a href="https://github.com/acme/widgets/pull/7">Change</a>',
+    );
+    const [site, change] = html.querySelectorAll("a");
+    expect(site?.getAttribute("target")).toBe("_blank");
+    expect(site?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(change?.getAttribute("href")).toBe("/pulls/github/acme/widgets/7");
+    expect(change?.getAttribute("data-item-type")).toBe("pr");
+  });
+
+  test.each([
+    "java\nscript:alert(1)",
+    "//evil.example/x",
+    "/\t/evil.example/x",
+    "kata://issue/abc",
+    "data:text/html,x",
+  ])("gives the HTML link %j no destination", (href) => {
+    const link = render(`<a href="${href}" onclick="alert(1)" style="color:red">click</a>`).querySelector("a");
+    expect(link?.getAttributeNames()).toEqual([]);
+  });
+
+  test("numbers HTML and Markdown headings together", () => {
+    const html = render(
+      '<h2 align="center">Install</h2>\n\n## Install\n\n<h3>\n  Getting <em>started</em>\n</h3>\n\n<h2 id="own">Usage</h2>\n\n## Usage',
+    );
+    expect([...html.querySelectorAll("h2,h3")].map((heading) => heading.id)).toEqual([
+      "install",
+      "install-1",
+      "getting-started",
+      "own",
+      "usage-1",
+    ]);
+  });
+
+  test.each([
+    ['<h2 id="setup">Get started</h2>\n\n## Setup', ["setup", "setup-1"]],
+    ['## Setup\n\n<h2 id="setup">Get started</h2>', ["setup-1", "setup"]],
+    ['<h2 id="install-1">Install</h2>\n\n## Install', ["install-1", "install-2"]],
+    ["##\n\n##", ["", "-1"]],
+  ])("gives each heading in %j its own ID", (source, ids) => {
+    expect([...render(source).querySelectorAll("h2")].map((heading) => heading.id)).toEqual(ids);
+  });
+
+  test.each([
+    '<a name="install">Intro</a>\n\n## Install',
+    '<a id="install">Intro</a>\n\n## Install',
+    '<a id="install" name="intro">Intro</a>\n\n<h2>Install</h2>',
+  ])("keeps links on a heading when an anchor claims its ID: %j", (source) => {
+    expect([...render(source).querySelectorAll("#install")].map((target) => target.tagName)).toEqual(["H2"]);
+  });
+
+  test("lets links reach named HTML anchors without keeping name attributes", () => {
+    const html = render(
+      '<a name="setup-on-linux"></a>\n\n<a name="links"></a>\n\n<a id="own" name="other"></a>\n\n<img name="currentScript" src="x.png"><p name="cookie">x</p>',
+    );
+    expect([...html.querySelectorAll("a")].map((anchor) => anchor.id)).toEqual(["setup-on-linux", "links", "own"]);
+    expect(html.querySelector("[name]")).toBeNull();
+  });
+
+  test("loads relative HTML images like Markdown images and keeps their width", () => {
+    const html = render(
+      '<p align="center"><img src="assets/my%20logo.png?raw=true" alt="Logo" width="200"></p>\n\nInline <picture><source srcset="https://evil.example/dark.png"><img src="/shot.webp"></picture>',
+    );
+    const [logo, shot] = html.querySelectorAll("img");
+    expect(logo?.getAttribute("src")).toBe("/api/v1/docs/folders/notes/blob?path=assets%2Fmy%20logo.png");
+    expect(logo?.getAttribute("alt")).toBe("Logo");
+    expect(logo?.getAttribute("width")).toBe("200");
+    expect(logo?.getAttribute("loading")).toBe("lazy");
+    expect(shot?.getAttribute("src")).toBe("/api/v1/docs/folders/notes/blob?path=shot.webp");
+    expect(html.querySelector("source")).toBeNull();
+  });
+
+  test.each([
+    "https://evil.example/x.png",
+    "ht\ntps://evil.example/x.png",
+    "//evil.example/x.png",
+    "/\\evil.example/x.png",
+    "data:image/png;base64,AAAA",
+    "javascript:alert(1)//x.png",
+    "diagram.svg",
+    "/api/v1/settings",
+  ])("drops the HTML image %j", (src) => {
+    for (const options of [readme, baseOptions]) {
+      expect(render(`<img src="${src}" data-doc-image-token="x">`, options).querySelector("img")).toBeNull();
+    }
+  });
+
+  test("strips other sources, styles, and handlers from HTML images", () => {
+    const image = render(
+      '<img src="logo.png" srcset="https://evil.example/x.png 2x" style="background:url(https://evil.example)" onerror="alert(1)" onload="alert(1)" usemap="#x">',
+    ).querySelector("img");
+    expect(image?.getAttributeNames().sort()).toEqual(["decoding", "loading", "src"]);
+  });
+});
+
+describe("links that leave the repository", () => {
+  const readme = {
+    ...baseOptions,
+    currentDocPath: "README.md",
+    repoContext: { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" },
+    documentURL: "https://github.com/acme/widgets/blob/main/README.md",
+  };
+
+  function link(source: string, options: DocsMarkdownOptions = readme): HTMLAnchorElement {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, options);
+    return template.content.querySelector("a")!;
+  }
+
+  test.each([
+    ["[x](../../releases)", "https://github.com/acme/widgets/releases"],
+    ["[x](../../issues?q=is%3Aopen#top)", "https://github.com/acme/widgets/issues?q=is%3Aopen#top"],
+    ["[x](../../releases/download/v1/shot.png)", "https://github.com/acme/widgets/releases/download/v1/shot.png"],
+    ["[x](../../../gadgets)", "https://github.com/acme/gadgets"],
+    ['<a href="../../releases">x</a>', "https://github.com/acme/widgets/releases"],
+  ])("opens %s on the provider", (source, expected) => {
+    const anchor = link(source);
+    expect(anchor.getAttribute("href")).toBe(expected);
+    expect(anchor.getAttribute("target")).toBe("_blank");
+    expect(anchor.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  test("opens linked issues and pull requests in Forge", () => {
+    expect(link("[x](../../issues/12)").getAttribute("href")).toBe("/issues/github/acme/widgets/12");
+    expect(link("[x](../../pull/7)").getAttribute("href")).toBe("/pulls/github/acme/widgets/7");
+  });
+
+  test.each([
+    "../../../../../..//evil.example/x",
+    "/..//evil.example/x",
+    "../\\evil.example/x",
+    "%2e%2e/%2e%2e//evil.example/x",
+  ])("keeps %s on the provider host", (href) => {
+    expect(new URL(link(`<a href="${href}">x</a>`).href).host).toBe("github.com");
+  });
+
+  test("gives an image address that climbs out of the repository no destination", () => {
+    expect(link("[x](data:image/png,a/../../../x)").hasAttribute("href")).toBe(false);
+  });
+
+  test("gives a link that cannot be resolved no destination", () => {
+    const { documentURL: _, ...withoutProvider } = readme;
+    expect(link("[x](../../releases)", withoutProvider).hasAttribute("href")).toBe(false);
+    expect(link("[x](../../outside.md)", { ...baseOptions, currentDocPath: "a/b.md" }).hasAttribute("href")).toBe(
+      false,
+    );
   });
 });
 

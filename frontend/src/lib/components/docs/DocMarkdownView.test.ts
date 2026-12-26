@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
@@ -72,6 +72,46 @@ describe("DocMarkdownView", () => {
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "安装");
     await fireEvent.click(screen.getByText("Raw"));
     expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");
+  });
+
+  test("opens HTML links in place and scrolls to HTML headings and anchors", async () => {
+    const scrolled: string[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    try {
+      const onSelectDoc = vi.fn();
+      const source =
+        '<a href="docs/quickstart.md">Quick Start</a>\n\n<h2 align="center">Install</h2>\n\n<a name="setup-on-linux"></a>';
+      renderMarkdownView({ source, options: options(), onSelectDoc });
+      expect(await fireEvent.click(screen.getByText("Quick Start"))).toBe(false);
+      expect(onSelectDoc).toHaveBeenCalledWith("docs/quickstart.md", undefined);
+
+      renderMarkdownView({ source: `${source}\n\n[install](#install) [setup](#setup-on-linux)`, options: options() });
+      await fireEvent.click(screen.getByText("install"));
+      await fireEvent.click(screen.getByText("setup"));
+      expect(scrolled).toEqual(["install", "setup-on-linux"]);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  test("lists HTML headings that carry other attributes in the outline", async () => {
+    const onState = vi.fn();
+    renderMarkdownView({
+      source: '<h2 class="top" title="Start here">Install</h2>\n\n## Usage',
+      options: options(),
+      onState,
+    });
+    await waitFor(() =>
+      expect(onState).toHaveBeenCalledWith({
+        activeId: "install",
+        headings: [
+          { id: "install", level: 2, text: "Install" },
+          { id: "usage", level: 2, text: "Usage" },
+        ],
+      }),
+    );
   });
 
   test("renders safe links and neutralizes unsafe protocols", () => {

@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1373,6 +1374,67 @@ type Config struct {
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
 	upgradedNomic bool
+	// file is the file content this config matches. Copies share it, so a save
+	// through any of them counts for all.
+	file *syncedFile
+}
+
+type syncedFile struct {
+	path string
+	sum  [sha256.Size]byte
+	// rejected says why the content with rejectedSum was not loaded.
+	rejected    string
+	rejectedSum [sha256.Size]byte
+	onRefused   func()
+}
+
+// UnloadedEditsError reports a save that would undo edits to the config file
+// that the running config never loaded.
+type UnloadedEditsError struct {
+	// Reason says why the edits were rejected. It is empty for valid edits that
+	// nothing has tried to load yet.
+	Reason string
+}
+
+func (e *UnloadedEditsError) Error() string {
+	if e.Reason == "" {
+		return "the config file was just edited and Forge has not loaded the edits yet; try again in a moment"
+	}
+	return "Forge could not load the latest edits to the config file, and saving would undo them. Fix and save the file, or restart Forge if it needs a new environment variable, then try again. Reason: " + e.Reason
+}
+
+// RejectEdits records why candidate, loaded from the same file, did not replace
+// c, for a later refused Save to report.
+func (c *Config) RejectEdits(candidate *Config, reason string) {
+	if c.file != nil && candidate != nil && candidate.file != nil {
+		c.file.rejected, c.file.rejectedSum = reason, candidate.file.sum
+	}
+}
+
+// OnRefusedSave sets what runs when Save returns an UnloadedEditsError. Save's
+// caller may hold locks, so fn must not block.
+func (c *Config) OnRefusedSave(fn func()) {
+	if c.file != nil {
+		c.file.onRefused = fn
+	}
+}
+
+// refuseSave reports the edits in data, which c was not loaded from.
+func (c *Config) refuseSave(data []byte) error {
+	if c.file.onRefused != nil {
+		c.file.onRefused()
+	}
+	if c.file.rejected != "" && c.file.rejectedSum == sha256.Sum256(data) {
+		return &UnloadedEditsError{Reason: c.file.rejected}
+	}
+	disk, err := decodeConfig(c.file.path, data, c.RuntimeOverrides())
+	if err == nil {
+		err = disk.validate()
+	}
+	if err != nil {
+		return &UnloadedEditsError{Reason: strings.ReplaceAll(err.Error(), c.file.path, filepath.Base(c.file.path))}
+	}
+	return &UnloadedEditsError{}
 }
 
 // API configures the HTTP API surface.
@@ -1645,7 +1707,11 @@ func load(path string, overrides Overrides) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
 	}
-	return decodeConfig(path, data, overrides)
+	cfg, err := decodeConfig(path, data, overrides)
+	if cfg != nil {
+		cfg.file = &syncedFile{path: path, sum: sha256.Sum256(data)}
+	}
+	return cfg, err
 }
 
 // decodeConfig normalizes data as the config at path without running validation.
@@ -4471,18 +4537,24 @@ func createConfigReplacement(path string) (*atomicfile.File, error) {
 	return file, nil
 }
 
-// Save writes the current config to the given path.
+// Save writes the current config to the given path. It returns an
+// UnloadedEditsError, and writes nothing, when the file has edits that this
+// config was not loaded from.
 func (c *Config) Save(path string) error {
 	cfg := c.copyForSave()
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	after, err := cfg.fileForm(path)
-	if err != nil {
-		return err
-	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	synced := cfg.file != nil && cfg.file.path == path
+	if synced && err == nil && cfg.file.sum != sha256.Sum256(data) {
+		return cfg.refuseSave(data)
+	}
+	after, err := cfg.fileForm(path)
+	if err != nil {
 		return err
 	}
 	if len(data) != 0 {
@@ -4508,6 +4580,9 @@ func (c *Config) Save(path string) error {
 	// later directory fsync failed; callers must not roll back.
 	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
 		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	if synced {
+		cfg.file.sum = sha256.Sum256(data)
 	}
 	return nil
 }

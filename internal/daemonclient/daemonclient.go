@@ -63,11 +63,12 @@ func DiscoverConfig(cfg *config.Config, timeout time.Duration) (Client, error) {
 	if prefix == "" {
 		prefix = cfg.BasePath
 	}
+	prefix = strings.TrimSuffix(prefix, "/")
 	token, err := runtimelock.ReadAuthToken(cfg.DataDir)
 	if err != nil {
 		return Client{}, err
 	}
-	baseURL := fmt.Sprintf("http://%s%s", status.Metadata.ListenAddr, strings.TrimSuffix(prefix, "/"))
+	baseURL := fmt.Sprintf("http://%s%s", status.Metadata.ListenAddr, prefix)
 	transport := daemonOriginTransport{
 		token: token, origin: "http://" + status.Metadata.ListenAddr,
 		base: tracing.HTTPTransport(nil),

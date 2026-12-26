@@ -245,12 +245,6 @@ func (s *Server) turnOffSearchByMeaning(
 // saves the model when it finishes, so it conflicts. The job lock is held
 // from that check until the restart is asked, and is taken after cfgMu.
 func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
-	schedule := false
-	defer func() {
-		if schedule {
-			s.restartForSearchByMeaning()
-		}
-	}()
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
@@ -273,7 +267,9 @@ func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
 	if off && s.options.SemanticSearch != nil {
 		s.options.SemanticSearch.Stop()
 	}
-	schedule = m.job != "restart" || m.err != ""
+	if m.job != "restart" || m.err != "" {
+		s.restartForSearchByMeaning()
+	}
 	m.job, m.err = "restart", ""
 	return nil
 }

@@ -64,11 +64,6 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	if err != nil {
 		return nil, err
 	}
-	// Kit encodes even an empty base_url. Drop the old Ollama address
-	// entirely when switching to local discovery.
-	if disk.originalEmbeddings != nil && disk.originalEmbeddings.BaseURL != "" && after.Embeddings != nil && after.Embeddings.BaseURL == "" {
-		delete(next["embeddings"].(table), "base_url")
-	}
 	// Compare the raw upgrade separately so unknown fields never look deleted.
 	if disk.upgradedRepositoryIDs || disk.upgradedRelay {
 		data, err = editUpgrades(data)

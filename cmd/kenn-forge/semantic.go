@@ -51,7 +51,7 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 				return nil, selection, nil
 			}
 			recipe = config.DefaultLocalEmbeddingRecipe()
-			selection.Builtin = !deps.intelMac
+			selection.Builtin = true
 		}
 	}
 	ollama := deps.useOllama(recipe)

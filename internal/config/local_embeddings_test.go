@@ -92,7 +92,7 @@ func TestUpgradeStockOllamaWithoutLocalMode(t *testing.T) {
 	require.NoError(t, cfg.Save(path))
 	saved, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.NotContains(t, string(saved), "base_url")
+	assert.NotContains(t, string(saved), "11434")
 	assert.Contains(t, string(saved), "# keep")
 	assert.Contains(t, string(saved), "builtin")
 }

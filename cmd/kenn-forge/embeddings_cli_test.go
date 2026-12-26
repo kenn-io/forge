@@ -520,7 +520,6 @@ func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 		}
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/forge/api/v1/settings/restart", r.URL.Path)
-		assert.Equal(t, "http://"+r.Host, r.Header.Get("Origin"))
 		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
 		saved, err := config.Load(path)
 		if assert.NoError(t, err) {

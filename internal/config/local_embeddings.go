@@ -96,7 +96,7 @@ func LocalEmbeddingCompatible(e embedconfig.Embedder) bool {
 // model, that search by meaning is on, unless endpoint is Ollama. Kit discovers Ollama at a fixed
 // URL; its built-in server uses a dynamic port.
 func RecordLocalEmbeddingChoice(endpoint string) error {
-	if DefaultOllamaURL(endpoint) {
+	if endpoint == "http://127.0.0.1:11434/v1" {
 		return nil
 	}
 	return embedlocal.RecordChoice()

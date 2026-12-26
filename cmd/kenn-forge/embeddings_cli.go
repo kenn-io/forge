@@ -204,7 +204,6 @@ func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Origin", req.URL.Scheme+"://"+req.URL.Host)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := daemon.Client.Do(req)
 	if err != nil {

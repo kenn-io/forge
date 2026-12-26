@@ -571,9 +571,12 @@ describe("Palette", () => {
   });
 
   it.each([
-    ["matches", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
-    ["none", [], "No keyword results."],
-  ])("Meaning mode shows keyword results (%s) and why while the model is missing", async (_name, pulls, outcome) => {
+    ["flaky ci", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
+    ["flaky ci", [], "No pull requests or issues match these keywords."],
+    ["pr:flaky ci", [], "No pull requests match these keywords."],
+    ["issue:flaky ci", [], "No issues match these keywords."],
+  ])("Meaning mode searches %s by keyword and says why while the model is missing", async (typed, pulls, outcome) => {
+    registerScopedActions("test", [action("test.flaky-ci", "Flaky CI command")]);
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const detail = "The search by meaning model was missing, so Forge is downloading it again.";
     const missing = new GeneratedProblemResponse(
@@ -599,11 +602,11 @@ describe("Palette", () => {
     openPalette();
     await rerender({ client });
     await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
-      target: { value: "flaky ci" },
+      target: { value: typed },
     });
 
     const notice = await screen.findByText(`${detail} ${outcome}`);
-    expect(listPulls).toHaveBeenLastCalledWith(
+    expect(typed.startsWith("issue:") ? listIssues : listPulls).toHaveBeenLastCalledWith(
       { q: "flaky ci", state: "all", limit: 10 },
       { signal: expect.any(AbortSignal) },
     );

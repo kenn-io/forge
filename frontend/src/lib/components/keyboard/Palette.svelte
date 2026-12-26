@@ -878,6 +878,11 @@
   const flatResults = $derived(sectionModel.flat);
 
   const semanticNotice = $derived(semanticResult?.ok ? semanticResult.notice : undefined);
+  const keywordOutcome = $derived.by(() => {
+    if (shownPulls.length > 0 || shownIssues.length > 0) return "Showing keyword results.";
+    const items = parsed.scope === "pr" ? "pull requests" : parsed.scope === "issue" ? "issues" : "pull requests or issues";
+    return `No ${items} match these keywords.`;
+  });
 
   const hasFeedback = $derived(
     semanticNotice !== undefined ||
@@ -1333,7 +1338,7 @@
         {:else}
           {#if semanticNotice}
             <div class="palette-group">
-              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {flatResults.length > 0 ? "Showing keyword results." : "No keyword results."}</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {keywordOutcome}</div>
             </div>
           {/if}
           {#each sections as section (section.id)}

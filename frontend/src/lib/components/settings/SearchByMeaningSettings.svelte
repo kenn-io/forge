@@ -181,7 +181,11 @@
       />
     {/snippet}
     {#if rowState && (rowState.kind === "on" || status?.repairable)}
-      <div class="status-row" class:beside-turn-on={canTurnOn && (shownBytes > 0 || status?.state !== "unavailable")}>
+      <div
+        class="status-row"
+        class:repairable={status?.repairable}
+        class:beside-turn-on={canTurnOn && (shownBytes > 0 || status?.state !== "unavailable")}
+      >
         {@render row(rowState)}
         {@render turnOffButton()}
       </div>
@@ -208,6 +212,12 @@
     grid-template-columns: minmax(0, 1fr) max-content;
     gap: var(--space-3) var(--space-5);
     align-items: center;
+  }
+
+  /* kit-ui draws the row's Unavailable chip as faintly as Off; this is its warning tone. */
+  .repairable :global(.kit-chip--tone-muted) {
+    background: color-mix(in srgb, var(--accent-amber) 15%, transparent);
+    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
   }
 
   /* Level with the row's Turn on, above its description. */

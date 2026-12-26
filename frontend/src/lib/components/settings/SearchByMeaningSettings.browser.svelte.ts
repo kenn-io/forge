@@ -93,6 +93,9 @@ describe("SearchByMeaningSettings Turn off layout (browser)", () => {
     muted.style.color = "var(--text-muted)";
 
     expect(getComputedStyle(page.getByText(message).element()).color).toBe(getComputedStyle(muted).color);
+    muted.style.color = "color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary))";
+    const chip = page.getByText("Unavailable").element();
+    expect(getComputedStyle(chip).color).toBe(getComputedStyle(muted).color);
     muted.remove();
   });
 });

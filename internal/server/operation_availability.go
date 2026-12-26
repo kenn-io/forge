@@ -63,7 +63,7 @@ func (s *Server) OperationRateLimitBuckets(repo db.Repo, op operationapi.Operati
 	return op.RateLimitBuckets(), true
 }
 
-// mutationRateLimitedReason resolves the rate state gating a write
+// MutationRateLimitedReason resolves the rate state gating a write
 // operation. Every operation in httpapi.RepoOperations is a mutation, and
 // mutations authenticate with the host's write credential (the user's
 // PAT when a GitHub App handles sync reads). When the host has a
@@ -78,7 +78,6 @@ func (s *Server) MutationRateLimitedReason(
 	if s == nil || s.syncer == nil {
 		return operationapi.RateLimitAvailability{}
 	}
-	host := httpapi.ProviderHost(repo)
 	apiType := "rest"
 	if bucket == operationapi.ApiBucketGraphQL {
 		apiType = "graphql"
@@ -86,29 +85,17 @@ func (s *Server) MutationRateLimitedReason(
 		return operationapi.RateLimitAvailability{}
 	}
 	ref := operationapi.OperationRepoRef(repo)
-	if wt, ok := s.syncer.WriteRateTrackerForRepo(ref, apiType); ok && wt != nil {
-		if wt.IsPaused() {
-			return operationapi.FormatRateLimit(host, wt.RetryAt())
-		}
+	rt, ok := s.syncer.WriteRateTrackerForRepo(ref, apiType)
+	if !ok || rt == nil {
+		rt, ok = s.syncer.RateTrackerForRepo(ref, apiType)
+	}
+	if !ok || rt == nil {
 		return operationapi.RateLimitAvailability{}
 	}
-	return s.rateLimitedReason(repo, bucket)
-}
-
-func (s *Server) rateLimitedReason(repo db.Repo, bucket operationapi.ApiBucket) operationapi.RateLimitAvailability {
-	if s == nil || s.syncer == nil {
-		return operationapi.RateLimitAvailability{}
-	}
-	host := httpapi.ProviderHost(repo)
-	apiType := "rest"
-	if bucket == operationapi.ApiBucketGraphQL {
-		apiType = "graphql"
-	} else if bucket != operationapi.ApiBucketREST {
-		return operationapi.RateLimitAvailability{}
-	}
-	if rt, ok := s.syncer.RateTrackerForRepo(operationapi.OperationRepoRef(repo), apiType); ok &&
-		rt != nil && rt.IsPaused() {
-		return operationapi.FormatRateLimit(host, rt.RetryAt())
+	// Background sync reserves requests for interactive writes. A provider's
+	// entire rate window can be smaller than that reserve.
+	if exhausted, _ := rt.ShouldBackoff(); exhausted {
+		return operationapi.FormatRateLimit(httpapi.ProviderHost(repo), rt.RetryAt())
 	}
 	return operationapi.RateLimitAvailability{}
 }

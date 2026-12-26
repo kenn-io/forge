@@ -13,7 +13,12 @@ import type { RendererObject, Tokens } from "marked";
 // alt/title/data-* attributes rely on that as a contract, not a nicety. If
 // the kit utility ever stopped escaping quotes, these become attribute
 // injection; markdown.test.ts pins the quote-bearing attribute cases.
-import { createMarkdownRenderer, escapeHtml, type MarkdownRenderer } from "@kenn-io/kit-ui/utils/markdown";
+import {
+  createMarkdownRenderer,
+  escapeHtml,
+  markdownAlertRenderer,
+  type MarkdownRenderer,
+} from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
 import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
@@ -228,10 +233,8 @@ function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEven
 
 function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
   return (node: Node, data: UponSanitizeElementHookEvent): void => {
-    if (!(node instanceof Element)) return;
-    // The only drawing Docs shows is the icon kit-ui puts in a note's title.
-    if (data.tagName === "svg" && node.classList.contains("kit-markdown-alert__icon")) return;
     if (data.tagName !== "svg" && data.tagName !== "img") return;
+    if (!(node instanceof Element)) return;
     if (node.getAttribute("data-doc-image-token") === imageToken) return;
     node.parentNode?.removeChild(node);
   };
@@ -467,7 +470,14 @@ function wikilinkAnchor(
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string): RendererObject {
   const headings = new GithubSlugger();
   const heading = document.createElement("template");
+  const alerts = markdownAlertRenderer();
   return {
+    // The icon in a note's title is the only drawing Docs shows, so it carries
+    // the token that tells it from drawings written in the source.
+    blockquote(token) {
+      const html = alerts.blockquote?.call(this, token);
+      return html ? html.replace("<svg ", `<svg ${trustedImageAttr(imageToken)} `) : false;
+    },
     // Documents show no task boxes.
     checkbox: () => "",
     // The source is drawn as written, not as kit-ui's literal text for unknown

@@ -111,15 +111,19 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
     expect(html).toContain('role="note"');
     expect(html).not.toContain("[!NOTE]");
-    expect(html).toMatch(/<svg class="kit-markdown-alert__icon"[^>]*><path d="[^"]+"><\/path><\/svg>Note/);
   });
 
-  test("removes drawings written in HTML", () => {
-    const html = renderDocsMarkdown(
-      'before <svg viewBox="0 0 9 9"><path d="M0 0h9v9z"></path></svg> after',
+  test("shows a note's icon but no drawing written in HTML", () => {
+    const drawing = '<svg class="kit-markdown-alert__icon" viewBox="0 0 9 9"><path d="M0 0h9v9z"></path></svg>';
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(
+      `before ${drawing} after\n\n> [!NOTE]\n> inside ${drawing}\n\n${drawing}`,
       baseOptions,
     );
-    expect(html).toBe("<p>before  after</p>\n");
+    const icons = [...template.content.querySelectorAll("svg")];
+    expect(icons.map((icon) => icon.parentElement?.className)).toEqual(["kit-markdown-alert__title"]);
+    expect(icons[0]?.querySelector("path")?.getAttribute("d")).not.toBe("M0 0h9v9z");
+    expect(template.innerHTML).not.toContain("data-doc-image-token");
   });
 
   test("removes videos and forms written in HTML", () => {

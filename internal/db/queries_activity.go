@@ -18,7 +18,8 @@ import (
 // Issue, repository, and other non-PR rows always pass. A pull request that has not synced
 // cannot be shown to match, so only a selection made purely of exclusions keeps it.
 func activityPullAttributeClause(
-	attributes []string, hideDrafts, hideMergeQueued, onlyMergeQueued bool, held, workspaces []RepoItemNumber, args *[]any,
+	attributes []string, hideDrafts, hideMergeQueued, onlyMergeQueued bool, held, workspaces []RepoItemNumber,
+	parents activityParents, args *[]any,
 ) string {
 	selected := slices.Clone(attributes)
 	// A required choice wins over the saved hide choice in the same section.
@@ -30,16 +31,18 @@ func activityPullAttributeClause(
 	} else if hideMergeQueued {
 		selected = append(selected, "not_merge_queued")
 	}
-	cond := filterSectionsCondition(pullAttributeSections(selected, held, workspaces, args)...)
+	var condArgs []any
+	cond := filterSectionsCondition(pullAttributeSections(selected, held, workspaces, &condArgs)...)
 	if cond == "" {
 		return ""
 	}
-	matched := "(repo_id, item_number) IN (SELECT p.repo_id, p.number FROM forge_merge_requests p WHERE " + cond + ")"
+	matched := "(repo_id, item_number) IN (SELECT p.repo_id, p.number FROM " + parents.pulls(args) + "(" + cond + "))"
+	*args = append(*args, condArgs...)
 	onlyExclusions := !slices.ContainsFunc(selected, func(attribute string) bool {
 		return !slices.Contains([]string{"not_draft", "not_approved", "no_merge_conflicts", "not_merge_queued", "no_workspace", "not_fork"}, attribute)
 	})
 	if onlyExclusions {
-		matched += " OR (repo_id, item_number) NOT IN (SELECT p.repo_id, p.number FROM forge_merge_requests p)"
+		matched += " OR (repo_id, item_number) NOT IN (SELECT p.repo_id, p.number FROM " + parents.pulls(args) + "TRUE)"
 	}
 	return "(item_type != 'pr' OR " + matched + ")"
 }
@@ -254,11 +257,12 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		whereClauses = append(whereClauses, activityNotBotCondition("author"))
 	}
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
+		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems,
+		activityParents{since: opts.Since}, &args,
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 	}
-	whereClauses = append(whereClauses, opts.clauses(&args)...)
+	whereClauses = append(whereClauses, opts.clauses(activityParents{since: opts.Since}, &args)...)
 	if opts.HideDefaultBranch {
 		whereClauses = append(whereClauses,
 			"activity_type NOT IN ('default_branch_commit', 'default_branch_force_push')")
@@ -1093,11 +1097,12 @@ func queryActivitySubjects(
 		whereClauses = append(whereClauses, activityNotBotCondition("item_author"))
 	}
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems, &whereArgs,
+		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems,
+		activityParents{since: opts.Since}, &whereArgs,
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 	}
-	whereClauses = append(whereClauses, opts.clauses(&whereArgs)...)
+	whereClauses = append(whereClauses, opts.clauses(activityParents{since: opts.Since}, &whereArgs)...)
 	if opts.Unassigned {
 		whereClauses = append(whereClauses, activityUnassignedCondition())
 	}

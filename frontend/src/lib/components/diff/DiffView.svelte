@@ -26,7 +26,7 @@
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
-  import { prDraftKey } from "../../stores/pr-drafts.svelte.js";
+  import { pendingEditField, prDraftKey } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     reportErrors?: boolean;
@@ -803,6 +803,7 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {repositoryKey}
                 {itemURL}
                 {owner}
                 {name}
@@ -824,7 +825,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} publishBlocked={behindHead} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} editDraftKey={(comment) => prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, pendingEditField(comment))} publishBlocked={behindHead} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}

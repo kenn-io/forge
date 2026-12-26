@@ -1263,6 +1263,60 @@ test("restores an unsent review summary after reload", async ({ page }) => {
   await expect(summary).toHaveValue("Unsent review summary");
 });
 
+test("keeps an unsent reply and pending comment edit across tabs and a collapsed file", async ({ page }) => {
+  const capabilities = { ...baseCapabilities, thread_reply: true };
+  await mockInlineReviewAPI(page, capabilities, "gitlab", "gitlab.com", diffResponse, undefined, {
+    initialDraftComments: [
+      {
+        id: "1",
+        body: "Old wording",
+        path: "src/main.ts",
+        side: "right",
+        line: 2,
+        new_line: 2,
+        line_type: "add",
+        diff_head_sha: "diff-head",
+        created_at: "2026-03-30T14:01:00Z",
+        updated_at: "2026-03-30T14:01:00Z",
+      },
+    ],
+  });
+  await page.route("**/api/v1/pulls/gitlab/acme/widgets/42", async (route) => {
+    const detail = pullDetail(false, capabilities, "gitlab", "gitlab.com");
+    await fulfillJson(route, { ...detail, repo: { ...detail.repo, platform_repo_id: 1001 } });
+  });
+  const conversation = page.getByRole("tab", { name: "Conversation" });
+  const files = page.getByRole("tab", { name: "Files changed" });
+  const timelineReply = page.locator(".thread-reply-panel .comment-editor-input");
+  const fileReply = page.getByPlaceholder("Reply to thread");
+  const inlineEdit = page.locator(".inline-draft-comment").getByLabel("Draft comment body");
+
+  await page.goto("/pulls/gitlab/acme/widgets/42");
+  await page.locator(".thread-reply-action--inline").click();
+  await timelineReply.fill("Half a reply");
+  await files.click();
+  await expect(fileReply).toHaveValue("Half a reply");
+  await fileReply.fill("Half a longer reply");
+  await page.locator(".inline-draft-comment").getByRole("button", { name: "Edit draft comment" }).click();
+  await inlineEdit.fill("New wording");
+
+  await page.getByRole("button", { name: "Collapse file", exact: true }).click();
+  await expect(fileReply).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publish review" })).toBeDisabled();
+  await page.getByRole("button", { name: "Expand file", exact: true }).click();
+  await expect(fileReply).toHaveValue("Half a longer reply");
+  await expect(inlineEdit).toHaveValue("New wording");
+
+  await conversation.click();
+  await expect(timelineReply).toHaveText("Half a longer reply");
+  await files.click();
+  await expect(inlineEdit).toHaveValue("New wording");
+  await page.locator(".inline-draft-comment").getByRole("button", { name: "Save draft comment" }).click();
+  await expect(page.locator(".inline-draft-comment")).toContainText("New wording");
+  await expect(page.getByLabel("Draft comment body")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Publish review" })).toBeEnabled();
+});
+
 async function installDetailRefreshEvents(page: Page): Promise<void> {
   await page.addInitScript(() => {
     type Listener = (event: MessageEvent) => void;

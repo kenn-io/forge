@@ -4388,7 +4388,7 @@
             {provider}
             {platformHost}
             itemURL={pr.URL}
-            {repositoryKey}
+            repositoryKey={mutationRepositoryKey}
             repoOwner={owner}
             repoName={name}
             {repoPath}

@@ -38,6 +38,7 @@
     viewMode?: DiffViewMode;
     reviewThreads?: ReviewThread[];
     canReplyToThreads?: boolean;
+    replyDraftKey?: ((thread: ReviewThread) => string | undefined) | undefined;
     diffHeadSHA?: string | undefined;
     /** The pull request has moved past the shown diff, so a whole file read now may not match it. */
     diffBehindHead?: boolean;
@@ -62,6 +63,7 @@
     viewMode = "unified",
     reviewThreads = [],
     canReplyToThreads = false,
+    replyDraftKey,
     diffHeadSHA,
     diffBehindHead = false,
     onreply,
@@ -363,6 +365,7 @@
       thread={placement.thread}
       placement={placement.placement}
       canReply={canReplyToThreads}
+      draftKey={replyDraftKey?.(placement.thread)}
       {onreply}
     />
   {/each}
@@ -379,6 +382,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -391,6 +395,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -403,6 +408,7 @@
               thread={placement.thread}
               placement={placement.placement}
               canReply={canReplyToThreads}
+              draftKey={replyDraftKey?.(placement.thread)}
               {onreply}
             />
           {/each}
@@ -446,6 +452,7 @@
       thread={placement.thread}
       placement={placement.placement}
       canReply={canReplyToThreads}
+      draftKey={replyDraftKey?.(placement.thread)}
       {onreply}
     />
   {/each}

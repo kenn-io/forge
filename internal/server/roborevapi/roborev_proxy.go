@@ -31,6 +31,9 @@ func roborevProxy(target string, transport http.RoundTripper) http.Handler {
 			r.SetURL(targetURL)
 			r.Out.Header.Del("Authorization")
 			r.Out.Header.Del("Cookie")
+			// Forge has already checked the browser's Origin. It names Forge, so
+			// the daemon would refuse the request as cross-origin.
+			r.Out.Header.Del("Origin")
 			r.Out.Header.Del("Tailscale-User-Login")
 			r.Out.Header.Del("Tailscale-User-Name")
 			r.Out.Header.Del("Tailscale-User-Profile-Pic")

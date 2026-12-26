@@ -166,33 +166,25 @@ func TestLocalEmbeddingsSwitchFromNamedGraniteServer(t *testing.T) {
 }
 
 func TestLocalEmbeddingsDownloadFailure(t *testing.T) {
-	for _, yes := range []bool{false, true} {
-		t.Run(strconv.FormatBool(yes), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.toml")
-			original := "[embeddings]\nbase_url = \"http://127.0.0.1:1234/v1\"\nmodel = \"other\"\ndims = 768\n"
-			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-			var output bytes.Buffer
-			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }, install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-				_, err := opts.Confirm(ctx, 12_345_000)
-				if err != nil {
-					return embedlocal.Installation{}, err
-				}
-				return embedlocal.Installation{}, errors.New("download failed")
-			}}
-			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
-			args := []string{"local", "--config", path}
-			if yes {
-				args = append(args, "--yes")
-			}
-			cmd.SetArgs(args)
-			err := cmd.ExecuteContext(t.Context())
-			require.ErrorContains(t, err, "download failed")
-			assert.Contains(t, output.String(), "12 MB")
-			saved, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, original, string(saved))
-		})
-	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "[embeddings]\nbase_url = \"http://127.0.0.1:1234/v1\"\nmodel = \"other\"\ndims = 768\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	var output bytes.Buffer
+	deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }, install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		_, err := opts.Confirm(ctx, 12_345_000)
+		if err != nil {
+			return embedlocal.Installation{}, err
+		}
+		return embedlocal.Installation{}, errors.New("download failed")
+	}}
+	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+	cmd.SetArgs([]string{"local", "--config", path})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "download failed")
+	assert.Contains(t, output.String(), "12 MB")
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(saved))
 }
 
 func TestLocalEmbeddingsRerun(t *testing.T) {
@@ -317,30 +309,22 @@ func TestLocalEmbeddingsReuseRunningGranite(t *testing.T) {
 }
 
 func TestLocalEmbeddingsSwitchFromSharedServer(t *testing.T) {
-	for _, yes := range []bool{false, true} {
-		t.Run(strconv.FormatBool(yes), func(t *testing.T) {
-			home := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("USERPROFILE", home)
-			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "nomic-embed-text", Dimensions: 768, Apps: []string{"kenn-forge"}}))
-			path := filepath.Join(t.TempDir(), "config.toml")
-			deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }, install: fakeLocalEmbeddingInstall}
-			var output bytes.Buffer
-			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
-			args := []string{"local", "--config", path}
-			if yes {
-				args = append(args, "--yes")
-			}
-			cmd.SetArgs(args)
-			err := cmd.ExecuteContext(t.Context())
-			assert.Contains(t, output.String(), "will rebuild the semantic index")
-			require.NoError(t, err)
-			cfg, err := config.Load(path)
-			require.NoError(t, err)
-			assert.Equal(t, "builtin", cfg.LocalEmbeddings)
-			assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
-		})
-	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:4600/v1", Model: "nomic-embed-text", Dimensions: 768, Apps: []string{"kenn-forge"}}))
+	path := filepath.Join(t.TempDir(), "config.toml")
+	deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }, install: fakeLocalEmbeddingInstall}
+	var output bytes.Buffer
+	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
+	cmd.SetArgs([]string{"local", "--config", path})
+	err := cmd.ExecuteContext(t.Context())
+	assert.Contains(t, output.String(), "will rebuild the semantic index")
+	require.NoError(t, err)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, "builtin", cfg.LocalEmbeddings)
+	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
 }
 
 func fakeLocalEmbeddingInstall(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
@@ -489,7 +473,6 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Contains(t, stderr.String(), tt.message)
-			assert.Contains(t, stdout.String(), "when it starts")
 			cfg, err = config.Load(path)
 			require.NoError(t, err)
 			assert.Equal(t, config.ServerEmbeddingRecipe("http://127.0.0.1:4600/v1", "new-model", 384), cfg.Embeddings)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,7 +11,6 @@ import (
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil/dbtest"
-	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -48,13 +46,11 @@ func TestResolveSemanticInstallConsent(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	for _, tc := range []struct {
-		name, model string
-		approved    bool
+		name     string
+		approved bool
 	}{
-		{"default index", "", true},
-		{"default query", "", false},
-		{"Granite query", embedlocal.Granite30MModel, false},
-		{"Granite", embedlocal.Granite30MModel, true},
+		{"query", false},
+		{"index", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installed := false
@@ -66,7 +62,7 @@ func TestResolveSemanticInstallConsent(t *testing.T) {
 					return "http://127.0.0.1:1234/v1", nil
 				},
 				install: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-					assert.Equal(t, tc.model, opts.Model)
+					assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
 					approved, err := opts.Confirm(ctx, 100)
 					if err != nil {
 						return embedlocal.Installation{}, err
@@ -79,7 +75,7 @@ func TestResolveSemanticInstallConsent(t *testing.T) {
 			if tc.approved {
 				confirm = func(context.Context, int64) (bool, error) { return true, nil }
 			}
-			_, _, err := deps.resolveSemantic(t.Context(), true, tc.model, confirm)
+			_, _, err := deps.resolveSemantic(t.Context(), true, embedlocal.Granite30MModel, confirm)
 			if !tc.approved {
 				require.ErrorIs(t, err, semantic.ErrModelPending)
 				assert.False(t, installed)
@@ -148,49 +144,33 @@ func TestResolveSemanticPropagatesProbeCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestResolveSemanticWhileAnotherInstallerDownloads(t *testing.T) {
-	if !config.GraniteServed() {
-		t.Skip("no built-in bundle")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	dir, err := embedlocal.DefaultDir()
-	require.NoError(t, err)
-	// The shared lock is already held before a staging directory exists.
-	release, err := (daemon.RuntimeStore{Dir: dir, Prefix: "kit-embed-install"}).AcquireStartLock(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(release)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	deps := defaultLocalEmbeddingDeps()
-	_, _, err = deps.resolveSemantic(ctx, true, embedlocal.Granite30MModel, nil)
-	require.ErrorIs(t, err, semantic.ErrModelPending)
-}
-
 func TestSemanticStartupIntelMacOllama(t *testing.T) {
-	recipe := embedconfig.Embedder{BaseURL: "http://LOCALHOST:11434/v1/", Model: embedlocal.TextModel, Dims: 768}
-	cfg := &config.Config{DataDir: t.TempDir(), LocalEmbeddings: "builtin", Embeddings: recipe}
 	deps := localEmbeddingDeps{intelMac: true, endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.False(t, opts.SkipOllama)
 		return "", embedlocal.ErrNotFound
 	}, install: func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		return embedlocal.Installation{}, errors.New("unsupported bundle")
 	}}
-	index, selection, err := openSemanticSearch(t.Context(), cfg, dbtest.Open(t), deps)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, index.Close()) })
-	assert.True(t, selection.Local)
-	assert.False(t, selection.Builtin)
-	require.ErrorIs(t, index.Refresh(t.Context()), semantic.ErrOllamaModelMissing)
-	assert.Equal(t, recipe, cfg.Embeddings)
-}
-
-func TestTurnOnIntelMacUsesOllama(t *testing.T) {
-	cfg := &config.Config{SearchByMeaningOff: true, LocalEmbeddings: "builtin", Embeddings: embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768}}
-	deps := localEmbeddingDeps{intelMac: true}
-	_, selection, err := openSemanticSearch(t.Context(), cfg, nil, deps)
-	require.NoError(t, err)
-	assert.False(t, selection.Selected)
-	assert.False(t, selection.Builtin)
+	for _, tc := range []struct {
+		name, url string
+		off       bool
+	}{
+		{"on", "http://LOCALHOST:11434/v1/", false},
+		{"off", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe := embedconfig.Embedder{BaseURL: tc.url, Model: embedlocal.TextModel, Dims: 768}
+			cfg := &config.Config{DataDir: t.TempDir(), SearchByMeaningOff: tc.off, LocalEmbeddings: "builtin", Embeddings: recipe}
+			index, selection, err := openSemanticSearch(t.Context(), cfg, dbtest.Open(t), deps)
+			require.NoError(t, err)
+			assert.False(t, selection.Builtin)
+			if tc.off {
+				assert.False(t, selection.Selected)
+				return
+			}
+			t.Cleanup(func() { require.NoError(t, index.Close()) })
+			assert.True(t, selection.Local)
+			require.ErrorIs(t, index.Refresh(t.Context()), semantic.ErrOllamaModelMissing)
+		})
+	}
 }

@@ -98,29 +98,6 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("keeps the reason and no progress bar after a retry for a missing model", async () => {
-    vi.useFakeTimers();
-    const missing = status({
-      state: "unavailable",
-      repairable: true,
-      error: "The search by meaning model was missing, so Forge is downloading it again.",
-    });
-    const calls = stubStatus([missing, status({ state: "on" })], missing);
-    renderSettings();
-    await tick(0);
-
-    expect(screen.queryByText("No download needed")).toBeNull();
-    expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await tick(0);
-    expect(screen.getByText(missing.error!)).toBeTruthy();
-    expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
-    await tick(1000);
-    expect(screen.getByText("On")).toBeTruthy();
-    expect(screen.queryByText(missing.error!)).toBeNull();
-  });
-
   it("says why Ollama can't serve the model, with only Turn off, and watches for it", async () => {
     vi.useFakeTimers();
     const error = "Search by meaning needs Ollama running with the nomic-embed-text model.";
@@ -135,23 +112,33 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.getByText("On")).toBeTruthy();
   });
 
-  it("offers a retry for a missing model it can download again", async () => {
-    const calls = stubStatus(
-      [status({ state: "unavailable", repairable: true, download_bytes: 295_000_000 })],
-      status({ state: "downloading", total: 295_000_000 }),
-    );
+  it.each([
+    { bytes: 295_000_000, reason: undefined },
+    { bytes: 0, reason: "The search by meaning model was missing, so Forge is downloading it again." },
+  ])("offers a retry for a missing model with $bytes bytes to download", async ({ bytes, reason }) => {
+    vi.useFakeTimers();
+    const missing = status({
+      state: "unavailable",
+      repairable: true,
+      download_bytes: bytes,
+      ...(reason ? { error: reason } : {}),
+    });
+    const calls = stubStatus([missing], reason ? missing : status({ state: "downloading", total: bytes }));
     renderSettings();
+    await tick(0);
 
-    expect(await screen.findByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
     expect(screen.getByText("Unavailable")).toBeTruthy();
     expect(screen.queryByText("Off")).toBeNull();
-    expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
+    if (reason) {
+      expect(screen.queryByText("No download needed")).toBeNull();
+    } else {
+      expect(screen.getByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
+      expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
+    }
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() =>
-      expect(calls.filter((call) => call.method === "POST")).toEqual([
-        { method: "POST", body: { shown_bytes: 295_000_000 } },
-      ]),
-    );
+    await tick(0);
+    if (reason) expect(screen.getByText(reason)).toBeTruthy();
+    expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: bytes } }]);
   });
 
   it("says Ollama serves it", async () => {

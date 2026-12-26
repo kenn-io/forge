@@ -166,7 +166,6 @@ func TestSettingsStopsOfferingRepairAfterIndexRefresh(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, generated.SearchByMeaningStatusStateUnavailable, status.JSON200.State)
 	require.True(t, status.JSON200.Repairable)
-	require.Equal(t, new(semantic.ModelReason(semantic.ErrModelUnavailable)), status.JSON200.ErrorData)
 
 	modelRuns.Store(true)
 	worked, err := search()

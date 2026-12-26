@@ -249,6 +249,7 @@ function submitAction(target: ListItemTarget, action: ListItemAction) {
 
 function mergeParams(pr: PullRequest, action: Extract<ListItemAction, { type: "merge" }>): MergeParams {
   const commit = defaultMergeCommit({
+    provider: pr.repo.provider,
     number: pr.Number,
     title: pr.Title,
     body: pr.Body,

@@ -3685,8 +3685,8 @@ type DeleteOptions struct {
 	// commits. The delete keeps a branch it would otherwise remove when that
 	// would leave commits unreachable. It fails, keeping the workspace, when a
 	// detached HEAD holds them, a rebase or merge is in progress, or a
-	// worktree-owned submodule has unpushed commits, stashed changes, or a
-	// rebase or merge in progress.
+	// worktree-owned submodule has unpushed commits, stashed changes, a rebase
+	// or merge in progress, or a linked worktree of its own.
 	KeepCommits bool
 }
 
@@ -3815,13 +3815,6 @@ func (m *Manager) removedRefs(ctx context.Context, ws *Workspace, repository str
 			return refs, fmt.Errorf("read submodule %s HEAD: %w", sub.label, err)
 		}
 		refs["submodule "+sub.label+":HEAD"] = headSHA
-		worktrees, err := submoduleDetachedWorktrees(ctx, sub.gitDir)
-		if err != nil {
-			return refs, fmt.Errorf("submodule %s: %w", sub.label, err)
-		}
-		for _, wt := range worktrees {
-			refs["submodule "+sub.label+" worktree "+wt.Path+":HEAD"] = wt.Head
-		}
 		stashSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "refs/stash")
 		if err != nil {
 			return refs, fmt.Errorf("read submodule %s stash: %w", sub.label, err)

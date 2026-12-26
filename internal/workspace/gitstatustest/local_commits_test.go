@@ -606,27 +606,33 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 		assert.Equal(t, 1, f.count(t, true, ws.ID))
 	})
 
-	t.Run("detached worktree of the submodule", func(t *testing.T) {
+	t.Run("submodule with a worktree of its own", func(t *testing.T) {
 		require := require.New(t)
 		f := newLocalCommitsFixture(t)
 		f.addSubmodule(t, submoduleOrigin(t), "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
-		subDir := filepath.Join(ws.WorktreePath, "lib")
 		inner := filepath.Join(t.TempDir(), "inner")
-		gitfixture.Run(t, subDir, "worktree", "add", "--detach", inner)
-		require.Equal(0, f.count(t, false, ws.ID))
+		gitfixture.Run(t, filepath.Join(ws.WorktreePath, "lib"), "worktree", "add", "--detach", inner)
+		// Git still stores the commit after the folder is gone.
 		commitFiles(t, inner, "one")
-		require.Equal(1, f.count(t, false, ws.ID))
+		require.NoError(os.RemoveAll(inner))
+		const reason = "submodule lib has a worktree of its own"
 
-		blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
-			commitFiles(t, inner, "late")
-			return nil
-		})
+		_, err := f.manager.LocalOnlyCommits(t.Context(), []string{ws.ID}, false)
+		require.ErrorContains(err, reason)
+		for _, keepCommits := range []bool{true, false} {
+			blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{KeepCommits: keepCommits}, nil)
+			require.NoError(err)
+			require.Len(blockers, 1)
+			require.Contains(blockers[0], reason)
+			require.DirExists(ws.WorktreePath)
+		}
+
+		blockers, err := f.manager.Delete(t.Context(), ws.ID, true, nil)
 		require.NoError(err)
-		require.Len(blockers, 1)
-		require.Contains(blockers[0], "submodule lib worktree ")
-		require.DirExists(subDir)
+		require.Empty(blockers)
+		require.NoDirExists(ws.WorktreePath)
 	})
 
 	// Git writes the remote's address to FETCH_HEAD without its user or suffix.

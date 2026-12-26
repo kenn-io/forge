@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/gitlayout"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
-	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
 type workspaceSubmodule struct {
@@ -78,7 +77,9 @@ func (m *Manager) requireNoSubmoduleWorkAtRisk(
 }
 
 // workspaceSubmodules discovers every submodule repository that deleting ws
-// would remove, including those of worktrees inside its checkout.
+// would remove, including those of worktrees inside its checkout. It fails when
+// one of them has linked worktrees of its own: their commits, paused operations,
+// and submodules are stored in that repository, and no check here reads them.
 func (m *Manager) workspaceSubmodules(
 	ctx context.Context, repository string, ws *Workspace,
 ) ([]workspaceSubmodule, error) {
@@ -108,6 +109,16 @@ func (m *Manager) workspaceSubmodules(
 	for i := range subs {
 		if labelCounts[subs[i].label] > 1 {
 			subs[i].label = fmt.Sprintf("%s (%s)", subs[i].label, subs[i].gitDir)
+		}
+	}
+	for _, sub := range subs {
+		// Git keeps an entry, and what it stores, after the folder is gone.
+		worktrees, err := os.ReadDir(filepath.Join(sub.gitDir, "worktrees"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("read worktrees of submodule %s: %w", sub.label, err)
+		}
+		if len(worktrees) > 0 {
+			return nil, fmt.Errorf("submodule %s has a worktree of its own, which may hold work that exists nowhere else; remove that worktree, then delete again", sub.label)
 		}
 	}
 	return subs, nil
@@ -333,8 +344,7 @@ func (m *Manager) checkoutSubmodules(
 
 // submoduleLocalOnlyCommits lists unique commits in subGitDir that deleting the
 // worktree would discard: commits on local branches not reachable from
-// refs/remotes/* (or fetched shallow/FETCH_HEAD tips), detached HEAD commits,
-// also of the submodule's own linked worktrees,
+// refs/remotes/* (or fetched shallow/FETCH_HEAD tips), detached HEAD commits
 // not reachable from refs/remotes/*, refs/tags/*, or fetched shallow/FETCH_HEAD
 // tips, and stash entries in refs/stash.
 func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string, error) {
@@ -380,7 +390,6 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 		addSHAs(branchSHAs)
 	}
 
-	var heads []string
 	headSHA, hasHead, err := bareGitRefSHA(ctx, subGitDir, "HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("read submodule HEAD: %w", err)
@@ -396,22 +405,12 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 			return nil, errors.New("submodule HEAD does not point to a valid commit")
 		}
 	} else {
-		heads = append(heads, headSHA)
-	}
-	worktrees, err := submoduleDetachedWorktrees(ctx, subGitDir)
-	if err != nil {
-		return nil, err
-	}
-	for _, wt := range worktrees {
-		heads = append(heads, wt.Head)
-	}
-	if len(heads) > 0 {
 		// Submodules pinned to an upstream tag whose branch was deleted have a
 		// detached HEAD reachable from refs/tags/* but not refs/remotes/*;
 		// excluding --tags here avoids false positives on untouched tag-pinned
 		// submodules (Git cannot distinguish local tags from fetched ones),
 		// while still catching unpushed local branches even if locally tagged.
-		headSHAs, err := submoduleRevList(ctx, subGitDir, heads, []string{"--remotes", "--tags"})
+		headSHAs, err := submoduleRevList(ctx, subGitDir, []string{headSHA}, []string{"--remotes", "--tags"})
 		if err != nil {
 			return nil, fmt.Errorf("list detached submodule commits: %w", err)
 		}
@@ -420,7 +419,7 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 				return nil, err
 			} else if len(extra) > 0 {
 				excludes := append([]string{"--remotes", "--tags"}, extra...)
-				headSHAs, err = submoduleRevList(ctx, subGitDir, heads, excludes)
+				headSHAs, err = submoduleRevList(ctx, subGitDir, []string{headSHA}, excludes)
 				if err != nil {
 					return nil, fmt.Errorf("list detached submodule commits: %w", err)
 				}
@@ -435,24 +434,6 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 	}
 	addSHAs(stashes)
 	return shas, nil
-}
-
-// submoduleDetachedWorktrees lists the submodule's own linked worktrees that
-// have no branch out. Their HEADs are stored in the submodule's repository, so
-// deleting it loses them wherever the worktrees are.
-func submoduleDetachedWorktrees(ctx context.Context, subGitDir string) ([]gitworktree.PorcelainEntry, error) {
-	list, err := worktreegit.Output(ctx, subGitDir, "--bare", "--git-dir="+subGitDir, "worktree", "list", "--porcelain")
-	if err != nil {
-		return nil, fmt.Errorf("list submodule worktrees: %w", err)
-	}
-	var detached []gitworktree.PorcelainEntry
-	// Git lists the submodule's own checkout first.
-	for i, entry := range gitworktree.ParsePorcelain(string(list)) {
-		if i > 0 && entry.Detached && strings.Trim(entry.Head, "0") != "" {
-			detached = append(detached, entry)
-		}
-	}
-	return detached, nil
 }
 
 func submoduleRevList(ctx context.Context, subGitDir string, tips, excludes []string) ([]string, error) {

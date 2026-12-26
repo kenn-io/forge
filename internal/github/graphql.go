@@ -589,6 +589,7 @@ func NewGraphQLFetcher(
 		Base:                readBase,
 		SetHeader:           platform.BearerAuthHeader,
 		RetryOnUnauthorized: true,
+		PostIsRead:          true,
 		AllowedOrigin:       endpoint,
 		TokenContext:        githubCredentialContext,
 	}

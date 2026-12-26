@@ -24,9 +24,10 @@ func TokenRejected(token string) bool {
 
 // sendWithToken ignores writes, which GitLab also refuses with 401 when a valid
 // token lacks permission, and failures that don't show the token was accepted.
-func sendWithToken(base http.RoundTripper, req *http.Request, token string) (*http.Response, error) {
+func (t AuthTransport) sendWithToken(base http.RoundTripper, req *http.Request, token string) (*http.Response, error) {
 	resp, err := base.RoundTrip(req)
-	if err != nil || resp == nil || req.Method != http.MethodGet {
+	read := req.Method == http.MethodGet || (t.PostIsRead && req.Method == http.MethodPost)
+	if err != nil || resp == nil || !read {
 		return resp, err
 	}
 	switch hash := sha256.Sum256([]byte(token)); {
@@ -70,6 +71,7 @@ type AuthTransport struct {
 	Base                http.RoundTripper
 	SetHeader           HeaderSetter
 	RetryOnUnauthorized bool
+	PostIsRead          bool // Only for clients that use POST exclusively for queries.
 	AllowedOrigin       string
 	TokenContext        func(*http.Request) context.Context
 }
@@ -83,7 +85,7 @@ func (t AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := sendWithToken(base, first, firstToken)
+	resp, err := t.sendWithToken(base, first, firstToken)
 	if err != nil ||
 		!t.RetryOnUnauthorized ||
 		resp == nil ||
@@ -101,7 +103,7 @@ func (t AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sendWithToken(base, second, secondToken)
+	return t.sendWithToken(base, second, secondToken)
 }
 
 func (t AuthTransport) authorizedRequest(req *http.Request) (*http.Request, string, error) {

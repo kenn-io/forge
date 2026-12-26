@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
 )
 
 type mutableRuntimeAuthTokenSource struct {
@@ -233,7 +235,8 @@ func TestNewGraphQLFetcherReadsRotatedTokenOnNextRequest(t *testing.T) { //nolin
 
 func TestNewGraphQLFetcherRetriesUnauthorizedWithFreshToken(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
 	assert := assert.New(t)
-	source := newMutableRuntimeAuthTokenSource("first-token")
+	first := rand.Text()
+	source := newMutableRuntimeAuthTokenSource(first)
 	var authorizations []string
 	host := withGitHubAuthTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorizations = append(authorizations, r.Header.Get("Authorization"))
@@ -251,8 +254,15 @@ func TestNewGraphQLFetcherRetriesUnauthorizedWithFreshToken(t *testing.T) { //no
 	require.NoError(t, err)
 
 	assert.Equal("octocat", login)
-	assert.Equal([]string{"Bearer first-token", "Bearer second-token"}, authorizations)
+	assert.Equal([]string{"Bearer " + first, "Bearer second-token"}, authorizations)
 	assert.Equal(1, source.Invalidates())
+	assert.True(platform.TokenRejected(first))
+	assert.False(platform.TokenRejected("second-token"))
+
+	source.SetToken(first)
+	_, err = queryRuntimeAuthViewer(t, fetcher)
+	require.NoError(t, err)
+	assert.False(platform.TokenRejected(first))
 }
 
 func TestNewGraphQLFetcherDoesNotRetryForbidden(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport

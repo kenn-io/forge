@@ -11577,7 +11577,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 	}{
 		{"rest_author", SyncSpendDetail, 1},
 		{"open_issue", SyncSpendDetail, 2},
-		{"watched", SyncSpendWatchedPRRefresh, 9},
+		{"watched", SyncSpendWatchedPRRefresh, 13},
 		{"archived", SyncSpendDiscovery, 1},
 		{"regular", SyncSpendDiscovery, 7}, // Includes Dependabot security alert discovery.
 		{"bulk", SyncSpendDetail, 1},       // The empty issue list needs no GraphQL read.

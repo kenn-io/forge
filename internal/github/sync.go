@@ -83,6 +83,8 @@ type Syncer struct {
 	// probe matches their last full read.
 	prFreshness    prFreshnessBaselines
 	drainFreshness prFreshnessBaselines
+	// overlapSlots holds one entry per refresh now overlapping its reads.
+	overlapSlots chan struct{}
 	// visibleProbes spaces out visible-set probes of the same pull request.
 	visibleProbes            visibleProbeTimes
 	branchActivityMu         sync.RWMutex
@@ -395,6 +397,7 @@ func NewSyncerWithRegistry(
 		relayReposCh:             make(chan struct{}, 1),
 		archiveWake:              make(chan struct{}, 1),
 		archivePollInterval:      time.Second,
+		overlapSlots:             make(chan struct{}, maxOverlappingRefreshes),
 		now:                      time.Now,
 		displayNames: newDisplayNameCache(
 			displayNameCacheSize,

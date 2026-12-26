@@ -260,10 +260,25 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	ghPR *gh.PullRequest,
 	lifecyclePersisted *bool,
 ) (bool, error) {
-	timelineErr := s.refreshTimeline(
-		ctx, repo, mrID, revision, number,
-		livenessHeadForRound(normalized, existing),
+	syncMRHeadSHA := normalized.PlatformHeadSHA
+	// The timeline, checks, and workflow approvals answer separate questions
+	// about the stored parent, so ask at once and write in a fixed order.
+	var (
+		timelineErr   error
+		ci            ciStatusFetchResult
+		ciErr         error
+		storeApproval func()
 	)
+	s.readTogether(ctx, func(ctx context.Context) {
+		timelineErr = s.refreshTimeline(
+			ctx, repo, mrID, revision, number,
+			livenessHeadForRound(normalized, existing),
+		)
+	}, func(ctx context.Context) {
+		ci, ciErr = s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(normalized), syncMRHeadSHA)
+	}, func(ctx context.Context) {
+		storeApproval, _ = s.readWorkflowApproval(ctx, repo, repoID, number, syncMRHeadSHA, ghPR, normalized)
+	})
 	if errors.Is(timelineErr, errParentSnapshotAdvanced) {
 		return false, timelineErr
 	}
@@ -276,8 +291,10 @@ func (s *Syncer) refreshMRDetailSnapshot(
 		}
 	}
 
-	syncMRHeadSHA := normalized.PlatformHeadSHA
-	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, mrID, revision, normalized)
+	if ciErr != nil {
+		return false, errors.Join(timelineErr, ciErr)
+	}
+	ciApplied, err := s.commitCIStatusSnapshot(ctx, mrID, revision, normalized, ci)
 	if err != nil {
 		return false, errors.Join(timelineErr, err)
 	}
@@ -291,10 +308,8 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	// can show the Approve Workflows button without a foreground
 	// sync round-trip. The result is tied to syncMRHeadSHA so a
 	// later read can detect a stale snapshot after force-push.
-	approvalApplied, _ := s.refreshWorkflowApproval(
-		ctx, repo, repoID, number, syncMRHeadSHA, ghPR, normalized,
-	)
-	if !approvalApplied || timelineErr != nil {
+	storeApproval()
+	if timelineErr != nil {
 		return false, timelineErr
 	}
 

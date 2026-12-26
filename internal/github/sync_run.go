@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -645,7 +646,7 @@ func (s *Syncer) runOnceWithSlot(
 	// Mark context so the budget transport counts HTTP calls
 	// made during background sync. User-initiated server
 	// handler paths do not carry this key and are not counted.
-	ctx = WithSyncSpendKind(WithSyncBudget(ctx), SyncSpendDetail)
+	ctx = platformgithub.WithSequentialReads(WithSyncSpendKind(WithSyncBudget(ctx), SyncSpendDetail))
 	var pass *syncPass
 	if onlyRepos == nil && s.onSyncFailed != nil {
 		pass = &syncPass{}

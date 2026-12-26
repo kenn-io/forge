@@ -115,7 +115,7 @@ describe("SearchByMeaningSettings", () => {
   it.each([
     { bytes: 295_000_000, reason: undefined },
     { bytes: 0, reason: "The search by meaning model was missing, so Forge is downloading it again." },
-  ])("offers a retry for a missing model with $bytes bytes to download", async ({ bytes, reason }) => {
+  ])("shows a missing model with $bytes bytes to download", async ({ bytes, reason }) => {
     vi.useFakeTimers();
     const missing = status({
       state: "unavailable",
@@ -123,7 +123,7 @@ describe("SearchByMeaningSettings", () => {
       download_bytes: bytes,
       ...(reason ? { error: reason } : {}),
     });
-    const calls = stubStatus([missing], reason ? missing : status({ state: "downloading", total: bytes }));
+    const calls = stubStatus([missing], status({ state: "downloading", total: bytes }));
     renderSettings();
     await tick(0);
 
@@ -135,9 +135,14 @@ describe("SearchByMeaningSettings", () => {
       expect(screen.getByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
       expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
     }
+    // With a reason, Forge is already getting the model back, so there's nothing to retry.
+    if (reason) {
+      expect(screen.getByText(reason)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      return;
+    }
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await tick(0);
-    if (reason) expect(screen.getByText(reason)).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: bytes } }]);
   });
 

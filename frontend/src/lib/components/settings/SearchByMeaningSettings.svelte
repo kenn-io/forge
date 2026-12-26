@@ -57,6 +57,9 @@
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
 
+  // A missing model Forge is already getting back, where Try again would do nothing.
+  const gettingModel = $derived(status?.state === "unavailable" && !!status.error);
+
   function withStatus<E, R>(request: Effect.Effect<SearchByMeaningStatus, E, R>): Effect.Effect<void, E, R> {
     return request.pipe(
       Effect.tap((next) =>
@@ -128,7 +131,7 @@
     status !== null &&
       (status.state === "downloading" ||
         (status.state === "restart" && !status.error) ||
-        (status.state === "unavailable" && !!status.error)),
+        gettingModel),
   );
 
   $effect(() => {
@@ -172,6 +175,7 @@
         state={shown}
         itemNoun="pull requests and issues"
         {labels}
+        readonly={gettingModel}
         onturnon={turnOn}
         onusebuiltin={() => {}}
       />
@@ -219,6 +223,11 @@
     /* Only the button: the row stays full width so its chip stays right. */
     .status-row > :global(button) {
       justify-self: start;
+    }
+
+    /* So the explanation doesn't read as Turn off's caption. */
+    .status-row + .note {
+      margin-top: var(--space-5);
     }
   }
 

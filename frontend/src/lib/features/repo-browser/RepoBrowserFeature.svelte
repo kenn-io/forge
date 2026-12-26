@@ -395,6 +395,16 @@
     return true;
   }
 
+  // Opening the picker moves focus into its search field.
+  function reloadRefsOnOpen(event: FocusEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    runtime.runCommand(mounted.reloadRefs(), {
+      operation: "reload repository browser refs",
+      safeContext: {},
+      onFailure: () => {},
+    });
+  }
+
   function setRefPickerType(type: RefPickerType): void {
     refPickerType = type;
     refPickerError = "";
@@ -691,7 +701,7 @@
       <span class="repo-browser__ref">{refLabel(selectedRef)}</span>
     </div>
     <div class="repo-browser__actions">
-      <div class="repo-browser__ref-picker">
+      <div class="repo-browser__ref-picker" onfocusin={reloadRefsOnOpen}>
         <Typeahead
           options={refPickerOptions}
           value={selectedRef && refPickerRefType(selectedRef) ? refKey(selectedRef) : ""}

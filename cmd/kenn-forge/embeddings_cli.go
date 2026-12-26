@@ -193,7 +193,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 
 func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
 	daemon, err := daemonclient.Discover(path, 10*time.Second)
-	if errors.Is(err, daemonclient.ErrNotRunning) {
+	if errors.Is(err, daemonclient.ErrNotRunning) || (err == nil && !daemon.MatchesConfig(path)) {
 		_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge will use them when it starts.")
 		return err
 	}

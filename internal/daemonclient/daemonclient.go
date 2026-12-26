@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonruntime"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/tracing"
 )
@@ -20,9 +21,19 @@ var ErrNotRunning = errors.New("no kenn-forge daemon is running")
 
 // Client reaches a discovered daemon.
 type Client struct {
-	BaseURL   string
-	Client    *http.Client
-	TokenPath string
+	BaseURL    string
+	Client     *http.Client
+	TokenPath  string
+	ConfigPath string
+}
+
+// MatchesConfig accepts legacy daemons that did not record their config path.
+func (c Client) MatchesConfig(path string) bool {
+	if c.ConfigPath == "" {
+		return true
+	}
+	canonical, err := daemonruntime.CanonicalConfigPath(path)
+	return err == nil && canonical == c.ConfigPath
 }
 
 // Discover loads configPath, reads the running daemon's runtime record, and
@@ -52,20 +63,20 @@ func DiscoverConfig(cfg *config.Config, timeout time.Duration) (Client, error) {
 	if prefix == "" {
 		prefix = cfg.BasePath
 	}
-	prefix = strings.TrimSuffix(prefix, "/")
 	token, err := runtimelock.ReadAuthToken(cfg.DataDir)
 	if err != nil {
 		return Client{}, err
 	}
-	baseURL := fmt.Sprintf("http://%s%s", status.Metadata.ListenAddr, prefix)
+	baseURL := fmt.Sprintf("http://%s%s", status.Metadata.ListenAddr, strings.TrimSuffix(prefix, "/"))
 	transport := daemonOriginTransport{
 		token: token, origin: "http://" + status.Metadata.ListenAddr,
 		base: tracing.HTTPTransport(nil),
 	}
 	return Client{
-		BaseURL:   baseURL,
-		Client:    &http.Client{Timeout: timeout, Transport: transport},
-		TokenPath: status.Metadata.TokenPath,
+		BaseURL:    baseURL,
+		Client:     &http.Client{Timeout: timeout, Transport: transport},
+		TokenPath:  status.Metadata.TokenPath,
+		ConfigPath: status.Metadata.ConfigPath,
 	}, nil
 }
 

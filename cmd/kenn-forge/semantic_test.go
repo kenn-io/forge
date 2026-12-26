@@ -185,3 +185,12 @@ func TestSemanticStartupIntelMacOllama(t *testing.T) {
 	require.ErrorIs(t, index.Refresh(t.Context()), semantic.ErrOllamaModelMissing)
 	assert.Equal(t, recipe, cfg.Embeddings)
 }
+
+func TestTurnOnIntelMacUsesOllama(t *testing.T) {
+	cfg := &config.Config{SearchByMeaningOff: true, LocalEmbeddings: "builtin", Embeddings: embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768}}
+	deps := localEmbeddingDeps{intelMac: true}
+	_, selection, err := openSemanticSearch(t.Context(), cfg, nil, deps)
+	require.NoError(t, err)
+	assert.False(t, selection.Selected)
+	assert.False(t, selection.Builtin)
+}

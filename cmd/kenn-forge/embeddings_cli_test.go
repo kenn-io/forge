@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonruntime"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
@@ -531,7 +532,9 @@ func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 	lock, err := runtimelock.Acquire(t.Context(), root)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lock.Release()) })
-	require.NoError(t, lock.WriteMetadata(runtimelock.Metadata{PID: os.Getpid(), ListenAddr: strings.TrimPrefix(srv.URL, "http://"), BasePath: "/forge", TokenPath: runtimelock.AuthTokenPath(root)}))
+	canonical, err := daemonruntime.CanonicalConfigPath(path)
+	require.NoError(t, err)
+	require.NoError(t, lock.WriteMetadata(runtimelock.Metadata{PID: os.Getpid(), ConfigPath: canonical, ListenAddr: strings.TrimPrefix(srv.URL, "http://"), BasePath: "/forge", TokenPath: runtimelock.AuthTokenPath(root)}))
 	deps := localEmbeddingDeps{endpoint: func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1234/v1", nil }, install: fakeLocalEmbeddingInstall}
 	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, deps)
 	cmd.SetArgs([]string{"local", "--config", path})
@@ -541,6 +544,15 @@ func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 	err = cmd.ExecuteContext(t.Context())
 	require.ErrorContains(t, err, "settings saved")
 	require.ErrorContains(t, err, "Cannot listen on the new port.")
+
+	alternate := filepath.Join(root, "alternate.toml")
+	require.NoError(t, cfg.Save(alternate))
+	var stdout bytes.Buffer
+	cmd = newEmbeddingsCommand(strings.NewReader(""), &stdout, &bytes.Buffer{}, deps)
+	cmd.SetArgs([]string{"local", "--config", alternate})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Contains(t, stdout.String(), "Forge will use them when it starts")
 }
 
 func TestLocalEmbeddingsIntelMacRerun(t *testing.T) {

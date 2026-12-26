@@ -54,6 +54,10 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 			selection.Builtin = !deps.intelMac
 		}
 	}
+	ollama := deps.useOllama(recipe)
+	if ollama {
+		selection.Builtin = false
+	}
 	if cfg.SearchByMeaningOff {
 		// A local model's files may be gone, so Turn on checks and installs it.
 		selection.Selected = strings.TrimSpace(recipe.BaseURL) != ""
@@ -62,10 +66,6 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	selection.Model = config.LocalEmbeddingModel(recipe)
 	selection.Name = recipe.Model
 	selection.Selected = true
-	ollama := deps.useOllama(recipe)
-	if ollama {
-		selection.Builtin = false
-	}
 	var resolve semantic.Resolver
 	if strings.TrimSpace(recipe.BaseURL) == "" || ollama {
 		selection.Local = true

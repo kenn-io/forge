@@ -1085,13 +1085,9 @@ func TestACPStopClosesStdoutReader(t *testing.T) {
 	cmd.Env = append(os.Environ(), "KENN_FORGE_ACP_FIXTURE=1")
 	cmd.Stdin = stdinReader
 	require.NoError(t, cmd.Start())
-	agent := &ACP{
-		cmd: cmd, stdin: stdinWriter, stdout: stdoutReader, done: make(chan struct{}),
-		subscribers: make(map[chan struct{}]struct{}),
-		exitCode:    -1,
-	}
-	agent.client = acpsdk.NewClientSideConnection(agent, agent, stdoutReader)
-	go agent.wait()
+	agent := newACP(stdinWriter, stdoutReader, nil)
+	agent.cmd = cmd
+	agent.open()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

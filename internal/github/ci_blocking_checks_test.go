@@ -699,6 +699,39 @@ func TestARetargetSettlesWhenTheCredentialMayNotReadChecks(t *testing.T) {
 	}
 }
 
+// After a push the stored checks are blank and unread, which views show as CI
+// still to come, so only a read or a refusal may settle them.
+func TestUnreadChecksOnANewHeadStayDueUntilSettled(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		wantSettled bool
+	}{
+		{"failed read", http.StatusBadGateway, false},
+		{"refused read", http.StatusForbidden, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert := assert.New(t)
+			f := newRetarget(t, nil)
+			before := f.row(t)
+			cleared, err := f.syncer.db.ClearMRCISnapshot(t.Context(), before.ID, before.SnapshotRevision, before.PlatformHeadSHA)
+			require.NoError(t, err)
+			require.True(t, cleared)
+			f.readErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: tt.status}, Message: "synthetic failure"}
+
+			f.unchangedDetail(t)
+
+			mr := f.row(t)
+			assert.Empty(mr.CIStatus)
+			assert.Equal(tt.wantSettled, mr.CIObservedAt != nil)
+			assert.Equal(tt.wantSettled, mr.DetailFetchedAt.After(retargetDetailFetchedAt))
+			assert.Equal(!tt.wantSettled, f.detailDue(t))
+			assert.Equal(1, f.reads)
+		})
+	}
+}
+
 // Rules say nothing about a pull request that closed before they were read, but
 // they bind it again once it reopens.
 func TestARetargetSettlesWhileThePullRequestIsClosed(t *testing.T) {

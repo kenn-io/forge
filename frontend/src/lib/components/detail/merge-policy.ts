@@ -25,12 +25,28 @@ export function ciStatusHasFailed(status: string): boolean {
   return ["failure", "failed", "error", "cancelled", "canceled", "timed_out"].includes(status.toLowerCase());
 }
 
-export function shouldDeferMergeForCI(status: string, checksJSON: string): boolean {
+export interface PullCI {
+  State: string;
+  CIStatus: string;
+  CIChecksJSON: string;
+  ci_observed_at?: string | null;
+}
+
+/**
+ * Whether Forge has yet to read any checks for the current commit, as right
+ * after a push. An empty status that was read means the commit has no checks.
+ * Only GitHub reads always record their time.
+ */
+function ciIsUnread(pr: PullCI, provider: string): boolean {
+  return provider === "github" && pr.State === "open" && pr.CIStatus === "" && !pr.ci_observed_at;
+}
+
+export function shouldDeferMergeForCI(pr: PullCI, provider: string): boolean {
   // The backend rejects a deferred merge once aggregate CI has failed, so a
   // failed pipeline with a check still running must use the normal merge path
   // rather than route to the deferred endpoint that would 409.
-  if (ciStatusHasFailed(status)) return false;
-  return ciStatusIsPending(status) || ciChecksHavePending(checksJSON);
+  if (ciStatusHasFailed(pr.CIStatus)) return false;
+  return ciStatusIsPending(pr.CIStatus) || ciChecksHavePending(pr.CIChecksJSON) || ciIsUnread(pr, provider);
 }
 
 /**
@@ -81,9 +97,9 @@ export function mergeRules(
   return (pr.merge_rules || (mergeCredentialRules ? "clear" : "blocked")) as MergeRules;
 }
 
-export function mergeCI(pr: { CIStatus: string; CIChecksJSON: string }): MergeCI {
+export function mergeCI(pr: PullCI, provider: string): MergeCI {
   if (ciStatusHasFailed(pr.CIStatus)) return "failed";
-  return shouldDeferMergeForCI(pr.CIStatus, pr.CIChecksJSON) ? "pending" : "passed";
+  return shouldDeferMergeForCI(pr, provider) ? "pending" : "passed";
 }
 
 export interface MergeActionState {

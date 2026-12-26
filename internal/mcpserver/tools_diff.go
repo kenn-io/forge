@@ -60,6 +60,21 @@ func (s *Server) registerDiffTools() {
 	}, wrapTool(s.getItemDiff))
 }
 
+type getItemDiffSummaryInput struct {
+	Item itemRefInput `json:"item"`
+}
+
+// registerDiffSummaryTool leaves out emit_diff_file, which writes a file on
+// the daemon's host.
+func (s *Server) registerDiffSummaryTool(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
+		Name:        "kenn_forge_get_item_diff",
+		Description: "Cached PR diff file summary." + itemIdentityHint,
+	}, wrapTool(func(ctx context.Context, in getItemDiffSummaryInput) (getItemDiffOutput, error) {
+		return s.getItemDiff(ctx, getItemDiffInput{Item: in.Item})
+	}))
+}
+
 func (s *Server) getItemDiff(ctx context.Context, in getItemDiffInput) (getItemDiffOutput, error) {
 	item, err := s.itemIdentity(ctx, in.Item, "item.")
 	if err != nil {

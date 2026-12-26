@@ -1200,8 +1200,8 @@ The sessionless Streamable HTTP endpoint is
 cache whose size `diff_cache_mb` defaults to 128 MiB. Changing the MCP listener
 or cache requires a daemon restart. When `host` is not loopback, the companion
 stays on `127.0.0.1`; clients on other machines use `/mcp` on the main port
-with the daemon bearer token instead. For details, see
-[Kenn Forge MCP](kenn-forge-mcp.md).
+with the daemon bearer token instead. For details, including a token that only
+reads pull requests and issues, see [Kenn Forge MCP](kenn-forge-mcp.md).
 
 ## Pull request stacks
 

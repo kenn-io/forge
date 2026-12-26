@@ -43,6 +43,10 @@ and release notes are published on
   `config.toml` by hand; changes apply after a restart, while GitHub Enterprise
   still uses `[[github_owner_tokens]]` in TOML. See
   [GitHub credentials by owner](configuration.md#github-credentials-by-owner).
+- **Give an agent read-only MCP access.** A second token, `mcp_read_token` in the
+  data directory, lets an MCP client read pull requests, issues, and activity
+  without the tools that launch agents, message them, or edit worklists. See
+  [Give an agent read-only access](kenn-forge-mcp.md#give-an-agent-read-only-access).
 - **Systemd credentials for GitHub App keys and fleet enrollment secrets.** Use
   `private_key_credential` in `[[github_apps]]` and
   `enrollment_secret_credential` in `[fleet.hub]` and

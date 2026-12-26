@@ -620,6 +620,39 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  it.effect("reports a tracking glob the server still has after its removal fails", () =>
+    Effect.gen(function* () {
+      const glob = {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "lib-*",
+        repo_path: "acme/lib-*",
+        is_glob: true,
+        matched_repo_count: 2,
+        hidden_from_ui: false,
+        issue_pr_references: true,
+      };
+      const workflow = yield* SettingsWorkflow;
+      for (const testCase of [
+        { remaining: [glob], outcome: "Failure" },
+        { remaining: [], outcome: "Success" },
+      ]) {
+        vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          if (request.method === "DELETE") throw new TypeError("connection lost");
+          return Response.json(makeSettings(testCase.remaining));
+        });
+
+        const exit = yield* Effect.exit(
+          workflow.removeRepo("acme", "lib-*", { provider: "github", host: "github.com" }),
+        );
+
+        assert.strictEqual(exit._tag, testCase.outcome);
+      }
+    }),
+  );
+
   it.effect("aborts the generated preview request when its fiber is interrupted", () =>
     Effect.gen(function* () {
       let requestSignal: AbortSignal | undefined;
@@ -1374,6 +1407,45 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
 
         assert.strictEqual(failure._tag, "TransientTransportError");
       }
+    }),
+  );
+
+  it.effect("reports an MCP companion change that did not take effect after a transport failure", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      const original = makeSettings();
+      original.mcp = { ...original.mcp, enabled: true, diff_cache_mb: 128 };
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT") throw new TypeError("request did not reach server");
+        return Response.json(original);
+      });
+
+      for (const change of [{ enabled: false }, { port: 9123 }, { diff_cache_mb: 256 }]) {
+        const failure = yield* Effect.flip(
+          workflow.persist(() => ({ mcp: { enabled: true, port: 0, diff_cache_mb: 128, ...change } })),
+        );
+
+        assert.strictEqual(failure._tag, "TransientTransportError");
+      }
+    }),
+  );
+
+  it.effect("accepts a committed MCP companion change after its response is lost", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      // The server leaves a default port and cache size out of its answer.
+      const { port: _port, diff_cache_mb: _cache, ...mcp } = makeSettings().mcp;
+      const saved = { ...makeSettings(), mcp: { ...mcp, enabled: false } };
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT") throw new TypeError("response lost after commit");
+        return Response.json(saved);
+      });
+
+      const result = yield* workflow.persist(() => ({ mcp: { enabled: false, port: 0, diff_cache_mb: 0 } }));
+
+      assert.isFalse(result.mcp.enabled);
     }),
   );
 

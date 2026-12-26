@@ -195,6 +195,25 @@ test.describe("repository summaries", () => {
     ).toBeVisible();
   });
 
+  test("keeps a half-written issue after leaving the Repos page", async ({ page }) => {
+    const card = page
+      .locator(".repo-card")
+      .filter({ has: page.getByRole("button", { name: /acme\s*\/\s*widgets/ }) })
+      .first();
+    const title = page.getByPlaceholder("Issue title");
+    const body = page.getByRole("textbox", { name: "Describe the problem, context, or follow-up work" });
+    await page.goto("/repos");
+    await card.getByRole("button", { name: "New issue" }).click();
+    await title.fill("Half a title");
+    await body.fill("Half a body");
+
+    await page.goto("/pulls");
+    await page.goto("/repos");
+    await card.getByRole("button", { name: "New issue" }).click();
+    await expect(title).toHaveValue("Half a title");
+    await expect(body).toHaveText("Half a body");
+  });
+
   test("anchors the new issue dialog to the bottom of a phone viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/repos");

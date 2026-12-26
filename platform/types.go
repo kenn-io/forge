@@ -144,6 +144,9 @@ type MergeRequest struct {
 	MergeableState        string
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	// UpdatedAtCanRegress reports that an earlier UpdatedAt than the stored one
+	// can still be current, so it must not reject the update.
+	UpdatedAtCanRegress bool
 	// LastActivityAt is zero when the provider response carried no comment times.
 	LastActivityAt time.Time
 	MergedAt       *time.Time

@@ -1593,7 +1593,7 @@ func (m *Manager) SetupWithOptions(
 	if err := m.configureGitCredentialHelper(ctx, ws, ws.WorktreePath); err != nil {
 		slog.Warn("configure workspace git credential helper", "workspace_id", ws.ID, "err", err)
 	}
-	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
+	if ws.ItemType == db.WorkspaceItemTypePullRequest && workspaceFollowsPullHeadRef(ws) {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
 			return scope.SetUpstream(ctx, managed.WorktreeUpstreamOptions{
 				Path:   ws.WorktreePath,
@@ -2352,7 +2352,7 @@ func (m *Manager) refreshExistingWorkspaceWorktree(
 		ctx, commonDir, remote, ws, launchSpec, managedClone,
 	)
 	if fetchErr != nil {
-		if ws.MRHeadRepo != nil {
+		if workspaceFollowsPullHeadRef(ws) {
 			return false, fetchErr
 		}
 		return false, nil
@@ -3250,7 +3250,7 @@ func (m *Manager) addWorktreeLocked(
 		return m.addIssueWorktree(ctx, scope, gitDir, ws)
 	}
 	mergeRequestHeadRefFetched := false
-	if ws.MRHeadRepo != nil || workspaceStartsAtSubmittedHead(ws) {
+	if workspaceFollowsPullHeadRef(ws) {
 		if err := m.fetchWorkspaceMergeRequestHeadRef(
 			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec, !gitDir.localBase,
 		); err != nil {
@@ -3277,7 +3277,7 @@ func (m *Manager) addWorktreeLocked(
 		)
 		useMergeRequestHeadRef = fetchHeadErr == nil
 	}
-	if !useMergeRequestHeadRef && ws.MRHeadRepo != nil {
+	if !useMergeRequestHeadRef && workspaceFollowsPullHeadRef(ws) {
 		return "", fmt.Errorf(
 			"preferred branch %q failed: %w; fallback branch %q failed: fetch merge request head ref: %w",
 			ws.GitHeadRef, err, fallbackBranch, fetchHeadErr,
@@ -3364,7 +3364,7 @@ func (m *Manager) addFallbackCandidate(
 		}
 		return "", err
 	}
-	if result.Branch == "" || ws.MRHeadRepo != nil {
+	if result.Branch == "" || workspaceFollowsPullHeadRef(ws) {
 		return result.OwnedBranch, nil
 	}
 	// A failed probe is not an absent ref; never skip tracking on an error.
@@ -3498,7 +3498,7 @@ func (m *Manager) addPreferredWorktree(
 		return "", err
 	}
 
-	if ws.MRHeadRepo != nil {
+	if workspaceFollowsPullHeadRef(ws) {
 		_, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: ws.GitHeadRef, BaseRef: workspaceStartRef(ws, gitDir.remote), Mode: managed.CheckoutNewBranch}, nil)
 		if err != nil {
 			return "", err
@@ -3570,10 +3570,17 @@ func workspaceStartRef(ws *Workspace, remote string) string {
 	if workspaceUsesOriginHead(ws) {
 		return remoteShorthandRef(remote, "HEAD")
 	}
-	if ws.MRHeadRepo != nil || workspaceStartsAtSubmittedHead(ws) {
+	if workspaceFollowsPullHeadRef(ws) {
 		return workspaceMergeRequestHeadRef(ws)
 	}
 	return remoteShorthandRef(remote, ws.GitHeadRef)
+}
+
+// workspaceFollowsPullHeadRef reports whether the workspace starts from and is
+// compared with the fetched pull request head, not a branch on its remote. Its
+// branch gets no upstream.
+func workspaceFollowsPullHeadRef(ws *Workspace) bool {
+	return ws.MRHeadRepo != nil || workspaceStartsAtSubmittedHead(ws)
 }
 
 // workspaceStartsAtSubmittedHead reports whether the pull request holds

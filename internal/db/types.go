@@ -742,7 +742,10 @@ type MergeRequest struct {
 	LastActivityAt           time.Time
 	// LastActivityAtUnknown reports that the provider response carried no
 	// comment times, so a later stored LastActivityAt stays.
-	LastActivityAtUnknown    bool `json:"-"`
+	LastActivityAtUnknown bool `json:"-"`
+	// UpdatedAtCanRegress reports that an earlier UpdatedAt than the stored one
+	// can still be current. The update applies and the later time stays.
+	UpdatedAtCanRegress      bool `json:"-"`
 	MergedAt                 *time.Time
 	ClosedAt                 *time.Time
 	MergeableState           string

@@ -216,14 +216,14 @@ func enrichAll[T any](ctx context.Context, c *Client, nsid string, params map[st
 }
 
 // enrichComplete drains a list whose missing records sync would treat as
-// deleted, and fails when Tangled left any out.
+// deleted. When Tangled left any out it returns an error with the rest.
 func enrichComplete[T any](ctx context.Context, c *Client, nsid string, params map[string]any, links ...link) ([]T, sidecar, error) {
 	items, data, total, err := enrichAll[T](ctx, c, nsid, params, links...)
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(items) < total {
-		return nil, nil, fmt.Errorf("tangled returned %d of %d records for %s", len(items), total, nsid)
+		return items, data, fmt.Errorf("tangled returned %d of %d records for %s", len(items), total, nsid)
 	}
 	return items, data, nil
 }

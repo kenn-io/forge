@@ -114,7 +114,9 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   it has no mutations. Issues and pull requests share one number space. Tickets
   carry no update time: `UpdatedAt` is the newest patch, never a state change,
   because open lists omit reopen times and a regressing time is rejected as
-  stale. Pull request heads are fetched by commit ID from the base repository.
+  stale. A moderator can delete the newest patch, so pull requests set
+  `UpdatedAtCanRegress`. Pull request heads are fetched by commit ID from the
+  base repository.
 - **Markdown media:**
   - Serve markdown SVGs with a sandboxed origin and scripts disabled (including
     cache hits); key image cache by stable repo ID.

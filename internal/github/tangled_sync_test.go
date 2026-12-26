@@ -27,6 +27,9 @@ type tangledTicketAPI struct {
 	// Tangled leave the patch out of an otherwise successful answer.
 	head      string
 	patchLost bool
+	// patchedAt is when the patch was made, in the pull request's own second
+	// when empty.
+	patchedAt string
 }
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -54,8 +57,11 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		case a.patchLost:
 			reply = `{"items":[],"total":1}`
 		case a.head != "":
-			// Tangled stamps a pull request and its first patch in the same second.
-			reply = `{"total":1,"items":[{"value":{"base":{"oid":"` + strings.Repeat("b", 40) + `"},"head":{"oid":"` + a.head + `"},"createdAt":"2026-01-02T03:04:05Z"}}]}`
+			patchedAt := a.patchedAt
+			if patchedAt == "" {
+				patchedAt = "2026-01-02T03:04:05Z"
+			}
+			reply = `{"total":1,"items":[{"value":{"base":{"oid":"` + strings.Repeat("b", 40) + `"},"head":{"oid":"` + a.head + `"},"createdAt":"` + patchedAt + `"}}]}`
 		}
 	case "org.tangled.repo.getRepoByRepoDid", "org.tangled.repo.getRepoByName":
 		reply = `{"uri":"at://` + repo + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + owner + `","name":"widgets"},"createdAt":"2026-01-01T00:00:00Z"}}`
@@ -210,4 +216,33 @@ func TestTangledSyncKeepsAStoredHeadWhenItsPatchIsLost(t *testing.T) {
 	require.NoError(err)
 	require.Equal("closed", stored)
 	require.Equal(api.head, head)
+}
+
+func TestTangledSyncFollowsAPullRequestWhoseNewestPatchWasDeleted(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	first, second := strings.Repeat("a", 40), strings.Repeat("c", 40)
+	api := &tangledTicketAPI{state: "open", head: second, patchedAt: "2026-01-03T00:00:00Z"}
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+
+	api.state, api.head, api.patchedAt = "closed", first, ""
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+
+	mr, err := d.GetMergeRequest(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	require.Equal("closed", string(mr.State))
+	require.Equal(first, mr.PlatformHeadSHA)
+	require.Equal(time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), mr.UpdatedAt, "the stored time must not move backwards")
 }

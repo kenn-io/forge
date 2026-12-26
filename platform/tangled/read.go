@@ -120,6 +120,8 @@ func (c *Client) remember(repoDID string, update func(*repoMemory)) {
 	c.repos[repoDID] = memory
 }
 
+// readLabels returns the labels by key and as a list. An error with labels
+// means that the list is incomplete and that remembered labels fill the map.
 func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID string) (map[string]platform.Label, []platform.Label, error) {
 	type definition struct {
 		URI   string `json:"uri"`
@@ -130,10 +132,13 @@ func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID s
 		} `json:"value"`
 	}
 	rows, _, err := enrichComplete[definition](ctx, c, "org.tangled.label.listDefinitions", map[string]any{"subject": repoDID})
-	if err != nil {
+	if err != nil && len(rows) == 0 {
 		return nil, nil, err
 	}
 	byKey := make(map[string]platform.Label, 2*len(rows))
+	if err != nil {
+		maps.Copy(byKey, c.memory(repoDID).labels)
+	}
 	labels := make([]platform.Label, 0, len(rows))
 	for _, row := range rows {
 		key := row.URI[strings.LastIndex(row.URI, "/")+1:]
@@ -151,7 +156,7 @@ func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID s
 		}
 	}
 	c.remember(repoDID, func(memory *repoMemory) { memory.labels = byKey })
-	return byKey, labels, nil
+	return byKey, labels, err
 }
 
 // listLabels returns the labels that items refer to by key. A failed read falls
@@ -160,7 +165,9 @@ func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID s
 func (c *Client) listLabels(ctx context.Context, ref platform.RepoRef, repoDID string) map[string]platform.Label {
 	labels, _, err := c.readLabels(ctx, ref, repoDID)
 	if err != nil {
-		slog.Warn("tangled labels unavailable; using the last known ones", "repo", ref.RepoPath, "err", err)
+		slog.Warn("tangled labels incomplete; using the last known ones", "repo", ref.RepoPath, "err", err)
+	}
+	if labels == nil {
 		return c.memory(repoDID).labels
 	}
 	return labels
@@ -258,8 +265,9 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 		if latest.count != count {
 			latest, err = c.latestPatch(ctx, row.URI)
 			if errors.Is(err, errPatchUnavailable) {
-				// Leave out this pull request alone. Sync then reads it by
-				// itself, and that read fails without changing what is stored.
+				// Leave out this pull request alone. If it is stored, sync reads
+				// it by itself, and that read fails without changing it. A new
+				// one appears once Tangled can load its patch.
 				slog.Warn("tangled pull request skipped", "repo", ref.RepoPath, "number", number, "err", err)
 				continue
 			}
@@ -358,6 +366,9 @@ func (c *Client) readTicket(ctx context.Context, ref platform.RepoRef, number in
 		return ticketDetail{}, err
 	}
 	detail.commentCount = comments.Total
+	if len(comments.Items) == 0 && comments.Total > 0 {
+		return ticketDetail{}, fmt.Errorf("tangled could not load the newest comment of ticket %d", number)
+	}
 	if len(comments.Items) != 0 {
 		detail.lastCommentAt = comments.Items[0].CreatedAt.UTC()
 	}
@@ -403,6 +414,17 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref platform.RepoRef, numb
 	if err != nil {
 		return platform.MergeRequest{}, err
 	}
+	// The next list must not bring back a patch that this read found replaced.
+	c.remember(detail.repoDID, func(memory *repoMemory) {
+		patches := maps.Clone(memory.patches)
+		if patches == nil {
+			patches = make(map[int]patchState, 1)
+		}
+		remembered := latest
+		remembered.listed = true
+		patches[number] = remembered
+		memory.patches = patches
+	})
 	mr, err := detail.view.mergeRequest(ref, detail.repoDID, number, detail.author, detail.assignees, detail.labels, latest)
 	if err != nil {
 		return platform.MergeRequest{}, err

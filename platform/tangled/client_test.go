@@ -479,3 +479,57 @@ func TestIncompleteRepositoryAndLabelListsFail(t *testing.T) {
 	_, err = client.ListLabels(t.Context(), repoRef(t))
 	require.ErrorContains(t, err, "1 of 2 records")
 }
+
+func TestIncompleteLabelsStillNameItems(t *testing.T) {
+	assert := assert.New(t)
+	short := strings.Replace(labelList, `"items"`, `"total":2,"items"`, 1)
+	api := &fakeAPI{replies: map[string]string{
+		"org.tangled.repo.listPulls":          pullList("1"),
+		"org.tangled.label.listDefinitions":   short,
+		"org.tangled.temp.review.listPatches": patchList("1", headOne, "2026-01-02T04:00:00Z"),
+	}}
+	client := newClient(t, api)
+	labelNames := func() []string {
+		pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+		require.NoError(t, err)
+		require.Len(t, pulls, 1)
+		return []string{pulls[0].Labels[0].Name, pulls[0].Labels[1].Name}
+	}
+	assert.Equal([]string{"area:web", "unlisted"}, labelNames(), "the labels that arrived are used")
+
+	api.replies["org.tangled.label.listDefinitions"] = strings.NewReplacer("area-web", "unlisted", "area:web", "found:later").Replace(short)
+	assert.Equal([]string{"area:web", "found:later"}, labelNames(), "remembered labels fill in what is missing")
+}
+
+func TestMissingNewestCommentFailsTheItemRead(t *testing.T) {
+	client := newClient(t, &fakeAPI{replies: map[string]string{
+		"org.tangled.track.getTicketView":         ticketView("open", ""),
+		"org.tangled.feed.listComments":           `{"total":1,"items":[]}`,
+		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+	}})
+	_, err := client.GetIssue(t.Context(), repoRef(t), 7)
+	require.ErrorContains(t, err, "newest comment")
+}
+
+func TestListKeepsThePatchADetailReadFound(t *testing.T) {
+	require := require.New(t)
+	api := &fakeAPI{replies: map[string]string{
+		"org.tangled.repo.listPulls":              pullList("1"),
+		"org.tangled.label.listDefinitions":       labelList,
+		"org.tangled.track.getTicketView":         ticketView("open", "main"),
+		"org.tangled.feed.listComments":           `{"items":[]}`,
+		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+		"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
+	}}
+	client := newClient(t, api)
+	_, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+
+	// One patch was deleted and another submitted, so the count is the same.
+	api.replies["org.tangled.temp.review.listPatches"] = patchList("1", headTwo, "2026-01-02T05:00:00Z")
+	_, err = client.GetMergeRequest(t.Context(), repoRef(t), 7)
+	require.NoError(err)
+	pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+	require.Equal(headTwo, pulls[0].HeadSHA)
+}

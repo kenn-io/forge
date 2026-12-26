@@ -69,6 +69,9 @@ func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 				head, err := gitHeadSHA(t.Context(), ws.WorktreePath)
 				require.NoError(err)
 				assert.Equal(t, submitted, head)
+				checkedOut := strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "branch", "--show-current")))
+				_, err = gitConfigValue(t.Context(), ws.WorktreePath, "branch."+checkedOut+".remote")
+				require.Error(err, "the source branch can hold commits that were never submitted, so it must not be the upstream")
 			})
 		}
 	}
@@ -126,4 +129,15 @@ func TestTangledHeadRefreshFetchesTheCurrentRound(t *testing.T) {
 
 	require.Equal(second, git(ws.WorktreePath, "rev-parse", workspaceMergeRequestHeadRef(ws)))
 	require.Equal(first, git(ws.WorktreePath, "rev-parse", "HEAD"), "a refresh must not move the checkout")
+
+	// A same-repository head has a tracking ref that forks lack. It must not
+	// become the upstream either, or later rounds would stop being fetched.
+	git(ws.WorktreePath, "update-ref", "refs/remotes/origin/"+branch, second)
+	ws.MRHeadRepo = nil
+	observer := NewPushedHeadObserver(d, mgr)
+	configured, err := observer.configureMissingUpstream(t.Context(), ws, db.MergeRequest{
+		HeadBranch: branch, HeadRepoCloneURL: spec.Repository.CloneURL,
+	}, git(ws.WorktreePath, "branch", "--show-current"), map[string]trackingLookup{})
+	require.NoError(err)
+	require.False(configured)
 }

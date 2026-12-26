@@ -188,6 +188,7 @@ func DBMergeRequest(repoID int64, mr platform.MergeRequest) *db.MergeRequest {
 	if mr.LastActivityAt.IsZero() {
 		out.LastActivityAt, out.LastActivityAtUnknown = mr.UpdatedAt, true
 	}
+	out.UpdatedAtCanRegress = mr.UpdatedAtCanRegress
 	out.Labels = DBLabels(mr.Labels, itemLabelUpdatedAt(mr.UpdatedAt, mr.CreatedAt))
 	return out
 }

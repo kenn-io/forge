@@ -1800,7 +1800,9 @@ func upsertMergeRequestSnapshot(
 		    ci_observed_at       = excluded.ci_observed_at,
 		    detail_fetched_at    = COALESCE(forge_merge_requests.detail_fetched_at, excluded.detail_fetched_at),
 		    ci_had_pending       = forge_merge_requests.ci_had_pending,
-		    updated_at           = excluded.updated_at,
+		    updated_at           = CASE WHEN ?
+		                                THEN MAX(forge_merge_requests.updated_at, excluded.updated_at)
+		                                ELSE excluded.updated_at END,
 		    last_activity_at     = CASE WHEN ?
 		                                THEN MAX(forge_merge_requests.last_activity_at, excluded.last_activity_at)
 		                                ELSE excluded.last_activity_at END,
@@ -1824,7 +1826,7 @@ func upsertMergeRequestSnapshot(
 		                                THEN forge_merge_requests.requested_teams_json
 		                                ELSE excluded.requested_teams_json END,
 		    snapshot_revision    = forge_merge_requests.snapshot_revision + 1
-		WHERE excluded.updated_at >= forge_merge_requests.updated_at`,
+		WHERE ? OR excluded.updated_at >= forge_merge_requests.updated_at`,
 		mr.RepoID, mr.PlatformID, mr.PlatformExternalID, mr.Number, mr.URL, mr.Title,
 		mr.Author, mr.AuthorAccountType, mr.AuthorAssociation, mr.AuthorDisplayName,
 		mr.State, mr.IsDraft, mr.IsLocked, mr.Body, mr.HeadBranch, mr.BaseBranch,
@@ -1839,7 +1841,9 @@ func upsertMergeRequestSnapshot(
 		mr.HeadRepoCloneURLUnknown,
 		mr.HeadRepoCloneURLUnknown,
 		mr.AdditionsKnown, mr.DeletionsKnown,
+		mr.UpdatedAtCanRegress,
 		mr.LastActivityAtUnknown,
+		mr.UpdatedAtCanRegress,
 	)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("upsert merge request: %w", err)

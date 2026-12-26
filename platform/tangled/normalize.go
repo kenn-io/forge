@@ -94,8 +94,9 @@ type patch struct {
 	} `json:"value"`
 }
 
-// patchState is a pull request's latest patch. Patches are immutable and only
-// ever added, so the count identifies the latest one.
+// patchState is a pull request's latest patch. Patches are immutable, so a list
+// treats an unchanged count as an unchanged patch. A moderator can delete one,
+// and if another replaces it between lists, the next detail read corrects it.
 type patchState struct {
 	count        int
 	baseSHA      string
@@ -106,7 +107,7 @@ type patchState struct {
 	sourceRepo     string
 	sourceCloneURL string
 	createdAt      time.Time
-	// listed records that a complete list has returned this patch.
+	// listed records that a complete list or a detail read returned this patch.
 	listed bool
 }
 
@@ -232,7 +233,7 @@ func (t ticket) mergeRequest(ref platform.RepoRef, repoDID string, number int, a
 		URL: itemURL(ref, "pulls", number), Title: t.Title.Text, Body: t.Body.Text, State: state,
 		Author: author, Assignees: assignees, Labels: labels, BaseBranch: t.TargetBranch,
 		HeadBranch: latest.sourceBranch, HeadSHA: latest.headSHA, BaseSHA: latest.baseSHA,
-		CreatedAt: t.CreatedAt.UTC(), UpdatedAt: updated,
+		CreatedAt: t.CreatedAt.UTC(), UpdatedAt: updated, UpdatedAtCanRegress: true,
 	}
 	if latest.sourceRepo == repoDID {
 		mr.HeadRepoCloneURL = webURL(ref.Owner, ref.Name)

@@ -565,7 +565,7 @@ func (o *PushedHeadObserver) configureMissingUpstream(
 	trackingCache map[string]trackingLookup,
 ) (bool, error) {
 	head := strings.TrimSpace(mr.HeadBranch)
-	if head == "" || ws.ExternalWorktree {
+	if head == "" || ws.ExternalWorktree || workspaceStartsAtSubmittedHead(ws) {
 		return false, nil
 	}
 	if strings.TrimSpace(mr.HeadRepoCloneURL) == "" || platform.HeadRepo(

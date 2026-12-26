@@ -1129,6 +1129,38 @@ describe("Palette", () => {
     expect(onOpenItem).toHaveBeenCalledWith(renamed);
   });
 
+  it("keeps both recents when a renamed repository takes over another repository's path", async () => {
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 11 },
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+      number: pull.Number,
+    };
+    const previous = { kind: "pr", ref, title: "Previous repository", lastSelectedAt: new Date().toISOString() };
+    const live = {
+      kind: "pr",
+      ref: { ...ref, repositoryKey: { kind: "id", id: 12 }, name: "old", repoPath: "acme/old" },
+      lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [previous, live] }));
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: async () => [{ ...pull, repo }] } });
+    render(Palette, { props: { client } });
+    openPalette();
+    await screen.findByText(pull.Title);
+    expect(screen.getByText(previous.title)).toBeTruthy();
+    expect(screen.getAllByText(/acme\/widgets #42/)).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      previous,
+      expect.objectContaining({ ref: { ...ref, repositoryKey: live.ref.repositoryKey } }),
+    ]);
+  });
+
   it("keeps the newest selection when two recent paths resolve to the same pull after a rename", async () => {
     const pull = mockPullFixture(42);
     const repo = { ...pull.repo, platform_repo_id: 12 };

@@ -34,6 +34,7 @@
   import {
     repositoryKeyFromCatalog,
     repositoryKeyFromWire,
+    repositoryKeyString,
     sameRepositoryKey,
   } from "../../api/repository-key.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
@@ -72,6 +73,7 @@
     recentItemState,
     refreshRecents,
     recentRef,
+    sameRecent,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
   import {
@@ -810,7 +812,7 @@
       result: { kind: "doc", item: doc } satisfies FlatResult,
     }));
     const recentEntries = recentResults.map((recent) => ({
-      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repoPath, recent.ref.number)}`,
+      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repositoryKey ? repositoryKeyString(recent.ref.repositoryKey) : recent.ref.repoPath, recent.ref.number)}`,
       result: recent satisfies FlatResult,
     }));
 
@@ -930,12 +932,7 @@
       return a.item.folder === b.item.folder && a.item.rel_path === b.item.rel_path;
     }
     if ((a.kind === "recent-pr" && b.kind === "recent-pr") || (a.kind === "recent-issue" && b.kind === "recent-issue")) {
-      return (
-        a.ref.provider === b.ref.provider && a.ref.platformHost === b.ref.platformHost && a.ref.number === b.ref.number &&
-        (a.ref.repositoryKey && b.ref.repositoryKey
-          ? sameRepositoryKey(a.ref.repositoryKey, b.ref.repositoryKey)
-          : a.ref.repoPath === b.ref.repoPath)
-      );
+      return sameRecent(a.ref, b.ref);
     }
     return false;
   }

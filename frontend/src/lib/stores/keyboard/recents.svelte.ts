@@ -132,14 +132,12 @@ export function refreshRecents(find: (recent: RecentItem) => PullRequest | Issue
   return state;
 }
 
-function sameRecent(a: RoutedItemRef, b: RoutedItemRef): boolean {
-  return (
-    a.itemType === b.itemType &&
-    a.provider === b.provider &&
-    a.number === b.number &&
-    (a.platformHost ?? "") === (b.platformHost ?? "") &&
-    (a.repoPath === b.repoPath || (!!a.repositoryKey && sameRepositoryKey(a.repositoryKey, b.repositoryKey)))
-  );
+export function sameRecent(a: RoutedItemRef, b: RoutedItemRef): boolean {
+  if (a.itemType !== b.itemType || a.number !== b.number || a.provider !== b.provider) return false;
+  if ((a.platformHost ?? "") !== (b.platformHost ?? "")) return false;
+  return a.repositoryKey && b.repositoryKey
+    ? sameRepositoryKey(a.repositoryKey, b.repositoryKey)
+    : a.repoPath === b.repoPath;
 }
 
 export interface RecentItemMeta {

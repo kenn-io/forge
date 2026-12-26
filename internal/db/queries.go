@@ -5485,6 +5485,10 @@ func insertPreparedWorkspace(
 	ws *Workspace,
 	prepared preparedWorkspaceInsert,
 ) error {
+	var createdAt any
+	if !ws.CreatedAt.IsZero() {
+		createdAt = ws.CreatedAt.UTC()
+	}
 	_, err := executor.ExecContext(ctx, `
 		INSERT INTO forge_workspaces
 		    (id, platform, platform_host, repo_owner, repo_name, repo_id,
@@ -5492,15 +5496,15 @@ func insertPreparedWorkspace(
 		     item_type, item_number, item_key, associated_pr_number,
 		     git_head_ref, mr_head_repo, workspace_branch,
 		     worktree_path, tmux_session, terminal_backend, status,
-		     error_message, kata_metadata, external_worktree, project_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		     error_message, created_at, kata_metadata, external_worktree, project_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?)`,
 		ws.ID, ws.Platform, ws.PlatformHost, ws.RepoOwner, ws.RepoName,
 		sql.NullInt64{Int64: prepared.repoID, Valid: prepared.repoID != 0},
 		prepared.repoOwnerKey, prepared.repoNameKey, prepared.repoPathKey,
 		ws.ItemType, ws.ItemNumber, prepared.itemKey, ws.AssociatedPRNumber,
 		ws.GitHeadRef, ws.MRHeadRepo, ws.WorkspaceBranch,
 		ws.WorktreePath, ws.TmuxSession, ws.TerminalBackend, ws.Status,
-		ws.ErrorMessage, prepared.kataMetadataJSON, ws.ExternalWorktree, sql.NullString{String: ws.ProjectID, Valid: ws.ProjectID != ""},
+		ws.ErrorMessage, createdAt, prepared.kataMetadataJSON, ws.ExternalWorktree, sql.NullString{String: ws.ProjectID, Valid: ws.ProjectID != ""},
 	)
 	if err != nil {
 		return fmt.Errorf("insert workspace: %w", err)

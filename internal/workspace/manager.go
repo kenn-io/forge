@@ -552,6 +552,7 @@ func (m *Manager) insertPullWorkspace(
 		TmuxSession:      "forge-" + id,
 		TerminalBackend:  m.PreferredTerminalBackend(),
 		Status:           "creating",
+		CreatedAt:        m.now().UTC(),
 		ExternalWorktree: external,
 	}
 
@@ -659,6 +660,7 @@ func (m *Manager) CreateIssueFromLaunchSpec(
 		TmuxSession:     "forge-" + id,
 		TerminalBackend: m.PreferredTerminalBackend(),
 		Status:          "creating",
+		CreatedAt:       m.now().UTC(),
 	}
 	existingDirectoryBranch, directoryErr := m.inspectExistingWorkspaceDirectory(
 		ctx, ws,
@@ -879,6 +881,7 @@ func (m *Manager) CreateKataTask(
 		TmuxSession:     "forge-" + id,
 		TerminalBackend: m.PreferredTerminalBackend(),
 		Status:          "creating",
+		CreatedAt:       m.now().UTC(),
 		KataMetadata:    &metadata,
 	}
 
@@ -954,6 +957,7 @@ func (m *Manager) CreateAdHoc(
 		TmuxSession:     "forge-" + id,
 		TerminalBackend: m.PreferredTerminalBackend(),
 		Status:          "creating",
+		CreatedAt:       m.now().UTC(),
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, gitHeadRef, workspaceBranch)
 
@@ -1005,6 +1009,7 @@ func (m *Manager) createWorkspaceFromProject(ctx context.Context, project *db.Pr
 		ID: id, ProjectID: project.ID, RepoName: project.DisplayName,
 		ItemType: db.WorkspaceItemTypeAdHoc, TmuxSession: "forge-" + id,
 		TerminalBackend: m.PreferredTerminalBackend(), Status: "creating",
+		CreatedAt: m.now().UTC(),
 	}
 	setAdHocWorkspaceIdentity(ws, repoDir, branch, branch)
 	if metadata != nil {

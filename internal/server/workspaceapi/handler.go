@@ -268,7 +268,7 @@ func New(deps Deps) *Handler {
 	}
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	h := &Handler{
-		startedAt:                      time.Now().UTC(),
+		startedAt:                      now().UTC(),
 		repositoryWorktrees:            deps.RepositoryWorktrees,
 		executionWorker:                deps.ExecutionWorker,
 		daemonToken:                    deps.DaemonToken,

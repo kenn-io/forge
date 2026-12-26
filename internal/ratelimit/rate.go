@@ -53,6 +53,7 @@ type RateTracker struct {
 	localBackoff  *backoff.ExponentialBackOff
 	localRetryAt  time.Time
 	pausedUntil   time.Time
+	now           func() time.Time
 
 	// dirty marks state the database has not seen yet. flushMu orders writes
 	// so an older snapshot never lands after a newer one.
@@ -80,6 +81,22 @@ func NewPlatformRateTracker(
 	rt.hydrate()
 	database.BeforeClose(rt.Flush)
 	return rt
+}
+
+// SetNow overrides the clock used for window rollover and staleness checks.
+// Nil restores time.Now.
+func (rt *RateTracker) SetNow(now func() time.Time) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.now = now
+	rt.hourStart = truncateHour(rt.nowUTC())
+}
+
+func (rt *RateTracker) nowUTC() time.Time {
+	if rt != nil && rt.now != nil {
+		return rt.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (rt *RateTracker) hydrate() {
@@ -185,7 +202,7 @@ func (rt *RateTracker) updateFromRate(
 	resetExpiredWindow bool,
 ) {
 	rt.mu.Lock()
-	now := time.Now().UTC()
+	now := rt.nowUTC()
 	// A zero reset means the provider response carried no reset time. Store it
 	// as nil (unknown), never as a non-nil zero timestamp: the tracker's
 	// nil-for-unknown contract is what makes ShouldBackoff fall back to its
@@ -254,7 +271,7 @@ func (rt *RateTracker) BackoffWithProviderReset() (bool, time.Duration, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if !rt.localRetryAt.IsZero() {
-		wait := time.Until(rt.localRetryAt)
+		wait := rt.localRetryAt.Sub(rt.nowUTC())
 		if wait <= 0 {
 			return false, 0, false
 		}
@@ -266,7 +283,7 @@ func (rt *RateTracker) BackoffWithProviderReset() (bool, time.Duration, bool) {
 	if rt.resetAt == nil {
 		return true, 60 * time.Second, false
 	}
-	wait := time.Until(*rt.resetAt)
+	wait := rt.resetAt.Sub(rt.nowUTC())
 	if wait <= 0 {
 		return false, 0, false
 	}
@@ -296,7 +313,7 @@ func (rt *RateTracker) IsPaused() bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if !rt.localRetryAt.IsZero() {
-		return time.Now().Before(rt.localRetryAt)
+		return rt.nowUTC().Before(rt.localRetryAt)
 	}
 	if rt.isQuotaStale() {
 		return false
@@ -356,7 +373,7 @@ func (rt *RateTracker) ResetAt() *time.Time {
 func (rt *RateTracker) RetryAt() *time.Time {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if time.Now().Before(rt.localRetryAt) {
+	if rt.nowUTC().Before(rt.localRetryAt) {
 		return new(rt.localRetryAt)
 	}
 	if rt.resetAt == nil {
@@ -378,7 +395,7 @@ func (rt *RateTracker) Pause(until time.Time) {
 func (rt *RateTracker) PausedUntil() time.Time {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if time.Now().Before(rt.pausedUntil) {
+	if rt.nowUTC().Before(rt.pausedUntil) {
 		return rt.pausedUntil
 	}
 	return time.Time{}
@@ -413,7 +430,7 @@ func (rt *RateTracker) isQuotaStale() bool {
 	if rt.remaining < 0 || rt.limit <= 0 {
 		return true
 	}
-	if rt.resetAt != nil && !time.Now().Before(*rt.resetAt) {
+	if rt.resetAt != nil && !rt.nowUTC().Before(*rt.resetAt) {
 		return true
 	}
 	return false
@@ -424,11 +441,12 @@ func (rt *RateTracker) isQuotaStale() bool {
 // defines the window; otherwise falls back to clock-hour
 // boundaries. Must be called with mu held.
 func (rt *RateTracker) rollIfNeeded() func() {
+	now := rt.nowUTC()
 	if rt.resetAt != nil {
-		if !time.Now().Before(*rt.resetAt) && !rt.lastRolledAt.Equal(*rt.resetAt) {
+		if !now.Before(*rt.resetAt) && !rt.lastRolledAt.Equal(*rt.resetAt) {
 			rt.lastRolledAt = *rt.resetAt
 			rt.count = 0
-			rt.hourStart = time.Now().UTC()
+			rt.hourStart = now
 			rt.remaining = -1
 			// Keep rt.limit — the account rate cap (e.g. 5000)
 			// does not change between windows.
@@ -438,10 +456,10 @@ func (rt *RateTracker) rollIfNeeded() func() {
 		}
 		return nil
 	}
-	now := truncateHour(time.Now().UTC())
-	if now.After(rt.hourStart) {
+	hour := truncateHour(now)
+	if hour.After(rt.hourStart) {
 		rt.count = 0
-		rt.hourStart = now
+		rt.hourStart = hour
 		rt.remaining = -1
 		// Keep rt.limit — same reasoning as above.
 		rt.markDirty()

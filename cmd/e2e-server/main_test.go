@@ -743,7 +743,7 @@ func TestRunDefaultRoborevFailsClosedThroughProxy(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false)
+		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false, nil)
 	}()
 
 	baseURL := waitForServerInfoBaseURL(t, serverInfoFile, done)
@@ -840,7 +840,7 @@ func TestRunPprofListenerFromEnv(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false)
+		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false, nil)
 	}()
 
 	info := waitForServerInfo(t, serverInfoFile, done)
@@ -875,7 +875,7 @@ func TestRunCancellationStopsPrivateTmuxBeforeShutdown(t *testing.T) {
 	serverInfoFile := filepath.Join(t.TempDir(), "server-info.json")
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false)
+		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false, nil)
 	}()
 	info := waitForServerInfo(t, serverInfoFile, done)
 	tmuxCommand := startPrivateE2ETmuxServer(t, info.ConfigPath)
@@ -993,7 +993,7 @@ func TestResetSwapsFixtureState(t *testing.T) {
 	serverInfoFile := filepath.Join(t.TempDir(), "server-info.json")
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false)
+		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false, nil)
 	}()
 	baseURL := waitForServerInfoBaseURL(t, serverInfoFile, done)
 
@@ -1080,7 +1080,7 @@ func TestResetStopsOldPrivateTmuxServerBeforeReturning(t *testing.T) {
 	serverInfoFile := filepath.Join(t.TempDir(), "server-info.json")
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false)
+		done <- run(ctx, 0, defaultRoborevEndpoint, serverInfoFile, "github.com", false, false, "", "", false, nil)
 	}()
 	info := waitForServerInfo(t, serverInfoFile, done)
 	oldTmuxCommand := startPrivateE2ETmuxServer(t, info.ConfigPath)
@@ -1243,8 +1243,90 @@ func TestMarkdownVideoFixtureAbsentWithoutFlag(t *testing.T) {
 }
 
 func TestRunRejectsMarkdownVideoInterruptWithoutClip(t *testing.T) {
-	err := run(t.Context(), 0, defaultRoborevEndpoint, "", "github.com", false, false, "", "", true)
+	err := run(t.Context(), 0, defaultRoborevEndpoint, "", "github.com", false, false, "", "", true, nil)
 	require.ErrorContains(t, err, "-markdown-video-interrupt needs -markdown-video")
+}
+
+func TestBuildAppStateFixedNowFreezesTimestamps(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	_, err := parseFixedNow("not-a-timestamp")
+	require.Error(err)
+
+	fixed := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	assets, err := web.Assets()
+	require.NoError(err)
+	state, err := buildAppState(t.Context(), assets, appOptions{
+		roborevEndpoint: defaultRoborevEndpoint,
+		fixedNow:        &fixed,
+	})
+	require.NoError(err)
+	t.Cleanup(state.close)
+
+	repo, err := state.database.GetRepoByIdentity(t.Context(), db.GitHubRepoIdentity("github.com", "acme", "widgets"))
+	require.NoError(err)
+	require.NotNil(repo)
+
+	pr, err := state.database.GetMergeRequestByRepoIDAndNumber(t.Context(), repo.ID, 1)
+	require.NoError(err)
+	require.NotNil(pr)
+	assert.Equal(time.Date(2026, 4, 18, 12, 0, 0, 0, time.UTC), pr.CreatedAt.UTC())
+	assert.Equal(time.Date(2026, 4, 28, 10, 0, 0, 0, time.UTC), pr.UpdatedAt.UTC())
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/api/v1/rate-limits", nil)
+	state.handler.ServeHTTP(rr, req)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var rates struct {
+		ProviderPools map[string]struct {
+			REST struct {
+				Remaining int    `json:"remaining"`
+				ResetAt   string `json:"reset_at"`
+				Known     bool   `json:"known"`
+			} `json:"rest"`
+			GraphQL struct {
+				Remaining int    `json:"remaining"`
+				ResetAt   string `json:"reset_at"`
+				Known     bool   `json:"known"`
+			} `json:"graphql"`
+		} `json:"provider_pools"`
+		LocalCeilings map[string]struct {
+			ResetAt string `json:"reset_at"`
+		} `json:"local_ceilings"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &rates))
+	pool, ok := rates.ProviderPools["github.com"]
+	require.True(ok, "missing github.com pool: %+v", rates.ProviderPools)
+	assert.True(pool.REST.Known)
+	assert.Equal(4200, pool.REST.Remaining)
+	assert.Equal("2026-04-28T12:45:00Z", pool.REST.ResetAt)
+	assert.True(pool.GraphQL.Known)
+	assert.Equal(4800, pool.GraphQL.Remaining)
+	assert.Equal("2026-04-28T12:40:00Z", pool.GraphQL.ResetAt)
+	ceiling, ok := rates.LocalCeilings["github.com"]
+	require.True(ok, "missing github.com ceiling: %+v", rates.LocalCeilings)
+	assert.Equal("2026-04-28T13:00:00Z", ceiling.ResetAt)
+
+	require.NoError(state.database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID:              "ws-fixed-now",
+		Platform:        "github",
+		PlatformHost:    "github.com",
+		RepoOwner:       "acme",
+		RepoName:        "widgets",
+		ItemType:        db.WorkspaceItemTypePullRequest,
+		ItemNumber:      1,
+		ItemKey:         "1",
+		GitHeadRef:      "feature/caching",
+		WorkspaceBranch: "feature/caching",
+		WorktreePath:    filepath.Join(state.worktreeDir, "ws-fixed-now"),
+		Status:          "ready",
+		CreatedAt:       fixed,
+	}))
+	ws, err := state.database.GetWorkspace(t.Context(), "ws-fixed-now")
+	require.NoError(err)
+	require.NotNil(ws)
+	assert.Equal(fixed, ws.CreatedAt.UTC())
 }
 
 func TestE2EServerMainIgnoresCallerGitSettings(t *testing.T) {

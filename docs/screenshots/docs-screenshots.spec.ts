@@ -8,10 +8,15 @@ import { deflateRawSync } from "node:zlib";
 
 import {
   startIsolatedE2EServerWithOptions,
-  startIsolatedWorkspaceE2EServer,
+  startIsolatedWorkspaceE2EServerWithOptions,
 } from "../../frontend/tests/e2e-full/support/e2eServer";
 
 const outputDir = process.env.KENN_FORGE_DOCS_SCREENSHOT_DIR;
+// Constant capture clock so relative timestamps, activity windows, and seeded
+// fixtures produce identical SVG bytes across dates and commits. Never derive
+// this from wall-clock time or DOCS_SCREENSHOTS_DATE.
+const fixedCaptureNow = "2026-04-28T12:00:00Z";
+const fixedCaptureNowMs = Date.parse(fixedCaptureNow);
 const execFileAsync = promisify(execFile);
 let syntheticDocsRoot: string | null = null;
 let syntheticDocsRegistered = false;
@@ -413,6 +418,9 @@ async function showMobileCodexWorkspace(page: Page, theme: ThemeName): Promise<v
       return viewportBox && composerBox ? viewportBox.y + viewportBox.height <= composerBox.y : false;
     })
     .toBe(true);
+  await terminal.evaluate((element) => {
+    element.classList.add("docs-hide-xterm");
+  });
 }
 
 async function showActivityCodexWorkspace(page: Page, theme: ThemeName): Promise<void> {
@@ -846,10 +854,43 @@ async function preparePage(page: Page, theme: ThemeName): Promise<void> {
   // Keep captures offline and deterministic so synthetic fixtures never fetch
   // live external avatars (which can embed third-party JPEGs and fail sync-docs-assets.sh).
   await page.route(/^https?:\/\/(?!127\.0\.0\.1\b|localhost\b|\[::1\])/, (route) => route.abort());
-  await page.addInitScript((themeName) => {
-    localStorage.setItem("kenn-forge-theme", themeName);
-    localStorage.setItem("kenn-forge-sidebar", "expanded");
-  }, theme);
+  await page.addInitScript(
+    ({ themeName, nowMs }) => {
+      const OriginalDate = Date;
+      const DateProxy = new Proxy(OriginalDate, {
+        construct(target, args) {
+          return args.length === 0 ? Reflect.construct(target, [nowMs]) : Reflect.construct(target, args);
+        },
+        apply() {
+          return new OriginalDate(nowMs).toString();
+        },
+        get(target, prop, receiver) {
+          if (prop === "now") return () => nowMs;
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      Object.defineProperty(globalThis, "Date", {
+        value: DateProxy,
+        writable: true,
+        configurable: true,
+      });
+      localStorage.setItem("kenn-forge-theme", themeName);
+      localStorage.setItem("kenn-forge-sidebar", "expanded");
+    },
+    { themeName: theme, nowMs: fixedCaptureNowMs },
+  );
+}
+
+async function waitForDesktopStatusBarReady(page: Page): Promise<void> {
+  const statusBar = page.locator(".kit-status-bar");
+  await expect(statusBar).toBeVisible();
+  await expect(statusBar.locator(".budget-bars")).toBeVisible();
+  const left = statusBar.locator(".kit-status-bar__section--left");
+  await expect(left).toContainText(/[1-9]\d* PRs/);
+  await expect(left).toContainText(/[1-9]\d* issues/);
+  await expect(left).toContainText(/[1-9]\d* code-host repos/);
+  const right = statusBar.locator(".kit-status-bar__section--right");
+  await expect(right).toContainText(/\b(?:not synced|synced\b)/);
 }
 
 async function stabilizePage(page: Page): Promise<void> {
@@ -859,6 +900,11 @@ async function stabilizePage(page: Page): Promise<void> {
         animation: none !important;
         transition: none !important;
         caret-color: transparent !important;
+      }
+      /* Hide live xterm canvases behind synthetic overlays even if xterm mounts asynchronously. */
+      .terminal-container:has(.docs-codex-transcript) .xterm,
+      .terminal-container.docs-hide-xterm .xterm {
+        visibility: hidden !important;
       }
     `,
   });
@@ -1097,7 +1143,7 @@ async function validateCaptureDOM(page: Page): Promise<void> {
     return [document.body.innerText, ...attributes, ...inputValues].join("\n");
   });
 
-  if (/\/var\/folders|kenn-forge-e2e-\d+/i.test(captureText)) {
+  if (/\/var\/folders|kenn-forge-e2e-\d+|kenn-forge-docs-capture-/i.test(captureText)) {
     throw new Error("Documentation screenshot contains a private path");
   }
   if (/\bsyncing\b/i.test(captureText)) {
@@ -1119,6 +1165,10 @@ async function nativeSVGSnapshot(
   const svgPath = path.join(temporaryDir, "capture.svg");
 
   try {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
     await validateCaptureDOM(page);
     await page.emulateMedia({ media: "screen" });
     await page.pdf({
@@ -1166,6 +1216,25 @@ test.describe("docs screenshot export safety", () => {
       }),
     ).rejects.toThrow(/syncing/i);
   });
+
+  test("freezes browser Date to fixedCaptureNow without breaking explicit Date parsing", async ({ page }) => {
+    await preparePage(page, "light");
+    await page.goto("about:blank");
+    await page.setContent("<main>clock check</main>");
+
+    const result = await page.evaluate(() => ({
+      now: Date.now(),
+      noArgISO: new Date().toISOString(),
+      parsedISO: new Date("2026-03-28T12:00:00Z").toISOString(),
+      isDateInstance: new Date() instanceof Date,
+      calledAsFunction: Date(),
+    }));
+    expect(result.now).toBe(fixedCaptureNowMs);
+    expect(result.noArgISO).toBe("2026-04-28T12:00:00.000Z");
+    expect(result.parsedISO).toBe("2026-03-28T12:00:00.000Z");
+    expect(result.isDateInstance).toBe(true);
+    expect(result.calledAsFunction).toContain("2026");
+  });
 });
 
 async function captureCase(page: Page, baseURL: string, capture: CaptureCase): Promise<void> {
@@ -1191,6 +1260,9 @@ async function captureCase(page: Page, baseURL: string, capture: CaptureCase): P
   }
   if (capture.waitForSync) {
     await waitForIdleSync(page);
+  }
+  if (!capture.viewport && capture.name !== "first-run") {
+    await waitForDesktopStatusBarReady(page);
   }
   await capture.afterReady?.(page, capture.theme);
   await expect
@@ -1274,6 +1346,7 @@ async function captureCase(page: Page, baseURL: string, capture: CaptureCase): P
   }
 
   if (capture.waitForSync) {
+    await waitForBackendIdleSync(page, baseURL);
     await waitForIdleSync(page);
   }
 
@@ -1289,7 +1362,7 @@ async function captureCase(page: Page, baseURL: string, capture: CaptureCase): P
   for (const [, dataURI] of svg.matchAll(/\b(?:href|xlink:href)=["'](data:[^"']*)/gi)) {
     expect(dataURI).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/i);
   }
-  expect(svg).not.toMatch(/\/var\/folders|kenn-forge-e2e-\d+/i);
+  expect(svg).not.toMatch(/\/var\/folders|kenn-forge-e2e-\d+|kenn-forge-docs-capture-/i);
   expect(svg).toContain(`width="${page.viewportSize()?.width ?? 1280}"`);
   expect(svg).toContain(`height="${page.viewportSize()?.height ?? 820}"`);
   expect(svg).toContain(`<title id="title">${capture.name} ${capture.theme}</title>`);
@@ -1298,13 +1371,13 @@ async function captureCase(page: Page, baseURL: string, capture: CaptureCase): P
 }
 
 test.describe("docs workflow screenshots", () => {
-  let server: Awaited<ReturnType<typeof startIsolatedWorkspaceE2EServer>> | null = null;
+  let server: Awaited<ReturnType<typeof startIsolatedWorkspaceE2EServerWithOptions>> | null = null;
 
   test.beforeAll(async () => {
     if (!outputDir) {
       throw new Error("KENN_FORGE_DOCS_SCREENSHOT_DIR must point to the staged docs asset directory");
     }
-    server = await startIsolatedWorkspaceE2EServer();
+    server = await startIsolatedWorkspaceE2EServerWithOptions({ fixedNow: fixedCaptureNow });
     syntheticDocsRoot = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-docs-capture-"));
     await mkdir(path.join(syntheticDocsRoot, "guides"), { recursive: true });
     await writeFile(
@@ -1364,7 +1437,7 @@ test.describe("docs first-run screenshots", () => {
     try {
       process.env.HOME = captureHome;
       process.env.USERPROFILE = captureHome;
-      server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+      server = await startIsolatedE2EServerWithOptions({ freshProcess: true, fixedNow: fixedCaptureNow });
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;

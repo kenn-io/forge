@@ -128,7 +128,17 @@ func main() {
 		"markdown-video-interrupt", false,
 		"end each -markdown-video response at the next 64 KiB boundary past its start",
 	)
+	fixedNowFlag := flag.String(
+		"fixed-now", "",
+		"RFC3339 timestamp to freeze fixture and server clocks (optional)",
+	)
 	flag.Parse()
+
+	fixedNow, err := parseFixedNow(*fixedNowFlag)
+	if err != nil {
+		slog.Error("parse -fixed-now", "err", err)
+		os.Exit(1)
+	}
 
 	cleanup, err := gitsafe.PrepareProcess()
 	if err != nil {
@@ -156,6 +166,7 @@ func main() {
 			*scenario,
 			*markdownVideo,
 			*markdownVideoInterrupt,
+			fixedNow,
 		)
 	}
 	stop()
@@ -855,6 +866,7 @@ func seedLabelEditingFixture(
 	ctx context.Context,
 	database *db.DB,
 	fc *testutil.FixtureClient,
+	now time.Time,
 ) error {
 	repo, err := database.GetRepoByIdentity(
 		ctx, db.GitHubRepoIdentity("github.com", "acme", "widgets"),
@@ -865,7 +877,7 @@ func seedLabelEditingFixture(
 	if repo == nil {
 		return nil
 	}
-	now := time.Now().UTC().Add(-time.Hour)
+	now = now.UTC().Add(-time.Hour)
 	catalog := []db.Label{
 		{Name: "bug", Description: "Something is broken", Color: "d73a4a", IsDefault: true, UpdatedAt: now},
 		{Name: "triage", Description: "Needs maintainer review", Color: "fbca04", UpdatedAt: now},
@@ -937,6 +949,7 @@ func seedReviewSuggestionFixture(
 	database *db.DB,
 	owner, name string,
 	number int,
+	now time.Time,
 ) error {
 	repo, err := database.GetRepoByIdentity(
 		ctx,
@@ -957,7 +970,7 @@ func seedReviewSuggestionFixture(
 	}
 
 	const providerThreadID = "e2e-review-suggestion-1"
-	now := time.Date(2026, 7, 1, 16, 30, 0, 0, time.UTC)
+	now = now.UTC()
 	body := "Consider returning the published value.\n\n```suggestion\nreturn publish();\n```"
 	if err := database.UpsertMREvents(ctx, []db.MREvent{{
 		MergeRequestID:     mr.ID,
@@ -998,9 +1011,10 @@ func seedReviewSuggestionProviderFixture(
 	owner, name string,
 	number int,
 	headSHA string,
+	now time.Time,
 ) {
 	const providerThreadID = "e2e-review-suggestion-1"
-	now := time.Date(2026, 7, 1, 16, 30, 0, 0, time.UTC)
+	now = now.UTC()
 	body := "Consider returning the published value.\n\n```suggestion\nreturn publish();\n```"
 	key := fmt.Sprintf("%s/%s#%d", owner, name, number)
 	fc.ReviewThreads[key] = append(fc.ReviewThreads[key], platformgithub.PullRequestReviewThread{
@@ -1075,8 +1089,8 @@ func seedAssigneeReviewerFixture(
 	return nil
 }
 
-func seedSecurityAlertsFixture(ctx context.Context, database *db.DB) error {
-	now := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+func seedSecurityAlertsFixture(ctx context.Context, database *db.DB, now time.Time) error {
+	now = now.UTC()
 	createdEarly := now.Add(-72 * time.Hour)
 	createdRecent := now.Add(-12 * time.Hour)
 
@@ -1533,6 +1547,20 @@ type appOptions struct {
 	federation             *e2eFederationRuntime
 	markdownVideo          string
 	markdownVideoInterrupt bool
+	fixedNow               *time.Time
+}
+
+func parseFixedNow(raw string) (*time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid fixed-now %q: %w", raw, err)
+	}
+	utc := parsed.UTC()
+	return &utc, nil
 }
 
 type e2eFederationRuntime struct {
@@ -1817,6 +1845,7 @@ func seedFederatedE2EWorkspace(
 	database *db.DB,
 	tmpDir, workspaceID string,
 	itemNumber int,
+	now time.Time,
 ) error {
 	repo, err := database.GetRepoByIdentity(
 		ctx, db.GitHubRepoIdentity("github.com", "acme", "widgets"),
@@ -1846,7 +1875,7 @@ func seedFederatedE2EWorkspace(
 		ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: itemNumber,
 		ItemKey: strconv.Itoa(itemNumber), GitHeadRef: pull.HeadBranch,
 		WorkspaceBranch: pull.HeadBranch, WorktreePath: worktreePath,
-		Status: "ready", CreatedAt: time.Now().UTC(),
+		Status: "ready", CreatedAt: now.UTC(),
 	})
 }
 
@@ -1889,14 +1918,27 @@ func buildAppState(
 		}
 	}()
 
-	result, err := testutil.SeedFixtures(ctx, database)
+	clock := time.Now
+	if opts.fixedNow != nil {
+		fixed := opts.fixedNow.UTC()
+		clock = func() time.Time { return fixed }
+	}
+	now := clock().UTC()
+	securityAlertsNow := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	reviewSuggestionNow := time.Date(2026, 7, 1, 16, 30, 0, 0, time.UTC)
+	if opts.fixedNow != nil {
+		securityAlertsNow = now
+		reviewSuggestionNow = now.Add(-4 * 24 * time.Hour)
+	}
+
+	result, err := testutil.SeedFixturesAt(ctx, database, now)
 	if err != nil {
 		return nil, fmt.Errorf("seed fixtures: %w", err)
 	}
 	if opts.federation != nil && opts.federation.workspaceID != "" {
 		if err := seedFederatedE2EWorkspace(
 			ctx, database, tmpDir,
-			opts.federation.workspaceID, opts.federation.itemNumber,
+			opts.federation.workspaceID, opts.federation.itemNumber, now,
 		); err != nil {
 			return nil, err
 		}
@@ -1914,7 +1956,7 @@ func buildAppState(
 	if err := seedGitLabReadOnlyCapabilityFixture(ctx, database, gitLabCloneURL); err != nil {
 		return nil, fmt.Errorf("seed gitlab capability fixture: %w", err)
 	}
-	if err := seedSecurityAlertsFixture(ctx, database); err != nil {
+	if err := seedSecurityAlertsFixture(ctx, database, securityAlertsNow); err != nil {
 		return nil, fmt.Errorf("seed security alerts fixture: %w", err)
 	}
 
@@ -2027,7 +2069,7 @@ func buildAppState(
 	}
 
 	fc := result.FixtureClient()
-	if err := seedLabelEditingFixture(ctx, database, fc); err != nil {
+	if err := seedLabelEditingFixture(ctx, database, fc, now); err != nil {
 		return nil, fmt.Errorf("seed label editing fixture: %w", err)
 	}
 	if err := seedAssigneeReviewerFixture(ctx, database, fc); err != nil {
@@ -2122,8 +2164,8 @@ func buildAppState(
 		return repos, nil
 	}
 	patchFixturePRSHAs(fc, "acme", "widgets", 1, diffRepo.HeadSHA, diffRepo.BaseSHA)
-	seedReviewSuggestionProviderFixture(fc, "acme", "widgets", 1, diffRepo.HeadSHA)
-	if err := seedReviewSuggestionFixture(ctx, database, "acme", "widgets", 1); err != nil {
+	seedReviewSuggestionProviderFixture(fc, "acme", "widgets", 1, diffRepo.HeadSHA, reviewSuggestionNow)
+	if err := seedReviewSuggestionFixture(ctx, database, "acme", "widgets", 1, reviewSuggestionNow); err != nil {
 		return nil, err
 	}
 	for _, target := range []struct {
@@ -2212,21 +2254,26 @@ func buildAppState(
 	}
 
 	rt := ghclient.NewRateTracker(database, "github.com", "host", "rest")
+	gqlRT := ghclient.NewRateTracker(database, "github.com", "host", "graphql")
+	budget := ghclient.NewSyncBudgetWithEssentialReserve(500)
+	if opts.fixedNow != nil {
+		rt.SetNow(clock)
+		gqlRT.SetNow(clock)
+		budget.SetNow(clock)
+	}
 	// Seed with known values so the budget bars render.
 	rt.UpdateFromRate(ghclient.Rate{
 		Limit:     5000,
 		Remaining: 4200,
-		Reset:     time.Now().Add(45 * time.Minute),
+		Reset:     now.Add(45 * time.Minute),
 	})
 
-	gqlRT := ghclient.NewRateTracker(database, "github.com", "host", "graphql")
 	gqlRT.UpdateFromRate(ghclient.Rate{
 		Limit:     5000,
 		Remaining: 4800,
-		Reset:     time.Now().Add(40 * time.Minute),
+		Reset:     now.Add(40 * time.Minute),
 	})
 
-	budget := ghclient.NewSyncBudgetWithEssentialReserve(500)
 	budget.Spend(75)
 
 	gitLabIssue, gitLabIssueEvents := gitLabReadOnlyIssueFixture(
@@ -2423,6 +2470,9 @@ func buildAppState(
 	syncer.SetWatchInterval(cfg.ActivePRRefreshDuration())
 	syncer.SetActiveMRWindow(cfg.ActivePRWindowDuration())
 	syncer.SetActiveMRRefreshPolicy(cfg.ActivePRHotWindowDuration(), cfg.ActivePRWarmRefreshDuration())
+	if opts.fixedNow != nil {
+		syncer.SetNow(clock)
+	}
 
 	serverSyncer := syncer
 	serverOptions := server.ServerOptions{
@@ -2431,6 +2481,10 @@ func buildAppState(
 		HostCheckAllowLoopbackAnyPort: true,
 		PtyOwnerInProcess:             opts.preferPtyOwner,
 		FederationSpokeID:             opts.nodeID,
+	}
+	if opts.fixedNow != nil {
+		serverOptions.Now = clock
+		serverOptions.WorkspaceNow = clock
 	}
 	if opts.scenario == "archive-context" {
 		service, err := seedArchiveContext(ctx, database, registry)
@@ -4007,6 +4061,7 @@ func run(
 	scenario string,
 	markdownVideo string,
 	markdownVideoInterrupt bool,
+	fixedNow *time.Time,
 ) error {
 	if markdownVideoInterrupt && markdownVideo == "" {
 		return errors.New("-markdown-video-interrupt needs -markdown-video")
@@ -4025,6 +4080,7 @@ func run(
 		nodeID:                 e2eStandaloneNodeID,
 		markdownVideo:          markdownVideo,
 		markdownVideoInterrupt: markdownVideoInterrupt,
+		fixedNow:               fixedNow,
 	}
 
 	state, err := buildAppState(ctx, assets, baseOpts)
@@ -4124,10 +4180,11 @@ func run(
 
 			opts := baseOpts
 			var req struct {
-				DefaultPlatformHost  string `json:"default_platform_host"`
-				VisibleImportedModes *bool  `json:"visible_imported_modes"`
-				ProviderCollision    *bool  `json:"provider_collision"`
-				PreferPtyOwner       *bool  `json:"prefer_pty_owner"`
+				DefaultPlatformHost  string  `json:"default_platform_host"`
+				VisibleImportedModes *bool   `json:"visible_imported_modes"`
+				ProviderCollision    *bool   `json:"provider_collision"`
+				PreferPtyOwner       *bool   `json:"prefer_pty_owner"`
+				FixedNow             *string `json:"fixed_now"`
 			}
 			// An empty body resets to the startup options; a
 			// non-empty body must be valid JSON so option typos
@@ -4158,6 +4215,14 @@ func run(
 			}
 			if req.PreferPtyOwner != nil {
 				opts.preferPtyOwner = *req.PreferPtyOwner
+			}
+			if req.FixedNow != nil {
+				parsedNow, parseErr := parseFixedNow(*req.FixedNow)
+				if parseErr != nil {
+					http.Error(w, parseErr.Error(), http.StatusBadRequest)
+					return
+				}
+				opts.fixedNow = parsedNow
 			}
 
 			// Build against the process ctx, not r.Context(): a

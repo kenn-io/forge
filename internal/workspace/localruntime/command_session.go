@@ -220,7 +220,7 @@ func (m *Manager) ensureCommandSessionLocked(
 		Label:        label,
 		Kind:         LaunchTargetCommand,
 		Status:       SessionStatusStarting,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    m.nowUTC(),
 		TmuxSession:  launch.TmuxSession,
 		tmuxLaunchID: launch.TmuxLaunchID,
 		Reused:       !launch.TmuxCreated,

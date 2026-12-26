@@ -126,6 +126,18 @@ func NewSyncBudgetWithEssentialReserve(limit int) *SyncBudget {
 	return b
 }
 
+// SetNow overrides the clock used for hourly budget windows and resets the
+// current window start to match. Nil restores time.Now.
+func (b *SyncBudget) SetNow(now func() time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now == nil {
+		now = time.Now
+	}
+	b.now = now
+	b.windowStart = b.now().UTC()
+}
+
 // SetLimit changes the hourly ceiling in place. Spend already recorded in the
 // current window stands: raising the limit releases refused work at once, and
 // lowering it below current spend refuses further spend until the window

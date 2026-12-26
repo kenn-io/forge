@@ -16,6 +16,7 @@ docker build -t "$image" "$script_dir"
 # Install and build in a copy inside the container, so the checkout's own
 # node_modules and build output stay untouched.
 docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e TZ=UTC -e LC_ALL=C.UTF-8 \
     -v "$repo_root:/src:ro" -v "$output:/tmp/out" "$image" \
     bash -c 'mkdir /tmp/work &&
         tar -C /src --exclude=node_modules -cf - . | tar -C /tmp/work -xf - &&

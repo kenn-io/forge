@@ -51,6 +51,8 @@ export type IsolatedE2EServerOptions = {
   // End each markdownVideo response at the next 64 KiB boundary past its
   // start, the way the daemon ends a stream the browser stopped reading.
   markdownVideoInterrupt?: boolean;
+  // Freeze fixture and server clocks to this RFC3339 UTC timestamp.
+  fixedNow?: string;
   // Spawn a dedicated server process and kill it on stop() instead of
   // leasing from the per-worker pool. Required when the test depends
   // on process environment the server must inherit at spawn time
@@ -718,6 +720,9 @@ async function spawnServer(
   if (options.markdownVideoInterrupt) {
     args.push("-markdown-video-interrupt");
   }
+  if (options.fixedNow) {
+    args.push("-fixed-now", options.fixedNow);
+  }
   if (process.env.ROBOREV_ENDPOINT) {
     args.push("-roborev", process.env.ROBOREV_ENDPOINT);
   }
@@ -1029,6 +1034,7 @@ export async function ensureE2EServer(): Promise<E2EServerInfo> {
         visibleImportedModes: true,
         providerCollision: false,
         preferPtyOwner: false,
+        fixedNow: null,
       });
       // Permanently leased: this is the worker's shared server; the
       // isolated-server pool must never hand it out or reset it.
@@ -1097,6 +1103,7 @@ type PooledServerOptions = {
   visibleImportedModes: boolean;
   providerCollision: boolean;
   preferPtyOwner: boolean;
+  fixedNow: string | null;
 };
 
 type PooledServer = {
@@ -1114,6 +1121,7 @@ const defaultPooledOptions: PooledServerOptions = {
   visibleImportedModes: false,
   providerCollision: false,
   preferPtyOwner: false,
+  fixedNow: null,
 };
 
 // Env vars that steer a spawned e2e server's behavior. A pooled
@@ -1145,6 +1153,7 @@ function normalizedPooledOptions(options: IsolatedE2EServerOptions): PooledServe
     visibleImportedModes: options.visibleImportedModes ?? false,
     providerCollision: options.providerCollision ?? false,
     preferPtyOwner: options.preferPtyOwner ?? false,
+    fixedNow: options.fixedNow ?? null,
   };
 }
 
@@ -1153,7 +1162,8 @@ function samePooledOptions(a: PooledServerOptions, b: PooledServerOptions): bool
     a.host === b.host &&
     a.visibleImportedModes === b.visibleImportedModes &&
     a.providerCollision === b.providerCollision &&
-    a.preferPtyOwner === b.preferPtyOwner
+    a.preferPtyOwner === b.preferPtyOwner &&
+    a.fixedNow === b.fixedNow
   );
 }
 
@@ -1200,6 +1210,7 @@ async function postReset(baseURL: string, options: PooledServerOptions): Promise
         visible_imported_modes: options.visibleImportedModes,
         provider_collision: options.providerCollision,
         prefer_pty_owner: options.preferPtyOwner,
+        fixed_now: options.fixedNow ?? "",
       }),
     );
   });
@@ -1247,6 +1258,7 @@ async function spawnPooledServer(options: PooledServerOptions): Promise<PooledSe
     ...(options.host === defaultPlatformHost ? {} : { defaultPlatformHost: options.host }),
     ...(options.visibleImportedModes ? { visibleImportedModes: true } : {}),
     ...(options.providerCollision ? { providerCollision: true } : {}),
+    ...(options.fixedNow ? { fixedNow: options.fixedNow } : {}),
   });
   if (options.preferPtyOwner) {
     started.info = await postReset(started.info.base_url, options);

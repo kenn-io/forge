@@ -59,3 +59,19 @@ test("docs screenshot command lists the capture suite", () => {
   assert.equal(list.status, 0, list.stderr || list.stdout);
   assert.match(list.stdout, /docs workflow screenshots/);
 });
+
+test("buildCaptureEnv pins UTC and strips commit-varying screenshot env vars", () => {
+  const env = screenshotTools.buildCaptureEnv(
+    {
+      PATH: "/usr/bin",
+      TZ: "America/New_York",
+      DOCS_SCREENSHOTS_DATE: "2026-09-20T18:30:00Z",
+      DOCS_SCREENSHOTS_REVISION: "deadbeef",
+    },
+    "/tmp/staged",
+  );
+  assert.equal(env.TZ, "UTC");
+  assert.equal(env.KENN_FORGE_DOCS_SCREENSHOT_DIR, "/tmp/staged");
+  assert.equal("DOCS_SCREENSHOTS_DATE" in env, false);
+  assert.equal("DOCS_SCREENSHOTS_REVISION" in env, false);
+});

@@ -89,6 +89,18 @@ export async function publishGeneration(stagedOutput, output, stagingRoot) {
   if (hasPreviousOutput) await rm(previousOutput, { recursive: true, force: true });
 }
 
+export function buildCaptureEnv(baseEnv = process.env, stagedOutput = "") {
+  const env = { ...baseEnv, TZ: "UTC" };
+  // Commit-varying metadata from capture orchestrators must never influence
+  // generated screenshots.
+  delete env.DOCS_SCREENSHOTS_DATE;
+  delete env.DOCS_SCREENSHOTS_REVISION;
+  if (stagedOutput) {
+    env.KENN_FORGE_DOCS_SCREENSHOT_DIR = stagedOutput;
+  }
+  return env;
+}
+
 export async function generateDocsScreenshots(args = process.argv.slice(2)) {
   const listOnly = args.includes("--list");
   const outputArg = args.find((arg) => !arg.startsWith("--"));
@@ -115,9 +127,7 @@ export async function generateDocsScreenshots(args = process.argv.slice(2)) {
       ],
       {
         cwd: repoRoot,
-        env: listOnly
-          ? process.env
-          : { ...process.env, KENN_FORGE_DOCS_SCREENSHOT_DIR: stagedOutput },
+        env: buildCaptureEnv(process.env, listOnly ? "" : stagedOutput),
       },
     );
     if (listOnly) return;

@@ -485,7 +485,7 @@ func (s *Syncer) refreshWorkflowApproval(
 		}),
 	)
 	if err := s.db.UpdateMRWorkflowApproval(
-		ctx, repoID, number, time.Now().UTC(), headSHA,
+		ctx, repoID, number, s.nowUTC(), headSHA,
 		approval.Required, approval.Count,
 	); err != nil {
 		slog.Warn("persist workflow approval state failed",

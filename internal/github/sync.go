@@ -428,6 +428,14 @@ func NewSyncerWithRegistry(
 	return s
 }
 
+// SetNow overrides the clock used for sync timestamps. Nil restores time.Now.
+func (s *Syncer) SetNow(now func() time.Time) {
+	if now == nil {
+		now = time.Now
+	}
+	s.now = now
+}
+
 // ErrRepoNotTracked marks sync requests for repositories outside the
 // configured tracked set so handlers can map them to 403 without matching text.
 var ErrRepoNotTracked = errors.New("not tracked")

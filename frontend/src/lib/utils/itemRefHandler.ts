@@ -21,7 +21,12 @@ import {
 } from "../stores/router.svelte.js";
 import { buildIssueRoute } from "../routes.js";
 import { showFlash } from "../stores/flash.svelte.js";
-import { parseKnownProviderItemURL, type ProviderContext, type ResolvableItemReference } from "./item-reference.js";
+import {
+  parseKnownProviderItemURL,
+  type ItemURLOptions,
+  type ProviderContext,
+  type ResolvableItemReference,
+} from "./item-reference.js";
 import { navigateToURL } from "./pageNavigation.js";
 
 export function safeExternalURL(raw: string | undefined): string | null {
@@ -51,6 +56,7 @@ export function findItemRefAnchor(target: EventTarget | null): HTMLAnchorElement
 export function resolveAnchorItemReference(
   anchor: HTMLAnchorElement,
   providerContexts: ReadonlyArray<ProviderContext> = [],
+  options: ItemURLOptions = {},
 ): ResolvableItemReference | null {
   const provider = anchor.dataset.provider;
   const owner = anchor.dataset.owner;
@@ -70,7 +76,7 @@ export function resolveAnchorItemReference(
       externalUrl: anchor.dataset.externalUrl,
     };
   }
-  return parseKnownProviderItemURL(anchor.href, providerContexts);
+  return parseKnownProviderItemURL(anchor.href, providerContexts, options);
 }
 
 export function isTrackedItemReference(ref: ResolvableItemReference, repos: ReadonlyArray<RepoCatalog>): boolean {

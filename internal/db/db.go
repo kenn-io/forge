@@ -96,6 +96,11 @@ func createDatabaseIfMissing(path string) error {
 	if err := d.Close(); err != nil {
 		return err
 	}
+	// Close can succeed even when the final checkpoint ran out of disk
+	// space. Never publish the main file if it may still need its WAL.
+	if _, err := os.Lstat(tmp + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	f, err := os.OpenFile(tmp, os.O_RDWR, 0)
 	if err != nil {
 		return err
@@ -137,8 +142,8 @@ func OpenPreparedForTest(path string) (*DB, error) {
 
 // OpenEphemeral opens (or creates) a disposable SQLite database at path with
 // PRAGMA synchronous=OFF, enables WAL mode, and runs embedded schema
-// migrations. Use only for throwaway temp-directory fixtures such as
-// cmd/e2e-server where power-loss durability is unnecessary.
+// migrations. Use only for disposable files, such as test fixtures or
+// the staging database that Open syncs before publication.
 func OpenEphemeral(path string) (*DB, error) {
 	return open(path, true, ephemeralConnectionDSN)
 }

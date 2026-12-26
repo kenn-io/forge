@@ -110,7 +110,8 @@ discovery                           runtime record `mcp_listen_addr`; `/api/ping
 - `mcp_read_token` selects a second MCP server that has only the provider read tools. The guard that
   matches the token marks the request, even where no token is required; a tool joins that server only
   through `internal/mcpserver/server.go::Server.registerProviderReadTools` and must not change
-  anything, start work, or write files on the host (`internal/mcpserver/server.go::WithReadOnly`).
+  provider, worklist or workspace state, act on agents, or hand out host files. Forge may still fill its
+  own cache to answer (`internal/mcpserver/server.go::WithReadOnly`).
 - Serve reaches the main listener with the public Host, so its `/mcp` path skips the SDK's localhost
   rebinding guard and relies on Forge's host check (`internal/mcpserver/server.go::Server.TailnetHTTPHandler`).
 - Target MCP `2026-07-28`; do not advertise deprecated logging or catalog notifications on

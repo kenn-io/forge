@@ -241,7 +241,9 @@ An agent with this token gets these tools:
 - `kenn_forge_get_stack_context`
 
 The agent can read every repository that Forge tracks, including which
-workspaces and agents are working on an item.
+workspaces and agents are working on an item. To answer a read, Forge may update
+its own cache, as it does when you open a pull request in the web UI. For
+example, a diff summary can fetch commits of a tracked repository.
 
 Turn on `[api].require_auth` when you rely on this. Without it, an agent on the
 same machine can leave out the token and get every tool, and anyone who can

@@ -103,7 +103,8 @@ func (s *Server) registerTools() {
 }
 
 // registerProviderReadTools adds the tools that also serve read-only clients.
-// They must not change anything or start work.
+// They must not change provider, worklist or workspace state, or act on agents.
+// Forge may still fill its own cache to answer them.
 func (s *Server) registerProviderReadTools(server *mcp.Server) {
 	s.registerReadTools(server)
 	s.registerCandidateTools(server)

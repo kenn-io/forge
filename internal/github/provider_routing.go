@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -301,16 +302,32 @@ func withCloneRepositoryIdentity(ctx context.Context, repo RepoRef) context.Cont
 }
 
 func (s *Syncer) ensureClone(ctx context.Context, repo RepoRef) error {
-	err := s.clones.EnsureCloneValidated(
+	return s.ensureCloneUnlessStale(ctx, repo, nil)
+}
+
+// ensureCloneUnlessStale fetches the repository clone, sharing a running fetch
+// unless stale reports that it left the caller without a recent push.
+func (s *Syncer) ensureCloneUnlessStale(ctx context.Context, repo RepoRef, stale func() bool) error {
+	err := s.clones.EnsureCloneUnlessStale(
 		ctx,
 		string(repoPlatform(repo)),
 		repoHost(repo),
 		repo.Owner,
 		repo.Name,
 		cloneRemoteURL(repo),
-		nil,
+		stale,
 	)
 	return s.recordGitAccess(repo, err)
+}
+
+// cloneLacksCommit reports whether the clone is missing any of shas.
+func (s *Syncer) cloneLacksCommit(ctx context.Context, repo RepoRef, shas ...string) bool {
+	return slices.ContainsFunc(shas, func(sha string) bool {
+		_, err := s.clones.ResolveCommit(
+			ctx, string(repoPlatform(repo)), repoHost(repo), repo.Owner, repo.Name, sha,
+		)
+		return err != nil
+	})
 }
 
 // ensureCloneHasCommits fetches the repository clone only when it lacks one
@@ -319,17 +336,14 @@ func (s *Syncer) ensureClone(ctx context.Context, repo RepoRef) error {
 // clone's worktree lock that workspace setup and deletion wait on. A
 // force-pushed head is new to the clone, so it still fetches.
 func (s *Syncer) ensureCloneHasCommits(ctx context.Context, repo RepoRef, shas ...string) error {
-	for _, sha := range shas {
-		if sha == "" {
-			return s.ensureClone(ctx, repo)
-		}
-		if _, err := s.clones.ResolveCommit(
-			ctx, string(repoPlatform(repo)), repoHost(repo), repo.Owner, repo.Name, sha,
-		); err != nil {
-			return s.ensureClone(ctx, repo)
-		}
+	if slices.Contains(shas, "") {
+		return s.ensureClone(ctx, repo)
 	}
-	return nil
+	lacksCommit := func() bool { return s.cloneLacksCommit(ctx, repo, shas...) }
+	if !lacksCommit() {
+		return nil
+	}
+	return s.ensureCloneUnlessStale(ctx, repo, lacksCommit)
 }
 
 func (s *Syncer) optionalGitHubClientFor(repo RepoRef) (Client, bool) {

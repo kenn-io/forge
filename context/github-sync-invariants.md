@@ -143,7 +143,11 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Activity relay (`relay.go`):** stateless hints only (dropped if over
   budget/cooldown); never advance normal list ETags or fan unassociated check
   events across PRs. Batch Actions hints in the relay, reserve workflow-list
-  capacity, and keep relay status from triggering data reloads.
+  capacity, and keep relay status from triggering data reloads. Checks and
+  repository work refresh in their own lanes (`relayLane`). A refresh that
+  rewrites every open PR of a repository never overlaps item refreshes there.
+  All lanes share one request pace (`relayRequestBurst`), because GitHub refuses
+  an account's requests past 900 a minute.
 - **GitHub CLI shim (`kenn-forge gh`):** filter/order in SQL, delegate
   incomplete archives or missing commands verbatim to upstream `gh` preserving
   stdout bytes, log argv via debug `slog`, and prevent wrapper loops with hop

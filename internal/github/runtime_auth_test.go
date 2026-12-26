@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
 )
 
 type mutableRuntimeAuthTokenSource struct {
@@ -126,6 +128,31 @@ func withGitHubAuthTLSServer(t *testing.T, handler http.Handler) string {
 	return strings.TrimPrefix(srv.URL, "https://")
 }
 
+func TestNewClientTimelineUpdatesTokenRejection(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
+	token := rand.Text()
+	source := newMutableRuntimeAuthTokenSource(token)
+	host := withGitHubAuthTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") == "Bearer "+token && source.Invalidates() == 0 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"bad credentials"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}`))
+	}))
+	client, err := NewClient(source, host, nil, nil)
+	require.NoError(t, err)
+
+	_, err = client.ListPullRequestTimelineEvents(t.Context(), "owner", "repo", 1)
+	require.NoError(t, err)
+	assert.True(t, platform.TokenRejected(token))
+
+	source.SetToken(token)
+	_, err = client.ListPullRequestTimelineEvents(t.Context(), "owner", "repo", 1)
+	require.NoError(t, err)
+	assert.False(t, platform.TokenRejected(token))
+}
+
 func TestNewClientReadsRotatedTokenOnNextRequest(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
 	assert := assert.New(t)
 	source := newMutableRuntimeAuthTokenSource("first-token")
@@ -233,7 +260,8 @@ func TestNewGraphQLFetcherReadsRotatedTokenOnNextRequest(t *testing.T) { //nolin
 
 func TestNewGraphQLFetcherRetriesUnauthorizedWithFreshToken(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
 	assert := assert.New(t)
-	source := newMutableRuntimeAuthTokenSource("first-token")
+	first := rand.Text()
+	source := newMutableRuntimeAuthTokenSource(first)
 	var authorizations []string
 	host := withGitHubAuthTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorizations = append(authorizations, r.Header.Get("Authorization"))
@@ -251,8 +279,9 @@ func TestNewGraphQLFetcherRetriesUnauthorizedWithFreshToken(t *testing.T) { //no
 	require.NoError(t, err)
 
 	assert.Equal("octocat", login)
-	assert.Equal([]string{"Bearer first-token", "Bearer second-token"}, authorizations)
+	assert.Equal([]string{"Bearer " + first, "Bearer second-token"}, authorizations)
 	assert.Equal(1, source.Invalidates())
+	assert.True(platform.TokenRejected(first))
 }
 
 func TestNewGraphQLFetcherDoesNotRetryForbidden(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport

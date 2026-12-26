@@ -204,7 +204,7 @@ func TestLocalEmbeddingsRerun(t *testing.T) {
 			deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 				assert.True(t, opts.SkipOllama)
 				return "http://127.0.0.1:1234/v1", nil
-			}}
+			}, install: fakeLocalEmbeddingInstall}
 			var output bytes.Buffer
 			cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &output, deps)
 			args := []string{"local", "--config", path}

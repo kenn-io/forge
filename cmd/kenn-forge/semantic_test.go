@@ -144,6 +144,26 @@ func TestResolveSemanticPropagatesProbeCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestRefreshRepairsCustomNomicWithRunningServer(t *testing.T) {
+	recipe := embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, QueryPrefix: "custom: "}
+	cfg := &config.Config{DataDir: t.TempDir(), LocalEmbeddings: "builtin", Embeddings: recipe}
+	missing := errors.New("could not restore model files")
+	deps := localEmbeddingDeps{
+		endpoint: func(context.Context, embedlocal.Options) (string, error) {
+			return "http://127.0.0.1:1234/v1", nil
+		},
+		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			assert.Empty(t, opts.Model)
+			return embedlocal.Installation{}, missing
+		},
+	}
+	index, _, err := openSemanticSearch(t.Context(), cfg, dbtest.Open(t), deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, index.Close()) })
+	require.ErrorIs(t, index.Refresh(t.Context()), missing)
+	require.ErrorIs(t, index.ModelError(), semantic.ErrModelUnavailable)
+}
+
 func TestSemanticStartupIntelMacOllama(t *testing.T) {
 	deps := localEmbeddingDeps{intelMac: true, endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.False(t, opts.SkipOllama)

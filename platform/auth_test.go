@@ -66,6 +66,12 @@ func TestAuthTransportReadsTokenEachRequest(t *testing.T) {
 	assert.True(t, platform.TokenRejected(token))
 	send(http.MethodGet, http.StatusForbidden)
 	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusFound)
+	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusNotModified)
+	assert.False(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusUnauthorized)
+	assert.True(t, platform.TokenRejected(token))
 	send(http.MethodGet, http.StatusOK)
 	assert.False(t, platform.TokenRejected(token))
 }

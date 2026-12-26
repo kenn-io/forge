@@ -33,7 +33,7 @@ func (t AuthTransport) sendWithToken(base http.RoundTripper, req *http.Request, 
 	switch hash := sha256.Sum256([]byte(token)); {
 	case resp.StatusCode == http.StatusUnauthorized:
 		rejectedTokens.Store(hash, struct{}{})
-	case resp.StatusCode < http.StatusBadRequest:
+	case resp.StatusCode/100 == 2, resp.StatusCode == http.StatusNotModified:
 		rejectedTokens.Delete(hash)
 	}
 	return resp, nil

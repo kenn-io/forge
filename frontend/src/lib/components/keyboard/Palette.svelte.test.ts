@@ -1088,6 +1088,215 @@ describe("Palette", () => {
     expect(window.location.pathname).toBe("/terminal/ws-auth");
   });
 
+  it("refreshes a merged recent by repository identity and opens its renamed route", async () => {
+    const lastSelectedAt = new Date(Date.now() - 60_000).toISOString();
+    const ref = {
+      itemType: "pr",
+      provider: "github",
+      platformHost: "github.com",
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+      number: 42,
+    };
+    localStorage.setItem(
+      RECENTS_KEY,
+      JSON.stringify({ version: 1, items: [{ kind: "pr", ref, title: "Old title", state: "open", lastSelectedAt }] }),
+    );
+    const pull = mockPullFixture(42);
+    const replacement = { ...pull, repo: { ...pull.repo, platform_repo_id: 13 } };
+    const merged: PullRequest = {
+      ...pull,
+      Title: "Updated title",
+      State: "merged",
+      repo: { ...pull.repo, platform_repo_id: 12, owner: "team", name: "tools", repo_path: "team/tools" },
+    };
+    const listPulls = vi.fn(async () => [replacement, merged]);
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls } });
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem } });
+    openPalette();
+    const title = await screen.findByText("Updated title");
+    expect(listPulls).toHaveBeenCalledWith({ numbers: [42], state: "all" }, { signal: expect.any(AbortSignal) });
+    expect(screen.getByText(/merged/i)).toBeTruthy();
+    expect(screen.getByText(/team\/tools #42/)).toBeTruthy();
+    const renamed = { ...ref, owner: "team", name: "tools", repoPath: "team/tools" };
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      { kind: "pr", ref: renamed, title: "Updated title", state: "merged", lastSelectedAt },
+    ]);
+    await fireEvent.click(title);
+    expect(onOpenItem).toHaveBeenCalledWith(renamed);
+  });
+
+  it("keeps both recents when a renamed repository takes over another repository's path", async () => {
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 11 },
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+      number: pull.Number,
+    };
+    const previous = { kind: "pr", ref, title: "Previous repository", lastSelectedAt: new Date().toISOString() };
+    const live = {
+      kind: "pr",
+      ref: { ...ref, repositoryKey: { kind: "id", id: 12 }, name: "old", repoPath: "acme/old" },
+      lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [previous, live] }));
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: async () => [{ ...pull, repo }] } });
+    render(Palette, { props: { client } });
+    openPalette();
+    await screen.findByText(pull.Title);
+    expect(screen.getByText(previous.title)).toBeTruthy();
+    expect(screen.getAllByText(/acme\/widgets #42/)).toHaveLength(2);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      previous,
+      expect.objectContaining({ ref: { ...ref, repositoryKey: live.ref.repositoryKey } }),
+    ]);
+  });
+
+  it("keeps the newest selection when two recent paths resolve to the same pull after a rename", async () => {
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+      number: pull.Number,
+    };
+    const newest = { kind: "pr", ref, lastSelectedAt: new Date().toISOString() };
+    const older = {
+      kind: "pr",
+      ref: { ...ref, name: "old", repoPath: "acme/old" },
+      lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    const third = { ...older, ref: { ...older.ref, number: 43 } };
+    const unkeyed = { ...newest, ref: { ...ref, repositoryKey: undefined } };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [unkeyed, older, third] }));
+    const stores = {
+      pulls: { getPulls: () => [{ ...pull, repo }], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const response = Promise.withResolvers<PullRequest[]>();
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: () => response.promise } });
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    expect(screen.getByText("acme/old #42")).toBeTruthy();
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    response.resolve([
+      { ...pull, repo },
+      { ...pull, repo, Number: 43, Title: "Closed draft", IsDraft: true, State: "closed" },
+    ]);
+    await screen.findByText("Closed draft");
+    const group = screen.getByText("Recently used").closest<HTMLElement>(".palette-group")!;
+    expect(within(group).getAllByText(/acme\/widgets #42/)).toHaveLength(1);
+    expect(screen.getByText(/^closed$/i)).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      expect.objectContaining(newest),
+      expect.objectContaining({ state: "closed" }),
+    ]);
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith({ ...ref, number: 43 });
+  });
+
+  it("opens a renamed issue at its saved path while the recent lookup is pending", async () => {
+    const issue = mockIssueFixture(7);
+    const repo = { ...issue.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "issue",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "old",
+      name: "tools",
+      repoPath: "old/tools",
+      number: issue.Number,
+    };
+    const recent = { kind: "issue", ref, lastSelectedAt: new Date().toISOString() };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent] }));
+    const client = makeGeneratedClient({ IssuesService: { listIssues: () => new Promise<Issue[]>(() => {}) } });
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [{ ...issue, repo }], getSelectedIssue: () => null },
+    };
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    const group = (await screen.findByText("Recently used")).closest<HTMLElement>(".palette-group")!;
+    await fireEvent.click(within(group).getByText("old/tools #7"));
+    expect(onOpenItem).toHaveBeenCalledWith(ref);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([expect.objectContaining({ ref })]);
+  });
+
+  it("shows and saves a closed draft as closed when selected from search", async () => {
+    const pull = { ...mockPullFixture(42), Title: "Retired feature", State: "closed", IsDraft: true };
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: async () => [pull] as unknown as PullRequest[] },
+      IssuesService: { listIssues: async () => [] },
+    });
+    render(Palette, { props: { client } });
+    openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "Retired" } });
+    const row = await screen.findByRole("option", { name: /Retired feature/ });
+    expect.soft(row.textContent).toMatch(/closed/i);
+    await fireEvent.click(row);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items[0].state).toBe("closed");
+  });
+
+  it("copies the saved pull route when Bitbucket has no self link and refresh is pending", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, provider: "bitbucket", platform_host: "code.example.com", platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "old",
+      name: "tools",
+      repoPath: "old/tools",
+      number: pull.Number,
+    };
+    const recent = { kind: "pr", ref, lastSelectedAt: new Date().toISOString() };
+    const mirror = {
+      ...recent,
+      ref: {
+        ...ref,
+        provider: "gitlab",
+        platformHost: "gitlab.example.com",
+      },
+    };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent, mirror] }));
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: () => new Promise<PullRequest[]>(() => {}) },
+    });
+    const stores = {
+      pulls: { getPulls: () => [{ ...pull, repo, URL: "" }], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    expect(screen.getByRole("option", { name: /gitlab.*old\/tools #42/ })).toBeTruthy();
+    await fireEvent.keyDown(input, { key: "c", metaKey: true });
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("old/tools"));
+  });
+
   it("shows cached title and state for recents even when item lists are unloaded", async () => {
     localStorage.setItem(
       RECENTS_KEY,

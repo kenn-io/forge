@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 
+import type { RecentsState } from "./types.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
-import type { Issue, PullRequest } from "../../api/types.js";
+import type { Issue, IssuesParams, PullRequest, PullsParams } from "../../api/types.js";
 import {
   itemMatchesRepoHint,
   PALETTE_GROUP_CAP,
@@ -55,6 +56,28 @@ function filterByRepoHint<T extends PullRequest | Issue>(rows: T[], repoHint: st
   return rows.filter((row) => itemMatchesRepoHint(row, repoHint));
 }
 
+const listPulls = (params: PullsParams) =>
+  executeGeneratedApiRequest("search command palette pull requests", (client, signal) =>
+    client.PullRequestsService.listPulls(params, { signal }),
+  ).pipe(Effect.map((rows) => rows ?? []));
+
+const listIssues = (params: IssuesParams) =>
+  executeGeneratedApiRequest("search command palette issues", (client, signal) =>
+    client.IssuesService.listIssues(params, { signal }),
+  ).pipe(Effect.map((rows) => rows ?? []));
+
+export function loadRecentItems(items: RecentsState["items"]) {
+  function load<A, E, R>(
+    kind: "pr" | "issue",
+    list: (params: { numbers: number[]; state: string }) => Effect.Effect<A[], E, R>,
+  ) {
+    const numbers = items.filter((item) => item.kind === kind).map((item) => item.ref.number);
+    if (!numbers.length) return Effect.succeed([]);
+    return list({ numbers, state: "all" }).pipe(Effect.catch(() => Effect.succeed([])));
+  }
+  return Effect.all({ pulls: load("pr", listPulls), issues: load("issue", listIssues) }, { concurrency: "unbounded" });
+}
+
 /**
  * Searches PRs and issues on the server across all states (`state: "all"`),
  * using exact number lookups (`numbers=[n]`) for `#n`, `repo#n`, and bare `n`
@@ -65,30 +88,6 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
   const parsedNum = parseItemNumberQuery(query.query);
   const wantPulls = query.scope === "all" || query.scope === "items" || query.scope === "pr";
   const wantIssues = query.scope === "all" || query.scope === "items" || query.scope === "issue";
-
-  const listPulls = (params: {
-    numbers?: number[];
-    q?: string;
-    title_contains?: string;
-    repo?: string;
-    state: string;
-    limit: number;
-  }) =>
-    executeGeneratedApiRequest("search command palette pull requests", (client, signal) =>
-      client.PullRequestsService.listPulls(params, { signal }),
-    ).pipe(Effect.map((rows) => rows ?? []));
-
-  const listIssues = (params: {
-    numbers?: number[];
-    q?: string;
-    title_contains?: string;
-    repo?: string;
-    state: string;
-    limit: number;
-  }) =>
-    executeGeneratedApiRequest("search command palette issues", (client, signal) =>
-      client.IssuesService.listIssues(params, { signal }),
-    ).pipe(Effect.map((rows) => rows ?? []));
 
   const fetchNumberPulls = (number: number, repoFilter: string | undefined) => {
     const base = { numbers: [number], ...(repoFilter ? { repo: repoFilter } : {}), limit: NUMBER_SEARCH_FETCH_LIMIT };

@@ -17,6 +17,8 @@ function status(overrides: Partial<SearchByMeaningStatus>): SearchByMeaningStatu
   };
 }
 
+const restarting = "Restarting Forge to apply this. Running workspaces keep running.";
+
 type Call = { method: string; body?: unknown };
 
 function stubStatus(reads: SearchByMeaningStatus[], turnOn?: SearchByMeaningStatus): Call[] {
@@ -52,13 +54,14 @@ describe("SearchByMeaningSettings", () => {
     for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
-  it("shows the download size, then progress, then Restart now", async () => {
+  it("shows the download size, then progress, then the restart", async () => {
     vi.useFakeTimers();
     const calls = stubStatus(
       [
         status({ download_bytes: 295_000_000 }),
         status({ state: "downloading", downloaded: 120_000_000, total: 295_000_000 }),
         status({ state: "restart" }),
+        status({ state: "on" }),
       ],
       status({ state: "downloading", downloaded: 0, total: 295_000_000 }),
     );
@@ -73,26 +76,63 @@ describe("SearchByMeaningSettings", () => {
     await tick(1000);
     expect(screen.getByText("Downloading 120 MB of 295 MB")).toBeTruthy();
     await tick(1000);
-    expect(screen.getByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(screen.getByText(restarting)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    await tick(1000);
+    expect(screen.getByText("On")).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([
       { method: "POST", body: { shown_bytes: 295_000_000 } },
     ]);
   });
 
-  it("shows a larger download than shown and keeps Turn on", async () => {
-    const asked = "The download grew to about 295 MB. Turn on again to start it.";
-    const calls = stubStatus([status({})], status({ state: "off", download_bytes: 295_000_000, error: asked }));
+  it("offers Restart now with the reason when Forge can't restart itself", async () => {
+    vi.useFakeTimers();
+    const calls = stubStatus([status({ state: "restart", error: "Port 8091 is already in use." })]);
     renderSettings();
+    await tick(0);
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(screen.getByRole("alert").textContent).toBe("Port 8091 is already in use.");
+    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(screen.queryByText(restarting)).toBeNull();
+    await tick(5000);
+    expect(calls).toHaveLength(1);
+  });
 
-    expect(
-      await screen.findByText("Downloads 295 MB once, shared with other apps that search by meaning"),
-    ).toBeTruthy();
-    expect(screen.getByText(asked)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Turn on" })).toBeTruthy();
-    expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: 0 } }]);
+  it("keeps the reason and no progress bar after Turn on for a missing model", async () => {
+    vi.useFakeTimers();
+    const missing = status({
+      state: "unavailable",
+      repairable: true,
+      error: "The search by meaning model was missing, so Forge is downloading it again.",
+    });
+    const calls = stubStatus([missing, status({ state: "on" })], missing);
+    renderSettings();
+    await tick(0);
+
+    expect(screen.queryByText("No download needed")).toBeNull();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await tick(0);
+    expect(screen.getByText(missing.error!)).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+    await tick(1000);
+    expect(screen.getByText("On")).toBeTruthy();
+    expect(screen.queryByText(missing.error!)).toBeNull();
+  });
+
+  it("says why Ollama can't serve the model, with only Turn off, and watches for it", async () => {
+    vi.useFakeTimers();
+    const error = "Search by meaning needs Ollama running with the nomic-embed-text model.";
+    stubStatus([status({ state: "unavailable", error }), status({ state: "on" })]);
+    renderSettings();
+    await tick(0);
+
+    expect(screen.getByText(error)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    await tick(1000);
+    expect(screen.getByText("On")).toBeTruthy();
   });
 
   it("offers Turn on for a missing model it can download again", async () => {
@@ -122,7 +162,7 @@ describe("SearchByMeaningSettings", () => {
     expect(await screen.findByText("Uses Ollama on this computer")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
 
-    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    expect(await screen.findByText(restarting)).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: 0 } }]);
   });
 
@@ -162,8 +202,7 @@ describe("SearchByMeaningSettings", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
 
-    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
+    expect(await screen.findByText(restarting)).toBeTruthy();
     expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
   });
 
@@ -242,7 +281,7 @@ describe("SearchByMeaningSettings", () => {
       null,
       null,
       null,
-      status({ state: "restart" }),
+      status({ state: "on" }),
     ];
     let calls = 0;
     vi.stubGlobal("fetch", async () => {
@@ -256,7 +295,7 @@ describe("SearchByMeaningSettings", () => {
     await tick(0);
     expect(screen.getByText("Downloading 120 MB of 295 MB")).toBeTruthy();
     await tick(10_000);
-    expect(screen.getByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
+    expect(screen.getByText("On")).toBeTruthy();
     const finished = calls;
     await tick(5000);
     expect(calls).toBe(finished);
@@ -276,7 +315,7 @@ describe("SearchByMeaningSettings", () => {
     ["the settings' restart flag changes", [{ restartRequired: true }, { restartRequired: false }]],
     ["a restart from another section", [{ restarting: false }, { restarting: true }, { restarting: false }]],
   ])("reloads when %s", async (_trigger, props) => {
-    const reads = [status({ state: "restart" }), status({ state: "on" })];
+    const reads = [status({ state: "restart", error: "Port in use." }), status({ state: "on" })];
     vi.stubGlobal("fetch", async () => Response.json(reads.length > 1 ? reads.shift()! : reads[0]!));
     const onRestarted = vi.fn();
     const [first, ...rest] = props;

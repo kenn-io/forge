@@ -877,8 +877,11 @@
   const sections = $derived(sectionModel.sections);
   const flatResults = $derived(sectionModel.flat);
 
+  const semanticNotice = $derived(semanticResult?.ok ? semanticResult.notice : undefined);
+
   const hasFeedback = $derived(
-    modeLoading ||
+    semanticNotice !== undefined ||
+      modeLoading ||
       docsResult?.ok === false ||
       semanticLoading ||
       semanticResult?.ok === false ||
@@ -1328,6 +1331,11 @@
         {#if !hasResults}
           <div class="palette-row palette-row-disabled">No results</div>
         {:else}
+          {#if semanticNotice}
+            <div class="palette-group">
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} Showing keyword results.</div>
+            </div>
+          {/if}
           {#each sections as section (section.id)}
             <div class="palette-group" role="group" aria-labelledby={`palette-group-${section.id}`}>
               <div id={`palette-group-${section.id}`} class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
@@ -1543,6 +1551,7 @@
   .palette {
     height: min(480px, calc(100vh - 64px));
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 

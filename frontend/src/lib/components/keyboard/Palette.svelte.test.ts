@@ -570,6 +570,52 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
   });
 
+  it.each([
+    ["matches", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }]],
+    ["none", []],
+  ])("Meaning mode shows keyword results (%s) and why while the model is missing", async (_name, pulls) => {
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const detail = "The search by meaning model was missing, so Forge is downloading it again.";
+    const missing = new GeneratedProblemResponse(
+      {
+        status: 503,
+        code: "serviceUnavailable",
+        title: "Service Unavailable",
+        detail,
+        details: { reason: "semanticSearchUnavailable" },
+      },
+      new Response(null, { status: 503 }),
+    );
+    const listPulls = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw missing;
+      return pulls;
+    });
+    const listIssues = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw missing;
+      return [];
+    });
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls }, IssuesService: { listIssues } });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
+      target: { value: "flaky ci" },
+    });
+
+    const notice = await screen.findByText(`${detail} Showing keyword results.`);
+    expect(listPulls).toHaveBeenLastCalledWith(
+      { q: "flaky ci", state: "all", limit: 10 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.queryByText("No results")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    for (const pull of pulls) {
+      const list = screen.getByRole("listbox", { name: "Search results" });
+      const row = within(list).getByText(pull.Title);
+      expect(notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it("Meaning mode offers Set up when search by meaning is off", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const off = new GeneratedProblemResponse(

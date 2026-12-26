@@ -97,6 +97,11 @@ Select a pull request or issue to open its detail beside Activity. You get the
 same conversation, files, and workspace actions as in the dedicated **PRs** or
 **Issues** view.
 
+Use `j` and `k` to open the next or previous item and `l` and `h` to move into
+the detail and back. See
+[Browse without the mouse](../workflows.md#browse-without-the-mouse) for all the
+keys. In a window too narrow to show both sides, `h` closes the detail.
+
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the
 queue.

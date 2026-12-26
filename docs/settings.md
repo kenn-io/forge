@@ -22,6 +22,7 @@ category.
 | Category | What it controls |
 | --- | --- |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
+| Keyboard | Turn off the `j`, `k`, `h`, `l`, and arrow keys that move through lists and details. This choice applies only to the browser you set it in. |
 | Visible modes | Choose which pages appear in the app header. |
 | Mobile app | Generate a QR code (`kenn://kenn-forge/connect`) for the Android app from suggested reachable server URLs or a custom address, with an opt-in auth token field (not needed when Tailscale Serve signs you in). |
 | Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, add a token for one github.com organization, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |

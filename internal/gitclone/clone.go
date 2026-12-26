@@ -1885,6 +1885,10 @@ func (m *Manager) PushCredential(
 			return "", "", err
 		}
 	}
+	if token == "" {
+		// An anonymous source satisfies reads but holds nothing to push with.
+		return "", "", ErrCredentialUnavailable
+	}
 	username, password := basicAuthCredential(platform, host, token)
 	return username, password, nil
 }

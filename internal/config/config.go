@@ -3763,6 +3763,11 @@ func (c *Config) ProviderTokenSources() []ProviderTokenSource {
 	add(c.TokenSourceForPlatformHost(
 		defaultPlatform, platformpkg.DefaultGitHubHost, "", "",
 	), false)
+	// Tangled has no account to connect, so importing the first repository
+	// needs its client to exist already.
+	add(c.TokenSourceForPlatformHost(
+		string(platformpkg.KindTangled), platformpkg.DefaultTangledHost, "", "",
+	), false)
 	return out
 }
 

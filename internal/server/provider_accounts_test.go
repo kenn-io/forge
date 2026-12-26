@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/serverfake"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/tangled"
 )
 
 func TestConnectAccountStartsHostDuringReload(t *testing.T) {
@@ -383,4 +384,40 @@ func TestConnectOrganizationTokenReachesReloadedConfig(t *testing.T) {
 	require.NoError(t, err)
 	_, ok := loaded.GitHubOwnerTokenFor("github.com", "org-a")
 	require.True(t, ok)
+}
+
+func TestUnusedTangledStaysOutOfProviderListings(t *testing.T) {
+	require := require.New(t)
+	database := dbtest.Open(t)
+	client, err := tangled.NewClient("tangled.org", http.DefaultTransport, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+	tracker := ghclient.NewPlatformRateTracker(database, "tangled", "tangled.org", "", "rest")
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, nil, time.Minute,
+		map[string]*ghclient.RateTracker{tracker.BucketKey(): tracker},
+		map[string]*ghclient.SyncBudget{tracker.BucketKey(): ghclient.NewSyncBudget(500)})
+	t.Cleanup(syncer.Stop)
+	srv := New(database, syncer, nil, "/", &config.Config{}, ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	listings := func() string {
+		var bodies strings.Builder
+		for _, path := range []string{"/api/v1/accounts", "/api/v1/rate-limits"} {
+			res := httptest.NewRecorder()
+			srv.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			require.Equal(http.StatusOK, res.Code, res.Body.String())
+			bodies.WriteString(res.Body.String())
+		}
+		return bodies.String()
+	}
+	require.NotContains(listings(), "tangled.org")
+
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	syncer.SetRepos([]ghclient.RepoRef{{
+		Platform: platform.KindTangled, PlatformHost: "tangled.org",
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}})
+	// One account, one rate limit pool, and one local ceiling.
+	require.GreaterOrEqual(strings.Count(listings(), `"tangled.org"`), 3)
 }

@@ -31,6 +31,9 @@ func (s *Server) providerAccounts(kind, host string) ([]accountsapi.Account, str
 	}
 	accounts := make([]accountsapi.Account, 0, len(hosts))
 	for _, key := range hosts {
+		if s.syncer != nil && s.syncer.UnusedDefaultProvider(platform.Kind(key.Platform)) {
+			continue
+		}
 		if kind == "" || key.Platform == kind && strings.EqualFold(key.Host, host) {
 			accounts = append(accounts, s.providerAccount(key))
 		}

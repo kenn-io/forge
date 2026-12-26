@@ -186,27 +186,33 @@ type page[T any] struct {
 	Total  int    `json:"total"`
 }
 
-// enrichAll drains a paged list and merges the payloads of every page.
-func enrichAll[T any](ctx context.Context, c *Client, nsid string, params map[string]any, links ...link) ([]T, sidecar, error) {
+// enrichAll drains a paged list and merges the payloads of every page. Tangled
+// leaves out records it cannot load and still answers 200, so a list can be
+// shorter than the total, which it also returns.
+func enrichAll[T any](ctx context.Context, c *Client, nsid string, params map[string]any, links ...link) ([]T, sidecar, int, error) {
 	params["limit"] = pageSize
 	var items []T
 	merged := sidecar{}
+	total := 0
 	for range maxPages {
 		next, data, err := enrich[page[T]](ctx, c, nsid, params, links...)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
+		}
+		if params["cursor"] == nil {
+			total = next.Total
 		}
 		items = append(items, next.Items...)
 		maps.Copy(merged, data)
 		if next.Cursor == "" {
-			return items, merged, nil
+			return items, merged, total, nil
 		}
 		if next.Cursor == params["cursor"] {
-			return nil, nil, contract("cursor", errors.New("list repeated its cursor"))
+			return nil, nil, 0, contract("cursor", errors.New("list repeated its cursor"))
 		}
 		params["cursor"] = next.Cursor
 	}
-	return nil, nil, &platform.Error{Code: platform.ErrCodePageLimit, Provider: platform.KindTangled, PlatformHost: platform.DefaultTangledHost}
+	return nil, nil, 0, &platform.Error{Code: platform.ErrCodePageLimit, Provider: platform.KindTangled, PlatformHost: platform.DefaultTangledHost}
 }
 
 func send[T any](c *Client, req *http.Request) (T, error) {

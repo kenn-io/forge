@@ -42,24 +42,30 @@ type fakeAPI struct {
 	replies map[string]string
 	status  int
 	calls   []string
+	// failing names methods that answer 503.
+	failing map[string]bool
 }
 
 func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
-	name := strings.TrimPrefix(r.URL.Path, "/xrpc/")
+	name, ticket := strings.TrimPrefix(r.URL.Path, "/xrpc/"), ""
 	if name == "org.tangled.query.enrichResponse" {
 		var body struct {
 			XRPC   string `json:"xrpc"`
 			Params struct {
 				Cursor string `json:"cursor"`
+				Ticket string `json:"ticket"`
 			} `json:"params"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			return nil, err
 		}
-		name = body.XRPC
+		name, ticket = body.XRPC, body.Params.Ticket[strings.LastIndex(body.Params.Ticket, "/")+1:]
 		if body.Params.Cursor != "" {
 			name += "@" + body.Params.Cursor
 		}
+	}
+	if ticket != "" && f.failing[name+" "+ticket] {
+		name += " " + ticket
 	}
 	f.calls = append(f.calls, name)
 	reply, ok := f.replies[name]
@@ -67,6 +73,8 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch {
 	case f.status != 0:
 		status = f.status
+	case f.failing[name]:
+		status, reply = http.StatusServiceUnavailable, `{}`
 	case !ok:
 		status, reply = http.StatusNotFound, `{"error":"RecordNotFound","message":"record not found"}`
 	}
@@ -325,4 +333,135 @@ func TestRateLimitIsReportedAsRateLimited(t *testing.T) {
 	client := newClient(t, &fakeAPI{status: http.StatusTooManyRequests})
 	_, err := client.ListOpenIssues(t.Context(), repoRef(t))
 	require.ErrorIs(t, err, platform.ErrRateLimited)
+}
+
+func TestInterruptedPullRequestListKeepsThePatchesItRead(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	const patches = "org.tangled.temp.review.listPatches"
+	item := func(number string) string {
+		return `{"uri":"at://` + repoDID + `/org.tangled.track.ticket/` + number + `","author":"` + authorDID + `","state":"open","value":{"targetBranch":"main","createdAt":"2026-01-02T03:04:05Z"}}`
+	}
+	count := func(number string) string {
+		return `"at://` + repoDID + `/org.tangled.track.ticket/` + number + `":{"org.tangled.review.patch:subject":{"org.tangled.query.enrichResponse#count":1}}`
+	}
+	api := &fakeAPI{
+		replies: map[string]string{
+			"org.tangled.repo.listPulls": `{"output":{"items":[` + item("7") + `,` + item("8") + `]},"data":{` + count("7") + `,` + count("8") + `}}`,
+			patches:                      patchList("1", headOne, "2026-01-02T04:00:00Z"),
+		},
+		failing: map[string]bool{patches + " 8": true},
+	}
+	client := newClient(t, api)
+	_, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.Error(err)
+
+	api.failing, api.calls = nil, nil
+	pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+	reads := 0
+	for _, call := range api.calls {
+		if call == patches {
+			reads++
+		}
+	}
+	assert.Equal(1, reads, "only the patch that failed is read again")
+	require.Len(pulls, 2)
+	for _, pull := range pulls {
+		assert.Equal(headOne, pull.HeadSHA)
+		assert.Equal("https://tangled.org/author.example/widgets", pull.HeadRepoCloneURL, "no list has delivered this address yet")
+	}
+}
+
+func TestListsSurviveALabelFailure(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	api := &fakeAPI{replies: map[string]string{
+		"org.tangled.repo.listPulls":          pullList("1"),
+		"org.tangled.repo.listIssues":         strings.ReplaceAll(pullList("0"), `"targetBranch":"main",`, ""),
+		"org.tangled.label.listDefinitions":   labelList,
+		"org.tangled.temp.review.listPatches": patchList("1", headOne, "2026-01-02T04:00:00Z"),
+	}}
+	client := newClient(t, api)
+	_, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+
+	api.failing = map[string]bool{"org.tangled.label.listDefinitions": true}
+	pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+	require.Len(pulls, 1)
+	assert.Equal("area:web", pulls[0].Labels[0].Name)
+	issues, err := client.ListOpenIssues(t.Context(), repoRef(t))
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal("area:web", issues[0].Labels[0].Name)
+}
+
+func TestMalformedCommitIDsNeverLeaveTheProvider(t *testing.T) {
+	for _, head := range []string{"--all", "HEAD", "refs/heads/main", headOne[:12]} {
+		client := newClient(t, &fakeAPI{replies: map[string]string{
+			"org.tangled.repo.listPulls":          pullList("1"),
+			"org.tangled.temp.review.listPatches": patchList("1", head, "2026-01-02T04:00:00Z"),
+		}})
+		pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+		require.NoError(t, err)
+		require.Len(t, pulls, 1)
+		assert.Empty(t, pulls[0].HeadSHA, head)
+		assert.Empty(t, pulls[0].BaseSHA, head)
+	}
+}
+
+func TestClosedTicketWithoutHistoryIsNotReadAsComplete(t *testing.T) {
+	for _, state := range []string{"completed", "closed"} {
+		for _, target := range []string{"main", ""} {
+			client := newClient(t, &fakeAPI{replies: map[string]string{
+				"org.tangled.track.getTicketView":         ticketView(state, target),
+				"org.tangled.feed.listComments":           `{"items":[]}`,
+				"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+				"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
+			}})
+			var err error
+			if target != "" {
+				_, err = client.GetMergeRequest(t.Context(), repoRef(t), 7)
+			} else {
+				_, err = client.GetIssue(t.Context(), repoRef(t), 7)
+			}
+			require.ErrorContains(t, err, "no state change")
+		}
+	}
+}
+
+func TestCommentsMissingFromTheirListFailTheRead(t *testing.T) {
+	comments := func(total string) string {
+		return `{"output":{"total":` + total + `,"items":[{"uri":"at://` + authorDID + `/org.tangled.feed.comment/1","body":{"text":"hi"},"createdAt":"2026-01-02T05:00:00Z"}]},"data":{` + accountsData + `}}`
+	}
+	api := &fakeAPI{replies: map[string]string{
+		"org.tangled.feed.listComments":           comments("2"),
+		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+	}}
+	client := newClient(t, api)
+	_, err := client.ListMergeRequestEvents(t.Context(), repoRef(t), 7)
+	require.ErrorContains(t, err, "1 of 2 comments")
+
+	api.replies["org.tangled.feed.listComments"] = comments("1")
+	events, err := client.ListMergeRequestEvents(t.Context(), repoRef(t), 7)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "author.example", events[0].Author, "a comment without an editor belongs to the account in its URI")
+}
+
+func TestOnlyTangledSourcesAreForks(t *testing.T) {
+	for source, fork := range map[string]bool{
+		`{"$type":"org.tangled.repo.defs#sourceTangled","did":"` + forkDID + `"}`:                     true,
+		`{"$type":"org.tangled.repo.defs#sourceExternal","uri":"https://forge.example/acme/widgets"}`: false,
+		`null`: false,
+	} {
+		repo, err := newClient(t, &fakeAPI{replies: map[string]string{
+			"org.tangled.repo.getRepoByRepoDid": `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","value":{
+				"declaration":{"owner":"` + ownerDID + `","name":"widgets"},"source":` + source + `,"createdAt":"2026-01-01T00:00:00Z"}}`,
+			"org.tangled.temp.identity.resolveActor": `{"actor":{"did":"` + ownerDID + `","handle":"owner.example"}}`,
+		}}).GetRepository(t.Context(), repoRef(t))
+		require.NoError(t, err)
+		assert.Equal(t, fork, repo.Fork, source)
+	}
 }

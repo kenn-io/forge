@@ -3250,7 +3250,7 @@ func (m *Manager) addWorktreeLocked(
 		return m.addIssueWorktree(ctx, scope, gitDir, ws)
 	}
 	mergeRequestHeadRefFetched := false
-	if ws.MRHeadRepo != nil {
+	if ws.MRHeadRepo != nil || workspaceStartsAtSubmittedHead(ws) {
 		if err := m.fetchWorkspaceMergeRequestHeadRef(
 			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec, !gitDir.localBase,
 		); err != nil {
@@ -3570,10 +3570,16 @@ func workspaceStartRef(ws *Workspace, remote string) string {
 	if workspaceUsesOriginHead(ws) {
 		return remoteShorthandRef(remote, "HEAD")
 	}
-	if ws.MRHeadRepo != nil {
+	if ws.MRHeadRepo != nil || workspaceStartsAtSubmittedHead(ws) {
 		return workspaceMergeRequestHeadRef(ws)
 	}
 	return remoteShorthandRef(remote, ws.GitHeadRef)
+}
+
+// workspaceStartsAtSubmittedHead reports whether the pull request holds
+// submitted commits that its source branch can move past.
+func workspaceStartsAtSubmittedHead(ws *Workspace) bool {
+	return ws.ItemType == db.WorkspaceItemTypePullRequest && ws.Platform == string(platform.KindTangled)
 }
 
 func workspaceFallbackStartRef(
@@ -5914,8 +5920,19 @@ func fetchWorkspaceMergeRequestHeadRefWithGit(
 		return errors.New("pull-request launch specification is required for head fetch")
 	}
 	targetRef := workspaceMergeRequestHeadRef(ws)
-	if ws.Platform == string(platform.KindBitbucket) || ws.Platform == string(platform.KindTangled) {
-		// Bitbucket Cloud and Tangled expose source branches, not synthetic pull refs.
+	if ws.Platform == string(platform.KindTangled) {
+		// The base repository serves every submitted head by commit ID. The
+		// source branch may hold commits that were never submitted, or be gone.
+		head := launchSpec.Pull.HeadOID
+		if !gitclone.IsFullHexSHA(head) {
+			return errors.New("pull-request submitted head commit is unavailable")
+		}
+		return runBase(ctx, dir, gitArgsWithoutHooks(
+			"fetch", "--no-tags", "--recurse-submodules=no", remote, "+"+head+":"+targetRef,
+		)...)
+	}
+	if ws.Platform == string(platform.KindBitbucket) {
+		// Bitbucket Cloud exposes source branches, not synthetic pull refs.
 		// Store the fetched branch in our local pull ref for workspace consumers.
 		args := gitArgsWithoutHooks("fetch", "--no-tags", "--recurse-submodules=no")
 		refspec := "+refs/heads/" + launchSpec.Pull.HeadBranch + ":" + targetRef

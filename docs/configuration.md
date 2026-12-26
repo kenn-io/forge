@@ -327,7 +327,8 @@ With Tangled, you can:
 - Discover an account's repositories and follow pull requests and issues, with
   labels, assignees, comments, and state changes.
 - Read pull request diffs. Forge shows the latest submitted round.
-- Create a workspace from a pull request whose source branch still exists.
+- Create a workspace from a pull request. It starts at the latest submitted
+  round, even when the source branch has moved on or been deleted.
 
 Tangled does not report when an older pull request or issue gets a new comment.
 Forge picks those comments up when you open the item, or within a day.

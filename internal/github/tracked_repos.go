@@ -259,3 +259,11 @@ func (s *Syncer) isTrackedRepoOnHost(owner, name, host string) bool {
 func (s *Syncer) IsTrackedRepoOnHost(owner, name, host string) bool {
 	return s.isTrackedRepoOnHost(owner, name, host)
 }
+
+// UnusedDefaultProvider reports whether kind is running only so that a first
+// repository can be imported. Listings leave it out until then.
+func (s *Syncer) UnusedDefaultProvider(kind platform.Kind) bool {
+	return kind == platform.KindTangled && !slices.ContainsFunc(s.TrackedRepos(), func(repo RepoRef) bool {
+		return repoPlatform(repo) == kind
+	})
+}

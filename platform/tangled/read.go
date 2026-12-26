@@ -3,6 +3,8 @@ package tangled
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"time"
@@ -68,7 +70,7 @@ func (c *Client) ListRepositories(ctx context.Context, owner string, opts platfo
 	if err != nil {
 		return nil, err
 	}
-	records, _, err := enrichAll[repoRecord](ctx, c, "org.tangled.repo.listRepos", map[string]any{"subject": actor.DID})
+	records, _, _, err := enrichAll[repoRecord](ctx, c, "org.tangled.repo.listRepos", map[string]any{"subject": actor.DID})
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +129,7 @@ func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID s
 			Color       string `json:"color"`
 		} `json:"value"`
 	}
-	rows, _, err := enrichAll[definition](ctx, c, "org.tangled.label.listDefinitions", map[string]any{"subject": repoDID})
+	rows, _, _, err := enrichAll[definition](ctx, c, "org.tangled.label.listDefinitions", map[string]any{"subject": repoDID})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -152,17 +154,26 @@ func (c *Client) readLabels(ctx context.Context, ref platform.RepoRef, repoDID s
 	return byKey, labels, nil
 }
 
+// listLabels returns the labels that items refer to by key. A failed read falls
+// back to the last known labels, because labels are optional and must not stop
+// pull requests and issues from syncing.
+func (c *Client) listLabels(ctx context.Context, ref platform.RepoRef, repoDID string) map[string]platform.Label {
+	labels, _, err := c.readLabels(ctx, ref, repoDID)
+	if err != nil {
+		slog.Warn("tangled labels unavailable; using the last known ones", "repo", ref.RepoPath, "err", err)
+		return c.memory(repoDID).labels
+	}
+	return labels
+}
+
 // labelsForItem reuses the labels the last list read, so an item read costs
 // no extra request.
-func (c *Client) labelsForItem(ctx context.Context, ref platform.RepoRef, repoDID string, keys []label) ([]platform.Label, error) {
+func (c *Client) labelsForItem(ctx context.Context, ref platform.RepoRef, repoDID string, keys []label) []platform.Label {
 	known := c.memory(repoDID).labels
 	if known == nil && len(keys) != 0 {
-		var err error
-		if known, _, err = c.readLabels(ctx, ref, repoDID); err != nil {
-			return nil, err
-		}
+		known = c.listLabels(ctx, ref, repoDID)
 	}
-	return ticketLabels(ref, keys, known), nil
+	return ticketLabels(ref, keys, known)
 }
 
 func (c *Client) ListLabels(ctx context.Context, ref platform.RepoRef) (platform.LabelCatalog, error) {
@@ -183,8 +194,11 @@ func (c *Client) latestPatch(ctx context.Context, uri string) (patchState, error
 		return patchState{}, err
 	}
 	value := patches.Items[0].Value
-	latest := patchState{
-		count: patches.Total, baseSHA: value.Base.OID, headSHA: value.Head.OID, createdAt: value.CreatedAt.UTC(),
+	latest := patchState{count: patches.Total, createdAt: value.CreatedAt.UTC()}
+	// These reach Git as arguments. Without them the pull request has no diff,
+	// which one malformed patch should not cost the rest of the list.
+	if isCommitID(value.Base.OID) && isCommitID(value.Head.OID) {
+		latest.baseSHA, latest.headSHA = value.Base.OID, value.Head.OID
 	}
 	if value.Source != nil {
 		latest.sourceBranch, latest.sourceRepo = value.Source.Branch, value.Source.Repo
@@ -200,7 +214,7 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 	if err != nil {
 		return nil, err
 	}
-	rows, data, err := enrichAll[ticketItem](ctx, c, "org.tangled.repo.listPulls",
+	rows, data, _, err := enrichAll[ticketItem](ctx, c, "org.tangled.repo.listPulls",
 		map[string]any{"subject": repoDID, "status": "open"},
 		accounts("items[].author", "items[].value.assignees[]"),
 		link{Source: patchSource, Type: countType},
@@ -208,12 +222,18 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 	if err != nil {
 		return nil, err
 	}
-	labels, _, err := c.readLabels(ctx, ref, repoDID)
-	if err != nil {
-		return nil, err
-	}
+	labels := c.listLabels(ctx, ref, repoDID)
 	known := c.memory(repoDID).patches
 	current := make(map[int]patchState, len(rows))
+	// An interrupted list keeps the patches it read, so the next one continues
+	// from there instead of spending its request budget on them again.
+	progress := maps.Clone(known)
+	if progress == nil {
+		progress = make(map[int]patchState, len(rows))
+	}
+	defer func() {
+		c.remember(repoDID, func(memory *repoMemory) { memory.patches = progress })
+	}()
 	result := make([]platform.MergeRequest, 0, len(rows))
 	for _, row := range rows {
 		number, err := ticketNumber(row.URI)
@@ -229,9 +249,12 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 			if latest, err = c.latestPatch(ctx, row.URI); err != nil {
 				return nil, err
 			}
+			progress[number] = latest
 		}
-		current[number] = latest
-		if latest.count == known[number].count {
+		listed := latest
+		listed.listed = true
+		current[number] = listed
+		if latest.listed {
 			// The patch cannot change, but its source repository can be renamed.
 			// Leave the address unknown so sync keeps the one it stored.
 			latest.sourceCloneURL = ""
@@ -245,7 +268,7 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 		mr.CommentCount = row.CommentCount
 		result = append(result, mr)
 	}
-	c.remember(repoDID, func(memory *repoMemory) { memory.patches = current })
+	progress = current
 	return result, nil
 }
 
@@ -254,17 +277,14 @@ func (c *Client) ListOpenIssues(ctx context.Context, ref platform.RepoRef) ([]pl
 	if err != nil {
 		return nil, err
 	}
-	rows, data, err := enrichAll[ticketItem](ctx, c, "org.tangled.repo.listIssues",
+	rows, data, _, err := enrichAll[ticketItem](ctx, c, "org.tangled.repo.listIssues",
 		map[string]any{"subject": repoDID, "state": "open"},
 		accounts("items[].author", "items[].value.assignees[]"),
 	)
 	if err != nil {
 		return nil, err
 	}
-	labels, _, err := c.readLabels(ctx, ref, repoDID)
-	if err != nil {
-		return nil, err
-	}
+	labels := c.listLabels(ctx, ref, repoDID)
 	result := make([]platform.Issue, 0, len(rows))
 	for _, row := range rows {
 		number, err := ticketNumber(row.URI)
@@ -313,9 +333,7 @@ func (c *Client) readTicket(ctx context.Context, ref platform.RepoRef, number in
 	detail.view = view
 	detail.author = handleOr(view.Author.Handle, view.Author.DID)
 	detail.assignees = data.handles(view.Assignees)
-	if detail.labels, err = c.labelsForItem(ctx, ref, repoDID, view.Labels); err != nil {
-		return ticketDetail{}, err
-	}
+	detail.labels = c.labelsForItem(ctx, ref, repoDID, view.Labels)
 	comments, err := query[page[comment]](ctx, c, "org.tangled.feed.listComments", map[string]string{
 		"subject": detail.uri, "order": "desc", "limit": "1",
 	})
@@ -337,6 +355,12 @@ func (c *Client) readTicket(ctx context.Context, ref platform.RepoRef, number in
 			detail.stateChangedAt = new(event.CreatedAt.UTC())
 			detail.stateChangedBy = eventData.handle(event.Actor)
 		}
+	}
+	if view.State != "open" && detail.stateChangedAt == nil {
+		// Tangled answers a failed history read with an empty history. Storing
+		// that would record a merge or close without its time or actor, and
+		// list sync does not read a closed item again.
+		return ticketDetail{}, fmt.Errorf("tangled returned no state change for %s ticket %d", view.State, number)
 	}
 	return detail, nil
 }
@@ -427,10 +451,14 @@ func (c *Client) timeline(ctx context.Context, ref platform.RepoRef, number int,
 		return nil, err
 	}
 	uri := ticketURI(repoDID, number)
-	comments, data, err := enrichAll[comment](ctx, c, "org.tangled.feed.listComments",
-		map[string]any{"subject": uri, "order": "asc"}, accounts("items[].editor"))
+	comments, data, total, err := enrichAll[comment](ctx, c, "org.tangled.feed.listComments",
+		map[string]any{"subject": uri, "order": "asc"}, accounts("items[].uri", "items[].editor"))
 	if err != nil {
 		return nil, err
+	}
+	if len(comments) < total {
+		// Sync deletes stored comments that are missing from this list.
+		return nil, fmt.Errorf("tangled returned %d of %d comments for ticket %d", len(comments), total, number)
 	}
 	byURI := make(map[string]comment, len(comments))
 	for _, row := range comments {
@@ -439,7 +467,7 @@ func (c *Client) timeline(ctx context.Context, ref platform.RepoRef, number int,
 	timeline := make([]timelineEvent, 0, len(comments))
 	for _, row := range comments {
 		timeline = append(timeline, timelineEvent{
-			externalID: row.URI, eventType: "issue_comment", author: data.handle(row.Editor),
+			externalID: row.URI, eventType: "issue_comment", author: data.handle(row.author()),
 			body: row.Body.Text, threadID: threadRoot(row, byURI), createdAt: row.CreatedAt.UTC(),
 		})
 	}

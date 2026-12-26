@@ -23,7 +23,8 @@ Recommended flow:
    `platform_host`. With an explicit provider, the host defaults to its public
    host. Supply the host for self-hosted instances and Bitbucket Data Center.
    Reuse the returned provider, host and `platform_repo_id` (or
-   `bitbucket_repository_uuid` for Bitbucket Cloud) in later calls.
+   `bitbucket_repository_uuid` for Bitbucket Cloud, or
+   `tangled_repository_did` for Tangled) in later calls.
 2. For all open PRs in a repository, use `kenn_forge_list_pull_contexts` with
    the repository filter. Use `kenn_forge_find_review_candidates` for recent PR
    and issue activity instead.
@@ -78,8 +79,8 @@ Repository-wide PR scans:
   resolved bot findings, satisfied branch protection, or permission to merge.
 - When calling a single-item tool, copy only its declared identity fields:
   `type`, `provider`, `platform_host`, `platform_repo_id` (or
-  `bitbucket_repository_uuid` for Bitbucket Cloud), `owner`, `name`, and
-  `number`. A `repository` object from a listing, such as a workspace
+  `bitbucket_repository_uuid` for Bitbucket Cloud, or
+  `tangled_repository_did` for Tangled), `owner`, `name`, and `number`. A `repository` object from a listing, such as a workspace
   target's, can go in `item.repository` unchanged. Passing the entire
   returned item, including title or state, fails input validation.
 - A failed tool call sets `isError` and carries no `structuredContent`; read

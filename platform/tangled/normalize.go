@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,10 +59,12 @@ type manifest struct {
 		Owner string `json:"owner"`
 		Name  string `json:"name"`
 	} `json:"declaration"`
-	Description string          `json:"description"`
-	Visibility  string          `json:"visibility"`
-	Source      *map[string]any `json:"source"`
-	CreatedAt   time.Time       `json:"createdAt"`
+	Description string `json:"description"`
+	Visibility  string `json:"visibility"`
+	Source      struct {
+		Type string `json:"$type"`
+	} `json:"source"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 type repoRecord struct {
@@ -103,6 +106,8 @@ type patchState struct {
 	sourceRepo     string
 	sourceCloneURL string
 	createdAt      time.Time
+	// listed records that a complete list has returned this patch.
+	listed bool
 }
 
 type comment struct {
@@ -115,6 +120,16 @@ type comment struct {
 	} `json:"replyTo"`
 }
 
+// author returns the DID of the comment's writer. A comment without an editor
+// lives in its writer's own repository, which its URI names.
+func (c comment) author() string {
+	if c.Editor != "" {
+		return c.Editor
+	}
+	did, _, _ := strings.Cut(strings.TrimPrefix(c.URI, "at://"), "/")
+	return did
+}
+
 type ticketEvent struct {
 	Type      string    `json:"$type"`
 	Actor     string    `json:"actor"`
@@ -124,10 +139,20 @@ type ticketEvent struct {
 	To        text      `json:"to"`
 }
 
+// forkSource marks a repository forked from another one on Tangled. An
+// imported repository names an external source instead.
+const forkSource = "org.tangled.repo.defs#sourceTangled"
+
+var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
 const (
 	eventStateChanged = "org.tangled.temp.track.listTicketEvents#eventStateChanged"
 	eventTitleChanged = "org.tangled.temp.track.listTicketEvents#eventTitleChanged"
 )
+
+func isCommitID(value string) bool {
+	return commitID.MatchString(value)
+}
 
 func handleOr(handle, did string) string {
 	if handle == "" || handle == "handle.invalid" {
@@ -176,7 +201,7 @@ func (r repoRecord) normalize(ownerHandle string) (platform.Repository, error) {
 			WebURL: address, CloneURL: address, DefaultBranch: r.DefaultBranch,
 		},
 		Description: r.Value.Description, Private: new(r.Value.Visibility == "private"),
-		Fork: r.Value.Source != nil, DefaultBranch: r.DefaultBranch,
+		Fork: r.Value.Source.Type == forkSource, DefaultBranch: r.DefaultBranch,
 		WebURL: address, CloneURL: address,
 		CreatedAt: r.Value.CreatedAt.UTC(), UpdatedAt: r.Value.CreatedAt.UTC(),
 		Features: platform.RepositoryFeatures{IssuesEnabled: new(true), MergeRequestsEnabled: new(true)},

@@ -1531,6 +1531,21 @@ describe("RepoSummaryPage", () => {
       expect([issueTitle().value, issueBody().value]).toEqual(["Newer title", "Half a body"]);
       expect(createButton().disabled).toBe(true);
     });
+
+    it("stays empty when cleared after an unconfirmed request", async () => {
+      mockPost.mockRejectedValueOnce(new Error("issue transport unavailable"));
+      const page = await openNewIssue(42);
+      await writeIssue();
+      await fireEvent.submit(createButton());
+      await screen.findByText(/couldn't confirm whether it created the issue/i);
+      await fireEvent.input(issueTitle(), { target: { value: "" } });
+      await fireEvent.input(issueBody(), { target: { value: "" } });
+      page.unmount();
+
+      render(RepoSummaryPage);
+      await screen.findByText(/couldn't confirm whether it created the issue/i);
+      expect([issueTitle().value, issueBody().value]).toEqual(["", ""]);
+    });
   });
 
   it("retains modal issue drafts when dismissed", async () => {

@@ -321,7 +321,10 @@
   function presentIssueState(state: RepoSummaryIssueState): boolean {
     const { key } = state.request;
     retainedIssueStates[key] = state;
-    const shown = (state.kind === "pending" ? undefined : readNewIssueDraft(state.request.ref)) ?? state.request;
+    // Without a repository key nothing was saved. With one, a missing draft
+    // means that the user cleared both fields.
+    const edited = state.kind !== "pending" && state.request.ref.repositoryKey !== undefined;
+    const shown = edited ? (readNewIssueDraft(state.request.ref) ?? { title: "", body: "" }) : state.request;
     issueTitleByRepo[key] = shown.title;
     issueBodyByRepo[key] = shown.body ?? "";
 

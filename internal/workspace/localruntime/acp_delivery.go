@@ -196,6 +196,7 @@ func (a *ACP) publishedMetadataLocked() ACPState {
 	state.Answered = nil
 	state.Permissions = a.publishedPermissionsLocked()
 	state.Background = a.backgroundLocked()
+	state.AgentTurn = a.agentTurn
 	return state
 }
 

@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestWorkspacePushBranchRoutePushesAheadBranch(t *testing.T) {
@@ -35,10 +35,10 @@ func TestWorkspacePushBranchRoutePushesAheadBranch(t *testing.T) {
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/workspaces/"+ws.ID+"/push", nil)
 
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	div, ok, err := workspace.WorktreeDivergence(ctx, ws.WorktreePath)
+	div, ok, err := worktreegit.UpstreamDivergence(ctx, ws.WorktreePath)
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(workspace.Divergence{}, div)
+	assert.Equal(worktreegit.Divergence{}, div)
 }
 
 func TestWorkspacePullBranchRouteFastForwardsBehindBranch(t *testing.T) {

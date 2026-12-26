@@ -100,10 +100,12 @@ func TestACPWaitsWhileABackgroundCommandRunsAndWorksInTheTurnItStarts(t *testing
 		// Claude answers the finished command in a turn it started itself.
 		acpText(t, agent, "Job done.")
 		assert.True(t, publishedACPState(t, agent).Background)
+		assert.True(t, publishedACPState(t, agent).AgentTurn, "the turn can be stopped")
 		assert.Equal(t, agentactivity.StateWorking, acpActivity(agent))
 		assert.False(t, acpParkable(agent), "parking would stop the turn")
 		acpTurnCost(t, agent)
 		assert.False(t, publishedACPState(t, agent).Background)
+		assert.False(t, publishedACPState(t, agent).AgentTurn)
 		assert.Equal(t, agentactivity.StateDone, acpActivity(agent))
 		assert.True(t, acpParkable(agent))
 	})
@@ -464,5 +466,30 @@ func TestACPPublishesAWakeupThatExpiresWithoutRunning(t *testing.T) {
 		assert.False(t, agent.parkIfIdle(time.Now(), acpOwnerIdleTimeout), "an open chat must not park")
 		assert.Len(t, updates, 1, "the open chat must hear that it stopped working")
 		assert.False(t, publishedACPState(t, agent).Background)
+	})
+}
+
+func TestACPStopOfASelfStartedTurnEndsWithThatTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, peer := newScriptedACP(t)
+		require.NoError(t, agent.Prompt("build, then deploy", ACPSender{Kind: ACPSenderUser}))
+		acpTurnCost(t, agent)
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
+
+		acpText(t, agent, "Deploying now.")
+		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+		assert.True(t, publishedACPState(t, agent).Stopping)
+		acpTurnCost(t, agent)
+		assert.False(t, publishedACPState(t, agent).Stopping)
+
+		acpText(t, agent, "The wake-up fired.")
+		// The earlier stop does not refuse this turn's request.
+		askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "deploy"})
+		require.NoError(t, agent.Command(ACPCommand{Type: "cancel"}))
+		require.NoError(t, agent.Prompt("try again", ACPSender{Kind: ACPSenderUser}))
+		assert.False(t, publishedACPState(t, agent).Stopping, "the new prompt was not stopped")
+		peer.endTurn(acpsdk.StopReasonEndTurn)
+		synctest.Wait()
 	})
 }

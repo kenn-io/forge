@@ -30,6 +30,13 @@ func TestValidateFilesystemRepoExpandsHomePath(t *testing.T) {
 	assert.Empty(out.Body.Message)
 	assert.True(out.Body.IsValid)
 	assert.Equal("repo", filepath.Base(out.Body.RootPath))
+
+	out, err = (&Handlers{}).ValidateFilesystemRepo(
+		t.Context(), &filesystemValidateRepoInput{Path: `~\repo`},
+	)
+	require.NoError(err)
+	// Only Windows separates folders with a backslash.
+	assert.Equal(runtime.GOOS == "windows", out.Body.IsValid, out.Body.Message)
 }
 
 func TestValidateFilesystemRepoQuotedPath(t *testing.T) {

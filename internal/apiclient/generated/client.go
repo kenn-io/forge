@@ -73618,19 +73618,22 @@ type Hit struct {
 
 type HookEvent struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema               *string        `json:"$schema,omitempty"`
-	AgentID              *string        `json:"agent_id,omitempty"`
-	BackgroundTasks      *any           `json:"background_tasks,omitempty"`
-	Cwd                  string         `json:"cwd"`
-	HookEventName        string         `json:"hook_event_name"`
-	NotificationType     *string        `json:"notification_type,omitempty"`
-	Reason               *string        `json:"reason,omitempty"`
-	SessionCrons         *any           `json:"session_crons,omitempty"`
-	SessionID            string         `json:"session_id"`
-	Source               *string        `json:"source,omitempty"`
-	ToolName             *string        `json:"tool_name,omitempty"`
-	TranscriptPath       *string        `json:"transcript_path,omitempty"`
-	AdditionalProperties map[string]any `json:"-"`
+	Schema               *string         `json:"$schema,omitempty"`
+	AgentID              *string         `json:"agent_id,omitempty"`
+	BackgroundTasks      *any            `json:"background_tasks,omitempty"`
+	Cwd                  string          `json:"cwd"`
+	HookEventName        string          `json:"hook_event_name"`
+	Message              *string         `json:"message,omitempty"`
+	NotificationType     *string         `json:"notification_type,omitempty"`
+	Reason               *string         `json:"reason,omitempty"`
+	SessionCrons         *any            `json:"session_crons,omitempty"`
+	SessionID            string          `json:"session_id"`
+	Source               *string         `json:"source,omitempty"`
+	ToolInput            *jsontext.Value `json:"tool_input,omitempty"`
+	ToolName             *string         `json:"tool_name,omitempty"`
+	ToolResponse         *jsontext.Value `json:"tool_response,omitempty"`
+	TranscriptPath       *string         `json:"transcript_path,omitempty"`
+	AdditionalProperties map[string]any  `json:"-"`
 }
 
 // Getter for additional properties for HookEvent. Returns the specified
@@ -73687,6 +73690,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "hook_event_name")
 	}
+	if raw, found := object["message"]; found {
+		if err := json.Unmarshal(raw, &h.Message); err != nil {
+			return fmt.Errorf("error reading 'message': %w", err)
+		}
+		delete(object, "message")
+	}
 	if raw, found := object["notification_type"]; found {
 		if err := json.Unmarshal(raw, &h.NotificationType); err != nil {
 			return fmt.Errorf("error reading 'notification_type': %w", err)
@@ -73717,11 +73726,23 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "source")
 	}
+	if raw, found := object["tool_input"]; found {
+		if err := json.Unmarshal(raw, &h.ToolInput); err != nil {
+			return fmt.Errorf("error reading 'tool_input': %w", err)
+		}
+		delete(object, "tool_input")
+	}
 	if raw, found := object["tool_name"]; found {
 		if err := json.Unmarshal(raw, &h.ToolName); err != nil {
 			return fmt.Errorf("error reading 'tool_name': %w", err)
 		}
 		delete(object, "tool_name")
+	}
+	if raw, found := object["tool_response"]; found {
+		if err := json.Unmarshal(raw, &h.ToolResponse); err != nil {
+			return fmt.Errorf("error reading 'tool_response': %w", err)
+		}
+		delete(object, "tool_response")
 	}
 	if raw, found := object["transcript_path"]; found {
 		if err := json.Unmarshal(raw, &h.TranscriptPath); err != nil {
@@ -73776,6 +73797,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'hook_event_name': %w", err)
 	}
 
+	if h.Message != nil {
+		object["message"], err = json.Marshal(h.Message)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'message': %w", err)
+		}
+	}
 	if h.NotificationType != nil {
 		object["notification_type"], err = json.Marshal(h.NotificationType)
 		if err != nil {
@@ -73806,10 +73833,22 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("error marshaling 'source': %w", err)
 		}
 	}
+	if h.ToolInput != nil {
+		object["tool_input"], err = json.Marshal(h.ToolInput)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_input': %w", err)
+		}
+	}
 	if h.ToolName != nil {
 		object["tool_name"], err = json.Marshal(h.ToolName)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'tool_name': %w", err)
+		}
+	}
+	if h.ToolResponse != nil {
+		object["tool_response"], err = json.Marshal(h.ToolResponse)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_response': %w", err)
 		}
 	}
 	if h.TranscriptPath != nil {
@@ -75627,6 +75666,9 @@ type RepoBrowserTreeResponse struct {
 	Ref       RepoBrowserRef         `json:"ref"`
 	Repo      RepoRefResponse        `json:"repo"`
 	Truncated bool                   `json:"truncated"`
+
+	// WebURL Repository page on the provider, which links to its files extend.
+	WebURL string `json:"web_url"`
 }
 
 type RepoLabelsResponse struct {
@@ -76561,7 +76603,7 @@ type SubmitInitialMessageInputBody struct {
 }
 
 type SyncSettingsResponse struct {
-	BudgetPerHour   int64  `json:"budget_per_hour"`
+	BudgetPerHour   *int64 `json:"budget_per_hour,omitempty"`
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
 }
@@ -77200,6 +77242,7 @@ type WorkspaceChat struct {
 	AgentExit       *string           `json:"agentExit,omitempty"`
 	AgentExitOutput *string           `json:"agentExitOutput,omitempty"`
 	AgentNoRestart  *bool             `json:"agentNoRestart,omitempty"`
+	AgentTurn       *bool             `json:"agentTurn,omitempty"`
 	Background      *bool             `json:"background,omitempty"`
 	Blocked         *bool             `json:"blocked,omitempty"`
 	Busy            *bool             `json:"busy,omitempty"`

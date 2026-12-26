@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 
@@ -209,7 +210,7 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 	require.NoError(database.InsertWorkspace(t.Context(), workspace))
 	require.NoError(database.PutWorkspaceLaunchSpec(t.Context(), workspace.ID, spec))
 	fakeGitDir := t.TempDir()
-	require.NoError(writeExecutable(
+	require.NoError(gitfixture.WriteExecutable(
 		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"),
 	))
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -744,4 +745,63 @@ func TestLaunchSpecSummaryPreservesSourceIdentity(t *testing.T) {
 	assert.Equal(title, *summary.SourceTitle)
 	assert.Equal(title, *summary.MRTitle)
 	assert.Equal(url, *summary.SourceURL)
+}
+
+func TestWorkspacePRMonitorEligible(t *testing.T) {
+	existing := 42
+	tests := []struct {
+		name string
+		ws   *db.Workspace
+		want bool
+	}{
+		{
+			name: "ready issue workspace without association",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeIssue,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+			want: true,
+		},
+		{
+			name: "ready kata task workspace without association",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeKataTask,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+			want: true,
+		},
+		{
+			name: "pull request workspace",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypePullRequest,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+		},
+		{
+			name: "already associated",
+			ws: &db.Workspace{
+				ItemType:           db.WorkspaceItemTypeIssue,
+				Status:             "ready",
+				WorktreePath:       "/tmp/work",
+				AssociatedPRNumber: &existing,
+			},
+		},
+		{
+			name: "not ready",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeIssue,
+				Status:       "creating",
+				WorktreePath: "/tmp/work",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, PRMonitorEligible(tt.ws))
+		})
+	}
 }

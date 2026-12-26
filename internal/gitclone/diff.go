@@ -80,6 +80,38 @@ func (m *Manager) DiffFiles(
 	return files, nil
 }
 
+// DiffFile reads the status and old path that DiffFiles lists for path, and
+// returns false when it lists none. Line counts may be missing.
+func (m *Manager) DiffFile(
+	ctx context.Context,
+	platform, host, owner, name, mergeBase, headSHA, path string,
+) (DiffFile, bool, error) {
+	clonePath, err := m.clonePathForContext(ctx, platform, host, owner, name)
+	if err != nil {
+		return DiffFile{}, false, err
+	}
+	// An ordinary edit is quick to confirm from the one path.
+	out, err := m.git(ctx, clonePath, DiffArgs("--raw", "-z", "--no-renames",
+		"--end-of-options", mergeBase, headSHA, "--", ":(literal)"+path)...)
+	if err == nil {
+		files := ParseRawZ(out)
+		if len(files) == 1 && files[0].Path == path && files[0].Status == "modified" {
+			return files[0], true, nil
+		}
+	}
+	// Any other path can be one side of a rename or copy, which Git finds only
+	// by comparing all changed files. Errors are reported from there too.
+	files, err := m.DiffFiles(ctx, platform, host, owner, name, mergeBase, headSHA)
+	if err != nil {
+		return DiffFile{}, false, err
+	}
+	i := slices.IndexFunc(files, func(file DiffFile) bool { return file.Path == path })
+	if i < 0 {
+		return DiffFile{}, false, nil
+	}
+	return files[i], true, nil
+}
+
 // SortDiffFiles orders files the same way Git path lists and the Pierre file
 // tree displays them: folders before files at each level, then bytewise path
 // segment order, with old_path as a stable tie-breaker.

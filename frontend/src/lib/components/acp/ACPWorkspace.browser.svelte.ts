@@ -14,6 +14,7 @@ import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { TerminalSessionOptions } from "../terminal/terminal-session.js";
 import { fixtureMessages, fixtureState } from "./chat-test-fixtures.js";
 import ACPWorkspace from "./ACPWorkspace.svelte";
+import renderer from "../../../../../internal/mcpserver/app.html?raw";
 import CIStatus from "../detail/CIStatus.svelte";
 import EventTimeline from "../detail/EventTimeline.svelte";
 import type { PREvent } from "../../api/types.js";
@@ -458,8 +459,22 @@ describe("ACPWorkspace turn status (browser)", () => {
 
     // Stopping adds visible text to the row, and must still fit beside the
     // queue, stop, and steer controls.
+    const stopColor = () => getComputedStyle(page.getByRole("button", { name: "Stop reply" }).element()).color;
+    const enabledColor = stopColor();
     await pushTurn({ busy: true, steeringSupported: true, stopping: true });
     expect(layout(host)).toEqual(idle);
+    expect(stopColor()).not.toBe(enabledColor);
+
+    // A turn the agent started itself has no Queue button, so its Stopping
+    // text sits next to Stop.
+    await pushTurn({ busy: false, background: true, agentTurn: true, steeringSupported: true, stopping: true });
+    const words = document.createRange();
+    words.selectNodeContents(status);
+    const gap =
+      page.getByRole("button", { name: "Stop reply" }).element().getBoundingClientRect().left -
+      words.getBoundingClientRect().right;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(8);
 
     await pushTurn({ busy: false, steeringSupported: true });
     expect(host.querySelector(".toolbar .kit-spinner")).toBeNull();
@@ -1535,6 +1550,51 @@ describe("ACPWorkspace following late layout (browser)", () => {
     await nextFrame();
     await nextFrame();
     expect(gap(conversation)).toBeLessThan(2);
+  });
+
+  /** A chat at its end whose last item is a ready widget showing `html`. */
+  async function renderWidgetChat(html: string) {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({ kind: "kenn-forge://apps/generated", title: "Attention", html }),
+      },
+    };
+    const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+    await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    return { host, conversation, iframe };
+  }
+
+  it("keeps a widget's opened section in place", async () => {
+    try {
+      const { host, conversation, iframe } = await renderWidgetChat(
+        `<style>body { margin: 0; } summary { display: block; height: 32px; line-height: 32px; }</style>` +
+          // kit-ui-check-ignore: agent-authored widget HTML fixture
+          `<details><summary>First</summary><div style="height: 360px"></div></details>`,
+      );
+      expect(host.querySelector(".latest")).toBeNull();
+
+      const top = iframe.getBoundingClientRect().top;
+      await userEvent.click(iframe, { position: { x: 40, y: 16 } });
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(360);
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

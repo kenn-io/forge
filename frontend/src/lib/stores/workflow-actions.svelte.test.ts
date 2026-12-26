@@ -218,7 +218,7 @@ describe("workflow actions store", () => {
     }
     status = "completed";
     reads.length = 0;
-    store.refreshRuns(ref);
+    store.refreshRunsIfIdle(ref);
     await settle();
     expect(reads).toEqual(["1", "2", "3", "4", "5", "6"]);
     expect(store.getRuns(ref)).toHaveLength(300);
@@ -261,7 +261,10 @@ describe("workflow actions store", () => {
     let refreshed = false;
     const old = Array.from({ length: 100 }, (_, i) => `old-${i}`);
     const current = ["new-1", "new-2", ...old.filter((id) => id !== "old-24")];
-    routeRunIds(() => (refreshed ? current : old));
+    routeRunIds(
+      () => (refreshed ? current : old),
+      () => "completed",
+    );
     await openDeploy();
     store.loadMoreRuns(ref);
     await settle();
@@ -284,6 +287,24 @@ describe("workflow actions store", () => {
     await settle();
     expect(store.getRuns(ref)).toEqual([]);
     expect(store.getSnapshot(ref)?.runsPage.exhausted).toBe(true);
+  });
+
+  it("skips no run after a deletion from a list longer than a refresh reads", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => String(i));
+    routeRunIds(() => ids);
+    await openDeploy();
+    for (let i = 0; i < 6; i++) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    ids.splice(0, 2);
+    store.refreshRunsIfIdle(ref);
+    await settle();
+    while (!store.getSnapshot(ref)?.runsPage.exhausted) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    expect(store.getRuns(ref).map((item) => item.id)).toEqual(ids);
   });
 
   it("continues from the refreshed sixth page after 300 new runs arrive", async () => {

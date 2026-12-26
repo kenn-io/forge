@@ -123,9 +123,9 @@
   function setActivityOpen(messages: readonly ChatMessage[], open: boolean) {
     for (const message of messages) activityOpen[message.id] = open;
   }
-  // Set from a reader opening or closing something until the chat next
-  // changes or they ask for the end. What grows in between is theirs, so the
-  // view does not follow it.
+  // Set from a reader opening or closing something, or interacting inside a
+  // widget, until the chat next changes or they ask for the end. What grows in
+  // between is theirs, so the view does not follow it.
   let readerToggled = false;
   function followAgain() {
     readerToggled = false;
@@ -321,7 +321,12 @@
   function followGrowth(messages: HTMLElement) {
     const observer = new ResizeObserver(followEnd);
     observer.observe(messages);
-    return () => observer.disconnect();
+    const noteWidget = () => { readerToggled = true; };
+    messages.addEventListener("widget-interaction", noteWidget);
+    return () => {
+      observer.disconnect();
+      messages.removeEventListener("widget-interaction", noteWidget);
+    };
   }
   const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   const answerDrafts = new SvelteSet<string>();
@@ -849,9 +854,10 @@
             <button type="button" class="tb-chip tb-chip--queue" aria-label="Queue" aria-keyshortcuts="Alt+Enter" title={`Queue for after this reply (${queueShortcutLabel})`} disabled={!canSend} onclick={() => send("queue")}><ListPlus size={14} aria-hidden="true" /><span>Queue</span></button>
           {/if}
           <!-- The slot keeps its width while empty, so the spinner appearing
-               never takes room from the chips and wraps the row. -->
-          <span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>
-          {#if (running || stopping) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
+               never takes room from the chips and wraps the row. A status shown
+               as text takes its place, next to the buttons it describes. -->
+          {#if turnStatus.spinner || turnStatus.hidden}<span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>{/if}
+          {#if (running || stopping || chatState?.agentTurn) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
           {#if !running}
             <button type="submit" class="round send" aria-label="Send" title="Send (Enter) · new line (Shift+Enter)" disabled={!canSend}><ArrowUp size={16} /></button>
           {:else if steeringSupported}
@@ -884,7 +890,7 @@
      to two lines, which fit the control row's height on touch. At large chat
      fonts the floor stops at a quarter of the composer and words break, so the
      status never pushes the send controls out of the composer. */
-  .turn-status { flex: 0 1000 auto; min-width: min(10ch, 25cqi); overflow-wrap: anywhere; align-self: center; font-size: var(--font-size-sm); color: var(--text-secondary); }
+  .turn-status { flex: 0 1000 auto; min-width: min(10ch, 25cqi); overflow-wrap: anywhere; align-self: center; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: end; }
   .turn-spinner { display: inline-flex; flex: none; width: 14px; }
   .chat-notice { display: flex; flex: none; align-self: center; color: var(--accent-amber); }
   .chat-notice :global(.kit-tooltip-trigger) { align-items: center; justify-content: center; }
@@ -1186,6 +1192,10 @@
   .stop:hover:not(:disabled) {
     background: color-mix(in srgb, var(--accent-red) 10%, var(--bg-surface));
     color: color-mix(in srgb, var(--accent-red) 80%, var(--text-primary));
+  }
+  .stop:disabled {
+    color: var(--text-muted);
+    cursor: default;
   }
   .round:focus-visible {
     outline: var(--focus-ring);

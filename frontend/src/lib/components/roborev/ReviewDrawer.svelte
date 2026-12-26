@@ -20,9 +20,11 @@
   import LogViewer from "./LogViewer.svelte";
   import PromptViewer from "./PromptViewer.svelte";
   import {
+    isActiveStatus,
     isPanelParent,
     isTerminalStatus,
     panelReviewHeader,
+    selectedReviewJob,
   } from "../../utils/roborev-panel.js";
   import {
     parseTokenUsage,
@@ -38,16 +40,7 @@
 
   const stores = getStores();
 
-  // Prefer the live table row (updated by SSE/mutations).
-  // Fall back to the review store's fetched job for
-  // off-page deep links where the job isn't in the table.
-  const selectedJob = $derived(
-    stores.roborevJobs?.getVisibleJobs().find(
-      (j) =>
-        j.id ===
-        stores.roborevJobs?.getSelectedJobId(),
-    ) ?? stores.roborevReview?.getSelectedJob(),
-  );
+  const selectedJob = $derived(selectedReviewJob(stores));
 
   const isOpen = $derived(
     stores.roborevJobs?.getSelectedJobId() !== undefined,
@@ -90,10 +83,7 @@
     }
   }
 
-  const canCancel = $derived(
-    selectedJob?.status === "queued" ||
-      selectedJob?.status === "running",
-  );
+  const canCancel = $derived(isActiveStatus(selectedJob?.status));
 
   const loadFailure = $derived(stores.roborevReview?.getError());
 

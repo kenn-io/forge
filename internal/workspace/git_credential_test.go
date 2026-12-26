@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
@@ -150,7 +151,7 @@ func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
 	require.ErrorIs(err, ErrGitCredentialNotServed)
 	assert.Empty(password)
 	assert.NotContains(string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--list")), "git-credential")
-	commonDir, err := worktreeCommonGitDir(t.Context(), ws.WorktreePath)
+	commonDir, err := worktreegit.CommonDir(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	provenance, err := mgr.existingWorkspaceWorktreeProvenance(t.Context(), commonDir, ws)
 	require.NoError(err)

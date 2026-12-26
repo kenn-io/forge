@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
@@ -68,7 +69,7 @@ func (m *Manager) workspaceRemovalRepository(
 	if err != nil || !ok {
 		return "", false, err
 	}
-	commonDir, err := worktreeCommonGitDir(ctx, gitDir)
+	commonDir, err := worktreegit.CommonDir(ctx, gitDir)
 	if err != nil {
 		return "", false, err
 	}
@@ -146,7 +147,7 @@ func (m *Manager) storedPullHead(ctx context.Context, repository string, ws *Wor
 	if err != nil || mr == nil || mr.PlatformHeadSHA == "" {
 		return ""
 	}
-	sha, _, _ := gitRefSHA(ctx, repository, mr.PlatformHeadSHA)
+	sha, _, _ := worktreegit.RefSHA(ctx, repository, mr.PlatformHeadSHA)
 	return sha
 }
 
@@ -171,7 +172,7 @@ func localOnlyRepositoryCommits(
 		}
 	}
 
-	list, err := worktreeGitOutput(ctx, repository, "worktree", "list", "--porcelain")
+	list, err := worktreegit.Output(ctx, repository, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
@@ -199,7 +200,7 @@ func localOnlyRepositoryCommits(
 
 	excludes := slices.Clone(extraExcludes)
 	for branch := range branches {
-		sha, ok, err := gitRefSHA(ctx, repository, "refs/heads/"+branch)
+		sha, ok, err := worktreegit.RefSHA(ctx, repository, "refs/heads/"+branch)
 		if err != nil {
 			return nil, fmt.Errorf("resolve branch %s: %w", branch, err)
 		}
@@ -218,7 +219,7 @@ func localOnlyRepositoryCommits(
 	args = append(args, excludes...)
 	args = append(args, "--glob=refs/*")
 	args = append(args, held...)
-	out, err := worktreeGitOutput(ctx, repository, args...)
+	out, err := worktreegit.Output(ctx, repository, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list local-only commits: %w", err)
 	}

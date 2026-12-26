@@ -26,7 +26,7 @@
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
-  import { prDraftKey } from "../../stores/pr-drafts.svelte.js";
+  import { pendingEditField, prDraftKey } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     reportErrors?: boolean;
@@ -589,21 +589,24 @@
     if (diffArea) {
       onScrollTopChange?.(diffArea.scrollTop);
     }
-    if (!diffArea || !diff) return;
+    if (!diffArea || !diffContent || !diff) return;
     if (diffStore.isScrolling()) return;
     const rect = diffArea.getBoundingClientRect();
     const threshold = rect.top + 60;
 
-    let current: string | null = null;
-    for (const file of visibleFiles) {
-      const el = diffFileElement(file.path);
-      if (!el) continue;
-      const elRect = el.getBoundingClientRect();
-      if (elRect.top <= threshold) {
-        current = file.path;
-      }
+    // Files are stacked in document order, so bisect for the last one that
+    // starts above the threshold instead of measuring all of them. A comment
+    // inside a file can carry the same attribute, so take direct children only.
+    const files = diffContent.querySelectorAll<HTMLElement>(":scope > [data-file-path]");
+    let start = 0;
+    let end = files.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (files[middle]!.getBoundingClientRect().top <= threshold) start = middle + 1;
+      else end = middle;
     }
-    if (current !== null) {
+    const current = files[start - 1]?.dataset.filePath;
+    if (current !== undefined) {
       diffStore.setActiveFile(current);
     }
   }
@@ -800,6 +803,7 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {repositoryKey}
                 {itemURL}
                 {owner}
                 {name}
@@ -821,7 +825,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} publishBlocked={behindHead} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} editDraftKey={(comment) => prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, pendingEditField(comment))} publishBlocked={behindHead} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}

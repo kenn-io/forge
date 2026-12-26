@@ -21,7 +21,12 @@ import {
 } from "../paneLayout.svelte.js";
 import { isSessionPaneKey } from "../session-pane-key.js";
 import { requestSessionFocus } from "../session-host.svelte.js";
-import { activeHostedSession, hostedSessionRegistryKey, hostedWorkspaceLauncher } from "../workspace-host.svelte.js";
+import {
+  activeHostedSession,
+  hostedSessionRegistryKey,
+  hostedWorkspaceLauncher,
+  hostedWorkspaceRepo,
+} from "../workspace-host.svelte.js";
 import type { StoreInstances } from "../../types.js";
 import type { Action, Context, PreviewBlock } from "./types.js";
 import { parseActivitySelection } from "../../utils/activitySelection.js";
@@ -179,6 +184,8 @@ function routeRepoRef(ctx: Context): RepositoryRouteRef | null {
         name: ctx.route.name,
         repoPath: cleanRepoPath(ctx.route.repoPath),
       };
+    case "terminal":
+      return itemRepoRef(hostedWorkspaceRepo({ workspaceId: ctx.route.workspaceId, hostKey: ctx.route.hostKey }));
     default:
       return null;
   }

@@ -11,7 +11,16 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
-  import { readPRDraft, readPRLineDraft, takePRDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    pendingEditField,
+    prDraftKey,
+    readPRDraft,
+    readPRLineDraft,
+    takePRDraft,
+    threadReplyField,
+    writePRLineDraft,
+  } from "../../stores/pr-drafts.svelte.js";
+  import type { RepositoryKey } from "../../api/repository-key.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -43,6 +52,7 @@
     contextPrefetchIdentity?: string | undefined;
     provider: string;
     platformHost?: string | undefined;
+    repositoryKey?: RepositoryKey | undefined;
     itemURL?: string | undefined;
     owner: string;
     name: string;
@@ -67,6 +77,7 @@
     contextPrefetchIdentity = "",
     provider,
     platformHost,
+    repositoryKey,
     itemURL,
     owner,
     name,
@@ -422,6 +433,14 @@
     ].join(":");
   }
 
+  function draftKeyFor(field: string): string | undefined {
+    return prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, field);
+  }
+
+  function replyDraftKey(thread: ReviewThread): string | undefined {
+    return draftKeyFor(threadReplyField(thread));
+  }
+
   function lineTextKey(range: DiffReviewLineRange): string | undefined {
     return lineDraftKey && `${lineDraftKey}:${rangeKey(range)}`;
   }
@@ -554,7 +573,7 @@
     return metadata.kind === "draft"
       ? mount(DiffReviewDraftInlineComment, {
         target,
-        props: { runtime, comment: metadata.comment },
+        props: { runtime, comment: metadata.comment, draftKey: draftKeyFor(pendingEditField(metadata.comment)) },
         context,
       })
       : metadata.kind === "thread"
@@ -567,6 +586,7 @@
               return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
             },
             canReply: metadata.canReply,
+            draftKey: replyDraftKey(metadata.thread),
             repo: repoContext,
             onreply: replyToThread,
           },
@@ -750,6 +770,7 @@
             repo={repoContext}
             placement="file"
             canReply={canReplyToThreads}
+            draftKey={replyDraftKey(thread)}
             onreply={replyToThread}
           />
         {/each}
@@ -788,6 +809,7 @@
             repo={repoContext}
             placement={reviewThreadPlacement(thread)}
             canReply={canReplyToThreads}
+            draftKey={replyDraftKey(thread)}
             onreply={replyToThread}
           />
         {/each}
@@ -808,6 +830,7 @@
             {viewMode}
             reviewThreads={fileReviewThreads}
             {canReplyToThreads}
+            {replyDraftKey}
             {diffHeadSHA}
             {diffBehindHead}
             onreply={replyToThread}

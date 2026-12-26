@@ -4760,6 +4760,108 @@ func TestWorkspaceActivitySearchExcludedTermOverridesMatchingProviderEvents(t *t
 	assert.Equal(keptKey.ItemNumber, got[0].ItemNumber)
 }
 
+func TestWorkspaceActivitySearchRepoNumber(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	widgetPR12 := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	widgetPR99 := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 99}
+	gadgetPR12 := db.WorkspaceSubjectKey{RepoID: 8, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	subject := func(key db.WorkspaceSubjectKey, owner, name string) workspaceapi.SubjectActivity {
+		return workspaceapi.SubjectActivity{
+			Subject: db.WorkspaceSubjectMetadata{
+				Key: key, Platform: "github", PlatformHost: "github.com",
+				RepoOwner: owner, RepoName: name, RepoPath: owner + "/" + name,
+				Title: "Workspace work", Author: "alice", State: "open",
+			},
+			Workspace:  workspaceapi.WorkspaceRef{ID: "ws-" + name + "-" + strconv.Itoa(key.ItemNumber), Status: "ready"},
+			ActivityAt: &now,
+		}
+	}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+			widgetPR12: subject(widgetPR12, "acme", "widget"),
+			widgetPR99: subject(widgetPR99, "acme", "widget"),
+			gadgetPR12: subject(gadgetPR12, "other", "gadget"),
+		},
+	}
+	srv := wiredServer(&Server{
+		repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}),
+		cfg: &config.Config{Activity: config.Activity{
+			UseWorkspaceActivityForRecency: true,
+		}},
+	})
+	run := func(search string) []string {
+		got := srv.itemapi.WorkspaceActivityResponse(
+			&itemapi.ListActivityInput{},
+			db.ListActivityOpts{Search: search, Since: &since},
+			snapshot, nil, nil, nil, true, nil,
+		)
+		out := make([]string, 0, len(got))
+		for _, item := range got {
+			out = append(out, item.Repo.RepoPath+"#"+strconv.Itoa(item.ItemNumber))
+		}
+		return out
+	}
+
+	assert.ElementsMatch([]string{"acme/widget#12", "other/gadget#12"}, run("#12"))
+	assert.ElementsMatch([]string{"acme/widget#12"}, run("acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget#12"}, run("widget#12"))
+	assert.ElementsMatch([]string{"acme/widget#99", "other/gadget#12"}, run("!acme/widget#12"))
+	require.Empty(run("other/widget#12"))
+}
+
+func TestWorkspaceActivitySearchTrailingHash(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	csharpPR := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	unrelatedPR := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 13}
+	subject := func(key db.WorkspaceSubjectKey, title string) workspaceapi.SubjectActivity {
+		return workspaceapi.SubjectActivity{
+			Subject: db.WorkspaceSubjectMetadata{
+				Key: key, Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "grpc", RepoPath: "acme/grpc",
+				Title: title, Author: "alice", State: "open",
+			},
+			Workspace:  workspaceapi.WorkspaceRef{ID: "ws-grpc-" + strconv.Itoa(key.ItemNumber), Status: "ready"},
+			ActivityAt: &now,
+		}
+	}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+			csharpPR:    subject(csharpPR, "add C# bindings"),
+			unrelatedPR: subject(unrelatedPR, "unrelated"),
+		},
+	}
+	srv := wiredServer(&Server{
+		repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}),
+		cfg: &config.Config{Activity: config.Activity{
+			UseWorkspaceActivityForRecency: true,
+		}},
+	})
+	run := func(search string) []string {
+		got := srv.itemapi.WorkspaceActivityResponse(
+			&itemapi.ListActivityInput{},
+			db.ListActivityOpts{Search: search, Since: &since},
+			snapshot, nil, nil, nil, true, nil,
+		)
+		out := make([]string, 0, len(got))
+		for _, item := range got {
+			out = append(out, item.Repo.RepoPath+"#"+strconv.Itoa(item.ItemNumber))
+		}
+		return out
+	}
+
+	assert.ElementsMatch([]string{"acme/grpc#12"}, run("c#"))
+	assert.ElementsMatch([]string{"acme/grpc#13"}, run("!c#"))
+}
+
 func TestWorkspaceActivityHideDraftsDropsDraftPullRequests(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)

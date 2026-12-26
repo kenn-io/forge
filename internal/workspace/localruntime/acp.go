@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
@@ -325,6 +326,9 @@ type ACPState struct {
 	// command it sent to the background runs, or a turn it started itself
 	// does. Only published state sets it; see acp_background.go.
 	Background bool `json:"background,omitempty"`
+	// AgentTurn is true while a turn the agent started itself runs, which a
+	// stop request can interrupt. Only published state sets it.
+	AgentTurn bool `json:"agentTurn,omitempty"`
 	// Stopping is true from a stop request until the turn ends.
 	Stopping  bool `json:"stopping"`
 	Connected bool `json:"connected"`
@@ -822,6 +826,10 @@ func (m *Manager) TestACP(ctx context.Context, command []string, disableForgeToo
 
 const acpStopExitGrace = 5 * time.Second
 
+// acpSelfExitGrace bounds how long an agent that closed its stdout may take to
+// exit by itself, so its own exit status is the one reported.
+const acpSelfExitGrace = time.Second
+
 // goLocked starts fn in a tracked background goroutine unless the chat has
 // stopped. Callers hold a.mu.
 func (a *ACP) goLocked(fn func()) bool {
@@ -854,9 +862,13 @@ func (a *ACP) Stop(ctx context.Context) error {
 	a.closing = true
 	a.mu.Unlock()
 	if a.cmd == nil {
-		// Closing a host connection cancels and closes the session there;
-		// the host's other chats keep running.
-		_ = a.stdin.Close()
+		// Wait for the host to mark this chat's sessions closing before
+		// another start can try to load them. Bound the wait for a stuck host.
+		if conn, ok := a.stdin.(*net.UnixConn); ok && conn.SetReadDeadline(time.Now().Add(acpStopExitGrace)) == nil && conn.CloseWrite() == nil {
+			defer conn.Close()
+		} else {
+			_ = a.stdin.Close()
+		}
 		select {
 		case <-a.done:
 			return a.waitBackground(ctx)
@@ -945,8 +957,14 @@ func (a *ACP) wait() {
 	var status string
 	exitCode := 0
 	if a.cmd != nil {
-		_ = killSessionProcess(a.cmd.Process)
-		exitCode = waitExitCode(a.cmd.Wait())
+		exitCtx, cancel := context.WithTimeout(context.Background(), acpSelfExitGrace)
+		if !errors.Is(a.input.err, io.EOF) {
+			// The connection failed or was stopped while the agent still had
+			// its stdout open, so the agent is not exiting by itself.
+			cancel()
+		}
+		exitCode = waitExitCode(reapACPProcess(exitCtx, a.cmd))
+		cancel()
 		status = a.cmd.ProcessState.String()
 	}
 	a.mu.Lock()
@@ -1159,6 +1177,8 @@ func (a *ACP) startPromptLocked(prompt ACPQueuedPrompt, queued bool) error {
 		}
 	}
 	a.cancelling = false
+	// A prompt sent while a self-started turn stops is not itself stopping.
+	a.state.Stopping = false
 	// Status from here on describes this prompt, not an earlier takeover.
 	a.takeoverPending = false
 	a.releaseHeldTextLocked()

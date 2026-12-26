@@ -9,7 +9,7 @@ export const ROBOREV_PR_COMMENT_MARKER = "<!-- roborev-pr-comment -->";
 
 // Job types that produce a review of code. Fix, task, insights, compact, and
 // classify jobs run on the same branch but are not reviews.
-const REVIEW_JOB_TYPES = new Set(["review", "range", "dirty", "synthesis"]);
+export const REVIEW_JOB_TYPES = new Set(["review", "range", "dirty", "synthesis"]);
 
 export type RoborevVerdict = "findings" | "clean" | "running" | "failed" | "unknown";
 export type RoborevReviewState = "current" | "superseded" | "addressed";

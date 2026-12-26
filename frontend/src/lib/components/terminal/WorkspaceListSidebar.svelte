@@ -58,6 +58,7 @@
   import type { QuickAction } from "../../api/types.js";
   import { runQuickActionOnWorkspaces } from "../../stores/bulk-quick-action.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason,
     quickActionKey,
     quickActionTarget,
@@ -70,11 +71,7 @@
   import PullStatusTokens from "../shared/PullStatusTokens.svelte";
   import SidebarTitlePopover from "../sidebar/SidebarTitlePopover.svelte";
   import type { WorkspaceItemIdentity } from "../../workspace-inline.js";
-  import {
-    createRepoLabelFormatter,
-    repoIdentityKey,
-    type RepoLabelIdentity,
-  } from "../../utils/repo-label.js";
+  import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
   import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
@@ -131,6 +128,7 @@
   import { workspaceItemAccent, workspaceItemState, type WorkspaceItemState } from "./workspace-item-state.js";
   import { workspaceHoverDetails } from "./workspace-hover-details.js";
   import { workspacePullStatus } from "./workspace-pull-status.js";
+  import { workspaceGroupKey, workspaceRepoIdentity } from "./workspace-repository.js";
   import { isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
 
   type Workspace = WorkspaceListItem;
@@ -684,6 +682,11 @@
     ),
   );
 
+  // Messages always name the owner, since they appear away from the list.
+  const repoPathFormatter = $derived(
+    createRepoLabelFormatter(workspaces.map(workspaceRepoIdentity), { showOrgNames: true }),
+  );
+
   const showProviderIcons = $derived.by(() => {
     const providers: string[] = [];
     for (const ws of workspaces) {
@@ -762,7 +765,10 @@
 
   function workspaceActionLabel(ws: Workspace): string {
     if (ws.project_id) return [ws.repo_name, ws.project_path, ws.git_head_ref].filter(Boolean).join(" · ");
-    return displayName(ws);
+    const number = itemBubbleNumber(ws);
+    return [repoPathFormatter.format(workspaceRepoIdentity(ws)), number ? `#${number}` : "", displayName(ws)]
+      .filter(Boolean)
+      .join(" ");
   }
 
   function workspaceActionFailure(ws: Workspace, message: string): string {
@@ -834,6 +840,7 @@
       ws.repo_owner,
       ws.repo_name,
       ws.repo?.repo_path,
+      ws.project_path,
       `${ws.repo_owner}/${ws.repo_name}`,
       `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`,
     ];
@@ -1047,20 +1054,6 @@
 
   function shortBranch(ref: string): string {
     return ref.replace(/^refs\/heads\//, "");
-  }
-
-  function workspaceRepoIdentity(ws: Workspace): RepoLabelIdentity {
-    return {
-      provider: ws.repo?.provider ?? "",
-      platformHost: ws.platform_host,
-      owner: ws.repo_owner,
-      name: ws.repo_name,
-      repoPath: ws.repo?.repo_path,
-    };
-  }
-
-  function workspaceGroupKey(ws: Workspace): string {
-    return ws.project_id ? `project:${ws.fleet_host_key ?? "self"}:${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
   }
 
   function workspaceRepoFilterIdentity(ws: Workspace): RepoFilterIdentity {
@@ -2237,7 +2230,7 @@
       {@const agent = quickActionAgentLabel(action)}
       <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
-        {#snippet trailing()}{reason || agent}{/snippet}
+        {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
         {selectedCount === 1
           ? action.label
           : eligible.length === selectedCount

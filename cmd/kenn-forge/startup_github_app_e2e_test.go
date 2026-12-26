@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/cli/providerstartup"
 	appfiles "go.kenn.io/forge/internal/githubapp"
 
 	"github.com/stretchr/testify/assert"
@@ -121,10 +122,10 @@ repository_selection = "all"
 			return tok.Token, tok.ExpiresAt, nil
 		},
 	})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := providerstartup.CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
 
-	key := providerHostKey("github", "github.com")
+	key := providerstartup.HostKey("github", "github.com")
 	require.Contains(sources, key)
 	got, err := sources[key].Token(tokenauth.WithGitHubOwner(t.Context(), "kenn-io"))
 	require.NoError(err)
@@ -167,7 +168,7 @@ repository_selection = "all"
 			return "ghs_kenn", time.Now().Add(time.Hour), nil
 		},
 	})
-	_, err = collectProviderTokenSources(t.Context(), cfg, set)
+	_, err = providerstartup.CollectTokenSources(t.Context(), cfg, set)
 	require.Error(err)
 	assert.ErrorContains(t, err, "owner mariusvniekerk")
 }

@@ -4,7 +4,11 @@
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
   import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
-  import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
+  import {
+    renderDocsMarkdown,
+    renderHighlightedDocsMarkdown,
+    type DocsMarkdownOptions,
+  } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
 
@@ -57,6 +61,23 @@
   // the container is live (see effect below).
   let headings: HeadingEntry[] = $derived(extractHeadings(html));
 
+  // The first paint colors only languages already loaded. Color the rest once
+  // theirs load, inside the `pre` elements on the page: replacing one would
+  // break `{@html}`, which tracks its first and last nodes.
+  $effect(() => {
+    void [html, source]; // a new fence language can leave the HTML the same
+    if (!container?.querySelector("pre > code")) return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.tryPromise(() => renderHighlightedDocsMarkdown(source, options)).pipe(
+          Effect.flatMap((rendered) => Effect.sync(() => colorCode(rendered))),
+        ),
+        { operation: "highlight document code", safeContext: { length: source.length }, onFailure: () => {} },
+      ),
+    );
+    return execution.interrupt;
+  });
+
   $effect(() => {
     void html;
     const scroller = container?.parentElement;
@@ -105,6 +126,20 @@
     );
     return execution.interrupt;
   });
+
+  function colorCode(rendered: string) {
+    if (!container) return;
+    const template = document.createElement("template");
+    template.innerHTML = rendered;
+    const colored = template.content.querySelectorAll("pre > code");
+    container.querySelectorAll("pre > code").forEach((code, index) => {
+      const from = colored[index]?.parentElement;
+      if (!from?.classList.contains("shiki")) return;
+      const block = code.parentElement!;
+      for (const { name, value } of from.attributes) block.setAttribute(name, value);
+      block.replaceChildren(...from.childNodes);
+    });
+  }
 
   function extractHeadings(rawHtml: string): HeadingEntry[] {
     const result: HeadingEntry[] = [];

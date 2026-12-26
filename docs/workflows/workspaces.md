@@ -260,9 +260,27 @@ T3 Code thread, which Forge stops and settles.
 
 ## Attach outside the browser
 
-Workspace and session controls expose tmux attach commands for a full local
-terminal or a remote workspace reached through Fleet. Your browser and terminal
-attach to the same durable session.
+You can open a workspace's tmux sessions in your own terminal. On the machine
+that runs the workspace, list the sessions as the account that runs Forge:
+
+```sh
+tmux -L kenn-forge ls
+```
+
+Each session name starts with `forge-` and the workspace ID, which is the last
+part of the workspace page's address. Attach to a session by its name:
+
+```sh
+tmux -L kenn-forge attach-session -E -t <session>
+```
+
+Your browser and terminal attach to the same durable session. See
+[Workspace terminals and tmux](../configuration.md#workspace-terminals-and-tmux)
+for the `-E` flag and custom tmux commands.
+
+For a workspace that runs in [Rex](../configuration.md#rex-workspaces), open
+**Workspace info** to copy its Rex session name, then open that session in a
+Rex app.
 
 ## Delete or recover a workspace
 

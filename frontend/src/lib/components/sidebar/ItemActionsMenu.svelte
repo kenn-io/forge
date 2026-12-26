@@ -50,6 +50,7 @@
     type MergeMethod,
   } from "../../stores/repo-operations.svelte.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason,
     quickActionKey,
     quickActionTarget,
@@ -695,7 +696,7 @@
         {@const agent = agentLabel(action)}
         <MenuItem disabled={reason !== "" || running} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action)}>
           {#snippet icon()}<ZapIcon size={14} />{/snippet}
-          {#snippet trailing()}{reason || agent}{/snippet}
+          {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
           {multi ? `${countLabel(action.label + " on", items.length)}...` : action.label}
         </MenuItem>
       {/each}

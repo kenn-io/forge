@@ -1,5 +1,9 @@
 import { truncate } from "@kenn-io/kit-ui/utils/time";
 
+// Matches inline code before tags so `Result<Error>` is not taken for one. Code
+// ends at as many backticks as opened it and cannot cross a blank line.
+const codeOrTag = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t\r]*\n)[\s\S])+?(?<!`)\1(?!`)|<\/?[a-z][^>]*>/gi;
+
 // Converts a markdown PR or issue body into a compact plain-text excerpt
 // suitable for a hover preview card. Strips comments, fenced code blocks,
 // images, HTML tags, and markdown formatting while keeping readable prose.
@@ -22,10 +26,11 @@ export function summarizeMarkdownBody(raw: string | null | undefined, maxLength 
     // Unwrap angle-bracket autolinks: <https://...> -> https://...
     .replace(/<(https?:\/\/[^>\s]+)>/gi, "$1")
     // Strip remaining HTML tags.
-    .replace(/<\/?[a-z][^>]*>/gi, " ")
+    .replace(codeOrTag, (match, ticks?: string) => (ticks ? match : " "))
     // Strip block-level prefixes (headings, blockquotes, horizontal rules, list markers, task checkboxes).
     .replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, " ")
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t\r]*$/gim, "")
     .replace(/^[ \t]*(?:>[ \t]*)+/gm, "")
     .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
     // Strip inline code backticks while preserving the identifier.

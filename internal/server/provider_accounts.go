@@ -95,7 +95,7 @@ func (s *Server) gitHubFallbackReadiness(host tokenauth.Key) (ready, rejected bo
 			continue
 		}
 		source, ok := s.tokenSources.Get(key)
-		if !ok {
+		if !ok || source == nil {
 			continue
 		}
 		if source.Descriptor().HasActiveGitHubApp() {

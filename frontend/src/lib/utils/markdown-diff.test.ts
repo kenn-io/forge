@@ -14,8 +14,8 @@ describe("renderMarkdownDiff", () => {
     const html = renderMarkdownDiff("<p>Hello old world</p>", "<p>Hello new world</p>");
 
     expect(html).toContain("<p>");
-    expect(html).toContain("<del>old</del>");
-    expect(html).toContain("<ins>new</ins>");
+    expect(html).toContain('<del class="kit-markdown-diff__mark">old</del>');
+    expect(html).toContain('<ins class="kit-markdown-diff__mark">new</ins>');
     expect(html).toContain("Hello");
     expect(html).toContain("world");
   });
@@ -24,14 +24,14 @@ describe("renderMarkdownDiff", () => {
     const html = renderMarkdownDiff("<h2>Intro</h2>", "<h2>Intro</h2><p>Added note</p>");
 
     expect(html).toContain("<h2>Intro</h2>");
-    expect(html).toContain('<ins class="kit-markdown-diff__block"><p>Added note</p></ins>');
+    expect(html).toContain('<ins class="kit-markdown-diff__mark kit-markdown-diff__block"><p>Added note</p></ins>');
   });
 
   it("renders link target-only changes visibly", () => {
     const html = renderMarkdownDiff('<p><a href="/old">docs</a></p>', '<p><a href="/new">docs</a></p>');
 
-    expect(html).toMatch(/<del><a href="\/old">docs<\/a><\/del>/);
-    expect(html).toMatch(/<ins><a href="\/new">docs<\/a><\/ins>/);
+    expect(html).toMatch(/<del class="kit-markdown-diff__mark"><a href="\/old">docs<\/a><\/del>/);
+    expect(html).toMatch(/<ins class="kit-markdown-diff__mark"><a href="\/new">docs<\/a><\/ins>/);
   });
 
   it("pairs adjacent compatible element changes in order", () => {
@@ -40,10 +40,14 @@ describe("renderMarkdownDiff", () => {
       "<p><em>one</em><strong>two</strong></p>",
     );
 
-    expect(html).toContain("<em><del>alpha</del><ins>one</ins></em>");
-    expect(html).toContain("<strong><del>beta</del><ins>two</ins></strong>");
-    expect(html).not.toContain("<del><em>alpha</em></del>");
-    expect(html).not.toContain("<ins><em>one</em></ins>");
+    expect(html).toContain(
+      '<em><del class="kit-markdown-diff__mark">alpha</del><ins class="kit-markdown-diff__mark">one</ins></em>',
+    );
+    expect(html).toContain(
+      '<strong><del class="kit-markdown-diff__mark">beta</del><ins class="kit-markdown-diff__mark">two</ins></strong>',
+    );
+    expect(html).not.toContain('<del class="kit-markdown-diff__mark"><em>alpha</em></del>');
+    expect(html).not.toContain('<ins class="kit-markdown-diff__mark"><em>one</em></ins>');
   });
 
   it("continues pairing compatible element changes after an incompatible sibling", () => {
@@ -52,12 +56,16 @@ describe("renderMarkdownDiff", () => {
       '<p><a href="/link">link</a><strong>two</strong><code>three</code></p>',
     );
 
-    expect(html).toContain("<del><em>alpha</em></del>");
-    expect(html).toContain('<ins><a href="/link">link</a></ins>');
-    expect(html).toContain("<strong><del>beta</del><ins>two</ins></strong>");
-    expect(html).toContain("<code><del>gamma</del><ins>three</ins></code>");
-    expect(html).not.toContain("<del><strong>beta</strong></del>");
-    expect(html).not.toContain("<ins><strong>two</strong></ins>");
+    expect(html).toContain('<del class="kit-markdown-diff__mark"><em>alpha</em></del>');
+    expect(html).toContain('<ins class="kit-markdown-diff__mark"><a href="/link">link</a></ins>');
+    expect(html).toContain(
+      '<strong><del class="kit-markdown-diff__mark">beta</del><ins class="kit-markdown-diff__mark">two</ins></strong>',
+    );
+    expect(html).toContain(
+      '<code><del class="kit-markdown-diff__mark">gamma</del><ins class="kit-markdown-diff__mark">three</ins></code>',
+    );
+    expect(html).not.toContain('<del class="kit-markdown-diff__mark"><strong>beta</strong></del>');
+    expect(html).not.toContain('<ins class="kit-markdown-diff__mark"><strong>two</strong></ins>');
   });
 
   it("preserves list item structure for inserted and deleted items", () => {
@@ -99,8 +107,12 @@ describe("renderMarkdownDiff", () => {
   it("renders heading level changes visibly", () => {
     const html = renderMarkdownDiff("<h2>Release notes</h2>", "<h3>Release notes</h3>");
 
-    expect(html).toContain('<del class="kit-markdown-diff__block"><h2>Release notes</h2></del>');
-    expect(html).toContain('<ins class="kit-markdown-diff__block"><h3>Release notes</h3></ins>');
+    expect(html).toContain(
+      '<del class="kit-markdown-diff__mark kit-markdown-diff__block"><h2>Release notes</h2></del>',
+    );
+    expect(html).toContain(
+      '<ins class="kit-markdown-diff__mark kit-markdown-diff__block"><h3>Release notes</h3></ins>',
+    );
   });
 
   it("falls back to a coarse visible diff for large comparisons", () => {
@@ -109,17 +121,17 @@ describe("renderMarkdownDiff", () => {
 
     const html = renderMarkdownDiff(before, after);
 
-    expect(html).toContain("<del>old-0");
-    expect(html).toContain("<ins>new-0");
+    expect(html).toContain('<del class="kit-markdown-diff__mark">old-0');
+    expect(html).toContain('<ins class="kit-markdown-diff__mark">new-0');
   });
 
   it("projects split diffs with placeholders to keep changed prose aligned", () => {
     const split = renderMarkdownSplitDiff("<p>Hello old world</p>", "<p>Hello new world</p>");
 
-    expect(split.beforeHtml).toContain("<del>old</del>");
+    expect(split.beforeHtml).toContain('<del class="kit-markdown-diff__mark">old</del>');
     expect(split.beforeHtml).not.toContain("new");
     expect(split.afterHtml).not.toContain("old");
-    expect(split.afterHtml).toContain("<ins>new</ins>");
+    expect(split.afterHtml).toContain('<ins class="kit-markdown-diff__mark">new</ins>');
   });
 
   it("projects split block additions with opposite-side placeholders", () => {
@@ -127,9 +139,11 @@ describe("renderMarkdownDiff", () => {
 
     expect(split.beforeHtml).toContain("<h2>Intro</h2>");
     expect(split.beforeHtml).toContain(
-      '<ins class="kit-markdown-diff__block kit-markdown-diff__placeholder" aria-hidden="true"><p>Added note</p></ins>',
+      '<ins class="kit-markdown-diff__mark kit-markdown-diff__block kit-markdown-diff__placeholder" aria-hidden="true"><p>Added note</p></ins>',
     );
-    expect(split.afterHtml).toContain('<ins class="kit-markdown-diff__block"><p>Added note</p></ins>');
+    expect(split.afterHtml).toContain(
+      '<ins class="kit-markdown-diff__mark kit-markdown-diff__block"><p>Added note</p></ins>',
+    );
   });
 
   it("projects split structural additions with same-structure placeholders", () => {

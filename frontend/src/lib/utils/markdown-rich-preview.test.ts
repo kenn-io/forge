@@ -205,8 +205,8 @@ describe("buildMarkdownRichPreview", () => {
     );
 
     const added = preview.blocks.find((block) => block.newStart === 3);
-    expect(added?.unifiedHtml).toContain('class="kit-markdown-diff__block"');
-    expect(added?.unifiedHtml).not.toContain("<ins>Added</ins>");
+    expect(added?.unifiedHtml).toContain('class="kit-markdown-diff__mark kit-markdown-diff__block"');
+    expect(added?.unifiedHtml).not.toContain('<ins class="kit-markdown-diff__mark">Added</ins>');
     expect(added?.beforeHtml).toContain("kit-markdown-diff__placeholder");
     expect(added?.afterHtml).toContain("Added paragraph with several words");
   });

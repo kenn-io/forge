@@ -91,10 +91,12 @@ const ALLOWED_TAGS = [
   "li",
   "ol",
   "p",
+  "path",
   "pre",
   "span",
   "strong",
   "summary",
+  "svg",
   "table",
   "tbody",
   "td",
@@ -107,6 +109,7 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTR = [
   "alt",
   "class",
+  "d",
   "data-anchor",
   "data-anchor-link",
   "data-doc-link",
@@ -129,6 +132,7 @@ const ALLOWED_ATTR = [
   "data-repo-path",
   "data-wikilink",
   "decoding",
+  "fill",
   "href",
   "id",
   "loading",
@@ -140,6 +144,7 @@ const ALLOWED_ATTR = [
   "tabindex",
   "target",
   "title",
+  "viewBox",
 ];
 
 // The options hold closures and the current path, so each call builds its own
@@ -223,8 +228,10 @@ function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEven
 
 function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
   return (node: Node, data: UponSanitizeElementHookEvent): void => {
-    if (data.tagName !== "img") return;
     if (!(node instanceof Element)) return;
+    // The only drawing Docs shows is the icon kit-ui puts in a note's title.
+    if (data.tagName === "svg" && node.classList.contains("kit-markdown-alert__icon")) return;
+    if (data.tagName !== "svg" && data.tagName !== "img") return;
     if (node.getAttribute("data-doc-image-token") === imageToken) return;
     node.parentNode?.removeChild(node);
   };

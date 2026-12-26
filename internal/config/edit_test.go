@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -133,6 +135,71 @@ platform_repo_id = 0
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestSaveRefusesToUndoEditsItNeverLoaded(t *testing.T) {
+	require := require.New(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	write := func(body string) { require.NoError(os.WriteFile(path, []byte(body), 0o600)) }
+	write("sync_interval = \"5m\"\n")
+	cfg, err := Load(path)
+	require.NoError(err)
+	cfg.AirplaneMode = true
+	require.NoError(cfg.Save(path))
+	cfg.AirplaneMode = false
+	require.NoError(cfg.Save(path), "a save counts as loaded")
+
+	const edited = "sync_interval = \"10m\"\n"
+	write(edited)
+	copied := *cfg
+	cfg.AirplaneMode = true
+	_, unloaded := errors.AsType[*UnloadedEditsError](cfg.Save(path))
+	require.True(unloaded, "the edit was not loaded")
+	candidate, err := Load(path)
+	require.NoError(err)
+	cfg.RejectEdits(candidate, "no token")
+	require.ErrorContains(copied.Save(path), "no token")
+	body, err := os.ReadFile(path)
+	require.NoError(err)
+	require.Equal(edited, string(body))
+
+	other := filepath.Join(t.TempDir(), "other.toml")
+	require.NoError(os.WriteFile(other, []byte(edited), 0o600))
+	require.NoError(cfg.Save(other), "only the file it was loaded from is protected")
+	cfg, err = Load(path)
+	require.NoError(err)
+	cfg.AirplaneMode = true
+	require.NoError(cfg.Save(path))
+}
+
+func TestSaveRefusesToRefillAnEmptiedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("sync_interval = \"10m\"\n"), 0o600))
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	_, unloaded := errors.AsType[*UnloadedEditsError](cfg.Save(path))
+	require.True(t, unloaded)
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Empty(t, body)
+
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, cfg.Save(path), "a missing file has no edits to undo")
+}
+
+func TestSaveReportsMalformedEditsWhenTheEnvironmentOverridesThem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("port = 8091\n"), 0o600))
+	t.Setenv("KENN_FORGE_PORT", "8094")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("port = \"bad\"\n"), 0o600))
+
+	unloaded, ok := errors.AsType[*UnloadedEditsError](cfg.Save(path))
+	require.True(t, ok)
+	require.Contains(t, unloaded.Reason, "port")
 }
 
 func TestSaveStockNomicToGraniteServer(t *testing.T) {

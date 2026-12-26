@@ -410,6 +410,15 @@ func GitCredentialUnavailable(provider, host, repoPath string) huma.StatusError 
 	)
 }
 
+// SaveConfigProblem reports a failed config save. Edits on disk that Forge has
+// not loaded are a conflict that the user can resolve, not a server fault.
+func SaveConfigProblem(err error) huma.StatusError {
+	if _, ok := errors.AsType[*config.UnloadedEditsError](err); ok {
+		return Conflict(CodeConflict, err.Error(), map[string]any{"reason": "config_edits_not_loaded"})
+	}
+	return Internal("save config: " + err.Error())
+}
+
 // problemInternal returns a 500.
 func Internal(detail string) huma.StatusError {
 	return NewProblem(http.StatusInternalServerError, CodeInternalError, detail, nil)

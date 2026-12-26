@@ -4,6 +4,7 @@
   import type { PullRequestSettings as PullRequestSettingsType } from "../../api/types.js";
 
   import { getAppRuntime } from "../../app/runtime-context.js";
+  import { showFlash } from "../../stores/flash.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
   import type { SettingsOwner } from "./settingsOwnership.js";
@@ -41,7 +42,7 @@
           onFailure: (failure) =>
             Effect.sync(() => {
               onUpdate(previous);
-              console.warn("Failed to save pull request settings:", settingsErrorMessage(failure));
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: (settings) =>
             Effect.sync(() => {

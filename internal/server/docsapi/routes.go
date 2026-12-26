@@ -421,7 +421,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	added, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -453,7 +453,7 @@ func (s *Handler) updateDocsFolder(_ context.Context, in *updateDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	renamed, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -484,7 +484,7 @@ func (s *Handler) deleteDocsFolder(_ context.Context, in *docsFolderIDInput) (*d
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	return &docsNoContentOutput{Status: http.StatusNoContent}, nil
 }

@@ -114,7 +114,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
           onFailure: (failure) =>
             Effect.sync(() => {
               onRoborevUpdate(settingsStore.getRoborevSettings());
-              console.warn("Failed to save Roborev settings:", settingsErrorMessage(failure));
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: () => Effect.sync(() => onRoborevUpdate(settingsStore.getRoborevSettings())),
         }),

@@ -5595,11 +5595,15 @@ func (m *Manager) setTmuxStatus(
 
 // tmuxSessionExists runs `tmux has-session` and distinguishes a
 // genuine "session absent" signal from a wrapper/binary failure.
-// tmux reports session-absent by exiting 1 with one of two
+// tmux reports session-absent by exiting 1 with one of these
 // well-known stderr messages:
 //
 //	can't find session: <name>
 //	no server running on <socket>
+//	server exited unexpectedly
+//
+// The last one means the server, which exits with its last session,
+// dropped this check while it was exiting.
 //
 // Stdout and stderr are captured separately so a wrapper that
 // happens to emit those phrases on stdout for unrelated reasons
@@ -5647,6 +5651,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	return strings.Contains(msg, "can't find session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "server exited unexpectedly") ||
 		(strings.Contains(msg, "error connecting to") &&
 			strings.Contains(msg, "No such file or directory"))
 }

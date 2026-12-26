@@ -69,6 +69,7 @@
   import {
     pruneStale,
     readRecents,
+    recentItemState,
     refreshRecents,
     refMatchesItem,
     writeRecent,
@@ -214,10 +215,10 @@
       if (!recents.items.length) return;
       return runtime.runCommand(
         loadRecentItems(recents.items).pipe(
-          Effect.tap((matches) => Effect.sync(() => {
+          Effect.tap((matches) => Effect.sync(() => preserveHighlightAround(() => {
             refreshed = matches;
             recents = refreshRecents(matches);
-          })),
+          }))),
         ),
         { operation: "refresh command palette recents", safeContext: {}, onFailure: () => {} },
       ).interrupt;
@@ -930,8 +931,10 @@
     }
     if ((a.kind === "recent-pr" && b.kind === "recent-pr") || (a.kind === "recent-issue" && b.kind === "recent-issue")) {
       return (
-        itemKey(a.ref.provider, a.ref.platformHost, a.ref.repoPath, a.ref.number) ===
-        itemKey(b.ref.provider, b.ref.platformHost, b.ref.repoPath, b.ref.number)
+        a.ref.provider === b.ref.provider && a.ref.platformHost === b.ref.platformHost && a.ref.number === b.ref.number &&
+        (a.ref.repositoryKey && b.ref.repositoryKey
+          ? sameRepositoryKey(a.ref.repositoryKey, b.ref.repositoryKey)
+          : a.ref.repoPath === b.ref.repoPath)
       );
     }
     return false;
@@ -975,10 +978,9 @@
 
   function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
     const current = recent.kind === "recent-pr" ? refreshed.pulls : refreshed.issues;
-    const match = current.find((item) => refMatchesItem(recent.ref, item));
-    if (match) return match;
     const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
-    return list.find((item) => refMatchesItem(recent.ref, item));
+    const matches = (item: PullRequest | Issue) => refMatchesItem(recent.ref, item);
+    return current.find(matches) ?? list.find(matches);
   }
 
   function recentTitle(recent: RecentResult): string {
@@ -990,11 +992,7 @@
 
   function recentState(recent: RecentResult): string | undefined {
     const loaded = loadedItemFor(recent);
-    if (loaded) {
-      if ("IsDraft" in loaded && loaded.IsDraft) return "draft";
-      if (loaded.State) return loaded.State.toLowerCase();
-    }
-    return recent.state?.toLowerCase();
+    return loaded?.State ? recentItemState(loaded) : recent.state?.toLowerCase();
   }
 
   function primaryBinding(action: Action): KeySpec | null {
@@ -1161,21 +1159,14 @@
       else navigate(href);
       return;
     }
-    if (result.kind === "recent-pr") {
-      writeRecent("pr", result.ref, {
-        title: recentTitle(result),
-        state: recentState(result),
-      });
-      closePalette();
-      openItem(result.ref, secondary);
-      return;
-    }
-    writeRecent("issue", result.ref, {
+    const repo = loadedItemFor(result)?.repo;
+    writeRecent(result.ref.itemType, result.ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
     closePalette();
-    openItem(result.ref, secondary);
+    const ref = repo ? { ...result.ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path } : result.ref;
+    openItem(ref, secondary);
   }
 
   function openSearchByMeaningSettings(): void {

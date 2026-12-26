@@ -99,13 +99,8 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
 
 function uniqueRecents(items: RecentItem[]): RecentItem[] {
   // Selections are newest first. After a rename two paths can resolve to the same row.
-  const seen = new Set<string>();
-  return items.filter(({ kind, ref }) => {
-    const key = dedupeKey(kind, ref);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const keys = items.map(({ kind, ref }) => dedupeKey(kind, ref));
+  return items.filter((_, i) => keys.indexOf(keys[i]!) === i);
 }
 
 export function readRecents(): RecentsState {
@@ -126,6 +121,10 @@ export function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): b
   );
 }
 
+export function recentItemState(item: PullRequest | Issue): string {
+  return item.State === "open" && "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
+}
+
 export function refreshRecents(matches: PaletteItemMatches): RecentsState {
   const state = readRecents();
   for (const recent of state.items) {
@@ -135,7 +134,7 @@ export function refreshRecents(matches: PaletteItemMatches): RecentsState {
     const { owner, name, repo_path: repoPath } = item.repo;
     recent.ref = { ...recent.ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
     recent.title = item.Title;
-    recent.state = "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
+    recent.state = recentItemState(item);
   }
   state.items = uniqueRecents(state.items);
   safeSet(state);

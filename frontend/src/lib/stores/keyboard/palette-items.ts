@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { RecentsState } from "./types.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
-import type { Issue, PullRequest } from "../../api/types.js";
+import type { Issue, IssuesParams, PullRequest, PullsParams } from "../../api/types.js";
 import {
   itemMatchesRepoHint,
   PALETTE_GROUP_CAP,
@@ -56,21 +56,12 @@ function filterByRepoHint<T extends PullRequest | Issue>(rows: T[], repoHint: st
   return rows.filter((row) => itemMatchesRepoHint(row, repoHint));
 }
 
-type ListParams = {
-  numbers?: number[];
-  q?: string;
-  title_contains?: string;
-  repo?: string;
-  state: string;
-  limit?: number;
-};
-
-const listPulls = (params: ListParams) =>
+const listPulls = (params: PullsParams) =>
   executeGeneratedApiRequest("search command palette pull requests", (client, signal) =>
     client.PullRequestsService.listPulls(params, { signal }),
   ).pipe(Effect.map((rows) => rows ?? []));
 
-const listIssues = (params: ListParams) =>
+const listIssues = (params: IssuesParams) =>
   executeGeneratedApiRequest("search command palette issues", (client, signal) =>
     client.IssuesService.listIssues(params, { signal }),
   ).pipe(Effect.map((rows) => rows ?? []));

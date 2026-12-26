@@ -1148,13 +1148,57 @@ describe("Palette", () => {
       ref: { ...ref, name: "old", repoPath: "acme/old" },
       lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
     };
-    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [newest, older] }));
-    const client = makeGeneratedClient({ PullRequestsService: { listPulls: async () => [{ ...pull, repo }] } });
-    render(Palette, { props: { client } });
+    const third = { ...older, ref: { ...older.ref, number: 43 } };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [newest, older, third] }));
+    const response = Promise.withResolvers<PullRequest[]>();
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: () => response.promise } });
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem } });
     openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    response.resolve([
+      { ...pull, repo },
+      { ...pull, repo, Number: 43, Title: "Closed draft", IsDraft: true, State: "closed" },
+    ]);
     await screen.findByText(pull.Title);
     expect(screen.getAllByText(/acme\/widgets #42/)).toHaveLength(1);
-    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([expect.objectContaining(newest)]);
+    expect(screen.getByText(/^closed$/i)).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      expect.objectContaining(newest),
+      expect.objectContaining({ state: "closed" }),
+    ]);
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith({ ...ref, number: 43 });
+  });
+
+  it("opens a renamed issue from the loaded list while the recent lookup is pending", async () => {
+    const issue = mockIssueFixture(7);
+    const repo = { ...issue.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "issue",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "old",
+      name: "tools",
+      repoPath: "old/tools",
+      number: issue.Number,
+    };
+    const recent = { kind: "issue", ref, lastSelectedAt: new Date().toISOString() };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent] }));
+    const client = makeGeneratedClient({ IssuesService: { listIssues: () => new Promise<Issue[]>(() => {}) } });
+    const stores = {
+      pulls: { getPulls: () => [], getSelectedPR: () => null },
+      issues: { getIssues: () => [{ ...issue, repo }], getSelectedIssue: () => null },
+    };
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await fireEvent.click(await screen.findByText("old/tools #7"));
+    expect(onOpenItem).toHaveBeenCalledWith({ ...ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path });
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toHaveLength(1);
   });
 
   it("shows cached title and state for recents even when item lists are unloaded", async () => {

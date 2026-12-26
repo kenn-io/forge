@@ -130,6 +130,8 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   preflight passes (or force skips it), clears activity reports/stop marks,
   and tears down worktree/DB only after runtimes stop. Publish confirmed absence
   before presenter teardown.
+- Delete removes the recorded branch only while the checkout has it out, because
+  its name can be reused (`manager.go::checkedOutRemovalBranches`).
 - T3 Code threads run outside the runtime manager but take its launch
   admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
   (`WaitLaunches`), then stops every recorded thread (T3 Code's Stop, then

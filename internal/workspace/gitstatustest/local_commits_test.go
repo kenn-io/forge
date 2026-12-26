@@ -173,13 +173,11 @@ func TestLocalOnlyCommitsBranchCheckedOutElsewhere(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")
 	commitFiles(t, ws.WorktreePath, "one")
-	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
-	// The folder is gone and its HEAD is on main, so only the branch leads to the commit.
 	require.NoError(t, os.RemoveAll(ws.WorktreePath))
 	assert.Equal(t, 1, f.count(t, false, ws.ID), "the delete would remove the branch")
 
 	other := filepath.Join(t.TempDir(), "other")
-	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+	gitfixture.Run(t, f.repo, "worktree", "add", "--force", other, "agent")
 
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch another checkout has out")
 }
@@ -188,9 +186,8 @@ func TestLocalOnlyCommitsBranchCheckedOutInPrunableWorktree(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")
 	commitFiles(t, ws.WorktreePath, "one")
-	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
 	other := filepath.Join(t.TempDir(), "other")
-	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+	gitfixture.Run(t, f.repo, "worktree", "add", "--force", other, "agent")
 	require.NoError(t, os.RemoveAll(other))
 
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch a prunable checkout has out")

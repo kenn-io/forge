@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/forge/platform"
 	managed "go.kenn.io/kit/git/managed"
 	gitremote "go.kenn.io/kit/git/remote"
+	gitworktree "go.kenn.io/kit/git/worktree"
 	"go.kenn.io/kwt/worktree"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -3964,7 +3965,10 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 	}
 
 	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
-		branches := workspaceRemovalBranches(ws, ws.WorkspaceBranch)
+		branches, err := checkedOutRemovalBranches(ctx, gitDir, ws)
+		if err != nil {
+			return err
+		}
 		if keepCommits {
 			keepBranch, err := m.keepBranchOnDelete(ctx, gitDir, ws)
 			if err != nil {
@@ -4048,6 +4052,36 @@ func workspaceRemovalBranches(ws *Workspace, branch string) []managed.BranchRemo
 		removals = append(removals, managed.BranchRemoval{Name: name, Force: true})
 	}
 	return removals
+}
+
+// checkedOutRemovalBranches returns the branches that deleting ws removes. The
+// name alone does not show that a branch is the one Forge made: the user can
+// rename or delete that branch and use the name again. So a branch goes only
+// while the workspace has it checked out, which Git records even when the
+// checkout folder is gone.
+func checkedOutRemovalBranches(
+	ctx context.Context, repository string, ws *Workspace,
+) ([]managed.BranchRemoval, error) {
+	path, err := canonicalWorktreeListPath(ws.WorktreePath)
+	if err != nil {
+		return nil, err
+	}
+	list, err := worktreegit.Output(ctx, repository, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("list worktrees: %w", err)
+	}
+	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
+		entryPath, err := canonicalWorktreeListPath(entry.Path)
+		if err != nil {
+			return nil, err
+		}
+		if entryPath == path {
+			return slices.DeleteFunc(workspaceRemovalBranches(ws, ws.WorkspaceBranch), func(branch managed.BranchRemoval) bool {
+				return branch.Name != entry.Branch
+			}), nil
+		}
+	}
+	return nil, nil
 }
 
 func quarantineOrphanedWorkspacePath(

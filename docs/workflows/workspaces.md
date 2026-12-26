@@ -302,6 +302,10 @@ confirm, and each row shows **Deleting workspace** until its delete finishes.
 Bulk deletion never forces, so workspaces with uncommitted changes stay. When
 it finishes, Forge names each workspace it could not delete and why.
 
+Forge deletes the branch it made for a workspace only while the workspace has
+that branch checked out. If you switched to another branch or renamed the one
+Forge made, all of them stay, including a new branch that reuses the old name.
+
 If issue workspace creation finds the expected directory already present, Forge
 can recover it after verifying that it belongs to the managed repository. A
 mismatched repository or branch stays untouched and needs manual attention.

@@ -177,7 +177,7 @@
       />
     {/snippet}
     {#if rowState && (rowState.kind === "on" || status?.repairable)}
-      <div class="status-row" class:beside-turn-on={canTurnOn}>
+      <div class="status-row" class:beside-turn-on={canTurnOn && (shownBytes > 0 || status?.state !== "unavailable")}>
         {@render row(rowState)}
         {@render turnOffButton()}
       </div>

@@ -1333,7 +1333,7 @@
         {:else}
           {#if semanticNotice}
             <div class="palette-group">
-              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} Showing keyword results.</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {flatResults.length > 0 ? "Showing keyword results." : "No keyword results."}</div>
             </div>
           {/if}
           {#each sections as section (section.id)}

@@ -571,9 +571,9 @@ describe("Palette", () => {
   });
 
   it.each([
-    ["matches", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }]],
-    ["none", []],
-  ])("Meaning mode shows keyword results (%s) and why while the model is missing", async (_name, pulls) => {
+    ["matches", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
+    ["none", [], "No keyword results."],
+  ])("Meaning mode shows keyword results (%s) and why while the model is missing", async (_name, pulls, outcome) => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const detail = "The search by meaning model was missing, so Forge is downloading it again.";
     const missing = new GeneratedProblemResponse(
@@ -602,7 +602,7 @@ describe("Palette", () => {
       target: { value: "flaky ci" },
     });
 
-    const notice = await screen.findByText(`${detail} Showing keyword results.`);
+    const notice = await screen.findByText(`${detail} ${outcome}`);
     expect(listPulls).toHaveBeenLastCalledWith(
       { q: "flaky ci", state: "all", limit: 10 },
       { signal: expect.any(AbortSignal) },

@@ -70,4 +70,12 @@ describe("SearchByMeaningSettings Turn off layout (browser)", () => {
       expect(buttonBox.right).toBeLessThanOrEqual(outer.right + 0.5);
     });
   });
+
+  it.each([0, 1_000_000])("keeps Try again level with Turn off with %d bytes to download", async (bytes) => {
+    await page.viewport(1280, 800);
+    const { button } = await renderState({ state: "unavailable", repairable: true, download_bytes: bytes });
+    const tryAgain = page.getByRole("button", { name: "Try again" }).element();
+
+    expect(tryAgain.getBoundingClientRect().top).toBeCloseTo(button.getBoundingClientRect().top, 0);
+  });
 });

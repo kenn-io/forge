@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -227,7 +226,6 @@ func (m *Manager) localOnlyRepositoryCommits(
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
-	roots := slices.Collect(maps.Keys(checkouts))
 	var tips, held []string
 	if pullHead != "" {
 		held = append(held, pullHead)
@@ -242,17 +240,18 @@ func (m *Manager) localOnlyRepositoryCommits(
 			return nil, err
 		}
 		// A checkout inside one that goes away holds nothing either.
-		if entry.Detached && !entry.Prunable && slices.ContainsFunc(roots, func(root string) bool {
-			_, ok := nestedPath(root, path)
-			return ok
-		}) {
-			tips = append(tips, entry.Head)
-			continue
+		inside := func(roots map[string]bool) bool {
+			for root := range roots {
+				if _, ok := nestedPath(root, path); ok {
+					return entry.Detached && !entry.Prunable
+				}
+			}
+			return false
 		}
 		switch {
-		case checkouts[path]:
+		case checkouts[path] || inside(checkouts):
 			tips = append(tips, entry.Head)
-		case leaving[path]:
+		case leaving[path] || inside(leaving):
 		// Git keeps a branch that another checkout has out.
 		case !entry.Prunable || entry.Branch != "":
 			held = append(held, entry.Head)

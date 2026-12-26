@@ -330,6 +330,21 @@
     margin-top: 4px;
   }
 
+  .doc-markdown :global(li input) {
+    margin: 0 7px 0 0;
+    vertical-align: -0.1em;
+  }
+
+  /* The checkbox of a task takes the place of its bullet. A numbered task keeps its number. */
+  .doc-markdown :global(ul > li:has(> input:first-child, > p:first-child > input:first-child)) {
+    list-style: none;
+  }
+
+  .doc-markdown :global(ul > li > input:first-child),
+  .doc-markdown :global(ul > li > p:first-child > input:first-child) {
+    margin-left: -20px;
+  }
+
   .doc-markdown :global(a) {
     color: var(--accent-blue);
     text-decoration: none;

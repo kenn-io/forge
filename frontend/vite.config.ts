@@ -292,7 +292,11 @@ const browserTestProject = defineProject(async () => {
           // (T3CodeFrameHost.browser.svelte.ts). A thread named "held-..."
           // loads only once the page requests the release path.
           const heldT3CodePages: (() => void)[] = [];
+          // Wrapper focus does not mean the browser has sent the iframe request.
+          // Keep an early release until that request reaches this server.
+          let releaseNextT3CodePage = false;
           server.middlewares.use("/__browser-test/t3code-release", (_req, res) => {
+            if (heldT3CodePages.length === 0) releaseNextT3CodePage = true;
             for (const send of heldT3CodePages.splice(0)) send();
             res.end();
           });
@@ -305,8 +309,12 @@ const browserTestProject = defineProject(async () => {
                   "</script>",
               );
             };
-            if (req.url?.includes("/held-")) heldT3CodePages.push(send);
-            else send();
+            if (req.url?.includes("/held-")) {
+              if (releaseNextT3CodePage) {
+                releaseNextT3CodePage = false;
+                send();
+              } else heldT3CodePages.push(send);
+            } else send();
           });
         },
       },

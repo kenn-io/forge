@@ -124,7 +124,9 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   commits made during shutdown are refused the same way and leave
   `deletion_failed`, and a branch that moved is never deleted. Persist deletion
   intent before destructive work (`creating` -> `error`, `deleting` ->
-  `deletion_failed` on restart). Use conditional status transitions so pruning never overwrites
+  `deletion_failed` on restart). While a workspace is `deleting`, commit checks
+  for other workspaces treat it as gone, so a refused or failed deletion must
+  leave that status. Use conditional status transitions so pruning never overwrites
   `deleting`.
 - Dirty and commit checks cover the repository's other worktrees inside the
   checkout, because its own `git status` omits those in ignored folders

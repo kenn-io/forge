@@ -194,6 +194,12 @@ describe("T3CodeFrameHost", () => {
     await vi.waitFor(() => expect(navigations(frame).at(-1)).toBe("/env-local/thread-a"), WAIT);
   });
 
+  it("releases the test page even when release arrives before its request", async () => {
+    await fetch("/__browser-test/t3code-release");
+    const response = await fetch(`${BASE_PATH}api/t3code/env-local/held-release-first`);
+    expect(await response.text()).toContain('data-forge-t3-embed="1"');
+  });
+
   it("puts Focus Terminal's keyboard focus in the shared frame", async () => {
     mountT3Session(threadA, "thread-a");
     mountPool();

@@ -3164,6 +3164,11 @@ components:
           type: string
         message:
           type: string
+        reviewed_commits:
+          description: Unpushed commits from the preview that may be pushed too
+          items:
+            type: string
+          type: array
       type: object
     DocsReadFileOutputBody:
       additionalProperties: false
@@ -4355,11 +4360,16 @@ components:
           type: boolean
         suggested_message:
           type: string
+        unpushed_commits:
+          items:
+            $ref: "#/components/schemas/UnpushedCommit"
+          type: array
         upstream:
           type: string
       required:
         - is_repo
         - changes
+        - unpushed_commits
         - ignored_non_markdown_count
       type: object
     GitHubRepositoryIDRequest:
@@ -12365,6 +12375,17 @@ components:
       required:
         - workspace
         - reason
+      type: object
+    UnpushedCommit:
+      additionalProperties: false
+      properties:
+        commit:
+          type: string
+        subject:
+          type: string
+      required:
+        - commit
+        - subject
       type: object
     UntrackedOpenInputBody:
       additionalProperties: false

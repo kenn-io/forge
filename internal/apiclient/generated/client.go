@@ -73076,6 +73076,9 @@ type DocsGitPublishInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
 	Message *string `json:"message,omitempty"`
+
+	// ReviewedCommits Unpushed commits from the preview that may be pushed too
+	ReviewedCommits []string `json:"reviewed_commits,omitempty"`
 }
 
 type DocsReadFileOutputBody struct {
@@ -73532,13 +73535,14 @@ type GitAccessProblem struct {
 
 type GitChangesResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                  *string         `json:"$schema,omitempty"`
-	Branch                  *string         `json:"branch,omitempty"`
-	Changes                 []PublishChange `json:"changes"`
-	IgnoredNonMarkdownCount int64           `json:"ignored_non_markdown_count"`
-	IsRepo                  bool            `json:"is_repo"`
-	SuggestedMessage        *string         `json:"suggested_message,omitempty"`
-	Upstream                *string         `json:"upstream,omitempty"`
+	Schema                  *string          `json:"$schema,omitempty"`
+	Branch                  *string          `json:"branch,omitempty"`
+	Changes                 []PublishChange  `json:"changes"`
+	IgnoredNonMarkdownCount int64            `json:"ignored_non_markdown_count"`
+	IsRepo                  bool             `json:"is_repo"`
+	SuggestedMessage        *string          `json:"suggested_message,omitempty"`
+	UnpushedCommits         []UnpushedCommit `json:"unpushed_commits"`
+	Upstream                *string          `json:"upstream,omitempty"`
 }
 
 type GitHubRepositoryIDRequest struct {
@@ -76755,6 +76759,11 @@ type TurnOnSearchByMeaningInputBody struct {
 type UnpreparedWorkspace struct {
 	Reason    string    `json:"reason"`
 	Workspace Workspace `json:"workspace"`
+}
+
+type UnpushedCommit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
 }
 
 type UntrackedOpenInputBody struct {

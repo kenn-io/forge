@@ -62,6 +62,10 @@ filesystem operations, search, and git pull/publish behavior.
 - Publish stages markdown changes only. Unrelated or partial stages, conflicts,
   and missing upstreams block before commit; a rejected push can leave a local
   commit for recovery.
+- Publish pushes only commits the caller names from the preview plus its own. It
+  checks before committing, checks the resulting commit again, and pushes that
+  object ID, never `HEAD`
+  (`internal/docs/git_publish.go::Registry.assertCommitsReviewed`).
 - Push the branch's configured upstream; repository-wide `push.default` or
   `remote.pushDefault` must not redirect publication.
 - Pull is an explicit trusted action: it skips config and attribute gates and

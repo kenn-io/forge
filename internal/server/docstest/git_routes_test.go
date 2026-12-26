@@ -194,6 +194,55 @@ func TestDocsGitPublishEndpointHappyPath(t *testing.T) {
 	assert.Equal("new.md", body.Files[0].Path)
 }
 
+func TestDocsGitPublishEndpointPushesOnlyPreviewedCommits(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	repo := gitfixture.NewRepository(t, true)
+	commit := func(path, subject string) string {
+		repo.Write(t, path, "private\n")
+		repo.Stage(t, path)
+		gitfixture.Run(t, repo.Dir, "commit", "-m", subject)
+		return gitfixture.SHA(t, repo.Dir, "HEAD")
+	}
+	first := commit("private.txt", "add private notes")
+	repo.Write(t, "note.md", "# note\n")
+	remoteBefore := gitfixture.SHA(t, repo.Remote, "main")
+	srv := setupDocsGitRouteServer(t, repo.Dir)
+	preview := func() []any {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/docs/folders/f/git/changes", nil)
+		require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+		var body map[string]any
+		require.NoError(json.NewDecoder(rr.Body).Decode(&body))
+		commits, _ := body["unpushed_commits"].([]any)
+		return commits
+	}
+	publish := func(reviewed ...string) *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders/f/git/publish", map[string]any{
+			"message": "docs: x", "reviewed_commits": reviewed,
+		})
+	}
+	assert.Equal([]any{map[string]any{"commit": first, "subject": "add private notes"}}, preview())
+
+	// Another program commits while the preview is open.
+	second := commit("more.txt", "add more")
+	refused := publish(first)
+	require.Equal(http.StatusConflict, refused.Code, refused.Body.String())
+	var problem httpapi.ProblemError
+	require.NoError(json.NewDecoder(refused.Body).Decode(&problem))
+	assert.Equal(httpapi.CodeConflict, problem.Code)
+	assert.Equal("unreviewedCommits", problem.Details["reason"])
+	assert.Equal(second, gitfixture.SHA(t, repo.Dir, "HEAD"))
+	assert.Equal(remoteBefore, gitfixture.SHA(t, repo.Remote, "main"))
+	assert.Equal("?? note.md", strings.TrimSpace(string(gitfixture.Run(t, repo.Dir, "status", "--porcelain"))))
+
+	assert.Len(preview(), 2)
+	published := publish(first, second)
+	require.Equal(http.StatusOK, published.Code, published.Body.String())
+	assert.Equal(second, gitfixture.SHA(t, repo.Remote, "main^"))
+	assert.Empty(preview())
+}
+
 func TestDocsGitPublishEndpointAcceptsLargeMessageBelowRouteLimit(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
@@ -616,11 +665,13 @@ func TestDocsGitPublishEndpointRejectsConcurrentInFlightPublish(t *testing.T) {
 	require.NoError(json.NewDecoder(firstRR.Body).Decode(&firstProblem))
 	assert.Equal("pushFailedAfterCommit", firstProblem.Details["reason"])
 
-	// With the lock released and a working remote, a fresh publish succeeds.
+	// With the lock released and a working remote, a fresh publish succeeds
+	// and also pushes the commit the failed one left behind.
 	gitfixture.Run(t, repo.Dir, "remote", "set-url", "origin", repo.Remote)
 	repo.Write(t, "after.md", "# after\n")
 	afterRR := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/docs/folders/f/git/publish", generated.PublishDocsGitBody{
-		Message: new("docs: after"),
+		Message:         new("docs: after"),
+		ReviewedCommits: []string{gitfixture.SHA(t, repo.Dir, "HEAD")},
 	})
 
 	assert.Equal(http.StatusOK, afterRR.Code, afterRR.Body.String())

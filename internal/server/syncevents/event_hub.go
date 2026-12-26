@@ -18,8 +18,17 @@ const DefaultSSEBufferSize = 256
 // through Broadcast. The event only tells clients to re-read their
 // visible lists, so a burst of detail syncs or relay refreshes needs one
 // event, not one per job. Two seconds collapses such bursts while staying
-// below the browser's own refresh floor, so it adds no visible latency.
+// below the browser's own refresh floor, so it adds no visible latency. An
+// ItemChange is not held.
 const DataChangedInterval = 2 * time.Second
+
+// ItemChange is the data_changed payload for a change to one pull request or
+// issue that the provider just announced. The hub sends it at once and the
+// browser refreshes without its usual wait, because the new state is already
+// stored and only a delay would keep it off screen.
+type ItemChange struct {
+	Immediate bool `json:"immediate"`
+}
 
 // Event represents an SSE event to broadcast.
 type Event struct {
@@ -180,7 +189,7 @@ func (h *EventHub) unsubscribe(id uint64) {
 // data_changed is coalesced: at most one is sent per DataChangedInterval.
 // The first after a quiet interval is sent at once; later ones inside the
 // interval collapse into one sent when it ends, and Broadcast returns 0 for
-// them because no ID is assigned yet.
+// them because no ID is assigned yet. An ItemChange is always sent at once.
 func (h *EventHub) Broadcast(event Event) uint64 {
 	if event.Type == "data_changed" {
 		return h.broadcastDataChanged(event)
@@ -208,6 +217,9 @@ func (h *EventHub) BroadcastBuildAtLeast(floor uint64, build func(uint64) Event)
 func (h *EventHub) broadcastDataChanged(event Event) uint64 {
 	h.Mu.Lock()
 	defer h.Mu.Unlock()
+	if change, ok := event.Data.(ItemChange); ok && change.Immediate {
+		return h.broadcastLocked(0, func(uint64) Event { return event })
+	}
 	if h.dataChangedOpen {
 		h.dataChangedPending = true
 		if changes, ok := event.Data.(RepositoryChanges); ok && len(changes.Repositories) > 0 {

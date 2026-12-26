@@ -26,6 +26,11 @@ export class ConfigChangedEvent extends Schema.Class<ConfigChangedEvent>("Config
   restart_required: Schema.Boolean,
 }) {}
 
+class DataChangedEvent extends Schema.Class<DataChangedEvent>("DataChangedEvent")({
+  // True when one stored item changed and lists should refresh without waiting.
+  immediate: Schema.optionalKey(Schema.Boolean),
+}) {}
+
 const providerItemFields = {
   provider: Schema.String,
   platform_host: Schema.String,
@@ -229,7 +234,7 @@ export class ReconnectStaleEvent extends Schema.Class<ReconnectStaleEvent>("Reco
 }) {}
 
 export type ProviderEvent =
-  | { readonly type: "data_changed" }
+  | { readonly type: "data_changed"; readonly immediate?: boolean }
   | { readonly type: "sync_status"; readonly payload: SyncStatusEvent }
   | {
       readonly type: "hub_connection_changed";
@@ -410,10 +415,12 @@ const decodeProviderEvent = Effect.fn("ProviderEvents.decodeFrame")(function* (f
   const payload = yield* parseFrameData(frame);
   switch (frame.type) {
     case "data_changed":
-      yield* Schema.decodeUnknownEffect(Schema.Struct({}))(payload).pipe(
-        Effect.mapError((cause) => invalidFrame(frame, cause)),
-      );
-      return { type: "data_changed" } satisfies ProviderEvent;
+      return {
+        type: "data_changed",
+        ...(yield* Schema.decodeUnknownEffect(DataChangedEvent)(payload).pipe(
+          Effect.mapError((cause) => invalidFrame(frame, cause)),
+        )),
+      } satisfies ProviderEvent;
     case "sync_status":
       return {
         type: "sync_status",
@@ -617,8 +624,13 @@ const providerEventSourceStream = (url: string) =>
 // list, so refresh at most once per interval. The interval matches the visible
 // list poll (`app-stores.svelte.ts::listAgentStatusPolling`), so it bounds how
 // stale a list can look after a change without adding reads beyond that cadence.
-// The first hint after a quiet interval still refreshes at once.
+// The first hint after a quiet interval still refreshes at once, and so does an
+// immediate hint: it names a change to one item that is already stored.
 export const DATA_CHANGED_REFRESH_INTERVAL = Duration.seconds(5);
+
+// How many refreshes may skip the wait in a row. One more is earned back per
+// interval, so a stream of item changes at most doubles the ordinary reads.
+const EARLY_REFRESH_BURST = 4;
 
 const dataChangedEvent: ProviderEvent = { type: "data_changed" };
 
@@ -639,6 +651,11 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
   const lease = yield* checkpoint.acquire;
   // Program-scoped so reconnect replays cannot bypass the refresh interval.
   const nextDataChangedRefreshAt = yield* Ref.make(0);
+  // When every early refresh used so far is earned back.
+  const earlyRefreshesRestoredAt = yield* Ref.make(0);
+  // A failed refresh reconnects and replays its hint. While true, an immediate
+  // hint waits like any other, so an outage is not met with constant retries.
+  const refreshFailed = yield* Ref.make(false);
   yield* notifyState(options.onState, "connecting");
 
   const runConsequence = (event: ProviderEvent) =>
@@ -657,21 +674,38 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
   // Runs one coalesced data_changed refresh per wake, no sooner than the
   // interval after the previous one. A retryable failure fails the connection,
   // which reconnects from the held checkpoint and replays the hint.
-  const refreshDataChanged = (ack: Ref.Ref<ConnectionAcknowledgement>, wake: Queue.Queue<void>) =>
+  const refreshDataChanged = (
+    ack: Ref.Ref<ConnectionAcknowledgement>,
+    wake: Queue.Queue<void>,
+    immediate: Queue.Queue<void>,
+  ) =>
     Effect.forever(
       Effect.gen(function* () {
         yield* Queue.take(wake);
-        const wait = (yield* Ref.get(nextDataChangedRefreshAt)) - (yield* Clock.currentTimeMillis);
-        if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
+        const interval = Duration.toMillis(DATA_CHANGED_REFRESH_INTERVAL);
+        const refreshAt = yield* Ref.get(nextDataChangedRefreshAt);
+        const earlyAt = (yield* Ref.get(earlyRefreshesRestoredAt)) - (EARLY_REFRESH_BURST - 1) * interval;
+        const sleepUntil = (time: number) =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Duration.millis(Math.max(0, time - now))));
+        const now = yield* Clock.currentTimeMillis;
+        if (now < refreshAt) {
+          const early = Queue.take(immediate).pipe(Effect.andThen(sleepUntil(earlyAt)), Effect.as(true));
+          const ordinary = sleepUntil(refreshAt).pipe(Effect.as(false));
+          if (yield* (yield* Ref.get(refreshFailed)) ? ordinary : Effect.raceFirst(ordinary, early)) {
+            const usedAt = yield* Clock.currentTimeMillis;
+            yield* Ref.update(earlyRefreshesRestoredAt, (restoredAt) => Math.max(restoredAt, usedAt) + interval);
+          }
+        }
+        // The refresh below covers every immediate hint so far, so none may cut a later wait short.
+        yield* Queue.clear(immediate);
         // Hints that arrived during the wait queue another wake, but the
         // refresh below already covers them, so that wake finds nothing held.
         const covered = yield* Ref.get(ack);
         if (!covered.held) return;
-        yield* Ref.set(
-          nextDataChangedRefreshAt,
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(DATA_CHANGED_REFRESH_INTERVAL),
-        );
+        yield* Ref.set(nextDataChangedRefreshAt, (yield* Clock.currentTimeMillis) + interval);
+        yield* Ref.set(refreshFailed, true);
         yield* runConsequence(dataChangedEvent);
+        yield* Ref.set(refreshFailed, false);
         const accepted = yield* Ref.modify(ack, (current): [string, ConnectionAcknowledgement] =>
           current.hints === covered.hints ? [current.latest, { ...current, held: false }] : [covered.latest, current],
         );
@@ -686,6 +720,7 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
       const url = resumeURL(options.url, cursor);
       const ack = yield* Ref.make<ConnectionAcknowledgement>({ latest: "", held: false, hints: 0 });
       const wake = yield* Queue.dropping<void>(1);
+      const immediate = yield* Queue.dropping<void>(1);
       const readStream = Stream.runForEach(providerEventSourceStream(url), (signal) => {
         if (signal._tag === "Open") {
           return Effect.sync(() => {
@@ -712,6 +747,7 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
               held: true,
               hints: current.hints + 1,
             }));
+            if (event.immediate === true) yield* Queue.offer(immediate, undefined);
             yield* Queue.offer(wake, undefined);
             return;
           }
@@ -725,7 +761,7 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
           }
         });
       });
-      yield* Effect.raceFirst(readStream, refreshDataChanged(ack, wake));
+      yield* Effect.raceFirst(readStream, refreshDataChanged(ack, wake, immediate));
     });
     return connectOnce.pipe(
       Effect.tapError((failure) =>

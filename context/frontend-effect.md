@@ -85,6 +85,9 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
   across owner handoffs; transient failures reconnect visibly under capped backoff,
   decode failures stop visibly until an explicit reconnect.
 - `data_changed` is a coalesced hint: one refresh at most every 5 seconds, the first at once.
+  `immediate: true` marks one changed pull request or issue and refreshes without the wait,
+  except after a failed refresh. Only four in a row skip it, and one more is earned back per
+  interval, so a busy minute at most doubles the ordinary reads.
   The checkpoint stays before the oldest hint no finished refresh covers, so a lost refresh
   replays on reconnect (`frontend/src/lib/stores/provider-events-workflow.ts::DATA_CHANGED_REFRESH_INTERVAL`).
 - The workspace item search reads only when used; provider events mark it stale. Sync-complete

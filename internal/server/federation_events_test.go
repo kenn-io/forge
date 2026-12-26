@@ -172,6 +172,23 @@ func TestHubEventReceiveAssignsFreshLocalIDs(t *testing.T) {
 	})
 }
 
+func TestHubItemChangesAreNotHeldBackByTheSpoke(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	server := newTestServer(t)
+	stream, _ := server.Hub().Subscribe(t.Context(), false)
+
+	for _, data := range []string{`{}`, `{}`, `{"immediate":true}`} {
+		require.NoError(server.syncevents.ReceiveHubEvent(t.Context(), providerplane.Event{
+			ID: 40, Type: "data_changed", Data: []byte(data),
+		}))
+	}
+
+	require.Len(stream, 2, "the second plain hint waits; the item change is sent at once")
+	<-stream
+	require.Equal(syncevents.ItemChange{Immediate: true}, (<-stream).Event.Data)
+}
+
 func TestHubEventsStopWhileFleetIsDisabled(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	server := newTestServer(t)

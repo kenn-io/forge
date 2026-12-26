@@ -19,8 +19,10 @@ import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
 import { itemReferenceAnchorAttributes, parseProviderItemURL } from "../../utils/item-reference.js";
 import {
+  isAssetRef,
   joinFolderPath,
   parseWikilink,
+  resolveImageEmbed,
   resolveRelativeDocPath,
   resolveWikilink,
   type FolderIndex,
@@ -281,7 +283,8 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
         if (isExternal(parsed.target) || !isAssetRef(parsed.target)) {
           return escapeHtml(parsed.alias ?? parsed.target);
         }
-        const src = options.buildBlobURL(options.folderID, parsed.target);
+        const path = resolveImageEmbed(parsed.target, options.currentDocPath, options.index.images);
+        const src = options.buildBlobURL(options.folderID, path ?? parsed.target);
         const alt = escapeHtml(parsed.alias ?? parsed.target);
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">`;
       }
@@ -601,10 +604,6 @@ function normalizeURIForScheme(href: string): string {
 
 function cleanURIForScheme(href: string): string {
   return href.replace(/[\t\n\r]/g, "").trim();
-}
-
-function isAssetRef(href: string): boolean {
-  return /\.(png|jpe?g|gif|webp)$/i.test(href);
 }
 
 function stripLeadingSlash(href: string): string {

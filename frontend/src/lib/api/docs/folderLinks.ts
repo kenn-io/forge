@@ -27,6 +27,12 @@ export type WikilinkResolution =
 export interface FolderIndex {
   byPath: Map<string, string>; // normalized path → canonical rel_path
   byBasename: Map<string, string[]>; // basename (no ext) → matching rel_paths
+  images: ImageIndex;
+}
+
+export interface ImageIndex {
+  byPath: Map<string, string>; // path as written and normalized → canonical rel_path
+  byName: Map<string, string>; // normalized file name → first matching rel_path
 }
 
 const MD_EXT = /\.(md|markdown)$/i;
@@ -34,9 +40,9 @@ const MD_EXT = /\.(md|markdown)$/i;
 export function buildFolderIndex(tree: TreeNode | null): FolderIndex {
   const byPath = new Map<string, string>();
   const byBasename = new Map<string, string[]>();
-  if (!tree) return { byPath, byBasename };
-  walk(tree);
-  return { byPath, byBasename };
+  const images = buildImageIndex(tree?.images ?? []);
+  if (tree) walk(tree);
+  return { byPath, byBasename, images };
 
   function walk(node: TreeNode) {
     if (!node.is_dir && MD_EXT.test(node.name)) {
@@ -53,6 +59,33 @@ export function buildFolderIndex(tree: TreeNode | null): FolderIndex {
     }
     for (const child of node.children ?? []) walk(child);
   }
+}
+
+export function isAssetRef(path: string): boolean {
+  return /\.(png|jpe?g|gif|webp)$/i.test(path);
+}
+
+export function buildImageIndex(paths: readonly string[]): ImageIndex {
+  const byPath = new Map<string, string>();
+  const byName = new Map<string, string>();
+  for (const path of paths) {
+    const lowerPath = path.toLowerCase();
+    // chart.png and Chart.png can both exist, so an exact name wins.
+    if (!byPath.has(lowerPath)) byPath.set(lowerPath, path);
+    byPath.set(path, path);
+    const name = lowerPath.slice(lowerPath.lastIndexOf("/") + 1);
+    if (!byName.has(name)) byName.set(name, path);
+  }
+  return { byPath, byName };
+}
+
+// Resolve ![[image.png]]: next to the note, then from the folder root, then
+// for a bare name the first image anywhere in the folder.
+export function resolveImageEmbed(target: string, currentPath: string, images: ImageIndex): string | null {
+  const find = (path: string) => images.byPath.get(path) ?? images.byPath.get(path.toLowerCase());
+  const beside = joinFolderPath(currentPath, target);
+  const found = (beside === null ? undefined : find(beside)) ?? find(target);
+  return found ?? (target.includes("/") ? null : (images.byName.get(target.toLowerCase()) ?? null));
 }
 
 export function parseWikilink(inner: string): WikilinkTarget {

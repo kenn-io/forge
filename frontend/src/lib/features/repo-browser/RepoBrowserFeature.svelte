@@ -24,7 +24,7 @@
   import PierreFileContents from "./PierreFileContents.svelte";
   import { apiBaseURL } from "../../api/runtime.js";
   import { getGetRepoBrowserAssetOnHostUrl, getGetRepoBrowserAssetUrl } from "../../api/generated/repositories/repositories.js";
-  import type { FolderIndex } from "../../api/docs/folderLinks";
+  import { buildImageIndex, isAssetRef, type FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
   import { chooseRepoBrowserInitialPath } from "../../utils/repo-browser-path.js";
@@ -581,7 +581,8 @@
       const base = lowerPath.split("/").at(-1)?.replace(/\.(md|mdx)$/i, "") ?? lowerPath;
       byBasename.set(base, [...(byBasename.get(base) ?? []), file.path]);
     }
-    return { byPath, byBasename };
+    const images = files.map((file) => file.path).filter((path) => !path.includes("\0") && isAssetRef(path));
+    return { byPath, byBasename, images: buildImageIndex(images) };
   }
 
   function markdownOptions(path: string) {

@@ -74812,12 +74812,13 @@ type NeutralSnapshot struct {
 
 type Node struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema   *string `json:"$schema,omitempty"`
-	Children []Node  `json:"children,omitempty"`
-	IsDir    bool    `json:"is_dir"`
-	Name     string  `json:"name"`
-	RelPath  string  `json:"rel_path"`
-	Size     *int64  `json:"size,omitempty"`
+	Schema   *string  `json:"$schema,omitempty"`
+	Children []Node   `json:"children,omitempty"`
+	Images   []string `json:"images,omitempty"`
+	IsDir    bool     `json:"is_dir"`
+	Name     string   `json:"name"`
+	RelPath  string   `json:"rel_path"`
+	Size     *int64   `json:"size,omitempty"`
 }
 
 type NotificationBulkFailure struct {

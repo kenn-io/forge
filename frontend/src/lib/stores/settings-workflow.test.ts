@@ -1324,6 +1324,35 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  it.effect("confirms a GitHub pattern the server saved in lower case after its response is lost", () =>
+    Effect.gen(function* () {
+      const configured = makeSettings([
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "lib-*",
+          repo_path: "acme/lib-*",
+          is_glob: true,
+          issue_pr_references: false,
+          matched_repo_count: 0,
+          hidden_from_ui: false,
+        },
+      ]);
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return request.method === "POST"
+          ? Promise.reject(new TypeError("response lost after commit"))
+          : Promise.resolve(Response.json(configured));
+      });
+
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.addRepo("Acme", "Lib-*", { provider: "github", host: "github.com" });
+
+      assert.strictEqual(result.repos[0]?.name, "lib-*");
+    }),
+  );
+
   it.effect("returns the repositories a bulk add created next to the settings", () =>
     Effect.gen(function* () {
       const added = [

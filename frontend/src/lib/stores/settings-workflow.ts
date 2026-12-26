@@ -225,6 +225,12 @@ function repoRef(owner: string, name: string, options: RepoRequestOptions) {
   };
 }
 
+// The server saves GitHub repository names in lower case.
+function sameRepoName(provider: string, left: string, right: string): boolean {
+  if (canonicalProvider(provider) !== "github") return left === right;
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 function containsConfiguredRepo(
   settings: SettingsSnapshot,
   owner: string,
@@ -236,8 +242,8 @@ function containsConfiguredRepo(
       canonicalProvider(repo.provider) === canonicalProvider(options.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) ===
         resolvedPlatformHost(options.provider, options.host) &&
-      repo.owner === owner &&
-      repo.name === name,
+      sameRepoName(repo.provider, repo.owner, owner) &&
+      sameRepoName(repo.provider, repo.name, name),
   );
 }
 
@@ -249,7 +255,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
     (repo) =>
       canonicalProvider(repo.provider) === canonicalProvider(input.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) === resolvedPlatformHost(input.provider, requestedHost) &&
-      repo.repo_path === requestedPath,
+      sameRepoName(repo.provider, repo.repo_path, requestedPath),
   );
 }
 

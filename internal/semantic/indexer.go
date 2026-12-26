@@ -27,11 +27,30 @@ func (x *Indexer) Wake() {
 // next tick or wake; the endpoint client already retries transient errors
 // within a pass.
 func (x *Indexer) Run(ctx context.Context) {
+	x.runMu.Lock()
+	if x.stopped {
+		x.runMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	x.cancel = cancel
+	x.runMu.Unlock()
+	defer cancel()
 	schedulePasses(ctx, x.interval, x.wake, func() {
 		if err := x.Refresh(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("semantic index refresh failed", "err", err)
 		}
 	})
+}
+
+// Stop cancels the index pass and any model download when search is turned off.
+func (x *Indexer) Stop() {
+	x.runMu.Lock()
+	defer x.runMu.Unlock()
+	x.stopped = true
+	if x.cancel != nil {
+		x.cancel()
+	}
 }
 
 // schedulePasses runs pass now, then after every tick or wake until ctx
@@ -67,6 +86,25 @@ func schedulePasses(ctx context.Context, interval time.Duration, wake chan struc
 func (x *Indexer) Refresh(ctx context.Context) error {
 	if err := x.syncMirror(ctx); err != nil {
 		return err
+	}
+	// A full index has no batches to trigger discovery after a disk cleanup.
+	if resolve := x.encoder.resolve; resolve != nil {
+		previous := x.ModelError()
+		_, _, err := resolve(ctx, func(ctx context.Context, _ int64) (bool, error) {
+			// A running server may still serve searches during a bundle upgrade.
+			if _, _, lookupErr := resolve(ctx, nil); lookupErr != nil && ctx.Err() == nil {
+				x.encoder.recordModel(ErrModelDownloading)
+			}
+			return true, nil
+		})
+		if ctx.Err() != nil {
+			x.encoder.recordModel(previous)
+			return ctx.Err()
+		}
+		x.encoder.recordModel(err)
+		if err != nil {
+			return err
+		}
 	}
 	_, err := vector.Fill(ctx, x.store, x.encoder.key, x.encoder.documents,
 		vector.WithFillSplit[string](splitOptions),

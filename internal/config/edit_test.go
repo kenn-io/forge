@@ -203,7 +203,7 @@ func TestSaveReportsMalformedEditsWhenTheEnvironmentOverridesThem(t *testing.T) 
 }
 
 func TestSaveStockNomicToGraniteServer(t *testing.T) {
-	if !graniteServed() {
+	if !GraniteServed() {
 		t.Skip("Granite unavailable")
 	}
 	path := writeConfig(t, `local_embeddings = "builtin"

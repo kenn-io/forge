@@ -76154,7 +76154,7 @@ type SearchByMeaningStatus struct {
 	// Downloaded Bytes downloaded so far while downloading.
 	Downloaded int64 `json:"downloaded"`
 
-	// ErrorData What stopped the last Turn on.
+	// ErrorData Why setup, restart, or search by meaning is unavailable.
 	ErrorData *string `json:"error,omitempty"`
 
 	// Model Model used for search by meaning when on.
@@ -76753,7 +76753,7 @@ type TurnOnSearchByMeaningInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// ShownBytes The download size Settings showed; a clearly larger download stops before it starts.
+	// ShownBytes The download size Settings showed.
 	ShownBytes int64 `json:"shown_bytes"`
 }
 

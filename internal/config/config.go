@@ -1372,8 +1372,9 @@ type Config struct {
 	upgradedRepositoryIDs bool
 	// upgradedRelay records that load converted a single [relay] table into
 	// [[relay]], so startup saves the file once.
-	upgradedRelay bool
-	upgradedNomic bool
+	upgradedRelay           bool
+	originalEmbeddings      *embedconfig.Embedder
+	originalLocalEmbeddings string
 	// file is the file content this config matches. Copies share it, so a save
 	// through any of them counts for all.
 	file *syncedFile

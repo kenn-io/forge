@@ -53,8 +53,8 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	}
 	// Compare against the recipe on disk even when the requested model
 	// already matches the upgraded default.
-	if disk.upgradedNomic {
-		before.Embeddings = &stockNomicRecipe
+	if disk.originalEmbeddings != nil {
+		before.Embeddings, before.LocalEmbeddings = disk.originalEmbeddings, disk.originalLocalEmbeddings
 	}
 	old, err := configValues(before)
 	if err != nil {
@@ -63,6 +63,11 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	next, err := configValues(after)
 	if err != nil {
 		return nil, err
+	}
+	// Kit encodes even an empty base_url. Drop the old Ollama address
+	// entirely when switching to local discovery.
+	if disk.originalEmbeddings != nil && disk.originalEmbeddings.BaseURL != "" && after.Embeddings != nil && after.Embeddings.BaseURL == "" {
+		delete(next["embeddings"].(table), "base_url")
 	}
 	// Compare the raw upgrade separately so unknown fields never look deleted.
 	if disk.upgradedRepositoryIDs || disk.upgradedRelay {

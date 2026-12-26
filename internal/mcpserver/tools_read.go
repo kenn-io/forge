@@ -270,15 +270,22 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 	var pulls, issues []searchResult
 	if includePR {
 		pulls, err = s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
-		if err != nil {
-			return searchItemsOutput{}, err
-		}
 	}
-	if includeIssue && state != "merged" {
+	if err == nil && includeIssue && state != "merged" {
 		issues, err = s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
+	}
+	if err != nil {
+		problem, ok := errors.AsType[*Error](err)
+		if !in.Semantic || !ok || problem.Details["reason"] != "semanticSearchUnavailable" {
+			return searchItemsOutput{}, err
+		}
+		in.Semantic = false
+		out, err := s.searchItems(ctx, in)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
+		out.Hints = append(out.Hints, resultHint{Code: "keyword_results", Message: problem.Message})
+		return out, nil
 	}
 	results := mergeSearchResults(pulls, issues, in.Semantic)
 	capped := len(results) > limit

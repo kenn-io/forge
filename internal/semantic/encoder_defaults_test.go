@@ -32,7 +32,7 @@ func TestLocalEncoderDefaults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := embedconfig.Embedder{BaseURL: "http://127.0.0.1:1/v1", Model: "test", Dims: 2, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}
-			enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return cfg.BaseURL, tc.builtin, nil })
+			enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return cfg.BaseURL, tc.builtin, nil })
 			require.NoError(t, err)
 			options, _, err := enc.optionsForRequest(t.Context())
 			require.NoError(t, err)
@@ -106,7 +106,7 @@ func TestBuiltinEncoderSerializesRequests(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	first := make(chan error, 1)
 	go func() { _, err := enc.query(t.Context(), "first"); first <- err }()
@@ -170,7 +170,7 @@ func TestBuiltinQueryRunsBetweenDocumentBatches(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	docs := make([]string, embedlocal.BatchItems+1)
 	for i := range docs {
@@ -219,7 +219,7 @@ func TestBuiltinQueryRunsBeforeTimedOutBatchSplits(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	enc.options.HTTP = &http.Client{Timeout: time.Second}
 	docsDone := make(chan error, 1)

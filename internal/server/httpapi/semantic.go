@@ -11,7 +11,10 @@ import (
 
 // SemanticSearchOffReason marks a semantic list request that can't run until
 // search by meaning is turned on in Settings, so clients can offer Set up.
-const SemanticSearchOffReason = "semanticSearchOff"
+const (
+	SemanticSearchOffReason         = "semanticSearchOff"
+	SemanticSearchUnavailableReason = "semanticSearchUnavailable"
+)
 
 // SemanticSearchAvailable validates a list request that ranks by meaning: it
 // needs q and an embedding index on this node.
@@ -30,7 +33,7 @@ func SemanticSearchAvailable(q string, indexed bool) error {
 func SemanticSearchFailed(err error) error {
 	slog.Warn("semantic search failed", "err", err)
 	if errors.Is(err, semantic.ErrModelUnavailable) {
-		return semanticSearchOff()
+		return NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, semantic.ModelReason(err), map[string]any{"reason": SemanticSearchUnavailableReason})
 	}
 	return ServiceUnavailable("Search by meaning failed. Check that its model is running, or open Search by meaning in Settings.")
 }

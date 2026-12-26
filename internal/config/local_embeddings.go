@@ -9,7 +9,7 @@ import (
 )
 
 func DefaultLocalEmbeddingRecipe() embedconfig.Embedder {
-	if !graniteServed() {
+	if !GraniteServed() {
 		return stockNomicRecipe
 	}
 	info, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
@@ -26,17 +26,37 @@ func ServerEmbeddingRecipe(url, model string, dims int) embedconfig.Embedder {
 
 var stockNomicRecipe = embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, DocumentPrefix: "search_document: ", QueryPrefix: "search_query: "}
 
-func graniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" }
+func GraniteServed() bool { return runtime.GOOS != "darwin" || runtime.GOARCH != "amd64" }
+
+func DefaultOllamaURL(raw string) bool {
+	url, err := embedconfig.CanonicalEndpoint(raw, false)
+	if err != nil {
+		return false
+	}
+	return url == "http://127.0.0.1:11434/v1" || url == "http://localhost:11434/v1"
+}
 
 func upgradeStockNomic(c *Config) {
-	if c.LocalEmbeddings == "builtin" || c.LocalEmbeddings == "auto" {
-		c.Embeddings, c.upgradedNomic = UpgradeStockLocalEmbeddingRecipe(c.Embeddings)
+	original := c.Embeddings
+	recipe := original
+	ollama := DefaultOllamaURL(recipe.BaseURL)
+	if ollama {
+		recipe.BaseURL = ""
+	} else if c.LocalEmbeddings != "builtin" && c.LocalEmbeddings != "auto" {
+		return
+	}
+	if upgraded, ok := UpgradeStockLocalEmbeddingRecipe(recipe); ok {
+		c.originalEmbeddings, c.originalLocalEmbeddings = &original, c.LocalEmbeddings
+		c.Embeddings = upgraded
+		if ollama {
+			c.LocalEmbeddings = "builtin"
+		}
 	}
 }
 
 // UpgradeStockLocalEmbeddingRecipe upgrades an unchanged local Nomic recipe.
 func UpgradeStockLocalEmbeddingRecipe(e embedconfig.Embedder) (embedconfig.Embedder, bool) {
-	if graniteServed() && e == stockNomicRecipe {
+	if GraniteServed() && e == stockNomicRecipe {
 		return DefaultLocalEmbeddingRecipe(), true
 	}
 	return e, false
@@ -76,7 +96,7 @@ func LocalEmbeddingCompatible(e embedconfig.Embedder) bool {
 // model, that search by meaning is on, unless endpoint is Ollama. Kit discovers Ollama at a fixed
 // URL; its built-in server uses a dynamic port.
 func RecordLocalEmbeddingChoice(endpoint string) error {
-	if endpoint == "http://127.0.0.1:11434/v1" {
+	if DefaultOllamaURL(endpoint) {
 		return nil
 	}
 	return embedlocal.RecordChoice()

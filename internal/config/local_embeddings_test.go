@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +23,11 @@ func TestUpgradeStockNomic(t *testing.T) {
 		{"builtin", "builtin", stock, true},
 		{"auto", "auto", stock, true},
 		{"no local mode", "", stock, false},
-		{"endpoint", "auto", stock + "base_url = \"http://127.0.0.1:11434/v1\"\n", false},
+		{"endpoint", "auto", stock + "base_url = \"http://127.0.0.1:11434/v1\"\n", true},
+		{"localhost", "auto", stock + "base_url = \"http://localhost:11434/v1\"\n", true},
+		{"canonical localhost", "auto", stock + "base_url = \"http://LOCALHOST:11434/v1/\"\n", true},
+		{"custom port", "auto", stock + "base_url = \"http://localhost:11435/v1\"\n", false},
+		{"custom prefix", "auto", strings.Replace(stock, "search_query", "custom", 1) + "base_url = \"http://localhost:11434/v1\"\n", false},
 		{"prefix", "builtin", "model = \"nomic-embed-text\"\ndims = 768\ndocument_prefix = \"custom\"\nquery_prefix = \"search_query: \"\n", false},
 		{"width", "builtin", "model = \"nomic-embed-text\"\ndims = 512\nrequest_dimensions = true\n", false},
 		{"alias", "builtin", "model = \"nomic-embed-text:latest\"\ndims = 768\n", false},
@@ -70,4 +77,22 @@ func TestServerEmbeddingRecipe(t *testing.T) {
 			assert.Equal(t, embedconfig.Embedder{BaseURL: "http://127.0.0.1:4600/v1", Model: tt.model, Dims: 384, InputTypeMode: string(embedconfig.InputTypeRetrieval), QueryPrefix: tt.query, DocumentPrefix: tt.document}, recipe)
 		})
 	}
+}
+
+func TestUpgradeStockOllamaWithoutLocalMode(t *testing.T) {
+	if !GraniteServed() {
+		t.Skip("Intel Mac keeps Ollama")
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	data := "# keep\n[embeddings]\nmodel = \"nomic-embed-text\"\ndims = 768\ndocument_prefix = \"search_document: \"\nquery_prefix = \"search_query: \"\nbase_url = \"http://localhost:11434/v1\"\n"
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "builtin", cfg.LocalEmbeddings)
+	require.NoError(t, cfg.Save(path))
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(saved), "base_url")
+	assert.Contains(t, string(saved), "# keep")
+	assert.Contains(t, string(saved), "builtin")
 }

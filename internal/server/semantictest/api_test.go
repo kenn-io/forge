@@ -116,13 +116,13 @@ func TestSemanticListWithoutEmbeddingsIsUnavailable(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 }
 
-func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
+func TestSettingsStopsOfferingRepairAfterIndexRefresh(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.Open(t)
 	serverfake.SeedPR(t, database, "acme", "widget", 1, serverfake.WithSeedPRTitle("Warm the cache after deploys"))
 	endpoint := embedfake.New(t, "cache")
 	var modelRuns atomic.Bool
-	resolve := func(context.Context) (string, bool, error) {
+	resolve := func(context.Context, semantic.Confirm) (string, bool, error) {
 		if !modelRuns.Load() {
 			return "", false, fmt.Errorf("local embeddings: %w: model not reachable", semantic.ErrModelUnavailable)
 		}
@@ -136,6 +136,7 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	modelRuns.Store(true)
 	require.NoError(t, indexer.Refresh(ctx))
 	modelRuns.Store(false)
+	require.ErrorIs(t, indexer.Refresh(ctx), semantic.ErrModelUnavailable)
 
 	syncer := ghclient.NewSyncer(
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil,
@@ -160,11 +161,12 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	failed, err := search()
 	require.Error(t, err)
 	require.Equal(t, http.StatusServiceUnavailable, failed.StatusCode)
-	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchOffReason)
+	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchUnavailableReason)
 	status, err := client.GetSearchByMeaningWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, generated.SearchByMeaningStatusStateUnavailable, status.JSON200.State)
 	require.True(t, status.JSON200.Repairable)
+	require.Equal(t, new(semantic.ModelReason(semantic.ErrModelUnavailable)), status.JSON200.ErrorData)
 
 	modelRuns.Store(true)
 	worked, err := search()
@@ -172,6 +174,7 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	require.Equal(t, http.StatusOK, worked.StatusCode, string(worked.Body))
 	require.Len(t, *worked.JSON200, 1, "the model answered, so the search ranked a result")
 
+	require.NoError(t, indexer.Refresh(ctx))
 	status, err = client.GetSearchByMeaningWithResponse(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, generated.SearchByMeaningStatusStateOn, status.JSON200.State)

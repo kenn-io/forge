@@ -286,7 +286,7 @@ func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(ctx context.Context, _ embedlocal.Options) (string, error) {
 		return "", ctx.Err()
 	}}
-	_, _, err := deps.resolveSemantic(ctx, true, "")
+	_, _, err := deps.resolveSemantic(ctx, true, "", nil)
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, semantic.ErrModelUnavailable)

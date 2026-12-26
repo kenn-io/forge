@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"go.kenn.io/forge/internal/tracing"
@@ -28,8 +31,50 @@ const recipe = "forge.semantic/v1"
 var splitOptions = vector.SplitOptions{MaxRunes: 2000, Overlap: 200}
 
 // ErrModelUnavailable marks a request that failed because the local embedding
-// model is missing or can't start; Settings can download it again.
+// model is missing or can't start.
 var ErrModelUnavailable = errors.New("local embedding model unavailable")
+
+var (
+	ErrModelPending       = fmt.Errorf("%w: waiting for repair", ErrModelUnavailable)
+	ErrModelDownloading   = fmt.Errorf("%w: downloading", ErrModelUnavailable)
+	ErrOllamaModelMissing = fmt.Errorf("%w: Ollama lacks nomic-embed-text", ErrModelUnavailable)
+)
+
+func ModelReason(err error) string {
+	switch {
+	case errors.Is(err, ErrOllamaModelMissing):
+		return "Search by meaning needs Ollama running with the nomic-embed-text model."
+	case errors.Is(err, ErrModelPending):
+		return "The search by meaning model isn't running. Forge is starting it, and will download it first if it's missing."
+	case errors.Is(err, ErrModelDownloading):
+		return "The search by meaning model was missing, so Forge is downloading it again."
+	case errors.Is(err, ErrModelUnavailable):
+		return ModelFailure(err) + " Forge will keep trying."
+	default:
+		return ""
+	}
+}
+
+// ModelFailure describes a setup or repair failure without exposing paths or URLs.
+func ModelFailure(err error) string {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return "Your disk is full."
+	case errors.Is(err, fs.ErrPermission):
+		return "Forge doesn't have permission to install the search by meaning model."
+	}
+	_, urlErr := errors.AsType[*url.Error](err)
+	_, networkErr := errors.AsType[*net.OpError](err)
+	if urlErr || networkErr {
+		return "Forge couldn't download the search by meaning model. Check your internet connection."
+	}
+	return "Forge couldn't download or start the search by meaning model. Check your internet connection, free disk space, and Forge's log."
+}
+
+type Confirm = func(context.Context, int64) (bool, error)
+
+// Resolver only discovers running servers unless the index pass supplies Confirm.
+type Resolver func(context.Context, Confirm) (string, bool, error)
 
 // Encoder embeds documents and queries through one configured endpoint.
 type Encoder struct {
@@ -37,18 +82,17 @@ type Encoder struct {
 	generation                   vector.Generation
 	key                          string
 	batch                        embedconfig.Batch
-	resolve                      func(context.Context) (string, bool, error)
+	resolve                      Resolver
 	options                      embedclient.Options
 	defaultBatch, defaultTimeout bool
 	localSlot                    chan struct{}
-	// missing is set when the last endpoint lookup found the local model
-	// missing, and cleared by one that found it.
-	missing atomic.Bool
+	mu                           sync.Mutex
+	missing                      error
 }
 
 // NewEncoder builds an encoder from the [embeddings] configuration. It
 // resolves the API key once; changing the key source requires a restart.
-func NewEncoder(cfg embedconfig.Embedder, resolve func(context.Context) (string, bool, error)) (*Encoder, error) {
+func NewEncoder(cfg embedconfig.Embedder, resolve Resolver) (*Encoder, error) {
 	parts, err := cfg.Parts()
 	if err != nil {
 		return nil, fmt.Errorf("semantic: configure embeddings: %w", err)
@@ -87,25 +131,21 @@ func NewEncoder(cfg embedconfig.Embedder, resolve func(context.Context) (string,
 
 // documents encodes document text with the configured document affixes.
 func (e *Encoder) documents(ctx context.Context, texts []string) ([][]float32, error) {
-	if e.resolve == nil {
-		return e.client.EmbedTexts(ctx, embedconfig.RoleDocument, texts)
-	}
+	return e.embed(ctx, embedconfig.RoleDocument, texts)
+}
+
+func (e *Encoder) query(ctx context.Context, text string) (vector.Vector, error) {
+	return vector.EncodeOne(ctx, func(ctx context.Context, texts []string) ([][]float32, error) {
+		return e.embed(ctx, embedconfig.RoleQuery, texts)
+	}, text)
+}
+
+func (e *Encoder) embed(ctx context.Context, role embedconfig.Role, texts []string) ([][]float32, error) {
 	client, err := e.clientForRequest(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return client.EmbedTexts(ctx, embedconfig.RoleDocument, texts)
-}
-
-// query encodes one search query with the configured query affixes.
-func (e *Encoder) query(ctx context.Context, text string) (vector.Vector, error) {
-	return vector.EncodeOne(ctx, func(ctx context.Context, texts []string) ([][]float32, error) {
-		client, err := e.clientForRequest(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return client.EmbedTexts(ctx, embedconfig.RoleQuery, texts)
-	}, text)
+	return client.EmbedTexts(ctx, role, texts)
 }
 
 func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, bool, error) {
@@ -113,7 +153,12 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 	if e.resolve == nil {
 		return options, false, nil
 	}
-	endpoint, builtin, err := e.resolveEndpoint(ctx)
+	endpoint, builtin, err := e.resolve(ctx, nil)
+	if errors.Is(err, ErrModelPending) {
+		if cause := e.modelError(); cause != nil {
+			err = cause
+		}
+	}
 	if err != nil {
 		return options, false, err
 	}
@@ -129,12 +174,18 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 	return options, builtin, nil
 }
 
-// resolveEndpoint resolves the endpoint and records whether the local model
-// is missing; a canceled or failed lookup leaves the record as it was.
-func (e *Encoder) resolveEndpoint(ctx context.Context) (string, bool, error) {
-	endpoint, builtin, err := e.resolve(ctx)
-	e.missing.Store(errors.Is(err, ErrModelUnavailable) || err != nil && e.missing.Load())
-	return endpoint, builtin, err
+func (e *Encoder) recordModel(err error) {
+	if err == nil || errors.Is(err, ErrModelUnavailable) {
+		e.mu.Lock()
+		e.missing = err
+		e.mu.Unlock()
+	}
+}
+
+func (e *Encoder) modelError() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.missing
 }
 
 func (e *Encoder) clientForRequest(ctx context.Context) (*embedclient.Client, error) {

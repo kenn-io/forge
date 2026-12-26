@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -53,15 +54,12 @@ func Rank[T any](
 	return out, nil
 }
 
-// ModelMissing reports whether the last request found the local model
-// missing. A nil index reports false.
-func (x *Indexer) ModelMissing() bool {
-	return x != nil && x.encoder.missing.Load()
-}
-
-// ClearModelMissing records that the local model was put back in place.
-func (x *Indexer) ClearModelMissing() {
-	x.encoder.missing.Store(false)
+// ModelError reports the last local model failure, or nil if none is known.
+func (x *Indexer) ModelError() error {
+	if x == nil {
+		return nil
+	}
+	return x.encoder.modelError()
 }
 
 type itemScore struct {
@@ -73,6 +71,9 @@ type itemScore struct {
 func (x *Indexer) rank(ctx context.Context, text string, keys []string) ([]itemScore, error) {
 	vec, err := x.encoder.query(ctx, text)
 	if err != nil {
+		if errors.Is(err, ErrModelUnavailable) {
+			x.Wake()
+		}
 		return nil, fmt.Errorf("semantic: embed query: %w", err)
 	}
 	encoded, err := json.Marshal(keys)

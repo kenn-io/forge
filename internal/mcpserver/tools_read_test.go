@@ -413,3 +413,31 @@ func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) 
 	require.NoError(json.Unmarshal(cloudJSON, &decoded))
 	assert.Equal(t, cloud, decoded)
 }
+
+func TestSearchItemsFallsBackOnlyForMissingModel(t *testing.T) {
+	problem := &Error{Details: map[string]any{"reason": "semanticSearchUnavailable"}, Message: "Model downloading."}
+	backend := &fakeBackend{
+		listPullsFn: func(_ context.Context, q ItemListQuery) ([]Pull, error) {
+			if q.Semantic {
+				return nil, nil
+			}
+			assert.Equal(t, "cache", q.Text)
+			return []Pull{{Number: 1, Repository: testRepository()}}, nil
+		},
+		listIssuesFn: func(_ context.Context, q ItemListQuery) ([]Issue, error) {
+			if q.Semantic {
+				return nil, problem
+			}
+			return nil, nil
+		},
+	}
+	s := newMCPTestServer(t, backend)
+	input := searchItemsInput{Query: "cache", Semantic: true}
+	out, err := s.searchItems(t.Context(), input)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, []resultHint{{Code: "keyword_results", Message: problem.Message}}, out.Hints)
+	problem.Details["reason"] = "semanticSearchOff"
+	_, err = s.searchItems(t.Context(), input)
+	require.ErrorIs(t, err, problem)
+}

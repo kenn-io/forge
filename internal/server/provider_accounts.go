@@ -50,7 +50,10 @@ func (s *Server) providerAccount(key tokenauth.Key) accountsapi.Account {
 		if _, err := s.syncer.Registry().Provider(platform.Kind(key.Platform), key.Host); err == nil {
 			var rejected bool
 			account.Credential, rejected = s.personalCredential(key)
-			account.Ready = !rejected && (account.Credential || s.hasGitHubReadiness(key))
+			account.Ready = account.Credential && !rejected
+			if !account.Credential && key.Platform == string(platform.KindGitHub) {
+				account.Ready, rejected = s.gitHubFallbackReadiness(key)
+			}
 			if rejected {
 				account.Reason = "Token rejected"
 			} else if !account.Ready {
@@ -86,22 +89,26 @@ func (s *Server) personalCredential(key tokenauth.Key) (found, rejected bool) {
 	return err == nil, err == nil && platform.TokenRejected(token)
 }
 
-func (s *Server) hasGitHubReadiness(host tokenauth.Key) bool {
-	if host.Platform != string(platform.KindGitHub) {
-		return false
-	}
-	return slices.ContainsFunc(s.tokenSources.Keys(), func(key tokenauth.Key) bool {
+func (s *Server) gitHubFallbackReadiness(host tokenauth.Key) (ready, rejected bool) {
+	for _, key := range s.tokenSources.Keys() {
 		if key.Platform != host.Platform || key.Host != host.Host {
-			return false
+			continue
 		}
 		source, ok := s.tokenSources.Get(key)
-		if !ok || source.Descriptor().HasActiveGitHubApp() {
-			return ok
+		if !ok {
+			continue
+		}
+		if source.Descriptor().HasActiveGitHubApp() {
+			return true, false
 		}
 		if !strings.HasPrefix(key.Scope, "owner:") {
-			return false
+			continue
 		}
-		found, _ := s.personalCredential(key)
-		return found
-	})
+		found, refused := s.personalCredential(key)
+		if found && !refused {
+			return true, false
+		}
+		rejected = rejected || refused
+	}
+	return false, rejected
 }

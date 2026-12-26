@@ -67,21 +67,15 @@ const listIssues = (params: IssuesParams) =>
   ).pipe(Effect.map((rows) => rows ?? []));
 
 export function loadRecentItems(items: RecentsState["items"]) {
-  const numbers = (kind: "pr" | "issue") => items.filter((item) => item.kind === kind).map((item) => item.ref.number);
-  const pulls = numbers("pr");
-  const issues = numbers("issue");
-  // Match repository identities before any ranking or display limit. Many repos can share a number.
-  return Effect.all(
-    {
-      pulls: pulls.length
-        ? listPulls({ numbers: pulls, state: "all" }).pipe(Effect.catch(() => Effect.succeed([])))
-        : Effect.succeed([]),
-      issues: issues.length
-        ? listIssues({ numbers: issues, state: "all" }).pipe(Effect.catch(() => Effect.succeed([])))
-        : Effect.succeed([]),
-    },
-    { concurrency: "unbounded" },
-  );
+  function load<A, E, R>(
+    kind: "pr" | "issue",
+    list: (params: { numbers: number[]; state: string }) => Effect.Effect<A[], E, R>,
+  ) {
+    const numbers = items.filter((item) => item.kind === kind).map((item) => item.ref.number);
+    if (!numbers.length) return Effect.succeed([]);
+    return list({ numbers, state: "all" }).pipe(Effect.catch(() => Effect.succeed([])));
+  }
+  return Effect.all({ pulls: load("pr", listPulls), issues: load("issue", listIssues) }, { concurrency: "unbounded" });
 }
 
 /**

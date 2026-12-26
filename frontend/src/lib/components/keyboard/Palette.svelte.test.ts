@@ -1149,7 +1149,8 @@ describe("Palette", () => {
       lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
     };
     const third = { ...older, ref: { ...older.ref, number: 43 } };
-    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [newest, older, third] }));
+    const unkeyed = { ...newest, ref: { ...ref, repositoryKey: undefined } };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [unkeyed, older, third] }));
     const response = Promise.withResolvers<PullRequest[]>();
     const client = makeGeneratedClient({ PullRequestsService: { listPulls: () => response.promise } });
     const onOpenItem = vi.fn();
@@ -1197,8 +1198,40 @@ describe("Palette", () => {
     render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
     await fireEvent.click(await screen.findByText("old/tools #7"));
-    expect(onOpenItem).toHaveBeenCalledWith({ ...ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path });
-    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toHaveLength(1);
+    const renamed = { ...ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
+    expect(onOpenItem).toHaveBeenCalledWith(renamed);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([expect.objectContaining({ ref: renamed })]);
+  });
+
+  it("copies the renamed pull route when Bitbucket has no self link and refresh is pending", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, provider: "bitbucket", platform_host: "code.example.com", platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "old",
+      name: "tools",
+      repoPath: "old/tools",
+      number: pull.Number,
+    };
+    const recent = { kind: "pr", ref, lastSelectedAt: new Date().toISOString() };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent] }));
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: () => new Promise<PullRequest[]>(() => {}) },
+    });
+    const stores = {
+      pulls: { getPulls: () => [{ ...pull, repo, URL: "" }], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    await fireEvent.keyDown(input, { key: "c", metaKey: true });
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("acme/widgets"));
   });
 
   it("shows cached title and state for recents even when item lists are unloaded", async () => {

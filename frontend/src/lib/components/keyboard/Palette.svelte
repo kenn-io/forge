@@ -71,7 +71,7 @@
     readRecents,
     recentItemState,
     refreshRecents,
-    refMatchesItem,
+    recentRef,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
   import {
@@ -217,7 +217,7 @@
         loadRecentItems(recents.items).pipe(
           Effect.tap((matches) => Effect.sync(() => preserveHighlightAround(() => {
             refreshed = matches;
-            recents = refreshRecents(matches);
+            recents = refreshRecents(({ ref }) => findRecentItem(ref, matches));
           }))),
         ),
         { operation: "refresh command palette recents", safeContext: {}, onFailure: () => {} },
@@ -976,11 +976,22 @@
     return itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number);
   }
 
+  function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
+    return (
+      (ref.repositoryKey ? sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(item.repo)) : ref.repoPath === item.repo.repo_path) &&
+      ref.number === item.Number &&
+      ref.provider === item.repo.provider &&
+      (ref.platformHost ?? "") === (item.repo.platform_host ?? "")
+    );
+  }
+
+  function findRecentItem(ref: RoutedItemRef, matches: PaletteItemMatches) {
+    const rows = ref.itemType === "pr" ? matches.pulls : matches.issues;
+    return rows.find((item) => refMatchesItem(ref, item));
+  }
+
   function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
-    const current = recent.kind === "recent-pr" ? refreshed.pulls : refreshed.issues;
-    const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
-    const matches = (item: PullRequest | Issue) => refMatchesItem(recent.ref, item);
-    return current.find(matches) ?? list.find(matches);
+    return findRecentItem(recent.ref, refreshed) ?? findRecentItem(recent.ref, localItems);
   }
 
   function recentTitle(recent: RecentResult): string {
@@ -1047,7 +1058,7 @@
         const loaded = loadedItemFor(result);
         if (loaded?.URL) return loaded.URL;
         return typeof window !== "undefined"
-          ? new URL(withBasePath(routeForItem(result.ref)), window.location.origin).toString()
+          ? new URL(withBasePath(routeForItem(recentRef(result.ref, loaded))), window.location.origin).toString()
           : null;
       }
       case "repo":
@@ -1159,13 +1170,12 @@
       else navigate(href);
       return;
     }
-    const repo = loadedItemFor(result)?.repo;
-    writeRecent(result.ref.itemType, result.ref, {
+    const ref = recentRef(result.ref, loadedItemFor(result));
+    writeRecent(ref.itemType, ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
     closePalette();
-    const ref = repo ? { ...result.ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path } : result.ref;
     openItem(ref, secondary);
   }
 

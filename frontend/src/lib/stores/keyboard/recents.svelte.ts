@@ -2,7 +2,6 @@ import { visitSetting } from "../visit-setting.js";
 
 import { repositoryKeyFromWire, sameRepositoryKey } from "../../api/repository-key.js";
 import type { Issue, PullRequest } from "../../api/types.js";
-import type { PaletteItemMatches } from "./palette-items.js";
 import type { RoutedItemRef } from "../../routes.js";
 
 import type { RecentsState } from "./types.js";
@@ -99,8 +98,7 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
 
 function uniqueRecents(items: RecentItem[]): RecentItem[] {
   // Selections are newest first. After a rename two paths can resolve to the same row.
-  const keys = items.map(({ kind, ref }) => dedupeKey(kind, ref));
-  return items.filter((_, i) => keys.indexOf(keys[i]!) === i);
+  return items.filter(({ ref }, i) => items.findIndex((item) => sameRecent(item.ref, ref)) === i);
 }
 
 export function readRecents(): RecentsState {
@@ -110,29 +108,22 @@ export function readRecents(): RecentsState {
   return state ? { version: 1, items: normalizeItems(state.items) } : emptyState();
 }
 
-export function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
-  return (
-    ref.number === item.Number &&
-    ref.provider === item.repo.provider &&
-    (ref.platformHost ?? "") === (item.repo.platform_host ?? "") &&
-    (ref.repositoryKey
-      ? sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(item.repo))
-      : ref.repoPath === item.repo.repo_path)
-  );
+export function recentRef(ref: RoutedItemRef, item?: PullRequest | Issue): RoutedItemRef {
+  if (!item) return ref;
+  const { owner, name, repo_path: repoPath } = item.repo;
+  return { ...ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
 }
 
 export function recentItemState(item: PullRequest | Issue): string {
   return item.State === "open" && "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
 }
 
-export function refreshRecents(matches: PaletteItemMatches): RecentsState {
+export function refreshRecents(find: (recent: RecentItem) => PullRequest | Issue | undefined): RecentsState {
   const state = readRecents();
   for (const recent of state.items) {
-    const rows = recent.kind === "pr" ? matches.pulls : matches.issues;
-    const item = rows.find((row) => refMatchesItem(recent.ref, row));
+    const item = find(recent);
     if (!item) continue;
-    const { owner, name, repo_path: repoPath } = item.repo;
-    recent.ref = { ...recent.ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
+    recent.ref = recentRef(recent.ref, item);
     recent.title = item.Title;
     recent.state = recentItemState(item);
   }
@@ -141,8 +132,14 @@ export function refreshRecents(matches: PaletteItemMatches): RecentsState {
   return state;
 }
 
-function dedupeKey(kind: "pr" | "issue", ref: RoutedItemRef): string {
-  return `${kind}|${ref.provider}|${ref.platformHost ?? ""}|${ref.repoPath}|${ref.number}`;
+function sameRecent(a: RoutedItemRef, b: RoutedItemRef): boolean {
+  return (
+    a.itemType === b.itemType &&
+    a.provider === b.provider &&
+    a.number === b.number &&
+    (a.platformHost ?? "") === (b.platformHost ?? "") &&
+    (a.repoPath === b.repoPath || (!!a.repositoryKey && sameRepositoryKey(a.repositoryKey, b.repositoryKey)))
+  );
 }
 
 export interface RecentItemMeta {
@@ -152,9 +149,8 @@ export interface RecentItemMeta {
 
 export function writeRecent(kind: "pr" | "issue", ref: RoutedItemRef, meta?: RecentItemMeta): void {
   const state = readRecents();
-  const key = dedupeKey(kind, ref);
-  const existing = state.items.find((item) => dedupeKey(item.kind, item.ref) === key);
-  const filtered = state.items.filter((item) => dedupeKey(item.kind, item.ref) !== key);
+  const existing = state.items.find((item) => sameRecent(item.ref, ref));
+  const filtered = state.items.filter((item) => !sameRecent(item.ref, ref));
   const title = meta?.title?.trim() || existing?.title || undefined;
   const itemState = meta?.state?.trim() || existing?.state || undefined;
   filtered.unshift({

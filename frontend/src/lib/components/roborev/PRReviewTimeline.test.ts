@@ -359,7 +359,9 @@ describe("PRReviewTimeline", () => {
       ...providerComment,
       ID: 32,
       DedupeKey: "comment-32",
-      Author: "second-reviewer[bot]",
+      // The login without "[bot]" tells this review's header from the first one's.
+      Author: "roborev-ci",
+      MetadataJSON: '{"actor_account_type":"bot"}',
       CreatedAt: "2026-11-10T20:00:00Z",
       Body: providerComment.Body.replace("Leaks the connection", "Closes the pool twice"),
     };
@@ -375,7 +377,7 @@ describe("PRReviewTimeline", () => {
       .click();
     flushSync();
 
-    expect(within(drawer()).getByText("second-reviewer[bot]")).toBeTruthy();
+    expect(within(drawer()).getByText("roborev-ci")).toBeTruthy();
     expect(within(drawer()).queryByText("Leaks the connection", { exact: false })).toBeNull();
     await waitFor(() => expect(within(drawer()).getByText("Closes the pool twice", { exact: false })).toBeTruthy());
   });

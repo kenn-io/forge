@@ -843,7 +843,18 @@ test.describe("docs workspace", () => {
     const docsRoot = await createDocsFixture();
     await writeFile(
       path.join(docsRoot, "tasks.md"),
-      ["# Tasks", "", "- [x] ship release", "- [ ] write notes", "  - [x] draft", "- plain item", ""].join("\n"),
+      [
+        "# Tasks",
+        "",
+        "- [x] ship release",
+        "- [ ] write notes",
+        "  - [x] draft",
+        "- plain item",
+        "",
+        "1. [x] tag build",
+        "2. [ ] announce",
+        "",
+      ].join("\n"),
     );
     const server = await startIsolatedE2EServer();
     try {
@@ -860,7 +871,18 @@ test.describe("docs workspace", () => {
       await expect(done).toBeChecked();
       await expect(done).toBeDisabled();
       await expect(open).not.toBeChecked();
-      await expect(rendered.getByRole("checkbox")).toHaveCount(3);
+      await expect(rendered.getByRole("checkbox")).toHaveCount(5);
+      await expect(rendered.getByRole("listitem").filter({ hasText: "ship release" })).toHaveCSS(
+        "list-style-type",
+        "none",
+      );
+
+      const numbered = rendered.getByRole("listitem").filter({ hasText: "tag build" });
+      await expect(numbered).toHaveCSS("list-style-type", "decimal");
+      // The number sits left of the item, so a checkbox pulled left would cover it.
+      const item = await numbered.boundingBox();
+      const box = await numbered.getByRole("checkbox").boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(item!.x);
     } finally {
       await server.stop();
     }

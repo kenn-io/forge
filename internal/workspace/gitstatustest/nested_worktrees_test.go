@@ -215,7 +215,7 @@ func TestLocalOnlyCommitsCountsCommitInNestedWorktreeBeingDeleted(t *testing.T) 
 func TestDeleteProtectsSubmodulesOfNestedWorktrees(t *testing.T) {
 	require := require.New(t)
 	f := newLocalCommitsFixture(t)
-	f.addSubmodule(t, initSubmoduleOrigin(t, "lib"), "lib")
+	f.addSubmodule(t, submoduleOrigin(t), "lib")
 	ws := f.workspace(t, "agent")
 	inner := f.nestedWorktree(t, ws, "--detach")
 	initWorkspaceSubmodules(t, inner)

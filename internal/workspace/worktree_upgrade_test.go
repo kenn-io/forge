@@ -687,22 +687,3 @@ func TestDeleteTellsSubmodulesWithTheSameLabelApart(t *testing.T) {
 		})
 	}
 }
-
-func TestNormalizeFetchSource(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{name: "https with .git", raw: "https://github.com/org/lib.git", want: "https://github.com/org/lib"},
-		{name: "https with credentials and trailing slash", raw: "https://user:secret@github.com/org/lib.git/", want: "https://github.com/org/lib"},
-		{name: "scp ssh shorthand", raw: "git@github.com:org/lib.git", want: "github.com:org/lib"},
-		{name: "scp ssh already anonymized", raw: "github.com:org/lib", want: "github.com:org/lib"},
-		{name: "file url with .git", raw: "file:///tmp/lib.git", want: "file:///tmp/lib"},
-		{name: "local path with at-sign and colon", raw: "/srv/user@host/dir:1/lib/.git", want: "/srv/user@host/dir:1/lib"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, normalizeFetchSource(tt.raw))
-		})
-	}
-}

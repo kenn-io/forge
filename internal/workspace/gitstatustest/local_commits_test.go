@@ -468,30 +468,6 @@ func TestDeleteKeepingCommits(t *testing.T) {
 			require.DirExists(ws.WorktreePath)
 		})
 	}
-
-	t.Run("shallow submodule pinned behind tip deletes cleanly with KeepCommits", func(t *testing.T) {
-		require := require.New(t)
-		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
-		pinnedSHA := gitfixture.SHA(t, lib, "HEAD")
-		commitFiles(t, lib, "newer")
-
-		gitfixture.Run(t, f.repo, "checkout", "main")
-		gitfixture.Run(t, f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+lib, "lib")
-		gitfixture.Run(t, filepath.Join(f.repo, "lib"), "checkout", pinnedSHA)
-		gitfixture.Run(t, f.repo, "config", "-f", ".gitmodules", "submodule.lib.shallow", "true")
-		gitfixture.Run(t, f.repo, "add", "lib", ".gitmodules")
-		gitfixture.Run(t, f.repo, "commit", "-m", "pin shallow lib behind tip")
-		gitfixture.Run(t, f.repo, "push", "origin", "main")
-
-		ws := f.workspace(t, "agent")
-		gitfixture.Run(t, ws.WorktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recommend-shallow")
-
-		blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, keep, nil)
-		require.NoError(err)
-		require.Empty(blockers)
-		require.NoDirExists(ws.WorktreePath)
-	})
 }
 
 func trackedFile(t *testing.T, dir string) string {
@@ -531,17 +507,33 @@ func (f localCommitsFixture) storePullHead(t *testing.T, ws *workspace.Workspace
 	require.NoError(t, f.database.InsertWorkspace(t.Context(), ws))
 }
 
-// initSubmoduleOrigin creates a bare-compatible source repository for submodule
-// tests and returns its path.
-func initSubmoduleOrigin(t *testing.T, name string) string {
+// submoduleOrigin creates a source repository for submodule tests.
+func submoduleOrigin(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(gitfixture.ScratchDir(t), name)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	gitfixture.Run(t, dir, "init", "-b", "main")
-	gitfixture.Run(t, dir, "config", "user.name", "Test")
-	gitfixture.Run(t, dir, "config", "user.email", "test@example.com")
-	commitFiles(t, dir, name+".txt")
+	dir := gitfixture.ScratchDir(t)
+	gitfixture.InitRepository(t, dir)
 	return dir
+}
+
+// workspaceWithShallowSubmodule adds a workspace whose submodule "lib" is a
+// shallow clone of a commit behind its origin's branch.
+func (f localCommitsFixture) workspaceWithShallowSubmodule(t *testing.T) *workspace.Workspace {
+	t.Helper()
+	lib := submoduleOrigin(t)
+	pinnedSHA := gitfixture.SHA(t, lib, "HEAD")
+	commitFiles(t, lib, "newer")
+
+	gitfixture.Run(t, f.repo, "checkout", "main")
+	gitfixture.Run(t, f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+lib, "lib")
+	gitfixture.Run(t, filepath.Join(f.repo, "lib"), "checkout", pinnedSHA)
+	gitfixture.Run(t, f.repo, "config", "-f", ".gitmodules", "submodule.lib.shallow", "true")
+	gitfixture.Run(t, f.repo, "add", "lib", ".gitmodules")
+	gitfixture.Run(t, f.repo, "commit", "-m", "pin shallow lib behind tip")
+	gitfixture.Run(t, f.repo, "push", "origin", "main")
+
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recommend-shallow")
+	return ws
 }
 
 // addSubmodule adds origin as a submodule at subPath on f.repo's main
@@ -562,7 +554,7 @@ func initWorkspaceSubmodules(t *testing.T, worktreePath string) {
 func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 	t.Run("unpushed branch after submodule update", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -596,7 +588,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("detached HEAD commit in submodule", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -614,9 +606,57 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 		assert.Equal(t, 1, f.count(t, true, ws.ID))
 	})
 
+	t.Run("detached worktree of the submodule", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		f.addSubmodule(t, submoduleOrigin(t), "lib")
+		ws := f.workspace(t, "agent")
+		initWorkspaceSubmodules(t, ws.WorktreePath)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		inner := filepath.Join(t.TempDir(), "inner")
+		gitfixture.Run(t, subDir, "worktree", "add", "--detach", inner)
+		require.Equal(0, f.count(t, false, ws.ID))
+		commitFiles(t, inner, "one")
+		require.Equal(1, f.count(t, false, ws.ID))
+
+		blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+			commitFiles(t, inner, "late")
+			return nil
+		})
+		require.NoError(err)
+		require.Len(blockers, 1)
+		require.Contains(blockers[0], "submodule lib worktree ")
+		require.DirExists(subDir)
+	})
+
+	// Git writes the remote's address to FETCH_HEAD without its user or suffix.
+	t.Run("commit fetched by ID", func(t *testing.T) {
+		for _, tt := range []struct {
+			remote, fetched string
+			want            int
+		}{
+			{"https://user:secret@example.com/org/lib.git/", "https://example.com/org/lib", 0},
+			{"git@example.com:org/lib.git", "example.com:org/lib", 0},
+			{"git@example.com:org/lib.git", "example.com:org/other", 1},
+		} {
+			f := newLocalCommitsFixture(t)
+			f.addSubmodule(t, submoduleOrigin(t), "lib")
+			ws := f.workspace(t, "agent")
+			initWorkspaceSubmodules(t, ws.WorktreePath)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			commitFiles(t, subDir, "pinned")
+			gitfixture.Run(t, subDir, "remote", "set-url", "origin", tt.remote)
+			sha := gitfixture.SHA(t, subDir, "HEAD")
+			fetchHead := strings.TrimSpace(string(gitfixture.Run(t, subDir, "rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD")))
+			require.NoError(t, os.WriteFile(fetchHead, []byte(sha+"\t\t'"+sha+"' of "+tt.fetched+"\n"), 0o600))
+
+			assert.Equal(t, tt.want, f.count(t, false, ws.ID), "%s from %s", tt.remote, tt.fetched)
+		}
+	})
+
 	t.Run("submodule pinned to upstream tag without remote branch", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		gitfixture.Run(t, lib, "checkout", "-b", "release")
 		commitFiles(t, lib, "tagged")
 		gitfixture.Run(t, lib, "tag", "v1.0")
@@ -639,8 +679,8 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("nested submodule unpushed branch", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		sub2 := initSubmoduleOrigin(t, "sub2")
-		lib := initSubmoduleOrigin(t, "lib")
+		sub2 := submoduleOrigin(t)
+		lib := submoduleOrigin(t)
 		gitfixture.Run(t, lib, "-c", "protocol.file.allow=always", "submodule", "add", sub2, "nested/sub2")
 		gitfixture.Run(t, lib, "commit", "-m", "add sub2")
 
@@ -658,7 +698,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("deinited submodule keeps gitdir with unpushed branch", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -673,7 +713,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("missing checkout folder still counts submodule branch", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -689,7 +729,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("embedded submodule git directory inside checkout", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		subDir := filepath.Join(ws.WorktreePath, "lib")
@@ -704,7 +744,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("submodule backed by shared common modules dir is not counted", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		// Point the worktree's submodule to the main repo's shared .git/modules/lib,
@@ -722,7 +762,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("skipDirty skips workspace with dirty submodule", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -738,7 +778,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("corrupt submodule fails closed", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -752,7 +792,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("locally tagged unpushed branch is still counted", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -768,7 +808,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("submodule stashes are counted", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -781,7 +821,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 		assert.Equal(1, f.count(t, false, ws.ID))
 		assert.Equal(1, f.count(t, true, ws.ID))
 
-		require.NoError(t, os.WriteFile(filepath.Join(subDir, "lib.txt"), []byte("edit-2\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("edit-2\n"), 0o644))
 		gitfixture.Run(t, subDir, "stash")
 		assert.Equal(2, f.count(t, false, ws.ID))
 
@@ -791,20 +831,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("shallow submodule pinned behind tip is not counted", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
-		pinnedSHA := gitfixture.SHA(t, lib, "HEAD")
-		commitFiles(t, lib, "newer")
-
-		gitfixture.Run(t, f.repo, "checkout", "main")
-		gitfixture.Run(t, f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+lib, "lib")
-		gitfixture.Run(t, filepath.Join(f.repo, "lib"), "checkout", pinnedSHA)
-		gitfixture.Run(t, f.repo, "config", "-f", ".gitmodules", "submodule.lib.shallow", "true")
-		gitfixture.Run(t, f.repo, "add", "lib", ".gitmodules")
-		gitfixture.Run(t, f.repo, "commit", "-m", "pin shallow lib behind tip")
-		gitfixture.Run(t, f.repo, "push", "origin", "main")
-
-		ws := f.workspace(t, "agent")
-		gitfixture.Run(t, ws.WorktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recommend-shallow")
+		ws := f.workspaceWithShallowSubmodule(t)
 
 		assert := assert.New(t)
 		assert.Equal(0, f.count(t, false, ws.ID))
@@ -819,7 +846,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 
 	t.Run("SHA-pinned submodule force-pushed away upstream is not counted", func(t *testing.T) {
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		gitfixture.Run(t, lib, "config", "uploadpack.allowAnySHA1InWant", "true")
 		commitFiles(t, lib, "pinned")
 		pinnedSHA := gitfixture.SHA(t, lib, "HEAD")
@@ -872,7 +899,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				require := require.New(t)
 				f := newLocalCommitsFixture(t)
-				lib := initSubmoduleOrigin(t, "lib")
+				lib := submoduleOrigin(t)
 				f.addSubmodule(t, lib, "lib")
 				ws := f.workspace(t, "agent")
 				initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -895,7 +922,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 	t.Run("damaged leftover submodule returns dirty blocker and allows force delete", func(t *testing.T) {
 		require := require.New(t)
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
+		lib := submoduleOrigin(t)
 		f.addSubmodule(t, lib, "lib")
 		ws := f.workspace(t, "agent")
 		initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -981,7 +1008,7 @@ func TestDeleteKeepingCommitsProtectsSubmodules(t *testing.T) {
 				gitfixture.Run(t, subDir, "checkout", "-b", "wip")
 				commitFiles(t, subDir, "one")
 				gitfixture.Run(t, subDir, "push", "origin", "wip")
-				require.NoError(t, os.WriteFile(filepath.Join(subDir, "lib.txt"), []byte("edit\n"), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("edit\n"), 0o644))
 				_, _, err := gitsafe.Runner().Run(t.Context(), subDir, nil,
 					"rebase", "--autostash", "--exec", "false", "HEAD~1")
 				require.Error(t, err)
@@ -996,7 +1023,7 @@ func TestDeleteKeepingCommitsProtectsSubmodules(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require := require.New(t)
 			f := newLocalCommitsFixture(t)
-			lib := initSubmoduleOrigin(t, "lib")
+			lib := submoduleOrigin(t)
 			f.addSubmodule(t, lib, "lib")
 			ws := f.workspace(t, "agent")
 			initWorkspaceSubmodules(t, ws.WorktreePath)
@@ -1031,20 +1058,7 @@ func TestDeleteKeepingCommitsProtectsSubmodules(t *testing.T) {
 	t.Run("shallow submodule pinned behind tip deletes cleanly with KeepCommits", func(t *testing.T) {
 		require := require.New(t)
 		f := newLocalCommitsFixture(t)
-		lib := initSubmoduleOrigin(t, "lib")
-		pinnedSHA := gitfixture.SHA(t, lib, "HEAD")
-		commitFiles(t, lib, "newer")
-
-		gitfixture.Run(t, f.repo, "checkout", "main")
-		gitfixture.Run(t, f.repo, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+lib, "lib")
-		gitfixture.Run(t, filepath.Join(f.repo, "lib"), "checkout", pinnedSHA)
-		gitfixture.Run(t, f.repo, "config", "-f", ".gitmodules", "submodule.lib.shallow", "true")
-		gitfixture.Run(t, f.repo, "add", "lib", ".gitmodules")
-		gitfixture.Run(t, f.repo, "commit", "-m", "pin shallow lib behind tip")
-		gitfixture.Run(t, f.repo, "push", "origin", "main")
-
-		ws := f.workspace(t, "agent")
-		gitfixture.Run(t, ws.WorktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recommend-shallow")
+		ws := f.workspaceWithShallowSubmodule(t)
 
 		blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, keep, nil)
 		require.NoError(err)

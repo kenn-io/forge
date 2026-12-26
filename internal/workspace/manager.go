@@ -3815,6 +3815,13 @@ func (m *Manager) removedRefs(ctx context.Context, ws *Workspace, repository str
 			return refs, fmt.Errorf("read submodule %s HEAD: %w", sub.label, err)
 		}
 		refs["submodule "+sub.label+":HEAD"] = headSHA
+		worktrees, err := submoduleDetachedWorktrees(ctx, sub.gitDir)
+		if err != nil {
+			return refs, fmt.Errorf("submodule %s: %w", sub.label, err)
+		}
+		for _, wt := range worktrees {
+			refs["submodule "+sub.label+" worktree "+wt.Path+":HEAD"] = wt.Head
+		}
 		stashSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "refs/stash")
 		if err != nil {
 			return refs, fmt.Errorf("read submodule %s stash: %w", sub.label, err)

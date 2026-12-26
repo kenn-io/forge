@@ -9,12 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/gitlayout"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
+	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
 type workspaceSubmodule struct {
@@ -126,13 +127,9 @@ func (m *Manager) checkoutSubmodules(
 	if registration.Symlink {
 		return nil, nil
 	}
-	commonDir, err := worktreegit.CommonDir(ctx, repository)
+	repoCanon, err := canonicalCommonDir(ctx, repository)
 	if err != nil {
 		return nil, fmt.Errorf("resolve repository common Git directory: %w", err)
-	}
-	repoCanon, err := canonicalFilesystemPath(commonDir)
-	if err != nil {
-		return nil, err
 	}
 
 	var wtGitDir string
@@ -176,8 +173,13 @@ func (m *Manager) checkoutSubmodules(
 		if err != nil {
 			return false, err
 		}
-		owned := (wtGitDir != "" && pathWithinDir(subCommonCanon, wtGitDir, true)) ||
-			(wtRoot != "" && pathWithinDir(subCommonCanon, wtRoot, true))
+		owned := slices.ContainsFunc([]string{wtGitDir, wtRoot}, func(root string) bool {
+			if root == "" {
+				return false
+			}
+			name, err := filepath.Rel(root, subCommonCanon)
+			return err == nil && filepath.IsLocal(name)
+		})
 		if !owned {
 			return false, nil
 		}
@@ -280,7 +282,7 @@ func (m *Manager) checkoutSubmodules(
 			if err != nil {
 				return err
 			}
-			if !pathWithinDir(subWorkCanon, workCanon, false) {
+			if _, ok := nestedPath(workCanon, subWorkCanon); !ok {
 				continue
 			}
 
@@ -331,7 +333,8 @@ func (m *Manager) checkoutSubmodules(
 
 // submoduleLocalOnlyCommits lists unique commits in subGitDir that deleting the
 // worktree would discard: commits on local branches not reachable from
-// refs/remotes/* (or fetched shallow/FETCH_HEAD tips), detached HEAD commits
+// refs/remotes/* (or fetched shallow/FETCH_HEAD tips), detached HEAD commits,
+// also of the submodule's own linked worktrees,
 // not reachable from refs/remotes/*, refs/tags/*, or fetched shallow/FETCH_HEAD
 // tips, and stash entries in refs/stash.
 func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string, error) {
@@ -377,6 +380,7 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 		addSHAs(branchSHAs)
 	}
 
+	var heads []string
 	headSHA, hasHead, err := bareGitRefSHA(ctx, subGitDir, "HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("read submodule HEAD: %w", err)
@@ -392,12 +396,22 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 			return nil, errors.New("submodule HEAD does not point to a valid commit")
 		}
 	} else {
+		heads = append(heads, headSHA)
+	}
+	worktrees, err := submoduleDetachedWorktrees(ctx, subGitDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, wt := range worktrees {
+		heads = append(heads, wt.Head)
+	}
+	if len(heads) > 0 {
 		// Submodules pinned to an upstream tag whose branch was deleted have a
 		// detached HEAD reachable from refs/tags/* but not refs/remotes/*;
 		// excluding --tags here avoids false positives on untouched tag-pinned
 		// submodules (Git cannot distinguish local tags from fetched ones),
 		// while still catching unpushed local branches even if locally tagged.
-		headSHAs, err := submoduleRevList(ctx, subGitDir, []string{headSHA}, []string{"--remotes", "--tags"})
+		headSHAs, err := submoduleRevList(ctx, subGitDir, heads, []string{"--remotes", "--tags"})
 		if err != nil {
 			return nil, fmt.Errorf("list detached submodule commits: %w", err)
 		}
@@ -406,7 +420,7 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 				return nil, err
 			} else if len(extra) > 0 {
 				excludes := append([]string{"--remotes", "--tags"}, extra...)
-				headSHAs, err = submoduleRevList(ctx, subGitDir, []string{headSHA}, excludes)
+				headSHAs, err = submoduleRevList(ctx, subGitDir, heads, excludes)
 				if err != nil {
 					return nil, fmt.Errorf("list detached submodule commits: %w", err)
 				}
@@ -421,6 +435,24 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 	}
 	addSHAs(stashes)
 	return shas, nil
+}
+
+// submoduleDetachedWorktrees lists the submodule's own linked worktrees that
+// have no branch out. Their HEADs are stored in the submodule's repository, so
+// deleting it loses them wherever the worktrees are.
+func submoduleDetachedWorktrees(ctx context.Context, subGitDir string) ([]gitworktree.PorcelainEntry, error) {
+	list, err := worktreegit.Output(ctx, subGitDir, "--bare", "--git-dir="+subGitDir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("list submodule worktrees: %w", err)
+	}
+	var detached []gitworktree.PorcelainEntry
+	// Git lists the submodule's own checkout first.
+	for i, entry := range gitworktree.ParsePorcelain(string(list)) {
+		if i > 0 && entry.Detached && strings.Trim(entry.Head, "0") != "" {
+			detached = append(detached, entry)
+		}
+	}
+	return detached, nil
 }
 
 func submoduleRevList(ctx context.Context, subGitDir string, tips, excludes []string) ([]string, error) {
@@ -448,7 +480,7 @@ func submoduleFetchedCommits(ctx context.Context, subGitDir string) ([]string, e
 	if data, err := os.ReadFile(filepath.Join(subGitDir, "shallow")); err == nil {
 		for line := range strings.SplitSeq(string(data), "\n") {
 			fields := strings.Fields(line)
-			if len(fields) > 0 && isGitOIDHex(fields[0]) {
+			if len(fields) > 0 && gitclone.IsFullHexSHA(fields[0]) {
 				candidates[fields[0]] = struct{}{}
 			}
 		}
@@ -492,7 +524,7 @@ func submoduleFetchedCommits(ctx context.Context, subGitDir string) ([]string, e
 
 func parseFetchHeadLine(line string) (oid, source string, ok bool) {
 	oid, rest, found := strings.Cut(line, "\t")
-	if !found || !isGitOIDHex(oid) {
+	if !found || !gitclone.IsFullHexSHA(oid) {
 		return "", "", false
 	}
 	_, desc, found := strings.Cut(rest, "\t")
@@ -564,19 +596,6 @@ func normalizeFetchSource(raw string) string {
 	return strings.TrimRight(s, "/")
 }
 
-func isGitOIDHex(s string) bool {
-	if len(s) != 40 && len(s) != 64 {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
-}
-
 func submoduleStashCommits(ctx context.Context, subGitDir string) ([]string, error) {
 	stashSHA, hasStash, err := bareGitRefSHA(ctx, subGitDir, "refs/stash")
 	if err != nil {
@@ -633,26 +652,6 @@ func joinSubmoduleLabel(prefix, segment string) string {
 		return segment
 	}
 	return prefix + "/" + segment
-}
-
-func pathWithinDir(target, base string, allowEqual bool) bool {
-	base = filepath.Clean(base)
-	target = filepath.Clean(target)
-	if !filepath.IsAbs(base) || !filepath.IsAbs(target) {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		base = strings.ToLower(base)
-		target = strings.ToLower(target)
-	}
-	rel, err := filepath.Rel(base, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return allowEqual
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func gitmodulesPaths(ctx context.Context, workDir, gitmodulesPath string) ([]string, error) {

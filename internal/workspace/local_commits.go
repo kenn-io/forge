@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,9 +17,10 @@ import (
 
 // LocalOnlyCommits counts the commits that deleting these workspaces would
 // leave unreachable: those held only by the branches and checkouts that delete
-// removes. A commit shared by several of the workspaces counts once. skipDirty
-// leaves out the workspaces that a delete without force keeps. It changes
-// nothing on disk, and a Git failure is an error, never a zero count.
+// removes, including checkouts inside the workspaces. A commit shared by several
+// of the workspaces counts once. skipDirty leaves out the workspaces that a
+// delete without force keeps. It changes nothing on disk, and a Git failure is
+// an error, never a zero count.
 func (m *Manager) LocalOnlyCommits(
 	ctx context.Context, ids []string, skipDirty bool,
 ) (int, error) {
@@ -84,6 +86,17 @@ func (m *Manager) workspaceRemovalRepository(
 func (m *Manager) keepBranchOnDelete(
 	ctx context.Context, repository string, ws *Workspace,
 ) (bool, error) {
+	nested, err := nestedWorktrees(ctx, repository, ws.WorktreePath)
+	if err != nil {
+		return false, err
+	}
+	for _, wt := range nested {
+		inner := *ws
+		inner.WorktreePath = wt.Path
+		if err := m.requireNoPausedGitOperation(ctx, repository, &inner); err != nil {
+			return false, fmt.Errorf("worktree %s: %w", wt.name, err)
+		}
+	}
 	if err := m.requireNoPausedGitOperation(ctx, repository, ws); err != nil {
 		return false, err
 	}
@@ -103,7 +116,7 @@ func (m *Manager) keepBranchOnDelete(
 		return false, fmt.Errorf("check the workspace for commits held nowhere else: %w", err)
 	}
 	if len(lost) > 0 {
-		return false, errors.New("this workspace's detached HEAD has commits that no branch holds; create a branch for them, then delete again")
+		return false, errors.New("a detached HEAD in this workspace has commits that no branch holds; create a branch for them, then delete again")
 	}
 	return true, nil
 }
@@ -176,6 +189,7 @@ func localOnlyRepositoryCommits(
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
+	roots := slices.Collect(maps.Keys(checkouts))
 	var tips, held []string
 	if pullHead != "" {
 		held = append(held, pullHead)
@@ -188,6 +202,14 @@ func localOnlyRepositoryCommits(
 		path, err := canonicalWorktreeListPath(entry.Path)
 		if err != nil {
 			return nil, err
+		}
+		// A checkout inside one that goes away holds nothing either.
+		if entry.Detached && !entry.Prunable && slices.ContainsFunc(roots, func(root string) bool {
+			_, ok := nestedPath(root, path)
+			return ok
+		}) {
+			tips = append(tips, entry.Head)
+			continue
 		}
 		switch {
 		case checkouts[path]:

@@ -982,7 +982,7 @@ func (s *Handler) createAdHocWorkspaceRouteCore(
 	branch := strings.TrimSpace(derefString(input.Body.Branch))
 	itemKey := db.AdHocWorkspaceItemKey(branch)
 	if itemKey != "" {
-		existing, err := s.adHocWorkspaceForBranch(ctx, repo, itemKey, input.Body.SourceRevision)
+		existing, err := s.adHocWorkspaceForBranch(ctx, repo, itemKey, input.Body.SourceRevision, input.Body.ReuseExistingBranch)
 		if err != nil {
 			return nil, err
 		}
@@ -1028,8 +1028,10 @@ func (s *Handler) createAdHocWorkspaceRouteCore(
 
 // adHocWorkspaceForBranch returns the accepted response for an ad-hoc
 // workspace that already owns the requested branch, or nil when none exists.
+// Unless exactBranch is set, a workspace whose branch was renamed because the
+// requested one existed counts too.
 func (s *Handler) adHocWorkspaceForBranch(
-	ctx context.Context, repo *db.Repo, itemKey, sourceRevision string,
+	ctx context.Context, repo *db.Repo, itemKey, sourceRevision string, exactBranch bool,
 ) (*createWorkspaceOutput, error) {
 	existing, err := s.workspaces.GetByItemKeyForProvider(
 		ctx,
@@ -1040,6 +1042,9 @@ func (s *Handler) adHocWorkspaceForBranch(
 		db.WorkspaceItemTypeAdHoc,
 		itemKey,
 	)
+	if err == nil && existing == nil && !exactBranch {
+		existing, err = s.workspaces.AdHocForTakenBranch(ctx, "", repo.ID, itemKey)
+	}
 	if err != nil {
 		return nil, httpapi.Internal("lookup existing workspace: " + err.Error())
 	}
@@ -1121,7 +1126,7 @@ func (s *Handler) adHocWorkspaceCreateError(
 	// index; hand back the winner instead of a conflict the caller cannot
 	// act on.
 	if repo != nil && itemKey != "" && errors.Is(err, workspace.ErrWorkspaceDuplicate) {
-		existing, existingErr := s.adHocWorkspaceForBranch(ctx, repo, itemKey, sourceRevision)
+		existing, existingErr := s.adHocWorkspaceForBranch(ctx, repo, itemKey, sourceRevision, true)
 		if existingErr == nil && existing != nil {
 			return existing, nil
 		}

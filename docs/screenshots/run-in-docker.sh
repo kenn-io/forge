@@ -13,9 +13,14 @@ mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
 docker build -t "$image" "$script_dir"
 # Run as the caller so every generated file stays removable without root.
+# In a rootless Docker container, the caller is root.
+container_user="$(id -u):$(id -g)"
+case "$(docker info --format '{{.SecurityOptions}}')" in
+*name=rootless*) container_user=0:0 ;;
+esac
 # Install and build in a copy inside the container, so the checkout's own
 # node_modules and build output stay untouched.
-docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm --init --user "$container_user" -e HOME=/tmp \
     -v "$repo_root:/src:ro" -v "$output:/tmp/out" "$image" \
     bash -c 'mkdir /tmp/work &&
         tar -C /src --exclude=node_modules -cf - . | tar -C /tmp/work -xf - &&

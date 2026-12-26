@@ -60,6 +60,7 @@ require (
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
+	hegel.dev/go/hegel v0.11.2
 	modernc.org/sqlite v1.64.0
 )
 

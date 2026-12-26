@@ -65,9 +65,9 @@ type scanner interface {
 // Open opens (or creates) a SQLite database at path, enables WAL mode, and
 // runs embedded schema migrations before returning database handles.
 func Open(path string) (*DB, error) {
-	if err := createDatabaseIfMissing(path); err != nil {
-		return nil, fmt.Errorf("create database: %w", err)
-	}
+	// Staging is optional. SQLite may accept the final path even when
+	// the longer temporary path exceeds its limit.
+	_ = createDatabaseIfMissing(path)
 	return open(path, true, connectionDSN)
 }
 

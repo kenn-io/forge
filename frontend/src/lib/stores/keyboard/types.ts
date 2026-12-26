@@ -40,6 +40,8 @@ export interface Action {
   scope: ScopeTag;
   binding: KeySpec | KeySpec[] | null;
   priority: number;
+  /** A navigation key, which Settings can turn off. The command stays in the palette. */
+  navigation?: true;
   when: (ctx: Context) => boolean;
   visible?: (ctx: Context) => boolean;
   handler: (ctx: Context) => KeyboardHandlerResult;

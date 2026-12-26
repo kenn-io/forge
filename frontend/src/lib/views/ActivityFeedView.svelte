@@ -4,7 +4,9 @@
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { providerItemKey } from "../stores/provider-key.js";
   import { getStackDepth } from "../stores/keyboard/modal-stack.svelte.js";
+  import { listDetailActions } from "../stores/keyboard/list-detail-navigation.js";
   import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
+  import type { Context } from "../stores/keyboard/types.js";
   import ActivityFeed from "../components/ActivityFeed.svelte";
   import CommitDiffPanel from "../components/CommitDiffPanel.svelte";
   import { IconButton, SidebarToggle, SplitResizeHandle } from "@kenn-io/kit-ui";
@@ -516,16 +518,10 @@
   let activityPane = $state<HTMLElement>();
   let detailSection = $state<HTMLElement>();
 
-  // j and k step whatever has focus: the list, the conversation's comments, or
-  // a diff's files, which DiffView handles. A workspace pane keeps its own keys.
-  function focusedDetailPane(): string | null {
-    return paneLayout.paneRender()?.activeInputTabKey ?? null;
-  }
-
-  // In the detail, the arrows keep scrolling whatever has focus.
-  function listOwnsArrowKeys(): boolean {
-    const focused = document.activeElement;
-    return focused === null || focused === document.body || activityPane?.contains(focused) === true;
+  // j and k step the list unless a detail pane has focus: a conversation steps
+  // its comments, a diff its files, and a workspace pane keeps its own keys.
+  function canStepActivity(ctx: Context): boolean {
+    return ctx.page === "activity" && (paneLayout.paneRender()?.activeInputTabKey ?? null) === null;
   }
 
   async function focusActivityList(): Promise<void> {
@@ -539,70 +535,6 @@
     feed?.focusList();
   }
 
-  // The comment the keyboard was last on, for coming back from the list.
-  let commentCursor: HTMLElement | undefined;
-
-  /** Where the keyboard goes in the detail, or nothing while it is still loading. */
-  function detailFocusTarget(): HTMLElement | null {
-    const onScreen = paneLayout.paneRender()?.onScreenTabs ?? [];
-    const pane = [commitDrawer ? "commit" : effectiveDetailTab, "conversation"].find((key) => onScreen.includes(key));
-    const body = pane ? detailSection?.querySelector(`[data-pane-key="${pane}"]`) : null;
-    if (!body) return null;
-    if (commentCursor && body.contains(commentCursor)) return commentCursor;
-    return body.querySelector<HTMLElement>(".diff-area .kit-scrollbox__viewport")
-      ?? body.querySelector<HTMLElement>(".kit-scrollbox__viewport");
-  }
-
-  function focusActivityDetail(): void {
-    const target = detailFocusTarget();
-    if (target) {
-      target.focus({ preventScroll: true });
-      if (target === commentCursor) target.scrollIntoView({ block: "nearest" });
-      return;
-    }
-    // Hold the pane's tab until the detail loads, unless the user moves on first.
-    const tab = detailSection?.querySelector<HTMLElement>("[role='tab'][aria-selected='true']");
-    if (!detailSection || !tab) return;
-    tab.focus({ preventScroll: true });
-    const observer = new MutationObserver(() => {
-      const loaded = document.activeElement === tab ? detailFocusTarget() : null;
-      if (document.activeElement === tab && !loaded) return;
-      observer.disconnect();
-      loaded?.focus({ preventScroll: true });
-    });
-    observer.observe(detailSection, { subtree: true, childList: true });
-  }
-
-  /** Moves the keyboard to the next or previous comment, or from the first one back up to the description. */
-  function stepComment(delta: 1 | -1): void {
-    const pane = detailSection?.querySelector('[data-pane-key="conversation"]');
-    const scroller = pane?.querySelector<HTMLElement>(".kit-scrollbox__viewport");
-    if (!scroller) return;
-    const comments = [...scroller.querySelectorAll<HTMLElement>("[data-comment]")];
-    const focused = document.activeElement?.closest<HTMLElement>("[data-comment]");
-    let next = focused ? comments.indexOf(focused) + delta : -1;
-    if (!focused) {
-      // No comment has the keyboard yet, so start from what is on screen.
-      const top = scroller.getBoundingClientRect().top;
-      const below = comments.findIndex((comment) => comment.getBoundingClientRect().top >= top);
-      const firstBelow = below === -1 ? comments.length : below;
-      next = delta === 1 ? firstBelow : firstBelow - 1;
-    }
-    if (next < 0) {
-      commentCursor = undefined;
-      scroller.focus({ preventScroll: true });
-      scroller.scrollTop = 0;
-      return;
-    }
-    // Long discussions mount in parts; ask for the rest before the cursor needs it.
-    if (next >= comments.length - 1) scroller.querySelector<HTMLElement>(".timeline-load-more button")?.click();
-    const comment = comments[next];
-    if (!comment) return;
-    commentCursor = comment;
-    comment.focus({ preventScroll: true });
-    comment.scrollIntoView({ block: "start" });
-  }
-
   $effect(() => {
     return registerScopedActions("activity-view", [
       {
@@ -611,7 +543,8 @@
         scope: "view-activity",
         binding: { key: "j" },
         priority: 0,
-        when: (ctx) => ctx.page === "activity" && focusedDetailPane() === null,
+        navigation: true,
+        when: canStepActivity,
         handler: () => feed?.step(1),
       },
       {
@@ -620,78 +553,24 @@
         scope: "view-activity",
         binding: { key: "k" },
         priority: 0,
-        when: (ctx) => ctx.page === "activity" && focusedDetailPane() === null,
+        navigation: true,
+        when: canStepActivity,
         handler: () => feed?.step(-1),
       },
-      {
-        id: "activity.comment.next",
-        label: "Next comment in detail",
+      ...listDetailActions({
+        id: "activity",
+        page: "activity",
         scope: "view-activity",
-        binding: { key: "j" },
-        priority: 1,
-        when: (ctx) => ctx.page === "activity" && focusedDetailPane() === "conversation",
-        visible: (ctx) => ctx.page === "activity" && activeDrawer !== null,
-        handler: () => stepComment(1),
-      },
-      {
-        id: "activity.comment.prev",
-        label: "Previous comment in detail",
-        scope: "view-activity",
-        binding: { key: "k" },
-        priority: 1,
-        when: (ctx) => ctx.page === "activity" && focusedDetailPane() === "conversation",
-        visible: (ctx) => ctx.page === "activity" && activeDrawer !== null,
-        handler: () => stepComment(-1),
-      },
-      {
-        id: "activity.next.arrow",
-        label: "Next activity item",
-        scope: "view-activity",
-        binding: { key: "ArrowDown" },
-        priority: 0,
-        when: (ctx) => ctx.page === "activity" && listOwnsArrowKeys(),
-        visible: () => false,
-        handler: () => feed?.step(1),
-      },
-      {
-        id: "activity.prev.arrow",
-        label: "Previous activity item",
-        scope: "view-activity",
-        binding: { key: "ArrowUp" },
-        priority: 0,
-        when: (ctx) => ctx.page === "activity" && listOwnsArrowKeys(),
-        visible: () => false,
-        handler: () => feed?.step(-1),
-      },
-      {
-        id: "activity.focus-detail",
-        label: "Focus activity detail",
-        scope: "view-activity",
-        binding: { key: "l" },
-        priority: 0,
-        when: (ctx) => ctx.page === "activity" && hasActiveDetail,
-        handler: focusActivityDetail,
-      },
-      {
-        id: "activity.focus-detail.enter",
-        label: "Focus activity detail",
-        scope: "view-activity",
-        binding: { key: "Enter" },
-        priority: 0,
-        // Enter still presses a focused button, in the list or anywhere else.
-        when: (ctx) => ctx.page === "activity" && hasActiveDetail && feed?.listIsFocused() === true,
-        visible: () => false,
-        handler: focusActivityDetail,
-      },
-      {
-        id: "activity.focus-list",
-        label: "Focus activity list",
-        scope: "view-activity",
-        binding: { key: "h" },
-        priority: 0,
-        when: (ctx) => ctx.page === "activity",
-        handler: () => void focusActivityList(),
-      },
+        name: "activity",
+        layout: () => paneLayout,
+        detail: () => (hasActiveDetail ? detailSection : undefined),
+        pane: () => (commitDrawer ? "commit" : effectiveDetailTab),
+        list: () => feed?.listViewport() ?? null,
+        listOwnsArrowKeys: (focused) => activityPane?.contains(focused) === true,
+        canStep: canStepActivity,
+        step: (delta) => feed?.step(delta),
+        focusList: focusActivityList,
+      }),
     ]);
   });
 
@@ -890,17 +769,6 @@
     display: flex;
     min-height: 0;
     container-type: inline-size;
-  }
-
-  /* Shows which side has the keyboard. Drawn over the content because a scroll
-     box clips an outline and sticky headers would cover an inset one. */
-  .activity-shell :global(.kit-scrollbox:has(> .kit-scrollbox__viewport:focus-visible))::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    border: var(--focus-ring);
-    pointer-events: none;
   }
 
   .activity-pane {

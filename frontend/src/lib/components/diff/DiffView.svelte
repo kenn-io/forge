@@ -11,6 +11,7 @@
   import type { ReviewThread } from "./review-thread-context.js";
   import { providerItemKey } from "../../stores/provider-key.js";
   import { registerCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
+  import { navigationKeysEnabled } from "../../stores/keyboard/navigation-keys.svelte.js";
   import type { CheatsheetEntry } from "../../stores/keyboard/types.js";
   import ErrorShown from "../shared/ErrorShown.svelte";
 
@@ -670,7 +671,8 @@
     if (isTextEntryTarget(e.target)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-    if (e.key === "j" || e.key === "k") {
+    // The list beside the diff takes j and k first while it has the keyboard.
+    if ((e.key === "j" || e.key === "k") && navigationKeysEnabled() && !e.defaultPrevented) {
       if (!diff || navigationFiles.length === 0) return;
       e.preventDefault();
       const paths = navigationFiles.map((f) => f.path);
@@ -718,8 +720,9 @@
       ({ id: `diff-view.${id}`, label, binding: { key }, scope: "detail-pr" });
     // A single commit's diff (number 0) has no commits to step through.
     const unregister = registerCheatsheetEntries("diff-view", [
-      entry("next-file", "Next file", "j"),
-      entry("prev-file", "Previous file", "k"),
+      ...(navigationKeysEnabled()
+        ? [entry("next-file", "Next file", "j"), entry("prev-file", "Previous file", "k")]
+        : []),
       ...(number ? [entry("prev-commit", "Previous commit", "["), entry("next-commit", "Next commit", "]")] : []),
     ]);
     window.addEventListener("keydown", handleKeydown);

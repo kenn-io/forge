@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 
+import { navigationKeysEnabled } from "./navigation-keys.svelte.js";
 import type { Action, CheatsheetEntry } from "./types.js";
 
 let actionsByOwner = $state<Map<string, Action[]>>(new Map());
@@ -74,7 +75,8 @@ export function getActionsByOwner(ownerId: string): Action[] {
 export function getAllActions(): Action[] {
   const out: Action[] = [];
   for (const list of actionsByOwner.values()) out.push(...list);
-  return out;
+  if (navigationKeysEnabled()) return out;
+  return out.map((action) => (action.navigation ? { ...action, binding: null } : action));
 }
 
 export function getAllCheatsheetEntries(): CheatsheetEntry[] {

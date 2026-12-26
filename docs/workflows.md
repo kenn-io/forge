@@ -57,6 +57,26 @@ the palette offers **Set up** to open **Settings → Search by meaning**.
 
 Press `?` to see keyboard shortcuts for the current view.
 
+### Browse without the mouse
+
+The same keys work in **Activity**, **PRs**, and **Issues**:
+
+| Key | In the list | In the detail |
+| --- | --- | --- |
+| `j` / `k` | Open the next or previous item | Move between comments and their replies, or between files in a diff |
+| `↓` / `↑` | Same as `j` / `k` | Scroll |
+| `l` | Move to the detail, or back to the comment you left | |
+| `h` | | Move to the list |
+| `Escape` | Close the detail | Close the detail |
+
+A border shows whether the list, the detail, or a single comment has the
+keyboard. `Enter` in the list does the same as `l`, and `k` on the first comment
+returns to the description. After `Escape`, the next `j` or `k` continues from
+the item you closed.
+
+To turn these keys off in this browser, open **Settings → Keyboard**. The
+commands stay in the command palette.
+
 ## Review and merge
 
 Open **PRs** and select a pull request. Its detail view brings together the

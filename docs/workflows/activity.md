@@ -94,19 +94,10 @@ Select a pull request or issue to open its detail beside Activity. You get the
 same conversation, files, and workspace actions as in the dedicated **PRs** or
 **Issues** view.
 
-Browse the queue from the keyboard:
-
-- `j`/`k` or `↓`/`↑` open the next or previous item and keep the keyboard on
-  the list.
-- `l` or `Enter` moves the keyboard to the open detail. There, `j`/`k` move
-  between comments and their replies, and `↓`/`↑` scroll. `k` on the first
-  comment returns to the description.
-- `h` moves the keyboard back to the list. `l` returns to the comment you left.
-  In a window too narrow to show both, `h` closes the detail.
-- `Escape` closes the detail. The next `j` or `k` continues from that item.
-
-A border shows whether the list, the detail, or a single comment has the
-keyboard. In a diff, `j`/`k` move between files.
+Use `j` and `k` to open the next or previous item and `l` and `h` to move into
+the detail and back. See
+[Browse without the mouse](../workflows.md#browse-without-the-mouse) for all the
+keys. In a window too narrow to show both sides, `h` closes the detail.
 
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the

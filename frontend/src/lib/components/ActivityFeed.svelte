@@ -296,16 +296,12 @@
     if (row) keyboardCursor = { key: row.key, index };
   });
 
-  function listViewport(): HTMLDivElement | undefined {
+  export function listViewport(): HTMLDivElement | undefined {
     return activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
   }
 
   export function focusList(): void {
     listViewport()?.focus({ preventScroll: true });
-  }
-
-  export function listIsFocused(): boolean {
-    return document.activeElement !== null && document.activeElement === listViewport();
   }
 
   /** Opens the next or previous row beside the list and gives the list the keyboard. */

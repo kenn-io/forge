@@ -445,3 +445,146 @@ describe("activity keyboard navigation", () => {
     expect(selected()).toBeNull();
   });
 });
+
+describe.each([
+  {
+    page: "pulls",
+    numbers: [42, 55],
+    fixture: mockPullFixture,
+    conversation: "Pull request conversation",
+    list: ".pull-list",
+    row: ".pull-item",
+  },
+  {
+    page: "issues",
+    numbers: [7, 8],
+    fixture: (number: number) => ({ ...mockIssueFixture(7), ID: number, Number: number, Title: `Issue ${number}` }),
+    conversation: "Issue conversation",
+    list: ".issue-list",
+    row: ".issue-item",
+  },
+])("$page keyboard navigation", ({ page: path, numbers, fixture, conversation, list, row }) => {
+  vi.setConfig({ testTimeout: 30_000 });
+
+  let mounted: MountedBrowserApp | null = null;
+
+  beforeEach(async () => {
+    await page.viewport(1400, 900);
+  });
+
+  afterEach(async () => {
+    mounted?.unmount();
+    mounted = null;
+    localStorage.clear();
+    await resetKeyboardModuleState();
+  });
+
+  async function open(): Promise<void> {
+    const items: MockRouteOverride = (req) =>
+      req.method === "GET" && req.url.pathname === `/api/v1/${path}`
+        ? jsonResponse(numbers.map((number) => fixture(number)))
+        : null;
+    mounted = await mountBrowserApp(`/${path}`, { overrides: [items, discussion(3)] });
+    await vi.waitFor(() => expect(document.querySelectorAll(row).length).toBe(2), WAIT);
+  }
+
+  const sideListHasFocus = () => document.activeElement?.matches(`${list} [role='region']`) ?? false;
+  const selectedRow = () => [...document.querySelectorAll(row)].findIndex((item) => item.matches(".selected"));
+
+  it("steps the list, reads the comments, and comes back", async () => {
+    await open();
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+    expect(sideListHasFocus()).toBe(true);
+    await userEvent.keyboard("{ArrowDown}");
+    await vi.waitFor(() => expect(selectedRow()).toBe(1));
+    expect(window.location.pathname).toBe(`/${path}/github/acme/widgets/${numbers[1]}`);
+    await userEvent.keyboard("{ArrowUp}");
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(3), WAIT);
+
+    await userEvent.keyboard("l");
+    await vi.waitFor(() => expect(focusedLabel()).toBe(conversation));
+    await userEvent.keyboard("j");
+    const comment = focusedComment();
+    expect(comment).not.toBeNull();
+    expect(selectedRow()).toBe(0);
+
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(sideListHasFocus()).toBe(true));
+    await userEvent.keyboard("{Enter}");
+    expect(focusedComment()).toBe(comment);
+
+    await userEvent.keyboard("hj");
+    await vi.waitFor(() => expect(selectedRow()).toBe(1));
+  });
+
+  it("continues from the item Escape closed", async () => {
+    await open();
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(selectedRow()).toBe(-1));
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selectedRow()).toBe(1));
+  });
+
+  it("opens a collapsed sidebar when the list is focused", async () => {
+    localStorage.setItem("kenn-forge-sidebar", "collapsed");
+    const { initSidebar } = await import("./lib/stores/sidebar.svelte.js");
+    initSidebar();
+    mounted = await mountBrowserApp(`/${path}`, { overrides: [discussion(3)] });
+    await expect.element(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(sideListHasFocus()).toBe(true), WAIT);
+  });
+
+  it("does nothing with the keys turned off in Settings", async () => {
+    mounted = await mountBrowserApp("/settings?section=settings-keyboard");
+    const toggle = page.getByRole("switch", { name: "Navigate with j, k, h, l, and arrow keys" });
+    await expect.element(toggle).toBeChecked();
+    await toggle.click();
+    await expect.element(toggle).not.toBeChecked();
+    mounted.unmount();
+    await resetKeyboardModuleState();
+
+    await open();
+    for (const key of ["j", "k", "h", "l", "ArrowDown"]) expect(pressKey(key).defaultPrevented).toBe(false);
+    expect(selectedRow()).toBe(-1);
+    // The commands themselves stay in the palette.
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("INPUT"));
+    await userEvent.keyboard(path === "pulls" ? ">next pull request{Enter}" : ">next issue{Enter}");
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+  });
+});
+
+describe("pull request files keyboard navigation", () => {
+  let mounted: MountedBrowserApp | null = null;
+
+  afterEach(async () => {
+    mounted?.unmount();
+    mounted = null;
+    localStorage.clear();
+    await resetKeyboardModuleState();
+  });
+
+  it("steps files until the list has focus, then pull requests on their files", async () => {
+    await page.viewport(1400, 900);
+    const pulls: MockRouteOverride = (req) =>
+      req.method === "GET" && req.url.pathname === "/api/v1/pulls" ? jsonResponse([42, 55].map(mockPullFixture)) : null;
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/42/files", {
+      overrides: [pulls, ...overrides("flat", [])],
+    });
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Changed file diffs"]')).not.toBeNull(), WAIT);
+
+    await userEvent.keyboard("j");
+    expect(window.location.pathname).toContain("/42/files");
+    await expect.element(page.getByRole("treeitem", { name: "second.ts" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(document.activeElement?.matches(".pull-list [role='region']")).toBe(true));
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(window.location.pathname).toContain("/55/files"));
+  });
+});

@@ -234,6 +234,7 @@
   // editable fields intentionally capture their initial values.
   let selectedMethod = $state<Method>(methods[0]?.value ?? "squash");
   const initialCommit = untrack(() => defaultMergeCommit({
+    provider,
     number,
     title: prTitle,
     body: prBody,

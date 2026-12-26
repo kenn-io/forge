@@ -150,6 +150,37 @@ describe("MergeModal modal frame integration", () => {
   });
 });
 
+describe("MergeModal default commit message", () => {
+  beforeEach(() => {
+    resetModalStack();
+    mockMergePull.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetModalStack();
+  });
+
+  it.each([
+    { provider: "github", prBody: "Body", message: "Body\n\nCo-authored-by: Octo <octo@users.noreply.github.com>" },
+    { provider: "github", prBody: "", message: "Co-authored-by: Octo <octo@users.noreply.github.com>" },
+    { provider: "gitlab", prBody: "Body", message: "Body" },
+    { provider: "forgejo", prBody: "Body", message: "Body" },
+    { provider: "gitea", prBody: "Body", message: "Body" },
+    { provider: "bitbucket", prBody: "Body", message: "Body" },
+    { provider: "gitlab", prBody: "", message: "" },
+  ])("starts from $message on $provider", async ({ provider, prBody, message }) => {
+    render(MergeModal, { props: { ...baseProps, provider, prBody } });
+
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Commit message").value).toBe(message);
+    await fireEvent.click(screen.getByRole("button", { name: "Squash and merge" }));
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({
+      commit_title: "Add feature (#1)",
+      commit_message: message,
+    });
+  });
+});
+
 describe("MergeModal native stack target", () => {
   beforeEach(() => {
     resetModalStack();

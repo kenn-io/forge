@@ -170,6 +170,28 @@ describe("merging a selection of pull requests", () => {
     );
   });
 
+  it("credits the author with a GitHub address only for pull requests on GitHub", async () => {
+    mergePull.mockResolvedValue({ merged: true, sha: "abc", message: "" });
+    const settled = vi.fn();
+    const author = { Body: "Body", Author: "cat", AuthorDisplayName: "Cat Ruiz" };
+
+    runListItemAction(
+      runtime,
+      [
+        target(21, author),
+        target(22, { ...author, repo: { ...pull.repo, provider: "gitlab", platform_host: "gitlab.com" } }),
+      ],
+      { type: "merge", method: "squash", deleteWorkspaces: false },
+      { onSettled: settled },
+    );
+
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    const message = (number: number) =>
+      mergePull.mock.calls.find((call) => call[0].number === number)?.[1].commit_message;
+    expect(message(21)).toBe("Body\n\nCo-authored-by: Cat Ruiz <cat@users.noreply.github.com>");
+    expect(message(22)).toBe("Body");
+  });
+
   it("says the earlier choices stand when a merge turns out to be already waiting for CI", async () => {
     const alreadyPending = {
       type: "about:blank",

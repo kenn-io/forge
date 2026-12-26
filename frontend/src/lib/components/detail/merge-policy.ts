@@ -1,4 +1,5 @@
 import type { StackContextResponse } from "../../api/generated/models/stackContextResponse.js";
+import { canonicalProvider } from "../../api/provider-routes.js";
 import { nativeStackMembersBelow } from "./stack-merge.js";
 
 /** One reason a pull request cannot merge yet, as the merge warnings chip lists it. */
@@ -127,19 +128,24 @@ export function reviewBlocksMerge(
   return pr.State === "open" && reviewIsRequired(pr) && merge !== undefined && merge.immediate !== "allowed";
 }
 
-/** The commit title and message a merge starts from, before the user edits them. */
+/**
+ * The commit title and message a merge starts from, before the user edits them.
+ * Only GitHub gives an author an address that follows from the login. On another
+ * provider that address would credit whoever owns the login on GitHub, so the
+ * message names no co-author there.
+ */
 export function defaultMergeCommit(pr: {
+  provider: string;
   number: number;
   title: string;
   body: string;
   author: string;
   authorDisplayName: string;
 }): { title: string; message: string } {
+  const title = `${pr.title} (#${pr.number})`;
+  if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body };
   const coAuthor = `Co-authored-by: ${pr.authorDisplayName || pr.author} <${pr.author}@users.noreply.github.com>`;
-  return {
-    title: `${pr.title} (#${pr.number})`,
-    message: pr.body ? `${pr.body}\n\n${coAuthor}` : coAuthor,
-  };
+  return { title, message: pr.body ? `${pr.body}\n\n${coAuthor}` : coAuthor };
 }
 
 /** The merge dialog props that add a note, a warning, a choice, or a second action. */

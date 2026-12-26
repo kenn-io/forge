@@ -13,7 +13,12 @@ import type { RendererObject, Tokens } from "marked";
 // alt/title/data-* attributes rely on that as a contract, not a nicety. If
 // the kit utility ever stopped escaping quotes, these become attribute
 // injection; markdown.test.ts pins the quote-bearing attribute cases.
-import { createMarkdownRenderer, escapeHtml, type MarkdownRenderer } from "@kenn-io/kit-ui/utils/markdown";
+import {
+  createMarkdownRenderer,
+  escapeHtml,
+  markdownAlertRenderer,
+  type MarkdownRenderer,
+} from "@kenn-io/kit-ui/utils/markdown";
 import { mermaidCodeFence } from "@kenn-io/kit-ui/utils/markdown-mermaid";
 import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
@@ -94,10 +99,12 @@ const ALLOWED_TAGS = [
   "li",
   "ol",
   "p",
+  "path",
   "pre",
   "span",
   "strong",
   "summary",
+  "svg",
   "table",
   "tbody",
   "td",
@@ -111,6 +118,7 @@ const ALLOWED_ATTR = [
   "alt",
   "checked",
   "class",
+  "d",
   "data-anchor",
   "data-anchor-link",
   "data-doc-link",
@@ -134,6 +142,7 @@ const ALLOWED_ATTR = [
   "data-wikilink",
   "decoding",
   "disabled",
+  "fill",
   "href",
   "id",
   "loading",
@@ -146,6 +155,7 @@ const ALLOWED_ATTR = [
   "target",
   "title",
   "type",
+  "viewBox",
 ];
 
 // The options hold closures and the current path, so each call builds its own
@@ -231,7 +241,7 @@ function sanitizeDocAttribute(node: Element, data: UponSanitizeAttributeHookEven
 
 function dropUntrustedImages(imageToken: string): UponSanitizeElementHook {
   return (node: Node, data: UponSanitizeElementHookEvent): void => {
-    if (data.tagName !== "img") return;
+    if (data.tagName !== "svg" && data.tagName !== "img") return;
     if (!(node instanceof Element)) return;
     if (node.getAttribute("data-doc-image-token") === imageToken) return;
     node.parentNode?.removeChild(node);
@@ -478,7 +488,14 @@ function wikilinkAnchor(
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string): RendererObject {
   const headings = new GithubSlugger();
   const heading = document.createElement("template");
+  const alerts = markdownAlertRenderer();
   return {
+    // The icon in a note's title is the only drawing Docs shows, so it carries
+    // the token that tells it from drawings written in the source.
+    blockquote(token) {
+      const html = alerts.blockquote?.call(this, token);
+      return html ? html.replace("<svg ", `<svg ${trustedImageAttr(imageToken)} `) : false;
+    },
     // The source is drawn as written, not as kit-ui's literal text for unknown
     // tags, and heading IDs written in it are carried like generated ones.
     html: (token) => carryHeadingIDs(token.raw),

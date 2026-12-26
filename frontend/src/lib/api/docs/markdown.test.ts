@@ -113,6 +113,19 @@ describe("renderDocsMarkdown", () => {
     expect(html).not.toContain("[!NOTE]");
   });
 
+  test("shows a note's icon but no drawing written in HTML", () => {
+    const drawing = '<svg class="kit-markdown-alert__icon" viewBox="0 0 9 9"><path d="M0 0h9v9z"></path></svg>';
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(
+      `before ${drawing} after\n\n> [!NOTE]\n> inside ${drawing}\n\n${drawing}`,
+      baseOptions,
+    );
+    const icons = [...template.content.querySelectorAll("svg")];
+    expect(icons.map((icon) => icon.parentElement?.className)).toEqual(["kit-markdown-alert__title"]);
+    expect(icons[0]?.querySelector("path")?.getAttribute("d")).not.toBe("M0 0h9v9z");
+    expect(template.innerHTML).not.toContain("data-doc-image-token");
+  });
+
   test("removes videos and forms written in HTML", () => {
     const html = renderDocsMarkdown(
       '<video src="https://example.com/a.mp4" autoplay></video>\n\n<form action="https://example.com"><input></form>',

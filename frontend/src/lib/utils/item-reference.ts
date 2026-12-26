@@ -158,12 +158,13 @@ export function parseProviderItemURL(
     numberText = segments[marker + 2]!;
   } else {
     const kind = segments[2];
-    // Bitbucket Cloud puts the title after the number, as in 12/fix-login.
+    // Bitbucket Cloud puts the title after the number, as in 12/fix-login. A
+    // title can have the name of a tab, which only a tab after it shows.
     const hasTitle =
       provider === "bitbucket" &&
       kind === "pull-requests" &&
       segments.length === 5 &&
-      !pullRequestTabs(provider, host).includes(segments[4]!);
+      (isTab || !pullRequestTabs(provider, host).includes(segments[4]!));
     if (segments.length !== 4 && !hasTitle) return null;
     if (kind === "issues") itemType = "issue";
     else if (kind === (provider === "github" ? "pull" : provider === "bitbucket" ? "pull-requests" : "pulls"))

@@ -43,6 +43,7 @@
     beginRoborevSettingsHydration,
     hydrateRoborevSettings,
   } from "../../stores/roborev-settings-persistence.js";
+  import { navigationKeysEnabled, setNavigationKeysEnabled } from "../../stores/keyboard/navigation-keys.svelte.js";
   import { SETTINGS_PANELS } from "./settingsPanels.js";
   import type { SettingsOwner } from "./settingsOwnership.js";
 
@@ -397,6 +398,12 @@
                 {/each}
               </fieldset>
             </div>
+          {:else if meta.id === "settings-keyboard"}
+            <Toggle
+              label="Navigate with j, k, h, l, and arrow keys"
+              checked={navigationKeysEnabled()}
+              onchange={setNavigationKeysEnabled}
+            />
           {:else if meta.id === "settings-detail"}
             <DetailSettings
               detail={loaded.detail}

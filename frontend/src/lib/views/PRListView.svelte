@@ -6,7 +6,7 @@
   import { providerItemKey } from "../stores/provider-key.js";
   import { getCommentNavigation } from "../stores/router.svelte.js";
   import type { Snippet } from "svelte";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { getNavigate, getSidebar, getStores } from "../context.js";
   import PullList from "../components/sidebar/PullList.svelte";
   import SidebarLayout from "../components/shared/SidebarLayout.svelte";
@@ -17,6 +17,10 @@
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import { getPaneLayoutStore, type PaneLayoutStore, type PaneTabSpec } from "../stores/paneLayout.svelte.js";
   import { isSessionPaneKey } from "../stores/session-pane-key.js";
+  import { canStepPulls, stepPull } from "../stores/keyboard/actions.js";
+  import { listDetailActions, sidebarListViewport } from "../stores/keyboard/list-detail-navigation.js";
+  import { navigationKeysEnabled } from "../stores/keyboard/navigation-keys.svelte.js";
+  import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
   import { getStackDepth } from "../stores/keyboard/modal-stack.svelte.js";
   import type { DetailSyncMode } from "../stores/detail.svelte.js";
   import {
@@ -91,7 +95,7 @@
     inlineWorkspace = null,
     workspacePaneControls = undefined,
     sidebarList = undefined,
-    placeholderHint = "j/k to navigate · 1/2 to switch views",
+    placeholderHint = navigationKeysEnabled() ? "j/k to navigate · 1/2 to switch views" : "1/2 to switch views",
   }: Props = $props();
 
   const selectedRepositoryKey = $derived.by(() => {
@@ -276,6 +280,33 @@
     ...sessionTabs,
   ]);
 
+  let detailHost = $state<HTMLElement>();
+
+  async function focusPullList(): Promise<void> {
+    if (isSidebarCollapsed) {
+      toggleSidebar();
+      await tick();
+    }
+    sidebarListViewport("pull-list")?.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    return registerScopedActions("pulls-view", listDetailActions({
+      id: "pulls",
+      page: "pulls",
+      scope: "view-pulls",
+      name: "pull request",
+      layout: () => paneLayout,
+      detail: () => (selectedPR === null ? undefined : detailHost),
+      pane: () => detailTab,
+      list: () => sidebarListViewport("pull-list"),
+      listOwnsArrowKeys: (focused) => sidebarListViewport("pull-list")?.contains(focused) === true,
+      canStep: canStepPulls,
+      step: stepPull,
+      canFocusList: () => !hideSidebar,
+      focusList: focusPullList,
+    }));
+  });
 </script>
 
 <SidebarLayout
@@ -297,7 +328,7 @@
   {/snippet}
 
   {#if selectedPR !== null}
-    <div class="detail-host">
+    <div class="detail-host" bind:this={detailHost}>
       {#if detailPresentation === "focused"}
         <PullDetailPane
           tabKey={detailTab}

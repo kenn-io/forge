@@ -265,6 +265,7 @@ type RawWorkspace struct {
 	AssociatedPRNumber    *int               `json:"associatedPRNumber,omitempty"`
 	Kata                  *RawWorkspaceKata  `json:"kata,omitempty"`
 	ItemAuthor            *string            `json:"itemAuthor,omitempty"`
+	ItemAuthorDisplayName *string            `json:"-"` // set from a hub's answer only
 	ItemLastActivityAt    *string            `json:"itemLastActivityAt,omitempty"`
 	MRTitle               *string            `json:"mrTitle,omitempty"`
 	MRState               *string            `json:"mrState,omitempty"`

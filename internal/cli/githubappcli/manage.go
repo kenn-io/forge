@@ -106,7 +106,7 @@ func runUninstall(ctx context.Context, sel appSelector, yes bool, env *appEnv) e
 	oldApp := app
 	app.InstallationID = 0
 	app.InstallationAccount = ""
-	return updateAppSlotInConfig(cfg, env.configPath, oldApp, app)
+	return env.updateAppSlotInConfig(cfg, oldApp, app)
 }
 
 type deleteOptions struct {
@@ -214,7 +214,7 @@ func runDelete(ctx context.Context, opts deleteOptions, env *appEnv) error {
 		}
 	}
 
-	if err := removeAppFromConfig(cfg, env.configPath, app); err != nil {
+	if err := env.removeAppFromConfig(cfg, app); err != nil {
 		return err
 	}
 	if appPrivateKeyOwnedByCLI(env.configPath, configuredApp, app.Slug) {

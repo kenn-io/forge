@@ -6,6 +6,7 @@ import type { CheckDetail } from "./checkDetail.ts";
 export interface FederationWorkspaceProviderState {
   id: string;
   item_author?: string;
+  item_author_display_name?: string;
   item_last_activity_at?: string;
   mr_additions?: number;
   mr_auto_merge_enabled?: boolean;

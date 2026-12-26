@@ -1,5 +1,6 @@
-import { caseFold } from "unicode-case-folding";
+import { foldText } from "@kenn-io/kit-ui";
 
+import { authorName } from "../../utils/author-name.js";
 import type { Action } from "./types.js";
 import type { ActivityItem, ActivitySubject, Issue, PullRequest, WorkspaceActivitySubject } from "../../api/types.js";
 import type { RepositoryKey } from "../../api/repository-key.js";
@@ -94,7 +95,7 @@ export function parsePaletteQuery(input: string): ParsedQuery {
 }
 
 function parsePositiveInt(digits: string): number | null {
-  if (digits.length === 0) return null;
+  digits = foldText(digits);
   for (let i = 0; i < digits.length; i++) {
     const code = digits.charCodeAt(i);
     if (code < 48 || code > 57) return null;
@@ -145,16 +146,16 @@ export function itemRepoSearchText(item: PullRequest | Issue): string {
   if (item.repo?.repo_path) parts.push(item.repo.repo_path);
   if (item.repo_owner || item.repo_name) parts.push(`${item.repo_owner ?? ""}/${item.repo_name ?? ""}`);
   if (item.repo?.owner || item.repo?.name) parts.push(`${item.repo.owner}/${item.repo.name}`);
-  return parts.join(" ").toLowerCase();
+  return foldText(parts.join(" "));
 }
 
 export function repoHintMatchRank(item: PullRequest | Issue, repoHint: string): number {
-  const hint = repoHint.trim().toLowerCase();
+  const hint = foldText(repoHint.trim());
   if (!hint) return 3;
   const fullPaths = new Set<string>();
   const repoNames = new Set<string>();
   const addPath = (path: string | undefined) => {
-    const clean = path?.trim().toLowerCase();
+    const clean = foldText(path?.trim() ?? "");
     if (!clean) return;
     fullPaths.add(clean);
     const last = clean.split("/").pop();
@@ -163,8 +164,8 @@ export function repoHintMatchRank(item: PullRequest | Issue, repoHint: string): 
   addPath(item.repo?.repo_path);
   if (item.repo_owner || item.repo_name) addPath(`${item.repo_owner ?? ""}/${item.repo_name ?? ""}`);
   if (item.repo?.owner || item.repo?.name) addPath(`${item.repo.owner}/${item.repo.name}`);
-  if (item.repo?.name) repoNames.add(item.repo.name.trim().toLowerCase());
-  if (item.repo_name) repoNames.add(item.repo_name.trim().toLowerCase());
+  if (item.repo?.name) repoNames.add(foldText(item.repo.name.trim()));
+  if (item.repo_name) repoNames.add(foldText(item.repo_name.trim()));
 
   if (fullPaths.has(hint)) return 3;
   if (!hint.includes("/") && repoNames.has(hint)) return 2;
@@ -193,9 +194,9 @@ function isWordBoundaryChar(code: number): boolean {
  */
 export function scorePaletteText(rawText: string, rawNeedle: string, options?: { allowFuzzy?: boolean }): number {
   const allowFuzzy = options?.allowFuzzy ?? true;
-  const needle = caseFold(rawNeedle.trim());
+  const needle = foldText(rawNeedle.trim());
   if (needle.length === 0) return 1;
-  const text = caseFold(rawText);
+  const text = foldText(rawText);
   if (text.length === 0 || needle.length > text.length) return 0;
 
   if (text === needle) return 1;
@@ -312,18 +313,17 @@ function matchItem(item: PullRequest | Issue, query: string, parsedNum: ParsedIt
   const tokens = query.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return true;
   const numberTag = `#${item.Number}`;
-  const titleFolded = caseFold(item.Title ?? "");
+  const titleFolded = foldText(item.Title ?? "");
   const repoText = itemRepoSearchText(item);
-  const authorLower = (item.Author ?? "").toLowerCase();
+  const authorFolded = foldText([item.Author, authorName(item, item.repo)].join(" "));
 
   return tokens.every((token) => {
-    const lower = token.toLowerCase();
-    const folded = caseFold(token);
+    const folded = foldText(token);
     return (
-      numberTag.includes(lower) ||
+      numberTag.includes(folded) ||
       titleFolded.includes(folded) ||
-      repoText.includes(lower) ||
-      authorLower.includes(lower)
+      repoText.includes(folded) ||
+      authorFolded.includes(folded)
     );
   });
 }
@@ -375,14 +375,14 @@ function numericItemTier(
 function titleMatchesQuery(item: PullRequest | Issue, query: string): boolean {
   const tokens = query.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return false;
-  const titleFolded = caseFold(item.Title ?? "");
-  return tokens.every((token) => titleFolded.includes(caseFold(token)));
+  const titleFolded = foldText(item.Title ?? "");
+  return tokens.every((token) => titleFolded.includes(foldText(token)));
 }
 
 /**
  * Deduplicates PR/issue candidates and lifts exact item-number matches (exact
  * repo hint precision first, then open items, then active repo filter) or
- * Unicode case-folded title matches above metadata-only matches, preserving
+ * folded title matches above metadata-only matches, preserving
  * source order within tiers.
  */
 export function rankPaletteItems<T extends PullRequest | Issue>(
@@ -452,16 +452,16 @@ export function rankMixedPaletteItems(
  * repository matches (caller still applies strict client-side hint filtering).
  */
 export function matchingRepoFilterValues(repos: readonly PaletteRepoEntry[], repoHint: string): string | undefined {
-  const hint = repoHint.trim().toLowerCase();
+  const hint = foldText(repoHint.trim());
   if (!hint) return undefined;
   const exactPaths: string[] = [];
   const exactNames: string[] = [];
   const substrings: string[] = [];
   for (const repo of repos) {
     if (repo.isAll || !repo.filterValue) continue;
-    const repoPath = repo.repoPath.trim().toLowerCase();
-    const ownerName = `${repo.owner}/${repo.name}`.trim().toLowerCase();
-    const name = repo.name.trim().toLowerCase();
+    const repoPath = foldText(repo.repoPath.trim());
+    const ownerName = foldText(`${repo.owner}/${repo.name}`.trim());
+    const name = foldText(repo.name.trim());
     if (repoPath === hint || ownerName === hint) {
       exactPaths.push(repo.filterValue);
     } else if (!hint.includes("/") && name === hint) {

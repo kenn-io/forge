@@ -260,6 +260,43 @@ func BenchmarkHotReads(b *testing.B) {
 	}
 }
 
+// BenchmarkTextSearch measures searches that read every row. An accented term
+// needs Unicode case folding, which SQLite cannot do by itself. "plain" is a
+// store where 1% of the titles have accents; "accented" has them in every title
+// and comment.
+func BenchmarkTextSearch(b *testing.B) {
+	path := seedHotReadDatabase(b, 1, 5000, 4)
+	d, err := Open(path)
+	require.NoError(b, err)
+	b.Cleanup(func() { require.NoError(b, d.Close()) })
+	ctx := b.Context()
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, text := range []struct{ name, update string }{
+		{name: "plain", update: `UPDATE forge_merge_requests SET title = 'Repair CAFÉ export' WHERE number % 100 = 0`},
+		{name: "accented", update: `UPDATE forge_merge_requests SET title = 'Réparer ' || title;
+			UPDATE forge_mr_events SET body = 'Réparé: ' || body`},
+	} {
+		_, err := d.WriteDB().ExecContext(ctx, text.update)
+		require.NoError(b, err)
+		for _, term := range []string{"zzzz", "café"} {
+			b.Run(text.name+"/pulls/"+term, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "all", Search: term, Limit: 50})
+					require.NoError(b, err)
+				}
+			})
+			b.Run(text.name+"/activity/"+term, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := d.ListActivity(ctx, ListActivityOpts{Search: term, Since: &since, Limit: 50})
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkActivityInvolvesMeHotPullRequest compares the same event count on
 // one busy pull request and across many pull requests for an uninvolved viewer.
 func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {
@@ -287,6 +324,120 @@ func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
 					_, err := d.ListActivity(ctx, opts)
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkActivityPullFilters reads one page of Activity from the last 100
+// pull requests through filters on the pull request. The time must not grow
+// with the older pull requests the window leaves out.
+func BenchmarkActivityPullFilters(b *testing.B) {
+	for _, stored := range []int{1000, 10000} {
+		path := seedHotReadDatabase(b, 1, stored, 2)
+		d, err := Open(path)
+		require.NoError(b, err)
+		b.Cleanup(func() { require.NoError(b, d.Close()) })
+		ctx := b.Context()
+		check := `{"name":"build","status":"completed","conclusion":"%s","url":"https://example.com/acme/widget/actions/runs/1/job/1"}`
+		passed := strings.Repeat(fmt.Sprintf(check, "success")+",", 19)
+		_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET ci_status = 'failure', ci_checks_json = ?`,
+			"["+passed+fmt.Sprintf(check, "failure")+"]")
+		require.NoError(b, err)
+		require.NoError(b, d.Optimize(ctx))
+		since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(stored-99) * time.Minute)
+		for _, filter := range []struct {
+			name string
+			opts ListActivityOpts
+			rows int
+		}{
+			{"failed-ci", ListActivityOpts{PullAttributes: []string{"failed_ci"}}, 200},
+			{"hide-drafts", ListActivityOpts{HideDrafts: true}, 200},
+			{"label", ListActivityOpts{Labels: []string{"none"}}, 0},
+			{"without-label", ListActivityOpts{ExcludeLabels: []string{"none"}}, 200},
+		} {
+			b.Run(fmt.Sprintf("%d/%s", stored, filter.name), func(b *testing.B) {
+				filter.opts.Since, filter.opts.Limit = &since, 200
+				for b.Loop() {
+					items, err := d.ListActivity(ctx, filter.opts)
+					require.NoError(b, err)
+					require.Len(b, items, filter.rows)
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkListsByWorkspaceActivity reads the first page of both lists when
+// workspace times change the order. The time must not grow with items times
+// workspaces.
+func BenchmarkListsByWorkspaceActivity(b *testing.B) {
+	const items, page = 512, 25
+	path := seedHotReadDatabase(b, 1, items, 0)
+	d, err := Open(path)
+	require.NoError(b, err)
+	b.Cleanup(func() { require.NoError(b, d.Close()) })
+	ctx := b.Context()
+	repos, err := d.ListRepos(ctx)
+	require.NoError(b, err)
+	require.Len(b, repos, 1)
+	repoID := repos[0].ID
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for number := 1; number <= items; number++ {
+		issue := testIssue(repoID, number)
+		issue.LastActivityAt = base.Add(time.Duration(number) * time.Minute)
+		_, err := d.UpsertIssue(ctx, issue)
+		require.NoError(b, err)
+	}
+	require.NoError(b, d.Optimize(ctx))
+
+	lists := []struct {
+		name string
+		read func(overrides []ItemActivityOverride) ([]int, error)
+	}{
+		{name: "issues", read: func(overrides []ItemActivityOverride) ([]int, error) {
+			rows, err := d.ListIssues(ctx, ListIssuesOpts{State: "all", Limit: page, WorkspaceActivity: overrides})
+			numbers := make([]int, 0, len(rows))
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			return numbers, err
+		}},
+		{name: "pulls", read: func(overrides []ItemActivityOverride) ([]int, error) {
+			rows, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{State: "all", Limit: page, WorkspaceActivity: overrides})
+			numbers := make([]int, 0, len(rows))
+			for _, row := range rows {
+				numbers = append(numbers, row.Number)
+			}
+			return numbers, err
+		}},
+	}
+	for _, list := range lists {
+		for _, workspaces := range []int{0, 1, 16, 128} {
+			b.Run(fmt.Sprintf("%s/%d", list.name, workspaces), func(b *testing.B) {
+				// The oldest items get the newest workspace times, so they lead the page.
+				overrides := make([]ItemActivityOverride, 0, workspaces)
+				for i := range workspaces {
+					overrides = append(overrides, ItemActivityOverride{
+						RepoID: repoID, ItemNumber: i + 1, ActivityAt: base.AddDate(1, 0, 0).Add(-time.Duration(i) * time.Minute),
+					})
+				}
+				want := make([]int, 0, page)
+				for i := range page {
+					if i < workspaces {
+						want = append(want, i+1)
+					} else {
+						want = append(want, items-(i-workspaces))
+					}
+				}
+				got, err := list.read(overrides)
+				require.NoError(b, err)
+				require.Equal(b, want, got)
+				b.ReportAllocs()
+				for b.Loop() {
+					_, err := list.read(overrides)
 					require.NoError(b, err)
 				}
 			})

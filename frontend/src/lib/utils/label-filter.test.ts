@@ -60,6 +60,11 @@ describe("label filters", () => {
     ]);
   });
 
+  it("counts an item once when two of its labels share a name", () => {
+    const choices = labelFilterChoices([{ labels: labels("bug", "bug") }], new Map());
+    expect(choices.map((choice) => [choice.name, choice.count])).toEqual([["bug", 1]]);
+  });
+
   it("summarizes the selection for the Labels row", () => {
     let filters: LabelFilters = new Map();
     expect(labelFilterSummary(filters)).toBe("Any");

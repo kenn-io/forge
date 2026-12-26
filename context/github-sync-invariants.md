@@ -81,7 +81,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   and base. After a new base or a reopen, CI has no observation time and stays
   `pending`, or `failure` when a stored check failed, until a direct read applies
   the rules (`ciRulesUnread`); no rollup replaces it.
-  No check or status name satisfies a required workflow. GitHub fails a whole
+  No check or status name satisfies a required workflow, and neither does the
+  repository's own workflow of the same path; a path required from two
+  repositories needs a run of two workflows. GitHub fails a whole
   bulk query that asks for workflow runs without Actions read access, so a
   refusal drops them for that repository.
 - **SHA-sensitive rules:**
@@ -110,8 +112,10 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Archive & tracked-repo identity:**
   - Deduplicate tracked repos by stable provider ID with exact-config
     provenance (`ExpandedRepoSet`); never cross conflicting stable IDs on route
-    recovery. Provider-archived repos are archive-only (live sync/notifications
-    skip them; flips apply without restart).
+    recovery. Live sync/notifications skip provider-archived repos (flips apply
+    without restart), except that each item still held open is reconciled once
+    per Forge run, after live repos, retrying only failed reads. A manual
+    Refresh always fetches a stored item; automatic detail reads don't.
   - Removal pausing (`configuration_removed`) defers completely if any config
     ref is unresolvable. Archive hydration runs canonical item sync bypassing
     parent ETags, fails on superseded races so missing history retries, and

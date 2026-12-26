@@ -1,6 +1,6 @@
 <script lang="ts">
   import CheckIcon from "@lucide/svelte/icons/check";
-  import { SearchInput, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { SearchInput, type TypeaheadOption, foldText } from "@kenn-io/kit-ui";
 
   interface Props {
     options: TypeaheadOption[];
@@ -23,10 +23,10 @@
   );
 
   const visibleOptions = $derived.by(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return allOptions;
     return allOptions.filter(
-      (option) => option.label.toLowerCase().includes(needle) || option.name.toLowerCase().includes(needle),
+      (option) => foldText(option.label).includes(needle) || foldText(option.name).includes(needle),
     );
   });
 </script>
@@ -39,7 +39,7 @@
     {@render row("", "Anyone")}
   {/if}
   {#each visibleOptions as option (option.name)}
-    {@render row(option.name, option.label)}
+    {@render row(option.name, option.label, option.meta)}
   {/each}
   {#if loading}
     <div class="author-filter__note">Loading authors…</div>
@@ -50,7 +50,7 @@
   {/if}
 </div>
 
-{#snippet row(name: string, label: string)}
+{#snippet row(name: string, label: string, meta?: string)}
   <button
     class={["author-filter__row", value === name && "author-filter__row--active"]}
     type="button"
@@ -58,6 +58,9 @@
     onclick={() => onselect(name)}
   >
     <span class="author-filter__name">{label}</span>
+    {#if meta}
+      <span class="author-filter__meta">{meta}</span>
+    {/if}
     <span class="author-filter__check" aria-hidden="true">
       {#if value === name}
         <CheckIcon size={10} strokeWidth={2.2} />
@@ -110,6 +113,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .author-filter__meta {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
   }
 
   .author-filter__check {

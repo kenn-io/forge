@@ -17,6 +17,7 @@ import (
 )
 
 func TestPutWorklistForwardsTypedInputWithACPWorkspaceOverHTTP(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got []WorklistPut
@@ -143,6 +144,7 @@ func TestPutWorklistRejectsInvalidInputWithFieldDetails(t *testing.T) {
 }
 
 func TestGetWorklistReturnsKeyedItemIdentityThroughClientSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var gotID int64
@@ -195,6 +197,7 @@ func TestGetWorklistReturnsKeyedItemIdentityThroughClientSession(t *testing.T) {
 }
 
 func TestListAndDismissWorklistsForwardToBackend(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var includeDismissed []bool
@@ -233,6 +236,7 @@ func TestListAndDismissWorklistsForwardToBackend(t *testing.T) {
 }
 
 func TestClearWorklistMarksForwardsToBackend(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var cleared []int64
@@ -307,6 +311,7 @@ func TestImportWorklistAcceptsEveryLinkFormAndRejectsOtherLinks(t *testing.T) {
 }
 
 func TestImportWorklistNamesTheLinkInImportValidationErrors(t *testing.T) {
+	t.Parallel()
 	importErr := &Error{
 		Kind: "invalid_request", Code: ErrorCodeValidation, Message: "no item in the link is tracked",
 		Details: map[string]any{"field": "body.fragment"},
@@ -326,6 +331,7 @@ func TestImportWorklistNamesTheLinkInImportValidationErrors(t *testing.T) {
 }
 
 func TestPutWorklistResolvesRouteOnlyItems(t *testing.T) {
+	t.Parallel()
 	var put WorklistPut
 	s := newMCPTestServer(t, &fakeBackend{
 		resolveRepositoryRouteFn: func(_ context.Context, repo RepositoryIdentity) (RepositoryIdentity, error) {
@@ -354,6 +360,7 @@ func TestPutWorklistResolvesRouteOnlyItems(t *testing.T) {
 }
 
 func TestPutWorklistRejectsInvalidRouteOnlyListBeforeResolvingRoutes(t *testing.T) {
+	t.Parallel()
 	lookups := 0
 	s := newMCPTestServer(t, &fakeBackend{
 		resolveRepositoryRouteFn: func(context.Context, RepositoryIdentity) (RepositoryIdentity, error) {

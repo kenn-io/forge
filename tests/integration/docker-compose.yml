@@ -7,13 +7,16 @@ services:
         forge: ${COMPOSE_DIR}/../..
       args:
         ROBOREV_REF: ${ROBOREV_REF:-main}
+    user: ${ROBOREV_USER:?Set ROBOREV_USER}
     ports:
       - "${ROBOREV_PORT:-17373}:7373"
     command: ["daemon", "run", "--addr", "127.0.0.1:7374", "--workers", "0"]
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:7373/api/status || exit 1"]
+      test: ["CMD", "tcp-forward", "healthcheck"]
       interval: 2s
       timeout: 5s
       retries: 15
     volumes:
       - ${ROBOREV_DB_PATH:?Set ROBOREV_DB_PATH}:/data/reviews.db
+      # Same path on both sides, so paths Git records work in both places.
+      - ${ROBOREV_FIXTURE_DIR:?Set ROBOREV_FIXTURE_DIR}:${ROBOREV_FIXTURE_DIR}

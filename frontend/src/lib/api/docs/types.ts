@@ -5,6 +5,7 @@ import type {
   DocsBrowseEntry,
   DocsBrowseOutputBody,
   DocsFolderResponse,
+  DocsReadFileOutputBody,
   DocsSearchAllOutputBody,
   DocsSearchOutputBody,
   GitChangesResponse as GeneratedGitChangesResponse,
@@ -16,6 +17,7 @@ import type {
   PublishResponse,
   PullResponse,
   SnippetRange as GeneratedSnippetRange,
+  UnpushedCommit,
 } from "../generated/models/index.js";
 
 // Generated OpenAPI schemas remain the wire authority. These aliases are
@@ -27,6 +29,8 @@ export type Folder = DocsFolderResponse;
 export type AddFolderInput = Omit<CreateDocsFolderInputBody, "path"> & {
   path: string;
 };
+
+export type DocsFile = Pick<DocsReadFileOutputBody, "content" | "digest" | "valid_utf8">;
 
 export type BrowseEntry = DocsBrowseEntry;
 
@@ -87,8 +91,9 @@ export type GitPublishChange = Omit<PublishChange, "status"> & {
   status: GitPublishChangeStatus;
 };
 
-export type GitChangesResponse = Omit<GeneratedGitChangesResponse, "changes"> & {
+export type GitChangesResponse = Omit<GeneratedGitChangesResponse, "changes" | "unpushed_commits"> & {
   changes: GitPublishChange[];
+  unpushed_commits: UnpushedCommit[];
 };
 
 export type GitPublishResponse = Omit<PublishResponse, "files"> & {

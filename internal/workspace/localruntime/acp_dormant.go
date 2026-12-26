@@ -54,6 +54,9 @@ func newDormantACP(saved ACPState, start func() (ACPChat, error)) *DormantACP {
 	view.restoreTranscriptLocked(saved)
 	view.state.ConfigOptions = saved.ConfigOptions
 	view.state.Dormant = true
+	view.state.AgentExit = saved.AgentExit
+	view.state.AgentExitOutput = saved.AgentExitOutput
+	view.state.AgentNoRestart = saved.AgentNoRestart
 	return &DormantACP{saved: view, start: start, started: make(chan struct{})}
 }
 
@@ -116,7 +119,7 @@ func (d *DormantACP) Command(command ACPCommand) error {
 		return nil
 	}
 	live, err := d.ensureStarted()
-	if err != nil {
+	if err != nil || command.Type == "start" {
 		return err
 	}
 	return live.Command(command)

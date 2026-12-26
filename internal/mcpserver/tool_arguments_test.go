@@ -15,6 +15,7 @@ import (
 // Agents and generated apps copy a kenn_forge_list_repos row, counts and
 // all, into the next tool's repository argument.
 func TestRepositoryArgumentsAcceptListRepoRowsAndReportIgnoredFields(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	repo := testRepository()
@@ -81,6 +82,7 @@ func TestRepositoryArgumentsAcceptListRepoRowsAndReportIgnoredFields(t *testing.
 }
 
 func TestToolArgumentsStayStrictOutsideRepositoryObjects(t *testing.T) {
+	t.Parallel()
 	client := connectMCPTestSession(t, newMCPTestServer(t, &fakeBackend{}))
 	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{
 		Name:      "kenn_forge_list_pull_contexts",
@@ -92,6 +94,7 @@ func TestToolArgumentsStayStrictOutsideRepositoryObjects(t *testing.T) {
 }
 
 func TestCleanArgumentsReportNoIgnoredFields(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{listPullsFn: func(context.Context, ItemListQuery) ([]Pull, error) { return nil, nil }}
 	client := connectMCPTestSession(t, newMCPTestServer(t, backend))
 	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{

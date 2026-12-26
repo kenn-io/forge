@@ -52,6 +52,8 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 		CloneURL:      "https://codeberg.org/forgejo/forgejo.git",
 		DefaultBranch: "main",
 		Private:       true,
+		Fork:          true,
+		Empty:         true,
 		Archived:      true,
 		Description:   "forge",
 		AllowSquash:   true,
@@ -67,6 +69,8 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 	assert.Equal("forgejo/forgejo", repo.FullName)
 	assert.Equal("main", repo.DefaultBranch)
 	assert.True(repo.Private)
+	assert.True(repo.Fork)
+	assert.True(repo.Empty)
 	assert.True(repo.Archived)
 	assert.True(repo.AllowSquash)
 	assert.True(repo.AllowMerge)
@@ -175,8 +179,9 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 	assert.Equal("carol", comment.User.UserName)
 	assert.Equal("comment", comment.Body)
 
-	review := convertReview(&forgejosdk.PullReview{ID: 12, Reviewer: &forgejosdk.User{UserName: "dave"}, State: forgejosdk.ReviewStateType("APPROVED"), Body: "review", Submitted: created})
+	review := convertReview(&forgejosdk.PullReview{ID: 12, Reviewer: &forgejosdk.User{UserName: "dave"}, State: forgejosdk.ReviewStateType("APPROVED"), Dismissed: true, Body: "review", Submitted: created})
 	assert.Equal("APPROVED", review.State)
+	assert.True(review.Dismissed)
 	assert.Equal("dave", review.User.UserName)
 
 	release := convertRelease(&forgejosdk.Release{ID: 13, TagName: "v1", Title: "One", HTMLURL: "https://release", Target: "main", IsPrerelease: true, CreatedAt: created, PublishedAt: updated})

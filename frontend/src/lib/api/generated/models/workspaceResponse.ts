@@ -74,6 +74,8 @@ export interface WorkspaceResponse {
   tmux_pane_title?: string;
   tmux_session: string;
   tmux_working: boolean;
+  /** Branch Forge checked out when it created the workspace, when recorded. */
+  workspace_branch?: string;
   /** True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes. */
   worktree_dirty?: boolean;
   worktree_path: string;

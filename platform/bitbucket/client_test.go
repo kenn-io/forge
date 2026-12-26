@@ -9,6 +9,7 @@ import (
 	"testing"
 	"uuid"
 
+	sdk "github.com/ktrysmt/go-bitbucket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -56,13 +57,14 @@ func TestRepositoryIdentityAndAuthentication(t *testing.T) {
 				} else {
 					assert.Equal("Bearer bearer-secret", r.Header.Get("Authorization"))
 				}
-				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
+				return 200, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"new-team/renamed","parent":{"type":"repository"},"has_issues":false,"mainbranch":{"name":"main"},"links":{"html":{"href":"https://bitbucket.org/new-team/renamed"},"clone":[{"name":"https","href":"https://bitbucket.org/new-team/renamed.git"}]}}`
 			})
 			r, err := c.GetRepository(t.Context(), ref)
 			require.NoError(t, err)
 			assert.Equal(platform.RepositoryUUIDKey(cloudRepositoryUUID), r.Ref.Key)
 			assert.Equal("new-team/renamed", r.Ref.RepoPath)
 			assert.Equal("https://bitbucket.org/new-team/renamed.git", r.CloneURL)
+			assert.True(r.Fork)
 			assert.Equal("main", r.DefaultBranch)
 		})
 	}
@@ -109,6 +111,9 @@ func TestPullPaginationAndNormalization(t *testing.T) {
 	assert.Equal(7, rows[0].Number)
 	assert.Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", rows[0].HeadSHA)
 	assert.Equal("{author}", rows[0].Author)
+	assert.Equal("User A", rows[0].AuthorDisplayName)
+	assert.True(c.MergeRequestAuthoredBy(rows[0], "{author}"))
+	assert.False(c.MergeRequestAuthoredBy(rows[0], "User A"))
 	assert.Equal("2026-09-01T12:00:00Z", rows[0].CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	assert.Equal(8, rows[1].Number)
 	assert.Equal(2, calls)
@@ -140,13 +145,15 @@ func TestCommentsPreserveThreadsAndSkipDeleted(t *testing.T) {
 	assert := assert.New(t)
 	c := client(t, "secret", func(r *http.Request) (int, string) {
 		assert.Equal("/2.0/repositories/team/{11111111-1111-4111-8111-111111111111}/pullrequests/7/comments/", r.URL.Path)
-		return 200, `{"values":[{"id":10,"deleted":true},{"id":12,"content":{"raw":"reply"},"parent":{"id":10},"user":{"uuid":"{user}"}},{"id":13,"deleted":true},{"id":14,"inline":{"path":"main.go","to":2}}]}`
+		return 200, `{"values":[{"id":10,"deleted":true},{"id":12,"content":{"raw":"reply"},"parent":{"id":10},"user":{"uuid":"{user}","display_name":"Cat Ruiz"}},{"id":13,"deleted":true},{"id":14,"inline":{"path":"main.go","to":2}}]}`
 	})
 	rows, err := c.ListMergeRequestEvents(t.Context(), ref, 7)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal("10", rows[0].ThreadID)
 	assert.Equal("reply", rows[0].Body)
+	assert.Equal("{user}", rows[0].Author)
+	assert.Equal("Cat Ruiz", rows[0].BitbucketNames["{user}"])
 }
 
 func TestEditedReplyLeavesStoredThreadUnchanged(t *testing.T) {
@@ -273,17 +280,22 @@ func TestIssueCreationAndCommentWrites(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/issues") {
 			assert.Equal("Bug", body["title"])
 			assert.Equal(map[string]any{"raw": "Details"}, body["content"])
-			return 201, `{"id":4,"state":"new","title":"Bug","content":{"raw":"Details"}}`
+			return 201, `{"id":4,"state":"new","title":"Bug","reporter":{"uuid":"{bob}","display_name":"Bob Stone"},"assignee":{"uuid":"{ann}","nickname":"ann"},"content":{"raw":"Details"}}`
 		}
 		assert.Equal(map[string]any{"raw": "Reply"}, body["content"])
-		return 201, `{"id":5,"content":{"raw":"Reply"}}`
+		return 201, `{"id":5,"user":{"uuid":"{cat}"},"content":{"raw":"Reply"}}`
 	})
 	issue, err := c.CreateIssue(t.Context(), ref, "Bug", "Details")
 	require.NoError(t, err)
 	assert.Equal(4, issue.Number)
+	assert.Equal("{bob}", issue.Author)
+	assert.Equal("Bob Stone", issue.BitbucketNames["{bob}"])
+	assert.Equal([]string{"{ann}"}, issue.Assignees)
+	assert.Equal("ann", issue.BitbucketNames["{ann}"])
 	event, err := c.CreateIssueComment(t.Context(), ref, 4, "Reply")
 	require.NoError(t, err)
 	assert.Equal("Reply", event.Body)
+	assert.Equal("{cat}", event.Author)
 	assert.Equal(int64(5), event.PlatformID)
 }
 
@@ -352,6 +364,16 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	require.NoError(t, c.ResolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	require.NoError(t, c.UnresolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	assert.Equal(t, []string{"POST", "DELETE"}, methods)
+
+	c = client(t, "token", func(*http.Request) (int, string) {
+		return http.StatusForbidden, `{"type":"error","error":{"message":"discussion is locked","detail":"extra"}}`
+	})
+	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
+	var response *sdk.UnexpectedResponseStatusError
+	require.ErrorAs(t, err, &response)
+	assert.Contains(t, string(response.Body), "discussion is locked")
 }
 
 func TestListTagsReadsNewestTagsOnce(t *testing.T) {

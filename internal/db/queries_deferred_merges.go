@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -51,6 +53,7 @@ func (d *DB) SaveDeferredMerge(ctx context.Context, dm DeferredMerge) error {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(repo_id, number) DO UPDATE SET
 			id                  = excluded.id,
+			failure_message     = NULL,
 			commit_title        = excluded.commit_title,
 			commit_message      = excluded.commit_message,
 			method              = excluded.method,
@@ -78,7 +81,37 @@ func (d *DB) SaveDeferredMerge(ctx context.Context, dm DeferredMerge) error {
 	return nil
 }
 
-// ListDeferredMerges returns every persisted deferred merge ordered by queue time.
+type DeferredMergeFailure struct {
+	HeadSHA string `json:"head_sha"`
+	Message string `json:"message"`
+}
+
+// FailDeferredMerge retires the worker and records its reason in one write.
+// A retry replaces the token, so a late failure cannot retire the new worker.
+func (d *DB) FailDeferredMerge(ctx context.Context, repoID int64, number int, id, message string) error {
+	if _, err := d.rwExecContext(ctx, `
+		UPDATE forge_deferred_merges SET failure_message = ?
+		WHERE repo_id = ? AND number = ? AND id = ?`, message, repoID, number, id); err != nil {
+		return fmt.Errorf("record deferred merge failure: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) GetDeferredMergeFailure(ctx context.Context, repoID int64, number int) (*DeferredMergeFailure, error) {
+	var failure DeferredMergeFailure
+	err := d.roQueryRowContext(ctx, `
+		SELECT head_sha, failure_message FROM forge_deferred_merges
+		WHERE repo_id = ? AND number = ? AND failure_message IS NOT NULL`, repoID, number).Scan(&failure.HeadSHA, &failure.Message)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get deferred merge failure: %w", err)
+	}
+	return &failure, nil
+}
+
+// ListDeferredMerges returns active workers ordered by queue time.
 func (d *DB) ListDeferredMerges(ctx context.Context) ([]DeferredMerge, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT repo_id, number, id,
@@ -87,7 +120,7 @@ func (d *DB) ListDeferredMerges(ctx context.Context) ([]DeferredMerge, error) {
 		       head_sha, base_branch, base_sha, target_no_ci,
 		       pending_keys_json, below_json,
 		       queued_at, expires_at
-		FROM forge_deferred_merges
+		FROM forge_deferred_merges WHERE failure_message IS NULL
 		ORDER BY queued_at, repo_id, number`)
 	if err != nil {
 		return nil, fmt.Errorf("list deferred merges: %w", err)
@@ -116,22 +149,22 @@ func (d *DB) ListDeferredMerges(ctx context.Context) ([]DeferredMerge, error) {
 	return items, nil
 }
 
-// CountDeferredMerges returns the number of persisted deferred merge requests.
+// CountDeferredMerges returns the number of active deferred merge requests.
 func (d *DB) CountDeferredMerges(ctx context.Context) (int, error) {
 	var count int
-	if err := d.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_deferred_merges`).Scan(&count); err != nil {
+	if err := d.roQueryRowContext(ctx, `SELECT COUNT(*) FROM forge_deferred_merges WHERE failure_message IS NULL`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count deferred merges: %w", err)
 	}
 	return count, nil
 }
 
-// DeleteDeferredMerge deletes one persisted deferred merge only when its token
+// DeleteDeferredMerge deletes a pending deferred merge only when its token
 // still matches, so a stale worker never removes a newer deferral for the same
 // pull request.
 func (d *DB) DeleteDeferredMerge(ctx context.Context, repoID int64, number int, id string) error {
 	if _, err := d.rwExecContext(ctx, `
 		DELETE FROM forge_deferred_merges
-		WHERE repo_id = ? AND number = ? AND id = ?`,
+		WHERE repo_id = ? AND number = ? AND id = ? AND failure_message IS NULL`,
 		repoID, number, id,
 	); err != nil {
 		return fmt.Errorf("delete deferred merge: %w", err)
@@ -141,7 +174,7 @@ func (d *DB) DeleteDeferredMerge(ctx context.Context, repoID int64, number int, 
 
 // DeleteDeferredMergeByItem removes any persisted deferred merge for a pull
 // request regardless of token, used by callers holding the pull request's merge
-// lock (such as cancel or dequeue).
+// lock (such as dequeue).
 func (d *DB) DeleteDeferredMergeByItem(ctx context.Context, repoID int64, number int) error {
 	if _, err := d.rwExecContext(ctx, `
 		DELETE FROM forge_deferred_merges
@@ -149,6 +182,18 @@ func (d *DB) DeleteDeferredMergeByItem(ctx context.Context, repoID int64, number
 		repoID, number,
 	); err != nil {
 		return fmt.Errorf("delete deferred merge by item: %w", err)
+	}
+	return nil
+}
+
+// CancelPendingDeferredMerge preserves a failure recorded before a stale cancellation arrived.
+func (d *DB) CancelPendingDeferredMerge(ctx context.Context, repoID int64, number int) error {
+	if _, err := d.rwExecContext(ctx, `
+		DELETE FROM forge_deferred_merges
+		WHERE repo_id = ? AND number = ? AND failure_message IS NULL`,
+		repoID, number,
+	); err != nil {
+		return fmt.Errorf("cancel pending deferred merge: %w", err)
 	}
 	return nil
 }

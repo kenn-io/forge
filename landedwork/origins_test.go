@@ -13,8 +13,10 @@ import (
 )
 
 func TestDirectPushAfterBoundedGap(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{"bounded", "unknown terminal", "incomplete inventory"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f, candidates := twoLandings(t)
 			before := f.head
 			f.head = f.repo.CommitFile("direct", "direct\n", "direct")
@@ -47,6 +49,7 @@ func TestDirectPushAfterBoundedGap(t *testing.T) {
 }
 
 func TestRebaseExhaustionPreservesGaps(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, false)
 	f.repo.Checkout("topic")
 	f.source = append(slices.Clone(f.source), f.repo.CommitFile("large", strings.Repeat("large edit\n", 2048), "large"))
@@ -80,6 +83,7 @@ func TestRebaseExhaustionPreservesGaps(t *testing.T) {
 }
 
 func TestDirectPushes(t *testing.T) {
+	t.Parallel()
 	for _, merge := range []bool{false, true} {
 		f := buildFixture(t, false)
 		if !merge {
@@ -111,8 +115,10 @@ func TestDirectPushes(t *testing.T) {
 }
 
 func TestDirectPushMissingObjects(t *testing.T) {
+	t.Parallel()
 	for _, target := range []string{"base", "source", "terminal"} {
 		t.Run(target, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			f.repo.Run("commit-graph", "write", "--reachable")
 			ctx, p := f.prepare(t)
@@ -141,8 +147,10 @@ func TestDirectPushMissingObjects(t *testing.T) {
 }
 
 func TestIntegratedMerges(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{"nested", "reverse", "partial inner", "rejected outer", "unsupported inner"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			inner := f.head
 			f.repo.Checkout("-b", "integration", f.base)
@@ -200,6 +208,7 @@ func TestIntegratedMerges(t *testing.T) {
 }
 
 func TestOriginOverlaps(t *testing.T) {
+	t.Parallel()
 	for _, automatic := range []bool{false, true} {
 		for _, reverse := range []bool{false, true} {
 			f := buildFixture(t, false)
@@ -239,6 +248,7 @@ func TestOriginOverlaps(t *testing.T) {
 }
 
 func TestBlockedSpan(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	for _, terminalKnown := range []bool{true, false} {
@@ -265,8 +275,10 @@ func TestBlockedSpan(t *testing.T) {
 }
 
 func TestTerminalOutsideInterval(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{"other branch", "rewritten away", "far after head", "inside range", "range cut back", "source kept", "missing terminal", "incomplete source", "missing source head"} {
 		t.Run(variant, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			f.head = ""
 			r := f.repo

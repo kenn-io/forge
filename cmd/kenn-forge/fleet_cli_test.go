@@ -163,6 +163,7 @@ func TestFleetRevokePassesTheDaemonMutationGuard(t *testing.T) {
 	t.Cleanup(spoke.Close)
 	root := t.TempDir()
 	serverConfigPath := filepath.Join(root, "server.toml")
+	installFailingGitHubCLI(t)
 	writeMinimalConfig(t, serverConfigPath, filepath.Join(root, "server-data"), reserveFreePort(t))
 	serverConfig, err := config.Load(serverConfigPath)
 	require.NoError(err)

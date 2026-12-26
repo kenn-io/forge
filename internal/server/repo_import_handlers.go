@@ -56,9 +56,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
-			"save config: " + err.Error(),
-		)}
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.SaveConfigProblem(err)}
 	}
 	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
 		s.cfg.Repos = prev

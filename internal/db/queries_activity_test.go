@@ -557,7 +557,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				CommitterName:  "Alice",
 				CommitterEmail: "alice@example.com",
 				CommittedAt:    base,
-				Subject:        "first branch commit",
+				Subject:        "newer branch commit",
 			},
 			{
 				RepoID:         repoID,
@@ -569,7 +569,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 				CommitterName:  "Bob",
 				CommitterEmail: "bob@example.com",
 				CommittedAt:    base,
-				Subject:        "second branch commit",
+				Subject:        "older branch commit",
 			},
 		}))
 		require.NoError(d.InsertBranchForcePush(ctx, BranchForcePush{
@@ -591,8 +591,7 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 			"default_branch_commit",
 			"new_pr",
 		}, activityTypes(items))
-		assert.Greater(items[2].SourceID, items[3].SourceID)
-		assert.Equal("second branch commit", items[2].BodyPreview)
+		assert.Equal("newer branch commit", items[2].BodyPreview)
 		assert.Equal("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", items[1].BodyPreview)
 
 		page1, err := d.ListActivity(ctx, ListActivityOpts{Limit: 2})
@@ -817,6 +816,193 @@ func TestListActivity(t *testing.T) { //nolint:tparallel // later subtests obser
 	})
 
 	_ = prID2
+}
+
+func TestListActivityOrdersTiedBranchCommitsByRecency(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+	// tied returns branch commits that share one commit time, newest first as Git lists them.
+	tied := func(repoID, newestOrder int64, shas ...string) []BranchCommit {
+		commits := make([]BranchCommit, 0, len(shas))
+		for i, sha := range shas {
+			commit := testBranchCommit(repoID, "main", sha, sha, base)
+			commit.ObservedOrder = newestOrder - int64(i)
+			commits = append(commits, commit)
+		}
+		return commits
+	}
+
+	for _, tc := range []struct {
+		name string
+		// syncs are the batches stored before the first page, oldest sync first.
+		syncs [][]string
+		// reindex stores the last batch again after every page.
+		reindex bool
+		// rfc3339 names a commit whose time is stored in that form.
+		rfc3339 string
+		want    []string
+	}{
+		{name: "one time in two stored forms", syncs: [][]string{{"v2", "v1", "v0"}}, rfc3339: "v1", want: []string{"v2", "v1", "v0"}},
+		{name: "one sync", syncs: [][]string{{"v2", "v1", "v0"}}, want: []string{"v2", "v1", "v0"}},
+		{name: "several syncs", syncs: [][]string{{"v1", "v0"}, {"v4", "v3", "v2"}}, want: []string{"v4", "v3", "v2", "v1", "v0"}},
+		{name: "history indexed again between pages", syncs: [][]string{{"v2", "v1", "v0"}}, reindex: true, want: []string{"v2", "v1", "v0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "alice", "alpha")
+			insertTestMR(t, d, repoID, 1, "Same second", base)
+			insertTestMR(t, d, repoID, 2, "Older", base.Add(-time.Minute))
+			for i, shas := range tc.syncs {
+				require.NoError(d.UpsertBranchCommits(ctx, tied(repoID, int64(i+1)*1000, shas...)))
+			}
+			_, err := d.WriteDB().ExecContext(ctx, `UPDATE forge_branch_commits SET committed_at = ? WHERE commit_sha = ?`,
+				base.Format(time.RFC3339), tc.rfc3339)
+			require.NoError(err)
+
+			page := ListActivityOpts{Limit: 1}
+			var visited []string
+			for i := range len(tc.want) + 2 {
+				items, err := d.ListActivity(ctx, page)
+				require.NoError(err)
+				require.Len(items, 1)
+				last := items[0]
+				if last.Source == "bc" {
+					visited = append(visited, last.CommitSHA)
+				} else {
+					visited = append(visited, last.ItemTitle)
+				}
+				if tc.reindex {
+					require.NoError(d.UpsertBranchCommits(ctx, tied(repoID, int64(i+10)*1000, tc.syncs[len(tc.syncs)-1]...)))
+				}
+				page.BeforeTime, page.BeforeSource, page.BeforeSourceID = &last.CreatedAt, last.Source, last.SourceID
+			}
+			// "pr" sorts after "bc", so the tied pull request leads.
+			assert.Equal(t, append(append([]string{"Same second"}, tc.want...), "Older"), visited)
+			items, err := d.ListActivity(ctx, page)
+			require.NoError(err)
+			assert.Empty(t, items)
+		})
+	}
+}
+
+func TestListActivityKeepsTiedBranchesWhenAnotherIsIndexedAgain(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+
+	for _, tc := range []struct {
+		name                    string
+		otherRepo               bool
+		firstBranch, lastBranch string
+	}{
+		{name: "two repositories", otherRepo: true, firstBranch: "main", lastBranch: "main"},
+		{name: "two branches of one repository", firstBranch: "main", lastBranch: "develop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			lastRepo := insertTestRepo(t, d, "alice", "alpha")
+			firstRepo := lastRepo
+			if tc.otherRepo {
+				firstRepo = insertTestRepo(t, d, "alice", "beta")
+			}
+			// Each call stores a branch as a later sync does, above every earlier order.
+			var order int64
+			index := func(repoID int64, branch string, shas ...string) {
+				order += 1000
+				var commits []BranchCommit
+				for i, sha := range shas {
+					commit := testBranchCommit(repoID, branch, sha, sha, base)
+					commit.ObservedOrder = order - int64(i)
+					commits = append(commits, commit)
+				}
+				require.NoError(d.UpsertBranchCommits(ctx, commits))
+			}
+			index(lastRepo, tc.lastBranch, "a2", "a1", "a0")
+			index(firstRepo, tc.firstBranch, "b1", "b0")
+
+			var visited []string
+			page := ListActivityOpts{Limit: 1}
+			for {
+				items, err := d.ListActivity(ctx, page)
+				require.NoError(err)
+				if len(items) == 0 {
+					break
+				}
+				last := items[0]
+				visited = append(visited, last.CommitSHA)
+				require.LessOrEqual(len(visited), 5, "%v", visited)
+				page.BeforeTime, page.BeforeSource, page.BeforeSourceID = &last.CreatedAt, last.Source, last.SourceID
+				// Index the branch that this page did not come from.
+				if strings.HasPrefix(last.CommitSHA, "b") {
+					index(lastRepo, tc.lastBranch, "a2", "a1", "a0")
+				} else {
+					index(firstRepo, tc.firstBranch, "b1", "b0")
+				}
+			}
+			assert.Equal(t, []string{"b1", "b0", "a2", "a1", "a0"}, visited)
+		})
+	}
+}
+
+func TestActivityCursorsBoundTiedBranchCommits(t *testing.T) {
+	t.Parallel()
+	base := baseTime()
+
+	for _, tc := range []struct {
+		name                      string
+		deleteCursor              bool
+		before, after, atOrBefore []string
+	}{
+		{name: "stored cursor row", before: []string{"v0"}, after: []string{"v3", "v2"}, atOrBefore: []string{"v1", "v0"}},
+		// Retention can delete the row a client holds a cursor for. Its place among
+		// tied commits is then unknown, so every tied commit is returned.
+		{
+			name: "deleted cursor row", deleteCursor: true,
+			before: []string{"v3", "v2", "v0"}, after: []string{"v3", "v2", "v0"}, atOrBefore: []string{"v3", "v2", "v0"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			d := openTestDB(t)
+			ctx := t.Context()
+			repoID := insertTestRepo(t, d, "alice", "alpha")
+			var commits []BranchCommit
+			for i, sha := range []string{"v3", "v2", "v1", "v0"} {
+				commit := testBranchCommit(repoID, "main", sha, sha, base)
+				// Orders come from the local clock, so they are negative when it is before 1970.
+				commit.ObservedOrder = -int64(i + 1)
+				commits = append(commits, commit)
+			}
+			require.NoError(d.UpsertBranchCommits(ctx, commits))
+			var cursorID int64
+			require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT id FROM forge_branch_commits WHERE commit_sha = 'v1'`).Scan(&cursorID))
+			if tc.deleteCursor {
+				_, err := d.WriteDB().ExecContext(ctx, `DELETE FROM forge_branch_commits WHERE id = ?`, cursorID)
+				require.NoError(err)
+			}
+			list := func(opts ListActivityOpts) []string {
+				opts.Limit = 10
+				items, err := d.ListActivity(ctx, opts)
+				require.NoError(err)
+				var shas []string
+				for _, item := range items {
+					shas = append(shas, item.CommitSHA)
+				}
+				return shas
+			}
+
+			assert := assert.New(t)
+			assert.Equal(tc.before, list(ListActivityOpts{BeforeTime: &base, BeforeSource: "bc", BeforeSourceID: cursorID}))
+			assert.Equal(tc.after, list(ListActivityOpts{AfterTime: &base, AfterSource: "bc", AfterSourceID: cursorID}))
+			assert.Equal(tc.atOrBefore, list(ListActivityOpts{AtOrBeforeTime: &base, AtOrBeforeSource: "bc", AtOrBeforeSourceID: cursorID}))
+		})
+	}
 }
 
 func TestListActivityAtOrBeforeCursorBeyondUnixNanoRange(t *testing.T) {
@@ -4169,4 +4355,345 @@ func TestActivitySearchQueryPlansAvoidRedundantEventScans(t *testing.T) {
 	require.Len(recKeys.plans, 1)
 	keyedPlan := strings.Join(recKeys.plans[0], "\n")
 	assert.NotContains(keyedPlan, "idx_mr_repo_signal", "keyed subject lookup should seek the requested keys directly")
+}
+
+func TestActivitySearchFullComment(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	repoID := insertTestRepo(t, d, "alice", "alpha")
+	id := insertTestMRWithOptions(t, d, testMR(repoID, 1))
+	body := "checklist " + strings.Repeat("step ", 45) + "rollback required"
+	require.NoError(t, d.UpsertMREvents(ctx, []MREvent{{
+		MergeRequestID: id, EventType: "issue_comment", Author: "reviewer",
+		Body: body, CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+	issueID := insertTestIssue(t, d, repoID, 2, "Deployment", baseTime())
+	require.NoError(t, d.UpsertIssueEvents(ctx, []IssueEvent{{
+		IssueID: issueID, EventType: "issue_comment", Author: "reviewer",
+		Body: body, CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+
+	for _, tc := range []struct {
+		search string
+		want   int
+	}{
+		{"rollback", 2},
+		{"checklist NOT rollback", 0},
+	} {
+		t.Run(tc.search, func(t *testing.T) {
+			t.Parallel()
+			opts := ListActivityOpts{Search: tc.search, Limit: 50}
+			items, err := d.ListActivity(ctx, opts)
+			require.NoError(t, err)
+			assert.Len(t, items, tc.want)
+			for _, item := range items {
+				assert.Equal(t, body[:200], item.BodyPreview)
+			}
+
+			subjects, err := d.ListActivitySubjects(ctx, ActivitySubjectsOpts(opts, nil, opts.Limit))
+			require.NoError(t, err)
+			assert.Len(t, subjects, tc.want)
+		})
+	}
+}
+
+func TestListActivityPreviewKeepsCharactersWhole(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "alice", "alpha")
+	id := insertTestMRWithOptions(t, d, testMR(repoID, 1))
+	// An accented letter written as two code points straddles the preview's end.
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{{
+		MergeRequestID: id, EventType: "issue_comment", Author: "reviewer",
+		Body: strings.Repeat("a", 199) + "e\u0301 and more", CreatedAt: baseTime(), DedupeKey: "comment",
+	}}))
+
+	items, err := d.ListActivity(ctx, ListActivityOpts{Limit: 50, Types: []string{"comment"}})
+
+	require.NoError(err)
+	require.Len(items, 1)
+	assert.Equal(t, strings.Repeat("a", 199), items[0].BodyPreview)
+}
+
+func TestListActivityAndSubjectsSearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+
+	widgetPRID := insertTestMRWithOptions(t, d, testMR(widgetRepoID, 12,
+		withMRTitle("widget pull"), withMRActivity(now)))
+	insertTestMRWithOptions(t, d, testMR(widgetRepoID, 99,
+		withMRTitle("widget other"), withMRActivity(now.Add(-time.Minute))))
+	gadgetPRID := insertTestMRWithOptions(t, d, testMR(gadgetRepoID, 12,
+		withMRTitle("gadget pull"), withMRActivity(now.Add(-2*time.Minute))))
+	widgetIssueID := insertTestIssueWithOptions(t, d, testIssue(widgetRepoID, 12,
+		withIssueTitle("widget issue"), withIssueActivity(now.Add(-3*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: widgetPRID, EventType: "issue_comment", Author: "reviewer", Body: "comment-needle", CreatedAt: now, DedupeKey: "w-pr-c"},
+		{MergeRequestID: gadgetPRID, EventType: "issue_comment", Author: "reviewer", Body: "comment-needle", CreatedAt: now, DedupeKey: "g-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: widgetIssueID, EventType: "issue_comment", Author: "reviewer", Body: "issue-needle", CreatedAt: now, DedupeKey: "w-iss-c"},
+	}))
+	num12 := 12
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-widget-pr-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+			ItemNumber: &num12, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-widget-issue-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "Issue",
+			ItemNumber: &num12, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+	require.NoError(d.UpsertBranchCommits(ctx, []BranchCommit{
+		testBranchCommit(widgetRepoID, "main", "deadbeef1234", "branch commit", now),
+	}))
+
+	// Flat activity: #12 matches both repos.
+	items, err := d.ListActivity(ctx, ListActivityOpts{Search: "#12", Limit: 50})
+	require.NoError(err)
+	require.NotEmpty(items)
+	seenRepos := map[int64]bool{}
+	for _, it := range items {
+		assert.Equal(12, it.ItemNumber)
+		seenRepos[it.RepoID] = true
+	}
+	assert.True(seenRepos[widgetRepoID])
+	assert.True(seenRepos[gadgetRepoID])
+
+	// Flat activity: acme/widget#12 and widget#12 match only acme/widget #12 (PR, issue, events, notifications).
+	for _, search := range []string{"acme/widget#12", "widget#12"} {
+		items, err = d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		require.NotEmpty(items, search)
+		seenTypes := map[string]bool{}
+		for _, it := range items {
+			assert.Equal(widgetRepoID, it.RepoID, search)
+			assert.Equal(12, it.ItemNumber, search)
+			seenTypes[it.ActivityType] = true
+		}
+		assert.True(seenTypes["comment"], search)
+		assert.True(seenTypes["notification"], search)
+	}
+
+	// Flat activity: negated !acme/widget#12 excludes acme/widget #12 while keeping other/gadget #12 and acme/widget #99.
+	items, err = d.ListActivity(ctx, ListActivityOpts{Search: "!acme/widget#12", Limit: 50})
+	require.NoError(err)
+	require.NotEmpty(items)
+	var sawGadget12, sawWidget99 bool
+	for _, it := range items {
+		assert.False(it.RepoID == widgetRepoID && it.ItemNumber == 12 && (it.ItemType == "pr" || it.ItemType == "issue"))
+		if it.RepoID == gadgetRepoID && it.ItemNumber == 12 {
+			sawGadget12 = true
+		}
+		if it.RepoID == widgetRepoID && it.ItemNumber == 99 {
+			sawWidget99 = true
+		}
+	}
+	assert.True(sawGadget12)
+	assert.True(sawWidget99)
+
+	// Branch commits (item_type != 'pr'/'issue', item_number = 0) must not match repo#0.
+	items, err = d.ListActivity(ctx, ListActivityOpts{Search: "acme/widget#0", Limit: 50})
+	require.NoError(err)
+	assert.Empty(items)
+
+	subjectKeys := func(search string) []string {
+		t.Helper()
+		return activitySubjectKeys(t, d, search)
+	}
+
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12", "other/gadget:pr:12"}, subjectKeys("#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12"}, subjectKeys("acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:12"}, subjectKeys("widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:pr:99", "other/gadget:pr:12"}, subjectKeys("!acme/widget#12"))
+
+	// Event and notification arms in threaded subjects also match repo#number.
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 comment-needle"))
+	assert.ElementsMatch([]string{"acme/widget:issue:12"}, subjectKeys("acme/widget#12 issue-needle"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 review_requested"))
+	assert.ElementsMatch([]string{"acme/widget:issue:12"}, subjectKeys("acme/widget#12 mention"))
+}
+
+func TestListActivityAndSubjectsBareRepoAndMixedTerms(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+
+	alphaPRID := insertTestMRWithOptions(t, d, testMR(widgetRepoID, 12,
+		withMRTitle("alpha"), withMRActivity(now)))
+	alphaIssueID := insertTestIssueWithOptions(t, d, testIssue(widgetRepoID, 13,
+		withIssueTitle("alpha"), withIssueActivity(now.Add(-time.Minute))))
+	insertTestMRWithOptions(t, d, testMR(gadgetRepoID, 20,
+		withMRTitle("widget title"), withMRActivity(now.Add(-2*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: alphaPRID, EventType: "issue_comment", Author: "reviewer", Body: "alpha-comment", CreatedAt: now, DedupeKey: "alpha-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: alphaIssueID, EventType: "issue_comment", Author: "reviewer", Body: "alpha-issue-comment", CreatedAt: now, DedupeKey: "alpha-iss-c"},
+	}))
+	num12, num13 := 12, 13
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-alpha-pr-12",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "PullRequest",
+			ItemNumber: &num12, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-alpha-issue-13",
+			RepoOwner: "acme", RepoName: "widget", SubjectType: "Issue",
+			ItemNumber: &num13, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+
+	flatKeys := func(search string) []string {
+		t.Helper()
+		items, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		seen := map[string]bool{}
+		var keys []string
+		for _, it := range items {
+			k := fmt.Sprintf("%s:%s:%d", it.RepoPath, it.ItemType, it.ItemNumber)
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+	subjectKeys := func(search string) []string {
+		t.Helper()
+		return activitySubjectKeys(t, d, search)
+	}
+
+	all := []string{"acme/widget:pr:12", "acme/widget:issue:13", "other/gadget:pr:20"}
+
+	// Bare repo name/path must not match repo_path in flat or threaded Activity (including event and notification arms).
+	assert.ElementsMatch([]string{"other/gadget:pr:20"}, flatKeys("widget"))
+	assert.ElementsMatch([]string{"other/gadget:pr:20"}, subjectKeys("widget"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:13"}, flatKeys("!widget"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12", "acme/widget:issue:13"}, subjectKeys("!widget"))
+
+	assert.Empty(flatKeys("acme/widget"))
+	assert.Empty(subjectKeys("acme/widget"))
+	assert.ElementsMatch(all, flatKeys("!acme/widget"))
+	assert.ElementsMatch(all, subjectKeys("!acme/widget"))
+
+	// Mixed queries with both repo#number terms and bare terms bind args accurately across all arms.
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, flatKeys("acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 alpha-comment"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("acme/widget#13 alpha-issue-comment"))
+	assert.ElementsMatch([]string{"acme/widget:pr:12"}, subjectKeys("acme/widget#12 review_requested"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("!acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("!acme/widget#12 alpha"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("alpha !acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("alpha !acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, flatKeys("!acme/widget#12 !widget"))
+	assert.ElementsMatch([]string{"acme/widget:issue:13"}, subjectKeys("!acme/widget#12 !widget"))
+}
+
+func activitySubjectKeys(t *testing.T, d *DB, search string) []string {
+	t.Helper()
+	opts := ListActivityOpts{Search: search, Limit: 50}
+	subjects, err := d.ListActivitySubjects(t.Context(), ActivitySubjectsOpts(opts, nil, 50))
+	require.NoError(t, err, search)
+	keys := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		keys = append(keys, fmt.Sprintf("%s:%s:%d", s.Subject.RepoPath, s.Subject.Key.ItemType, s.Subject.Key.ItemNumber))
+	}
+	return keys
+}
+
+func TestListActivityAndSubjectsTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+
+	insertTestMRWithOptions(t, d, testMR(grpcRepoID, 12,
+		withMRTitle("add C# bindings"), withMRActivity(now)))
+	unrelatedPRID := insertTestMRWithOptions(t, d, testMR(grpcRepoID, 13,
+		withMRTitle("unrelated"), withMRActivity(now.Add(-time.Minute))))
+	insertTestIssueWithOptions(t, d, testIssue(grpcRepoID, 14,
+		withIssueTitle("add C# bindings"), withIssueActivity(now.Add(-2*time.Minute))))
+	unrelatedIssueID := insertTestIssueWithOptions(t, d, testIssue(grpcRepoID, 15,
+		withIssueTitle("unrelated"), withIssueActivity(now.Add(-3*time.Minute))))
+
+	require.NoError(d.UpsertMREvents(ctx, []MREvent{
+		{MergeRequestID: unrelatedPRID, EventType: "issue_comment", Author: "reviewer", Body: "unrelated-comment", CreatedAt: now, DedupeKey: "grpc-pr-c"},
+	}))
+	require.NoError(d.UpsertIssueEvents(ctx, []IssueEvent{
+		{IssueID: unrelatedIssueID, EventType: "issue_comment", Author: "reviewer", Body: "unrelated-issue-comment", CreatedAt: now, DedupeKey: "grpc-iss-c"},
+	}))
+	num13, num15 := 13, 15
+	require.NoError(d.UpsertNotifications(ctx, []Notification{
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-grpc-pr-13",
+			RepoOwner: "acme", RepoName: "grpc", SubjectType: "PullRequest",
+			ItemNumber: &num13, ItemType: "pr", Reason: "review_requested", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+		{
+			Platform: "github", PlatformHost: "github.com", PlatformNotificationID: "ntf-grpc-issue-15",
+			RepoOwner: "acme", RepoName: "grpc", SubjectType: "Issue",
+			ItemNumber: &num15, ItemType: "issue", Reason: "mention", Unread: true,
+			SourceUpdatedAt: now, SyncedAt: now,
+		},
+	}))
+
+	flatKeys := func(search string) []string {
+		t.Helper()
+		items, err := d.ListActivity(ctx, ListActivityOpts{Search: search, Limit: 50})
+		require.NoError(err, search)
+		seen := map[string]bool{}
+		var keys []string
+		for _, it := range items {
+			k := fmt.Sprintf("%s:%s:%d", it.RepoPath, it.ItemType, it.ItemNumber)
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+		return keys
+	}
+
+	assert.ElementsMatch([]string{"acme/grpc:pr:12", "acme/grpc:issue:14"}, flatKeys("c#"))
+	assert.ElementsMatch([]string{"acme/grpc:pr:13", "acme/grpc:issue:15"}, flatKeys("!c#"))
+
+	assert.ElementsMatch([]string{"acme/grpc:pr:12", "acme/grpc:issue:14"}, activitySubjectKeys(t, d, "c#"))
+	assert.ElementsMatch([]string{"acme/grpc:pr:13", "acme/grpc:issue:15"}, activitySubjectKeys(t, d, "!c#"))
+
+	assert.Empty(activitySubjectKeys(t, d, "c# unrelated-comment"))
+	assert.Empty(activitySubjectKeys(t, d, "c# unrelated-issue-comment"))
+	assert.Empty(activitySubjectKeys(t, d, "c# review_requested"))
+	assert.Empty(activitySubjectKeys(t, d, "c# mention"))
 }

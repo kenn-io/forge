@@ -291,6 +291,114 @@ describe("app store composition", () => {
     },
   );
 
+  it("finishes the list refresh when the open pull disappears during catch-up", async () => {
+    const api = createMockApiFetch();
+    let missing = false;
+    let pullGone = () => {};
+    const pullRead = new Promise<void>((resolve) => (pullGone = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      if (missing && url.pathname.endsWith("/pulls/github/acme/widgets/42")) {
+        const headers = { "content-type": "application/problem+json" };
+        setTimeout(pullGone, 50);
+        return Response.json({ code: "notFound", title: "Not Found", status: 404 }, { status: 404, headers });
+      }
+      if (missing && url.pathname === "/api/v1/pulls") {
+        await pullRead;
+        return Response.json([]);
+      }
+      return api.fetch(input, init);
+    });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.settings.setAirplaneMode(true);
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test stale reconnect events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    stores.pulls.loadPulls();
+    await vi.waitFor(() => expect(stores.pulls.getPulls().length).toBeGreaterThan(0));
+    missing = true;
+    emit(eventSources[0]!, "reconnect.stale", {});
+    await vi.waitFor(() => expect(stores.pulls.getPulls()).toEqual([]));
+    stores.detail.stopDetailPolling();
+  });
+
+  it("loads a failed diff on the next data_changed", async () => {
+    let cloning = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET" || !/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return undefined;
+        return cloning
+          ? Response.json({ code: "notFound", detail: "diff not available" }, { status: 404 })
+          : Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    await vi.waitFor(() => expect(stores.diff.getDiffError()).toBe("diff not available"));
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test diff retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    cloning = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+  });
+
+  it("retries a commit list that hit the repository download after the diff has loaded", async () => {
+    let downloading = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET") return undefined;
+        if (/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+        if (!url.pathname.endsWith("/pulls/github/acme/widgets/42/commits")) return undefined;
+        return downloading
+          ? Response.json({ code: "notFound", details: { reason: "repositoryDownloading" } }, { status: 404 })
+          : Response.json({ commits: [{ sha: "abc123" }] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    stores.diff.loadCommits();
+    await vi.waitFor(() => expect(stores.diff.getCommitsError()).toBe("Repository is still downloading"));
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test commit retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    downloading = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getCommits()?.map((commit) => commit.sha)).toEqual(["abc123"]));
+  });
+
   it.each(["issues", "activity", "focus", "workspaces"])(
     "refreshes an open issue after data_changed on %s without waiting for the detail poll",
     async (page) => {

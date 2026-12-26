@@ -3,7 +3,7 @@
  */
 
 export interface ChangeObservation {
-  /** Current local branch. Omitted for detached HEAD or unavailable observations. */
+  /** Current local branch when known, even if paths are unavailable. Omitted for detached HEAD. */
   branch?: string;
   head?: string;
   observed_at: string;

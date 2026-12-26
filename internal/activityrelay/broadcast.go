@@ -72,21 +72,27 @@ func (b *Broadcaster) Publish(hints []Hint) {
 		}
 		b.actions[hint] = struct{}{}
 		if b.actionsTimer == nil {
-			b.actionsTimer = time.AfterFunc(actionsBatchInterval, func() {
-				b.mu.Lock()
-				defer b.mu.Unlock()
-				// Fill the check allowance before using the reserved workflow slots.
-				for _, target := range []string{PullRequestChecks, WorkflowRuns} {
-					for hint := range b.actions {
-						if hint.Target == target {
-							b.publishLocked(hint)
-						}
-					}
-				}
-				clear(b.actions)
-				b.actionsTimer = nil
-			})
+			b.actionsTimer = time.AfterFunc(actionsBatchInterval, b.FlushActions)
 		}
+	}
+}
+
+// FlushActions ends the current collection window now.
+func (b *Broadcaster) FlushActions() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Fill the check allowance before using the reserved workflow slots.
+	for _, target := range []string{PullRequestChecks, WorkflowRuns} {
+		for hint := range b.actions {
+			if hint.Target == target {
+				b.publishLocked(hint)
+			}
+		}
+	}
+	clear(b.actions)
+	if b.actionsTimer != nil {
+		b.actionsTimer.Stop()
+		b.actionsTimer = nil
 	}
 }
 

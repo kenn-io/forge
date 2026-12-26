@@ -7,7 +7,11 @@ import {
   openCheatsheet,
   resetCheatsheetState,
 } from "../../stores/keyboard/cheatsheet-state.svelte.js";
-import { registerScopedActions, resetRegistry } from "../../stores/keyboard/registry.svelte.js";
+import {
+  registerCheatsheetEntries,
+  registerScopedActions,
+  resetRegistry,
+} from "../../stores/keyboard/registry.svelte.js";
 import type { Action } from "../../stores/keyboard/types.js";
 import { resetModalStack } from "../../stores/keyboard/modal-stack.svelte.js";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
@@ -64,6 +68,22 @@ describe("Cheatsheet", () => {
     closeCheatsheet();
     await rerender({});
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the rows of view keys that switch off when the list opens", async () => {
+    const unregister = registerCheatsheetEntries("test", [
+      { id: "test.next", label: "Test next file", binding: { key: "j" }, scope: "detail-pr" },
+    ]);
+    const { rerender } = renderCheatsheet();
+    openCheatsheet();
+    await rerender({});
+
+    // The list's modal turns the view's keys off, and their owner withdraws them.
+    unregister();
+    await rerender({});
+
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(sectionByHeader(dialog, "Component shortcuts")?.textContent ?? "").toContain("Test next file");
   });
 
   it("renders the Commands section for actions without a binding", async () => {

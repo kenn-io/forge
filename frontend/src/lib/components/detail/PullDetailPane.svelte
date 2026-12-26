@@ -190,6 +190,7 @@
       number={pr.number}
       provider={pr.provider}
       platformHost={pr.platformHost}
+      itemURL={detail?.merge_request.URL}
       repoPath={pr.repoPath}
       repositoryKey={repositoryKeyFromWire(detail?.repo)}
       diffHeadSHA={detail?.diff_head_sha}

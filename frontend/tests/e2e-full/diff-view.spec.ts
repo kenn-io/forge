@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import type { DiffFile, DiffLine, DiffResult, FilesResult } from "../../src/lib/api/types.js";
+import { hunkText } from "../../src/lib/testing/hunk-text";
 import { startIsolatedE2EServer } from "./support/e2eServer";
 
 type DiffFixtureFile = Omit<DiffFile, "patch"> & {
@@ -1315,6 +1316,7 @@ function patchForFile(file: DiffFixtureFile): string {
     );
     for (const line of hunk.lines) {
       lines.push(`${patchLinePrefix(line)}${line.content}`);
+      if (line.no_newline) lines.push("\\ No newline at end of file");
     }
   }
   return `${lines.join("\n")}\n`;
@@ -1411,25 +1413,36 @@ async function mockDiffApi(
       body: JSON.stringify(currentFixture()),
     });
   });
+  // Markdown rich preview loads each side whole. Serve the file as its hunks show it, with blank lines in the gaps.
+  await page.route("**/api/v1/pulls/github/acme/widgets/1/file-preview**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.searchParams.get("path") ?? "";
+    const file = currentFixture().files.find((candidate) => candidate.path === path);
+    if (!path.endsWith(".md") || !file) {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        path,
+        media_type: "text/markdown; charset=utf-8",
+        encoding: "base64",
+        content: Buffer.from(hunkText(file, url.searchParams.get("side") === "old" ? "old" : "new"), "utf8").toString(
+          "base64",
+        ),
+      }),
+    });
+  });
 }
 
 async function mockFilePreviewApi(page: Page): Promise<void> {
   await page.route("**/api/v1/pulls/github/acme/widgets/1/file-preview**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.searchParams.get("path");
-    if (path === "docs/preview.md") {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          path,
-          media_type: "text/markdown; charset=utf-8",
-          encoding: "base64",
-          content: btoa(
-            '# Rendered preview\n\nNew paragraph that should be highlighted.\n\n- [x] Markdown task\n<a href="/link">link</a><strong>two</strong><code>three</code>\n<table><tbody><tr><td>Keep</td><td>Added cell</td></tr></tbody></table>\n',
-          ),
-        }),
-      });
+    if (path?.endsWith(".md")) {
+      await route.fallback();
       return;
     }
     if (path === "assets/logo.png") {
@@ -2157,7 +2170,7 @@ test.describe("diff view", () => {
     await expect(earlierFile.locator(".file-content")).toBeAttached();
     await expect
       .poll(async () =>
-        earlierFile.locator(".kit-pierre-diff__shell").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
+        earlierFile.locator(".text-diff").evaluate((el) => Math.round(el.getBoundingClientRect().height)),
       )
       .toBeGreaterThan(300);
   });
@@ -2759,8 +2772,8 @@ test.describe("diff view", () => {
     await expect(markdownPreview.locator("hr")).toHaveCount(0);
   });
 
-  test("rich preview keeps hidden hunk-gap review threads as line-unavailable fallback", async ({ page }) => {
-    const reviewBody = "Hidden hunk gap review note should stay fallback";
+  test("rich preview anchors review threads on lines the diff hunks left out", async ({ page }) => {
+    const reviewBody = "Review note on a line outside the hunks";
     await mockDiffApi(page, multiHunkMarkdownDiff);
     await mockReviewThreadOnPreviewMarkdown(page, reviewBody, 6, "docs/multihunk.md");
     await navigateToDiff(page);
@@ -2770,21 +2783,11 @@ test.describe("diff view", () => {
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
-    const markdownFile = page.locator('[data-file-path="docs/multihunk.md"]');
-    const fallbackCard = markdownFile.locator(".preview-shell > .inline-review-thread").filter({
-      hasText: reviewBody,
-    });
-    await expect(fallbackCard).toBeVisible();
-    await expect(fallbackCard).toHaveClass(/inline-review-thread--file-level/);
-    await expect(fallbackCard).toContainText("Line unavailable");
-    await expect(
-      markdownFile
-        .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
-        .filter({ hasText: reviewBody }),
-    ).toHaveCount(0);
-    await expect(
-      markdownFile.locator(".kit-markdown-diff ~ .inline-review-thread").filter({ hasText: reviewBody }),
-    ).toHaveCount(1);
+    const card = page
+      .locator('[data-file-path="docs/multihunk.md"] .kit-markdown-diff__surface--unified .inline-review-thread')
+      .filter({ hasText: reviewBody });
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText("Line unavailable");
   });
 
   test("rich preview refetches blob content after a same-PR diff reload", async ({ page }) => {
@@ -3946,6 +3949,54 @@ test.describe("diff view performance", () => {
     expect(await renderedPierreDiffCount(page)).toBeLessThan(largeDiff.files.length);
   });
 
+  for (const viewMode of ["unified", "split"]) {
+    test(`reserves the height a far file is drawn at in ${viewMode} view`, async ({ page }) => {
+      await page.addInitScript((mode) => localStorage.setItem("diff-view-mode", mode), viewMode);
+      // One far file starts partway down, has a second hunk after a gap, and
+      // ends without a newline, so it draws every kind of extra row.
+      const farPath = "src/pkg6/file_30.go";
+      await mockDiffApi(page, {
+        ...largeDiff,
+        files: largeDiff.files.map((file) => {
+          if (file.path !== farPath) return file;
+          const shifted = (start: number): DiffLine[] =>
+            file.hunks[0]!.lines.map((line) => ({
+              ...line,
+              ...(line.old_num != null && { old_num: line.old_num + start }),
+              ...(line.new_num != null && { new_num: line.new_num + start }),
+            }));
+          return {
+            ...file,
+            patch: undefined,
+            hunks: [10, 100].map((start) => ({
+              old_start: start + 1,
+              old_count: 20,
+              new_start: start + 1,
+              new_count: 20,
+              lines: shifted(start).map((line, i, lines) => ({
+                ...line,
+                no_newline: start === 100 && i === lines.length - 1,
+              })),
+            })),
+          };
+        }),
+      } as DiffFixture);
+      await navigateToDiff(page);
+      await waitForDiffLoaded(page);
+
+      const farFile = page.locator(`[data-file-path="${farPath}"]`);
+      await expect(farFile.locator(".text-diff")).toBeAttached();
+      await expect(farFile.locator(".kit-pierre-diff")).toHaveCount(0);
+      const reserved = await farFile.locator(".text-diff").evaluate((el) => el.getBoundingClientRect().height);
+
+      await farFile.evaluate((el) => el.scrollIntoView());
+      await expectPierreDiffCountAtLeast(farFile, "[data-content] [data-line]", 1);
+      await expect
+        .poll(() => farFile.locator(".kit-pierre-diff").evaluate((el) => el.getBoundingClientRect().height))
+        .toBe(reserved);
+    });
+  }
+
   test("pre-renders files within the observer margin below the fold", async ({ page }) => {
     await mockDiffApi(page, largeDiff);
     await navigateToDiff(page);
@@ -4108,7 +4159,7 @@ test.describe("diff view (git-backed)", () => {
     await expect(treeFileItems(page)).toHaveCount(4);
   });
 
-  test("bounds proactive syntax context across refreshes and prepares distant files", async ({ page }) => {
+  test("fetches syntax context only for near files and bounds it across refreshes", async ({ page }) => {
     const server = await startIsolatedE2EServer();
     let releasePreviewRequests = (): void => {};
     const previewGate = new Promise<void>((resolve) => {
@@ -4142,6 +4193,11 @@ test.describe("diff view (git-backed)", () => {
 
       await page.goto(`${server.info.base_url}/pulls/github/acme/widgets/1/files`);
       await waitForDiffLoaded(page);
+      // The files that need full context start far below the fold.
+      await page.waitForTimeout(750);
+      expect(previewRequests).toHaveLength(0);
+
+      await page.locator('[data-file-path="src/context/file_00.ts"]').evaluate((el) => el.scrollIntoView());
       await expect.poll(() => activePreviewRequests, { timeout: 15_000 }).toBe(8);
 
       const refreshed = page.waitForRequest((request) => {
@@ -4156,8 +4212,10 @@ test.describe("diff view (git-backed)", () => {
       expect(previewRequests).toHaveLength(8);
       expect(maxActivePreviewRequests).toBe(8);
 
-      releasePreviewRequests();
       const distantPath = "src/context/file_07.ts";
+      releasePreviewRequests();
+      const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
+      await distantFile.evaluate((el) => el.scrollIntoView());
       await expect
         .poll(
           () =>
@@ -4167,10 +4225,7 @@ test.describe("diff view (git-backed)", () => {
         )
         .toBe(2);
 
-      const distantFile = page.locator(`[data-file-path="${distantPath}"]`);
-      await distantFile.scrollIntoViewIfNeeded();
       await expect(distantFile.locator(".kit-pierre-diff__loading")).toHaveCount(0);
-      await expect.poll(() => previewRequests.length, { timeout: 15_000 }).toBe(24);
       await expect.poll(() => activePreviewRequests, { timeout: 15_000 }).toBe(0);
       expect(maxActivePreviewRequests).toBeLessThanOrEqual(8);
     } finally {
@@ -4284,7 +4339,8 @@ test.describe("diff view (git-backed)", () => {
       };
       page.on("request", capturePreviewRequest);
       try {
-        await clickPierreContextExpander(page, handlerFile, 0, "[data-expand-button]", { shiftKey: true });
+        // The first control hides only line 1, so expand the gap between the two hunks.
+        await clickPierreContextExpander(page, handlerFile, 1, "[data-expand-button]", { shiftKey: true });
 
         await expect
           .poll(

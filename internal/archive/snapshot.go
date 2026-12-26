@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/forge/internal/archive/snapshot"
 	"go.kenn.io/forge/internal/db"
@@ -158,6 +159,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 			return result, fmt.Errorf("decode cached labels: %w", err)
 		}
 		slices.Sort(labels)
+		labels = slices.Compact(labels)
 		item := snapshot.SnapshotItem{ID: snapshotRepositoryID(repo) + ":" + row.Kind + ":" + strconv.Itoa(row.Number), RepositoryID: snapshotRepositoryID(repo), Number: row.Number, URL: row.URL, Title: row.Title, Author: row.Author, AuthorAssociation: row.AuthorAssociation, Body: body, BodyTruncated: cut, State: row.State, Labels: labels, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), DetailFetchedAt: row.DetailFetchedAt, Assignees: db.ParseUserNamesJSON(row.AssigneesJSON), LastActivityAt: new(row.LastActivityAt.UTC())}
 		if row.Kind == "issue" {
 			// Issues retain their cached close time.
@@ -362,11 +364,6 @@ func minObservedAt(times []*time.Time) *time.Time {
 }
 
 func snapshotText(value string, limit int) (string, bool) {
-	if len(value) <= limit {
-		return value, false
-	}
-	for limit > 0 && !utf8.RuneStart(value[limit]) {
-		limit--
-	}
-	return value[:limit], true
+	cut := textcut.PrefixBytes(value, limit)
+	return cut, len(cut) < len(value)
 }

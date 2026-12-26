@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { formatTokenCount, parseCostUsd, parseTokenUsage, tokenUsageDetail, tokenUsageStats } from "./roborev-usage.js";
+import { parseCostUsd, parseTokenUsage, tokenUsageDetail, tokenUsageStats } from "./roborev-usage.js";
 
 describe("parseTokenUsage", () => {
   it("reads the fields a session usage blob reports", () => {
@@ -53,25 +53,29 @@ describe("parseCostUsd", () => {
   });
 });
 
-describe("formatTokenCount", () => {
-  it("abbreviates counts by magnitude", () => {
-    expect(formatTokenCount(0)).toBe("0");
-    expect(formatTokenCount(942)).toBe("942");
-    expect(formatTokenCount(2542)).toBe("2.5k");
-    expect(formatTokenCount(47248)).toBe("47k");
-    expect(formatTokenCount(231582)).toBe("232k");
-    expect(formatTokenCount(1_250_000)).toBe("1.3M");
-  });
-});
-
 describe("tokenUsageStats", () => {
   it("emits only the stats the blob reported", () => {
     const usage = parseTokenUsage(JSON.stringify({ total_output_tokens: 2542, peak_context_tokens: 47248 }));
     expect(usage).not.toBeNull();
     expect(tokenUsageStats(usage!)).toEqual([
-      { label: "out", value: "2.5k" },
-      { label: "peak", value: "47k" },
+      { label: "out", value: "2.5K" },
+      { label: "peak", value: "47.2K" },
     ]);
+  });
+
+  it.each([
+    [0, "~$0.00"],
+    [0.003, "<$0.01"],
+    [0.01, "~$0.01"],
+    [123.45, "~$123.45"],
+  ])("shows a cost of %s as %s", (cost, value) => {
+    const usage = parseTokenUsage(JSON.stringify({ cost_usd: cost, has_cost: true }));
+    expect(tokenUsageStats(usage!)).toEqual([{ label: "cost", value }]);
+  });
+
+  it("writes a count that rounds up to a million as millions", () => {
+    const usage = parseTokenUsage(JSON.stringify({ total_output_tokens: 999_999 }));
+    expect(tokenUsageStats(usage!)).toEqual([{ label: "out", value: "1M" }]);
   });
 });
 

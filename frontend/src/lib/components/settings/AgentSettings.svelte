@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, IconButton, SearchInput, SelectDropdown } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, IconButton, SearchInput, SelectDropdown, foldText } from "@kenn-io/kit-ui";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
@@ -10,6 +10,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import LaunchTargetName from "../terminal/LaunchTargetName.svelte";
+  import { untrack } from "svelte";
   import { slide } from "svelte/transition";
 
   interface Props {
@@ -69,7 +70,13 @@
   // svelte-ignore state_referenced_locally
   let drafts = $state<AgentDraft[]>(initialDrafts(agents));
   let filter = $state("");
-  const visibleDrafts = $derived(drafts.filter((draft) => matchesFilter(draft, filter)));
+  // Matched only when the filter changes, so a row stays while its command or
+  // label is edited past the match.
+  const filteredOut = $derived.by(() => {
+    const query = filter;
+    return untrack(() => new Set(drafts.filter((draft) => !matchesFilter(draft, query)).map((draft) => draft.id)));
+  });
+  const visibleDrafts = $derived(drafts.filter((draft) => !filteredOut.has(draft.id)));
 
   const savedAgents = $derived(normalizeAgents(agents));
   const preservedDefaultBuiltinKeys = $derived(defaultBuiltinKeys(savedAgents));
@@ -112,9 +119,9 @@
   }
 
   function matchesFilter(draft: AgentDraft, query: string): boolean {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return true;
-    return [draft.label, draft.key, draft.binary].some((value) => value.toLowerCase().includes(needle));
+    return [draft.label, draft.key, draft.binary].some((value) => foldText(value).includes(needle));
   }
 
   // A built-in agent such as Claude names a program T3 Code does not run, so
@@ -347,6 +354,8 @@
   function save(): void {
     if (!canSave) return;
     const agentsToSave = serializedAgents;
+    // Rows keep their ids across the rebuild, so the filter keeps its rows.
+    const rowIDs = new Map(drafts.map((draft) => [draft.key.trim().toLowerCase(), draft.id]));
     saving = true;
     runtime.runCommand(
       Effect.gen(function* () {
@@ -372,7 +381,7 @@
               const nextLaunchTargets = settings.launch_targets ?? [];
               agents = nextAgents;
               launchTargets = nextLaunchTargets;
-              drafts = initialDrafts(nextAgents);
+              drafts = initialDrafts(nextAgents).map((draft) => ({ ...draft, id: rowIDs.get(draft.key) ?? draft.id }));
               onUpdate(nextAgents, nextLaunchTargets);
             }),
         }),

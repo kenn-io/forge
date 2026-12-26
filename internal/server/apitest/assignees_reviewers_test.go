@@ -176,6 +176,26 @@ func TestAPISetIssueAssigneesUpdatesProviderAndPersists(t *testing.T) {
 	assert.Equal([]string{"dana"}, resynced.Assignees)
 }
 
+func TestAPIUpdatePullReviewersKeepsUnseenRequests(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, client, _ := setupAssigneeTestServer(t)
+	repoID := seedPR(t, database, "acme", "widget", 1)
+	pull := client.PRs["acme/widget"][0]
+	pull.RequestedReviewers = append(pull.RequestedReviewers, &gh.User{Login: new("alice")})
+
+	rr := doLabelAPIRequest(t, srv, http.MethodPatch, "/api/v1/pulls/github/acme/widget/1/reviewers", map[string][]string{
+		"add": {" ", " dave ", "DAVE"}, "remove": {" Alice "},
+	})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var body reviewersAPIResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.ElementsMatch(t, []string{"carol", "dave"}, body.Reviewers)
+	pr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	assert.ElementsMatch(t, body.Reviewers, pr.RequestedReviewers)
+}
+
 func TestAPISetPullReviewersRequestsAndRemoves(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -297,6 +317,7 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 	providerPR := providerClient.PRs["acme/widget"][0]
 	providerPR.Assignees = []*gh.User{{Login: new("erin")}}
 	providerPR.RequestedReviewers = []*gh.User{{Login: new("frank")}}
+	providerPR.RequestedTeams = []*gh.Team{{Slug: new("core")}}
 	providerIssue := providerClient.Issues["acme/widget"][0]
 	providerIssue.Assignees = []*gh.User{{Login: new("grace")}}
 
@@ -308,11 +329,13 @@ func TestAPISyncPersistsAssigneesAndRequestedReviewers(t *testing.T) {
 		MergeRequest struct {
 			Assignees          []string `json:"assignees"`
 			RequestedReviewers []string `json:"requested_reviewers"`
+			RequestedTeams     []string `json:"requested_teams"`
 		} `json:"merge_request"`
 	}
 	require.NoError(json.Unmarshal(rr.Body.Bytes(), &prDetail))
 	assert.Equal([]string{"erin"}, prDetail.MergeRequest.Assignees)
 	assert.Equal([]string{"frank"}, prDetail.MergeRequest.RequestedReviewers)
+	assert.Equal([]string{"core"}, prDetail.MergeRequest.RequestedTeams)
 
 	rr = doLabelAPIRequest(t, srv, http.MethodGet, "/api/v1/issues/github/acme/widget/7", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { authorName } from "../../utils/author-name.js";
   import type { PREvent } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
@@ -9,10 +10,11 @@
 
   interface Props {
     decision: string;
+    repo?: { provider: string; platform_host?: string | undefined };
     events?: PREvent[] | null;
   }
 
-  let { decision, events = [] }: Props = $props();
+  let { decision, repo, events = [] }: Props = $props();
 
   let popupOpen = $state(false);
   let wrapEl = $state<HTMLDivElement>();
@@ -47,10 +49,10 @@
     return baseLabel;
   }
 
-  function approversFromReviewEvents(reviewEvents: PREvent[]): string[] {
+  function approversFromReviewEvents(reviewEvents: PREvent[]) {
     const latestByAuthor = new Map<
       string,
-      { state: string; createdMs: number }
+      { state: string; createdMs: number; name: string }
     >();
     for (const event of reviewEvents) {
       const reset = event.EventType === "approval_reset";
@@ -66,13 +68,13 @@
       const createdMs = Date.parse(event.CreatedAt);
       const previous = latestByAuthor.get(event.Author);
       if (!previous || createdMs >= previous.createdMs) {
-        latestByAuthor.set(event.Author, { state, createdMs });
+        latestByAuthor.set(event.Author, { state, createdMs, name: authorName(event, repo) });
       }
     }
     return Array.from(latestByAuthor.entries())
       .filter(([, review]) => review.state === "APPROVED")
-      .map(([author]) => author)
-      .sort((left, right) => left.localeCompare(right));
+      .map(([author, review]) => ({ author, name: review.name }))
+      .sort((left, right) => left.name.localeCompare(right.name));
   }
 
   function closePopup(): void {
@@ -133,9 +135,9 @@
     </Chip>
     {#if popupOpen}
       <div class="approval-popup" role="list">
-        {#each approvers as approver (approver)}
+        {#each approvers as approver (approver.author)}
           <div class="approval-popup-item" role="listitem">
-            {approver}
+            {approver.name}
           </div>
         {/each}
       </div>

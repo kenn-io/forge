@@ -21,6 +21,7 @@
     provider: string;
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -46,6 +47,7 @@
     provider,
     repositoryKey,
     platformHost,
+    itemURL,
     reportErrors = false,
     owner,
     name,
@@ -218,6 +220,7 @@
         {provider}
         {repositoryKey}
         {platformHost}
+        {itemURL}
         {owner}
         {name}
         {repoPath}

@@ -12,6 +12,7 @@ import (
 )
 
 func TestItemReviewEvidence(t *testing.T) {
+	t.Parallel()
 	a := strings.Repeat("a", 40)
 	b := a[:7] + strings.Repeat("b", 33)
 	old := DetailEvent{EventType: "review_comment", ReviewThread: &ReviewThread{ID: "10", DiffHeadSHA: a, Resolved: true}}
@@ -84,6 +85,7 @@ func TestItemReviewEvidenceCoverage(t *testing.T) {
 }
 
 func TestItemReviewEvidenceRevision(t *testing.T) {
+	t.Parallel()
 	a := strings.Repeat("a", 40)
 	b := strings.Repeat("b", 64)
 	for _, tc := range []struct{ head, diff, want string }{
@@ -109,6 +111,7 @@ func TestItemReviewEvidenceRevision(t *testing.T) {
 }
 
 func TestItemReviewEvidenceHubOutage(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	hub := &fakeBackend{getPullFn: func(context.Context, ItemIdentity) (PullDetail, error) {
 		return PullDetail{}, &Error{Kind: "unavailable", Code: "hubUnavailable", Message: "hub unavailable", Retryable: true}

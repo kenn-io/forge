@@ -107,6 +107,7 @@ const setShowNotifications = vi.hoisted(() =>
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const loadActivityAuthors = vi.hoisted(() => vi.fn());
+const activityAuthors = vi.hoisted(() => ({ value: ["Alice", "Bob"], names: {} as Record<string, string> }));
 const setFullEventProjectionRequired = vi.hoisted(() => vi.fn());
 const setActivityPageLimit = vi.hoisted(() => vi.fn());
 const loadOlderItems = vi.hoisted(() => vi.fn());
@@ -156,7 +157,8 @@ vi.mock("../context.js", () => ({
       getActivitySearch: () => activitySearch.value,
       getActivityScopeKey: () => scrollScope.get("scope"),
       getActivityAuthor: () => selectedAuthor.value,
-      getActivityAuthors: () => ["Alice", "Bob"],
+      getActivityAuthors: () => activityAuthors.value,
+      authorLabel: (id: string) => activityAuthors.names[id] ?? id,
       loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
@@ -308,6 +310,8 @@ vi.mock("../context.js", () => ({
 }));
 
 beforeEach(() => {
+  activityAuthors.value = ["Alice", "Bob"];
+  activityAuthors.names = {};
   hasConfiguredRepos.value = true;
   navigate.mockClear();
   scrollScope.set("scope", "initial");
@@ -803,6 +807,20 @@ describe("MobileActivityView branch activity", () => {
     await fireEvent.click(button);
 
     expect(setHideOrgName).toHaveBeenCalledWith(true);
+  });
+
+  it("tells apart two accounts sharing a name in the Author list", async () => {
+    const [first, second] = ["{1a2b3c4d-0000-4000-8000-000000000001}", "{9f8e7d6c-0000-4000-8000-000000000002}"];
+    activityAuthors.value = [first, second];
+    activityAuthors.names = { [first]: "Cat Ruiz", [second]: "Cat Ruiz" };
+    render(MobileActivityView, { props: { onSelectItem } });
+
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
+    expect(screen.getByRole("button", { name: /^Cat Ruiz\s*1a2b3c4d$/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /^Cat Ruiz\s*9f8e7d6c$/ }));
+
+    expect(setActivityAuthor).toHaveBeenCalledWith(second);
   });
 
   it("keeps author filtering in the collapsed filter panel and summarizes it without a chip row", async () => {

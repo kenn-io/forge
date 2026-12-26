@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Response } from "@playwright/test";
+import type { IssueDetail } from "../../src/lib/api/types.js";
 
 const prTitle = "Add widget caching layer";
 const issueTitle = "Widget rendering broken on Safari";
@@ -44,6 +45,31 @@ test.describe("routed item builders through the UI", () => {
     await expectPathname(page, "/issues/github/acme/widgets/10");
     await expect(page.locator(".issue-detail .detail-title")).toContainText(issueTitle);
     await expect((await detailLoaded).ok()).toBe(true);
+  });
+
+  test("a middle-clicked #number link opens a pull request or an issue in the new tab", async ({ page, context }) => {
+    await page.route("**/api/v1/issues/github/acme/widgets/10", async (route) => {
+      const response = await route.fetch();
+      const detail = (await response.json()) as IssueDetail;
+      detail.issue.Body = "Fixed by #1, see also #11.";
+      await route.fulfill({ response, json: detail });
+    });
+    await page.goto("/issues/github/acme/widgets/10");
+
+    for (const [text, pathname, detail] of [
+      ["#1", "/pulls/github/acme/widgets/1", ".pull-detail"],
+      ["#11", "/issues/github/acme/widgets/11", ".issue-detail"],
+    ] as const) {
+      const link = page.locator(".issue-detail a.item-ref").getByText(text, { exact: true });
+      const opened = context.waitForEvent("page");
+      await link.click({ button: "middle" });
+      const tab = await opened;
+
+      await expect(tab.locator(`${detail} .detail-title`)).toBeVisible();
+      expect(new URL(tab.url()).pathname + new URL(tab.url()).search).toBe(pathname);
+      expect(await tab.evaluate(() => window.history.length)).toBe(1);
+      await tab.close();
+    }
   });
 
   test("focus PR list routes selected rows to focus detail", async ({ page }) => {

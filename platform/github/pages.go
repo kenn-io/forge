@@ -52,7 +52,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
           node {
             id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
             comments(first: 100) {
-              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId fullDatabaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason createdAt updatedAt }
+              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId fullDatabaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason state publishedAt createdAt updatedAt }
               pageInfo { hasNextPage endCursor }
             }
           }
@@ -424,7 +424,7 @@ func (c *Client) doArchiveGraphQL(
 }
 
 func githubArchiveGraphQLErrors(host string, resp *http.Response, graphQLErrors []graphQLError) error {
-	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors))
+	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors).Error())
 	for _, graphQLError := range graphQLErrors {
 		switch strings.ToUpper(graphQLError.Type) {
 		case "RATE_LIMITED":

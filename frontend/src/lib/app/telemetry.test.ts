@@ -44,6 +44,8 @@ describe("visible screen names", () => {
 
   it("waits for startup and gives onboarding precedence", () => {
     expect(visibleScreen({ page: "activity" }, false, true)).toBeNull();
+    replaceUrl("/issues/github/acme/widgets/7?type=unknown");
+    expect(visibleScreen(getRoute(), true, false)).toBeNull();
     expect(visibleScreen({ page: "activity" }, true, true)).toBe("onboarding");
   });
 });

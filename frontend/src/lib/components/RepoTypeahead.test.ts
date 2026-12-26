@@ -127,6 +127,18 @@ describe("RepoTypeahead", () => {
     cleanup();
   });
 
+  it("stays open on the Enter and Escape that end input method composition", async () => {
+    const onchange = vi.fn();
+    render(RepoTypeahead, { props: { selected: undefined, onchange } });
+    await fireEvent.click(screen.getByRole("button", { name: /global/i }));
+    const input = screen.getByRole("textbox", { name: "Filter repos" });
+
+    for (const key of ["Enter", "Escape"]) await fireEvent.keyDown(input, { key, keyCode: 229 });
+
+    expect(onchange).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Filter repos" })).toBe(input);
+  });
+
   it("renders the mobile picker as one menu row with selection context", () => {
     render(RepoTypeahead, {
       props: {
@@ -673,6 +685,36 @@ describe("RepoTypeahead", () => {
           name: "github/github.com/import-lab/api",
         }),
       ).toBeNull();
+    });
+  });
+
+  it("marks the letters that matched when the typed spelling differs", async () => {
+    settingsStore.setConfiguredRepos([
+      {
+        issue_pr_references: false,
+        provider: "github",
+        platform_host: "github.com",
+        owner: "import-lab",
+        name: "Straße",
+        repo_path: "import-lab/Straße",
+        is_glob: false,
+        matched_repo_count: 1,
+        hidden_from_ui: false,
+      },
+    ]);
+
+    render(RepoTypeahead, {
+      props: { selected: undefined, onchange: vi.fn() },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: /global/i }));
+    await fireEvent.input(screen.getByPlaceholderText("Filter repos..."), {
+      target: { value: "strasse " },
+    });
+
+    await waitFor(() => {
+      const option = screen.getByRole("option", { name: "github/github.com/import-lab/Straße" });
+      expect(option.querySelector("mark")?.textContent).toBe("Straße");
     });
   });
 
@@ -1324,6 +1366,8 @@ describe("RepoTypeahead", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Preset name" }), {
       target: { value: "Review" },
     });
+    await fireEvent.keyDown(screen.getByRole("textbox", { name: "Preset name" }), { key: "Enter", keyCode: 229 });
+    expect(postSettings).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

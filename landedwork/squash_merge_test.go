@@ -79,8 +79,10 @@ func TestSquashAfterUpdatingBranch(t *testing.T) {
 }
 
 func TestSquashWithMultipleMergeBasesRemainsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", "automatic"} {
 		t.Run(method, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, true)
 			f.repo.Checkout("-b", "target", f.base)
 			f.repo.CommitFile("target", "update\n", "target advances")
@@ -150,6 +152,7 @@ func TestRepeatedTextWithShiftedTarget(t *testing.T) {
 }
 
 func TestRepeatedTextReplayedFromDifferentAncestry(t *testing.T) {
+	t.Parallel()
 	f := buildFixture(t, true)
 	f.repo.Checkout("-b", "source-base", f.base)
 	f.repo.CommitFile("text", "header\npadding\nold\nkeep\nold\nkeep\nend\n", "source base")

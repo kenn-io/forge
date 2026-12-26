@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { Effect } from "effect";
 import { compile } from "svelte/compiler";
 import type { ComponentProps } from "svelte";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import componentSource from "./EventTimeline.svelte?raw";
 import EventTimeline from "./EventTimeline.svelte";
@@ -1798,6 +1798,21 @@ describe("EventTimeline", () => {
     expect(screen.getByText("Dismissed")).toBeTruthy();
   });
 
+  it("shows a dismissed review's verdict above its text", () => {
+    renderTimeline({
+      props: {
+        events: [
+          makeEvent({ ID: 2, EventType: "review", Author: "cat", Body: "Looks good to me.", Summary: "DISMISSED" }),
+          makeEvent({ ID: 1, EventType: "review", Author: "dana", Body: "One question.", Summary: "COMMENTED" }),
+        ],
+      },
+    });
+
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+    expect(screen.getByText("Looks good to me.")).toBeTruthy();
+    expect(screen.queryByText("Commented")).toBeNull();
+  });
+
   it("renders compact review verdicts and review comment context", () => {
     const { container } = renderTimeline({
       props: {
@@ -3204,6 +3219,34 @@ describe("EventTimeline", () => {
     assert(screen.getByText("2h ago")).toBeTruthy();
   });
 
+  it.each([
+    ["gitlab", "compact"],
+    ["gitlab", "normal"],
+    ["gl", "normal"],
+  ] as const)("labels GitLab merge requests with ! for %s in %s mode", (provider, activityViewMode) => {
+    renderTimeline({
+      props: {
+        provider,
+        activityViewMode,
+        events: [
+          makeEvent({
+            EventType: "cross_referenced",
+            Summary: "Referenced from team/dev/tools#42",
+            MetadataJSON: JSON.stringify({
+              source_type: "PullRequest",
+              source_owner: "team/dev",
+              source_repo: "tools",
+              source_number: 42,
+              source_title: "Fix build",
+            }),
+          }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole("link", { name: "Fix build team/dev/tools!42" })).toBeTruthy();
+  });
+
   it("keeps compact cross-reference summaries navigable", () => {
     renderTimeline({
       props: {
@@ -3303,6 +3346,43 @@ describe("EventTimeline", () => {
     expect(screen.getByText("Related follow-up")).toBeTruthy();
     expect(document.querySelectorAll(".system-event-link").length).toBe(0);
   });
+
+  it.each(["compact", "normal"] as const)(
+    "links a transferred item to its destination in %s mode",
+    (activityViewMode) => {
+      renderTimeline({
+        props: {
+          activityViewMode,
+          events: [
+            makeEvent({
+              EventType: "transferred",
+              Author: "",
+              Summary: "acme/other#3",
+              MetadataJSON: JSON.stringify({
+                source_type: "Issue",
+                source_owner: "acme",
+                source_repo: "other",
+                source_number: 3,
+                source_url: "https://github.com/acme/other/issues/3",
+              }),
+            }),
+          ],
+          provider: "github",
+          platformHost: "github.com",
+        },
+      });
+
+      expect(screen.getByText("Transferred to")).toBeTruthy();
+      const link = screen.getByRole("link", { name: "acme/other#3" });
+      expect(link.getAttribute("href")).toBe("/issues/github/acme/other/3");
+      if (activityViewMode === "compact") {
+        // The row is a fixed column grid; the fifth column is the flexible one.
+        const summaryCell = link.closest(".compact-event-summary")!;
+        expect([...summaryCell.parentElement!.children].indexOf(summaryCell)).toBe(4);
+      }
+      expect(screen.queryByText("Unknown")).toBeNull();
+    },
+  );
 
   it("shows filtered empty copy when filters hide all events", () => {
     renderTimeline({
@@ -3469,6 +3549,227 @@ describe("EventTimeline", () => {
     await waitFor(() => expect(document.activeElement?.classList.contains("comment-editor-input")).toBe(true));
   });
 
+  // jsdom has no layout API for ProseMirror's selection scrolling.
+  function stubRangeLayout(): void {
+    for (const [name, value] of Object.entries({
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    })) {
+      const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, name);
+      Object.defineProperty(Range.prototype, name, { configurable: true, value });
+      onTestFinished(() => {
+        if (descriptor) Object.defineProperty(Range.prototype, name, descriptor);
+        else Reflect.deleteProperty(Range.prototype, name);
+      });
+    }
+  }
+
+  async function typeComment(container: HTMLElement, text: string): Promise<HTMLElement> {
+    const editor = container.querySelector<HTMLElement>(".comment-editor-input")!;
+    editor.focus();
+    editor.innerHTML = `<p>${text}</p>`;
+    await fireEvent.input(editor);
+    // Let ProseMirror's DOM observer publish the edited content before sending.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return editor;
+  }
+
+  it.each(["Edit comment", "Reply"] as const)("sends indented code from %s as written", async (action) => {
+    stubRangeLayout();
+    const onEditComment = vi.fn();
+    const replyToDiscussion = vi.fn();
+    const { container } = renderTimeline({
+      props: {
+        events: [
+          makeReviewThreadEvent({ ID: 1, Body: "Root comment" }),
+          makeEvent({ ID: 2, Body: "Old text", EventType: "issue_comment", PlatformID: 44 }),
+        ],
+        provider: "github",
+        platformHost: "github.com",
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        canReplyToThreads: true,
+        onEditComment,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            detail: { replyToDiscussion, getDetailError: vi.fn() },
+            diff: makeDiffStore(),
+            diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+          },
+        ],
+      ]),
+    });
+
+    const open =
+      action === "Reply"
+        ? container.querySelector<HTMLButtonElement>(".thread-reply-action--inline")!
+        : screen.getByRole("button", { name: action });
+    await fireEvent.click(open);
+    const editor = await typeComment(container, "    trace = true");
+    await fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true, metaKey: true });
+
+    const send = action === "Reply" ? replyToDiscussion : onEditComment;
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]).toContain("    trace = true");
+  });
+
+  describe.each(["Edit comment", "Reply"] as const)("unsent text from %s", (action) => {
+    let sends: MutationCallbacks[];
+    let props: EventTimelineTestProps;
+    let view: ReturnType<typeof renderTimeline>;
+
+    beforeEach(() => {
+      localStorage.clear();
+      sends = [];
+      stubRangeLayout();
+      mount();
+    });
+    afterEach(() => localStorage.clear());
+
+    function mount(shown?: PREvent[]): void {
+      const send = (...args: unknown[]) => void sends.push(args.at(-1) as MutationCallbacks);
+      const thread = makeReviewThreadEvent({ ID: 1, Body: "Root comment" });
+      const events =
+        shown ??
+        (action === "Reply"
+          ? [thread, makeReviewThreadEvent({ ID: 2, diff_thread: { ...thread.diff_thread!, id: "thread-2" } })]
+          : [44, 45].map((id) => makeEvent({ ID: id, Body: "Old text", EventType: "issue_comment", PlatformID: id })));
+      props = {
+        events,
+        provider: "github",
+        platformHost: "github.com",
+        repositoryKey: { kind: "id", id: 2864 },
+        repoOwner: "acme",
+        repoName: "widget",
+        repoPath: "acme/widget",
+        number: 7,
+        itemType: "pull",
+        canReplyToThreads: true,
+        onEditComment: send,
+      };
+      view = renderTimeline({
+        props,
+        context: new Map([
+          [
+            STORES_KEY,
+            {
+              detail: { replyToDiscussion: send, getDetailError: vi.fn() },
+              diff: makeDiffStore(),
+              diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+            },
+          ],
+        ]),
+      });
+    }
+
+    function remount(): void {
+      view.unmount();
+      mount();
+    }
+
+    const openers = () =>
+      view.container.querySelectorAll<HTMLButtonElement>(
+        action === "Reply" ? ".thread-reply-action--inline" : '[aria-label="Edit comment"]',
+      );
+    const editors = () =>
+      Array.from(view.container.querySelectorAll(".comment-editor-input"), (editor) => editor.textContent);
+    const submit = () => fireEvent.click(view.container.querySelector<HTMLButtonElement>(".edit-action--primary")!);
+
+    it("comes back on its own thread or comment when the timeline is rebuilt", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+
+      remount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      await fireEvent.click(openers()[1]!);
+      await waitFor(() => expect(editors()).toEqual([action === "Reply" ? "" : "Old text"]));
+      await fireEvent.click(openers()[0]!);
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+    });
+
+    it("stays after a failed send and is gone after a successful one", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+      await submit();
+      view.unmount();
+      sends[0]!.onSettled?.();
+      await waitFor(() => expect(Object.values(localStorage).join()).toContain("half a thought"));
+      mount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+
+      await submit();
+      sends[1]!.onSuccess?.();
+      sends[1]!.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+      remount();
+      expect(editors()).toEqual([]);
+    });
+
+    it.each(["sent", "cancelled"])("closes in a second pane once it is %s in the first", async (outcome) => {
+      const first = view;
+      await fireEvent.click(openers()[0]!);
+      mount();
+      await fireEvent.click(openers()[0]!);
+      await typeComment(first.container, "half a thought");
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+
+      const [send, cancel] = first.container.querySelectorAll<HTMLButtonElement>(".edit-action");
+      await fireEvent.click(outcome === "sent" ? send! : cancel!);
+      sends[0]?.onSuccess?.();
+      sends[0]?.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+    });
+
+    it("does not come back when it was sent elsewhere while the filter hid it", async () => {
+      await fireEvent.click(openers()[0]!);
+      await typeComment(view.container, "half a thought");
+      const filtered = view;
+      const allProps = props;
+      mount();
+      await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      await filtered.rerender({ ...allProps, events: [], orderingEvents: allProps.events });
+
+      await submit();
+      sends[0]!.onSuccess?.();
+      sends[0]!.onSettled?.();
+      await waitFor(() => expect(editors()).toEqual([]));
+      await filtered.rerender(allProps);
+      expect(filtered.container.querySelectorAll(".event-body").length).toBeGreaterThan(0);
+      expect(filtered.container.querySelector(".comment-editor-input")).toBeNull();
+    });
+
+    if (action === "Edit comment") {
+      it("reopens on the comment, not on a review with the same provider ID", async () => {
+        await fireEvent.click(openers()[0]!);
+        await typeComment(view.container, "half a thought");
+        view.unmount();
+        mount([
+          makeEvent({ ID: 90, Body: "Review text", EventType: "review", PlatformID: 44 }),
+          makeEvent({ ID: 44, Body: "Old text", EventType: "issue_comment", PlatformID: 44 }),
+        ]);
+        await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+        expect(view.container.textContent).toContain("Review text");
+      });
+
+      it("reopens only when comments can be edited", async () => {
+        await fireEvent.click(openers()[0]!);
+        await typeComment(view.container, "half a thought");
+        view.unmount();
+        const { onEditComment, ...readOnly } = props;
+        view = renderTimeline({ props: readOnly });
+        await waitFor(() => expect(view.container.textContent).toContain("Old text"));
+        expect(view.container.querySelector(".edit-panel")).toBeNull();
+        await view.rerender({ ...readOnly, onEditComment });
+        await waitFor(() => expect(editors()).toEqual(["half a thought"]));
+      });
+    }
+  });
+
   it.each([
     ["empty", ""],
     ["whitespace-only", "   "],
@@ -3583,6 +3884,48 @@ describe("EventTimeline", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Edit comment" })).toBeNull();
+  });
+
+  it.each([
+    { platformHost: undefined, shown: "Cat Ruiz" },
+    { platformHost: "bitbucket.example.com", shown: "cruiz" },
+  ])(
+    "shows the Bitbucket comment author for host $platformHost in the timeline and delete dialog",
+    async ({ platformHost, shown }) => {
+      renderTimeline({
+        props: {
+          provider: "bitbucket",
+          platformHost,
+          events: [
+            makeEvent({
+              Author: "cruiz",
+              AuthorDisplayName: "Cat Ruiz",
+              Body: "Looks good",
+              EventType: "issue_comment",
+              PlatformID: 44,
+            }),
+          ],
+          onDeleteComment: vi.fn(),
+        },
+      });
+
+      expect(screen.getByText(shown)).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+      expect(screen.getByRole("dialog", { name: "Delete comment?" }).textContent).toContain(shown);
+    },
+  );
+
+  it("keeps the delete dialog's excerpt from splitting a character", async () => {
+    renderTimeline({
+      props: {
+        events: [makeEvent({ Body: `${"a".repeat(158)}👩‍💻 and more`, EventType: "issue_comment", PlatformID: 44 })],
+        onDeleteComment: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete comment?" });
+    expect(dialog.textContent).toContain(`${"a".repeat(158)}…`);
   });
 
   it("confirms comment deletion with author and excerpt before calling the provider", async () => {

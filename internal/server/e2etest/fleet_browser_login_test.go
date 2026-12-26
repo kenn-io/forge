@@ -438,22 +438,27 @@ func answerHubSiblingTickets(status int, reason string) func(*federatedForgesFix
 	}
 }
 
+// newShortTimeoutForgesFixture gives spoke A a peer timeout short enough to wait
+// out a hub that stalls.
+func newShortTimeoutForgesFixture(t *testing.T) *federatedForgesFixture {
+	t.Helper()
+	fixture := newFederatedForgesFixture(t)
+	nodeA := fixture.NodeA
+	spokeConfig := federatedSpokeConfig(fixture.Hub)
+	spokeConfig.Fleet.PeerTimeout = "250ms"
+	nodeA.Server = newFederatedDaemonServer(
+		t, nodeA, spokeConfig, fixture.HTTPClient, true,
+	)
+	nodeA.Switch.Set(nodeA.Server)
+	return fixture
+}
+
 // cutHubSiblingTicketReply makes the hub send the status and the start of a
 // body for sibling ticket requests, then either drop the connection at once or
 // stall past the spoke's short peer timeout and then drop it, so the reply
 // never completes.
-func cutHubSiblingTicketReply(
-	t *testing.T, status int, drop bool,
-) func(*federatedForgesFixture) {
-	t.Helper()
+func cutHubSiblingTicketReply(status int, drop bool) func(*federatedForgesFixture) {
 	return func(fixture *federatedForgesFixture) {
-		nodeA := fixture.NodeA
-		spokeConfig := federatedSpokeConfig(fixture.Hub)
-		spokeConfig.Fleet.PeerTimeout = "250ms"
-		nodeA.Server = newFederatedDaemonServer(
-			t, nodeA, spokeConfig, fixture.HTTPClient, true,
-		)
-		nodeA.Switch.Set(nodeA.Server)
 		current := fixture.Hub.Server
 		fixture.Hub.Switch.Set(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.HasSuffix(r.URL.Path, "/federation/browser-login-tickets") {
@@ -487,21 +492,25 @@ func cutHubSiblingTicketReply(
 // fallback working when the hub cannot relay a sibling's ticket.
 func TestFleetBrowserLoginSiblingFallsBackWithoutHubRelay(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
+	// The spoke decides from each hub reply alone, so cases that only change
+	// what the hub answers share their daemons. A nil fixture gets its own.
+	forges, shortTimeoutForges := newFederatedForgesFixture(t), newShortTimeoutForgesFixture(t)
 	for _, test := range []struct {
-		name  string
-		setup func(*federatedForgesFixture)
+		name    string
+		fixture *federatedForgesFixture
+		setup   func(*federatedForgesFixture)
 	}{
-		{name: "hub without the route", setup: answerHubSiblingTickets(http.StatusNotFound, "")},
-		{name: "hub that denies fleet host peer routes", setup: answerHubSiblingTickets(http.StatusForbidden, "federationRouteNotAllowed")},
-		{name: "unavailable hub", setup: func(fixture *federatedForgesFixture) {
+		{name: "hub without the route", fixture: forges, setup: answerHubSiblingTickets(http.StatusNotFound, "")},
+		{name: "hub that denies fleet host peer routes", fixture: forges, setup: answerHubSiblingTickets(http.StatusForbidden, "federationRouteNotAllowed")},
+		{name: "unavailable hub", fixture: forges, setup: func(fixture *federatedForgesFixture) {
 			fixture.Hub.Switch.offline.Store(true)
 		}},
-		{name: "unreachable hub", setup: func(fixture *federatedForgesFixture) {
+		{name: "unreachable hub", fixture: forges, setup: func(fixture *federatedForgesFixture) {
 			fixture.Hub.Switch.Set(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				panic(http.ErrAbortHandler)
 			}))
 		}},
-		{name: "proxy 502 in front of a stopped hub", setup: answerHubSiblingTickets(http.StatusBadGateway, "")},
+		{name: "proxy 502 in front of a stopped hub", fixture: forges, setup: answerHubSiblingTickets(http.StatusBadGateway, "")},
 		{name: "hub with fleet connections turned off", setup: func(fixture *federatedForgesFixture) {
 			hub := fixture.Hub
 			hub.Server = newFederatedDaemonServer(t, hub, &config.Config{
@@ -511,9 +520,9 @@ func TestFleetBrowserLoginSiblingFallsBackWithoutHubRelay(t *testing.T) {
 			}, fixture.HTTPClient, false)
 			hub.Switch.Set(hub.Server)
 		}},
-		{name: "hub that stalls mid-reply", setup: cutHubSiblingTicketReply(t, http.StatusOK, false)},
-		{name: "hub that stalls in a refusal body", setup: cutHubSiblingTicketReply(t, http.StatusForbidden, false)},
-		{name: "hub that drops the connection mid-reply", setup: cutHubSiblingTicketReply(t, http.StatusOK, true)},
+		{name: "hub that stalls mid-reply", fixture: shortTimeoutForges, setup: cutHubSiblingTicketReply(http.StatusOK, false)},
+		{name: "hub that stalls in a refusal body", fixture: shortTimeoutForges, setup: cutHubSiblingTicketReply(http.StatusForbidden, false)},
+		{name: "hub that drops the connection mid-reply", fixture: shortTimeoutForges, setup: cutHubSiblingTicketReply(http.StatusOK, true)},
 		{name: "inactive hub federation", setup: func(fixture *federatedForgesFixture) {
 			nodeA := fixture.NodeA
 			nodeA.Server = newFederatedDaemonServer(
@@ -523,13 +532,23 @@ func TestFleetBrowserLoginSiblingFallsBackWithoutHubRelay(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fixture := newFederatedForgesFixture(t)
+			fixture := test.fixture
+			if fixture == nil {
+				fixture = newFederatedForgesFixture(t)
+			}
+			fixture.Hub.Switch.offline.Store(false)
+			fixture.Hub.Switch.Set(fixture.Hub.Server)
 			test.setup(fixture)
+			asked := fixture.Hub.Switch.siblingTicketRequests.Load()
 			response, body := fixture.requestBrowserLogin(t, fixture.NodeA,
 				fixture.NodeB.NodeID, `{"path":"/"}`, localBearer(fixture.NodeA))
 			require.Equal(t, http.StatusConflict, response.StatusCode, string(body))
 			assert.Equal(t, "noDirectFederationCredential",
 				decodeFleetProblem(t, string(body)).Details["reason"])
+			if test.fixture != nil {
+				assert.Equal(t, asked+1, fixture.Hub.Switch.siblingTicketRequests.Load(),
+					"the spoke must fall back because of the hub's reply")
+			}
 		})
 	}
 }

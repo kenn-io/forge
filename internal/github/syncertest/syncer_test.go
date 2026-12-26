@@ -77,7 +77,7 @@ func (m *mockClient) GetRepository(
 }
 
 func (m *mockClient) GetRepositoryByID(
-	ctx context.Context, _ string, id int64,
+	ctx context.Context, _, _ string, id int64,
 ) (*gh.Repository, error) {
 	m.reposByIDMu.Lock()
 	route, ok := m.reposByID[id]
@@ -96,6 +96,10 @@ func (m *mockClient) GetPullRequest(context.Context, string, string, int) (*gh.P
 }
 func (m *mockClient) GetUser(context.Context, string) (*gh.User, error) { return nil, nil }
 func (m *mockClient) ListRepositoriesByOwner(context.Context, string) ([]*gh.Repository, error) {
+	return nil, nil
+}
+
+func (m *mockClient) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
 	return nil, nil
 }
 

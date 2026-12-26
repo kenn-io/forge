@@ -48,6 +48,7 @@ type workspaceResponse struct {
 	ItemNumber            int                       `json:"item_number"`
 	ItemKey               string                    `json:"item_key"`
 	GitHeadRef            string                    `json:"git_head_ref"`
+	WorkspaceBranch       string                    `json:"workspace_branch,omitempty" doc:"Branch Forge checked out when it created the workspace, when recorded."`
 	WorktreePath          string                    `json:"worktree_path"`
 	TmuxSession           string                    `json:"tmux_session"`
 	TerminalBackend       string                    `json:"terminal_backend,omitempty"`

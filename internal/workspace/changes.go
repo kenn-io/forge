@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 // ChangeObservation is a live, names-only read. An empty list is evidence
@@ -19,7 +20,7 @@ import (
 type ChangeObservation struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Head       string    `json:"head,omitempty"`
-	Branch     string    `json:"branch,omitempty" doc:"Current local branch. Omitted for detached HEAD or unavailable observations."`
+	Branch     string    `json:"branch,omitempty" doc:"Current local branch when known, even if paths are unavailable. Omitted for detached HEAD."`
 	Paths      *[]string `json:"paths,omitzero" doc:"Staged, unstaged and untracked names, excluding ignored files and submodules."`
 	Reason     string    `json:"reason,omitempty" doc:"Why the checkout could not be observed: not_ready or unavailable."`
 }
@@ -33,19 +34,18 @@ func (m *Manager) ObserveChanges(ctx context.Context, ws *Workspace) ChangeObser
 		return obs
 	}
 	status, err := m.readChangeStatus(ctx, ws)
+	obs.Head, obs.Branch, obs.Paths = parseChangeStatus(status)
 	if err != nil {
 		slog.Debug("observe workspace changes", "workspace_id", ws.ID, "err", err)
-		obs.Reason = "unavailable"
-		return obs
+		obs.Head, obs.Paths, obs.Reason = "", nil, "unavailable"
 	}
-	obs.Head, obs.Branch, obs.Paths = parseChangeStatus(status)
 	return obs
 }
 
 func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, error) {
 	// This requires .git in the directory itself: an abandoned directory
 	// inside another repository must not report that repository's changes.
-	_, commonDir, err := resolveWorktreeGitDirs(ws.WorktreePath)
+	_, commonDir, err := worktreegit.ResolveDirs(ws.WorktreePath)
 	if err != nil {
 		return "", err
 	}
@@ -55,7 +55,7 @@ func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, 
 		}
 	}
 	// With rename detection off Git reports both affected names independently.
-	cmd := workspaceGitCommand(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false",
+	cmd := worktreegit.Command(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false",
 		"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
 	var warnings bytes.Buffer
@@ -66,10 +66,10 @@ func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, 
 	}
 	// Git can exit successfully after skipping an unreadable directory.
 	if warnings.Len() > 0 {
-		return "", fmt.Errorf("git status is incomplete: %s", warnings.String())
+		return string(out), fmt.Errorf("git status is incomplete: %s", warnings.String())
 	}
 	if !utf8.Valid(out) {
-		return "", errors.New("git status: a changed name is not UTF-8 and JSON cannot carry it")
+		return string(out), errors.New("git status: a changed name is not UTF-8 and JSON cannot carry it")
 	}
 	return string(out), nil
 }
@@ -84,7 +84,7 @@ func parseChangeStatus(out string) (head, branch string, _ *[]string) {
 				if oid != "(initial)" { // A branch without commits has no HEAD.
 					head = oid
 				}
-			} else if name, ok := strings.CutPrefix(rest, "branch.head "); ok && name != "(detached)" {
+			} else if name, ok := strings.CutPrefix(rest, "branch.head "); ok && name != "(detached)" && utf8.ValidString(name) {
 				branch = name
 			}
 		case "?":

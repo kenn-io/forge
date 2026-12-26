@@ -228,6 +228,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (request.params.prompt[0]?.text === "exit") {
         write({ id: prompt, result: { stopReason: "end_turn" } });
+        process.stderr.write("fatal: fixture agent out of memory\n");
         setTimeout(() => process.exit(7), 10);
         break;
       }

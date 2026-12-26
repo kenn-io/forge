@@ -85,6 +85,62 @@ describe("renderDocsMarkdown", () => {
     for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
   });
 
+  test("preserves such IDs on headings written in HTML", () => {
+    const html = renderDocsMarkdown('<h2 id="links" class="a">Links</h2>', baseOptions);
+    expect(html).toContain('<h2 id="links" class="a">Links</h2>');
+  });
+
+  test.each(['<h2 title="foo"id="links">Links</h2>', '<h2 id="links" id="other">Links</h2>'])(
+    "preserves the first ID the HTML parser reads: %s",
+    (source) => {
+      const heading = document.createElement("template");
+      heading.innerHTML = renderDocsMarkdown(source, baseOptions);
+      expect(heading.content.querySelector("h2")?.id).toBe("links");
+    },
+  );
+
+  test.each(['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo data-heading-id=bar">Links</h2>'])(
+    "leaves quoted attribute text alone: %s",
+    (source) => {
+      expect(renderDocsMarkdown(source, baseOptions)).toContain(source);
+    },
+  );
+
+  test("renders a GitHub note as a callout", () => {
+    const html = renderDocsMarkdown("> [!NOTE]\n> Read this first.", baseOptions);
+    expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
+    expect(html).toContain('role="note"');
+    expect(html).not.toContain("[!NOTE]");
+  });
+
+  test("shows a note's icon but no drawing written in HTML", () => {
+    const drawing = '<svg class="kit-markdown-alert__icon" viewBox="0 0 9 9"><path d="M0 0h9v9z"></path></svg>';
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(
+      `before ${drawing} after\n\n> [!NOTE]\n> inside ${drawing}\n\n${drawing}`,
+      baseOptions,
+    );
+    const icons = [...template.content.querySelectorAll("svg")];
+    expect(icons.map((icon) => icon.parentElement?.className)).toEqual(["kit-markdown-alert__title"]);
+    expect(icons[0]?.querySelector("path")?.getAttribute("d")).not.toBe("M0 0h9v9z");
+    expect(template.innerHTML).not.toContain("data-doc-image-token");
+  });
+
+  test("removes videos and forms written in HTML", () => {
+    const html = renderDocsMarkdown(
+      '<video src="https://example.com/a.mp4" autoplay></video>\n\n<form action="https://example.com"><input></form>',
+      baseOptions,
+    );
+    expect(html).not.toMatch(/<(video|form|input)/);
+  });
+
+  test("keeps text after an unclosed comment in an HTML block hidden", () => {
+    const html = renderDocsMarkdown("<div>Shown <!-- open\n- hidden item\n", baseOptions);
+    expect(html).toContain("Shown");
+    expect(html).not.toContain("hidden item");
+    expect(html).not.toContain("open");
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');
@@ -129,6 +185,29 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/data-anchor="architecture"/);
   });
 
+  test.each([
+    ["[[#Usage]]", "Usage", "Usage"],
+    ["[[#Getting Started|start here]]", "Getting Started", "start here"],
+    ["[[#%E5%AE%89%E8%A3%85]]", "安装", "安装"],
+  ])("links %s to a heading in the current note", (source, anchor, text) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    const link = template.content.querySelector("a");
+    expect(link?.getAttribute("data-doc-link")).toBe("Projects/alpha.md");
+    expect(link?.getAttribute("data-anchor")).toBe(anchor);
+    expect(link?.textContent).toBe(text);
+  });
+
+  test("keeps a wiki link without a note or heading missing", () => {
+    expect(renderDocsMarkdown("[[#]]", baseOptions)).toContain('data-wikilink="missing"');
+  });
+
+  test("escapes heading text shown for a wiki link", () => {
+    const html = renderDocsMarkdown('[[#<img src="https://evil.example/x.png">]]', baseOptions);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+
   test("decodes wiki link fragments once", () => {
     const html = renderDocsMarkdown("[[obsidian#%E5%AE%89%E8%A3%85%2520]]", baseOptions);
     expect(html).toContain('data-anchor="安装%20"');
@@ -137,7 +216,7 @@ describe("renderDocsMarkdown", () => {
   test("opens external links in a new tab", () => {
     const html = renderDocsMarkdown("[Example Docs](https://docs.example.com)", baseOptions);
     expect(html).toContain('target="_blank"');
-    expect(html).toContain('rel="noreferrer"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 
   test("tags kata issue links so the app can intercept them", () => {
@@ -334,6 +413,36 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/alt="logo alt"/);
   });
 
+  test.each([
+    ["Projects/plan.md", "![[chart.png]]", "Projects/chart.png"],
+    ["Projects/plan.md", "![[Chart.PNG]]", "Projects/chart.png"],
+    ["Projects/plan.md", "![[img/chart.png]]", "Projects/img/chart.png"],
+    ["Projects/plan.md", "![[assets/logo.png]]", "assets/logo.png"],
+    ["Projects/plan.md", "![[photo.webp]]", "assets/photo.webp"],
+    ["Projects/plan.md", "![[root.png]]", "root.png"],
+    ["README.md", "![[Chart.png]]", "Chart.png"],
+    ["Projects/plan.md", "![[new.png]]", "new.png"],
+  ])("in %s, %s shows %s", (currentDocPath, source, path) => {
+    const images = [
+      "Archive/root.png",
+      "Chart.png",
+      "Projects/chart.png",
+      "Projects/img/chart.png",
+      "assets/logo.png",
+      "assets/photo.webp",
+      "root.png",
+    ];
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, {
+      ...baseOptions,
+      currentDocPath,
+      index: buildFolderIndex({ ...tree, images }),
+    });
+    expect(template.content.querySelector("img")?.getAttribute("src")).toBe(
+      `/api/v1/docs/folders/notes/blob?path=${encodeURIComponent(path)}`,
+    );
+  });
+
   test("does not rewrite SVG wikilink embeds to the blob endpoint", () => {
     const html = renderDocsMarkdown("![[assets/diagram.svg]]", baseOptions);
     expect(html).not.toContain("/api/v1/docs/folders/notes/blob");
@@ -360,6 +469,32 @@ describe("renderDocsMarkdown", () => {
     expect(html).toContain('<h3 id="you-can-add-a-header">You can add a header</h3>');
     expect(html).toContain("<p>You can add text within a collapsed section.</p>");
     expect(html).toContain("</details>");
+  });
+});
+
+describe("task lists", () => {
+  function inputs(source: string): HTMLInputElement[] {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    return [...template.content.querySelectorAll("input")];
+  }
+
+  test("shows done and open tasks as disabled checkboxes", () => {
+    const boxes = inputs("- [x] ship release\n- [ ] write notes\n\n1. [X] loose\n\n2. plain");
+    expect(boxes.map((box) => box.getAttribute("aria-label"))).toEqual(["Task", "Task", "Task"]);
+    expect(boxes.map((box) => [box.type, box.checked, box.disabled])).toEqual([
+      ["checkbox", true, true],
+      ["checkbox", false, true],
+      ["checkbox", true, true],
+    ]);
+  });
+
+  test("drops form controls written in HTML", () => {
+    expect(
+      inputs(
+        '<input type="image" src="https://evil.example/x.png"> <input type="checkbox" checked> <input autofocus onfocus="alert(1)" data-doc-image-token="x">',
+      ),
+    ).toEqual([]);
   });
 });
 

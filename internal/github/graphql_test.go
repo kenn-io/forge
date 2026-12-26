@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -216,6 +217,24 @@ func TestConvertGQLPRIncludesReviewThreads(t *testing.T) {
 	assert.Equal("3714845345", thread.ProviderCommentID)
 	assert.Equal("hidden inline comment", thread.Body)
 	assert.JSONEq(`{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, thread.MetadataJSON)
+}
+
+func TestReviewThreadActivityStartsAtPublication(t *testing.T) {
+	t.Parallel()
+	drafted := time.Date(2026, 5, 27, 16, 0, 0, 0, time.UTC)
+	published := drafted.Add(time.Hour)
+	thread := platformgithub.GraphQLReviewThread{ID: githubv4.ID("thread")}
+	thread.Comments.Nodes = []platformgithub.GraphQLReviewThreadComment{
+		{DatabaseId: 1, State: "SUBMITTED", CreatedAt: drafted, PublishedAt: published},
+		{DatabaseId: 2, State: "PENDING", CreatedAt: published},
+		{DatabaseId: 3, State: "SUBMITTED", CreatedAt: drafted},
+	}
+	input := platformgithub.GraphQLPR{}
+	input.ReviewThreads.Nodes = []platformgithub.GraphQLReviewThread{thread}
+	events, _ := platformdb.DBReviewThreads(convertGQLPR(&input).ReviewThreads)
+	require.Len(t, events, 2)
+	assert.Equal(t, published, events[0].CreatedAt)
+	assert.Equal(t, drafted, events[1].CreatedAt)
 }
 
 func TestGraphQLFetcherPaginatesCommentVisibility(t *testing.T) {

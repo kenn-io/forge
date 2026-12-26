@@ -80,9 +80,9 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
   typed incompatibility state instead of passing data to the shared projection.
 - Reference lists expose only open tasks, including empty-query autocomplete;
   completed tasks stay reachable through exact reference and issue-UID reads.
-- Open-only reads must fill the requested count before filtering can hide later
-  tasks, and fail closed when the daemon's bounded window cannot prove
-  completeness (`internal/server/kata/client.go::kataDaemonClient.References`).
+- Forge asks Kata to filter by status before applying the result limit.
+  If an older daemon returns a full page with fewer open tasks than requested,
+  ask for a narrower search instead of showing a partial list.
 - Resolve qualified Docs references against Kata's complete `qualified_id`;
   never reinterpret its qualifier as a project UID or display name.
 - A remote daemon URL may carry a reverse-proxy path prefix; API paths append

@@ -48,7 +48,14 @@ func newTestTmuxTracker() *testTmuxTracker {
 	return &testTmuxTracker{commands: make(map[string][]string)}
 }
 
+// runMainEnv makes the test executable run the real command.
+const runMainEnv = "KENN_FORGE_E2E_SERVER_TEST_RUN_MAIN"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) == "1" {
+		main()
+		os.Exit(0)
+	}
 	runCleanup, stopSignalCleanup := testsignal.Install(testTmux.cleanup, func(err error) {
 		fmt.Fprintf(os.Stderr, "cleanup e2e-server test tmux: %v\n", err)
 	})
@@ -1277,10 +1284,8 @@ func TestE2EServerMainIgnoresCallerGitSettings(t *testing.T) {
 	require.FileExists(marker)
 	require.NoError(os.Remove(marker))
 
-	binary := filepath.Join(t.TempDir(), "e2e-server")
-	build := procutil.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	output, err := build.CombinedOutput()
-	require.NoError(err, string(output))
+	binary, err := os.Executable()
+	require.NoError(err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -1295,7 +1300,7 @@ func TestE2EServerMainIgnoresCallerGitSettings(t *testing.T) {
 		return cmd.Process.Signal(syscall.SIGTERM)
 	}
 	cmd.WaitDelay = 15 * time.Second
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+config, "TEST_GIT_HOOK_MARKER="+marker, "HOME="+home, "XDG_CONFIG_HOME="+xdg, "TMPDIR="+tempRoot)
+	cmd.Env = append(os.Environ(), runMainEnv+"=1", "GIT_CONFIG_GLOBAL="+config, "TEST_GIT_HOOK_MARKER="+marker, "HOME="+home, "XDG_CONFIG_HOME="+xdg, "TMPDIR="+tempRoot)
 	cmd.Stderr = os.Stderr
 	require.NoError(cmd.Start())
 	done := make(chan error, 1)

@@ -156,12 +156,16 @@ describe("canApprovePR", () => {
 // runApprovePR --------------------------------------------------------
 
 describe("runApprovePR", () => {
-  it("launches approval through the detail store with a trimmed generated body", () => {
+  it.each([
+    ["indented code", "    # Enable tracing\n    trace = true\n", "    # Enable tracing\n    trace = true\n"],
+    ["only spaces", " \n\t", ""],
+    ["no comment", undefined, ""],
+  ])("sends an approval with %s", (_name, approveCommentBody, body) => {
     const stores = fakeStores();
     runApprovePR(
       buildInput({
         stores,
-        approveCommentBody: " hello ",
+        ...(approveCommentBody !== undefined && { approveCommentBody }),
         platformHeadSha: " platform-head ",
       }),
     );
@@ -175,7 +179,7 @@ describe("runApprovePR", () => {
         repoPath: "octo/repo",
       },
       42,
-      { body: "hello", expected_head_sha: "platform-head" },
+      { body, expected_head_sha: "platform-head" },
       expect.any(Object),
     );
   });
@@ -240,6 +244,7 @@ describe("runApprovePR", () => {
           repoPath: "octo/repo",
         },
         42,
+        false,
       );
     }
   });
@@ -263,6 +268,7 @@ describe("runApprovePR", () => {
         repoPath: "octo/repo",
       },
       42,
+      false,
     );
   });
 

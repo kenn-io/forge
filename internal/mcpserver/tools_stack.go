@@ -28,8 +28,8 @@ type getStackContextOutput struct {
 	Members []stackMemberOut `json:"members,omitempty"`
 }
 
-func (s *Server) registerStackTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerStackTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_get_stack_context",
 		Description: "Ordered stack for a PR." + itemIdentityHint,
 	}, wrapTool(s.getStackContext))

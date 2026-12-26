@@ -2,6 +2,7 @@ package e2etest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -144,13 +145,6 @@ func TestRepositorySyncTombstonesPRShapedStaleIssueE2E(t *testing.T) {
 		"a tombstoned issue must not be fetched by the next repository sync")
 }
 
-// TestTransferredIssueObservableViaAPIE2E is the HTTP boundary counterpart of
-// the sync-engine transfer test: after a real sync cycle discovers that an
-// open issue was transferred to another repository, the generated API client
-// must observe (a) the source issue unchanged, (b) the failed repo sync
-// cycle via the repo listing's sync-health fields, and (c) nothing under the
-// destination repository. Sync-engine persistence internals are covered by
-// internal/github; this test only asserts what a client can see.
 func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
@@ -210,12 +204,12 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	// closed-item fetch returns it as it now exists in the destination
 	// repository (GitHub follows the 301 and serves the moved item).
 	movedTitle := "issue after transfer"
-	movedURL := "https://github.com/newowner/newname/issues/7"
-	movedRepositoryURL := "https://api.github.com/repos/newowner/newname"
+	movedURL := "https://github.com/NewOwner/NewName/issues/3"
+	movedRepositoryURL := "https://api.github.com/repos/NewOwner/NewName"
 	mock.openIssues = nil
 	mock.issue = &gh.Issue{
 		ID:            &issueID,
-		Number:        &issueNumber,
+		Number:        new(3),
 		Title:         &movedTitle,
 		State:         &openState,
 		HTMLURL:       &movedURL,
@@ -226,7 +220,7 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	}
 	syncer.RunOnce(ctx)
 
-	// (a) The source issue is served unchanged.
+	// Keep the original issue and link to its new location.
 	source, err := client.HTTP.GetIssueWithResponse(ctx, &generated.GetIssueRequestOptions{PathParams: &generated.GetIssuePath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(issueNumber)}})
 	require.NoError(err)
 	require.Equal(http.StatusOK, source.StatusCode, string(source.Body))
@@ -235,9 +229,26 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 		"source issue must not be rewritten with destination data")
 	assert.Equal(sourceURL, source.JSON200.Issue.URL,
 		"source issue must keep its repo URL")
-	assert.Equal("open", source.JSON200.Issue.State)
+	assert.Equal("closed", source.JSON200.Issue.State)
+	require.Len(source.JSON200.Events, 1)
+	event := source.JSON200.Events[0]
+	assert.Equal("transferred", event.EventType)
+	assert.Equal("newowner/newname#3", event.Summary)
+	var destination struct {
+		Type   string `json:"source_type"`
+		Owner  string `json:"source_owner"`
+		Repo   string `json:"source_repo"`
+		Number int    `json:"source_number"`
+		URL    string `json:"source_url"`
+	}
+	require.NoError(json.Unmarshal([]byte(event.MetadataJSON), &destination))
+	assert.Equal("Issue", destination.Type)
+	assert.Equal("newowner", destination.Owner)
+	assert.Equal("newname", destination.Repo)
+	assert.Equal(3, destination.Number)
+	assert.Equal(movedURL, destination.URL)
 
-	// (b) The failed sync cycle is observable through repo sync health.
+	// The transfer doesn’t fail the repository sync.
 	reposResp, err := client.HTTP.ListReposWithResponse(ctx)
 	require.NoError(err)
 	require.Equal(http.StatusOK, reposResp.StatusCode, string(reposResp.Body))
@@ -246,14 +257,9 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	repo := (*reposResp.JSON200)[0]
 	assert.Equal("acme", repo.Owner)
 	assert.Equal("widget", repo.Name)
-	assert.NotEmpty(repo.LastSyncError,
-		"the transferred item must surface as a failed repo sync cycle")
+	assert.Empty(repo.LastSyncError)
 
-	// (c) Nothing is served under the destination repository.
-	destination, err := client.HTTP.GetIssueWithResponse(ctx, &generated.GetIssueRequestOptions{PathParams: &generated.GetIssuePath{Provider: "gh", Owner: "newowner", Name: "newname", Number: int64(issueNumber)}})
-	require.Error(err)
-	require.NotNil(destination)
-	assert.Equal(
-		http.StatusNotFound, destination.StatusCode, string(destination.Body),
-	)
+	calls := mock.getIssueCalls.Load()
+	syncer.RunOnce(ctx)
+	assert.Equal(calls, mock.getIssueCalls.Load(), "later syncs must not fetch the transferred issue again")
 }

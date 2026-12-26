@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +27,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/forge/internal/activityrelay"
+	"go.kenn.io/forge/internal/activityrelay/relaycli"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/db"
@@ -40,34 +41,45 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+// runRelayProcess is the real relay command. Each line on stdin ends the
+// current Actions batch, so the test does not wait out the one-minute window.
+func runRelayProcess() int {
+	broadcaster := new(activityrelay.Broadcaster)
+	go func() {
+		for scanner := bufio.NewScanner(os.Stdin); scanner.Scan(); {
+			broadcaster.FlushActions()
+		}
+	}()
+	return relaycli.Main(os.Args[1:], "test", broadcaster)
+}
+
 func TestActivityRelayEndToEnd(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	if testing.Short() {
-		t.Skip("builds and launches the relay executable")
+		t.Skip("launches a relay process")
 	}
 	assert := assert.New(t)
 	ctx := t.Context()
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "kenn-forge-relay")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := procutil.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", binary, "./cmd/kenn-forge-relay")
-	build.Dir = filepath.Join("..", "..")
-	output, err := build.CombinedOutput()
-	require.NoError(err, string(output))
+	binary, err := os.Executable()
+	require.NoError(err)
 	secret := "synthetic-webhook-secret"
 	secretFile := filepath.Join(dir, "signing-secret")
 	require.NoError(os.WriteFile(secretFile, []byte(secret), 0o600))
 	configFile := filepath.Join(dir, "relay.toml")
 	webhookAddress, feedAddress := "127.0.0.1:0", "127.0.0.1:0"
+	var endActionsBatch io.Writer
 	startRelay := func() func() {
 		t.Helper()
 		body := fmt.Sprintf("webhook_listen = %q\nfeed_listen = %q\n[sources.team]\nsecret_file = %q\nrepository_ids = [12345]\n", webhookAddress, feedAddress, secretFile)
 		require.NoError(os.WriteFile(configFile, []byte(body), 0o600))
 		processCtx, cancel := context.WithCancel(ctx)
 		command := procutil.CommandContext(processCtx, binary, "--config", configFile)
+		command.Env = append(os.Environ(), relayProcessEnv+"=1")
+		stdin, err := command.StdinPipe()
+		require.NoError(err)
+		endActionsBatch = stdin
 		stdout, err := command.StdoutPipe()
 		require.NoError(err)
 		var stderr bytes.Buffer
@@ -313,12 +325,15 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 		require.NoError(database.UpsertHTTPEtag(ctx, "github", "github.com", "team", "project", "issue", 9, `"issue-stable"`))
 	}
 	// Actions wait in the relay while ordinary issue updates go straight through.
+	// Broadcaster tests cover the one-minute window on a fake clock.
+	_, err = io.WriteString(endActionsBatch, "\n")
+	require.NoError(err)
 	var actionRefreshes []int
 	for range 2 {
 		select {
 		case number := <-refreshed:
 			actionRefreshes = append(actionRefreshes, number)
-		case <-time.After(90 * time.Second):
+		case <-time.After(30 * time.Second):
 			require.FailNow("batched Actions hints did not reach Forge")
 		}
 	}
@@ -343,6 +358,6 @@ func TestActivityRelayEndToEnd(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	assert.ElementsMatch([]string{"kenn-forge-relay", "signing-secret", "relay.toml", "forge.db", "forge.db-shm", "forge.db-wal", "blocked-clones"}, names,
+	assert.ElementsMatch([]string{"signing-secret", "relay.toml", "forge.db", "forge.db-shm", "forge.db-wal", "blocked-clones"}, names,
 		"the relay must not write anything beside what the test created")
 }

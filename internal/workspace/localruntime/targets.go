@@ -2,10 +2,10 @@ package localruntime
 
 import (
 	"maps"
-	"os/exec"
 	"slices"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/pathenv"
 )
 
 type lookPathFunc func(string) (string, error)
@@ -47,7 +47,7 @@ func ResolveLaunchTargets(
 	lookPath lookPathFunc,
 ) []LaunchTarget {
 	if lookPath == nil {
-		lookPath = exec.LookPath
+		lookPath = pathenv.LookPath
 	}
 
 	targets := make([]LaunchTarget, 0, len(agents)+len(builtinAgents)+2)

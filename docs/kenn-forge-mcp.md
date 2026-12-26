@@ -219,6 +219,39 @@ SQLite directly over stdio. That standalone server is removed. MCP is served by
 the running daemon over HTTP, and stdio clients should run
 `kenn-forge mcp serve` to relay to that daemon.
 
+## Give an agent read-only access
+
+Some agents should read pull requests and issues but not start other agents,
+send them messages, or edit worklists. Give those agents the token in
+`mcp_read_token`, next to `auth_token` in Forge's data directory, instead of the
+daemon token. Forge creates it at startup and accepts it as a bearer token
+everywhere it serves `/mcp`. The token grants nothing else, such as access to the
+HTTP API or the web UI.
+
+An agent with this token gets these tools:
+
+- `kenn_forge_list_repos`
+- `kenn_forge_list_activity`
+- `kenn_forge_search_items`
+- `kenn_forge_find_review_candidates`
+- `kenn_forge_list_pull_contexts`
+- `kenn_forge_get_item_context`
+- `kenn_forge_get_item_diff`, for the changed files and line counts. It cannot
+  use `emit_diff_file`, which writes a file on the daemon host.
+- `kenn_forge_get_stack_context`
+
+The agent can read every repository that Forge tracks, including which
+workspaces and agents are working on an item. To answer a read, Forge may update
+its own cache, as it does when you open a pull request in the web UI. For
+example, a diff summary can fetch commits of a tracked repository.
+
+Turn on `[api].require_auth` when you rely on this. Without it, an agent on the
+same machine can leave out the token and get every tool, and anyone who can
+reach the main port can use the HTTP API. An agent that runs as the same user
+as Forge can also read the daemon token itself.
+
+To replace the token, delete `mcp_read_token` and restart Forge.
+
 ## Review workflow
 
 Use `kenn_forge_list_repos` to check sync freshness. For repository filters and
@@ -316,10 +349,14 @@ groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agen
 
 - `starting` or `running` for a live agent. A T3 Code thread always reads
   `running`, even if T3 Code has exited.
-- `parked` for an agent stopped while idle, or a saved chat that Forge has not
-  opened since the daemon started. Such a chat may still be running; read its
-  workspace with `workspace_id` to check.
+- `parked` for an agent that stopped while idle or exited unexpectedly, or for a
+  saved chat that Forge hasn’t opened since the daemon started. An unopened chat
+  may still be running; read its workspace with `workspace_id` to check.
 - `error` for a saved agent that is unavailable.
+
+After a crash, the chat keeps its messages and shows why the agent exited when
+you open it in Forge, even under supervision. The chat HTTP API reports it only
+as `exited`.
 
 A chat that follows an agent running outside Forge can read `parked` while that
 agent is busy. Its `target_key` names the target Forge would use to take it over.

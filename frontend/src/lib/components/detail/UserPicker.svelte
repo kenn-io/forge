@@ -1,5 +1,9 @@
+<script lang="ts" module>
+  const graphemes = new Intl.Segmenter();
+</script>
+
 <script lang="ts">
-  import { Avatar, Button, overlayScrollbars, SearchInput } from "@kenn-io/kit-ui";
+  import { Avatar, Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import XIcon from "@lucide/svelte/icons/x";
@@ -63,9 +67,9 @@
       seen.add(key);
       users.push(name);
     }
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === "") return users;
-    return users.filter((name) => labelForUser(name).toLowerCase().includes(needle));
+    return users.filter((name) => foldText(labelForUser(name)).includes(needle));
   });
   // The candidate source is synced history, so it cannot know every
   // valid provider username. Typing a name that matches no listed user
@@ -123,9 +127,12 @@
   <div
     class="user-picker__filter"
     onkeydowncapture={(event) => {
-      if (event.key === "Escape" && query !== "" && event.target instanceof HTMLInputElement && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-      }
+      if (event.key !== "Escape") return;
+      // kit-ui's popover already ignores a composing Escape. This stops it
+      // from reaching the surrounding Escape handler (UserListEditor), which
+      // would close the picker.
+      if (isComposingKey(event)) event.stopPropagation();
+      else if (query !== "" && event.target instanceof HTMLInputElement) event.preventDefault();
     }}
   >
     <SearchInput
@@ -160,7 +167,7 @@
         disabled={pendingUser !== null}
         onclick={() => ontoggle(username)}
       >
-        <Avatar name={labelForUser(username)} src={avatarURL} initials={labelForUser(username).slice(0, 1).toUpperCase()} size={16} tone="neutral" decorative />
+        <Avatar name={labelForUser(username)} src={avatarURL} initials={graphemes.segment(labelForUser(username)).containing(0)?.segment.toUpperCase()} size={16} tone="neutral" decorative />
         <span class="user-picker__name">{labelForUser(username)}</span>
         <span class="user-picker__status">
           {#if pendingUser === username}

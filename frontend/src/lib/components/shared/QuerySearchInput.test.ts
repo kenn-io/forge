@@ -10,6 +10,7 @@ it("submits the current query on Enter, excluding composition and key repeat", a
   const input = screen.getByRole("searchbox");
   await fireEvent.input(input, { target: { value: "missing query" } });
   await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  await fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
   await fireEvent.keyDown(input, { key: "Enter", repeat: true });
   expect(onsubmit).not.toHaveBeenCalled();
   await fireEvent.keyDown(input, { key: "Enter" });

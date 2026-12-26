@@ -255,12 +255,13 @@ test.describe("repository source browser", () => {
       await featureTreeLoaded;
       await expect(page).toHaveURL(/ref_name=feature%2Fcaching/);
 
-      expect(refsURLs).toHaveLength(1);
+      // Opening the picker reads the refs once more.
+      await expect.poll(() => refsURLs.length).toBe(2);
       expect(mainTreeURLs).toHaveLength(1);
       expect(featureTreeURLs).toHaveLength(1);
       await expectNoMoreRepoBrowserResponses(page, "refs");
       await expectNoMoreRepoBrowserResponses(page, "tree", "feature/caching");
-      expect(refsURLs).toHaveLength(1);
+      expect(refsURLs).toHaveLength(2);
       expect(mainTreeURLs).toHaveLength(1);
       expect(featureTreeURLs).toHaveLength(1);
     } finally {
@@ -404,13 +405,14 @@ test.describe("repository source browser", () => {
 
       await expect(browser.getByRole("combobox", { name: "Search repository refs" })).toHaveCount(0);
       expect(page.url()).toBe(routeBeforeReselect);
-      expect(refsURLs).toHaveLength(1);
+      // Opening the picker reads the refs once more.
+      await expect.poll(() => refsURLs.length).toBe(2);
       expect(treeURLs).toHaveLength(1);
       expect(blobURLs).toHaveLength(1);
       await expectNoMoreRepoBrowserResponses(page, "refs");
       await expectNoMoreRepoBrowserResponses(page, "tree", "main");
       await expectNoMoreRepoBrowserResponses(page, "blob");
-      expect(refsURLs).toHaveLength(1);
+      expect(refsURLs).toHaveLength(2);
       expect(treeURLs).toHaveLength(1);
       expect(blobURLs).toHaveLength(1);
     } finally {

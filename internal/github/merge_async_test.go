@@ -242,7 +242,7 @@ func TestGitHubComMergeDoesNotAdoptExistingOperation(t *testing.T) {
 	require.ErrorAs(err, &githubError)
 	require.NotNil(githubError.Response)
 	assert.Equal(t, http.StatusConflict, githubError.Response.StatusCode)
-	assert.Equal(t, "an asynchronous merge request is already in progress", githubError.Message)
+	assert.Contains(t, githubError.Message, "GitHub is still working on an earlier request")
 	assert.Equal(t, int32(1), calls.Load(), "must not poll the existing operation")
 }
 

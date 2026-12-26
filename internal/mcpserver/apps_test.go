@@ -11,6 +11,7 @@ import (
 )
 
 func TestRenderAppUsesPortableResourceAndACPDescriptor(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	session := connectMCPTestSession(t, newMCPTestServer(t, &fakeBackend{}))
@@ -42,6 +43,7 @@ func TestRenderAppUsesPortableResourceAndACPDescriptor(t *testing.T) {
 }
 
 func TestAppReadsCurrentCacheAndRejectsMutations(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	count := 1
@@ -69,6 +71,7 @@ func TestAppReadsCurrentCacheAndRejectsMutations(t *testing.T) {
 }
 
 func TestAppToolKeepsTypedCacheFailure(t *testing.T) {
+	t.Parallel()
 	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return nil, &Error{Kind: "unavailable", Code: "hubUnavailable", Message: "hub unavailable", Retryable: true}
 	}}

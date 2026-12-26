@@ -73,6 +73,9 @@ type activityRow struct {
 	CreatedAt    string        `json:"created_at"`
 	BodyPreview  string        `json:"body_preview,omitempty"`
 	ActivityURL  string        `json:"activity_url,omitempty"`
+	// NotificationStatus is the notification's own status; Item.State is the
+	// linked item's.
+	NotificationStatus string `json:"notification_status,omitempty" jsonschema:"unread or read"`
 }
 
 type listActivityOutput struct {
@@ -106,16 +109,16 @@ type searchItemsOutput struct {
 	Capped  bool           `json:"capped"`
 }
 
-func (s *Server) registerReadTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerReadTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_repos",
 		Description: "List tracked repositories and their sync freshness.",
 	}, wrapTool(s.listRepos))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_activity",
 		Description: "List recent cached activity.",
 	}, wrapTool(s.listActivity))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_search_items",
 		Description: "Search cached PRs and issues by text, including quiet ones. Set semantic to rank by meaning instead, best match first.",
 	}, wrapTool(s.searchItems))
@@ -222,7 +225,7 @@ func (s *Server) listActivity(ctx context.Context, in listActivityInput) (listAc
 	}
 	out := listActivityOutput{Items: make([]activityRow, 0, len(resp.Items)), Capped: capped, Hints: hints}
 	for _, item := range resp.Items {
-		out.Items = append(out.Items, activityRow{
+		row := activityRow{
 			ID:           item.ID,
 			Cursor:       item.Cursor,
 			ActivityType: item.ActivityType,
@@ -234,7 +237,11 @@ func (s *Server) listActivity(ctx context.Context, in listActivityInput) (listAc
 			CreatedAt:    item.CreatedAt,
 			BodyPreview:  item.BodyPreview,
 			ActivityURL:  item.ActivityURL,
-		})
+		}
+		if item.ActivityType == "notification" {
+			row.NotificationStatus = item.ItemState
+		}
+		out.Items = append(out.Items, row)
 	}
 	return out, nil
 }

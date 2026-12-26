@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/forge/internal/platformdb"
@@ -408,13 +410,19 @@ func (s *Syncer) fetchAndUpdateClosedIssue(
 	// lookup classification so removed, inaccessible, and moved items
 	// surface typed outcomes instead of generic upstream failures.
 	if outcomeErr := s.issueOnlyFetchOutcomeError(ctx, repo, number, ghIssue, err); outcomeErr != nil {
-		// A not_found without a destination is a true removal and gets a
-		// terminal local state. A transfer carries the destination and
-		// keeps failing the cycle so the maintainer sees the moved item
-		// in repo sync health instead of it silently closing here.
-		if errors.Is(outcomeErr, platform.ErrNotFound) &&
-			lookupDestination(outcomeErr) == nil {
-			return s.tombstoneRemovedIssue(ctx, repo, repoID, number)
+		if errors.Is(outcomeErr, platform.ErrNotFound) {
+			destination := lookupDestination(outcomeErr)
+			if destination != nil {
+				// A repository rename also redirects the issue lookup.
+				current, _, err := s.syncRepoIdentity(ctx, repo)
+				if err != nil {
+					return fmt.Errorf("verify source repository for issue #%d: %w", number, err)
+				}
+				if strings.EqualFold(current.Owner, destination.Owner) && strings.EqualFold(current.Name, destination.Name) {
+					return fmt.Errorf("get closed issue #%d: %w", number, outcomeErr)
+				}
+			}
+			return s.tombstoneRemovedIssue(ctx, repo, repoID, number, destination, ghIssue)
 		}
 		return fmt.Errorf("get closed issue #%d: %w", number, outcomeErr)
 	}
@@ -453,14 +461,10 @@ func lookupDestination(err error) *platform.RepoRef {
 	return nil
 }
 
-// tombstoneRemovedIssue closes the local copy of a previously-open issue
-// whose provider lookup is explicitly classified as not present (deleted or
-// transferred upstream). Without a terminal state the number stays
-// "previously open" forever: every cycle re-fetches it, fails the repo's
-// issue sync, and spends a lookup plus repository probe on an item that can
-// never resolve.
+// Close deleted and transferred issues so later syncs stop fetching the old number.
 func (s *Syncer) tombstoneRemovedIssue(
 	ctx context.Context, repo RepoRef, repoID int64, number int,
+	destination *platform.RepoRef, issue *gh.Issue,
 ) error {
 	existing, err := s.db.GetIssueByRepoIDAndNumber(ctx, repoID, number)
 	if err != nil {
@@ -470,6 +474,22 @@ func (s *Syncer) tombstoneRemovedIssue(
 		return nil
 	}
 	now := time.Now().UTC()
+	log := slog.With("repo", repo.Owner+"/"+repo.Name, "number", number)
+	if destination != nil {
+		summary := fmt.Sprintf("%s/%s#%d", destination.Owner, destination.Name, issue.GetNumber())
+		metadata := platformgithub.CrossReferenceMetadataJSON(platformgithub.PullRequestTimelineEvent{
+			SourceType: "Issue", SourceOwner: destination.Owner, SourceRepo: destination.Name,
+			SourceNumber: issue.GetNumber(), SourceURL: issue.GetHTMLURL(), IsCrossRepository: true,
+		})
+		// Write the link first so a failed write leaves the issue open for retry.
+		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{{
+			IssueID: existing.ID, EventType: "transferred", Summary: summary,
+			MetadataJSON: metadata, CreatedAt: now, DedupeKey: "transferred:" + issue.GetHTMLURL(),
+		}}); err != nil {
+			return fmt.Errorf("record transfer of issue #%d: %w", number, err)
+		}
+		log = log.With("destination", summary)
+	}
 	tombstone := *existing
 	tombstone.State = "closed"
 	if tombstone.ClosedAt == nil {
@@ -483,10 +503,7 @@ func (s *Syncer) tombstoneRemovedIssue(
 	if _, _, _, err := s.commitIssueParentSnapshot(ctx, &tombstone); err != nil {
 		return fmt.Errorf("tombstone removed issue #%d: %w", number, err)
 	}
-	slog.Info("issue removed upstream; closed local copy",
-		"repo", repo.Owner+"/"+repo.Name,
-		"number", number,
-	)
+	log.Info("issue removed upstream; closed local copy")
 	return nil
 }
 
@@ -518,14 +535,53 @@ func (s *Syncer) fetchAndUpdateClosedPlatformIssue(
 		return fmt.Errorf("get closed issue #%d: %w", number, err)
 	}
 	normalized := platformdb.DBIssue(repoID, issue)
-	_, _, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
+	issueID, _, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
 	if err != nil {
 		return fmt.Errorf("upsert closed issue #%d: %w", number, err)
 	}
 	if !accepted {
 		return nil
 	}
+	return s.RecordIssueCloser(ctx, issueID, issue)
+}
+
+// RecordIssueCloser stores who made the issue's current closure. It does
+// nothing when the provider's answer lacks the closer or the close time.
+func (s *Syncer) RecordIssueCloser(ctx context.Context, issueID int64, issue platform.Issue) error {
+	for _, event := range withCurrentIssueCloser(issue, nil) {
+		if err := s.db.UpsertIssueEvents(ctx, []db.IssueEvent{platformdb.DBIssueEvent(issueID, event)}); err != nil {
+			return fmt.Errorf("record who closed issue #%d: %w", issue.Number, err)
+		}
+	}
 	return nil
+}
+
+// withCurrentIssueCloser returns events with the issue's current closure
+// credited to ClosedBy at ClosedAt, where archive reports look for it. GitLab
+// clears closed_by on reopen, so it outranks a close note. Since 13.5 it writes
+// no close notes, and earlier ones can be stamped just after the close.
+func withCurrentIssueCloser(issue platform.Issue, events []platform.IssueEvent) []platform.IssueEvent {
+	if issue.ClosedAt == nil || issue.ClosedBy == "" {
+		return events
+	}
+	events = slices.Clone(events)
+	current := -1
+	for i, event := range events {
+		if event.EventType == "closed" && !event.CreatedAt.Before(*issue.ClosedAt) &&
+			(current < 0 || event.CreatedAt.Before(events[current].CreatedAt)) {
+			current = i
+		}
+	}
+	if current < 0 {
+		current = len(events)
+		events = append(events, platform.IssueEvent{
+			Repo: issue.Repo, IssueNumber: issue.Number, EventType: "closed", Summary: "closed this",
+			DedupeKey: "closed:" + issue.ClosedAt.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	events[current].Author = issue.ClosedBy
+	events[current].CreatedAt = *issue.ClosedAt
+	return events
 }
 
 // SyncIssue fetches fresh data for a single issue from GitHub and updates the DB.
@@ -543,9 +599,10 @@ func (s *Syncer) SyncIssueOnHost(
 	return s.syncIssueWithHost(ctx, owner, name, number, host)
 }
 
-// IssueSyncOptions selects the lightweight issue-page refresh.
+// IssueSyncOptions distinguishes automatic issue reads from manual refreshes.
 type IssueSyncOptions struct {
-	PagePoll bool
+	PagePoll   bool
+	Background bool
 }
 
 // SyncIssueOnProvider fetches fresh issue data for a specific configured
@@ -639,9 +696,8 @@ func (s *Syncer) syncIssueForRepo(
 		}
 		repo, repoID = resolvedRef, resolvedID
 	}
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
-		// Live detail syncing stops on an archived repo; only archive
-		// hydration, which runs under the archive budget, proceeds.
+	automatic := providerAttempted != nil || (len(options) > 0 && (options[0].PagePoll || options[0].Background))
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && automatic {
 		slog.Debug("skipping issue detail sync for archived repo",
 			"repo", repo.Owner+"/"+repo.Name, "number", number,
 		)

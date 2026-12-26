@@ -18,6 +18,7 @@ type reviewRequestFakeTransport struct {
 	*fakeTransport
 	currentPR      PullRequestDTO
 	reviews        [][]ReviewDTO
+	reviewErrors   map[int]error
 	reviewRequests []string
 }
 
@@ -26,6 +27,9 @@ func (t *reviewRequestFakeTransport) GetPullRequest(context.Context, platform.Re
 }
 
 func (t *reviewRequestFakeTransport) ListPullRequestReviews(_ context.Context, _ platform.RepoRef, _ int, opts PageOptions) ([]ReviewDTO, Page, error) {
+	if err := t.reviewErrors[opts.Page]; err != nil {
+		return nil, Page{}, err
+	}
 	return pageFor(t.reviews, opts.Page)
 }
 
@@ -182,6 +186,7 @@ func TestProviderMergeRequestEventsIncludeOnlySubmittedReviews(t *testing.T) {
 			{ID: 3, User: UserDTO{UserName: "sam"}, State: "PENDING", Submitted: submitted.Add(time.Minute)},
 			{ID: 4, User: UserDTO{UserName: "alice"}, State: "REQUEST_CHANGES", Submitted: submitted},
 			{ID: 5, User: UserDTO{UserName: "bob"}, State: "COMMENT", Submitted: submitted},
+			{ID: 6, User: UserDTO{UserName: "lee"}, State: "APPROVED", Dismissed: true, Submitted: submitted},
 		}},
 	}
 	provider := NewProvider(platform.KindForgejo, "codeberg.org", transport)
@@ -194,7 +199,7 @@ func TestProviderMergeRequestEventsIncludeOnlySubmittedReviews(t *testing.T) {
 		got = append(got, event.EventType+" "+event.Author+" "+event.Summary)
 	}
 	assert.Equal(t, []string{
-		"review robin APPROVED", "review alice REQUEST_CHANGES", "review bob COMMENT",
+		"review robin APPROVED", "review alice CHANGES_REQUESTED", "review bob COMMENTED", "review lee DISMISSED",
 	}, got)
 }
 

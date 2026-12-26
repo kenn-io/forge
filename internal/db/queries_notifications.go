@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
@@ -559,9 +561,10 @@ func notificationWhere(opts ListNotificationsOpts) (string, []any, string, error
 		}
 	}
 	if search := strings.TrimSpace(opts.Search); search != "" {
-		clauses = append(clauses, `(lower(n.subject_title) LIKE ? ESCAPE '\' OR lower(n.repo_owner || '/' || n.repo_name) LIKE ? ESCAPE '\' OR lower(n.item_author) LIKE ? ESCAPE '\' OR CAST(n.item_number AS TEXT) = ?)`)
-		like := lowerLikePattern(likeEscaper.Replace(search))
-		args = append(args, like, like, like, search)
+		contains, value := searchTermSQL(search)
+		clauses = append(clauses, "("+contains("n.subject_title", "n.repo_owner || '/' || n.repo_name", "n.item_author")+
+			" OR CAST(n.item_number AS TEXT) = ?)")
+		args = append(args, value, value, value, textmatch.Fold(search))
 	}
 	return strings.Join(clauses, " AND "), args, platform, nil
 }

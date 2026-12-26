@@ -174,6 +174,7 @@
     issues.getIssueFilterState(),
     effectiveSearch,
     issues.getIssueFilterStarred(),
+    issues.getWorkspace(),
     issues.getInvolvesMe(),
     issues.getUnassigned(),
     issues.getReferencedByPR(),

@@ -1523,6 +1523,15 @@ func TestMapGitLabError(t *testing.T) {
 	assert.Contains(t, err.Error(), "HTTP 429, wait 2m0s")
 }
 
+func TestMapGitLabIssueValidationError(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
+		err := mapGitLabError("create_issue", gitlabStatusError("gitlab.example.com", status))
+		var mapped *platform.Error
+		require.ErrorAs(t, err, &mapped)
+		assert.Equal(t, platform.ErrCodeInvalidArgument, mapped.Code)
+	}
+}
+
 func TestMapGitLabServerErrorIsTransient(t *testing.T) {
 	err := mapGitLabError("create_issue", gitlabStatusError("gitlab.example.com", http.StatusBadGateway))
 

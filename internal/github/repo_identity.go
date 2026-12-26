@@ -14,14 +14,19 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// excludeArchivedRepos drops provider-archived repositories from a live sync
-// pass. Archived repos stay tracked in s.repos for archive collection and
-// API surfaces; only live polling skips them.
+// repoObservation pairs a tracked repository with its provider route and catalog ID.
+// Its open items are read under tracked's refresh intent.
+type repoObservation struct {
+	tracked, resolved RepoRef
+	id                int64
+}
+
 // reconcileArchivedRepos refreshes provider metadata for archived
 // tracked refs so an upstream unarchive is observed during normal
 // sync passes. Refs the provider still reports archived (or whose
 // metadata refresh fails) stay excluded from the pass; refs that
-// resolved unarchived rejoin it with fresh metadata. Refs in
+// resolved unarchived rejoin it with fresh metadata. Refs still
+// archived are also returned, for a last read of their open items. Refs in
 // credential buckets the pass would not dispatch — throttled,
 // reserve-exhausted, or deferred by next-sync-after — are deferred
 // without a provider call: the refresh must not spend sync budget a
@@ -34,9 +39,9 @@ func (s *Syncer) reconcileArchivedRepos(
 	eligibility map[string]bool,
 	bypassRepos []RepoRef,
 	bypassEligibility map[string]bool,
-) []RepoRef {
+) (live []RepoRef, archived []repoObservation) {
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
-	live := make([]RepoRef, 0, len(repos))
+	live = make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)
 	for _, repo := range repos {
 		if !repo.Archived {
@@ -77,7 +82,7 @@ func (s *Syncer) reconcileArchivedRepos(
 					)
 				}
 			}
-			s.recordRepoSync(resolved, nil)
+			archived = append(archived, repoObservation{tracked: repo, resolved: resolved, id: repoID})
 			skipped = append(skipped, repo.Owner+"/"+repo.Name)
 			continue
 		}
@@ -89,7 +94,44 @@ func (s *Syncer) reconcileArchivedRepos(
 	if len(skipped) > 0 {
 		slog.Debug("skipping archived repos in live sync", "repos", skipped)
 	}
-	return live
+	return live, archived
+}
+
+func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, state *runState) {
+	if ctx.Err() != nil || s.backgroundReserveExhausted(repo.resolved, QuotaResourceREST, false) {
+		return
+	}
+	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
+	readPRs, err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
+	s.recordArchivedResult(ctx, state, repo, readPRs, err)
+}
+
+func (s *Syncer) recordArchivedResult(ctx context.Context, state *runState, repo repoObservation, readPRs bool, err error) {
+	s.recordRepoSync(repo.resolved, err)
+	if ctx.Err() != nil {
+		return
+	}
+	result := repoResult(repo.resolved)
+	result.GitHubNativeStacks = s.cachedNativeStacks(ctx, repo)
+	if err != nil {
+		s.recordRunError(state, repo.resolved, err, err.Error())
+		result.setError(err)
+	}
+	state.putArchivedResult(repo.tracked, result, readPRs)
+}
+
+// A newly archived repo already has a result from its worker; replace it.
+func (state *runState) putArchivedResult(tracked RepoRef, result RepoSyncResult, readPRs bool) {
+	want := repoResult(tracked)
+	i := slices.IndexFunc(state.results, func(got RepoSyncResult) bool {
+		return got.Platform == want.Platform && got.PlatformHost == want.PlatformHost &&
+			got.Owner == want.Owner && got.Name == want.Name
+	})
+	if i >= 0 {
+		state.results[i] = result
+	} else if readPRs {
+		state.results = append(state.results, result)
+	}
 }
 
 func (s *Syncer) syncRepoIdentity(
@@ -156,6 +198,9 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 		// over this snapshot's metadata; callers deciding whether to
 		// keep syncing must see the value that was actually published.
 		authoritative = published
+	}
+	if !authoritative.Archived {
+		s.archivedItems.Delete(entry.Repository.ID)
 	}
 	promoteDrainRepoTimeout(ctx, authoritative)
 	if err := s.reconcileArchiveRepositoryIfNeeded(

@@ -164,12 +164,44 @@ type acpPersistOp struct {
 	metadataSum [32]byte
 }
 
+// saveAndUnlock releases mu and saves the chat for a session update. The SDK
+// notification queue must keep draining when updates arrive faster than disk
+// writes, so the save runs in the background, and here only when it can't.
+func (a *ACP) saveAndUnlock() {
+	queued := a.queueSaveLocked()
+	a.mu.Unlock()
+	if !queued {
+		_ = a.persist()
+	}
+}
+
+// One save can wait behind the active write; it collects every change made
+// before it takes the snapshot under mu.
+func (a *ACP) queueSaveLocked() bool {
+	if a.recordPath == "" || a.saveQueued {
+		return a.saveQueued
+	}
+	a.saveQueued = a.goLocked(func() {
+		a.persistMu.Lock()
+		defer a.persistMu.Unlock()
+		a.mu.Lock()
+		a.saveQueued = false
+		_ = a.persistAndUnlock()
+	})
+	return a.saveQueued
+}
+
 // persist saves the chat without holding a.mu during disk I/O so readers and
 // incoming permission requests never block behind fsync or compaction.
 func (a *ACP) persist() error {
 	a.persistMu.Lock()
 	defer a.persistMu.Unlock()
 	a.mu.Lock()
+	return a.persistAndUnlock()
+}
+
+// persistAndUnlock releases mu after encoding. The caller keeps persistMu.
+func (a *ACP) persistAndUnlock() error {
 	op, err := a.preparePersistLocked()
 	a.mu.Unlock()
 	if err != nil || op == nil {

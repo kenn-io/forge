@@ -834,6 +834,7 @@ func TestImmediateUnmergedResponsePreservesQueueUntilDeferredProviderRejects(t *
 	require.Equal(200, detailResp.StatusCode, string(detailResp.Body))
 	require.NotNil(detailResp.JSON200)
 	require.False(detailResp.JSON200.DeferredMergePending)
+	require.Equal(&generated.DeferredMergeFailure{HeadSha: "head-sha", Message: completed.Error}, detailResp.JSON200.DeferredMergeFailure)
 }
 
 func TestDeferMergeEndpointRejectsInvalidMergeMethodBeforeQueueing(t *testing.T) {

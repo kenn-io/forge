@@ -1,3 +1,4 @@
+import { foldText } from "@kenn-io/kit-ui";
 import type { AgentCommand } from "./chat-types.js";
 
 export type SlashToken = { query: string; end: number };
@@ -12,14 +13,14 @@ export function slashToken(text: string, caret: number): SlashToken | undefined 
   return { query: text.slice(1, end), end };
 }
 
-// Case-insensitive prefix matches first, then substring matches, each in the
+// Prefix matches first, then substring matches, each in the
 // agent's advertised order.
 export function matchCommands(commands: readonly AgentCommand[], query: string): AgentCommand[] {
-  const needle = query.toLowerCase();
+  const needle = foldText(query);
   const prefix: AgentCommand[] = [];
   const inner: AgentCommand[] = [];
   for (const command of commands) {
-    const name = command.name.toLowerCase();
+    const name = foldText(command.name);
     if (name.startsWith(needle)) prefix.push(command);
     else if (name.includes(needle)) inner.push(command);
   }

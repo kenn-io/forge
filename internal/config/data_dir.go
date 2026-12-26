@@ -9,6 +9,42 @@ import (
 	"go.kenn.io/forge/internal/pathidentity"
 )
 
+// resolveFileDataDir reads a data_dir value as written in the config file at
+// configPath: ~ is the user's home, and a relative path starts at the config
+// file's folder. relative reports the latter. A path from the root of no named
+// drive (Windows) is on the config file's drive; a drive without a full path is
+// an error. Links in the config path, its folders included, resolve first, so
+// every linked spelling reaches one data directory.
+func resolveFileDataDir(configPath, written string) (dataDir string, relative bool, err error) {
+	// ToSlash lets ~\ name home on Windows, where \ separates path parts.
+	expanded, err := ExpandTilde(filepath.ToSlash(written))
+	if err != nil {
+		return "", false, fmt.Errorf("resolve data directory: %w", err)
+	}
+	if expanded == "" {
+		return "", false, nil
+	}
+	expanded = filepath.Clean(expanded)
+	if filepath.IsAbs(expanded) {
+		return expanded, false, nil
+	}
+	if filepath.VolumeName(expanded) != "" {
+		return "", false, fmt.Errorf("resolve data directory: %q needs a full path", written)
+	}
+	configPath, err = filepath.Abs(configPath)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve data directory: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(configPath); err == nil {
+		configPath = resolved
+	}
+	configDir := filepath.Dir(configPath)
+	if os.IsPathSeparator(expanded[0]) {
+		return filepath.VolumeName(configDir) + expanded, false, nil
+	}
+	return filepath.Join(configDir, expanded), true, nil
+}
+
 // CanonicalDataDir returns one stable identity for a configured data directory.
 // Existing symlink and filename-case aliases resolve to the filesystem's stored
 // path; a not-yet-created path is still made absolute so reload comparisons do

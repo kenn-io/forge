@@ -45,9 +45,9 @@ func (c repoMetadataClient) GetRepository(
 }
 
 func (c repoMetadataClient) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, name string, id int64,
 ) (*gh.Repository, error) {
-	r, err := c.Client.GetRepositoryByID(ctx, owner, id)
+	r, err := c.Client.GetRepositoryByID(ctx, owner, name, id)
 	if err != nil {
 		return nil, err
 	}

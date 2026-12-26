@@ -113,8 +113,8 @@ type GraphQLNativeStack struct {
 }
 
 // GraphQLReviewRequest carries the requested reviewer of a pending review
-// request. Team review requests are intentionally skipped: kenn-forge only
-// tracks user review requests.
+// request. Bulk sync takes teams from the REST list because querying
+// Team fields here requires read:org.
 type GraphQLReviewRequest struct {
 	RequestedReviewer struct {
 		Typename  string            `graphql:"__typename"`
@@ -196,6 +196,8 @@ type GraphQLReviewThreadComment struct {
 	}
 	IsMinimized     bool
 	MinimizedReason *githubv4.ReportedContentClassifiers
+	State           string
+	PublishedAt     time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }

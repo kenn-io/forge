@@ -21,6 +21,7 @@ type API interface {
 	GetPullRequest(ctx context.Context, owner, repo string, number int) (*gh.PullRequest, error)
 	GetUser(ctx context.Context, login string) (*gh.User, error)
 	ListRepositoriesByOwner(ctx context.Context, owner string) ([]*gh.Repository, error)
+	GetLatestRelease(ctx context.Context, owner, repo string) (*gh.RepositoryRelease, error)
 	// ListReleases reads the first perPage releases and reports whether the
 	// repository may have more.
 	ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, bool, error)
@@ -46,7 +47,7 @@ type API interface {
 	DeleteIssueComment(ctx context.Context, owner, repo string, commentID int64) error
 	CreatePullRequestReviewCommentReply(ctx context.Context, owner, repo string, number int, body string, commentID int64) (*gh.PullRequestComment, error)
 	GetRepository(ctx context.Context, owner, repo string) (*gh.Repository, error)
-	GetRepositoryByID(ctx context.Context, owner string, id int64) (*gh.Repository, error)
+	GetRepositoryByID(ctx context.Context, owner, name string, id int64) (*gh.Repository, error)
 	CreateReview(ctx context.Context, owner, repo string, number int, event string, body string) (*gh.PullRequestReview, error)
 	CreateReviewWithComments(
 		ctx context.Context,
@@ -446,7 +447,7 @@ func (p *Provider) GetRepository(
 	ref platform.RepoRef,
 ) (platform.Repository, error) {
 	if id, ok := ref.Key.ID(); ok {
-		repo, err := p.client.GetRepositoryByID(ctx, ref.Owner, id)
+		repo, err := p.client.GetRepositoryByID(ctx, ref.Owner, ref.Name, id)
 		if err != nil {
 			return platform.Repository{}, err
 		}
@@ -1518,6 +1519,9 @@ func (p *Provider) ListMergeRequestReviewThreads(
 			continue
 		}
 		for _, comment := range thread.Comments {
+			if comment.State == "PENDING" {
+				continue
+			}
 			normalized := GithubReviewThreadComment(thread, comment)
 			if normalized.ProviderThreadID == "" || normalized.ProviderCommentID == "" {
 				continue
@@ -1532,7 +1536,10 @@ func GithubReviewThreadComment(
 	thread PullRequestReviewThread,
 	comment PullRequestReviewThreadComment,
 ) platform.MergeRequestReviewThread {
-	createdAt := comment.CreatedAt.UTC()
+	createdAt := comment.PublishedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = comment.CreatedAt.UTC()
+	}
 	updatedAt := comment.UpdatedAt.UTC()
 	if updatedAt.IsZero() {
 		updatedAt = createdAt
@@ -1724,6 +1731,7 @@ func (p *Provider) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	pr, err := p.client.EditPullRequest(
 		ctx, ref.Owner, ref.Name, number, EditPullRequestOpts{Title: title, Body: body},

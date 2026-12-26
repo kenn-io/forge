@@ -81,6 +81,8 @@ func LoadArchiveSnapshotRepository(ctx context.Context, tx *sql.Tx, identity Rep
 // A reference records the repository that held its source route when it was
 // observed, and links only to that repository's pull. Routes never decide the
 // link, so renames keep it and a later occupant of the route never gains it.
+// References stored under a former and a current route make one link, which
+// cites the latest event.
 const archiveSnapshotLinks = `link_candidates AS (
  SELECT f.*, p.id AS merge_request_id
  FROM forge_issue_pr_references f
@@ -89,15 +91,17 @@ const archiveSnapshotLinks = `link_candidates AS (
  JOIN pulls p ON p.repo_id = f.source_repo_id AND p.number = f.source_number
 ), links AS (
  SELECT * FROM (
- SELECT *, ROW_NUMBER() OVER (PARTITION BY issue_id,merge_request_id,observed_event_key
- ORDER BY observed_at DESC,source_url) AS reference_rank
- FROM link_candidates
+ SELECT *, ROW_NUMBER() OVER (PARTITION BY issue_id,merge_request_id
+ ORDER BY COALESCE((SELECT e.created_at FROM forge_issue_events e
+  WHERE e.issue_id=c.issue_id AND e.dedupe_key=c.observed_event_key),observed_at) DESC,
+ observed_event_key DESC,source_url) AS reference_rank
+ FROM link_candidates c
  ) WHERE reference_rank=1
 )`
 
 // Snapshots use provider bot evidence; Activity intentionally uses broader login heuristics.
 const (
-	archiveSnapshotCommentBody   = `COALESCE(CAST(substr(CAST(COALESCE(e.body,'') AS BLOB),1,33554433) AS TEXT),'')`
+	archiveSnapshotCommentBody   = `COALESCE(CAST(substr(CAST(COALESCE(e.body,'') AS BLOB),1,33554436) AS TEXT),'')`
 	archiveSnapshotCommentFilter = `((p.author <> '' AND lower(e.author)=lower(p.author)) OR (upper(e.author_association) IN ('MEMBER','OWNER','COLLABORATOR') AND e.author<>'' AND NOT ` + archiveSnapshotKnownBot + `))`
 	archiveSnapshotKnownBot      = `(substr(lower(e.author),-5)='[bot]' OR lower(COALESCE(json_extract(` + archiveSnapshotMetadata + `,'$.actor_account_type'),''))='bot')`
 	archiveSnapshotHumanActor    = `(e.author<>'' AND NOT ` + archiveSnapshotKnownBot + ` AND lower(COALESCE(json_extract(` + archiveSnapshotMetadata + `,'$.actor_account_type'),'')) IN ('user','organization'))`
@@ -185,7 +189,7 @@ const archiveSnapshotDefaultScope = `WITH scoped_repos AS (SELECT value AS id FR
  )`
 
 // The same expression limits both the preflight measurement and the loaded text.
-const archiveSnapshotBody = `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,CASE WHEN ? AND selected.body_class=1 THEN 33554433 ELSE 8193 END) AS TEXT),'')`
+const archiveSnapshotBody = `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,CASE WHEN ? AND selected.body_class=1 THEN 33554436 ELSE 8196 END) AS TEXT),'')`
 
 // MeasureArchiveSnapshot bounds records and projected text without loading bodies
 // into Go. Include all variable text, including checks, labels and review metadata.
@@ -195,7 +199,7 @@ func MeasureArchiveSnapshot(ctx context.Context, tx *sql.Tx, repoIDs []int64, st
 		return ArchiveReportMeasurement{}, err
 	}
 	var result ArchiveReportMeasurement
-	scope, body, extra := archiveSnapshotDefaultScope, `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,8193) AS TEXT),'')`, ""
+	scope, body, extra := archiveSnapshotDefaultScope, `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,8196) AS TEXT),'')`, ""
 	args := []any{string(ids), openIssuesOnly, start.UTC(), end.UTC()}
 	if recentPulls {
 		scope, body = archiveSnapshotScope+`, `+archiveSnapshotActivity, archiveSnapshotBody
@@ -218,11 +222,11 @@ func MeasureArchiveSnapshot(ctx context.Context, tx *sql.Tx, repoIDs []int64, st
  (SELECT json_group_array(l.name) FROM forge_merge_request_labels ml JOIN forge_labels l ON l.id=ml.label_id WHERE ml.merge_request_id=p.id)) AS BLOB)) AS bytes
  FROM forge_merge_requests p JOIN pulls selected ON selected.id=p.id
  UNION ALL
- SELECT length(CAST(json_array(i.url,i.title,i.author,i.author_association,i.state,COALESCE(CAST(substr(CAST(COALESCE(i.body,'') AS BLOB),1,8193) AS TEXT),''),i.assignees_json,
+ SELECT length(CAST(json_array(i.url,i.title,i.author,i.author_association,i.state,COALESCE(CAST(substr(CAST(COALESCE(i.body,'') AS BLOB),1,8196) AS TEXT),''),i.assignees_json,
  (SELECT json_group_array(l.name) FROM forge_issue_labels il JOIN forge_labels l ON l.id=il.label_id WHERE il.issue_id=i.id)) AS BLOB))
  FROM forge_issues i JOIN issues selected ON selected.id=i.id
  UNION ALL
- SELECT length(CAST(json_array(e.author,e.author_association,COALESCE(CAST(substr(CAST(COALESCE(e.body,'') AS BLOB),1,2049) AS TEXT),''),e.summary,e.direct_url,e.dedupe_key) AS BLOB))
+ SELECT length(CAST(json_array(e.author,e.author_association,COALESCE(CAST(substr(CAST(COALESCE(e.body,'') AS BLOB),1,2052) AS TEXT),''),e.summary,e.direct_url,e.dedupe_key) AS BLOB))
  FROM forge_mr_events e JOIN pulls p ON p.id=e.merge_request_id WHERE e.event_type IN ('review','review_comment')
  UNION ALL
  SELECT length(CAST(json_array(source_url,observed_event_key) AS BLOB)) FROM links
@@ -239,7 +243,7 @@ func LoadArchiveSnapshotItems(ctx context.Context, tx *sql.Tx, repoIDs []int64, 
 	if err != nil {
 		return nil, err
 	}
-	scope, body, authorType, extra := archiveSnapshotDefaultScope, `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,8193) AS TEXT),'')`, `NULL`, `NULL,0,0,0`
+	scope, body, authorType, extra := archiveSnapshotDefaultScope, `COALESCE(CAST(substr(CAST(COALESCE(p.body,'') AS BLOB),1,8196) AS TEXT),'')`, `NULL`, `NULL,0,0,0`
 	args := []any{string(ids), openIssuesOnly, start.UTC(), end.UTC()}
 	if recentPulls {
 		scope, body, authorType = archiveSnapshotScope, archiveSnapshotBody, `p.author_account_type`
@@ -255,7 +259,7 @@ func LoadArchiveSnapshotItems(ctx context.Context, tx *sql.Tx, repoIDs []int64, 
  p.assignees_json,p.reviewers_json,p.last_activity_at,p.closed_at,p.ci_observed_at,p.review_decision_observed_at,p.mergeable_state_observed_at,`+extra+`
  FROM forge_merge_requests p JOIN pulls selected ON selected.id=p.id
  UNION ALL
- SELECT i.id,i.repo_id,'issue',i.number,COALESCE(i.url,''),i.title,i.author,i.state,COALESCE(CAST(substr(CAST(COALESCE(i.body,'') AS BLOB),1,8193) AS TEXT),''),NULL,i.author_association,i.created_at,i.updated_at,i.detail_fetched_at,
+ SELECT i.id,i.repo_id,'issue',i.number,COALESCE(i.url,''),i.title,i.author,i.state,COALESCE(CAST(substr(CAST(COALESCE(i.body,'') AS BLOB),1,8196) AS TEXT),''),NULL,i.author_association,i.created_at,i.updated_at,i.detail_fetched_at,
  (SELECT json_group_array(l.name) FROM forge_issue_labels il JOIN forge_labels l ON l.id=il.label_id WHERE il.issue_id=i.id),
  0,'','','','',0,0,0,NULL,'','','','',
  i.assignees_json,'',i.last_activity_at,i.closed_at,NULL,NULL,NULL,NULL,0,0,0
@@ -281,7 +285,7 @@ func LoadArchiveSnapshotReviews(ctx context.Context, tx *sql.Tx, mrIDs []int64) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,merge_request_id,author,COALESCE(CAST(substr(CAST(COALESCE(body,'') AS BLOB),1,2049) AS TEXT),''),COALESCE(summary,''),COALESCE(direct_url,''),dedupe_key,author_association,created_at FROM forge_mr_events WHERE merge_request_id IN (SELECT value FROM json_each(?)) AND event_type IN ('review','review_comment') ORDER BY merge_request_id,created_at,id`, string(ids))
+	rows, err := tx.QueryContext(ctx, `SELECT id,merge_request_id,author,COALESCE(CAST(substr(CAST(COALESCE(body,'') AS BLOB),1,2052) AS TEXT),''),COALESCE(summary,''),COALESCE(direct_url,''),dedupe_key,author_association,created_at FROM forge_mr_events WHERE merge_request_id IN (SELECT value FROM json_each(?)) AND event_type IN ('review','review_comment') ORDER BY merge_request_id,created_at,id`, string(ids))
 	if err != nil {
 		return nil, fmt.Errorf("load snapshot reviews: %w", err)
 	}
@@ -308,7 +312,9 @@ func LoadArchiveSnapshotReferences(ctx context.Context, tx *sql.Tx, repoIDs, mrI
 	}
 	rows, err := tx.QueryContext(ctx, `WITH scoped_repos AS (SELECT value AS id FROM json_each(?)),
  pulls AS (SELECT id,repo_id,number FROM forge_merge_requests WHERE id IN (SELECT value FROM json_each(?))), `+archiveSnapshotLinks+`
- SELECT issue_id,merge_request_id,source_url,observed_event_key,observed_at FROM links ORDER BY merge_request_id,issue_id`, string(repos), string(ids))
+ SELECT l.issue_id,l.merge_request_id,l.source_url,l.observed_event_key,l.observed_at,e.created_at
+ FROM links l LEFT JOIN forge_issue_events e ON e.issue_id=l.issue_id AND e.dedupe_key=l.observed_event_key
+ ORDER BY l.merge_request_id,l.issue_id`, string(repos), string(ids))
 	if err != nil {
 		return nil, fmt.Errorf("load snapshot references: %w", err)
 	}
@@ -316,8 +322,13 @@ func LoadArchiveSnapshotReferences(ctx context.Context, tx *sql.Tx, repoIDs, mrI
 	result := []ArchiveSnapshotReference{}
 	for rows.Next() {
 		var row ArchiveSnapshotReference
-		if err := rows.Scan(&row.IssueID, &row.MergeRequestID, &row.URL, &row.EventKey, &row.ObservedAt); err != nil {
+		var eventAt *time.Time
+		if err := rows.Scan(&row.IssueID, &row.MergeRequestID, &row.URL, &row.EventKey, &row.ObservedAt, &eventAt); err != nil {
 			return nil, err
+		}
+		// Older versions could store another event's time beside the key.
+		if eventAt != nil {
+			row.ObservedAt = *eventAt
 		}
 		result = append(result, row)
 	}

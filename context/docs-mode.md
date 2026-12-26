@@ -25,6 +25,11 @@ filesystem operations, search, and git pull/publish behavior.
 - Route changes cancel obsolete Docs presentation work but never accepted
   reconciliation; accepted mutations serialize application-wide
   (`frontend/src/lib/stores/docs-workflow.ts::DocsWorkflow`).
+- One Docs workspace outlives the desktop, phone, and focus shells, so an unsaved
+  edit and a running save survive every mode switch
+  (`frontend/src/App.svelte::docsSlot`). While hidden it must not navigate or
+  mount a dialog; its route changes wait until it is shown again
+  (`frontend/src/lib/components/docs/DocsWorkspace.svelte::changeRoute`).
 - Reconcile an ambiguous file or folder mutation with an authoritative read:
   matching state is recovered success, contradictory state keeps the failure,
   and an inconclusive read blocks unsafe retry.
@@ -42,6 +47,12 @@ filesystem operations, search, and git pull/publish behavior.
   writes, renames, deletes, search, and blob serving must not escape the
   registered root or traverse ignored content (`internal/docs/folder.go::Registry.resolve`).
 - Writes are atomic, and create and rename never overwrite a destination.
+- A save carries the digest of the bytes the edit started from and is refused
+  with a 409 when the file is missing or differs; it never recreates a file
+  (`internal/docs/folder.go::Registry.WriteFile`). The check and write exclude
+  other Forge file writes, not other programs or a git pull.
+- A refused save keeps the draft and its original digest, so another save is
+  refused too; Cancel loads the current file, if it still exists.
 - Docs mutations keep origin/CSRF checks, and file writes stay JSON-wrapped,
   not raw markdown.
 - Blob responses stay binary rather than being modeled as JSON.
@@ -56,6 +67,10 @@ filesystem operations, search, and git pull/publish behavior.
 - Publish stages markdown changes only. Unrelated or partial stages, conflicts,
   and missing upstreams block before commit; a rejected push can leave a local
   commit for recovery.
+- Publish pushes only commits the caller names from the preview plus its own. It
+  checks before committing, checks the resulting commit again, and pushes that
+  object ID, never `HEAD`
+  (`internal/docs/git_publish.go::Registry.assertCommitsReviewed`).
 - Push the branch's configured upstream; repository-wide `push.default` or
   `remote.pushDefault` must not redirect publication.
 - Pull is an explicit trusted action: it skips config and attribute gates and

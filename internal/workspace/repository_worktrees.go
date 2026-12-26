@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 
 	"go.kenn.io/forge/internal/gitclone"
-	"go.kenn.io/forge/internal/procutil"
-	gitcmd "go.kenn.io/kit/git/cmd"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/kwt/worktree"
 )
 
@@ -28,22 +27,9 @@ func NewRepositoryCoordinator(worktreeDir string) (*worktree.Coordinator, error)
 	})
 }
 
+// RepositoryWorktrees returns the coordinator that serializes worktree changes.
+func (m *Manager) RepositoryWorktrees() *worktree.Coordinator { return m.repositoryWorktrees }
+
 func (m *Manager) openRepositoryWorktrees(ctx context.Context, path string) (*worktree.Repository, error) {
-	return openItemWorktreeRepository(ctx, m.repositoryWorktrees, path)
-}
-
-func openItemWorktreeRepository(ctx context.Context, coordinator *worktree.Coordinator, path string) (*worktree.Repository, error) {
-	return coordinator.Open(ctx, worktree.RepositoryOptions{
-		Path: path, Runner: procutil.GitRunner().WithConfig("core.hooksPath", "/dev/null"), RunGit: runRepositoryWorktreeGit,
-	})
-}
-
-func runRepositoryWorktreeGit(ctx context.Context, runner gitcmd.Runner, dir string, args ...string) ([]byte, error) {
-	release, err := procutil.TryAcquire(ctx, "worktree lifecycle git")
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	stdout, stderr, err := runner.Run(ctx, dir, nil, args...)
-	return append(stdout, stderr...), procutil.WrapResourceExhaustion(err, "worktree lifecycle git")
+	return worktreegit.OpenRepository(ctx, m.repositoryWorktrees, path)
 }

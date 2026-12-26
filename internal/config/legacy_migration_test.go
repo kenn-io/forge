@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -464,6 +465,75 @@ func TestLoadOrCreateRenamesDatabaseInConfiguredDataDirectory(t *testing.T) {
 	assert.FileExists(filepath.Join(dataDir, forgeDatabaseFile))
 	assert.NoFileExists(filepath.Join(dataDir, legacyDatabaseFile))
 	assert.FileExists(filepath.Join(dataDir, legacyLockFile))
+}
+
+func TestLoadOrCreateRenamesDatabaseBesideConfigForRelativeDataDir(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	configDir := t.TempDir()
+	dataDir := filepath.Join(configDir, "state")
+	configPath := filepath.Join(configDir, "config.toml")
+	require.NoError(os.MkdirAll(dataDir, 0o700))
+	require.NoError(os.WriteFile(configPath, []byte("data_dir = \"state\"\n"), 0o600))
+	require.NoError(os.WriteFile(filepath.Join(dataDir, legacyDatabaseFile), []byte("database"), 0o600))
+	t.Chdir(t.TempDir())
+
+	_, err := LoadOrCreate(configPath)
+	require.NoError(err)
+
+	assert.FileExists(filepath.Join(dataDir, forgeDatabaseFile))
+	assert.NoFileExists(filepath.Join(dataDir, legacyDatabaseFile))
+}
+
+func TestLoadOrCreateMovesLegacyRelativeDataDirDatabaseBehindLinkedHome(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	home := filepath.Join(root, "home")
+	require.NoError(os.Mkdir(target, 0o700))
+	if err := os.Symlink(target, home); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("KENN_FORGE_HOME", "")
+	oldDataDir := filepath.Join(home, ".config", "middleman", "state")
+	require.NoError(os.MkdirAll(oldDataDir, 0o700))
+	require.NoError(os.WriteFile(filepath.Join(oldDataDir, legacyDatabaseFile), []byte("database"), 0o600))
+	require.NoError(os.MkdirAll(filepath.Dir(DefaultConfigPath()), 0o700))
+	require.NoError(os.WriteFile(DefaultConfigPath(), []byte("data_dir = \"state\"\n"), 0o600))
+
+	_, err := LoadOrCreate(DefaultConfigPath())
+	require.NoError(err)
+
+	assert.FileExists(filepath.Join(DefaultDataDir(), "state", forgeDatabaseFile))
+	assert.NoFileExists(filepath.Join(oldDataDir, legacyDatabaseFile))
+}
+
+func TestLoadOrCreateMovesLegacyDatabaseIntoLinkedDataDir(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	home := t.TempDir()
+	linkTarget := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KENN_FORGE_HOME", "")
+	oldDataDir := filepath.Join(home, ".config", "middleman", "state")
+	require.NoError(os.MkdirAll(oldDataDir, 0o700))
+	require.NoError(os.WriteFile(filepath.Join(oldDataDir, legacyDatabaseFile), []byte("database"), 0o600))
+	dataDir := filepath.Join(DefaultDataDir(), "state")
+	require.NoError(os.MkdirAll(filepath.Dir(dataDir), 0o700))
+	if err := os.Symlink(linkTarget, dataDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.NoError(os.WriteFile(
+		DefaultConfigPath(), fmt.Appendf(nil, "data_dir = %q\n", dataDir), 0o600,
+	))
+
+	_, err := LoadOrCreate(DefaultConfigPath())
+	require.NoError(err)
+
+	assert.FileExists(filepath.Join(linkTarget, forgeDatabaseFile))
+	assert.NoFileExists(filepath.Join(oldDataDir, legacyDatabaseFile))
 }
 
 func TestLoadOrCreateMovesLegacyDatabaseToEnvironmentDataDir(t *testing.T) {

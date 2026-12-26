@@ -70,11 +70,11 @@
   } from "./lib/api/kata/integration.js";
   import { createDocsAPI } from "./lib/api/docs/api.js";
   import { listProjects } from "./lib/api/project-intake.js";
-  import { FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
+  import { Button, FlashBanner, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { showFlash } from "./lib/stores/flash.svelte.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "./lib/browser/kenn-links.js";
   import { isSafeExternalHTTPURL } from "./lib/utils/safe-external-url.js";
-  import { initItemRefHandler } from "./lib/utils/itemRefHandler.js";
+  import { initItemRefHandler, settleUntypedItemRoute } from "./lib/utils/itemRefHandler.js";
   import ItemReferencePopover from "./lib/components/shared/ItemReferencePopover.svelte";
   import AddRepositoryDialog, { offerAddRepository } from "./lib/components/detail/AddRepositoryDialog.svelte";
   import { initMarkdownVideoFallback } from "./lib/utils/markdown-video-fallback.js";
@@ -241,10 +241,13 @@
   let onboardingState = $state<OnboardingState | null>(readOnboardingState());
   let onboardingHasLocalProjects = $state<boolean | null>(null);
   let docsFeatureLoadExecution: AppExecution<void, never> | undefined;
-  let docsRoute = $state<DocsRouteState>({
-    mode: "docs",
-    folder: null,
-    doc: null,
+  let lastDocsRoute: DocsRouteState = { mode: "docs", folder: null, doc: null };
+  // Keeps the last note while another page is open. Derived, so that it never
+  // lags behind the page Docs is told it is on.
+  const docsRoute = $derived.by(() => {
+    const route = getRoute();
+    if (route.page === "docs") lastDocsRoute = { mode: "docs", folder: route.folder, doc: route.doc };
+    return lastDocsRoute;
   });
   let cleanupFullAppShell: (() => void) | undefined;
   const appIconSrc = __FORGE_APP_ICON__;
@@ -413,6 +416,17 @@
     else navigate(href);
   }
 
+  let docsSurface = $state<HTMLElement | null>(null);
+  let docsParking = $state<HTMLElement | null>(null);
+
+  function docsSlot(slot: HTMLElement): (() => void) | undefined {
+    const surface = docsSurface;
+    const parking = docsParking;
+    if (!surface || !parking) return;
+    slot.append(surface);
+    return () => parking.append(surface);
+  }
+
   function importDocsFeature(retryAttempt: number): Effect.Effect<DocsFeatureComponent, Error> {
     if (retryAttempt > 1) {
       return Effect.tryPromise({
@@ -549,14 +563,7 @@
   $effect(syncWorkflowActionsAvailability);
 
   $effect(() => {
-    const route = getRoute();
-    if (route.page !== "docs") return;
-    docsRoute = {
-      mode: "docs",
-      folder: route.folder,
-      doc: route.doc,
-    };
-    loadDocsFeature();
+    if (getRoute().page === "docs") loadDocsFeature();
   });
 
 
@@ -608,7 +615,7 @@
     if (shouldUseDesktopOnPhone()) return false;
     if (!isCompactViewport() && !shouldForceMobileRoutes()) return false;
     if (route.page === "pulls") return route.view === "list";
-    return route.page === "issues";
+    return route.page === "issues" || route.page === "item-lookup";
   }
 
   function shouldUseFocusPresentation(): boolean {
@@ -968,6 +975,17 @@
         stores.issues.clearIssueSelection();
       }
     }
+  });
+
+  let itemLookupError = $state<string | null>(null);
+  $effect(() => {
+    const route = getRoute();
+    if (route.page !== "item-lookup") return;
+    itemLookupError = null;
+    const execution = settleUntypedItemRoute(appRuntime, route, (message) => {
+      itemLookupError = message;
+    });
+    return () => execution.interrupt();
   });
 
   // Keep the repo dropdown and sidebar list aligned with the item in
@@ -1417,6 +1435,17 @@
       onDismiss={dismissOnboarding}
       onComplete={completeOnboarding}
     />
+  {:else if getPage() === "item-lookup"}
+    <main class="app-main">
+      {#if itemLookupError}
+        <div class="loading-state" role="alert">
+          <span>{itemLookupError}</span>
+          <Button size="sm" onclick={() => window.location.reload()}>Reload</Button>
+        </div>
+      {:else}
+        <div class="loading-state"><Spinner label="Loading" /></div>
+      {/if}
+    </main>
   {:else if shouldUseFocusPresentation() && useFocusLayoutClass()}
     {@const detailItem = phoneDetailItem()}
     <section class="mobile-shell" aria-label="Phone view">
@@ -1719,25 +1748,7 @@
         {/if}
       {/if}
 
-      {#if appReady && DocsFeature}
-        <section
-          class="feature-shell docs-shell"
-          hidden={getPage() !== "docs"}
-          aria-hidden={getPage() !== "docs"}
-        >
-          <DocsFeature
-            route={docsRoute}
-            onRouteChange={(next, options) => {
-              if (options?.replace) replaceUrl(docsHref(next));
-              else navigate(docsHref(next));
-            }}
-            searchReferences={searchKataReferences}
-            onOpenKataReference={(reference, project, daemonId, kind) => {
-              void openKataReference(reference, project, daemonId, kind);
-            }}
-          />
-        </section>
-      {/if}
+      <div class="docs-surface" {@attach docsSlot}></div>
 
       <!-- Mounted once across every desktop-shell page (this element is
            never torn down by the page-branch {#if} chain above) so the
@@ -1764,6 +1775,34 @@
 
     <StatusBar />
   {/if}
+
+  <!-- Docs outlives the shells: phone and focus layouts replace the desktop
+       shell, and an unsaved edit must survive that. The desktop shell's slot
+       borrows this element while it is mounted. -->
+  <div hidden bind:this={docsParking}>
+    <div class="docs-surface" bind:this={docsSurface}>
+      {#if appReady && DocsFeature}
+        <section
+          class="feature-shell docs-shell"
+          hidden={getPage() !== "docs"}
+          aria-hidden={getPage() !== "docs"}
+        >
+          <DocsFeature
+            route={docsRoute}
+            active={getPage() === "docs"}
+            onRouteChange={(next, options) => {
+              if (options?.replace) replaceUrl(docsHref(next));
+              else navigate(docsHref(next));
+            }}
+            searchReferences={searchKataReferences}
+            onOpenKataReference={(reference, project, daemonId, kind) => {
+              void openKataReference(reference, project, daemonId, kind);
+            }}
+          />
+        </section>
+      {/if}
+    </div>
+  </div>
 
     {#if !onboardingActive}
       <AddRepositoryDialog />
@@ -2144,6 +2183,11 @@
     animation: fade-in 0.3s ease;
   }
 
+  /* A long repository name must not push the button beside it off a phone. */
+  .loading-state > span {
+    overflow-wrap: anywhere;
+  }
+
   .provider-unavailable-state {
     display: flex;
     align-items: center;
@@ -2167,6 +2211,10 @@
   .provider-unavailable-state p {
     color: var(--text-muted);
     font-size: var(--font-size-sm);
+  }
+
+  .docs-surface {
+    display: contents;
   }
 
   .feature-shell {

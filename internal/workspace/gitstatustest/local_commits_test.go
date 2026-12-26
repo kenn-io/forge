@@ -149,6 +149,108 @@ func TestLocalOnlyCommitsCountsSharedCommitOnce(t *testing.T) {
 	assert.Equal(2, f.count(t, false, first.ID, second.ID))
 }
 
+func TestLocalOnlyCommitsCountsCommitSharedWithWorkspaceBeingDeleted(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	leaving := f.workspace(t, "leaving")
+	commitFiles(t, leaving.WorktreePath, "shared")
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "reset", "--hard", "leaving")
+	require.Equal(0, f.count(t, false, ws.ID), "the other workspace keeps the shared commit")
+
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+	require.Equal(1, f.count(t, false, ws.ID), "the other workspace is going away")
+	gitfixture.Run(t, f.repo, "worktree", "remove", leaving.WorktreePath)
+	require.Equal(1, f.count(t, false, ws.ID), "its branch goes right after its checkout")
+	gitfixture.Run(t, f.repo, "worktree", "add", leaving.WorktreePath, "leaving")
+
+	require.NoError(f.database.FailWorkspaceDeletion(t.Context(), leaving.ID, "refused"))
+	require.Equal(0, f.count(t, false, ws.ID), "a refused delete keeps the other workspace")
+
+	leaving.ID, leaving.ItemKey = "attached", db.AdHocWorkspaceItemKey("attached")
+	require.NoError(f.database.DeleteWorkspace(t.Context(), "leaving"))
+	leaving.Status, leaving.ExternalWorktree = "deleting", true
+	require.NoError(f.database.InsertWorkspace(t.Context(), leaving))
+	require.Equal(0, f.count(t, false, ws.ID), "deleting a workspace on an external checkout keeps the checkout")
+}
+
+// A workspace for a project and one for a provider repository can share a Git
+// directory without sharing any stored identity.
+func TestLocalOnlyCommitsCountsCommitSharedWithDeleteOfAnotherKind(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	leaving := f.workspace(t, "leaving")
+	commitFiles(t, leaving.WorktreePath, "shared")
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "reset", "--hard", "leaving")
+	require.NoError(f.database.DeleteWorkspace(t.Context(), leaving.ID))
+	leaving.ProjectID, leaving.Platform, leaving.PlatformHost = "", "github", "github.com"
+	leaving.RepoOwner = "acme"
+	leaving.RepoID = reposeed.GitHubRepo(t, f.database, "github.com", "acme", "widget")
+	require.NoError(f.database.InsertWorkspace(t.Context(), leaving))
+
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+	require.Equal(1, f.count(t, false, ws.ID))
+	gitfixture.Run(t, f.repo, "worktree", "remove", leaving.WorktreePath)
+	require.Equal(1, f.count(t, false, ws.ID), "its branch goes right after its checkout")
+}
+
+func TestLocalOnlyCommitsIgnoresDeletesInOtherRepositories(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
+	commitFiles(t, ws.WorktreePath, "one")
+	gitfixture.Run(t, f.repo, "branch", "same-name", gitfixture.SHA(t, ws.WorktreePath, "HEAD"))
+
+	other := f
+	other.repo = gitfixture.DivergenceWorktree(t)
+	var err error
+	other.project, err = f.database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "other", LocalPath: other.repo})
+	require.NoError(err)
+	leaving := other.workspace(t, "same-name")
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(err)
+	require.True(started)
+
+	require.Equal(0, f.count(t, false, ws.ID), "this repository's own branch keeps the commit")
+	_, err = f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{KeepCommits: true}, nil)
+	require.NoError(err)
+}
+
+// Both deletes were allowed while the other workspace still held the commit, so
+// only the check under the repository lock can save it.
+func TestDeleteKeepingCommitsDuringAnotherDelete(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	first := f.workspace(t, "first")
+	commitFiles(t, first.WorktreePath, "shared")
+	tip := gitfixture.SHA(t, first.WorktreePath, "HEAD")
+	second := f.workspace(t, "second")
+	gitfixture.Run(t, second.WorktreePath, "reset", "--hard", "first")
+
+	blockers, err := f.manager.DeleteWithOptions(t.Context(), second.ID, workspace.DeleteOptions{KeepCommits: true},
+		func(ctx context.Context) error {
+			started, err := f.database.BeginWorkspaceDeletion(ctx, first.ID)
+			require.True(started)
+			return err
+		})
+	require.NoError(err)
+	require.Empty(blockers)
+	blockers, err = f.manager.Delete(t.Context(), first.ID, false, nil)
+	require.NoError(err)
+	require.Empty(blockers)
+
+	require.NoDirExists(first.WorktreePath)
+	require.NoDirExists(second.WorktreePath)
+	require.Equal("refs/heads/second", strings.TrimSpace(string(
+		gitfixture.Run(t, f.repo, "for-each-ref", "--format=%(refname)", "--contains", tip))))
+}
+
 func TestLocalOnlyCommitsCountsMissingDetachedCheckoutHead(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")
@@ -173,13 +275,11 @@ func TestLocalOnlyCommitsBranchCheckedOutElsewhere(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")
 	commitFiles(t, ws.WorktreePath, "one")
-	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
-	// The folder is gone and its HEAD is on main, so only the branch leads to the commit.
 	require.NoError(t, os.RemoveAll(ws.WorktreePath))
 	assert.Equal(t, 1, f.count(t, false, ws.ID), "the delete would remove the branch")
 
 	other := filepath.Join(t.TempDir(), "other")
-	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+	gitfixture.Run(t, f.repo, "worktree", "add", "--force", other, "agent")
 
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch another checkout has out")
 }
@@ -188,9 +288,8 @@ func TestLocalOnlyCommitsBranchCheckedOutInPrunableWorktree(t *testing.T) {
 	f := newLocalCommitsFixture(t)
 	ws := f.workspace(t, "agent")
 	commitFiles(t, ws.WorktreePath, "one")
-	gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach", "main")
 	other := filepath.Join(t.TempDir(), "other")
-	gitfixture.Run(t, f.repo, "worktree", "add", other, "agent")
+	gitfixture.Run(t, f.repo, "worktree", "add", "--force", other, "agent")
 	require.NoError(t, os.RemoveAll(other))
 
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "Git keeps a branch a prunable checkout has out")
@@ -281,7 +380,7 @@ func TestDeleteKeepingCommits(t *testing.T) {
 		},
 		{
 			name: "commit on a detached HEAD", opts: keep, branchKept: true,
-			refusal: "this workspace's detached HEAD has commits that no branch holds",
+			refusal: "a detached HEAD in this workspace has commits that no branch holds",
 			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
 				t.Helper()
 				gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")

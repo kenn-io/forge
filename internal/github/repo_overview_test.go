@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/bitbucketdc"
@@ -36,6 +38,44 @@ func storedOverview(t *testing.T, database *db.DB) db.RepoOverview {
 	require.NoError(t, err)
 	require.Len(t, summaries, 1)
 	return summaries[0].Overview
+}
+
+func TestSyncRepoOverviewKeepsBackportFirstInHistory(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	repoID, err := reposeed.Seed(t.Context(), database, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	require.NoError(t, err)
+	client := &mockClient{
+		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.9.1"}, {TagName: "v2.0.0"}},
+		latestRelease: &gh.RepositoryRelease{TagName: "v2.0.0"},
+	}
+	work := gitfixture.NewRepository(t, true)
+	gitfixture.Run(t, work.Dir, "tag", "v1.9.1")
+	gitfixture.Run(t, work.Dir, "commit", "--allow-empty", "-m", "major release")
+	gitfixture.Run(t, work.Dir, "tag", "v2.0.0")
+	gitfixture.Run(t, work.Dir, "push", "--tags", "origin", "main")
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	require.NoError(t, clones.EnsureClone(t.Context(), "github", "github.com", "owner", "repo", work.Remote))
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, clones, nil, time.Minute, nil, nil)
+	repo := RepoRef{PlatformHost: "github.com", Owner: "owner", Name: "repo"}
+	check := func(tag string, count int) {
+		t.Helper()
+		syncer.syncRepoOverview(t.Context(), client, repo, repoID, true)
+		overview := storedOverview(t, database)
+		require.NotNil(t, overview.LatestRelease)
+		assert.Equal(t, tag, overview.LatestRelease.TagName)
+		assert.Equal(t, []string{"v1.9.1", "v2.0.0"}, overviewVersions(overview))
+		require.NotNil(t, overview.CommitsSinceRelease)
+		assert.Equal(t, count, *overview.CommitsSinceRelease)
+	}
+	check("v2.0.0", 0)
+
+	client.latestRelease = nil
+	client.latestReleaseErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusInternalServerError}}
+	check("v2.0.0", 0)
+	client.latestReleaseErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}}
+	check("v1.9.1", 1)
 }
 
 func TestSyncRepoOverviewLooksPastGitHubDrafts(t *testing.T) {

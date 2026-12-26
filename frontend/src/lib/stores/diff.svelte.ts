@@ -80,6 +80,8 @@ export type DiffScrollTarget = {
   path: string;
   line?: number | undefined;
   side?: "left" | "right" | undefined;
+  /** Scroll on to this draft comment under the line once it is drawn. */
+  draftCommentID?: string | undefined;
 };
 
 export interface DiffStoreOptions {
@@ -91,7 +93,14 @@ interface ProviderDiffReadOptions {
   readonly loadFiles: boolean;
 }
 
-function apiErrorMessage(error: { detail?: string; title?: string } | undefined, fallback: string): string {
+// Shown in place of the error while a new repository's first download runs.
+export const repositoryDownloadingMessage = "Repository is still downloading";
+
+function apiErrorMessage(
+  error: { detail?: string; title?: string; details?: Record<string, unknown> } | undefined,
+  fallback: string,
+): string {
+  if (error?.details?.["reason"] === "repositoryDownloading") return repositoryDownloadingMessage;
   return error?.detail ?? error?.title ?? fallback;
 }
 
@@ -505,11 +514,16 @@ export function createDiffStore(opts: DiffStoreOptions) {
     scrollTarget = { path };
   }
 
-  function requestScrollToLine(path: string, line: number, side: "left" | "right" = "right"): void {
+  function requestScrollToLine(
+    path: string,
+    line: number,
+    side: "left" | "right" = "right",
+    draftCommentID?: string,
+  ): void {
     activeFile = path;
     activeFileRevealKey += 1;
     scrolling = true;
-    scrollTarget = { path, line, side };
+    scrollTarget = { path, line, side, draftCommentID };
   }
 
   function getScrollTarget(): DiffScrollTarget | null {
@@ -703,9 +717,11 @@ export function createDiffStore(opts: DiffStoreOptions) {
     }
   }
 
-  // Loads the shown diff again, a pull request's file list included, after a failed load.
+  // Loads the shown diff again after a failed load, with a pull request's file
+  // list and a commit list that failed too.
   function retryDiff(): void {
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
+    if (commitsError !== null) loadCommits({ force: true });
   }
 
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {

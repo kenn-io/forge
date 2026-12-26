@@ -33,7 +33,13 @@ import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { syncLastActivityRouteSearch } from "./router.svelte.js";
 import { repositoryKeyFromWire, repositoryKeyToWire } from "../api/repository-key.js";
 import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../utils/repo-filter-values.js";
-import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
+import {
+  cycleLabelFilter as cycleLabel,
+  labelFilterKey,
+  labelFilterParams,
+  type LabelFilterEntry,
+  type LabelFilters,
+} from "../utils/label-filter.js";
 
 export type TimeRange = "24h" | "7d" | "30d" | "90d";
 export type ViewMode = "flat" | "threaded";
@@ -269,6 +275,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let hasPendingSearchDraft = false;
   let pendingSearchDraft: string | undefined;
   let authorFilter = $state<string | undefined>(undefined);
+  let authorNames = $state.raw<Record<string, string>>({});
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
   let authorsError = $state<string | null>(null);
@@ -317,7 +324,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let hideClosedMergedOverride: boolean | undefined;
   let hideBots = $state(false);
   let hideBotsOverride: boolean | undefined;
-  // Labels filter loaded rows in the browser, like the PR list's, so they are not saved.
+  // Label filters are shared in links but aren't saved as defaults.
   let labelFilters = $state.raw<LabelFilters>(new Map());
   let hideDrafts = $state(false);
   let hideDraftsOverride: boolean | undefined;
@@ -493,6 +500,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   // The server applies label filters before its limit, so each change reloads.
   function cycleLabelFilter(name: string): void {
     labelFilters = cycleLabel(labelFilters, name);
+    syncToURL();
     invalidatePagedActivityRequests();
     loadActivity();
   }
@@ -500,6 +508,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   function clearLabelFilters(): void {
     if (labelFilters.size === 0) return;
     labelFilters = new Map();
+    syncToURL();
     invalidatePagedActivityRequests();
     loadActivity();
   }
@@ -946,19 +955,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     bulkRequestToken = undefined;
   }
 
-  // The author list is read only once a picker asks for it. It gains a name only
+  const authorLabel = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
+
+  // The author list is read when a picker or selected author needs it. It gains a name only
   // when someone new authors an item in the scope, so it is then read once per
   // repository and time range: on the ask, a scope change, or a retry after a
   // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
-      if (!authorsRequested) return Effect.void;
+      if (!authorsRequested && !authorFilter) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;
 
       // Refreshes and retries keep the picker usable until its repo or range changes.
       if (scopeKey !== authorCandidatesScopeKey) {
+        authorNames = {};
         authorCandidates = null;
         authorCandidatesScopeKey = scopeKey;
       }
@@ -974,6 +986,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             if (version !== authorRequestVersion) return;
+            authorNames = response.display_names ?? {};
             authorCandidates = response.authors ?? [];
             authorsLoading = false;
           }),
@@ -2028,12 +2041,57 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     rollUpCommits = sp.has("rollup_commits") ? sp.get("rollup_commits") === "1" : rollUpCommitsDefault;
     hideDefaultBranchActivity = sp.has("hide_branch") ? sp.get("hide_branch") === "1" : hideDefaultBranchDefault;
     showNotifications = sp.has("notif") ? sp.get("notif") !== "0" : showNotificationsDefault;
-    const hideClosedParam = sp.get("hide_closed");
-    hideClosedMergedOverride = hideClosedParam === "1" ? true : hideClosedParam === "0" ? false : undefined;
-    if (hideClosedMergedOverride !== undefined) hideClosedMerged = hideClosedMergedOverride;
-    const hideQueuedParam = sp.get("hide_merge_queued");
-    hideMergeQueuedOverride = hideQueuedParam === "1" ? true : hideQueuedParam === "0" ? false : undefined;
-    if (hideMergeQueuedOverride !== undefined) hideMergeQueued = hideMergeQueuedOverride;
+    if (["0", "1", "only"].includes(sp.get("hide_closed") ?? "")) {
+      const value = sp.get("hide_closed");
+      hideClosedMergedOverride = value === "1";
+      hideClosedMerged = hideClosedMergedOverride;
+      onlyClosedMergedChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_merge_queued") ?? "")) {
+      const value = sp.get("hide_merge_queued");
+      hideMergeQueuedOverride = value === "1";
+      hideMergeQueued = hideMergeQueuedOverride;
+      onlyMergeQueuedChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_bots") ?? "")) {
+      const value = sp.get("hide_bots");
+      hideBotsOverride = value === "1";
+      hideBots = hideBotsOverride;
+      onlyBotsChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_drafts") ?? "")) {
+      const value = sp.get("hide_drafts");
+      hideDraftsOverride = value === "1";
+      hideDrafts = hideDraftsOverride;
+      onlyDraftsChoice = value === "only";
+    }
+    if (sp.has("starred")) starred = sp.get("starred") === "1";
+    if (sp.has("hide_bot_authored_issues")) hideBotAuthoredIssues = sp.get("hide_bot_authored_issues") === "1";
+    const tri = (name: string): TriFilter => {
+      const value = sp.get(name);
+      return value === "require" || value === "exclude" ? value : undefined;
+    };
+    if (sp.has("referenced_by_pr")) referencedByPR = tri("referenced_by_pr");
+    if (sp.has("involves_me")) involvesMe = tri("involves_me");
+    if (sp.has("unassigned")) unassigned = tri("unassigned");
+    if (sp.has("labels") || sp.has("exclude_labels")) {
+      const labels = new Map<string, LabelFilterEntry>();
+      for (const [name, mode] of [
+        ["labels", "require"],
+        ["exclude_labels", "exclude"],
+      ] as const) {
+        for (const label of sp.getAll(name)) {
+          if (label) labels.set(labelFilterKey(label), { name: label, mode });
+        }
+      }
+      labelFilters = labels;
+    }
+    if (sp.has("attributes")) {
+      const attributes = sp.get("attributes")?.split(",") ?? [];
+      pullAttributeFilters = PULL_ATTRIBUTE_SECTIONS.flatMap((section) => {
+        return section.find((attribute) => attributes.includes(attribute)) ?? [];
+      });
+    }
     applyCollapsedFromURL();
     rebuildFilterTypes();
   }
@@ -2065,10 +2123,32 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     else sp.delete("search");
     if (authorFilter) sp.set("author", authorFilter);
     else sp.delete("author");
-    if (hideClosedMergedOverride !== undefined) sp.set("hide_closed", hideClosedMergedOverride ? "1" : "0");
-    else sp.delete("hide_closed");
-    if (hideMergeQueuedOverride !== undefined) sp.set("hide_merge_queued", hideMergeQueuedOverride ? "1" : "0");
-    else sp.delete("hide_merge_queued");
+    for (const [name, hidden, only] of [
+      ["hide_closed", hideClosedMergedOverride, onlyClosedMerged],
+      ["hide_merge_queued", hideMergeQueuedOverride, onlyMergeQueued],
+      ["hide_bots", hideBotsOverride || undefined, onlyBots],
+      ["hide_drafts", hideDraftsOverride || undefined, onlyDrafts],
+    ] as const) {
+      if (only) sp.set(name, "only");
+      else if (hidden !== undefined) sp.set(name, hidden ? "1" : "0");
+      else sp.delete(name);
+    }
+    for (const [name, value] of [
+      ["starred", starred && "1"],
+      ["hide_bot_authored_issues", hideBotAuthoredIssues && "1"],
+      ["referenced_by_pr", referencedByPR],
+      ["involves_me", involvesMe],
+      ["unassigned", unassigned],
+      ["attributes", pullAttributeFilters.join(",")],
+    ] as const) {
+      if (value) sp.set(name, value);
+      else sp.delete(name);
+    }
+    const labels = labelFilterParams(labelFilters);
+    for (const name of ["labels", "exclude_labels"] as const) {
+      sp.delete(name);
+      for (const label of labels[name] ?? []) sp.append(name, label);
+    }
     if (timeRange !== timeRangeDefault || (!defaultsHydrated && (timeRangeSelected || sp.has("range"))))
       sp.set("range", timeRange);
     else sp.delete("range");
@@ -2127,6 +2207,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getActivitySearch,
     getActivityAuthor,
     getActivityAuthors,
+    authorLabel,
     isActivityAuthorsLoading,
     getActivityAuthorsError,
     getTimeRange,

@@ -76,6 +76,22 @@ function precompressAssets(): Plugin {
   };
 }
 
+// The mocked browser suite loads the whole app for every test. Vite's preview
+// server would gzip it again each time and never serves the .br files.
+const uncompressedPreview = process.env.KENN_FORGE_UNCOMPRESSED_PREVIEW === "1";
+
+function servePreviewUncompressed(): Plugin {
+  return {
+    name: "kenn-forge-serve-preview-uncompressed",
+    configurePreviewServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        delete request.headers["accept-encoding"];
+        next();
+      });
+    },
+  };
+}
+
 function devApiUrlPlugin(url: string): Plugin {
   return {
     name: "kenn-forge-dev-api-url",
@@ -276,7 +292,11 @@ const browserTestProject = defineProject(async () => {
           // (T3CodeFrameHost.browser.svelte.ts). A thread named "held-..."
           // loads only once the page requests the release path.
           const heldT3CodePages: (() => void)[] = [];
+          // Wrapper focus does not mean the browser has sent the iframe request.
+          // Keep an early release until that request reaches this server.
+          let releaseNextT3CodePage = false;
           server.middlewares.use("/__browser-test/t3code-release", (_req, res) => {
+            if (heldT3CodePages.length === 0) releaseNextT3CodePage = true;
             for (const send of heldT3CodePages.splice(0)) send();
             res.end();
           });
@@ -289,8 +309,12 @@ const browserTestProject = defineProject(async () => {
                   "</script>",
               );
             };
-            if (req.url?.includes("/held-")) heldT3CodePages.push(send);
-            else send();
+            if (req.url?.includes("/held-")) {
+              if (releaseNextT3CodePage) {
+                releaseNextT3CodePage = false;
+                send();
+              } else heldT3CodePages.push(send);
+            } else send();
           });
         },
       },
@@ -334,10 +358,13 @@ const config = {
       return hostType === "js" || hostType === "css" ? { relative: true } : undefined;
     },
   },
+  // A single-file worker holds the grammar of every language, 11 MB for the diff
+  // worker, although the page loads the grammars it needs and hands them over.
+  worker: { format: "es" },
   plugins: [
     frontendApiClient(),
     holdFirstPaint(),
-    precompressAssets(),
+    uncompressedPreview ? servePreviewUncompressed() : precompressAssets(),
     healthcheckPlugin(),
     devApiUrlPlugin(apiUrl),
     svelte(),
@@ -390,6 +417,10 @@ const config = {
       "@tiptap/suggestion",
       "prosemirror-state",
       "shiki",
+      "@kenn-io/kit-ui > shiki/core",
+      "@kenn-io/kit-ui > shiki/engine/javascript",
+      "@kenn-io/kit-ui > shiki/langs",
+      "@kenn-io/kit-ui > shiki/themes",
       "svelte-tiptap",
       "uqr",
       // kit-ui-owned transitive deps, reached through its excluded barrel

@@ -29,6 +29,8 @@ func convertRepository(repo *forgejosdk.Repository) (gitealike.RepositoryDTO, er
 		HTMLURL:              repo.HTMLURL,
 		CloneURL:             repo.CloneURL,
 		DefaultBranch:        repo.DefaultBranch,
+		Fork:                 repo.Fork,
+		Empty:                repo.Empty,
 		Private:              repo.Private,
 		Archived:             repo.Archived,
 		Description:          repo.Description,
@@ -138,6 +140,8 @@ func convertReview(review *forgejosdk.PullReview) gitealike.ReviewDTO {
 		ID:        review.ID,
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
+		Dismissed: review.Dismissed,
+		Official:  review.Official,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}

@@ -13,6 +13,7 @@
   import SidebarTitlePopover from "./SidebarTitlePopover.svelte";
   import { repoColorKey } from "../../utils/repo-label.js";
   import { effectiveActivity } from "../../utils/effective-activity.js";
+  import { authorName } from "../../utils/author-name.js";
 
   const { pulls, activity } = getStores();
   const hostState = getHostState();
@@ -164,7 +165,7 @@
         isPrivate: pr.repo.private,
         title: `${pr.repo.platform_host}/${pr.repo.repo_path || `${pr.repo.owner}/${pr.repo.name}`}`,
       } : undefined}
-      author={pulls.isTablePartShown("author") ? pr.Author : undefined}
+      author={pulls.isTablePartShown("author") ? authorName(pr, pr.repo) : undefined}
       state={prState === "open" ? undefined : prState}
       reference={`#${pr.Number}`}
       title={pr.Title}
@@ -196,7 +197,7 @@
           <RepoPrivateIcon isPrivate={pr.repo.private} />
           <span class="meta-sep">·</span>
         {/if}
-        <span class="meta-text">{pr.Author}</span>
+        <span class="meta-text">{authorName(pr, pr.repo)}</span>
       </span>
       <span class="meta-right">
         <PullStatusIcons {pr} />

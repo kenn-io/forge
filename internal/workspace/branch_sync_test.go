@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitfake"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
@@ -29,6 +30,7 @@ func branchSyncTestManager(t *testing.T) *Manager {
 }
 
 func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
+	t.Parallel()
 	base := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(base), "remote.git")
 	clones := gitclone.New(t.TempDir(), nil)
@@ -70,6 +72,7 @@ func TestBranchSyncFetchRecoversManagedCloneLock(t *testing.T) {
 }
 
 func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
@@ -77,7 +80,7 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 	mgr.SetClones(clones)
 	ws := &Workspace{Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget", WorktreePath: work}
 	run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
-		return gitCombinedOutput(ctx, dir, args...)
+		return worktreegit.CombinedOutput(ctx, dir, args...)
 	}
 	runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", "main")
 	lock := filepath.Join(work, ".git", "refs", "remotes", "origin", "feature.lock")
@@ -93,15 +96,15 @@ func TestBranchSyncFetchLeavesLocalRepositoryLock(t *testing.T) {
 }
 
 func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	marker := filepath.Join(filepath.Dir(work), "pre-push-ran")
 	hook := filepath.Join(work, ".git", "hooks", "pre-push")
-	require.NoError(os.WriteFile(
+	require.NoError(gitfixture.WriteExecutable(
 		hook,
 		[]byte("#!/bin/sh\nprintf ran > "+marker+"\n"),
-		0o755,
 	))
 	require.NoError(os.WriteFile(
 		filepath.Join(work, "f.txt"), []byte("ahead\n"), 0o644,
@@ -111,10 +114,10 @@ func TestPushWorktreeBranchPushesAheadCommitsAndRunsHooks(t *testing.T) {
 
 	require.NoError(branchSyncTestManager(t).PushWorktreeBranch(t.Context(), "", "github", "", "", "", work))
 
-	div, ok, err := WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(Divergence{}, div)
+	assert.Equal(worktreegit.Divergence{}, div)
 	assert.FileExists(marker)
 }
 
@@ -134,13 +137,13 @@ func TestPushWorktreeBranchCreatesMissingRemoteBranch(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	require.NoError(err)
 	fakeDir := t.TempDir()
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(gitfixture.WriteExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 if [ "${1:-}" = "ls-remote" ]; then
 	echo "remote: informational diagnostic" >&2
 fi
 exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -157,6 +160,7 @@ exec "${KENN_FORGE_TEST_REAL_GIT:?}" "$@"
 }
 
 func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -179,6 +183,7 @@ func TestPushWorktreeBranchRecreatesRemoteBranchWithStaleTrackingRef(t *testing.
 }
 
 func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("local\n"), 0o644))
@@ -211,6 +216,7 @@ func TestPushWorktreeBranchDoesNotOverwriteUntrackedRemoteBranch(t *testing.T) {
 }
 
 func TestPullWorktreeBranchFastForwardsBehindBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -232,10 +238,10 @@ func TestPullWorktreeBranchFastForwardsBehindBranch(t *testing.T) {
 	contents, err := os.ReadFile(filepath.Join(work, "f.txt"))
 	require.NoError(err)
 	assert.Equal("remote-extra\n", string(contents))
-	div, ok, err := WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(Divergence{}, div)
+	assert.Equal(worktreegit.Divergence{}, div)
 }
 
 func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
@@ -328,7 +334,7 @@ func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
 	// after runs a change once the named network command has finished.
 	after := func(command string, change func()) networkedBranchGit {
 		return func(ctx context.Context, dir, _ string, args ...string) (string, error) {
-			out, err := gitCombinedOutput(ctx, dir, args...)
+			out, err := worktreegit.CombinedOutput(ctx, dir, args...)
 			if args[0] == command {
 				change()
 			}
@@ -420,12 +426,12 @@ func TestWorktreeBranchSyncWithMainOnlyFetchMapping(t *testing.T) {
 		realGit, err := exec.LookPath("git")
 		require.NoError(err)
 		fakeDir := t.TempDir()
-		require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+		require.NoError(gitfixture.WriteExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 "${KENN_FORGE_TEST_REAL_GIT:?}" "$@" || exit
 if [ "${1:-}" = "-C" ] && [ "${3:-}" = "status" ]; then
 	"$KENN_FORGE_TEST_REAL_GIT" -C "$2" checkout --quiet backup
 fi
-`), 0o755))
+`)))
 		t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 		t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -469,23 +475,6 @@ fi
 		require.Equal(newer, gitfixture.SHA(t, work, "refs/remotes/origin/feature"))
 	})
 
-	t.Run("pushed diff and unpushed commits use the stored ref", func(t *testing.T) {
-		require := require.New(t)
-		work, _ := aheadWithBackup(t)
-		stored := gitfixture.SHA(t, work, "HEAD~1")
-		runWorkspaceTestGit(t, work, "update-ref", "refs/remotes/origin/feature", stored)
-
-		snapshot, ok, err := ResolveDiffSnapshotSpec(t.Context(), DiffSnapshotSpec{WorktreePath: work, Base: WorktreeDiffBasePushed})
-		require.NoError(err)
-		require.True(ok)
-		require.Equal(stored, snapshot.BaseOID)
-
-		unpushed, ok, err := WorktreeUnpushedSHAs(t.Context(), work)
-		require.NoError(err)
-		require.True(ok)
-		require.Equal(map[string]struct{}{gitfixture.SHA(t, work, "HEAD"): {}}, unpushed)
-	})
-
 	t.Run("counts do not depend on the language of Git", func(t *testing.T) {
 		require := require.New(t)
 		work, _ := aheadWithBackup(t)
@@ -494,11 +483,11 @@ fi
 		t.Setenv("LC_ALL", "en_US.UTF-8")
 		t.Setenv("LANGUAGE", "de")
 
-		div, ok, err := WorktreeDivergence(t.Context(), work)
+		div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 
 		require.NoError(err)
 		require.True(ok)
-		require.Equal(Divergence{Ahead: 1}, div)
+		require.Equal(worktreegit.Divergence{Ahead: 1}, div)
 	})
 
 	t.Run("push refuses a pull request ref as upstream", func(t *testing.T) {
@@ -507,7 +496,7 @@ fi
 		runWorkspaceTestGit(t, work, "config", "branch.feature.merge", "refs/pull/7/head")
 		before := string(runWorkspaceTestGit(t, remoteDir, "for-each-ref"))
 
-		require.ErrorIs(push(t, work), ErrWorktreeNoUpstream)
+		require.ErrorIs(push(t, work), worktreegit.ErrNoUpstream)
 
 		require.Equal(before, string(runWorkspaceTestGit(t, remoteDir, "for-each-ref")))
 	})
@@ -518,7 +507,7 @@ fi
 		other := filepath.Join(filepath.Dir(work), "other")
 		var newest string
 		run := func(ctx context.Context, dir, _ string, args ...string) (string, error) {
-			out, err := gitCombinedOutput(ctx, dir, args...)
+			out, err := worktreegit.CombinedOutput(ctx, dir, args...)
 			newest = commit(t, other, "newer remote change")
 			runWorkspaceTestGit(t, other, "push", "origin", "feature")
 			require.NoError(pull(t, work))
@@ -553,6 +542,7 @@ fi
 }
 
 func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -581,6 +571,7 @@ func TestPushWorktreeBranchRejectsDivergedBranch(t *testing.T) {
 }
 
 func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
+	t.Parallel()
 	work := gitfixture.DivergenceWorktree(t)
 	runWorkspaceTestGit(t, work, "config", "branch.feature.remote", ".")
 
@@ -589,11 +580,12 @@ func TestPushWorktreeBranchRejectsLocalUpstream(t *testing.T) {
 	)
 
 	require.Error(t, err)
-	require.ErrorIs(t, err, ErrWorktreeNoUpstream)
+	require.ErrorIs(t, err, worktreegit.ErrNoUpstream)
 	assert.ErrorContains(t, err, "unsupported remote .")
 }
 
 func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -629,13 +621,14 @@ func TestWorktreeBranchSyncUsesNonOriginRemote(t *testing.T) {
 	contents, err := os.ReadFile(filepath.Join(work, "f.txt"))
 	require.NoError(err)
 	assert.Equal("remote change\n", string(contents))
-	div, ok, err := WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(Divergence{}, div)
+	assert.Equal(worktreegit.Divergence{}, div)
 }
 
 func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	remote := filepath.Join(filepath.Dir(work), "remote.git")
@@ -670,6 +663,7 @@ func TestProjectWorkspaceBranchSyncWithCloneManager(t *testing.T) {
 }
 
 func TestPullWorktreeBranchRejectsDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -706,7 +700,7 @@ func TestPushWorktreeBranchUsesAuthenticatedRunnerAndMutationAuth(t *testing.T) 
 	require.NoError(err)
 	fakeDir := t.TempDir()
 	capturePath := filepath.Join(fakeDir, "credentials.txt")
-	require.NoError(os.WriteFile(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
+	require.NoError(gitfixture.WriteExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
 `+gitfake.CredentialHelperRunner+`
 real="${KENN_FORGE_TEST_REAL_GIT:?}"
@@ -741,7 +735,7 @@ push|fetch|ls-remote)
 	;;
 esac
 exec "$real" "$@"
-`), 0o755))
+`)))
 	t.Setenv("KENN_FORGE_TEST_REAL_GIT", realGit)
 	t.Setenv("KENN_FORGE_TEST_GIT_CAPTURE", capturePath)
 	t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -781,13 +775,14 @@ exec "$real" "$@"
 	// Reads prefer the App; the push must stay on the user's mutation credential.
 	assert.Equal([]string{"ls-remote:app-token", "fetch:app-token", "push:pat-token"}, ops)
 
-	div, ok, err := WorktreeDivergence(t.Context(), work)
+	div, ok, err := worktreegit.UpstreamDivergence(t.Context(), work)
 	require.NoError(err)
 	require.True(ok)
-	assert.Equal(Divergence{}, div)
+	assert.Equal(worktreegit.Divergence{}, div)
 }
 
 func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	spec := launchSpecForTest()
@@ -817,6 +812,7 @@ func TestLaunchSpecBranchSyncRefreshesExpiredLeaseBeforeGit(t *testing.T) {
 }
 
 func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	work := gitfixture.DivergenceWorktree(t)
@@ -874,6 +870,7 @@ func TestLaunchSpecBranchSyncUsesRefreshedRepositoryRoute(t *testing.T) {
 }
 
 func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	require.NoError(os.WriteFile(
@@ -909,6 +906,7 @@ func TestProviderBackedBranchSyncDoesNotFallBackToAnonymousGit(t *testing.T) {
 }
 
 func TestDirtyFilesKeepsFullPaths(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	work := gitfixture.DivergenceWorktree(t)
 	// Unstaged edit: porcelain prints " M path" with a leading space.

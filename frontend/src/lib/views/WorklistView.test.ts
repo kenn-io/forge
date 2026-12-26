@@ -5,6 +5,7 @@ import { createMockApiFetch, jsonResponse, type MockRouteOverride } from "../../
 import {
   WORKLIST_HANDLED_AT,
   reviewQueueItems,
+  worklistItem,
   worklistResponse,
   worklistRoutes,
   type WorklistServer,
@@ -337,6 +338,41 @@ describe("WorklistView", () => {
 
     // #84 sat between #42 and #7, so the rewrite lands on #7, not the top row.
     await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=issue%3A7&/));
+  });
+
+  it("moves to a row the rail shows after a rewrite, not a hidden or vanished one", async () => {
+    const stores = renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+    await fireEvent.click(row("Mirror host stub PR"));
+    await waitFor(() => expect(currentPath()).toContain("selected=pr%3A84"));
+
+    // The rewrite drops #84 and finds issue #7 closed, so only #42 is shown.
+    server.lists[0]!.items = server.lists[0]!.items.filter((item) => item.number !== 84).map((item) =>
+      item.number === 7 ? { ...item, freshness: "gone", live: { ...item.live!, state: "closed" } } : item,
+    );
+    await rewriteLists(stores);
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A42&/));
+
+    // No row of the old list survives, but the new one is not empty.
+    server.lists[0]!.items = [worklistItem({ position: 0, item_type: "pr", number: 99, title: "Fresh pull" })];
+    await rewriteLists(stores);
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A99&/));
+  });
+
+  it("skips rows in a collapsed section when a rewrite drops every row shown", async () => {
+    const stores = renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+    await fireEvent.click(screen.getByRole("button", { name: /Needs a decision/ }));
+    await fireEvent.click(row("Mirror host stub PR"));
+    await waitFor(() => expect(currentPath()).toContain("selected=pr%3A84"));
+
+    server.lists[0]!.items = [
+      ...server.lists[0]!.items.filter((item) => item.number === 7),
+      worklistItem({ position: 2, item_type: "pr", number: 99, title: "Fresh pull", section: "Ready to merge" }),
+    ];
+    await rewriteLists(stores);
+
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A99&/));
   });
 
   it("keeps the title, recipe, and Dismiss on a list with no items left", async () => {

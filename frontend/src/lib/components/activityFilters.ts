@@ -14,7 +14,7 @@ import {
 } from "../stores/activity.svelte.js";
 import type { GroupingStore } from "../stores/grouping.svelte.js";
 import type { IssuesStore } from "../stores/issues.svelte.js";
-import { isBotAuthor as isBotAccount } from "../utils/bot-author.js";
+import { isBitbucketCloud, isBotAuthor as isBotAccount } from "../utils/bot-author.js";
 import {
   PULL_ATTRIBUTE_SECTIONS,
   cycleFilterInSections,
@@ -245,7 +245,7 @@ export function activityFilterMenu({
         {
           id: "author",
           label: "Author",
-          detail: author || "Anyone",
+          detail: author ? activity.authorLabel(author) : "Anyone",
           active: Boolean(author),
           submenu: authorMenu,
           reset: () => activity.setActivityAuthor(undefined),
@@ -338,7 +338,7 @@ interface ActivityRowFacts {
   closedOrMerged: boolean;
   author: string;
   itemAuthor: string;
-  provider: string | undefined;
+  repo: ActivityItem["repo"];
   hasWorkspace: boolean;
   headRepoKind: string | undefined;
 }
@@ -357,13 +357,19 @@ function activityRowVisible(activity: ActivityStore, row: ActivityRowFacts): boo
   const state = activity.getActivityState();
   if (state !== "all" && row.closedOrMerged !== (state === "closed")) return false;
   const bots = activity.getBots();
-  if (bots !== undefined && isBotAuthor(row.author) !== (bots === "require")) return false;
+  if (
+    bots !== undefined &&
+    (!isBitbucketCloud(row.repo?.provider, row.repo?.platform_host) && isBotAuthor(row.author)) !== (bots === "require")
+  )
+    return false;
   if (row.itemType !== "pr" && row.itemType !== "issue") return true;
   const filters = activity.getPullAttributeFilters();
   const workspace = triFilterInSelection(filters, "has_workspace", "no_workspace");
   if (workspace !== undefined && row.hasWorkspace !== (workspace === "require")) return false;
   if (row.itemType === "issue") {
-    return !(activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.provider));
+    return !(
+      activity.getHideBotAuthoredIssues() && isBotAccount(row.itemAuthor, row.repo?.provider, row.repo?.platform_host)
+    );
   }
   const fork = triFilterInSelection(filters, "fork", "not_fork");
   if (fork !== undefined && (row.headRepoKind === "fork") !== (fork === "require")) return false;
@@ -377,7 +383,7 @@ export function activityItemVisible(activity: ActivityStore, item: ActivityItem)
     closedOrMerged: isClosedOrMergedActivity(item),
     author: item.author,
     itemAuthor: item.item_author ?? "",
-    provider: item.repo?.provider,
+    repo: item.repo,
     hasWorkspace: item.workspace !== undefined,
     headRepoKind: item.head_repo_kind,
   });
@@ -393,7 +399,7 @@ export function activitySubjectVisible(
     closedOrMerged: subject.item_state === "closed" || subject.item_state === "merged",
     author: subject.item_author ?? "",
     itemAuthor: subject.item_author ?? "",
-    provider: subject.repo?.provider,
+    repo: subject.repo,
     hasWorkspace: subject.workspace !== undefined,
     headRepoKind: subject.head_repo_kind,
   });

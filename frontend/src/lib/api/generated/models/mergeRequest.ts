@@ -54,6 +54,7 @@ export interface MergeRequest {
   platform_base_sha?: string;
   platform_head_sha?: string;
   requested_reviewers?: string[];
+  requested_teams?: string[];
   /** @nullable */
   review_decision_observed_at?: string | null;
 }

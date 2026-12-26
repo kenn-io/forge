@@ -3,14 +3,49 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { buildCanonicalProviderItemURL } from "./item-reference.js";
 import {
   githubAttachmentParagraphSources,
+  markdownRenderer,
   renderMarkdown,
-  renderMarkdownBlocks,
   renderMarkdownEffect,
   renderMarkdownSync,
   type RepoContext,
 } from "./markdown.js";
 
+describe("renderMarkdown kenn addresses", () => {
+  it.each(["See kenn://notes/abc.", "[note](kenn://notes/abc)", "[note](kenn://a:x)"])(
+    "stay unlinked: %s",
+    async (source) => {
+      const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+
+      expect(await renderMarkdown(source, repo)).not.toContain("<a");
+      expect(renderMarkdownSync(source, repo)).not.toContain("<a");
+    },
+  );
+
+  it.each(["kenn:", "&#9;kenn:", "&#32;KENN:"])("leaves a hand-written kenn link unclickable: %j", async (scheme) => {
+    const repo = { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" };
+
+    expect(await renderMarkdown(`<a href="${scheme}//notes/abc">note</a>`, repo)).not.toContain("href=");
+  });
+});
+
 describe("renderMarkdown task lists", () => {
+  it.each([
+    ["gitea", "group/project/issues/42", "/attachments/u1"],
+    ["forgejo", "group/project/pulls/42", "/attachments/u1"],
+  ])("opens %s attachment links on the provider", (provider, item, path) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log) [other](/docs/readme)`, {
+      provider,
+      platformHost: "git.example",
+      itemURL: `http://git.example/${item}`,
+      owner: "group",
+      name: "project",
+      repoPath: "group/project",
+    });
+
+    expect(html).toContain(`href="http://git.example${path}?download=1#log"`);
+    expect(html).toContain('href="/docs/readme"');
+  });
+
   it("proxies private GitHub attachment images through the repo-scoped API", async () => {
     const source = "https://github.com/user-attachments/assets/11111111-2222-3333-4444-555555555555";
     const html = await renderMarkdown(`<img width="1440" height="1000" alt="Project list" src="${source}" />`, {
@@ -133,14 +168,14 @@ describe("renderMarkdown task lists", () => {
       repoPath: "acme/widgets",
     });
 
-    expect(html).toContain('class="item-ref" href="/issues/github/acme/widgets/12"');
+    expect(html).toContain('class="item-ref" href="/issues/github/acme/widgets/12?type=unknown"');
     expect(html).toContain('data-platform-host="github.com"');
     expect(html).toContain('data-owner="acme"');
     expect(html).toContain('data-name="widgets"');
     expect(html).toContain('data-repo-path="acme/widgets"');
     expect(html).toContain('data-number="12"');
     expect(html).toContain('data-external-url="https://github.com/acme/widgets/issues/12"');
-    expect(html).toContain('href="/issues/github/acme/tools/13"');
+    expect(html).toContain('href="/issues/github/acme/tools/13?type=unknown"');
     expect(html).toContain('data-repo-path="acme/tools"');
     expect(html).toContain('data-external-url="https://github.com/acme/tools/issues/13"');
   });
@@ -323,7 +358,7 @@ describe("renderMarkdown task lists", () => {
     expect(positioned.map((el) => [el.className || el.tagName, el.getAttribute("data-task-index")])).toEqual([
       ["task-list-item task-list-item--interactive", "0"],
       ["task-drag-handle", "0"],
-      ["INPUT", "0"],
+      ["kit-checkbox__input", "0"],
     ]);
   });
 
@@ -335,6 +370,42 @@ describe("renderMarkdown task lists", () => {
     expect(matches.length).toBe(1);
   });
 
+  it("names each clickable checkbox after its own item's text", async () => {
+    const html = await renderMarkdown("- [ ] outer **bold**\n  - [ ] inner\n- [x] sibling", undefined, {
+      interactiveTasks: true,
+    });
+    const root = document.createElement("div");
+    root.innerHTML = html;
+
+    expect([...root.querySelectorAll("input")].map((box) => box.getAttribute("aria-label"))).toEqual([
+      "outer bold",
+      "inner",
+      "sibling",
+    ]);
+  });
+
+  it("names a clickable checkbox after an image's alt text", async () => {
+    const html = await renderMarkdown("- [ ] ![login screen](https://example.com/a.png)", undefined, {
+      interactiveTasks: true,
+    });
+    const root = document.createElement("div");
+    root.innerHTML = html;
+
+    expect(root.querySelector("input")?.getAttribute("aria-label")).toBe("login screen");
+  });
+
+  it("keeps a task inside a note read-only and out of the task positions", async () => {
+    const html = await renderMarkdown("> [!NOTE]\n> - [ ] quoted\n\n- [ ] real", undefined, { interactiveTasks: true });
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    const [quoted, real] = root.querySelectorAll("input");
+
+    expect(quoted?.closest(".kit-markdown-alert--note")).not.toBeNull();
+    expect(quoted?.disabled).toBe(true);
+    expect(quoted?.hasAttribute("data-task-index")).toBe(false);
+    expect(real?.getAttribute("data-task-index")).toBe("0");
+  });
+
   it("renders blockquoted task items as non-interactive even when interactiveTasks is set", async () => {
     // Source-side TASK_LINE doesn't match `> - [ ]` so the renderer
     // must NOT emit interactive checkboxes for them — otherwise
@@ -344,7 +415,9 @@ describe("renderMarkdown task lists", () => {
       interactiveTasks: true,
     });
     // The blockquoted checkbox stays disabled with no data-task-index.
-    expect(html).toMatch(/<blockquote>[\s\S]*<input disabled="" type="checkbox">[\s\S]*<\/blockquote>/);
+    const quoted = new DOMParser().parseFromString(html, "text/html").querySelector("blockquote input");
+    expect(quoted?.hasAttribute("disabled")).toBe(true);
+    expect(quoted?.hasAttribute("data-task-index")).toBe(false);
     // The plain task outside the blockquote keeps interactivity at
     // index 0 (the blockquoted one didn't consume an index).
     expect(html).toContain('data-task-index="0"');
@@ -372,6 +445,27 @@ describe("renderMarkdown task lists", () => {
     // the outer's checkbox.
     const outerOpen = html.indexOf('data-task-index="0"><span class="task-drag-handle" data-task-index="0"');
     expect(outerOpen).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("renderMarkdown HTML in the source", () => {
+  it("renders unclosed and custom tags as HTML, not as text", async () => {
+    const html = await renderMarkdown(
+      "<p>first\n\n<details><summary>Logs</summary>\n\nbody <relative-time>today</relative-time>",
+    );
+
+    expect(html).toContain("<p>first");
+    expect(html).toContain("<summary>Logs</summary>");
+    expect(html).not.toContain("&lt;");
+  });
+
+  it("hides a task after an unclosed comment", async () => {
+    const html = await renderMarkdown("- [ ] shown\n\n<!-- open\n\n- [ ] swallowed", undefined, {
+      interactiveTasks: true,
+    });
+
+    expect(html).toContain("shown");
+    expect(html).not.toContain("swallowed");
   });
 });
 
@@ -448,21 +542,10 @@ describe("renderMarkdown code highlighting", () => {
     expect(html).toContain("--shiki-dark:");
   });
 
-  it("keeps synchronous block rendering explicitly unhighlighted after Shiki has loaded", async () => {
-    await renderMarkdown("```ts\nconst value = 1;\n```");
-
-    const blocks = renderMarkdownBlocks("```ts\nconst value = 1;\n```");
-
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0]?.html).toContain("<pre><code>");
-    expect(blocks[0]?.html).not.toContain("shiki");
-    expect(blocks[0]?.html).toContain("const value = 1;");
-  });
-
   it("falls back to escaped plain text for unknown fence languages", async () => {
     const html = await renderMarkdown("```not-a-real-language\n<script>alert(1)</script>\n```");
 
-    expect(html).toContain('<pre class="shiki shiki-themes github-light-default github-dark-default"');
+    expect(html).toContain("<pre><code>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
 
@@ -522,7 +605,7 @@ describe("renderMarkdown details blocks", () => {
   });
 
   it("keeps details blocks as one rendered block for rich markdown previews", async () => {
-    const blocks = renderMarkdownBlocks(source);
+    const blocks = markdownRenderer().renderBlocks(source);
 
     expect(blocks).toHaveLength(1);
     expect(blocks[0]?.startLine).toBe(1);
@@ -534,7 +617,7 @@ describe("renderMarkdown details blocks", () => {
   });
 
   it("does not treat details tags inside fenced code as block boundaries", async () => {
-    const blocks = renderMarkdownBlocks(
+    const blocks = markdownRenderer().renderBlocks(
       [
         "<details>",
         "",
@@ -615,6 +698,14 @@ describe("markdown video", () => {
     container.innerHTML = html;
     return [...container.querySelectorAll("video")];
   }
+
+  it.each([
+    ["/uploads/abc/build.log", "/group/project/uploads/abc/build.log"],
+    ["/-/project/42/uploads/abc/build.log", "/-/project/42/uploads/abc/build.log"],
+  ])("opens GitLab upload links at %s", (path, expected) => {
+    const html = renderMarkdownSync(`[file](${path}?download=1#log)`, gitlabRepo);
+    expect(html).toContain(`href="https://gitlab.com${expected}?download=1#log"`);
+  });
 
   it("keeps a raw GitHub attachment video as a proxied player without autoplay", () => {
     const html = renderMarkdownSync(`<video src="${attachment}" autoplay></video>`, githubRepo);
@@ -784,6 +875,39 @@ describe("markdown video", () => {
     );
 
     expect(videos(html)).toHaveLength(0);
+  });
+
+  it.each(["gitea", "forgejo"])("uses the %s item's HTTP origin for pasted images and videos", (provider) => {
+    const html = renderMarkdownSync('![image](/attachments/u1)\n\n<video src="/attachments/u2"></video>', {
+      provider,
+      platformHost: "git.example:3000",
+      itemURL: "http://git.example:3000/acme/widgets/pulls/42",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+    });
+
+    expect(html).toContain('src="http://git.example:3000/attachments/u1"');
+    expect(videos(html)[0]?.getAttribute("src")).toBe("http://git.example:3000/attachments/u2");
+  });
+
+  it("falls back to HTTPS for a malformed Gitea item URL without URL.parse", () => {
+    class LegacyURL extends URL {}
+    Object.defineProperty(LegacyURL, "parse", { value: undefined });
+    vi.stubGlobal("URL", LegacyURL);
+    try {
+      const html = renderMarkdownSync("![image](/attachments/u1)", {
+        provider: "gitea",
+        platformHost: "git.example",
+        itemURL: "invalid",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+      });
+      expect(html).toContain('src="https://git.example/attachments/u1"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("resolves a Gitea repository attachment against the repository", () => {

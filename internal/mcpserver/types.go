@@ -237,5 +237,10 @@ func (i Issue) itemRef() itemRef {
 func (a ActivityItem) itemRef() itemRef {
 	ref := a.itemKey().itemRef()
 	ref.Title, ref.URL, ref.State, ref.Author = a.ItemTitle, a.ItemURL, a.ItemState, a.ItemAuthor
+	if a.ActivityType == "notification" {
+		// ItemState is the notification's own read status. SubjectState is empty
+		// when Forge has not synced the linked item.
+		ref.State = a.SubjectState
+	}
 	return ref
 }

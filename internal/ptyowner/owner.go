@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 const maxOutputReplay = 64 * 1024
@@ -45,6 +46,13 @@ type Options struct {
 	onExit func()
 }
 
+// subscriber is one attachment's queue of output chunks.
+type subscriber struct {
+	output chan []byte
+	// dropped is set before output closes because the queue was full.
+	dropped bool
+}
+
 type owner struct {
 	paths SessionPaths
 	state ownerState
@@ -56,7 +64,7 @@ type owner struct {
 	outputBytes             uint64
 	title                   string
 	titleParser             terminalTitleParser
-	subscribers             map[chan []byte]struct{}
+	subscribers             map[*subscriber]struct{}
 	outputClosed            bool
 	activeAttachments       int
 	activeAttachmentsAtExit bool
@@ -143,7 +151,7 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		paths:                  paths,
 		pty:                    p,
 		cmd:                    cmd,
-		subscribers:            make(map[chan []byte]struct{}),
+		subscribers:            make(map[*subscriber]struct{}),
 		exitCode:               -1,
 		done:                   make(chan struct{}),
 		processExited:          make(chan struct{}),
@@ -168,10 +176,8 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		removeSocketDir(paths)
 		return err
 	}
-	defer os.Remove(paths.Socket)
-	defer removeSocketDir(paths)
 	defer func() {
-		runErr = errors.Join(runErr, removeOwnerState(paths))
+		runErr = errors.Join(runErr, removeOwnerFiles(ctx, paths, listener))
 	}()
 
 	go func() {
@@ -218,6 +224,25 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		<-o.done
 		return err
 	}
+}
+
+// removeOwnerFiles closes listener and removes the session's socket and state.
+// The next owner of the session uses the same paths, so this holds the lock
+// that starts it. Until then the owner still answers, and a start that already
+// holds the lock finds it running.
+func removeOwnerFiles(ctx context.Context, paths SessionPaths, listener net.Listener) error {
+	unlock, err := acquireStartLock(context.WithoutCancel(ctx), paths)
+	if err == nil {
+		defer unlock()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lock pty owner files: %w", err)
+	}
+	// A missing root holds no lock or state, but a short socket directory sits
+	// outside it.
+	_ = listener.Close()
+	_ = os.Remove(paths.Socket)
+	removeSocketDir(paths)
+	return removeOwnerState(paths)
 }
 
 func resizeOwnerPTY(p gopty.Pty, geometry ptysize.Geometry) error {
@@ -341,7 +366,7 @@ func (o *owner) handleAttach(
 	if first.Cols > 0 && first.Rows > 0 {
 		_ = resizeOwnerPTY(o.pty, first.geometry())
 	}
-	output, offset, unsubscribe := o.subscribe()
+	sub, offset, unsubscribe := o.subscribe()
 	defer unsubscribe()
 	if err := json.MarshalEncode(enc, Response{
 		Type: ResponseOK, OK: true, OutputOffset: &offset,
@@ -354,7 +379,7 @@ func (o *owner) handleAttach(
 	go func() {
 		defer close(writeDone)
 		defer conn.Close()
-		for chunk := range output {
+		for chunk := range sub.output {
 			writeMu.Lock()
 			err := json.MarshalEncode(enc, Response{
 				Type: ResponseOutput, OK: true, Output: chunk,
@@ -363,6 +388,17 @@ func (o *owner) handleAttach(
 			if err != nil {
 				return
 			}
+		}
+		if sub.dropped {
+			// The client logs this. The owner must not: nothing reads its stderr
+			// once the daemon that started it is gone, and writing to that broken
+			// pipe would kill the owner and its terminal.
+			writeMu.Lock()
+			_ = json.MarshalEncode(enc, Response{
+				Type:  ResponseError,
+				Error: fmt.Sprintf("output queue full: %d chunks queued", cap(sub.output)),
+			})
+			writeMu.Unlock()
 		}
 		code, exited := o.exitCodeAfterOutputClose()
 		if !exited {
@@ -531,9 +567,9 @@ func (o *owner) closeSubscribers() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.outputClosed = true
-	for ch := range o.subscribers {
-		delete(o.subscribers, ch)
-		close(ch)
+	for sub := range o.subscribers {
+		delete(o.subscribers, sub)
+		close(sub.output)
 	}
 }
 
@@ -562,36 +598,37 @@ func (o *owner) broadcast(data []byte) {
 	}
 	_, _ = o.outputBuffer.Write(chunk)
 	o.outputBytes += uint64(len(chunk))
-	for ch := range o.subscribers {
+	for sub := range o.subscribers {
 		select {
-		case ch <- chunk:
+		case sub.output <- chunk:
 		default:
-			delete(o.subscribers, ch)
-			close(ch)
+			delete(o.subscribers, sub)
+			sub.dropped = true
+			close(sub.output)
 		}
 	}
 }
 
-func (o *owner) subscribe() (<-chan []byte, uint64, func()) {
-	ch := make(chan []byte, 64)
+func (o *owner) subscribe() (*subscriber, uint64, func()) {
+	sub := &subscriber{output: make(chan []byte, 64)}
 	o.mu.Lock()
 	replay := o.outputBuffer.Bytes()
 	offset := o.outputBytes - uint64(len(replay))
 	if len(replay) > 0 {
-		ch <- replay
+		sub.output <- replay
 	}
 	if o.exited || o.outputClosed {
-		close(ch)
+		close(sub.output)
 		o.mu.Unlock()
-		return ch, offset, func() {}
+		return sub, offset, func() {}
 	}
-	o.subscribers[ch] = struct{}{}
+	o.subscribers[sub] = struct{}{}
 	o.mu.Unlock()
-	return ch, offset, func() {
+	return sub, offset, func() {
 		o.mu.Lock()
-		if _, ok := o.subscribers[ch]; ok {
-			delete(o.subscribers, ch)
-			close(ch)
+		if _, ok := o.subscribers[sub]; ok {
+			delete(o.subscribers, sub)
+			close(sub.output)
 		}
 		o.mu.Unlock()
 	}
@@ -624,7 +661,7 @@ func resolveExecutable(name string) (string, error) {
 		return name, nil
 	}
 	if !strings.ContainsRune(name, filepath.Separator) {
-		path, err := exec.LookPath(name)
+		path, err := pathenv.LookPath(name)
 		if err != nil {
 			return "", fmt.Errorf(
 				"resolve session command %q via PATH: %w",

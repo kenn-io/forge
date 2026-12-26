@@ -421,12 +421,8 @@ func (s *Syncer) fetchProviderMRDetail(
 	number int,
 ) (int, error) {
 	calls := 0
-	mrReader, err := s.mergeRequestReaderFor(repo)
-	if err != nil {
-		return calls, fmt.Errorf("resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err)
-	}
 	requestedAt := s.nowUTC()
-	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+	mr, loadEvents, err := getProviderMRWithEvents(ctx, reader, platformRepoRef(repo), number)
 	calls++
 	if err != nil {
 		return calls, fmt.Errorf(
@@ -446,6 +442,10 @@ func (s *Syncer) fetchProviderMRDetail(
 		)
 	}
 	preserveMergeableStateIfOmitted(normalized, existing)
+	if existing != nil && mr.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	// The detail response carries at most a pipeline-only CI status without
 	// checks. Keep the stored CI state until the CI-check fetch below
 	// replaces it, so a failed or unsupported fetch does not overwrite it.
@@ -477,7 +477,7 @@ func (s *Syncer) fetchProviderMRDetail(
 	}
 
 	detailCalls, pending, err := s.syncProviderMRDetailExtras(
-		ctx, reader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+		ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 		livenessHead,
 	)
 	calls += detailCalls
@@ -516,9 +516,27 @@ func (s *Syncer) fetchProviderMRDetail(
 	return calls, nil
 }
 
+func getProviderMRWithEvents(
+	ctx context.Context, reader platform.MergeRequestReader, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
+	if combined, ok := reader.(interface {
+		GetMergeRequestWithEvents(context.Context, platform.RepoRef, int) (platform.MergeRequest, platform.MergeRequestEventLoader, error)
+	}); ok {
+		return combined.GetMergeRequestWithEvents(ctx, ref, number)
+	}
+	mr, err := reader.GetMergeRequest(ctx, ref, number)
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, []string, error) {
+		if reviewerReader, ok := reader.(platform.MergeRequestReviewerEventReader); ok {
+			return reviewerReader.ListMergeRequestEventsWithReviewers(ctx, ref, number)
+		}
+		events, err := reader.ListMergeRequestEvents(ctx, ref, number)
+		return events, nil, err
+	}, err
+}
+
 func (s *Syncer) syncProviderMRDetailExtras(
 	ctx context.Context,
-	reader platform.MergeRequestReader,
+	loadEvents platform.MergeRequestEventLoader,
 	repo RepoRef,
 	mrID int64,
 	number int,
@@ -527,16 +545,7 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	livenessHeadSHA string,
 ) (int, bool, error) {
 	calls := 0
-	var events []platform.MergeRequestEvent
-	var requestedReviewers []string
-	var err error
-	if reviewerReader, ok := reader.(platform.MergeRequestReviewerEventReader); ok {
-		events, requestedReviewers, err = reviewerReader.ListMergeRequestEventsWithReviewers(
-			ctx, platformRepoRef(repo), number,
-		)
-	} else {
-		events, err = reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
-	}
+	events, requestedReviewers, err := loadEvents(ctx)
 	calls++
 	if err != nil && !errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, false, fmt.Errorf("list MR events for #%d: %w", number, err)

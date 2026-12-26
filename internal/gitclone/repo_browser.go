@@ -333,11 +333,36 @@ func parseRepoBrowserTreeRecord(record []byte) (RepoBrowserTreeEntry, bool) {
 	if fields[3] != "-" {
 		size, _ = strconv.ParseInt(fields[3], 10, 64)
 	}
-	return RepoBrowserTreeEntry{
+	entry := RepoBrowserTreeEntry{
 		Path: string(pathBytes),
 		Type: fields[1],
 		Size: size,
-	}, true
+	}
+	if !utf8.Valid(pathBytes) {
+		entry.Path = unavailableRepoBrowserPath(pathBytes)
+		entry.Type = repoBrowserUnavailableEntry
+	}
+	return entry, true
+}
+
+// repoBrowserUnavailableEntry is the type of any entry whose name JSON cannot carry.
+const repoBrowserUnavailableEntry = "unavailable"
+
+// unavailableRepoBrowserPath spells each byte that is not UTF-8 as NUL and \xNN.
+// Git paths never contain NUL and cleanRepoBrowserPath refuses it, so the result
+// is unique to its raw name and cannot open another file at any ref.
+func unavailableRepoBrowserPath(raw []byte) string {
+	var out strings.Builder
+	for len(raw) > 0 {
+		r, size := utf8.DecodeRune(raw)
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&out, "\x00\\x%02X", raw[0])
+		} else {
+			out.Write(raw[:size])
+		}
+		raw = raw[size:]
+	}
+	return out.String()
 }
 
 func SortRepoBrowserTree(entries []RepoBrowserTreeEntry) {
@@ -497,6 +522,8 @@ func (m *Manager) RepoBrowserLastChanged(
 	args := []string{
 		"log",
 		"-z",
+		// A user's log.follow applies when a batch has a single path.
+		"--no-follow",
 		"--max-count=" + strconv.Itoa(RepoBrowserLastChangedLogLimit),
 		"--format=" + repoBrowserLastChangedCommitFormat,
 		// Git omits a merge's paths by default. -c lists the ones that differ
@@ -597,6 +624,7 @@ func (m *Manager) repoBrowserLastChangedForPath(
 ) (RepoBrowserCommit, bool, error) {
 	out, err := m.git(ctx, dir,
 		"log",
+		"--no-follow",
 		"--max-count=1",
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",
@@ -640,6 +668,9 @@ func (m *Manager) RepoBrowserFileHistory(
 	}
 	out, err := m.git(ctx, dir,
 		"log",
+		// log.follow would list commits from before a rename, which do not touch
+		// this path, and leave out merges that edited the file.
+		"--no-follow",
 		"--max-count="+strconv.Itoa(RepoBrowserHistoryLimit),
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",

@@ -127,8 +127,10 @@ func TestSquashWithEditsAlreadyOnTarget(t *testing.T) {
 // Neither method may claim only the squash commit. Automatic resolution finds
 // that rebase, which starts before the interval.
 func TestSquashAfterRebaseShapedTargetRemainsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"squash", ""} {
 		t.Run(map[string]string{"squash": "squash", "": "automatic"}[method], func(t *testing.T) {
+			t.Parallel()
 			r, start := newOverlapRepo(t)
 			f := fixture{repo: r}
 			r.Checkout("-b", "topic", start)
@@ -155,6 +157,7 @@ func TestSquashAfterRebaseShapedTargetRemainsUnresolved(t *testing.T) {
 // A squash witness must reproduce the landed tree exactly; extra target edits
 // are not explained by the source.
 func TestSquashWithEditsAlreadyOnTargetRejectsExtraEdits(t *testing.T) {
+	t.Parallel()
 	r, start := newOverlapRepo(t)
 	f := fixture{repo: r}
 	r.Checkout("-b", "topic", start)

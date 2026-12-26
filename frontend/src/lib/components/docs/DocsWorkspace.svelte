@@ -28,6 +28,7 @@
     GitStatusResponse,
     TreeNode,
     Folder,
+    DocsFile,
   } from "../../api/docs/types";
   import PublishDocsDialog from "./PublishDocsDialog.svelte";
   import { buildFolderIndex, type FolderIndex } from "../../api/docs/folderLinks";
@@ -39,7 +40,7 @@
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
   import DocOutline from "./DocOutline.svelte";
   import FolderTree from "./FolderTree.svelte";
-  import Modal from "../shared/Modal.svelte";
+  import Modal, { setModalHostShown } from "../shared/Modal.svelte";
   import AddFolderDialog from "./AddFolderDialog.svelte";
   import { buildIssueCompletionSource } from "./issueCompletion";
   import { buildDocsIssueCompletionOptions } from "./docsIssueCompletionOptions";
@@ -59,6 +60,8 @@
 
   interface Props {
     route: DocsRoute;
+    // False while another page is shown and this workspace stays mounted.
+    active?: boolean;
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI | undefined;
     onOpenKataReference?: ((
@@ -72,6 +75,7 @@
 
   let {
     route,
+    active = true,
     onRouteChange,
     api = createDocsAPI(),
     onOpenKataReference,
@@ -81,6 +85,7 @@
   const kataDaemons = createKataDaemonsStore();
   const docsOwner = makeDocsOwner("docs-workspace");
   const docsPresentationSurface = "docs-workspace";
+  setModalHostShown(() => active);
 
   const issueCompletionSource = buildIssueCompletionSource(
     buildDocsIssueCompletionOptions({
@@ -139,7 +144,12 @@
   let docExecution: AppExecution<void, never> | undefined;
   let editorExecution: AppExecution<void, never> | undefined;
 
-  let docContent: string | null = $state(null);
+  let docFile = $state<DocsFile | null>(null);
+  let docContent = $derived(docFile?.content ?? null);
+  // Names the file version docContent came from. A save sends it so the
+  // server can refuse to replace a file that changed since. It outlives a
+  // cleared docContent, so a draft keeps its own starting version.
+  let docDigest = "";
   // Identifies which (folder, doc) the current docContent belongs to.
   // beginEdit / saveEdit refuse to fire when this doesn't match the
   // live route, so a slow read can't smuggle the previous file's body
@@ -201,6 +211,16 @@
   // when a write's outcome is unknown, which no draft matches. A buffer
   // whose save is still running counts as unsaved.
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
+
+  $effect(() => {
+    if (!editorDirty) return;
+    function warnBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  });
+
   // An open edit stays on screen under its own file wherever the route goes.
   let shown = $derived(editing && editTarget ? editTarget : route);
   // A section change replaces the route; these keep the document from rendering again.
@@ -234,9 +254,9 @@
   let currentRouteKey = $derived(docKey(route.folder, route.doc));
   // The route has moved on but the edit still holds the pane.
   let editHeld = $derived(editing && docKey(shown.folder, shown.doc) !== currentRouteKey);
-  let editReady = $derived(
-    docContent !== null && docContentKey === currentRouteKey && !loadingDoc,
-  );
+  // A file that isn't UTF-8 loses bytes in the preview, so saving that text
+  // could destroy them even after the file is converted.
+  let editReady = $derived(docFile?.valid_utf8 === true && docContentKey === currentRouteKey && !loadingDoc);
 
   interface TreeReconciliation {
     readonly value: TreeNode | null;
@@ -250,7 +270,7 @@
 
   interface DocumentReconciliation {
     readonly path: string;
-    readonly value: string | null;
+    readonly value: DocsFile | null;
     readonly error: DocsRequestError | null;
   }
 
@@ -344,6 +364,23 @@
     editorExecution = execution;
   }
 
+  // A route change made while hidden would bring the user back to Docs, so it
+  // waits, and applies only if they return to the same place.
+  let waitingRoute: { from: string; change: Parameters<typeof onRouteChange> } | null = null;
+
+  function changeRoute(...change: Parameters<typeof onRouteChange>): void {
+    if (active) onRouteChange(...change);
+    else waitingRoute = { from: currentRouteKey, change };
+  }
+
+  $effect(() => {
+    const returnedTo = currentRouteKey;
+    if (!active || !waitingRoute) return;
+    const waiting = waitingRoute;
+    waitingRoute = null;
+    if (waiting.from === returnedTo) untrack(() => onRouteChange(...waiting.change));
+  });
+
   $effect(() => {
     loadFolders();
   });
@@ -426,14 +463,13 @@
   $effect(() => {
     if (!tree || route.doc !== null || !route.folder) return;
     if (autoOpenedFor === route.folder) return;
-    // Left before the files loaded: opening a page would pull the reader back,
-    // and a hidden workspace has no width. Decide once Docs is shown again.
-    if (workspaceRoot?.closest("[hidden]")) return;
+    // A hidden workspace has no width. Decide once Docs is shown again.
+    if (!active) return;
     autoOpenedFor = route.folder;
     if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
-    onRouteChange(
+    changeRoute(
       { mode: "docs", folder: route.folder, doc: landing },
       { replace: true },
     );
@@ -452,7 +488,7 @@
     // Clear the previous doc immediately so a slow load doesn't render
     // stale content under the new route, and so beginEdit can't capture
     // the previous body until the new content lands.
-    docContent = null;
+    docFile = null;
     docContentKey = null;
     docError = null;
     headings = [];
@@ -586,12 +622,13 @@
   function applyDocumentReconciliation(folderID: string, reconciliation: DocumentReconciliation): void {
     if (route.folder !== folderID || route.doc !== reconciliation.path || editing) return;
     if (reconciliation.error !== null) {
-      docContent = null;
+      docFile = null;
       docContentKey = null;
       docError = reconciliation.error.message || "Failed to load document";
       return;
     }
-    docContent = reconciliation.value;
+    docFile = reconciliation.value;
+    docDigest = reconciliation.value?.digest ?? "";
     docContentKey = docKey(folderID, reconciliation.path);
     docError = null;
   }
@@ -616,12 +653,12 @@
               foldersError = null;
               const routeFolderExists = route.folder !== null && result.some((folder) => folder.id === route.folder);
               if (route.folder && !routeFolderExists) {
-                onRouteChange({ mode: "docs", folder: result[0]?.id ?? null, doc: null }, { replace: true });
+                changeRoute({ mode: "docs", folder: result[0]?.id ?? null, doc: null }, { replace: true });
               } else if (!route.folder && result.length > 0) {
                 const target = result[0]!.id;
                 const targetDoc = route.doc;
                 if (targetDoc) autoOpenedFor = target;
-                onRouteChange({ mode: "docs", folder: target, doc: targetDoc }, { replace: true });
+                changeRoute({ mode: "docs", folder: target, doc: targetDoc }, { replace: true });
               }
             }),
         }),
@@ -724,15 +761,16 @@
           onFailure: (failure) =>
             Effect.sync(() => {
               if (!isCurrent()) return;
-              docContent = null;
+              docFile = null;
               docContentKey = null;
               docError = failure.message || "Failed to load document";
               pendingAnchor = null;
             }),
-          onSuccess: (content) =>
+          onSuccess: (file) =>
             Effect.sync(() => {
               if (!isCurrent()) return;
-              docContent = content;
+              docFile = file;
+              docDigest = file.digest;
               docContentKey = requestedKey;
             }),
         }),
@@ -766,21 +804,21 @@
 
   function selectFolder(id: string) {
     if (id === route.folder) return;
-    onRouteChange({ mode: "docs", folder: id, doc: null });
+    changeRoute({ mode: "docs", folder: id, doc: null });
   }
 
   function selectDoc(relPath: string, anchor?: string) {
     pendingAnchor = anchor ?? null;
     const next: DocsRoute = { mode: "docs", folder: route.folder, doc: relPath, anchor };
-    if (relPath !== route.doc) onRouteChange(next);
+    if (relPath !== route.doc) changeRoute(next);
     // Replace within a doc: Back doesn't scroll, so a new entry would seem to do nothing.
-    else if (anchor) onRouteChange(next, { replace: true });
+    else if (anchor) changeRoute(next, { replace: true });
   }
 
   // A narrow workspace shows the note or the file list, never both. This is the
   // note's way back to the list.
   function showFileList(): void {
-    onRouteChange({ mode: "docs", folder: route.folder, doc: null });
+    changeRoute({ mode: "docs", folder: route.folder, doc: null });
   }
 
   function handleMarkdownState(state: DocMarkdownState) {
@@ -802,6 +840,9 @@
   }
 
   function folderDaemon(): string | undefined {
+    // Until the roster loads, trust the binding. The server refuses a daemon
+    // that is no longer configured.
+    if (!kataDaemons.loaded()) return activeFolder?.daemon;
     return effectiveDocsFolderDaemon(
       folders,
       route.folder,
@@ -860,6 +901,12 @@
     }
     const target = editTarget;
     const submittedDraft = editorDraft;
+    const baseDigest = docDigest;
+    // docContent and docDigest always describe the same version of the file.
+    const holdSaved = (digest: string) => {
+      docFile = { content: value, digest, valid_utf8: true };
+      docDigest = digest;
+    };
     // The route may have changed under us between opening the editor
     // and the user hitting Save. We persist against the doc the editor
     // was opened on (editTarget) — never the live route — so a
@@ -878,13 +925,13 @@
             },
             "save Docs document",
             executeDocsRequest("save Docs document", (signal) =>
-              requestedAPI.writeFile(target.folder, target.doc, value, signal),
+              requestedAPI.writeFile(target.folder, target.doc, value, baseDigest, signal),
             ).pipe(
               // The file holds this text now, even if reading it back fails.
-              Effect.tap(() => Effect.sync(() => (docContent = value))),
+              Effect.tap((digest) => Effect.sync(() => holdSaved(digest))),
             ),
             readDoc(target.folder, target.doc, requestedAPI, docsMutationOwner),
-            (content) => (content === value ? Option.some(undefined) : Option.none()),
+            (file) => (file.valid_utf8 && file.content === value ? Option.some(file.digest) : Option.none()),
           );
         }),
       ),
@@ -896,7 +943,15 @@
           // Neither the write's response nor the confirming read arrived, so
           // the file may hold either text.
           if (failure instanceof DocsMutationStateUncertainError && failure.requestFailure !== null) {
-            docContent = null;
+            docFile = null;
+          }
+          // Refused: the draft stays, and Cancel loads the file if it still
+          // exists. The difference may be this editor's own earlier save
+          // whose response was lost, so the message names no cause.
+          if (failure instanceof DocsRequestError && failure.code === "conflict") {
+            docFile = null;
+            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
+            return;
           }
           const message = describeFileError(failure, "Failed to save");
           if (isFileInputError(failure)) saveError = message;
@@ -906,10 +961,11 @@
           if (editTarget?.folder !== target.folder || editTarget.doc !== target.doc) return;
           if (editorDraft !== submittedDraft) {
             // Text typed after Save is not in the file yet, so keep editing it.
-            docContent = value;
+            holdSaved(outcome.result);
             return;
           }
-          docContent = outcome.snapshot;
+          docFile = outcome.snapshot;
+          docDigest = outcome.snapshot.digest;
           editing = false;
           editTarget = null;
         },
@@ -993,6 +1049,21 @@
     return isMarkdownName(trimmed) ? trimmed : `${trimmed}.md`;
   }
 
+  // Creating or renaming put a different file at this path, so nothing may
+  // keep showing the old one. Typed text stays in its editor.
+  function showReplacedFile(folder: string, doc: string): void {
+    if (editTarget?.folder === folder && editTarget.doc === doc) {
+      const typed = editorDirty;
+      docFile = null;
+      if (typed) return;
+      editing = false;
+      saveError = null;
+      editTarget = null;
+    }
+    // The route may not change, so nothing else would load the file.
+    if (route.folder === folder && route.doc === doc && !editing) loadDoc(folder, doc);
+  }
+
   function openNewFileModal() {
     newFileName = "";
     newFileError = null;
@@ -1063,8 +1134,9 @@
         onSuccess: (reconciliation) => {
           if (reconciliation !== null) applyTreeReconciliation(folderID, reconciliation);
           newFileOpen = false;
+          showReplacedFile(folderID, name);
           if (route.folder === folderID) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: name });
+            changeRoute({ mode: "docs", folder: folderID, doc: name });
           }
         },
         onDone: () => {
@@ -1120,8 +1192,9 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
+          showReplacedFile(folderID, to);
           if (route.folder === folderID && route.doc === from) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: to }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: to }, { replace: true });
           }
         },
       },
@@ -1188,8 +1261,9 @@
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
           renameTarget = null;
+          showReplacedFile(folderID, newPath);
           if (route.folder === folderID && route.doc === docPath) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
           }
         },
         onDone: () => {
@@ -1241,7 +1315,7 @@
           applyTreeReconciliation(folderID, reconciliation);
           deleteTarget = null;
           if (route.folder === folderID && route.doc === docPath) {
-            onRouteChange({ mode: "docs", folder: folderID, doc: null }, { replace: true });
+            changeRoute({ mode: "docs", folder: folderID, doc: null }, { replace: true });
           }
         },
         onDone: () => {
@@ -1301,7 +1375,7 @@
   function handleFolderAdded(folder: Folder): void {
     addFolderOpen = false;
     loadFolders();
-    onRouteChange({ mode: "docs", folder: folder.id, doc: null });
+    changeRoute({ mode: "docs", folder: folder.id, doc: null });
   }
 
   function openRenameFolder(folder: Folder) {
@@ -1407,7 +1481,7 @@
           if (route.folder === target.id) {
             autoOpenedFor = null;
             const fallback = remaining[0]?.id ?? null;
-            onRouteChange({ mode: "docs", folder: fallback, doc: null });
+            changeRoute({ mode: "docs", folder: fallback, doc: null });
           }
         },
         onDone: () => {
@@ -1657,13 +1731,16 @@
           <div class="doc-path" title={fileLabel(shown)}>
             {fileLabel(shown)}{editorDirty ? " *" : ""}
           </div>
+          {#if editHeld && editorDirty}
+            <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
+          {/if}
+          {#if saveError}
+            <span class="save-error" role="status">{saveError}</span>
+          {/if}
+          {#if !editing && docFile?.valid_utf8 === false && docContentKey === currentRouteKey}
+            <span class="save-error" role="status">This file isn't UTF-8. Convert it to UTF-8, then reload to edit.</span>
+          {/if}
           <div class="doc-actions">
-            {#if editHeld && editorDirty}
-              <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
-            {/if}
-            {#if saveError}
-              <span class="save-error" role="status">{saveError}</span>
-            {/if}
             {#if editing}
               <button
                 type="button"
@@ -2130,7 +2207,6 @@
     grid-area: toolbar;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--border-hairline);
@@ -2139,6 +2215,7 @@
   }
 
   .doc-path {
+    margin-right: auto;
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
@@ -2432,6 +2509,20 @@
     }
     .doc-pane :global(.doc-outline) {
       display: none;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .doc-toolbar {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+    .doc-path {
+      flex: 1 1 0;
+    }
+    .save-error {
+      order: 1;
+      flex-basis: 100%;
     }
   }
 </style>

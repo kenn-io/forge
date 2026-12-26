@@ -28,6 +28,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"go.kenn.io/forge/internal/config"
 )
@@ -293,6 +294,8 @@ func TestACPChatsShareOneAgentHost(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(SessionStatusParked, parked.Status, "losing the shared agent parks its chats")
 	assert.False(manager.Exited(chats["bravo"].Key))
+	saved := savedACPSession(t, manager, parked.Key)
+	assert.Contains(saved.State.AgentExit, "signal: killed")
 
 	bravo := chats["bravo"]
 	require.Eventually(t, func() bool {
@@ -348,13 +351,13 @@ func TestACPHostOutlivesForgeRebuildsButNotProtocolOrAgentChanges(t *testing.T) 
 	launchSharedACPChat(t, manager, dir, "bravo")
 	assert.Len(t, agentLogLines(t, dir, "start "), 1, "a rebuilt Forge binary keeps the running host")
 
-	// A host from a build before host protocols records none.
+	// Protocol 2 closed the connection before marking the session closing.
 	readyFiles, err := filepath.Glob(filepath.Join(dir, "state", "acp-hosts", "host-*", acpHostReadyFile))
 	require.NoError(t, err)
 	require.Len(t, readyFiles, 1)
 	ready, err := readACPHostReady(filepath.Dir(readyFiles[0]))
 	require.NoError(t, err)
-	ready.Fingerprint.HostProtocol = 0
+	ready.Fingerprint.HostProtocol = 2
 	data, err := json.Marshal(ready)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(readyFiles[0], data, 0o600))
@@ -637,11 +640,18 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 	saved := &acpSavedSession{SessionID: "saved", LoadSession: true}
 
 	// The first start gives up once the agent has begun loading.
+	conn, _, err := manager.dialACPHost(t.Context(), command, strip, env)
+	require.NoError(t, err)
+	// Keep a descriptor open so a local close alone can't notify the host
+	// before the retry, as when the host hasn't processed the EOF yet.
+	duplicate, err := conn.(*net.UnixConn).File()
+	require.NoError(t, err)
+	defer duplicate.Close()
 	abandoned, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	failed := make(chan error, 1)
 	go func() {
-		_, err := manager.startACPAgent(abandoned, command, dir, strip, env, saved, nil)
+		_, err := startACPHostSession(abandoned, conn, dir, manager.agentMCPServers(), saved, nil)
 		failed <- err
 	}()
 	require.Eventually(t, func() bool { return len(agentLogLines(t, dir, "load ")) == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -674,6 +684,58 @@ func TestACPHostClosesASessionLoadedForADisconnectedChat(t *testing.T) {
 	}, events, "the abandoned load's session closes once loaded, before the retry loads it")
 }
 
+type acpHostCloseProbe struct {
+	net.Conn
+	onClose func()
+}
+
+func (c acpHostCloseProbe) Close() error {
+	c.onClose()
+	return nil
+}
+
+func TestACPHostMarksLoadClosingBeforeDisconnectAck(t *testing.T) {
+	host := &acpHost{closing: make(map[string][]acpHostHeldLoad)}
+	acknowledged := false
+	owner := &acpHostOwner{conn: acpHostCloseProbe{onClose: func() {
+		assert.Contains(t, host.closing, "saved")
+		acknowledged = true
+	}}}
+	host.sessions = map[string]*acpHostOwner{"saved": owner}
+	host.pending = map[string]acpHostRequest{"h1": {owner: owner, method: acpsdk.AgentMethodSessionLoad, sessionID: "saved"}}
+	host.disconnect(owner)
+	require.True(t, acknowledged)
+}
+
+func TestACPHostStopWaitsForDisconnectAck(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	chat := os.NewFile(uintptr(fds[0]), "chat")
+	host := os.NewFile(uintptr(fds[1]), "host")
+	defer host.Close()
+	conn, err := net.FileConn(chat)
+	require.NoError(t, chat.Close())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	synctest.Test(t, func(t *testing.T) {
+		a := newACP(conn, conn, nil)
+		stopped := make(chan error, 1)
+		go func() { stopped <- a.Stop(t.Context()) }()
+		synctest.Wait()
+		assert.Empty(t, stopped)
+		// The host has seen EOF but can still send a final message.
+		n, _, err := unix.Recvfrom(fds[1], make([]byte, 1), unix.MSG_DONTWAIT)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		_, err = host.WriteString("\n")
+		require.NoError(t, err)
+		require.NoError(t, host.Close())
+		a.open()
+		require.NoError(t, <-stopped)
+	})
+}
+
 // An owner that disconnects after its chat reloaded the session on a new
 // owner leaves the session, and its route, to the new owner.
 func TestACPHostDisconnectKeepsAReloadedSession(t *testing.T) {
@@ -691,6 +753,43 @@ func TestACPHostDisconnectKeepsAReloadedSession(t *testing.T) {
 	host.disconnect(owners[0])
 	assert.Same(t, owners[1], host.sessions["s1"], "the reloaded session keeps its new route")
 	assert.Empty(t, toAgent.String(), "the session is neither cancelled nor closed")
+}
+
+// A chat that stopped reading holds up neither the other chats' exit notice
+// nor the closing of their connections.
+func TestACPHostAgentExitSkipsAChatThatStoppedReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &acpHost{owners: make(map[*acpHostOwner]struct{})}
+		stuckChat, stuckHost := net.Pipe()
+		healthyChat, healthyHost := net.Pipe()
+		host.owners[&acpHostOwner{conn: stuckHost}] = struct{}{}
+		host.owners[&acpHostOwner{conn: healthyHost}] = struct{}{}
+		received := make(chan string, 1)
+		go func() {
+			data, _ := io.ReadAll(healthyChat)
+			received <- string(data)
+		}()
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			host.agentExited("exit status 1")
+		}()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case <-exited:
+		default:
+			assert.Fail(t, "the exit notice is still blocked on the chat that stopped reading")
+			// Unblock it so the bubble can end.
+			_ = stuckChat.Close()
+			<-exited
+		}
+		_, err := stuckHost.Write([]byte("x"))
+		require.ErrorIs(t, err, io.ErrClosedPipe, "the stuck chat's connection closes")
+		assert.Contains(t, <-received, "exit status 1", "the healthy chat gets its notice and then EOF")
+		_ = stuckChat.Close()
+	})
 }
 
 // An agent's configured environment reaches its process over Forge's

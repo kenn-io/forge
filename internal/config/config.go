@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -51,6 +52,7 @@ const (
 	defaultTimeRange                       = "7d"
 	defaultBasePath                        = "/"
 	defaultSyncBudgetPerHour               = 500
+	defaultGitHubSyncBudgetPerHour         = 2500 // half of what GitHub grants a user
 	defaultBranchActivityRetentionDays     = 90
 	defaultBranchActivityMaxCommits        = 5000
 	DefaultInitialTimelineEntryLimit       = 50
@@ -536,11 +538,13 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
-		ref, err := parseRepoRef(raw, r.Platform)
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
+		}
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -630,7 +634,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -663,6 +667,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {
@@ -679,9 +693,27 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	}
 
 	path = cleanPath(path)
-	if refPlatform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost &&
+	if refPlatform == string(platformpkg.KindBitbucket) && normalizePublicHost(host) != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
-		path = strings.TrimPrefix(path, "scm/")
+		parts := strings.SplitN(path, "/", 5)
+		if len(parts) >= 3 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+			if parts[1] == "" {
+				field := "project key"
+				if parts[0] == "users" {
+					field = "username"
+				}
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing %s", raw, field)
+			}
+			if len(parts) < 4 || parts[3] == "" {
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing repository slug", raw)
+			}
+			path = parts[1] + "/" + parts[3]
+			if parts[0] == "users" {
+				path = "~" + path
+			}
+		} else {
+			path = strings.TrimPrefix(path, "scm/")
+		}
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)
@@ -726,18 +758,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }
@@ -1344,6 +1374,67 @@ type Config struct {
 	// [[relay]], so startup saves the file once.
 	upgradedRelay bool
 	upgradedNomic bool
+	// file is the file content this config matches. Copies share it, so a save
+	// through any of them counts for all.
+	file *syncedFile
+}
+
+type syncedFile struct {
+	path string
+	sum  [sha256.Size]byte
+	// rejected says why the content with rejectedSum was not loaded.
+	rejected    string
+	rejectedSum [sha256.Size]byte
+	onRefused   func()
+}
+
+// UnloadedEditsError reports a save that would undo edits to the config file
+// that the running config never loaded.
+type UnloadedEditsError struct {
+	// Reason says why the edits were rejected. It is empty for valid edits that
+	// nothing has tried to load yet.
+	Reason string
+}
+
+func (e *UnloadedEditsError) Error() string {
+	if e.Reason == "" {
+		return "the config file was just edited and Forge has not loaded the edits yet; try again in a moment"
+	}
+	return "Forge could not load the latest edits to the config file, and saving would undo them. Fix and save the file, or restart Forge if it needs a new environment variable, then try again. Reason: " + e.Reason
+}
+
+// RejectEdits records why candidate, loaded from the same file, did not replace
+// c, for a later refused Save to report.
+func (c *Config) RejectEdits(candidate *Config, reason string) {
+	if c.file != nil && candidate != nil && candidate.file != nil {
+		c.file.rejected, c.file.rejectedSum = reason, candidate.file.sum
+	}
+}
+
+// OnRefusedSave sets what runs when Save returns an UnloadedEditsError. Save's
+// caller may hold locks, so fn must not block.
+func (c *Config) OnRefusedSave(fn func()) {
+	if c.file != nil {
+		c.file.onRefused = fn
+	}
+}
+
+// refuseSave reports the edits in data, which c was not loaded from.
+func (c *Config) refuseSave(data []byte) error {
+	if c.file.onRefused != nil {
+		c.file.onRefused()
+	}
+	if c.file.rejected != "" && c.file.rejectedSum == sha256.Sum256(data) {
+		return &UnloadedEditsError{Reason: c.file.rejected}
+	}
+	disk, err := decodeConfig(c.file.path, data, c.RuntimeOverrides())
+	if err == nil {
+		err = disk.validate()
+	}
+	if err != nil {
+		return &UnloadedEditsError{Reason: strings.ReplaceAll(err.Error(), c.file.path, filepath.Base(c.file.path))}
+	}
+	return &UnloadedEditsError{}
 }
 
 // API configures the HTTP API surface.
@@ -1616,7 +1707,11 @@ func load(path string, overrides Overrides) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
 	}
-	return decodeConfig(path, data, overrides)
+	cfg, err := decodeConfig(path, data, overrides)
+	if cfg != nil {
+		cfg.file = &syncedFile{path: path, sum: sha256.Sum256(data)}
+	}
+	return cfg, err
 }
 
 // decodeConfig normalizes data as the config at path without running validation.
@@ -1680,10 +1775,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a
@@ -1715,10 +1817,6 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	}
 	if cfg.Notifications.BatchSize == 0 {
 		cfg.Notifications.BatchSize = 25
-	}
-
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 
 	if strings.TrimSpace(cfg.IssueWorkspaceBranchStyle) == "" {
@@ -4067,14 +4165,18 @@ func isUnsupportedHostnameFlag(err error, stderr []byte) bool {
 		strings.Contains(text, "unknown shorthand flag")
 }
 
-// BudgetPerHour returns the effective hourly sync ceiling. Zero means unset,
-// including on a Config built without Load, so it resolves to the default
-// rather than a ceiling that refuses every request.
-func (c *Config) BudgetPerHour() int {
-	if c.SyncBudgetPerHour == 0 {
+// BudgetPerHour returns the effective hourly sync ceiling for one provider. Zero
+// means unset, so it resolves to the provider's default rather than a ceiling
+// that refuses every request.
+func (c *Config) BudgetPerHour(kind platformpkg.Kind) int {
+	switch {
+	case c.SyncBudgetPerHour != 0:
+		return c.SyncBudgetPerHour
+	case kind == platformpkg.KindGitHub:
+		return defaultGitHubSyncBudgetPerHour
+	default:
 		return defaultSyncBudgetPerHour
 	}
-	return c.SyncBudgetPerHour
 }
 
 func (c *Config) ListenAddr() string {
@@ -4435,18 +4537,24 @@ func createConfigReplacement(path string) (*atomicfile.File, error) {
 	return file, nil
 }
 
-// Save writes the current config to the given path.
+// Save writes the current config to the given path. It returns an
+// UnloadedEditsError, and writes nothing, when the file has edits that this
+// config was not loaded from.
 func (c *Config) Save(path string) error {
 	cfg := c.copyForSave()
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	after, err := cfg.fileForm(path)
-	if err != nil {
-		return err
-	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	synced := cfg.file != nil && cfg.file.path == path
+	if synced && err == nil && cfg.file.sum != sha256.Sum256(data) {
+		return cfg.refuseSave(data)
+	}
+	after, err := cfg.fileForm(path)
+	if err != nil {
 		return err
 	}
 	if len(data) != 0 {
@@ -4472,6 +4580,9 @@ func (c *Config) Save(path string) error {
 	// later directory fsync failed; callers must not roll back.
 	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
 		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	if synced {
+		cfg.file.sum = sha256.Sum256(data)
 	}
 	return nil
 }
@@ -4524,6 +4635,7 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,
 		SearchByMeaningOff:          cfg.SearchByMeaningOff,
+		SyncBudgetPerHour:           cfg.SyncBudgetPerHour,
 	}
 	if cfg.Embeddings != (embedconfig.Embedder{}) {
 		embeddings := cfg.Embeddings
@@ -4531,9 +4643,6 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 	}
 	if cfg.DefaultPlatformHost == defaultPlatformHost {
 		f.DefaultPlatformHost = ""
-	}
-	if cfg.SyncBudgetPerHour != defaultSyncBudgetPerHour {
-		f.SyncBudgetPerHour = cfg.SyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize != 0 && cfg.SSEBufferSize != defaultSSEBufferSize {
 		f.SSEBufferSize = cfg.SSEBufferSize
@@ -4621,9 +4730,6 @@ func (c *Config) copyForSave() Config {
 	}
 	if cfg.Activity.DefaultBranchMaxCommits == 0 {
 		cfg.Activity.DefaultBranchMaxCommits = defaultBranchActivityMaxCommits
-	}
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize == 0 {
 		cfg.SSEBufferSize = defaultSSEBufferSize

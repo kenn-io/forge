@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"strings"
-
 	"go.kenn.io/forge/internal/db"
 )
 
@@ -41,7 +39,7 @@ type GithubStateOutputBody struct {
 }
 
 // UpdateMembershipRequest adds and removes names on a set-valued item field
-// (labels, assignees). The server applies the change to the item's current
+// (labels, assignees, reviewers). The server applies the change to the item's current
 // set, so a client never restates, and cannot undo, names it did not mention.
 type UpdateMembershipRequest struct {
 	Add    []string `json:"add" required:"true" nullable:"false"`
@@ -49,7 +47,8 @@ type UpdateMembershipRequest struct {
 }
 
 // ApplyMembership returns current without the removed names and with the
-// added names appended, keeping current order. same decides name equality.
+// added names appended, keeping current order. same decides name equality. A
+// name comes back once even if current repeats it: two labels can share a name.
 func ApplyMembership(current []string, req UpdateMembershipRequest, same func(a, b string) bool) []string {
 	contains := func(names []string, name string) bool {
 		for _, candidate := range names {
@@ -59,15 +58,15 @@ func ApplyMembership(current []string, req UpdateMembershipRequest, same func(a,
 		}
 		return false
 	}
+	remove := TrimNames(req.Remove)
 	next := make([]string, 0, len(current)+len(req.Add))
 	for _, name := range current {
-		if !contains(req.Remove, name) {
+		if !contains(remove, name) && !contains(next, name) {
 			next = append(next, name)
 		}
 	}
-	for _, raw := range req.Add {
-		name := strings.TrimSpace(raw)
-		if name != "" && !contains(next, name) {
+	for _, name := range TrimNames(req.Add) {
+		if !contains(next, name) {
 			next = append(next, name)
 		}
 	}

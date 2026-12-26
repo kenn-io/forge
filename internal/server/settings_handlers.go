@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/fsname"
 )
 
 // buildLocalSettingsResponse builds the settings response from in-memory
@@ -38,7 +39,7 @@ func (s *Server) buildLocalSettingsResponse(
 	pinnedFilters := append([]config.PinnedFilter{}, s.cfg.PinnedFilters...)
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
-	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
+	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.SyncBudgetPerHour, Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
 	pullRequests := s.cfg.PullRequests
 	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues
@@ -199,7 +200,7 @@ func (s *Server) mutateRepoPresets(
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
 		s.cfgMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.cfg.RepoPresets = spokeapi.CloneRepoPresets(candidate.RepoPresets)
 	s.cfgMu.Unlock()
@@ -239,6 +240,9 @@ func (s *Server) connectProviderAccount(ctx context.Context, kind, host, owner, 
 		err = candidate.Save(s.cfgPath)
 	}
 	s.cfgMu.Unlock()
+	if unloaded, ok := errors.AsType[*config.UnloadedEditsError](err); ok {
+		return false, httpapi.SaveConfigProblem(unloaded)
+	}
 	if err != nil {
 		return false, httpapi.Internal("save provider settings")
 	}
@@ -595,12 +599,12 @@ func (s *Server) commitLocalSettings(
 		s.cfg.MCP = prevMCP
 		s.cfg.Roborev = prevRoborev
 		s.cfgMu.Unlock()
-		return httpapi.Internal("save config: " + err.Error())
+		return httpapi.SaveConfigProblem(err)
 	}
-	budgetRaised := s.cfg.SyncBudgetPerHour > prevSyncBudgetPerHour
+	budgetRaised := false
 	if s.syncer != nil {
 		s.syncer.SetAirplaneMode(s.cfg.AirplaneMode)
-		s.syncer.SetBudgetLimit(s.cfg.BudgetPerHour())
+		budgetRaised = s.syncer.SetBudgetLimit(s.cfg.BudgetPerHour)
 		s.syncer.SetBranchActivityLimits(
 			s.cfg.BranchActivityRetention(),
 			s.cfg.Activity.DefaultBranchMaxCommits,
@@ -621,7 +625,7 @@ func (s *Server) commitLocalSettings(
 	}
 	s.settingsapi.ApplyTmuxMouse(ctx)
 	s.syncevents.ReconcileGitHubNativeStackProjection(nativeStacksPrevious, nativeStacksEnabled)
-	if budgetRaised && s.syncer != nil {
+	if budgetRaised {
 		// A sync paused at the old ceiling reports that failure until its
 		// next pass; run one now so the raised ceiling takes visible effect.
 		s.syncer.TriggerRun(context.WithoutCancel(ctx))
@@ -753,7 +757,7 @@ func (s *Server) addConfiguredRepo(
 		s.cfg.Repos = s.cfg.Repos[:len(s.cfg.Repos)-1]
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	added := s.settingsapi.MergeTrackedRepos(expanded)
 	s.streamapi.ApplyWorkspaceConfigLocked()
@@ -908,7 +912,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 		return nil, err
 	}
 
-	worktreeBasePath := strings.TrimSpace(rawPath)
+	worktreeBasePath := strings.TrimSpace(fsname.UnquoteWindowsPath(strings.TrimSpace(rawPath)))
 	if worktreeBasePath != "" {
 		allowInsecureHTTP := s.clones != nil && s.clones.AllowsInsecureHTTP(
 			provider, targetRef.PlatformHostOrDefault(),
@@ -974,7 +978,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 	if err := s.cfg.Save(s.cfgPath); err != nil {
 		restore()
 		s.cfgMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.cfgMu.Unlock()
 

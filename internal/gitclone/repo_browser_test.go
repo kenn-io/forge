@@ -1459,6 +1459,61 @@ func TestRepoBrowserFileHistoryRequiresSelectedTreePath(t *testing.T) {
 	require.ErrorIs(err, ErrNotFound)
 }
 
+func TestRepoBrowserHistoryIgnoresLogFollow(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	initial := gitSHA(t, work, "HEAD")
+	manual := filepath.Join(work, "manual.md")
+	commit := func(message string) string {
+		commitTestRun(t, work, "git", "add", "--all")
+		commitTestRun(t, work, "git", "commit", "-m", message)
+		return gitSHA(t, work, "HEAD")
+	}
+
+	require.NoError(os.WriteFile(filepath.Join(work, "guide.md"), []byte("one\ntwo\nthree\n"), 0o644))
+	commit("add guide")
+	require.NoError(os.Rename(filepath.Join(work, "guide.md"), manual))
+	rename := commit("rename guide")
+	commitTestRun(t, work, "git", "checkout", "-b", "topic")
+	require.NoError(os.WriteFile(filepath.Join(work, "topic.txt"), []byte("topic\n"), 0o644))
+	commit("topic")
+	commitTestRun(t, work, "git", "checkout", "main")
+	commitTestRun(t, work, "git", "merge", "--no-ff", "--no-commit", "topic")
+	require.NoError(os.WriteFile(manual, []byte("one\ntwo\nthree\nfour\n"), 0o644))
+	merge := commit("merge that edits the manual")
+	commitTestRun(t, work, "git", "checkout", "-b", "abandoned")
+	require.NoError(os.WriteFile(filepath.Join(work, "README.md"), []byte("abandoned\n"), 0o644))
+	commit("edit that the next merge drops")
+	commitTestRun(t, work, "git", "checkout", "main")
+	commitTestRun(t, work, "git", "merge", "--strategy=ours", "-m", "drop the edit", "abandoned")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+	commitTestRun(t, clonePath, "git", "config", "log.follow", "true")
+	ref := repoBrowserMainRef(t, mgr, repo)
+
+	history, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "manual.md")
+	require.NoError(err)
+	var listed []string
+	for _, entry := range history {
+		listed = append(listed, entry.SHA)
+	}
+	assert.Equal([]string{merge, rename}, listed)
+	for _, entry := range history {
+		_, err := mgr.RepoBrowserCommitDetail(t.Context(), repo, ref, "manual.md", entry.SHA)
+		require.NoError(err, entry.Subject)
+	}
+
+	// Git applies log.follow to a log of one path only.
+	for name, want := range map[string]string{"manual.md": merge, "README.md": initial} {
+		changed, err := mgr.RepoBrowserLastChanged(t.Context(), repo, ref, []string{name})
+		require.NoError(err)
+		assert.Equal(want, changed[name].SHA, name)
+	}
+}
+
 func TestRepoBrowserCommitDetailRequiresSelectedFileHistory(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

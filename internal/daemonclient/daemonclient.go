@@ -33,6 +33,11 @@ func Discover(configPath string, timeout time.Duration) (Client, error) {
 	if err != nil {
 		return Client{}, fmt.Errorf("load config: %w", err)
 	}
+	return DiscoverConfig(cfg, timeout)
+}
+
+// DiscoverConfig discovers the daemon using an already loaded configuration.
+func DiscoverConfig(cfg *config.Config, timeout time.Duration) (Client, error) {
 	status, err := runtimelock.Read(cfg.DataDir)
 	if err != nil {
 		return Client{}, fmt.Errorf("read runtime status: %w", err)

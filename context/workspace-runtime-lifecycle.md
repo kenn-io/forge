@@ -111,9 +111,10 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
     without blocking. Active-time allowances exclude time blocked on
     permissions/elicitations. Steers never transfer turn ownership.
   - Chats that supported `loadSession` fail (`ErrACPCannotReload`) rather than
-    silently losing context (except never-prompted sessions). Supervised exited
-    chats stay recovery-pending until restored or stopped; taken-over chats
-    behave as user chats.
+    silently losing context (except never-prompted sessions).
+  - When an agent exits unexpectedly, keep
+    its chat parked with the exit reason, even under supervision. Restart a
+    supervised chat only if the agent can reload its session.
 
 ## Delete Ordering And Shutdown
 
@@ -123,12 +124,19 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   commits made during shutdown are refused the same way and leave
   `deletion_failed`, and a branch that moved is never deleted. Persist deletion
   intent before destructive work (`creating` -> `error`, `deleting` ->
-  `deletion_failed` on restart). Use conditional status transitions so pruning never overwrites
+  `deletion_failed` on restart). While a workspace is `deleting`, commit checks
+  for other workspaces treat it as gone, so a refused or failed deletion must
+  leave that status. Use conditional status transitions so pruning never overwrites
   `deleting`.
+- Dirty and commit checks cover the repository's other worktrees inside the
+  checkout, because its own `git status` omits those in ignored folders
+  (`internal/workspace/nested_worktrees.go`).
 - Deletion blocks new launches before preflight, stops runtimes only after
   preflight passes (or force skips it), clears activity reports/stop marks,
   and tears down worktree/DB only after runtimes stop. Publish confirmed absence
   before presenter teardown.
+- Delete removes the recorded branch only while the checkout has it out, because
+  its name can be reused (`manager.go::checkedOutRemovalBranches`).
 - T3 Code threads run outside the runtime manager but take its launch
   admission (`BeginLaunch`/`EndLaunch`). Deletion waits for admitted launches
   (`WaitLaunches`), then stops every recorded thread (T3 Code's Stop, then

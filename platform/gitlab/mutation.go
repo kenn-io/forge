@@ -382,6 +382,7 @@ func (c *Client) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	pid, normalizedRef, err := c.projectScopedArg(ctx, ref)
 	if err != nil {
@@ -449,8 +450,8 @@ func (c *Client) ApproveMergeRequest(
 		return platform.MergeRequestEvent{}, err
 	}
 
-	comment := strings.TrimSpace(body)
-	if expectedHeadSHA != "" && comment != "" {
+	hasComment := strings.TrimSpace(body) != ""
+	if expectedHeadSHA != "" && hasComment {
 		current, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
 		if err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request", err)
@@ -466,11 +467,11 @@ func (c *Client) ApproveMergeRequest(
 	}
 
 	notePosted := false
-	if comment != "" {
+	if hasComment {
 		if _, _, err := c.api.Notes.CreateMergeRequestNote(
 			pid,
 			int64(number),
-			&gitlab.CreateMergeRequestNoteOptions{Body: &comment},
+			&gitlab.CreateMergeRequestNoteOptions{Body: &body},
 			gitlab.WithContext(ctx),
 		); err != nil {
 			return platform.MergeRequestEvent{}, c.mapGitLabError("approve_merge_request_comment", err)
@@ -478,14 +479,7 @@ func (c *Client) ApproveMergeRequest(
 		notePosted = true
 	}
 
-	_, _, err = c.api.MergeRequestApprovals.ApproveMergeRequest(
-		pid,
-		int64(number),
-		&gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(expectedHeadSHA)},
-		gitlab.WithContext(ctx),
-	)
-	if err != nil {
-		mapped := mapGitLabMutationError(c.host, "approve_merge_request", expectedHeadSHA, err)
+	if mapped := c.approve(ctx, pid, number, expectedHeadSHA); mapped != nil {
 		if notePosted {
 			// The note side effect must survive problem mapping so the
 			// client knows a retry repeats the comment.
@@ -493,7 +487,7 @@ func (c *Client) ApproveMergeRequest(
 				platformErr.Hint = "the review comment was already posted; retrying will repeat it"
 			}
 			return platform.MergeRequestEvent{}, fmt.Errorf(
-				"review comment was posted but the approval failed; retrying will repeat the comment: %w",
+				"review comment was posted, then the approve request returned an error; retrying will repeat the comment: %w",
 				mapped,
 			)
 		}
@@ -502,6 +496,32 @@ func (c *Client) ApproveMergeRequest(
 
 	return platform.MergeRequestEvent{}, nil
 }
+
+func (c *Client) approve(ctx context.Context, pid any, number int, sha string) error {
+	_, _, err := c.api.MergeRequestApprovals.ApproveMergeRequest(
+		pid, int64(number), &gitlab.ApproveMergeRequestOptions{SHA: nonEmptyStringPtr(sha)}, gitlab.WithContext(ctx),
+	)
+	if err == nil {
+		return nil
+	}
+	if gitlab.StatusCode(err) == http.StatusUnauthorized {
+		approvals, _, lookupErr := c.api.MergeRequestApprovals.GetConfiguration(pid, int64(number), gitlab.WithContext(ctx))
+		if lookupErr == nil && approvals != nil && approvals.UserHasApproved {
+			return &platform.Error{
+				Code: platform.ErrCodeConflict, Provider: platform.KindGitLab, PlatformHost: c.host,
+				Err: alreadyApprovedError{},
+			}
+		}
+	}
+	return mapGitLabMutationError(c.host, "approve_merge_request", sha, err)
+}
+
+// alreadyApprovedError is a refusal GitLab reports only as a bare 401.
+type alreadyApprovedError struct{}
+
+func (e alreadyApprovedError) Error() string { return e.ProviderReason() }
+
+func (alreadyApprovedError) ProviderReason() string { return "you already approved this merge request" }
 
 func gitlabStateEvent(state string) (string, error) {
 	switch state {

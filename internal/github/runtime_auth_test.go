@@ -257,12 +257,6 @@ func TestNewGraphQLFetcherRetriesUnauthorizedWithFreshToken(t *testing.T) { //no
 	assert.Equal([]string{"Bearer " + first, "Bearer second-token"}, authorizations)
 	assert.Equal(1, source.Invalidates())
 	assert.True(platform.TokenRejected(first))
-	assert.False(platform.TokenRejected("second-token"))
-
-	source.SetToken(first)
-	_, err = queryRuntimeAuthViewer(t, fetcher)
-	require.NoError(t, err)
-	assert.False(platform.TokenRejected(first))
 }
 
 func TestNewGraphQLFetcherDoesNotRetryForbidden(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport

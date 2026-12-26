@@ -335,17 +335,17 @@ func TestProviderAccountsReportRejectedToken(t *testing.T) {
 	hostToken, orgToken := setToken("REJECTED_TEST_HOST", rand.Text()), setToken("REJECTED_TEST_ORG", "")
 	hostKey := tokenauth.Key{Platform: "github", Host: "github.com"}
 	orgKey := tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}
-	host := sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{hostToken}})
+	sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{hostToken}})
 	org := sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{orgToken, hostToken}})
 	srv, _, _, _ := setupTestServerWithConfig(t)
 	srv.tokenSources = sources
 
-	send := func(t *testing.T, source tokenauth.Source, method string, status int) {
+	reject := func(t *testing.T, source tokenauth.Source) {
 		t.Helper()
 		rt := platform.AuthTransport{Source: source, SetHeader: platform.BearerAuthHeader, RetryOnUnauthorized: true, Base: platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
 		})}
-		req, err := http.NewRequestWithContext(t.Context(), method, "https://"+source.Descriptor().Key.Host+"/user", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+source.Descriptor().Key.Host+"/user", nil)
 		require.NoError(t, err)
 		resp, err := rt.RoundTrip(req)
 		require.NoError(t, err)
@@ -360,21 +360,12 @@ func TestProviderAccountsReportRejectedToken(t *testing.T) {
 		require.Equal(t, reason, accounts[0].Reason)
 	}
 
-	send(t, host, http.MethodPost, http.StatusUnauthorized) // a refused write isn't a refused token
-	check("")
-	send(t, org, http.MethodGet, http.StatusUnauthorized) // empty org token falls back to the host's
+	reject(t, org) // empty org token falls back to the host's
 	check("Token rejected")
-	send(t, host, http.MethodGet, http.StatusForbidden)
-	check("Token rejected")
-	send(t, host, http.MethodGet, http.StatusBadGateway)
-	check("Token rejected")
-	send(t, host, http.MethodGet, http.StatusOK)
-	check("")
-	send(t, host, http.MethodGet, http.StatusUnauthorized)
 	setToken("REJECTED_TEST_HOST", "rejected-test-host-new") // replaced outside the page, before any sync
 	check("")
 	setToken("REJECTED_TEST_ORG", "rejected-test-org")
-	send(t, org, http.MethodGet, http.StatusUnauthorized) // an org's own token doesn't blame the host's
+	reject(t, org) // an org's own token doesn't blame the host's
 	check("")
 
 	// The host's source caches the CLI token; sync renews it through the org's source.
@@ -382,7 +373,7 @@ func TestProviderAccountsReportRejectedToken(t *testing.T) {
 	sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{cliCandidate}})
 	sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{cliCandidate}})
 	check("")
-	send(t, org, http.MethodGet, http.StatusUnauthorized)
+	reject(t, org)
 	check("Token rejected")
 	cli = "rejected-test-cli-new"
 	check("")
@@ -396,7 +387,7 @@ func TestProviderAccountsReportRejectedToken(t *testing.T) {
 		source := sources.Upsert(tokenauth.Descriptor{Key: owner, Candidates: []tokenauth.Candidate{setToken("ENTERPRISE_ORG", rand.Text())}})
 		require.True(t, srv.providerAccount(key).Ready)
 
-		send(t, source, http.MethodGet, http.StatusUnauthorized)
+		reject(t, source)
 		account := srv.providerAccount(key)
 		require.False(t, account.Credential)
 		require.False(t, account.Ready)

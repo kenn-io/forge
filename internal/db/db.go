@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite"
@@ -61,7 +64,71 @@ type scanner interface {
 // Open opens (or creates) a SQLite database at path, enables WAL mode, and
 // runs embedded schema migrations before returning database handles.
 func Open(path string) (*DB, error) {
+	if err := createDatabaseIfMissing(path); err != nil {
+		return nil, fmt.Errorf("create database: %w", err)
+	}
 	return open(path, true, connectionDSN)
+}
+
+// Run the migrations on a disposable database so only the finished file
+// needs a disk sync. A crash before publication leaves no partial database
+// for the next Open to recover.
+func createDatabaseIfMissing(path string) error {
+	// Leave symlinks (including dangling ones) and SQLite DSNs to SQLite.
+	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.Contains(path, "?") {
+		return nil
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".forge-init-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "forge.db")
+	d, err := OpenEphemeral(tmp)
+	if err != nil {
+		return err
+	}
+	// Only the main file will be linked. Checkpoint explicitly because
+	// SQLite's implicit checkpoint at close can fail silently.
+	var busy, frames, written int
+	err = d.rwQueryRowContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written)
+	if err := errors.Join(err, d.Close()); err != nil {
+		return err
+	}
+	if busy != 0 || written != frames {
+		return errors.New("incomplete checkpoint of new database")
+	}
+	f, err := os.OpenFile(tmp, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+
+	return publishDatabase(tmp, path)
+}
+
+func publishDatabase(tmp, path string) error {
+	// Never pair a new database with another database's recovery log.
+	// A concurrent creator may already have opened its own database.
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if _, err := os.Lstat(path + suffix); err == nil {
+			if _, err := os.Lstat(path); err == nil {
+				return nil
+			}
+			return fmt.Errorf("cannot create database beside existing %s", path+suffix)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	// Link never replaces a concurrent creator's file. If the filesystem
+	// doesn't support links, let SQLite create the database as usual.
+	_ = os.Link(tmp, path)
+	return nil
 }
 
 // OpenPreparedForTest opens a database file that was already initialized from

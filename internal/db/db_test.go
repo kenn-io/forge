@@ -1032,6 +1032,75 @@ func TestWorkflowCutoverNormalizesInvalidStatuses(t *testing.T) {
 	assert.Equal("new", orphaned)
 }
 
+func TestCreateDatabasePublishesCompleteSchema(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(createDatabaseIfMissing(path))
+	entries, err := os.ReadDir(dir)
+	require.NoError(err)
+	require.Len(entries, 1)
+	require.Equal("forge.db", entries[0].Name())
+
+	// Inspect the published file before Open can run any missing migrations.
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(raw.Close()) })
+	var version int
+	var dirty bool
+	require.NoError(raw.QueryRowContext(t.Context(), "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty))
+	latest, err := latestMigrationVersion()
+	require.NoError(err)
+	assert.Equal(t, latest, version)
+	assert.False(t, dirty)
+	var result string
+	require.NoError(raw.QueryRowContext(t.Context(), "PRAGMA integrity_check").Scan(&result))
+	assert.Equal(t, "ok", result)
+}
+
+func TestPublishDatabasePreservesConcurrentCreation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tmp := filepath.Join(dir, "staged.db")
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(t, os.WriteFile(tmp, []byte("staged"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("winner"), 0o600))
+	require.NoError(t, publishDatabase(tmp, path))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "winner", string(got))
+}
+
+func TestOpenRefusesOrphanWAL(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "forge.db")
+	require.NoError(t, os.WriteFile(path+"-wal", []byte("old log"), 0o600))
+	_, err := Open(path)
+	require.ErrorContains(t, err, path+"-wal")
+	assert.NoFileExists(t, path)
+	got, err := os.ReadFile(path + "-wal")
+	require.NoError(t, err)
+	assert.Equal(t, "old log", string(got))
+}
+
+func TestOpenFollowsDatabaseSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.db")
+	path := filepath.Join(dir, "forge.db")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	d, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	assert.FileExists(t, target)
+	got, err := os.Readlink(path)
+	require.NoError(t, err)
+	assert.Equal(t, target, got)
+}
+
 func TestOpenIdempotent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -17,6 +17,7 @@ import type {
   PublishResponse,
   PullResponse,
   SnippetRange as GeneratedSnippetRange,
+  UnpushedCommit,
 } from "../generated/models/index.js";
 
 // Generated OpenAPI schemas remain the wire authority. These aliases are
@@ -90,8 +91,9 @@ export type GitPublishChange = Omit<PublishChange, "status"> & {
   status: GitPublishChangeStatus;
 };
 
-export type GitChangesResponse = Omit<GeneratedGitChangesResponse, "changes"> & {
+export type GitChangesResponse = Omit<GeneratedGitChangesResponse, "changes" | "unpushed_commits"> & {
   changes: GitPublishChange[];
+  unpushed_commits: UnpushedCommit[];
 };
 
 export type GitPublishResponse = Omit<PublishResponse, "files"> & {

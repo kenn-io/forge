@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -2895,6 +2896,32 @@ func TestSessionBroadcastClosesSlowSubscriber(t *testing.T) {
 	_, subscribed := s.subscribers[ch]
 	s.mu.Unlock()
 	assert.False(subscribed)
+}
+
+func TestSessionBroadcastWarnsOncePerDroppedSubscriber(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	s := &session{
+		info:        SessionInfo{WorkspaceID: "ws-1", Key: "ws-1_shell", TargetKey: "plain_shell"},
+		subscribers: make(map[chan []byte]struct{}),
+	}
+	slow, _ := s.subscribe()
+	current, _ := s.subscribe()
+
+	for range cap(slow) + 5 {
+		s.broadcast([]byte("typed-secret"))
+		<-current
+	}
+	s.closeSubscribers()
+
+	assert := assert.New(t)
+	_, open := <-current
+	assert.False(open)
+	assert.Equal(1, strings.Count(logs.String(), "level=WARN"), logs.String())
+	assert.Contains(logs.String(), "workspace_id=ws-1 session_key=ws-1_shell target_key=plain_shell queued_chunks=64")
+	assert.NotContains(logs.String(), "typed-secret")
 }
 
 func TestSessionSubscribeReplaysBufferedOutput(t *testing.T) {

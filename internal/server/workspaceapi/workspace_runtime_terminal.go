@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -322,6 +324,8 @@ func bridgeRuntimeAttachment(
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Each says why its goroutine ended, and is set before its channel closes.
+	var inputErr, outputErr error
 	inputDone := make(chan struct{})
 	go func() {
 		defer close(inputDone)
@@ -329,6 +333,7 @@ func bridgeRuntimeAttachment(
 			typ, data, err := conn.Read(ctx)
 			if err != nil {
 				logWebsocketDebug("runtime terminal websocket read ended", "err", err)
+				inputErr = fmt.Errorf("read from client: %w", err)
 				return
 			}
 			switch typ {
@@ -338,17 +343,19 @@ func bridgeRuntimeAttachment(
 						"runtime terminal pty write ended",
 						"err", err,
 					)
+					inputErr = fmt.Errorf("write to terminal: %w", err)
 					return
 				}
 			case websocket.MessageText:
 				heartbeat, err := handleRuntimeTerminalControl(ctx, attachment, data)
 				if err != nil {
-					slog.Warn("runtime terminal control failed", "err", err)
+					inputErr = fmt.Errorf("terminal control: %w", err)
 					return
 				}
 				if heartbeat {
 					if err := terminalwebsocket.WriteHeartbeat(ctx, conn); err != nil {
 						logWebsocketDebug("runtime terminal heartbeat write ended", "err", err)
+						inputErr = fmt.Errorf("send heartbeat: %w", err)
 						return
 					}
 				}
@@ -377,13 +384,25 @@ func bridgeRuntimeAttachment(
 						"runtime terminal websocket write ended",
 						"err", err,
 					)
+					outputErr = fmt.Errorf("write to client: %w", err)
 					return
 				}
 			case <-ctx.Done():
+				outputErr = ctx.Err()
 				return
 			}
 		}
 	}()
+
+	logDisconnect := func(err error) {
+		info := attachment.Info()
+		terminalwebsocket.LogDisconnect(
+			ctx, "runtime terminal disconnected", err,
+			"workspace_id", info.WorkspaceID,
+			"session_key", info.Key,
+			"target_key", info.TargetKey,
+		)
+	}
 
 	select {
 	case <-attachment.Done:
@@ -403,10 +422,13 @@ func bridgeRuntimeAttachment(
 		recoverableDetach := attachment.RecoverableDetach()
 		if !recoverableDetach {
 			writeRuntimeExit(conn, attachment.Info())
+		} else {
+			logDisconnect(terminalwebsocket.ErrDetached)
 		}
 		cancel()
 		return !recoverableDetach
 	case <-inputDone:
+		logDisconnect(inputErr)
 		cancel()
 		return false
 	case <-outputDone:
@@ -438,12 +460,28 @@ func bridgeRuntimeAttachment(
 		// time and the frame never reaches the client.
 		closed := attachment.SessionOutputClosed()
 		exited := closed && !attachment.RecoverableDetach()
-		if exited {
+		switch {
+		case exited:
 			writeRuntimeExit(conn, attachment.Info())
+		case errors.Is(outputErr, net.ErrClosed):
+			// The read side closed the socket, so it knows why.
+			select {
+			case <-inputDone:
+				logDisconnect(inputErr)
+			case <-ctx.Done():
+				logDisconnect(ctx.Err())
+			}
+		case outputErr != nil:
+			logDisconnect(outputErr)
+		case closed:
+			logDisconnect(terminalwebsocket.ErrDetached)
+		default:
+			logDisconnect(errors.New("output subscriber dropped while the session is running"))
 		}
 		cancel()
 		return exited
 	case <-ctx.Done():
+		logDisconnect(ctx.Err())
 		return false
 	}
 }

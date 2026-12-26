@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -145,7 +146,7 @@ func (h *Handler) ServeHTTP(
 			return
 		}
 		endAttachSpan()
-		serveRexTerminal(ctx, conn, shell, geometry, r.URL.Query().Get("resize_active") != "0", func() {
+		serveRexTerminal(ctx, conn, id, shell, geometry, r.URL.Query().Get("resize_active") != "0", func() {
 			if h.Typed != nil {
 				h.Typed(id)
 			}
@@ -171,7 +172,7 @@ func (h *Handler) ServeHTTP(
 		// Setup is complete; end the span before the long-lived bridge
 		// loop so terminal.attach stays bounded to the attach phase.
 		endAttachSpan()
-		exited := bridgePtyOwnerAttachment(ctx, conn, attachment, func() {
+		exited := bridgePtyOwnerAttachment(ctx, conn, id, attachment, func() {
 			if h.Typed != nil {
 				h.Typed(ws.ID)
 			}
@@ -276,35 +277,20 @@ func (h *Handler) ServeHTTP(
 	endAttachSpan()
 
 	var wg sync.WaitGroup
-	wg.Add(2)
 
 	// Cancel context when either bridge goroutine exits.
 	// This unblocks cmd.Wait below if the browser disconnects.
-	bridgeDone := make(chan struct{})
+	bridgeDone := make(chan error, 2)
 
 	// PTY -> WebSocket
-	go func() {
-		defer wg.Done()
-		defer func() {
-			select {
-			case bridgeDone <- struct{}{}:
-			default:
-			}
-		}()
-		ptyToWS(ctx, ptmx, conn)
-	}()
+	wg.Go(func() { bridgeDone <- ptyToWS(ctx, ptmx, conn) })
 
 	// WebSocket -> PTY
-	go func() {
-		defer wg.Done()
-		defer func() {
-			select {
-			case bridgeDone <- struct{}{}:
-			default:
-			}
-		}()
-		wsToPTY(ctx, ptmx, conn)
-	}()
+	var inputErr error // read only after wg.Wait
+	wg.Go(func() {
+		inputErr = wsToPTY(ctx, ptmx, conn)
+		bridgeDone <- inputErr
+	})
 
 	// Wait for tmux exit OR bridge disconnect (whichever first).
 	cmdDone := make(chan int, 1)
@@ -313,6 +299,7 @@ func (h *Handler) ServeHTTP(
 	}()
 
 	var exitCode int
+	var bridgeErr error // stays nil when the terminal process ended
 	select {
 	case exitCode = <-cmdDone:
 		// tmux exited normally.
@@ -321,7 +308,7 @@ func (h *Handler) ServeHTTP(
 			"workspace_id", id,
 			"exit_code", exitCode,
 		)
-	case <-bridgeDone:
+	case bridgeErr = <-bridgeDone:
 		// Browser disconnected. Cancel context to kill tmux attach.
 		logWebsocketDebug(
 			"workspace terminal bridge disconnected",
@@ -349,6 +336,16 @@ func (h *Handler) ServeHTTP(
 	writeCancel()
 	cancel()
 	wg.Wait()
+	if errors.Is(bridgeErr, net.ErrClosed) {
+		// The read side closed the socket, so it knows why.
+		bridgeErr = inputErr
+	}
+	if bridgeErr != nil {
+		terminalwebsocket.LogDisconnect(
+			r.Context(), "workspace terminal disconnected", bridgeErr,
+			"workspace_id", id, "terminal_backend", "tmux",
+		)
+	}
 	conn.Close(websocket.StatusNormalClosure, "session ended")
 	logWebsocketDebug(
 		"workspace terminal websocket closed",
@@ -371,6 +368,7 @@ func tmuxAttachCommand(prefix []string, session string) []string {
 func bridgePtyOwnerAttachment(
 	ctx context.Context,
 	conn *websocket.Conn,
+	workspaceID string,
 	attachment *ptyowner.Attachment,
 	onInput func(),
 ) bool {
@@ -379,12 +377,15 @@ func bridgePtyOwnerAttachment(
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Each says why its goroutine ended, and is set before its channel closes.
+	var inputErr, outputErr error
 	inputDone := make(chan struct{})
 	go func() {
 		defer close(inputDone)
 		for {
 			typ, data, err := conn.Read(ctx)
 			if err != nil {
+				inputErr = fmt.Errorf("read from client: %w", err)
 				return
 			}
 			switch typ {
@@ -393,6 +394,7 @@ func bridgePtyOwnerAttachment(
 					onInput()
 				}
 				if err := attachment.Write(data); err != nil {
+					inputErr = fmt.Errorf("write to terminal: %w", err)
 					return
 				}
 			case websocket.MessageText:
@@ -404,6 +406,7 @@ func bridgePtyOwnerAttachment(
 				if msg.Type == "heartbeat" {
 					if err := terminalwebsocket.WriteHeartbeat(ctx, conn); err != nil {
 						logWebsocketDebug("pty owner terminal heartbeat write ended", "err", err)
+						inputErr = fmt.Errorf("send heartbeat: %w", err)
 						return
 					}
 					continue
@@ -432,39 +435,67 @@ func bridgePtyOwnerAttachment(
 				if err := conn.Write(
 					ctx, websocket.MessageBinary, data,
 				); err != nil {
+					outputErr = fmt.Errorf("write to client: %w", err)
 					return
 				}
 			case <-ctx.Done():
+				outputErr = ctx.Err()
 				return
 			}
 		}
 	}()
+
+	logDisconnect := func(err error) {
+		terminalwebsocket.LogDisconnect(
+			ctx, "workspace terminal disconnected", err,
+			"workspace_id", workspaceID, "terminal_backend", "ptyowner",
+		)
+	}
+	// finish runs after attachment.Done, which also closes on a lost stream.
+	finish := func() {
+		if _, exited := attachment.ExitStatus(); !exited {
+			logDisconnect(attachment.Err())
+		}
+		cancel()
+		writeTerminalExit(conn, attachment.ExitCode())
+	}
 
 	select {
 	case <-attachment.Done:
 		select {
 		case <-outputDone:
 		case <-time.After(2 * time.Second):
+			logDisconnect(errors.New("client did not take the final output in time"))
 			cancel()
 			return false
 		}
-		cancel()
-		writeTerminalExit(conn, attachment.ExitCode())
+		finish()
 		return true
 	case <-inputDone:
+		logDisconnect(inputErr)
 		cancel()
 		return false
 	case <-outputDone:
 		select {
 		case <-attachment.Done:
-			cancel()
-			writeTerminalExit(conn, attachment.ExitCode())
+			finish()
 			return true
 		case <-time.After(100 * time.Millisecond):
+			if errors.Is(outputErr, net.ErrClosed) {
+				// The read side closed the socket, so it knows why.
+				select {
+				case <-inputDone:
+					outputErr = inputErr
+				case <-ctx.Done():
+					outputErr = ctx.Err()
+				}
+			}
+			logDisconnect(outputErr)
 			cancel()
 			return false
 		}
 	case <-ctx.Done():
+		logDisconnect(ctx.Err())
 		return false
 	}
 }

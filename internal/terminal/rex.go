@@ -3,6 +3,8 @@ package terminal
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/coder/websocket"
@@ -26,9 +28,9 @@ func (o rexOutput) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func serveRexTerminal(parent context.Context, conn *websocket.Conn, target *db.WorkspaceRexShell, geometry ptysize.Geometry, active bool, typed func()) {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+func serveRexTerminal(parent context.Context, conn *websocket.Conn, workspaceID string, target *db.WorkspaceRexShell, geometry ptysize.Geometry, active bool, typed func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
 	defer func() { _ = conn.CloseNow() }()
 	input := make(chan []byte)
 	sizes := make(chan rex.Size)
@@ -36,11 +38,11 @@ func serveRexTerminal(parent context.Context, conn *websocket.Conn, target *db.W
 		geometry = ptysize.Geometry{}
 	}
 	go func() {
-		defer cancel()
 		defer close(input)
 		for {
 			kind, b, err := conn.Read(ctx)
 			if err != nil {
+				cancel(fmt.Errorf("read from client: %w", err))
 				return
 			}
 			if kind == websocket.MessageBinary {
@@ -65,7 +67,8 @@ func serveRexTerminal(parent context.Context, conn *websocket.Conn, target *db.W
 			case "resize_active":
 				active = msg.Active
 			case "heartbeat":
-				if terminalwebsocket.WriteHeartbeat(ctx, conn) != nil {
+				if err := terminalwebsocket.WriteHeartbeat(ctx, conn); err != nil {
+					cancel(fmt.Errorf("send heartbeat: %w", err))
 					return
 				}
 			case "resize", "claim_resize":
@@ -96,5 +99,14 @@ func serveRexTerminal(parent context.Context, conn *websocket.Conn, target *db.W
 	if exit != nil {
 		writeTerminalExit(conn, *exit)
 		conn.Close(websocket.StatusNormalClosure, "session ended")
+		return
 	}
+	cause := context.Cause(ctx)
+	if cause == nil {
+		cause = errors.New("stream ended without an exit status")
+	}
+	terminalwebsocket.LogDisconnect(
+		parent, "workspace terminal disconnected", cause,
+		"workspace_id", workspaceID, "terminal_backend", "rex",
+	)
 }

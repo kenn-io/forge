@@ -2725,10 +2725,9 @@ func (s *session) closePTYAfterPostExitDrainDeadline() {
 
 func (s *session) broadcast(data []byte) {
 	chunk := slices.Clone(data)
+	var droppedQueues []int // queued chunks of each dropped subscriber
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	s.inputModes.Observe(chunk)
 	s.appendReplayOutputLocked(chunk)
 	replayReady := len(s.terminalSequenceTail) == 0
@@ -2737,6 +2736,7 @@ func (s *session) broadcast(data []byte) {
 		select {
 		case ch <- chunk:
 		default:
+			droppedQueues = append(droppedQueues, len(ch))
 			delete(s.subscribers, ch)
 			delete(s.replayBoundarySubscribers, ch)
 			close(ch)
@@ -2752,10 +2752,26 @@ func (s *session) broadcast(data []byte) {
 		case ch <- nil:
 			delete(s.replayBoundarySubscribers, ch)
 		default:
+			droppedQueues = append(droppedQueues, len(ch))
 			delete(s.subscribers, ch)
 			delete(s.replayBoundarySubscribers, ch)
 			close(ch)
 		}
+	}
+	var info SessionInfo
+	if len(droppedQueues) > 0 {
+		info = s.info
+	}
+	s.mu.Unlock()
+
+	for _, queued := range droppedQueues {
+		slog.Warn(
+			"runtime terminal subscriber dropped: output queue full",
+			"workspace_id", info.WorkspaceID,
+			"session_key", info.Key,
+			"target_key", info.TargetKey,
+			"queued_chunks", queued,
+		)
 	}
 }
 

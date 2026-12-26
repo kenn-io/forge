@@ -34,48 +34,46 @@ func (s *sequenceSource) Invalidate(token string) {
 }
 
 func TestAuthTransportReadsTokenEachRequest(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	src := &sequenceSource{tokens: []string{"first", "second"}}
+	const token = "rejection-test-token"
+	src := &sequenceSource{tokens: []string{"first", token}}
 	var auth []string
+	var status int
 	rt := platform.AuthTransport{
-		Source: src,
+		Source:    src,
+		SetHeader: platform.BearerAuthHeader,
 		Base: platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			auth = append(auth, req.Header.Get("Authorization"))
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader("{}")),
-				Header:     make(http.Header),
-				Request:    req,
-			}, nil
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
 		}),
-		SetHeader: platform.BearerAuthHeader,
+	}
+	send := func(method string, code int) {
+		t.Helper()
+		status = code
+		req, err := http.NewRequestWithContext(t.Context(), method, "https://api.example.test", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
 	}
 
-	req, err := http.NewRequestWithContext(
-		t.Context(), http.MethodGet, "https://api.example.test", nil,
-	)
-	require.NoError(err)
-	resp, err := rt.RoundTrip(req)
-	if resp != nil {
-		t.Cleanup(func() {
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
-			}
-		})
-	}
-	require.NoError(err)
-	resp, err = rt.RoundTrip(req)
-	if resp != nil {
-		t.Cleanup(func() {
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
-			}
-		})
-	}
-	require.NoError(err)
+	send(http.MethodGet, http.StatusOK)
+	send(http.MethodGet, http.StatusOK)
+	assert.Equal(t, []string{"Bearer first", "Bearer " + token}, auth)
 
-	assert.Equal([]string{"Bearer first", "Bearer second"}, auth)
+	send(http.MethodPost, http.StatusUnauthorized)
+	assert.False(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusUnauthorized)
+	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusForbidden)
+	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusFound)
+	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusNotModified)
+	assert.False(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusUnauthorized)
+	assert.True(t, platform.TokenRejected(token))
+	send(http.MethodGet, http.StatusOK)
+	assert.False(t, platform.TokenRejected(token))
 }
 
 func TestRetryOnUnauthorizedInvalidatesAndRetriesOnce(t *testing.T) {

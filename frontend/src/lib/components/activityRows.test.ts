@@ -3,6 +3,7 @@ import type { ActivityItem } from "../api/types.js";
 import { collapseActivityRuns, isCollapsedActivityRow } from "./activityRows.js";
 import { activityBranchKey, activityItemKey, activityRepoKey } from "./activityRows.js";
 import { activitySubjectState, isClosedOrMergedActivity } from "./activityRows.js";
+import { stepActivityRow } from "./activityRows.js";
 
 function item(id: string, activity_type: string, author: string): ActivityItem {
   return {
@@ -321,5 +322,39 @@ describe("activitySubjectState / isClosedOrMergedActivity", () => {
     // item_state, so it is treated as not closed/merged.
     expect(isClosedOrMergedActivity(notification({ subject_state: "" }))).toBe(false);
     expect(activitySubjectState(withoutSubjectState(notification({})))).toBe("unread");
+  });
+});
+
+describe("stepActivityRow", () => {
+  const rows =
+    (...keys: string[]) =>
+    (selected: string) =>
+      keys.map((key) => ({ key, selected: selected !== "" && key.startsWith(selected), open: () => {} }));
+
+  it("starts at the top when nothing has been open", () => {
+    expect(stepActivityRow(rows("a", "b")(""), undefined, 1)).toBe(0);
+    expect(stepActivityRow(rows("a", "b")(""), undefined, -1)).toBe(0);
+    expect(stepActivityRow([], undefined, 1)).toBe(-1);
+  });
+
+  it("stops at both ends", () => {
+    expect(stepActivityRow(rows("a", "b")("b"), undefined, 1)).toBe(-1);
+    expect(stepActivityRow(rows("a", "b")("a"), undefined, -1)).toBe(-1);
+  });
+
+  it("moves on from a later repeat of the open item, passing adjacent repeats", () => {
+    const flat = rows("a1", "b1", "a2", "a3", "c1");
+    expect(stepActivityRow(flat("a"), { key: "a2", index: 2 }, 1)).toBe(4);
+    expect(stepActivityRow(flat("a"), { key: "a3", index: 3 }, -1)).toBe(1);
+  });
+
+  it("resumes beside the last open row once the detail is closed", () => {
+    expect(stepActivityRow(rows("a", "b", "c")(""), { key: "b", index: 1 }, 1)).toBe(2);
+  });
+
+  it("keeps its place when the open item leaves the list", () => {
+    // "b" was second and is gone, so "c" is next and "a" is previous.
+    expect(stepActivityRow(rows("a", "c")(""), { key: "b", index: 1 }, 1)).toBe(1);
+    expect(stepActivityRow(rows("a", "c")(""), { key: "b", index: 1 }, -1)).toBe(0);
   });
 });

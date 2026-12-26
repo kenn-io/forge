@@ -20,6 +20,7 @@ const SCOPE_SPECIFICITY: Record<Action["scope"], number> = {
   "view-pulls": 20,
   "view-issues": 20,
   "view-worklists": 20,
+  "view-activity": 20,
   global: 10,
 };
 

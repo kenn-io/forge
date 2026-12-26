@@ -590,8 +590,21 @@ function rememberWorkspaceRoute(): void {
   }
 }
 
-// Seed the cache when the app loads directly on a workspace URL.
-rememberWorkspaceRoute();
+// Same contract as lastActivityRoute, for the Docs tab.
+let lastDocsRoute = "/docs";
+
+export function getLastDocsRoute(): string {
+  return lastDocsRoute;
+}
+
+function rememberModeRoutes(): void {
+  rememberWorkspaceRoute();
+  const currentPath = currentLocationPath();
+  if (route.page === "docs" && parseRoute(currentPath).page === "docs") lastDocsRoute = stripBase(currentPath);
+}
+
+// Seed the caches when the app loads directly on such a URL.
+rememberModeRoutes();
 
 function nativeHistoryState(data: unknown, url?: string | URL | null): unknown {
   if (!window.ReactNativeWebView) return data;
@@ -619,7 +632,7 @@ if (typeof window !== "undefined") {
     originalReplaceState(nativeHistoryState(data, url), unused, url);
     if (window.location.href !== before) urlChangeCount += 1;
     rememberActivityRoute();
-    rememberWorkspaceRoute();
+    rememberModeRoutes();
   }) as History["replaceState"];
   if (window.ReactNativeWebView) history.replaceState(history.state, "", window.location.href);
 }
@@ -648,7 +661,7 @@ export function isPlainPrimaryClick(event: MouseEvent): boolean {
 export function navigate(path: string, state?: Record<string, unknown>): void {
   // route still reflects the page being left; capture its live URL first.
   rememberActivityRoute();
-  rememberWorkspaceRoute();
+  rememberModeRoutes();
   const fullPath = basePrefix + path;
   urlChangeCount += 1;
   history.pushState(nativeHistoryState(state ?? null, fullPath), "", fullPath);
@@ -658,7 +671,7 @@ export function navigate(path: string, state?: Record<string, unknown>): void {
   // Back/Forward skips navigate(), and the popstate handler only
   // remembers the route it lands on — a terminal visit exited that way
   // would otherwise never enter route memory.
-  rememberWorkspaceRoute();
+  rememberModeRoutes();
 }
 
 function emptyToNull(value: string | null): string | null {
@@ -712,7 +725,7 @@ export function replaceUrl(path: string, state?: Record<string, unknown>): void 
   history.replaceState(state ?? null, "", fullPath);
   route = parseRoute(fullPath);
   rememberActivityRoute();
-  rememberWorkspaceRoute();
+  rememberModeRoutes();
 }
 
 // Listen for browser back/forward.
@@ -732,7 +745,7 @@ if (typeof window !== "undefined") {
     route = parseRoute(currentLocationPath());
     restoreMissingActivityFilters();
     rememberActivityRoute();
-    rememberWorkspaceRoute();
+    rememberModeRoutes();
   });
 }
 

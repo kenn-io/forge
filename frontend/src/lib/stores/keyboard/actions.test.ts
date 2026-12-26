@@ -7,6 +7,7 @@ import { defaultActions, setStoreInstances } from "./actions.js";
 import { navigate } from "../router.svelte.ts";
 import {
   getInlineWorkspaceController,
+  publishHostedRepo,
   publishHostedSessions,
   registerWorkspaceLauncher,
   resetWorkspaceHostForTest,
@@ -385,6 +386,44 @@ describe("defaultActions", () => {
 
     action.handler(issueContext);
     expect(locationPath()).toBe("/repo/browser?provider=forgejo&platform_host=code.example.com&repo_path=team%2Fdocs");
+  });
+});
+
+describe("repository source on a workspace page", () => {
+  afterEach(() => resetWorkspaceHostForTest());
+
+  function workspaceContext(workspaceId: string, hostKey?: string): Context {
+    return ctx("terminal", {
+      selectedPR: staleSelected,
+      selectedIssue: staleSelected,
+      route: { page: "terminal", workspaceId, ...(hostKey ? { hostKey } : {}) },
+    });
+  }
+
+  it.each([
+    ["github", "github.com", "acme", "widgets", undefined],
+    ["gitlab", "gitlab.example.com", "group/sub", "widgets", undefined],
+    ["forgejo", "code.example.com", "acme", "widgets", "builder"],
+    ["gitea", "git.example.com", "acme", "widgets", undefined],
+    ["bitbucket", "bitbucket.example.com", "EX", "widgets", undefined],
+  ])("opens the %s repository of the open workspace only", (provider, platformHost, owner, name, hostKey) => {
+    const action = command("repo.browser.open");
+    const repoPath = `${owner}/${name}`;
+    publishHostedRepo({
+      key: { workspaceId: "ws-1", hostKey },
+      repo: { provider, platformHost, owner, name, repoPath },
+    });
+
+    expect(action.when(workspaceContext("ws-2", hostKey))).toBe(false);
+    expect(action.when(workspaceContext("ws-1", "other-machine"))).toBe(false);
+    expect(action.when(ctx("workspaces"))).toBe(false);
+
+    const context = workspaceContext("ws-1", hostKey);
+    expect(action.when(context)).toBe(true);
+    action.handler(context);
+    expect(locationPath()).toBe(
+      `/repo/browser?provider=${provider}&platform_host=${platformHost}&repo_path=${encodeURIComponent(repoPath)}`,
+    );
   });
 });
 

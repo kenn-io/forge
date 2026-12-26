@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/platform"
 )
 
 func setupSyncBudgetTestServer(t *testing.T) (*server.Server, string) {
@@ -33,7 +34,7 @@ func setupSyncBudgetTestServer(t *testing.T) (*server.Server, string) {
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}},
 		database, nil, nil, time.Minute, nil,
 		map[string]*ghclient.SyncBudget{
-			"github.com": ghclient.NewSyncBudgetWithEssentialReserve(cfg.BudgetPerHour()),
+			"github.com": ghclient.NewSyncBudgetWithEssentialReserve(cfg.BudgetPerHour(platform.KindGitHub)),
 		},
 	)
 	t.Cleanup(syncer.Stop)
@@ -66,12 +67,25 @@ func TestSyncBudgetSettingAppliesToLiveCeilingAndPersists(t *testing.T) {
 
 	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings", nil)
 	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
-	var initial spokeapi.SettingsResponse
+	var initial struct {
+		Sync map[string]any `json:"sync"`
+	}
 	require.NoError(json.NewDecoder(rr.Body).Decode(&initial))
-	assert.Equal(500, initial.Sync.BudgetPerHour)
-	assert.Equal(500, liveSyncCeiling(t, srv).Limit)
+	assert.Contains(initial.Sync, "interval")
+	assert.NotContains(initial.Sync, "budget_per_hour", "no limit is set, so each provider has its default")
+	assert.Equal(2500, liveSyncCeiling(t, srv).Limit)
 
-	budget := 3000
+	// Setting GitHub's default on purpose is a limit for every provider.
+	budget := 2500
+	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+		Sync: &spokeapi.SyncSettingsUpdate{BudgetPerHour: &budget},
+	})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	persisted, err := config.Load(cfgPath)
+	require.NoError(err)
+	assert.Equal(2500, persisted.BudgetPerHour(platform.KindGitLab))
+
+	budget = 3000
 	rr = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
 		Sync: &spokeapi.SyncSettingsUpdate{BudgetPerHour: &budget},
 	})
@@ -83,9 +97,9 @@ func TestSyncBudgetSettingAppliesToLiveCeilingAndPersists(t *testing.T) {
 	ceiling := liveSyncCeiling(t, srv)
 	assert.Equal(3000, ceiling.Limit, "the running budget must not wait for a restart")
 	assert.Equal(2700, ceiling.BackgroundLimit)
-	persisted, err := config.Load(cfgPath)
+	persisted, err = config.Load(cfgPath)
 	require.NoError(err)
-	assert.Equal(3000, persisted.BudgetPerHour())
+	assert.Equal(3000, persisted.BudgetPerHour(platform.KindGitHub))
 }
 
 func TestSyncBudgetSettingRejectsOutOfRangeValues(t *testing.T) {
@@ -104,8 +118,8 @@ func TestSyncBudgetSettingRejectsOutOfRangeValues(t *testing.T) {
 		require.Equal(http.StatusUnprocessableEntity, rr.Code, rr.Body.String())
 	}
 
-	assert.Equal(500, liveSyncCeiling(t, srv).Limit)
+	assert.Equal(2500, liveSyncCeiling(t, srv).Limit)
 	persisted, err := config.Load(cfgPath)
 	require.NoError(err)
-	assert.Equal(500, persisted.BudgetPerHour())
+	assert.Equal(2500, persisted.BudgetPerHour(platform.KindGitHub))
 }

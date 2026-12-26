@@ -242,24 +242,38 @@ func (q SearchQuery) Matches(fields ...string) bool {
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
 }
 
+// HasHashDigit reports whether term contains '#' followed by an ASCII digit,
+// indicating a possible repository-qualified item reference such as "repo#12".
+func HasHashDigit(term string) bool {
+	for i := 0; i+1 < len(term); i++ {
+		if term[i] == '#' && term[i+1] >= '0' && term[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 // likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // sqlCondition ANDs termCondition once per term, wrapping excluded terms in
 // NOT COALESCE(..., 0) so NULL columns never hide rows from a negated search.
-// termCondition must pass argsPerTerm expressions in all to contains.
-func (q SearchQuery) sqlCondition(termCondition func(contains textContains) string, argsPerTerm int) (string, []any) {
+// Each expression passed to contains binds the term's search value.
+func (q SearchQuery) sqlCondition(termCondition func(term string, contains textContains) string) (string, []any) {
 	if q.Empty() {
 		return "", nil
 	}
 	conds := make([]string, 0, len(q.Include)+len(q.Exclude))
-	args := make([]any, 0, (len(q.Include)+len(q.Exclude))*argsPerTerm)
+	var args []any
 	conditionFor := func(term string) string {
-		contains, value := searchTermSQL(term)
-		for range argsPerTerm {
-			args = append(args, value)
+		rawContains, value := searchTermSQL(term)
+		contains := func(exprs ...string) string {
+			for range exprs {
+				args = append(args, value)
+			}
+			return rawContains(exprs...)
 		}
-		return termCondition(contains)
+		return termCondition(term, contains)
 	}
 	for _, term := range q.Include {
 		conds = append(conds, "("+conditionFor(term)+")")

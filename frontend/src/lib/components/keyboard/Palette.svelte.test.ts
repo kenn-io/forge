@@ -1229,10 +1229,27 @@ describe("Palette", () => {
     const onOpenItem = vi.fn();
     render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
-    await fireEvent.click(await screen.findByText("old/tools #7"));
+    const group = (await screen.findByText("Recently used")).closest<HTMLElement>(".palette-group")!;
+    await fireEvent.click(within(group).getByText("acme/widgets #7"));
     const renamed = { ...ref, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
     expect(onOpenItem).toHaveBeenCalledWith(renamed);
     expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([expect.objectContaining({ ref: renamed })]);
+  });
+
+  it("shows and saves a closed draft as closed when selected from search", async () => {
+    const pull = { ...mockPullFixture(42), Title: "Retired feature", State: "closed", IsDraft: true };
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: async () => [pull] as unknown as PullRequest[] },
+      IssuesService: { listIssues: async () => [] },
+    });
+    render(Palette, { props: { client } });
+    openPalette();
+    const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "Retired" } });
+    const row = await screen.findByRole("option", { name: /Retired feature/ });
+    expect.soft(row.textContent).toMatch(/closed/i);
+    await fireEvent.click(row);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items[0].state).toBe("closed");
   });
 
   it("copies the renamed pull route when Bitbucket has no self link and refresh is pending", async () => {
@@ -1251,7 +1268,18 @@ describe("Palette", () => {
       number: pull.Number,
     };
     const recent = { kind: "pr", ref, lastSelectedAt: new Date().toISOString() };
-    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent] }));
+    const mirror = {
+      ...recent,
+      ref: {
+        ...ref,
+        provider: "gitlab",
+        platformHost: "gitlab.example.com",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+      },
+    };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [recent, mirror] }));
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls: () => new Promise<PullRequest[]>(() => {}) },
     });
@@ -1262,6 +1290,7 @@ describe("Palette", () => {
     render(Palette, { props: { client }, context: new Map([[STORES_KEY, stores]]) });
     openPalette();
     const input = await screen.findByRole("textbox", { name: "Search command palette" });
+    expect(screen.getByRole("option", { name: /gitlab.*acme\/widgets #42/ })).toBeTruthy();
     await fireEvent.keyDown(input, { key: "c", metaKey: true });
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("acme/widgets"));
   });

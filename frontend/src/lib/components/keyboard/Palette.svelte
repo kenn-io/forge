@@ -701,14 +701,14 @@
           item.kind === "pr"
             ? {
                 kind: "recent-pr",
-                ref: item.ref,
+                ref: recentRef(item.ref, loadedItemFor(item)),
                 lastSelectedAt: item.lastSelectedAt,
                 ...(item.title !== undefined ? { title: item.title } : {}),
                 ...(item.state !== undefined ? { state: item.state } : {}),
               }
             : {
                 kind: "recent-issue",
-                ref: item.ref,
+                ref: recentRef(item.ref, loadedItemFor(item)),
                 lastSelectedAt: item.lastSelectedAt,
                 ...(item.title !== undefined ? { title: item.title } : {}),
                 ...(item.state !== undefined ? { state: item.state } : {}),
@@ -987,7 +987,7 @@
     return rows.find((item) => refMatchesItem(ref, item));
   }
 
-  function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
+  function loadedItemFor(recent: { ref: RoutedItemRef }): PullRequest | Issue | undefined {
     return findRecentItem(recent.ref, refreshed) ?? findRecentItem(recent.ref, localItems);
   }
 
@@ -1055,7 +1055,7 @@
         const loaded = loadedItemFor(result);
         if (loaded?.URL) return loaded.URL;
         return typeof window !== "undefined"
-          ? new URL(withBasePath(routeForItem(recentRef(result.ref, loaded))), window.location.origin).toString()
+          ? new URL(withBasePath(routeForItem(result.ref)), window.location.origin).toString()
           : null;
       }
       case "repo":
@@ -1109,7 +1109,7 @@
       };
       writeRecent("pr", ref, {
         title: pr.Title,
-        state: (pr.IsDraft ? "draft" : pr.State).toLowerCase(),
+        state: recentItemState(pr),
       });
       closePalette();
       openItem(ref, secondary);
@@ -1167,13 +1167,12 @@
       else navigate(href);
       return;
     }
-    const ref = recentRef(result.ref, loadedItemFor(result));
-    writeRecent(ref.itemType, ref, {
+    writeRecent(result.ref.itemType, result.ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
     closePalette();
-    openItem(ref, secondary);
+    openItem(result.ref, secondary);
   }
 
   function openSearchByMeaningSettings(): void {
@@ -1382,7 +1381,7 @@
                       )}<RepoPrivateIcon isPrivate={pr.repo.private} />
                     </span>
                     <span class="palette-row-label">{pr.Title}</span>
-                    <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
+                    <ItemStateChip state={recentItemState(pr)} class="palette-row-state" />
                     {#if pr.LastActivityAt || pr.UpdatedAt}
                       <span class="palette-row-meta">{formatRelativeTime(pr.LastActivityAt || pr.UpdatedAt)}</span>
                     {/if}

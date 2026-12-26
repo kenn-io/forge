@@ -10,7 +10,7 @@
   import type { ConfigRepo } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import { createRepoLabelFormatter } from "../../utils/repo-label.js";
+  import { createRepoLabelFormatter, type RepoLabelIdentity } from "../../utils/repo-label.js";
   import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import XIcon from "@lucide/svelte/icons/x";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
@@ -74,10 +74,25 @@
     return providers.size > 1;
   });
 
-  const suggestionLabels = $derived(createRepoLabelFormatter(
-    suggestions.map((row) => ({ provider: row.provider, platformHost: row.host, owner: row.owner, name: row.name })),
+  // Both lists share one formatter, so a name in either list twice shows its host.
+  const repoLabels = $derived(createRepoLabelFormatter(
+    [...repos.map(trackedIdentity), ...suggestions.map(suggestionIdentity)],
     { showOrgNames: true },
   ));
+
+  function trackedIdentity(repo: ConfigRepo): RepoLabelIdentity {
+    return {
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+    };
+  }
+
+  function suggestionIdentity(repo: UntrackedRepoOpen): RepoLabelIdentity {
+    return { provider: repo.provider, platformHost: repo.host, owner: repo.owner, name: repo.name };
+  }
 
   function repoKey(repo: ConfigRepo): string {
     return `${repo.provider}/${repo.platform_host}/${repo.repo_path || `${repo.owner}/${repo.name}`}`.toLowerCase();
@@ -88,7 +103,7 @@
   }
 
   function repoDisplayLabel(repo: ConfigRepo): string {
-    const label = repoLabel(repo);
+    const label = repoLabels.format(trackedIdentity(repo));
     return repo.is_glob ? `${label} (${repo.matched_repo_count})` : label;
   }
 
@@ -368,7 +383,7 @@
     <p>Suggested from links you opened</p>
     {#each suggestions as suggestion (suggestionKey(suggestion))}
       {@const key = suggestionKey(suggestion)}
-      {@const label = suggestionLabels.format({ provider: suggestion.provider, platformHost: suggestion.host, owner: suggestion.owner, name: suggestion.name })}
+      {@const label = repoLabels.format(suggestionIdentity(suggestion))}
       <div class="repo-row">
         <div class="repo-line">
           <div class="repo-main">
@@ -433,7 +448,7 @@
               <Button
                 size="sm"
                 onclick={() => { promoteRepo = repo; }}
-                ariaLabel={`Promote glob repository ${repoLabel(repo)}`}
+                ariaLabel={`Promote glob repository ${repoLabels.format(trackedIdentity(repo))}`}
               >
                 Promote
               </Button>

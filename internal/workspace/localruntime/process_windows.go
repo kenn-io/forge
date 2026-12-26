@@ -27,6 +27,15 @@ func killSessionProcess(process *os.Process) error {
 	return nil
 }
 
+// reapACPProcess stops an agent whose connection ended, and its descendants.
+// It does not wait for the agent to exit by itself first: taskkill finds
+// descendants through their parent, so they would outlive an agent that is
+// already gone.
+func reapACPProcess(_ context.Context, cmd *exec.Cmd) error {
+	_ = killSessionProcess(cmd.Process)
+	return cmd.Wait()
+}
+
 // configureACPProcess lets the agent join a console the parent already has,
 // so it costs no console of its own. That is acp-owner's ConPTY for workspace
 // agents and the daemon's console, if any, for the settings test handshake. A

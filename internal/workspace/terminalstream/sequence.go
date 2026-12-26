@@ -1,4 +1,4 @@
-package localruntime
+package terminalstream
 
 import "unicode/utf8"
 
@@ -15,34 +15,36 @@ const (
 	terminalSequenceStringSTPending
 )
 
-// trailingIncompleteTerminalDataLen returns the number of trailing bytes that
+// IncompleteTailLen returns the number of trailing bytes that
 // must remain adjacent to the next PTY chunk. Subscriber-only mode transitions
 // must precede that suffix so they cannot split a VT control sequence or a
 // multibyte UTF-8 code point.
-func trailingIncompleteTerminalDataLen(data []byte) int {
-	var sc terminalSequenceScanner
-	return sc.scan(data)
+func IncompleteTailLen(data []byte) int {
+	var sc SequenceScanner
+	return sc.Scan(data)
 }
 
-type terminalSequenceScanner struct {
+// SequenceScanner finds unfinished sequences in output that arrives in chunks.
+type SequenceScanner struct {
 	state         terminalSequenceState
 	start         int
 	stEscapeStart int
 	next          int
 }
 
-func (sc *terminalSequenceScanner) rebase(n int) {
+// Rebase drops the first n scanned bytes from the scanner's positions.
+func (sc *SequenceScanner) Rebase(n int) {
 	sc.start -= n
 	sc.stEscapeStart -= n
 	sc.next -= n
 }
 
-func (sc *terminalSequenceScanner) startEscape(index int) {
+func (sc *SequenceScanner) startEscape(index int) {
 	sc.start = index
 	sc.state = terminalSequenceEscape
 }
 
-func (sc *terminalSequenceScanner) advanceC1(current byte, index int) {
+func (sc *SequenceScanner) advanceC1(current byte, index int) {
 	if current == 0x9c {
 		sc.start = -1
 		sc.state = terminalSequenceGround
@@ -62,7 +64,7 @@ func (sc *terminalSequenceScanner) advanceC1(current byte, index int) {
 	}
 }
 
-func (sc *terminalSequenceScanner) advanceEscape(current byte, index int) {
+func (sc *SequenceScanner) advanceEscape(current byte, index int) {
 	switch current {
 	case '[':
 		sc.state = terminalSequenceCSI
@@ -87,7 +89,7 @@ func (sc *terminalSequenceScanner) advanceEscape(current byte, index int) {
 	}
 }
 
-func (sc *terminalSequenceScanner) advanceNonASCII() {
+func (sc *SequenceScanner) advanceNonASCII() {
 	switch sc.state {
 	case terminalSequenceEscape,
 		terminalSequenceEscapeIntermediate,
@@ -100,7 +102,7 @@ func (sc *terminalSequenceScanner) advanceNonASCII() {
 	}
 }
 
-func (sc *terminalSequenceScanner) scan(data []byte) int {
+func (sc *SequenceScanner) Scan(data []byte) int {
 	if sc.state == terminalSequenceGround {
 		sc.start = -1
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -34,6 +35,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/processjob"
 	"go.kenn.io/forge/internal/testutil/testsignal"
 	"go.kenn.io/forge/internal/testutil/testtmux"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
 )
 
 var privateTmuxOwner *testtmux.Owner
@@ -2425,7 +2427,7 @@ func TestManagerSubmitInitialMessageWaitsForTmuxAgentInput(t *testing.T) {
 	require.Eventually(func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.inputModes.observed[2004]
+		return s.inputModes.Observed[2004]
 	}, 5*time.Second, 10*time.Millisecond)
 	captureArgs := append(slices.Clone(tmuxCommand[1:]), "capture-pane", "-p", "-t", info.TmuxSession)
 	require.Eventually(func() bool {
@@ -2896,6 +2898,32 @@ func TestSessionBroadcastClosesSlowSubscriber(t *testing.T) {
 	assert.False(subscribed)
 }
 
+func TestSessionBroadcastWarnsOncePerDroppedSubscriber(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	s := &session{
+		info:        SessionInfo{WorkspaceID: "ws-1", Key: "ws-1_shell", TargetKey: "plain_shell"},
+		subscribers: make(map[chan []byte]struct{}),
+	}
+	slow, _ := s.subscribe()
+	current, _ := s.subscribe()
+
+	for range cap(slow) + 5 {
+		s.broadcast([]byte("typed-secret"))
+		<-current
+	}
+	s.closeSubscribers()
+
+	assert := assert.New(t)
+	_, open := <-current
+	assert.False(open)
+	assert.Equal(1, strings.Count(logs.String(), "level=WARN"), logs.String())
+	assert.Contains(logs.String(), "workspace_id=ws-1 session_key=ws-1_shell target_key=plain_shell queued_chunks=64")
+	assert.NotContains(logs.String(), "typed-secret")
+}
+
 func TestSessionSubscribeReplaysBufferedOutput(t *testing.T) {
 	s := &session{
 		subscribers: make(map[chan []byte]struct{}),
@@ -3110,7 +3138,7 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 					start := 0
 					for _, end := range []int{first, second, len(input)} {
 						s.broadcast([]byte(input[start:end]))
-						pending := trailingIncompleteTerminalDataLen([]byte(input[:end]))
+						pending := terminalstream.IncompleteTailLen([]byte(input[:end]))
 						require.Equal(t, input[end-pending:end], string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
 						start = end
 					}

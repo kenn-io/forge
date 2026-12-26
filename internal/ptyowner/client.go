@@ -100,6 +100,7 @@ type Attachment struct {
 	writeMu  sync.Mutex
 	token    string
 	exitCode atomic.Pointer[int]
+	err      error // set before Output and Done close
 	close    func()
 }
 
@@ -479,14 +480,21 @@ func (c *Client) Attach(
 		for {
 			var resp Response
 			if err := json.UnmarshalDecode(dec, &resp); err != nil {
+				if a.err == nil {
+					a.err = err
+				}
 				return
 			}
 			switch resp.Type {
+			case ResponseError:
+				a.err = fmt.Errorf("pty owner ended the stream: %s", resp.Error)
+				slog.Warn("pty owner dropped terminal attachment", "session", session, "err", a.err)
 			case ResponseOutput:
 				chunk := append([]byte(nil), resp.Output...)
 				select {
 				case output <- chunk:
 				case <-ctx.Done():
+					a.err = ctx.Err()
 					return
 				}
 			case ResponseExit:
@@ -707,6 +715,10 @@ func (a *Attachment) ExitStatus() (int, bool) {
 	}
 	return *code, true
 }
+
+// Err says why the stream ended without a reported exit. Call it only after
+// Output or Done closed.
+func (a *Attachment) Err() error { return a.err }
 
 func (a *Attachment) Close() {
 	if a != nil && a.close != nil {

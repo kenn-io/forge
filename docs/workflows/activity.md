@@ -59,7 +59,10 @@ Text search matches every word you type. Put `!` or `NOT` before a word to
 exclude it. For example, `fix NOT alice` finds items matching "fix" and hides
 anything matching "alice", including items alice opened. Type `@org/team`,
 `@org`, or `@user` (including bot logins such as `@dependabot[bot]`) to filter
-by author, or prefix with `!` or `NOT` to exclude those authors. On GitHub,
+by the author of the pull request or issue, or prefix with `!` or `NOT` to
+exclude those authors. Default-branch rows have no pull request or issue, so
+`@alice` hides them and `!@alice` keeps them. To match the author shown on
+those rows, use plain text, such as `alice` or `!alice`. On GitHub,
 `@org/team` and `@org` match cached members across tracked repositories on the
 same GitHub host using your organization user credential (refreshed every 15
 minutes); if your credential is not a member of the organization, GitHub
@@ -93,6 +96,11 @@ repositories. Refreshing the page preserves the selected time range and the
 Select a pull request or issue to open its detail beside Activity. You get the
 same conversation, files, and workspace actions as in the dedicated **PRs** or
 **Issues** view.
+
+Use `j` and `k` to open the next or previous item and `l` and `h` to move into
+the detail and back. See
+[Browse without the mouse](../workflows.md#browse-without-the-mouse) for all the
+keys. In a window too narrow to show both sides, `h` closes the detail.
 
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the

@@ -200,12 +200,16 @@ func RunACPHost(ctx context.Context, configPath string) (err error) {
 	stderr := &acpStderrTail{out: io.Discard, done: make(chan struct{})}
 	exited := make(chan struct{})
 	go stderr.drain(process.stderr, exited)
+	hostCtx, stopHost := context.WithCancel(ctx)
 	reap := sync.OnceFunc(func() {
-		_ = killSessionProcess(process.cmd.Process)
-		_ = process.cmd.Wait()
+		exitCtx, cancel := context.WithTimeout(hostCtx, acpSelfExitGrace)
+		defer cancel()
+		_ = reapACPProcess(exitCtx, process.cmd)
 		close(exited)
 	})
 	defer reap()
+	// A host that is stopping does not wait for the agent to exit by itself.
+	defer stopHost()
 	host := &acpHost{cfg: cfg, agentIn: process.stdin, owners: make(map[*acpHostOwner]struct{}), sessions: make(map[string]*acpHostOwner), pending: make(map[string]acpHostRequest), agentRequests: make(map[string]*acpHostOwner), closing: make(map[string][]acpHostHeldLoad), idle: make(chan struct{}, 1)}
 	agentOut := bufio.NewReader(process.stdout)
 	initCtx, cancel := context.WithTimeout(startCtx, acpHandshakeTimeout)

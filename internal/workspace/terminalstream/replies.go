@@ -1,7 +1,7 @@
-package localruntime
+package terminalstream
 
-// TerminalRepliesOnly reports whether input contains only automatic terminal replies.
-func TerminalRepliesOnly(input []byte) bool {
+// RepliesOnly reports whether input contains only automatic terminal replies.
+func RepliesOnly(input []byte) bool {
 	if len(input) == 0 {
 		return false
 	}

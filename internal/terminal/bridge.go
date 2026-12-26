@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -34,11 +35,12 @@ func processExitCode(waitErr error) int {
 	return -1
 }
 
+// ptyToWS returns nil when the terminal process ended.
 func ptyToWS(
 	ctx context.Context,
 	ptmx *os.File,
 	conn *websocket.Conn,
-) {
+) error {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ptmx.Read(buf)
@@ -47,12 +49,12 @@ func ptyToWS(
 				ctx, websocket.MessageBinary, buf[:n],
 			); wErr != nil {
 				logWebsocketDebug("terminal websocket write ended", "err", wErr)
-				return
+				return fmt.Errorf("write to client: %w", wErr)
 			}
 		}
 		if err != nil {
 			logWebsocketDebug("terminal pty read ended", "err", err)
-			return
+			return nil
 		}
 	}
 }
@@ -61,19 +63,19 @@ func wsToPTY(
 	ctx context.Context,
 	ptmx *os.File,
 	conn *websocket.Conn,
-) {
+) error {
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
 			logWebsocketDebug("terminal websocket read ended", "err", err)
-			return
+			return fmt.Errorf("read from client: %w", err)
 		}
 
 		switch typ {
 		case websocket.MessageBinary:
 			if _, wErr := ptmx.Write(data); wErr != nil {
 				logWebsocketDebug("terminal pty write ended", "err", wErr)
-				return
+				return fmt.Errorf("write to terminal: %w", wErr)
 			}
 		case websocket.MessageText:
 			var msg controlMsg
@@ -84,7 +86,7 @@ func wsToPTY(
 			if msg.Type == "heartbeat" {
 				if wErr := terminalwebsocket.WriteHeartbeat(ctx, conn); wErr != nil {
 					logWebsocketDebug("terminal heartbeat write ended", "err", wErr)
-					return
+					return fmt.Errorf("send heartbeat: %w", wErr)
 				}
 				continue
 			}

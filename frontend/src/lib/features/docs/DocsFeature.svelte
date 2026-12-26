@@ -6,6 +6,7 @@
 
   interface Props {
     route: DocsRoute;
+    active?: boolean;
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI;
     searchReferences?: KataReferenceSearch;
@@ -19,6 +20,7 @@
 
   let {
     route,
+    active = true,
     onRouteChange,
     api = undefined,
     searchReferences,
@@ -28,6 +30,7 @@
 
 <DocsWorkspace
   {route}
+  {active}
   {onRouteChange}
   {api}
   {searchReferences}

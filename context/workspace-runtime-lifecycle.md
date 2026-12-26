@@ -128,6 +128,9 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   for other workspaces treat it as gone, so a refused or failed deletion must
   leave that status. Use conditional status transitions so pruning never overwrites
   `deleting`.
+- Dirty and commit checks cover the repository's other worktrees inside the
+  checkout, because its own `git status` omits those in ignored folders
+  (`internal/workspace/nested_worktrees.go`).
 - Deletion blocks new launches before preflight, stops runtimes only after
   preflight passes (or force skips it), clears activity reports/stop marks,
   and tears down worktree/DB only after runtimes stop. Publish confirmed absence

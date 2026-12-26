@@ -3767,6 +3767,16 @@ func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) 
 	if ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
 		return refs, nil
 	}
+	// A detached worktree inside the checkout goes away with its HEAD.
+	nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+	if err != nil {
+		return refs, err
+	}
+	for _, wt := range nested {
+		if wt.Detached {
+			refs["HEAD of "+wt.name] = wt.Head
+		}
+	}
 	names := []string{"HEAD"}
 	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
 		names = append(names, "refs/heads/"+branch.Name)
@@ -3789,12 +3799,15 @@ func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []s
 		return nil
 	}
 	files, err := dirtyFiles(ctx, ws.WorktreePath, true)
-	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
+	if err != nil {
+		if m.rexCheckoutRolledBack(ctx, ws) {
+			return nil
+		}
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
 		return []string{fmt.Sprintf("(dirty check failed: %v)", err)}
 	}
-	return files
+	return append(files, nestedWorktreeBlockers(ctx, ws.WorktreePath)...)
 }
 
 // RequestRetry prepares an errored workspace for another setup
@@ -5595,11 +5608,15 @@ func (m *Manager) setTmuxStatus(
 
 // tmuxSessionExists runs `tmux has-session` and distinguishes a
 // genuine "session absent" signal from a wrapper/binary failure.
-// tmux reports session-absent by exiting 1 with one of two
+// tmux reports session-absent by exiting 1 with one of these
 // well-known stderr messages:
 //
 //	can't find session: <name>
 //	no server running on <socket>
+//	server exited unexpectedly
+//
+// The last one means the server, which exits with its last session,
+// dropped this check while it was exiting.
 //
 // Stdout and stderr are captured separately so a wrapper that
 // happens to emit those phrases on stdout for unrelated reasons
@@ -5647,6 +5664,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	return strings.Contains(msg, "can't find session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "server exited unexpectedly") ||
 		(strings.Contains(msg, "error connecting to") &&
 			strings.Contains(msg, "No such file or directory"))
 }

@@ -1,4 +1,4 @@
-package localruntime
+package launchargs
 
 import (
 	"encoding/json/v2"
@@ -126,7 +126,7 @@ func TestAppendNativeInitialMessage(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, used := appendNativeInitialMessage(tc.command, tc.message)
+			got, used := AppendInitialMessage(tc.command, tc.message)
 			assert.Equal(t, tc.wantUsed, used)
 			assert.Equal(t, tc.wantCmd, got)
 		})
@@ -167,7 +167,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		ws := evalSymlinksOrClean(t.TempDir())
 		writeSettings(t, home, []string{ws})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, nil, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, nil, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--model", "m"}, got)
 	})
@@ -179,7 +179,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		ws := evalSymlinksOrClean(t.TempDir())
 		writeSettings(t, home, []string{other})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), ws, nil, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), ws, nil, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy"}, got)
 	})
@@ -193,11 +193,11 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		require.NoError(t, os.MkdirAll(ws, 0o755))
 		writeSettings(t, home, []string{worktreesRoot, repoDir})
 
-		gotAllowed, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, []string{worktreesRoot}, true)
+		gotAllowed, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, []string{worktreesRoot}, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--model", "m"}, gotAllowed)
 
-		gotFork, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, []string{worktreesRoot}, false)
+		gotFork, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy", "--model", "m"}, homeEnv(home), ws, []string{worktreesRoot}, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--model", "m"}, gotFork)
 	})
@@ -213,15 +213,15 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		require.NoError(t, os.MkdirAll(otherRepoWS, 0o755))
 		writeSettings(t, home, []string{deletedSibling})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{worktreesRoot}, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{worktreesRoot}, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--settings", settingsJSONFor(t, newWS)}, got)
 
-		gotFork, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{worktreesRoot}, false)
+		gotFork, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{worktreesRoot}, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy"}, gotFork, "fork PR must not inherit sibling trust")
 
-		gotOtherRepo, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), otherRepoWS, []string{worktreesRoot}, true)
+		gotOtherRepo, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), otherRepoWS, []string{worktreesRoot}, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy"}, gotOtherRepo, "different repository must not inherit sibling trust")
 	})
@@ -237,13 +237,13 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		require.NoError(t, os.MkdirAll(shallowSibling, 0o755))
 		writeSettings(t, home, []string{deletedSibling})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{workerRoot}, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), newWS, []string{workerRoot}, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--settings", settingsJSONFor(t, newWS)}, got)
 
 		// Depth 2 (<root>/<owner>/<repo>) is an owner directory, not a per-repo directory.
 		writeSettings(t, home, []string{filepath.Join(workerRoot, "acme", "trusted-repo")})
-		gotShallow, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), shallowSibling, []string{workerRoot}, true)
+		gotShallow, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), shallowSibling, []string{workerRoot}, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy"}, gotShallow)
 	})
@@ -258,11 +258,11 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		canonSibling := evalSymlinksOrClean(sibling)
 		writeSettings(t, home, []string{canonBase})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), sibling, nil, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), sibling, nil, true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--settings", settingsJSONFor(t, canonSibling)}, got)
 
-		gotFork, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), sibling, nil, false)
+		gotFork, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), sibling, nil, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy"}, gotFork)
 	})
@@ -276,7 +276,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		require.NoError(t, os.MkdirAll(ws, 0o755))
 		writeSettings(t, home, []string{deletedSibling})
 
-		gotInline, err := reuseAgyWorkspaceTrust(
+		gotInline, err := ReuseAgyWorkspaceTrust(
 			t.Context(),
 			[]string{"agy", "--settings", `{"verbosity":"low","trustedWorkspaces":["/other"]}`},
 			homeEnv(home), ws, []string{worktreesRoot}, true,
@@ -290,7 +290,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 
 		settingsFile := filepath.Join(worktreesRoot, "override.json")
 		require.NoError(t, os.WriteFile(settingsFile, []byte(`{"colorScheme":"dark"}`), 0o600))
-		gotFile, err := reuseAgyWorkspaceTrust(
+		gotFile, err := ReuseAgyWorkspaceTrust(
 			t.Context(),
 			[]string{"agy", "--settings=" + settingsFile},
 			homeEnv(home), ws, []string{worktreesRoot}, true,
@@ -315,7 +315,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		writeSettings(t, home, []string{deletedSibling})
 
 		cmd := []string{"agy", "--settings", "{not-json"}
-		got, err := reuseAgyWorkspaceTrust(t.Context(), cmd, homeEnv(home), ws, []string{worktreesRoot}, true)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), cmd, homeEnv(home), ws, []string{worktreesRoot}, true)
 		require.Error(t, err)
 		assert.Equal(t, cmd, got)
 	})
@@ -334,7 +334,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 			{"agy", "conversations", "list"},
 			{"agy", "--model", "m", "acp"},
 		} {
-			got, err := reuseAgyWorkspaceTrust(t.Context(), cmd, homeEnv(home), ws, []string{worktreesRoot}, true)
+			got, err := ReuseAgyWorkspaceTrust(t.Context(), cmd, homeEnv(home), ws, []string{worktreesRoot}, true)
 			require.NoError(t, err)
 			assert.Equal(t, cmd, got)
 		}
@@ -353,7 +353,7 @@ func TestReuseAgyWorkspaceTrust(t *testing.T) {
 		require.NoError(t, os.Symlink(ws, link))
 		writeSettings(t, home, []string{link})
 
-		got, err := reuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), link, nil, false)
+		got, err := ReuseAgyWorkspaceTrust(t.Context(), []string{"agy"}, homeEnv(home), link, nil, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"agy", "--settings", settingsJSONFor(t, ws)}, got)
 	})

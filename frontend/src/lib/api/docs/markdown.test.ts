@@ -172,6 +172,29 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/data-anchor="architecture"/);
   });
 
+  test.each([
+    ["[[#Usage]]", "Usage", "Usage"],
+    ["[[#Getting Started|start here]]", "Getting Started", "start here"],
+    ["[[#%E5%AE%89%E8%A3%85]]", "安装", "安装"],
+  ])("links %s to a heading in the current note", (source, anchor, text) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    const link = template.content.querySelector("a");
+    expect(link?.getAttribute("data-doc-link")).toBe("Projects/alpha.md");
+    expect(link?.getAttribute("data-anchor")).toBe(anchor);
+    expect(link?.textContent).toBe(text);
+  });
+
+  test("keeps a wiki link without a note or heading missing", () => {
+    expect(renderDocsMarkdown("[[#]]", baseOptions)).toContain('data-wikilink="missing"');
+  });
+
+  test("escapes heading text shown for a wiki link", () => {
+    const html = renderDocsMarkdown('[[#<img src="https://evil.example/x.png">]]', baseOptions);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+
   test("decodes wiki link fragments once", () => {
     const html = renderDocsMarkdown("[[obsidian#%E5%AE%89%E8%A3%85%2520]]", baseOptions);
     expect(html).toContain('data-anchor="安装%20"');

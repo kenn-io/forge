@@ -116,7 +116,7 @@
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
   );
   const markdownIndex = $derived(buildMarkdownIndex(store.getFileEntries()));
-  const forgeHref = $derived(buildForgeHref(route, selectedRef, selectedPath));
+  const forgeHref = $derived(buildForgeHref(route, store.getWebURL(), selectedRef, selectedPath));
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {
@@ -393,6 +393,16 @@
     }
     refPickerQuery = "";
     return true;
+  }
+
+  // Opening the picker moves focus into its search field.
+  function reloadRefsOnOpen(event: FocusEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    runtime.runCommand(mounted.reloadRefs(), {
+      operation: "reload repository browser refs",
+      safeContext: {},
+      onFailure: () => {},
+    });
   }
 
   function setRefPickerType(type: RefPickerType): void {
@@ -691,7 +701,7 @@
       <span class="repo-browser__ref">{refLabel(selectedRef)}</span>
     </div>
     <div class="repo-browser__actions">
-      <div class="repo-browser__ref-picker">
+      <div class="repo-browser__ref-picker" onfocusin={reloadRefsOnOpen}>
         <Typeahead
           options={refPickerOptions}
           value={selectedRef && refPickerRefType(selectedRef) ? refKey(selectedRef) : ""}

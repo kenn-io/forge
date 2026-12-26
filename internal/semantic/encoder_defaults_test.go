@@ -68,7 +68,7 @@ func TestEncoderReachableServerMissingModel(t *testing.T) {
 	local, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	_, err = local.query(t.Context(), "cache")
-	assert.ErrorIs(t, err, ErrModelPending)
+	require.ErrorIs(t, err, ErrModelPending)
 
 	configured, err := NewEncoder(cfg, nil)
 	require.NoError(t, err)

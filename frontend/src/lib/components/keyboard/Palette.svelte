@@ -34,6 +34,7 @@
   import {
     repositoryKeyFromCatalog,
     repositoryKeyFromWire,
+    repositoryKeyString,
     sameRepositoryKey,
   } from "../../api/repository-key.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
@@ -62,12 +63,16 @@
   import {
     itemSearchQueryFor,
     loadPaletteWorkspaces,
+    loadRecentItems,
     searchPaletteItems,
     type PaletteItemMatches,
   } from "../../stores/keyboard/palette-items.js";
   import {
     pruneStale,
     readRecents,
+    recentItemState,
+    refreshRecents,
+    sameRecent,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
   import {
@@ -152,6 +157,7 @@
   let query = $state("");
   let highlightIndex = $state(0);
   let highlightMoved = false;
+  let refreshed = $state<PaletteItemMatches>({ pulls: [], issues: [] });
   let recents = $state<RecentsState>({ version: 1, items: [] });
   let docsResult = $state<DocsSearchResult | null>(null);
   let modeLoading = $state(false);
@@ -202,10 +208,21 @@
       });
       return;
     }
-    untrack(() => {
+    return untrack(() => {
       pruneStale();
       recents = readRecents();
       query = getPaletteInitialQuery();
+      refreshed = { pulls: [], issues: [] };
+      if (!recents.items.length) return;
+      return runtime.runCommand(
+        loadRecentItems(recents.items).pipe(
+          Effect.tap((matches) => Effect.sync(() => preserveHighlightAround(() => {
+            refreshed = matches;
+            recents = refreshRecents(({ ref }) => findRecentItem(ref, matches));
+          }))),
+        ),
+        { operation: "refresh command palette recents", safeContext: {}, onFailure: () => {} },
+      ).interrupt;
     });
   });
 
@@ -794,7 +811,7 @@
       result: { kind: "doc", item: doc } satisfies FlatResult,
     }));
     const recentEntries = recentResults.map((recent) => ({
-      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repoPath, recent.ref.number)}`,
+      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repositoryKey ? repositoryKeyString(recent.ref.repositoryKey) : recent.ref.repoPath, recent.ref.number)}`,
       result: recent satisfies FlatResult,
     }));
 
@@ -914,10 +931,7 @@
       return a.item.folder === b.item.folder && a.item.rel_path === b.item.rel_path;
     }
     if ((a.kind === "recent-pr" && b.kind === "recent-pr") || (a.kind === "recent-issue" && b.kind === "recent-issue")) {
-      return (
-        itemKey(a.ref.provider, a.ref.platformHost, a.ref.repoPath, a.ref.number) ===
-        itemKey(b.ref.provider, b.ref.platformHost, b.ref.repoPath, b.ref.number)
-      );
+      return sameRecent(a.ref, b.ref);
     }
     return false;
   }
@@ -960,16 +974,20 @@
 
   function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
     return (
-      ref.repoPath === item.repo.repo_path &&
+      (ref.repositoryKey ? sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(item.repo)) : ref.repoPath === item.repo.repo_path) &&
       ref.number === item.Number &&
       ref.provider === item.repo.provider &&
       (ref.platformHost ?? "") === (item.repo.platform_host ?? "")
     );
   }
 
-  function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
-    const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
-    return list.find((item) => refMatchesItem(recent.ref, item));
+  function findRecentItem(ref: RoutedItemRef, matches: PaletteItemMatches) {
+    const rows = ref.itemType === "pr" ? matches.pulls : matches.issues;
+    return rows.find((item) => refMatchesItem(ref, item));
+  }
+
+  function loadedItemFor(recent: { ref: RoutedItemRef }): PullRequest | Issue | undefined {
+    return findRecentItem(recent.ref, refreshed) ?? findRecentItem(recent.ref, localItems);
   }
 
   function recentTitle(recent: RecentResult): string {
@@ -981,11 +999,7 @@
 
   function recentState(recent: RecentResult): string | undefined {
     const loaded = loadedItemFor(recent);
-    if (loaded) {
-      if ("IsDraft" in loaded && loaded.IsDraft) return "draft";
-      if (loaded.State) return loaded.State.toLowerCase();
-    }
-    return recent.state?.toLowerCase();
+    return loaded?.State ? recentItemState(loaded) : recent.state?.toLowerCase();
   }
 
   function primaryBinding(action: Action): KeySpec | null {
@@ -1094,7 +1108,7 @@
       };
       writeRecent("pr", ref, {
         title: pr.Title,
-        state: (pr.IsDraft ? "draft" : pr.State).toLowerCase(),
+        state: recentItemState(pr),
       });
       closePalette();
       openItem(ref, secondary);
@@ -1152,16 +1166,7 @@
       else navigate(href);
       return;
     }
-    if (result.kind === "recent-pr") {
-      writeRecent("pr", result.ref, {
-        title: recentTitle(result),
-        state: recentState(result),
-      });
-      closePalette();
-      openItem(result.ref, secondary);
-      return;
-    }
-    writeRecent("issue", result.ref, {
+    writeRecent(result.ref.itemType, result.ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
@@ -1375,7 +1380,7 @@
                       )}<RepoPrivateIcon isPrivate={pr.repo.private} />
                     </span>
                     <span class="palette-row-label">{pr.Title}</span>
-                    <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
+                    <ItemStateChip state={recentItemState(pr)} class="palette-row-state" />
                     {#if pr.LastActivityAt || pr.UpdatedAt}
                       <span class="palette-row-meta">{formatRelativeTime(pr.LastActivityAt || pr.UpdatedAt)}</span>
                     {/if}

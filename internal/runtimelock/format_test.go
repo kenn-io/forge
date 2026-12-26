@@ -153,6 +153,31 @@ func TestFormatStatusHumanNotRunning(t *testing.T) {
   lock file:    /home/u/.kenn/forge/kenn-forge.lock
 `
 	require.Equal(want, buf.String())
+
+	st = Status{
+		DataDir:  "/dd",
+		LockPath: "/dd/kenn-forge.lock",
+		LogPath:  "/dd/forge.background.log",
+	}
+
+	buf.Reset()
+	require.NoError(FormatStatus(&buf, st, false))
+	require.Equal(`no running daemon
+  data_dir:     /dd
+  lock file:    /dd/kenn-forge.lock
+  log file:     /dd/forge.background.log
+`, buf.String())
+
+	buf.Reset()
+	require.NoError(FormatStatus(&buf, st, true))
+	require.Equal(`{
+  "running": false,
+  "data_dir": "/dd",
+  "lock_file": "/dd/kenn-forge.lock",
+  "log_file": "/dd/forge.background.log",
+  "metadata": null
+}
+`, buf.String())
 }
 
 func TestFormatStatusJSONRunning(t *testing.T) {

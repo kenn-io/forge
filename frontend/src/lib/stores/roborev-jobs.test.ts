@@ -425,12 +425,117 @@ describe("createJobsStore event stream", () => {
       ),
     );
 
-    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4)); // list and count, on open and on event
     store.disconnectEventStream(eventOwner);
 
     await vi.waitFor(() => expect(bodyCancelled).toBe(true));
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
     expect(store.isEventStreamConnected()).toBe(false);
+  });
+
+  it("keeps listening when a newer load supersedes an event reload", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    const listed = {
+      data: { jobs: [], has_more: false, stats: { done: 0, closed: 0, open: 0 } },
+      error: undefined,
+    };
+    const client = { GET: vi.fn().mockResolvedValue(listed) };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(store.isEventStreamConnected()).toBe(true));
+    const event = new TextEncoder().encode(
+      '{"type":"review.started","ts":"2026-08-04T13:00:00Z","job_id":42,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+    );
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count on open
+    client.GET.mockImplementationOnce(() => new Promise(() => {}));
+    body?.enqueue(event);
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4));
+
+    await loadJobs(store);
+    body?.enqueue(event);
+
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(8));
+    expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("adds the rows Load more asked for when an event arrives before they do", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    const all = Array.from({ length: 60 }, (_, index) => makeJob(60 - index));
+    all[0]!.status = "running";
+    let answerLoadMore: (() => void) | undefined;
+    let lists = 0;
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number; before?: number } } }) => {
+        const { limit, before } = init.params.query;
+        const rows = all.filter((job) => before === undefined || job.id < before);
+        const jobs = (limit === 0 ? rows : rows.slice(0, limit)).map((job) => ({ ...job }));
+        const answer = { data: { jobs, has_more: jobs.length < rows.length, stats: { done: 0, closed: 0, open: 0 } } };
+        if (limit !== 0) lists += 1;
+        if (before !== undefined) await new Promise<void>((resolve) => (answerLoadMore = resolve));
+        return answer;
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(store.getJobs()).toHaveLength(50));
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+
+    store.loadMore();
+    await vi.waitFor(() => expect(answerLoadMore).toBeDefined());
+    all[0]!.status = "done";
+    body?.enqueue(
+      new TextEncoder().encode(
+        '{"type":"review.completed","ts":"2026-08-04T13:00:00Z","job_id":60,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    answerLoadMore?.();
+
+    await vi.waitFor(() => expect(store.getJobs()[0]?.status).toBe("done"));
+    expect(store.getJobs()).toHaveLength(60);
+    expect(lists).toBe(3); // first page, the added rows, then the event's reload
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("reloads once per open and keeps the rows Load more added", async () => {
+    vi.useFakeTimers();
+    const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void bodies.push(controller) })),
+    );
+    const all = Array.from({ length: 60 }, (_, index) => makeJob(60 - index));
+    const limits: number[] = [];
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number; before?: number } } }) => {
+        const { limit, before } = init.params.query;
+        const rows = all.filter((job) => before === undefined || job.id < before);
+        if (limit !== 0) limits.push(limit);
+        const jobs = limit === 0 ? rows : rows.slice(0, limit);
+        return { data: { jobs, has_more: jobs.length < rows.length, stats: { done: 0, closed: 0, open: 0 } } };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    await loadJobs(store);
+    store.loadMore();
+    await vi.waitFor(() => expect(store.getJobs()).toHaveLength(60));
+    limits.length = 0;
+
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(limits).toEqual([60]));
+    bodies[0]?.close();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    await vi.waitFor(() => expect(limits).toEqual([60, 60]));
+
+    expect(store.getJobs()).toHaveLength(60);
+    store.disconnectEventStream(eventOwner);
   });
 
   it("treats malformed event records as a reconnectable stream failure", async () => {
@@ -524,45 +629,7 @@ describe("createJobsStore event stream", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("reconciles the last job checkpoint before reconnecting the event stream", async () => {
-    vi.useFakeTimers();
-    const sequence: string[] = [];
-    const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
-    globalThis.fetch = vi.fn(async () => {
-      sequence.push(`stream:${bodies.length + 1}`);
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            bodies.push(controller);
-          },
-        }),
-        { status: 200 },
-      );
-    });
-    const client = {
-      GET: vi.fn().mockImplementation(async () => {
-        sequence.push("jobs");
-        return {
-          data: { jobs: [], has_more: false, stats: { done: 0, closed: 0, open: 0 } },
-          error: undefined,
-        };
-      }),
-    };
-    const store = createJobsStore({ client: client as never });
-
-    const eventOwner = store.connectEventStream("/api/roborev");
-    await vi.waitFor(() => expect(bodies).toHaveLength(1));
-    bodies[0]?.close();
-    await vi.advanceTimersByTimeAsync(1_000);
-    await vi.waitFor(() => expect(bodies).toHaveLength(2));
-
-    const secondStream = sequence.indexOf("stream:2");
-    expect(secondStream).toBeGreaterThan(0);
-    expect(sequence.slice(0, secondStream)).toContain("jobs");
-    store.disconnectEventStream(eventOwner);
-  });
-
-  it("does not reopen the event stream until reconnect reconciliation succeeds", async () => {
+  it("reconnects the event stream when the reload on open fails", async () => {
     vi.useFakeTimers();
     const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
     globalThis.fetch = vi.fn(
@@ -592,15 +659,72 @@ describe("createJobsStore event stream", () => {
     const store = createJobsStore({ client: client as never });
 
     const eventOwner = store.connectEventStream("/api/roborev");
-    await vi.waitFor(() => expect(bodies).toHaveLength(1));
-    bodies[0]?.close();
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // the failed list and count
     await vi.waitFor(() => expect(store.isEventStreamConnected()).toBe(false));
     await vi.advanceTimersByTimeAsync(500);
-    await Promise.resolve();
 
-    expect(bodies).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1_000);
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(4));
+    expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("publishes a finished job from an event even when the count request fails", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    let status: "running" | "done" = "running";
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number } } }) => {
+        if (init.params.query.limit === 0 && status === "done")
+          return { data: undefined, error: { message: "count failed" } };
+        return { data: { jobs: [{ ...makeJob(7), status }], has_more: false }, error: undefined };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(client.GET).toHaveBeenCalledTimes(2)); // list and count on open
+    await vi.waitFor(() => expect(store.isLoading()).toBe(false));
+    status = "done";
+    body?.enqueue(
+      new TextEncoder().encode(
+        '{"type":"review.completed","ts":"2026-08-04T13:00:00Z","job_id":7,"repo":"/workspace/repo","repo_name":"repo","sha":"abc123"}\n',
+      ),
+    );
+
+    await vi.waitFor(() => expect(store.getJobs()[0]?.status).toBe("done"));
+    expect(store.isEventStreamConnected()).toBe(true);
+    store.disconnectEventStream(eventOwner);
+  });
+
+  it("reloads only for events from the filtered repository", async () => {
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })),
+    );
+    let lists = 0;
+    const client = {
+      GET: vi.fn(async (_path: string, init: { params: { query: { limit: number } } }) => {
+        if (init.params.query.limit !== 0) lists += 1;
+        return { data: { jobs: [], has_more: false }, error: undefined };
+      }),
+    };
+    const store = createJobsStore({ client: client as never });
+    store.setRepoBranchFilter("/workspace/repo", undefined);
+    const eventOwner = store.connectEventStream("/api/roborev");
+    await vi.waitFor(() => expect(lists).toBe(1));
+    const event = (repo: string) =>
+      new TextEncoder().encode(
+        `{"type":"review.started","ts":"2026-08-04T13:00:00Z","job_id":42,"repo":"${repo}","repo_name":"repo","sha":"abc123"}\n`,
+      );
+
+    body?.enqueue(event("/workspace/other"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lists).toBe(1);
+
+    body?.enqueue(event("/workspace/repo"));
+    await vi.waitFor(() => expect(lists).toBe(2));
     store.disconnectEventStream(eventOwner);
   });
 });

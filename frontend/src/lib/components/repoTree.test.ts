@@ -161,6 +161,8 @@ describe("visibleRows", () => {
       opt("github.com", "acme/api"),
       opt("github.com", "acme/web"),
       opt("github.com", "widgets/web-sdk"),
+      opt("github.com", "acme/Müller"),
+      opt("github.com", "acme/Muller"),
     ]);
     // collapse everything; filtering must override collapse
     const rows = visibleRows(tree, {
@@ -171,6 +173,11 @@ describe("visibleRows", () => {
     expect(labels).toContain("web");
     expect(labels).toContain("web-sdk");
     expect(labels).not.toContain("api");
+
+    for (const spelling of ["muller", "Müller"]) {
+      const found = visibleRows(tree, { isCollapsed: () => true, query: spelling }).map((r) => r.node.label);
+      expect(found).toEqual(expect.arrayContaining(["Müller", "Muller"]));
+    }
   });
 
   it("matches provider-qualified leaves by visible and slash display labels", () => {

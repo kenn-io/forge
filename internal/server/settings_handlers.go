@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/fsname"
 )
 
 // buildLocalSettingsResponse builds the settings response from in-memory
@@ -38,7 +39,7 @@ func (s *Server) buildLocalSettingsResponse(
 	pinnedFilters := append([]config.PinnedFilter{}, s.cfg.PinnedFilters...)
 	activity := s.cfg.Activity
 	detail := s.cfg.Detail
-	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.BudgetPerHour(), Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
+	syncSettings := spokeapi.SyncSettingsResponse{BudgetPerHour: s.cfg.SyncBudgetPerHour, Interval: s.cfg.SyncInterval, RestartRequired: s.cfg.SyncInterval != s.bootCfgSnapshot.SyncInterval}
 	pullRequests := s.cfg.PullRequests
 	workspaces := spokeapi.WorkspaceSettingsResponse{Workspaces: s.cfg.Workspaces, IssueBranchStyle: s.cfg.IssueWorkspaceBranchStyle}
 	issues := s.cfg.Issues
@@ -597,10 +598,10 @@ func (s *Server) commitLocalSettings(
 		s.cfgMu.Unlock()
 		return httpapi.Internal("save config: " + err.Error())
 	}
-	budgetRaised := s.cfg.SyncBudgetPerHour > prevSyncBudgetPerHour
+	budgetRaised := false
 	if s.syncer != nil {
 		s.syncer.SetAirplaneMode(s.cfg.AirplaneMode)
-		s.syncer.SetBudgetLimit(s.cfg.BudgetPerHour())
+		budgetRaised = s.syncer.SetBudgetLimit(s.cfg.BudgetPerHour)
 		s.syncer.SetBranchActivityLimits(
 			s.cfg.BranchActivityRetention(),
 			s.cfg.Activity.DefaultBranchMaxCommits,
@@ -621,7 +622,7 @@ func (s *Server) commitLocalSettings(
 	}
 	s.settingsapi.ApplyTmuxMouse(ctx)
 	s.syncevents.ReconcileGitHubNativeStackProjection(nativeStacksPrevious, nativeStacksEnabled)
-	if budgetRaised && s.syncer != nil {
+	if budgetRaised {
 		// A sync paused at the old ceiling reports that failure until its
 		// next pass; run one now so the raised ceiling takes visible effect.
 		s.syncer.TriggerRun(context.WithoutCancel(ctx))
@@ -908,7 +909,7 @@ func (s *Server) updateConfiguredRepoWorktreeBasePath(
 		return nil, err
 	}
 
-	worktreeBasePath := strings.TrimSpace(rawPath)
+	worktreeBasePath := strings.TrimSpace(fsname.UnquoteWindowsPath(strings.TrimSpace(rawPath)))
 	if worktreeBasePath != "" {
 		allowInsecureHTTP := s.clones != nil && s.clones.AllowsInsecureHTTP(
 			provider, targetRef.PlatformHostOrDefault(),

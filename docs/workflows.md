@@ -57,6 +57,26 @@ the palette offers **Set up** to open **Settings → Search by meaning**.
 
 Press `?` to see keyboard shortcuts for the current view.
 
+### Browse without the mouse
+
+The same keys work in **Activity**, **PRs**, and **Issues**:
+
+| Key | In the list | In the detail |
+| --- | --- | --- |
+| `j` / `k` | Open the next or previous item | Move between comments and their replies, or between files in a diff |
+| `↓` / `↑` | Same as `j` / `k` | Scroll |
+| `l` | Move to the detail, or back to the comment you left | |
+| `h` | | Move to the list |
+| `Escape` | Close the detail | Close the detail |
+
+A border shows whether the list, the detail, or a single comment has the
+keyboard. `Enter` in the list does the same as `l`, and `k` on the first comment
+returns to the description. After `Escape`, the next `j` or `k` continues from
+the item you closed.
+
+To turn these keys off in this browser, open **Settings → Keyboard**. The
+commands stay in the command palette.
+
 ## Review and merge
 
 Open **PRs** and select a pull request. Its detail view brings together the
@@ -74,7 +94,7 @@ or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
 GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
-the same browser, while free-text search stays session-only.
+the same browser. So does the text you type in a list's search box.
 
 You can comment, react to GitHub comments with emoji, approve, mark ready,
 convert to draft, close, reopen, or merge when the provider and your credential
@@ -142,11 +162,12 @@ handled. See [Work through a worklist](workflows/worklists.md).
 2. Pick a manual workflow and a Git ref.
 3. Fill in any typed inputs and run the workflow.
 
-Recent runs show their status, jobs, and steps. Older runs load as you scroll,
-and retryable failures offer **Retry**. Follow the provider link on a run to
-inspect its full logs. You can also start available workflows from a pull
-request's **Actions** menu. Open same-repository pull requests start from the
-head branch, whereas fork and merged pull requests start from the target
+Recent runs show their status, jobs, and steps. While a run is unfinished, the
+newest 300 runs update every 30 seconds until an update fails. Older runs load
+as you scroll, and retryable failures offer **Retry**. Follow the provider link
+on a run to inspect its full logs. You can also start available workflows from a
+pull request's **Actions** menu. Open same-repository pull requests start from
+the head branch, whereas fork and merged pull requests start from the target
 branch.
 
 ## Work with issues

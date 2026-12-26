@@ -126,6 +126,9 @@ daemon; coding-agent hooks relay via `kenn-forge agent-hook`).
   intent before destructive work (`creating` -> `error`, `deleting` ->
   `deletion_failed` on restart). Use conditional status transitions so pruning never overwrites
   `deleting`.
+- Dirty and commit checks cover the repository's other worktrees inside the
+  checkout, because its own `git status` omits those in ignored folders
+  (`internal/workspace/nested_worktrees.go`).
 - Deletion blocks new launches before preflight, stops runtimes only after
   preflight passes (or force skips it), clears activity reports/stop marks,
   and tears down worktree/DB only after runtimes stop. Publish confirmed absence

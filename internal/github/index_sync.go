@@ -20,20 +20,16 @@ import (
 
 // publishInitialMRList saves new rows without waiting for author lookups or
 // Git. The regular index pass owns enrichment, retries, and failure reporting.
-func (s *Syncer) publishInitialMRList(ctx context.Context, repo RepoRef, repoID int64, mrs []platform.MergeRequest, requestedAt time.Time) {
-	saved := false
+func (s *Syncer) publishInitialMRList(ctx context.Context, repoID int64, mrs []platform.MergeRequest, requestedAt time.Time) {
+	rows := make([]*db.MergeRequest, 0, len(mrs))
 	for _, mr := range mrs {
-		existing, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, mr.Number)
-		if err != nil || existing != nil {
-			continue
-		}
 		row := platformdb.DBMergeRequest(repoID, mr)
 		row.MergeableStateObservedAt = &requestedAt
-		if _, _, accepted, err := s.CommitMergeRequestParentSnapshot(ctx, repo, row); err == nil && accepted {
-			saved = true
-		}
+		clearUnknownMergeableStateTime(row)
+		rows = append(rows, row)
 	}
-	if saved && s.onInitialMRList != nil {
+	inserted, err := s.db.InsertNewMergeRequests(ctx, rows)
+	if err == nil && inserted > 0 && s.onInitialMRList != nil {
 		s.onInitialMRList()
 	}
 }
@@ -62,7 +58,7 @@ func (s *Syncer) indexSyncRepo(
 	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
 }
 
-func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) bool) error {
+func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
 	caps, err := s.clients.Capabilities(repoPlatform(repo), repoHost(repo))
@@ -200,7 +196,13 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			// Decide bulk eligibility before publishing the first rows: they
 			// must not make a new repository look fully indexed.
 			if onList != nil {
-				cloneFetchOK = onList(openMRs, listRequestedAt)
+				cloneFetchOK, err = onList(openMRs, listRequestedAt)
+				if err != nil {
+					// Nothing read this list's details, so the next sync must
+					// not take the list as unchanged.
+					s.markRepoFailed(repo, failMR)
+					return err
+				}
 			}
 			if useBulk {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
@@ -633,7 +635,7 @@ func (s *Syncer) shouldUseBulkGraphQLForMRs(
 	repoID int64,
 	listCount int,
 ) bool {
-	localOpenCount, err := s.db.CountOpenMergeRequestsForRepo(ctx, repoID)
+	localOpenCount, err := s.db.CountIndexedOpenMergeRequestsForRepo(ctx, repoID)
 	if err != nil {
 		slog.Warn("count existing merge requests before GraphQL bulk fetch failed",
 			"repo", repo.Owner+"/"+repo.Name,

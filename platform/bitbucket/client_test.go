@@ -9,6 +9,7 @@ import (
 	"testing"
 	"uuid"
 
+	sdk "github.com/ktrysmt/go-bitbucket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -363,6 +364,16 @@ func TestThreadResolutionUsesRootComment(t *testing.T) {
 	require.NoError(t, c.ResolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	require.NoError(t, c.UnresolveDiffReviewThread(t.Context(), ref, 7, "12"))
 	assert.Equal(t, []string{"POST", "DELETE"}, methods)
+
+	c = client(t, "token", func(*http.Request) (int, string) {
+		return http.StatusForbidden, `{"type":"error","error":{"message":"discussion is locked","detail":"extra"}}`
+	})
+	err := c.ResolveDiffReviewThread(t.Context(), ref, 7, "42")
+	require.ErrorIs(t, err, platform.ErrPermissionDenied)
+	assert.NotContains(t, err.Error(), "https://")
+	var response *sdk.UnexpectedResponseStatusError
+	require.ErrorAs(t, err, &response)
+	assert.Contains(t, string(response.Body), "discussion is locked")
 }
 
 func TestListTagsReadsNewestTagsOnce(t *testing.T) {

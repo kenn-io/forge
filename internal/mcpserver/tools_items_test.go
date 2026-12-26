@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,7 +36,7 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 				},
 				Events: []DetailEvent{
 					{EventType: "comment", Author: "old", CreatedAt: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)},
-					{EventType: "commit", Author: "newest", Body: strings.Repeat("x", 620), CreatedAt: time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)},
+					{EventType: "commit", Author: "newest", Body: strings.Repeat("x", 499) + "e\u0301 and more", CreatedAt: time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)},
 					{EventType: "review", Author: "middle", CreatedAt: time.Date(2026, 7, 1, 15, 0, 0, 0, time.UTC)},
 				},
 				DetailLoaded: true, DetailFetchedAt: "2026-07-01T16:05:00Z",
@@ -67,7 +66,7 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 	require.Len(out.Events, 2)
 	assert.Equal(new(true), out.EventsHasMore)
 	assert.Equal("newest", out.Events[0].Author)
-	assert.Len(out.Events[0].BodyPreview, 500)
+	assert.Equal(strings.Repeat("x", 499), out.Events[0].BodyPreview, "the accented letter does not fit")
 	require.NotNil(out.Workspace)
 	assert.True(out.Stack.Present)
 	require.Len(out.Checks, 1)
@@ -104,14 +103,6 @@ func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) 
 	require.NoError(err)
 	assert.NotContains(string(raw), `"events"`)
 	assert.NotContains(string(raw), `"platform_external_id"`)
-}
-
-func TestTruncateBytesPreservesUTF8(t *testing.T) {
-	t.Parallel()
-	got := truncateBytes(strings.Repeat("a", 499)+"é", 500)
-	assert.True(t, utf8.ValidString(got))
-	assert.LessOrEqual(t, len(got), 500)
-	assert.Equal(t, strings.Repeat("a", 499), got)
 }
 
 func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {

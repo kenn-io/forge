@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 var ErrWorkspaceSetupInProgress = errors.New("workspace setup is still in progress")
@@ -47,8 +49,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 	parts := make([]string, 0, len(terms))
 	args := make([]any, 0, len(terms))
 	for _, term := range terms {
-		parts = append(parts, "instr("+casefoldSQLFunction+"("+column+"), "+casefoldSQLFunction+"(?)) > 0")
-		args = append(args, term)
+		contains, value := searchTermSQL(term)
+		parts = append(parts, contains(column))
+		args = append(args, value)
 	}
 	return "(" + strings.Join(parts, " AND ") + ")", args
 }
@@ -58,7 +61,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 // ParseSearchQuery) must match none of the searched fields. Within each term,
 // the title is searched as "#{number} {title}" so substring queries can match
 // the number, the title, or both at once (e.g. "278" hits "#278 fix bug").
-// Author and repository path/name are matched separately. Labels are matched
+// Author, repository owner/name, and repository path (plus
+// "{repo_path}#{number}" for terms containing "#" followed by a digit) are
+// matched separately. Labels are matched
 // by name for list aliases with item-label join tables. The alias is the table
 // alias used in the surrounding query (e.g. "p" for merge requests, "i" for
 // issues), and the repository table must be joined as alias "r".
@@ -74,17 +79,12 @@ func listSearchCondition(alias, search string) (string, []any) {
 	case "i":
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	argsPerTerm := 7
 	events, parent := "forge_mr_events", "merge_request_id"
 	if alias == "i" {
 		events, parent = "forge_issue_events", "issue_id"
-		argsPerTerm++
 	}
-	if itemLabels != "" {
-		argsPerTerm++
-	}
-	termCondition := func(contains textContains) string {
-		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+	termCondition := func(term string, contains textContains) string {
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", listSearchRepoExpr(term, alias), alias+".author", "r.owner", "r.name")
 		if alias == "i" {
 			cond += " OR " + issueAssigneeMatch(contains)
 		}
@@ -97,7 +97,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 	var conds []string
 	var args []any
 	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
-	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm); textCond != "" {
+	if textCond, textArgs := textQuery.sqlCondition(termCondition); textCond != "" {
 		conds = append(conds, textCond)
 		args = append(args, textArgs...)
 	}
@@ -109,6 +109,13 @@ func listSearchCondition(alias, search string) (string, []any) {
 		return "", nil
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", args
+}
+
+func listSearchRepoExpr(term, alias string) string {
+	if HasHashDigit(term) {
+		return "r.repo_path || '#' || " + alias + ".number"
+	}
+	return "r.repo_path"
 }
 
 func appendLimitOffset(query string, args *[]any, limit, offset int) string {
@@ -1126,9 +1133,10 @@ func (d *DB) ListWorkspaceSubjectsMatchingFilters(
 		return nil, fmt.Errorf("encode workspace subjects: %w", err)
 	}
 	args := []any{string(keysJSON)}
-	clauses := opts.clauses(&args)
+	parents := activityParents{subjects: true}
+	clauses := opts.clauses(parents, &args)
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
+		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, parents, &args,
 	); cond != "" {
 		clauses = append(clauses, cond)
 	}
@@ -2330,7 +2338,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	if opts.Search != "" {
 		// Zero padding opts into an exact PR number before pagination, so old
 		// PRs remain reachable without changing ordinary substring searches.
-		numberText := strings.TrimPrefix(strings.TrimSpace(opts.Search), "#")
+		numberText := strings.TrimPrefix(textmatch.Fold(strings.TrimSpace(opts.Search)), "#")
 		number, err := strconv.ParseUint(numberText, 10, 63)
 		if err == nil && len(numberText) > 1 && numberText[0] == '0' {
 			conds = append(conds, "p.number = ?")
@@ -3106,11 +3114,45 @@ func (d *DB) GetMergedMRNumbersMissingMergedActor(
 	return missing, rows.Err()
 }
 
-func (d *DB) CountOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
+// InsertNewMergeRequests stores the merge requests that have no row yet, in one
+// transaction, and returns their number. It leaves existing rows alone.
+func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (int, error) {
+	inserted := 0
+	err := d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, mr := range mrs {
+			var exists bool
+			if err := tx.QueryRowContext(ctx,
+				`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
+				mr.RepoID, mr.Number,
+			).Scan(&exists); err != nil {
+				return fmt.Errorf("find merge request #%d: %w", mr.Number, err)
+			}
+			if exists {
+				continue
+			}
+			if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
+				return err
+			}
+			inserted++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// CountIndexedOpenMergeRequestsForRepo counts a repository's open merge requests
+// that a sync read beyond its first list. That list stores each new one once,
+// without details, so a repository whose first sync was cut short does not look
+// indexed.
+func (d *DB) CountIndexedOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_merge_requests
-		WHERE repo_id = ? AND state = 'open'`,
+		WHERE repo_id = ? AND state = 'open'
+		  AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`,
 		repoID,
 	).Scan(&count)
 	if err != nil {
@@ -4893,6 +4935,7 @@ func (d *DB) listCommentAutocompleteReferences(
 	itemKind = strings.TrimSpace(itemKind)
 	contains, titleTerm := searchTermSQL(query)
 	titleMatches := contains("title")
+	numberTerm := textmatch.Fold(query)
 
 	// A row whose number does not match is here for its title, so ranking checks only the others.
 	querySQL := commentAutocompleteReferenceCandidatesSQL + `
@@ -4909,9 +4952,9 @@ func (d *DB) listCommentAutocompleteReferences(
 	args := []any{
 		platform, platformHost, owner, name,
 		itemKind, itemKind,
-		query, titleTerm,
-		query, query,
-		query, titleTerm,
+		numberTerm, titleTerm,
+		numberTerm, numberTerm,
+		numberTerm, titleTerm,
 		limit,
 	}
 	if query == "" {

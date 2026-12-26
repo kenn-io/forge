@@ -11,6 +11,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import XIcon from "@lucide/svelte/icons/x";
+  import { truncate } from "@kenn-io/kit-ui/utils/time";
   import { onDestroy, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { Effect } from "effect";
@@ -23,6 +24,16 @@
     DetailTimelineOrder,
   } from "../../stores/detail-activity-view.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+  import {
+    followPRDraft,
+    isSendingPRDraft,
+    prDraftKey,
+    readPRDraft,
+    sendPRDraft,
+    takePRDraft,
+    threadReplyField,
+    writePRDraft,
+  } from "../../stores/pr-drafts.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import type { StoreInstances } from "../../types.js";
   import type { AppExecution } from "../../app/runtime.js";
@@ -89,6 +100,7 @@
     orderingEvents?: Array<PREvent | IssueEvent> | undefined;
     provider?: string | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     repoOwner?: string;
     repoName?: string;
@@ -143,6 +155,7 @@
     orderingEvents = events,
     provider,
     platformHost,
+    itemURL,
     repositoryKey,
     repoOwner,
     repoName,
@@ -1153,8 +1166,30 @@
     copyExecution?.interrupt();
     progressiveMount.cancel();
   });
+  function draftKeyFor(field: string): string | undefined {
+    if (itemType !== "pull" || !provider || !repoOwner || !repoName || !repoPath || number === undefined) return undefined;
+    return prDraftKey({ provider, platformHost, repositoryKey, owner: repoOwner, name: repoName, repoPath }, number, field);
+  }
+
+  function editDraftKey(event: PREvent | IssueEvent): string | undefined {
+    // A review can have the same provider ID as a comment.
+    if (event.EventType !== "issue_comment" || event.PlatformID == null) return undefined;
+    return draftKeyFor(`comment:${event.PlatformID}`);
+  }
+
+  function replyDraftKey(entry: TimelineEntry): string | undefined {
+    return entry.reviewThread && draftKeyFor(threadReplyField(entry.reviewThread.thread));
+  }
+
+  // Opening Files changed removes this timeline, so it opens again with the text kept from before.
+  const keptReply = untrack(() => renderedTimelineEntries.find((entry) => readPRDraft(replyDraftKey(entry))));
+
   let editingId = $state<number | null>(null);
+  // Set when the editor opens, because a filter can hide its comment or thread later.
+  let openEditKey = $state<string | undefined>();
   let editDraft = $state("");
+  // Only an editor the user opened takes focus, not a restored one.
+  let editTakesFocus = $state(false);
   let savingEditId = $state<number | null>(null);
   let editError = $state<string | null>(null);
   let deleteTarget = $state<PREvent | IssueEvent | null>(null);
@@ -1165,9 +1200,10 @@
   let expandedProviderHiddenComments = $state<number[]>([]);
   let expandedCompactRows = $state<string[]>([]);
   let expandedObsoleteGroups = $state<string[]>([]);
-  let replyingThreadID = $state<string | null>(null);
-  let replyingEntryKey = $state<string | null>(null);
-  let replyDraft = $state("");
+  let replyingThreadID = $state<string | null>(keptReply?.reviewThread?.thread.id ?? null);
+  let replyingEntryKey = $state<string | null>(keptReply?.key ?? null);
+  let openReplyKey = $state(untrack(() => keptReply && replyDraftKey(keptReply)));
+  let replyDraft = $state(untrack(() => (keptReply && readPRDraft(replyDraftKey(keptReply))) ?? ""));
   let savingReplyThreadID = $state<string | null>(null);
   let replyError = $state<string | null>(null);
   let applyingSuggestionKey = $state<string | null>(null);
@@ -1235,7 +1271,7 @@
   function commentExcerpt(body: string): string {
     const compact = body.replace(/\s+/g, " ").trim();
     if (compact === "") return "Empty comment";
-    return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
+    return truncate(compact, 160);
   }
 
   function confirmDelete(): void {
@@ -1260,8 +1296,14 @@
     if (providerHiddenState(event) && !expandedProviderHiddenComments.includes(event.ID)) {
       expandedProviderHiddenComments = [...expandedProviderHiddenComments, event.ID];
     }
+    editTakesFocus = true;
+    openEdit(event);
+  }
+
+  function openEdit(event: PREvent | IssueEvent): void {
     editingId = event.ID;
-    editDraft = event.Body;
+    openEditKey = editDraftKey(event);
+    editDraft = readPRDraft(editDraftKey(event)) ?? event.Body;
     editError = null;
   }
 
@@ -1272,8 +1314,18 @@
     startEdit(entry.event);
   }
 
-  function cancelEdit(): void {
+  function isSavingEdit(event: PREvent | IssueEvent): boolean {
+    return savingEditId === event.ID || isSendingPRDraft(editDraftKey(event));
+  }
+
+  function cancelEdit(event: PREvent | IssueEvent): void {
+    takePRDraft(editDraftKey(event));
+    closeEdit();
+  }
+
+  function closeEdit(): void {
     editingId = null;
+    openEditKey = undefined;
     editDraft = "";
     editError = null;
   }
@@ -1365,13 +1417,24 @@
     if (!targetID) return;
     replyingThreadID = targetID;
     replyingEntryKey = entry.key;
-    replyDraft = "";
+    openReplyKey = replyDraftKey(entry);
+    replyDraft = readPRDraft(replyDraftKey(entry)) ?? "";
     replyError = null;
   }
 
-  function cancelReply(): void {
+  function isSendingReply(entry: TimelineEntry): boolean {
+    return savingReplyThreadID === replyTargetID(entry) || isSendingPRDraft(replyDraftKey(entry));
+  }
+
+  function cancelReply(entry: TimelineEntry): void {
+    takePRDraft(replyDraftKey(entry));
+    closeReply();
+  }
+
+  function closeReply(): void {
     replyingThreadID = null;
     replyingEntryKey = null;
+    openReplyKey = undefined;
     replyDraft = "";
     replyError = null;
   }
@@ -1389,13 +1452,33 @@
     }
     savingReplyThreadID = targetID;
     replyError = null;
-    detailStore?.replyToDiscussion(repoOwner, repoName, number, targetID, body, {
-      onSuccess: cancelReply,
-      onSettled: () => {
-        if (savingReplyThreadID === targetID) savingReplyThreadID = null;
-      },
-    });
+    void sendPRDraft(replyDraftKey(entry), () => new Promise<void>((resolve, reject) => {
+      detailStore?.replyToDiscussion(repoOwner, repoName, number, targetID, body, {
+        onSuccess: () => {
+          resolve();
+          closeReply();
+        },
+        onSettled: () => {
+          if (savingReplyThreadID === targetID) savingReplyThreadID = null;
+          reject(new Error("thread reply failed"));
+        },
+      });
+    }));
   }
+
+  followPRDraft(() => openReplyKey, (text) => (replyDraft = text), closeReply);
+  followPRDraft(() => openEditKey, (text) => (editDraft = text), closeEdit);
+
+  // A cached pull request starts read-only, so a kept edit waits until it can be saved.
+  let keptEditOpened = false;
+  $effect(() => {
+    if (keptEditOpened || onEditComment === undefined) return;
+    keptEditOpened = true;
+    untrack(() => {
+      const kept = displayEvents.find((event) => readPRDraft(editDraftKey(event)) !== undefined);
+      if (kept && editingId === null) openEdit(kept);
+    });
+  });
 
   function saveEdit(event: PREvent | IssueEvent): void {
     const nextBody = editDraft;
@@ -1404,19 +1487,25 @@
       return;
     }
     if (nextBody === event.Body) {
-      cancelEdit();
+      cancelEdit(event);
       return;
     }
     if (onEditComment === undefined) return;
 
     savingEditId = event.ID;
     editError = null;
-    onEditComment(event, nextBody, {
-      onSuccess: cancelEdit,
-      onSettled: () => {
-        if (savingEditId === event.ID) savingEditId = null;
-      },
-    });
+    void sendPRDraft(editDraftKey(event), () => new Promise<void>((resolve, reject) => {
+      onEditComment(event, nextBody, {
+        onSuccess: () => {
+          resolve();
+          closeEdit();
+        },
+        onSettled: () => {
+          if (savingEditId === event.ID) savingEditId = null;
+          reject(new Error("comment edit failed"));
+        },
+      });
+    }));
   }
 
   // Names who wrote the comment and where, and fences its text as untrusted
@@ -1464,7 +1553,7 @@
 
   const markdownRepo = $derived(
     provider && repoOwner && repoName && repoPath
-      ? { provider, platformHost, owner: repoOwner, name: repoName, repoPath }
+      ? { provider, platformHost, itemURL, owner: repoOwner, name: repoName, repoPath }
       : undefined,
   );
 
@@ -1782,10 +1871,11 @@
             {itemType}
             itemNumber={number}
             value={editDraft}
-            disabled={savingEditId === event.ID}
-            autofocus
+            disabled={isSavingEdit(event)}
+            autofocus={editTakesFocus}
             oninput={(nextBody) => {
               editDraft = nextBody;
+              writePRDraft(editDraftKey(event), nextBody);
             }}
             onsubmit={() => {
               saveEdit(event);
@@ -1798,15 +1888,15 @@
             <button
               class="edit-action edit-action--primary"
               onclick={() => saveEdit(event)}
-              disabled={savingEditId === event.ID}
+              disabled={isSavingEdit(event)}
             >
               <CheckIcon size={14} />
-              {savingEditId === event.ID ? "Saving..." : "Save"}
+              {isSavingEdit(event) ? "Saving..." : "Save"}
             </button>
             <button
               class="edit-action"
-              onclick={cancelEdit}
-              disabled={savingEditId === event.ID}
+              onclick={() => cancelEdit(event)}
+              disabled={isSavingEdit(event)}
             >
               <XIcon size={14} />
               Cancel
@@ -1904,10 +1994,11 @@
           {itemType}
           itemNumber={number}
           value={editDraft}
-          disabled={savingEditId === event.ID}
-          autofocus
+          disabled={isSavingEdit(event)}
+          autofocus={editTakesFocus}
           oninput={(nextBody) => {
             editDraft = nextBody;
+            writePRDraft(editDraftKey(event), nextBody);
           }}
           onsubmit={() => {
             saveEdit(event);
@@ -1920,15 +2011,15 @@
           <button
             class="edit-action edit-action--primary"
             onclick={() => saveEdit(event)}
-            disabled={savingEditId === event.ID}
+            disabled={isSavingEdit(event)}
           >
             <CheckIcon size={14} />
-            {savingEditId === event.ID ? "Saving..." : "Save"}
+            {isSavingEdit(event) ? "Saving..." : "Save"}
           </button>
           <button
             class="edit-action"
-            onclick={cancelEdit}
-            disabled={savingEditId === event.ID}
+            onclick={() => cancelEdit(event)}
+            disabled={isSavingEdit(event)}
           >
             <XIcon size={14} />
             Cancel
@@ -1958,7 +2049,7 @@
   </span>
 {/snippet}
 
-{#snippet threadReplyPanel(entry: TimelineEntry, targetID: string)}
+{#snippet threadReplyPanel(entry: TimelineEntry)}
 	{#if provider && repoOwner && repoName && repoPath}
 	  <div class="thread-reply-panel">
 	    <CommentEditor
@@ -1971,9 +2062,10 @@
 	      itemNumber={number}
 	      value={replyDraft}
 	      placeholder={`Reply to thread... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`}
-	      disabled={savingReplyThreadID === targetID}
+	      disabled={isSendingReply(entry)}
 	      oninput={(nextBody) => {
 	        replyDraft = nextBody;
+	        writePRDraft(replyDraftKey(entry), nextBody);
 	      }}
 	      onsubmit={() => {
 	        submitReply(entry);
@@ -1986,15 +2078,15 @@
 	      <button
 	        class="edit-action edit-action--primary"
 	        onclick={() => submitReply(entry)}
-	        disabled={savingReplyThreadID === targetID || !canReplyToThread(entry)}
+	        disabled={isSendingReply(entry) || !canReplyToThread(entry)}
 	      >
 	        <CheckIcon size={14} />
-	        {savingReplyThreadID === targetID ? "Replying..." : "Reply"}
+	        {isSendingReply(entry) ? "Replying..." : "Reply"}
 	      </button>
 	      <button
 	        class="edit-action"
-	        onclick={cancelReply}
-	        disabled={savingReplyThreadID === targetID}
+	        onclick={() => cancelReply(entry)}
+	        disabled={isSendingReply(entry)}
 	      >
 	        <XIcon size={14} />
 	        Cancel
@@ -2077,7 +2169,8 @@
         tone={eventTimelineTone(event.EventType)}
         class={activityViewMode === "compact" || isCompactEvent(event.EventType) ? "event--compact" : ""}
       >
-        <div data-comment-id={event.ID} tabindex="-1" class:comment-target={event.ID === targetComment?.ID}>
+        <!-- data-comment marks the entries j and k stop on; commits and other system lines have none. -->
+        <div data-comment-id={event.ID} data-comment={isCompactEvent(event.EventType) ? undefined : ""} tabindex="-1" class:comment-target={event.ID === targetComment?.ID}>
         {#if activityViewMode === "compact"}
           {@const compactContext = compactEventContext(event, entry.reviewThread)}
           {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
@@ -2172,7 +2265,7 @@
               </div>
             {/if}
             {#if isReplyingToEntry(entry) && targetID !== null}
-              {@render threadReplyPanel(entry, targetID)}
+              {@render threadReplyPanel(entry)}
             {/if}
           </Card>
         {:else if isCompactEvent(event.EventType)}
@@ -2317,6 +2410,7 @@
                     <li
                       class="thread-reply"
                       data-comment-id={reply.ID}
+                      data-comment
                       tabindex="-1"
                       class:comment-target={reply.ID === targetComment?.ID}
                       class:thread-reply--first={index === 0}
@@ -2349,7 +2443,7 @@
               {/if}
             {/if}
             {#if isReplyingToEntry(entry) && targetID !== null}
-              {@render threadReplyPanel(entry, targetID)}
+              {@render threadReplyPanel(entry)}
             {/if}
           </CommentCard>
         {/if}
@@ -2398,6 +2492,17 @@
 {/if}
 
 <style>
+  /* The keyboard cursor. */
+  [data-comment]:focus-visible {
+    border-radius: var(--radius-md);
+    outline: var(--focus-ring);
+    outline-offset: 3px;
+  }
+
+  [data-comment] {
+    scroll-margin-block: 1rem;
+  }
+
   .comment-target {
     scroll-margin-block-start: 1rem;
     outline: 2px solid var(--focus-ring, var(--accent-blue));

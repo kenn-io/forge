@@ -214,7 +214,9 @@ export function roborevJobOutputStream(
   return Stream.unwrap(
     Effect.gen(function* () {
       const response = yield* Effect.acquireRelease(
-        openStreamingResponse("stream Roborev job output", jobOutputUrl(baseUrl, jobID, true)).pipe(
+        openStreamingResponse("stream Roborev job output", jobOutputUrl(baseUrl, jobID, true), {
+          headers: { Accept: "application/x-ndjson" },
+        }).pipe(
           Effect.mapError((cause) =>
             RoborevStreamError.make({ operation: "stream Roborev job output", retryable: true, cause }),
           ),

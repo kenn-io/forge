@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "./pr-drafts.svelte.js";
+import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, restorePRDraft, sendPRDraft } from "./pr-drafts.svelte.js";
 
 const ref = {
   provider: "gh",
@@ -11,6 +11,16 @@ const ref = {
 
 describe("pull request drafts", () => {
   afterEach(() => localStorage.clear());
+
+  it("restores both description edits when another tab writes during a failed save", async () => {
+    const key = prDraftKey(ref, 12, "body");
+    writePRDraft(key, "first");
+    await sendPRDraft(key, async () => {
+      writePRDraft(key, "newer");
+      throw new Error("Save failed");
+    });
+    expect(readPRDraft(key)).toBe("first\nnewer");
+  });
 
   it("keeps empty edits and separates repositories, hosts, PRs, and fields", () => {
     const key = prDraftKey(ref, 12, "body");

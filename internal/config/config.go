@@ -51,6 +51,7 @@ const (
 	defaultTimeRange                       = "7d"
 	defaultBasePath                        = "/"
 	defaultSyncBudgetPerHour               = 500
+	defaultGitHubSyncBudgetPerHour         = 2500 // half of what GitHub grants a user
 	defaultBranchActivityRetentionDays     = 90
 	defaultBranchActivityMaxCommits        = 5000
 	DefaultInitialTimelineEntryLimit       = 50
@@ -756,18 +757,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }
@@ -1710,10 +1709,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a
@@ -1745,10 +1751,6 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	}
 	if cfg.Notifications.BatchSize == 0 {
 		cfg.Notifications.BatchSize = 25
-	}
-
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 
 	if strings.TrimSpace(cfg.IssueWorkspaceBranchStyle) == "" {
@@ -4097,14 +4099,18 @@ func isUnsupportedHostnameFlag(err error, stderr []byte) bool {
 		strings.Contains(text, "unknown shorthand flag")
 }
 
-// BudgetPerHour returns the effective hourly sync ceiling. Zero means unset,
-// including on a Config built without Load, so it resolves to the default
-// rather than a ceiling that refuses every request.
-func (c *Config) BudgetPerHour() int {
-	if c.SyncBudgetPerHour == 0 {
+// BudgetPerHour returns the effective hourly sync ceiling for one provider. Zero
+// means unset, so it resolves to the provider's default rather than a ceiling
+// that refuses every request.
+func (c *Config) BudgetPerHour(kind platformpkg.Kind) int {
+	switch {
+	case c.SyncBudgetPerHour != 0:
+		return c.SyncBudgetPerHour
+	case kind == platformpkg.KindGitHub:
+		return defaultGitHubSyncBudgetPerHour
+	default:
 		return defaultSyncBudgetPerHour
 	}
-	return c.SyncBudgetPerHour
 }
 
 func (c *Config) ListenAddr() string {
@@ -4554,6 +4560,7 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,
 		SearchByMeaningOff:          cfg.SearchByMeaningOff,
+		SyncBudgetPerHour:           cfg.SyncBudgetPerHour,
 	}
 	if cfg.Embeddings != (embedconfig.Embedder{}) {
 		embeddings := cfg.Embeddings
@@ -4561,9 +4568,6 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 	}
 	if cfg.DefaultPlatformHost == defaultPlatformHost {
 		f.DefaultPlatformHost = ""
-	}
-	if cfg.SyncBudgetPerHour != defaultSyncBudgetPerHour {
-		f.SyncBudgetPerHour = cfg.SyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize != 0 && cfg.SSEBufferSize != defaultSSEBufferSize {
 		f.SSEBufferSize = cfg.SSEBufferSize
@@ -4651,9 +4655,6 @@ func (c *Config) copyForSave() Config {
 	}
 	if cfg.Activity.DefaultBranchMaxCommits == 0 {
 		cfg.Activity.DefaultBranchMaxCommits = defaultBranchActivityMaxCommits
-	}
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize == 0 {
 		cfg.SSEBufferSize = defaultSSEBufferSize

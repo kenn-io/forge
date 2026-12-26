@@ -19,6 +19,14 @@ export interface MutationCallbacks {
   readonly onSuccess?: () => void;
   readonly onFailure?: (message: string) => void;
   readonly onSettled?: () => void;
+  // True when the caller is already showing why a refused edit was not saved.
+  readonly explainsRefusal?: () => boolean;
+}
+
+// The description a chain of unsaved edits started from. Its saves share the
+// object and move it forward as the server confirms them.
+export interface BodyBase {
+  body: string;
 }
 
 export const invokeMutationCallback = (callback: (() => void) | undefined): Effect.Effect<void> =>
@@ -32,15 +40,19 @@ export function invokeMutationFailure(callback: ((message: string) => void) | un
   }
 }
 
+export function asSentence(message: string): string {
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
 export function providerMutationFailureMessage(failure: ProviderMutationFailure, fallback: string): string {
   switch (failure._tag) {
     case "ApiProblemError":
       return failure.problem.detail ?? failure.problem.title ?? fallback;
     case "MutationNeedsReview":
       if (failure.refreshFailure !== undefined) {
-        return `${failure.problem.detail ?? fallback}. The latest state could not be refreshed; review it before trying again.`;
+        return `${asSentence(failure.problem.detail ?? fallback)} The latest state could not be refreshed; review it before trying again.`;
       }
-      return `${failure.problem.detail ?? fallback}. Refresh completed; review the latest state before trying again.`;
+      return `${asSentence(failure.problem.detail ?? fallback)} Refresh completed; review the latest state before trying again.`;
     case "CommandQueueClosed":
       return "The provider mutation queue closed before the change completed.";
     case "TransientTransportError":
@@ -58,6 +70,11 @@ export function providerMutationProblem(failure: ProviderMutationFailure): Probl
     case "TransientTransportError":
       return undefined;
   }
+}
+
+// Forge's own checks name no provider.
+export function isProviderRefusal(failure: ProviderMutationFailure): boolean {
+  return typeof providerMutationProblem(failure)?.details?.["provider"] === "string";
 }
 
 export interface VersionedCommand<A, Requirements = never> {

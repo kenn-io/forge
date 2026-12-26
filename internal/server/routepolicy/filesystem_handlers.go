@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"go.kenn.io/kit/fsname"
 	gitcmd "go.kenn.io/kit/git/cmd"
 
 	"go.kenn.io/forge/internal/config"
@@ -242,12 +243,18 @@ func completionEntryIsDir(searchDir string, entry os.DirEntry) bool {
 func (s *Handlers) ValidateFilesystemRepo(
 	ctx context.Context, input *filesystemValidateRepoInput,
 ) (*filesystemValidateRepoOutput, error) {
-	path, err := config.ExpandTilde(input.Path)
+	out := &filesystemValidateRepoOutput{}
+	path := fsname.UnquoteWindowsPath(input.Path)
+	if path == "" {
+		// Clean would turn an empty path into the daemon's own directory.
+		out.Body.Message = "Directory not found"
+		return out, nil
+	}
+	path, err := config.ExpandTilde(filepath.ToSlash(path))
 	if err != nil {
 		return nil, httpapi.Internal("expand path: " + err.Error())
 	}
 	path = filepath.Clean(path)
-	out := &filesystemValidateRepoOutput{}
 
 	info, err := os.Stat(path)
 	if err != nil {

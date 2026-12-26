@@ -31,14 +31,8 @@ func NewCommand(stdout io.Writer) *cobra.Command {
 
 func newCommand(env *appEnv) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "github-app",
-		Short: "Manage GitHub Apps for kenn-forge's sync engine",
-		// Only the root rejects unknown subcommands by default; without
-		// Args and RunE a mistyped subcommand prints help and exits 0.
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
+		Use:           "github-app",
+		Short:         "Manage GitHub Apps for kenn-forge's sync engine",
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}

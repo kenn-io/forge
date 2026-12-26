@@ -12,4 +12,6 @@ export interface RepoBrowserTreeResponse {
   ref: RepoBrowserRef;
   repo: RepoRefResponse;
   truncated: boolean;
+  /** Repository page on the provider, which links to its files extend. */
+  web_url: string;
 }

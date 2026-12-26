@@ -92,6 +92,11 @@ describe("matchesSearchQuery", () => {
     membersFor: (team: { org: string; slug: string }) => rosters[searchTeamKey(team)],
   });
 
+  it("matches accented and plain spellings in both directions", () => {
+    expect(matchesSearchQuery(parseSearchQuery("muller"), ["Müller"])).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("Müller"), ["Muller"])).toBe(true);
+  });
+
   it("requires every included term in some field and rejects excluded terms", () => {
     expect(matchesSearchQuery(parseSearchQuery("fix acme"), fields)).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("fix NOT ALICE"), fields)).toBe(false);

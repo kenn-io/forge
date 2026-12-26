@@ -14,6 +14,8 @@ import (
 
 	"go.kenn.io/forge/internal/tracing"
 
+	"go.kenn.io/kit/pathenv"
+	"go.kenn.io/kit/processtree"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -166,7 +168,7 @@ func binaryNeedsPathResolution(name string) bool {
 }
 
 func resolveBinaryFromPath(name string) (string, bool) {
-	resolved, err := exec.LookPath(name)
+	resolved, err := pathenv.LookPath(name)
 	if err == nil {
 		if abs, absErr := filepath.Abs(resolved); absErr == nil {
 			return abs, true
@@ -227,6 +229,22 @@ func Output(
 
 func Run(
 	ctx context.Context, cmd *exec.Cmd, reason string,
+) error {
+	return run(ctx, cmd, reason, cmd.Run)
+}
+
+// RunTree is Run for a command whose whole process tree stops when ctx is done.
+// Create cmd with CommandContext and the same ctx. See processtree.Run.
+func RunTree(
+	ctx context.Context, cmd *exec.Cmd, reason string, opts processtree.Options,
+) error {
+	return run(ctx, cmd, reason, func() error {
+		return processtree.Run(ctx, cmd, opts)
+	})
+}
+
+func run(
+	ctx context.Context, cmd *exec.Cmd, reason string, call func() error,
 ) (err error) {
 	ctx, span := tracing.StartSubprocess(ctx, cmd.Args)
 	defer func() { tracing.EndSpan(span, err) }()
@@ -237,7 +255,7 @@ func Run(
 	}
 	defer release()
 	span.AddEvent("subprocess capacity acquired")
-	return WrapResourceExhaustion(cmd.Run(), reason)
+	return WrapResourceExhaustion(call(), reason)
 }
 
 func IsResourceExhausted(err error) bool {

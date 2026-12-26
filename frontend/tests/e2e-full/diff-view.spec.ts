@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import type { DiffFile, DiffLine, DiffResult, FilesResult } from "../../src/lib/api/types.js";
+import { hunkText } from "../../src/lib/testing/hunk-text";
 import { startIsolatedE2EServer } from "./support/e2eServer";
 
 type DiffFixtureFile = Omit<DiffFile, "patch"> & {
@@ -1412,25 +1413,36 @@ async function mockDiffApi(
       body: JSON.stringify(currentFixture()),
     });
   });
+  // Markdown rich preview loads each side whole. Serve the file as its hunks show it, with blank lines in the gaps.
+  await page.route("**/api/v1/pulls/github/acme/widgets/1/file-preview**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.searchParams.get("path") ?? "";
+    const file = currentFixture().files.find((candidate) => candidate.path === path);
+    if (!path.endsWith(".md") || !file) {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        path,
+        media_type: "text/markdown; charset=utf-8",
+        encoding: "base64",
+        content: Buffer.from(hunkText(file, url.searchParams.get("side") === "old" ? "old" : "new"), "utf8").toString(
+          "base64",
+        ),
+      }),
+    });
+  });
 }
 
 async function mockFilePreviewApi(page: Page): Promise<void> {
   await page.route("**/api/v1/pulls/github/acme/widgets/1/file-preview**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.searchParams.get("path");
-    if (path === "docs/preview.md") {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          path,
-          media_type: "text/markdown; charset=utf-8",
-          encoding: "base64",
-          content: btoa(
-            '# Rendered preview\n\nNew paragraph that should be highlighted.\n\n- [x] Markdown task\n<a href="/link">link</a><strong>two</strong><code>three</code>\n<table><tbody><tr><td>Keep</td><td>Added cell</td></tr></tbody></table>\n',
-          ),
-        }),
-      });
+    if (path?.endsWith(".md")) {
+      await route.fallback();
       return;
     }
     if (path === "assets/logo.png") {
@@ -2760,8 +2772,8 @@ test.describe("diff view", () => {
     await expect(markdownPreview.locator("hr")).toHaveCount(0);
   });
 
-  test("rich preview keeps hidden hunk-gap review threads as line-unavailable fallback", async ({ page }) => {
-    const reviewBody = "Hidden hunk gap review note should stay fallback";
+  test("rich preview anchors review threads on lines the diff hunks left out", async ({ page }) => {
+    const reviewBody = "Review note on a line outside the hunks";
     await mockDiffApi(page, multiHunkMarkdownDiff);
     await mockReviewThreadOnPreviewMarkdown(page, reviewBody, 6, "docs/multihunk.md");
     await navigateToDiff(page);
@@ -2771,21 +2783,11 @@ test.describe("diff view", () => {
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
 
-    const markdownFile = page.locator('[data-file-path="docs/multihunk.md"]');
-    const fallbackCard = markdownFile.locator(".preview-shell > .inline-review-thread").filter({
-      hasText: reviewBody,
-    });
-    await expect(fallbackCard).toBeVisible();
-    await expect(fallbackCard).toHaveClass(/inline-review-thread--file-level/);
-    await expect(fallbackCard).toContainText("Line unavailable");
-    await expect(
-      markdownFile
-        .locator(".kit-markdown-diff__surface--unified .inline-review-thread")
-        .filter({ hasText: reviewBody }),
-    ).toHaveCount(0);
-    await expect(
-      markdownFile.locator(".kit-markdown-diff ~ .inline-review-thread").filter({ hasText: reviewBody }),
-    ).toHaveCount(1);
+    const card = page
+      .locator('[data-file-path="docs/multihunk.md"] .kit-markdown-diff__surface--unified .inline-review-thread')
+      .filter({ hasText: reviewBody });
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText("Line unavailable");
   });
 
   test("rich preview refetches blob content after a same-PR diff reload", async ({ page }) => {
@@ -4337,7 +4339,8 @@ test.describe("diff view (git-backed)", () => {
       };
       page.on("request", capturePreviewRequest);
       try {
-        await clickPierreContextExpander(page, handlerFile, 0, "[data-expand-button]", { shiftKey: true });
+        // The first control hides only line 1, so expand the gap between the two hunks.
+        await clickPierreContextExpander(page, handlerFile, 1, "[data-expand-button]", { shiftKey: true });
 
         await expect
           .poll(

@@ -838,6 +838,11 @@ describe("TerminalSettings", () => {
     expect(screen.getByRole("button", { name: /Fira Code/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /JetBrains Mono/ })).toBeNull();
 
+    await fireEvent.input(filter, { target: { value: "" } });
+    await fireEvent.keyDown(filter, { key: "Escape", keyCode: 229 });
+    expect(screen.getByRole("dialog", { name: "Choose monospace font" })).toBeTruthy();
+    await fireEvent.input(filter, { target: { value: "fira" } });
+
     await fireEvent.keyDown(filter, { key: "Escape" });
 
     expect((filter as HTMLInputElement).value).toBe("");

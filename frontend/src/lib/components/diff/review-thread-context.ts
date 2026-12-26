@@ -1,5 +1,6 @@
 import type { DiffReviewThreadResponse } from "../../api/generated/models/index.js";
 import type { DiffLine, DiffResult, PREvent } from "../../api/types.js";
+import type { DiffScope } from "../../stores/diff.svelte.js";
 import { compareEventsAscending, eventDiffThread, groupCommentThreads } from "../../utils/comment-threads.js";
 
 // The thread record holds only the first comment; replies are separate events.
@@ -7,7 +8,7 @@ export type ReviewThread = DiffReviewThreadResponse & { replies?: PREvent[] };
 
 export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 
-export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "unavailable";
+export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "another-version" | "unavailable";
 
 export function reviewThreadSnapshotState(
   thread: Pick<ReviewThread, "diff_head_sha">,
@@ -89,6 +90,20 @@ export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
   return thread.start_side?.toLowerCase() === "left" ? "left" : reviewThreadTargetSide(thread);
+}
+
+export function reviewThreadVersionPlacement(
+  thread: ReviewThread,
+  diffHeadSHA: string | undefined,
+  scope: DiffScope,
+): "outdated" | "another-version" | null {
+  // A stale thread can pair its original line with a newer commit.
+  if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+  if (scope.kind === "head") return null;
+  // Removed lines refer to the PR base, not the parent of the selected commits.
+  const shownHead = scope.kind === "commit" ? scope.sha : scope.toSha;
+  if (reviewThreadTargetSide(thread) === "right" && (thread.diff_head_sha || diffHeadSHA) === shownHead) return null;
+  return "another-version";
 }
 
 export function reviewThreadTargetLine(thread: ReviewThread): number {

@@ -476,7 +476,7 @@ func TestGitLabCreateIssueAndEditContent(t *testing.T) {
 	assert.Equal("Edited title", edited.Title)
 
 	mrBody := "Edited MR body"
-	mr, err := client.EditMergeRequestContent(t.Context(), projectRef(), 7, nil, &mrBody)
+	mr, err := client.EditMergeRequestContent(t.Context(), projectRef(), 7, nil, &mrBody, nil)
 	require.NoError(err)
 	assert.Equal("Edited MR body", mr.Body)
 
@@ -583,6 +583,12 @@ func TestGitLabApproveMergeRequestAlreadyApproved(t *testing.T) {
 				want = "review comment was posted, then the approve request returned an error; retrying will repeat the comment: " + want
 			}
 			assert.Equal(t, want, err.Error())
+			var reason interface {
+				error
+				ProviderReason() string
+			}
+			require.ErrorAs(t, err, &reason)
+			assert.Equal(t, "you already approved this merge request", reason.ProviderReason())
 		})
 	}
 }

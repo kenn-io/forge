@@ -3,6 +3,7 @@ package db
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // botAuthorCondition matches a pull request or issue author that is a bot account on its
@@ -95,18 +96,52 @@ type ActivityItemFilters struct {
 	WorkspaceIssues []RepoItemNumber
 }
 
+// activityParents names the pull requests and issues that a filter tests. One test can parse all CI
+// checks of a pull request, so testing the whole history made filtered feeds take seconds.
+type activityParents struct {
+	// since limits them to the ones that can have activity in a feed's time window.
+	since *time.Time
+	// subjects limits them to the rows of the subjects table expression.
+	subjects bool
+}
+
+// pulls returns a FROM clause over the pull requests, aliased p, that ends where a condition follows.
+func (a activityParents) pulls(args *[]any) string {
+	return a.from("forge_merge_requests", "p", "idx_mr_repo_signal", args)
+}
+
+// issues returns the same over the issues, aliased i.
+func (a activityParents) issues(args *[]any) string {
+	return a.from("forge_issues", "i", "idx_issues_repo_signal", args)
+}
+
+func (a activityParents) from(table, alias, signalIndex string, args *[]any) string {
+	switch {
+	case a.since != nil:
+		return activitySubjectFrom(table, alias, signalIndex, true, true) +
+			" WHERE " + activityWindowCondition(alias, *a.since, args) + " AND "
+	case a.subjects:
+		return table + " " + alias + " WHERE (" + alias + ".repo_id, " + alias + ".number) IN " +
+			"(SELECT s.repo_id, s.item_number FROM subjects s) AND "
+	default:
+		return table + " " + alias + " WHERE "
+	}
+}
+
 // clauses returns the conditions over an activity row's repo_id, item_type, and item_number.
-func (f ActivityItemFilters) clauses(args *[]any) []string {
+func (f ActivityItemFilters) clauses(parents activityParents, args *[]any) []string {
 	var clauses []string
+	labels := func(names []string, operator string) string {
+		pr := parents.pulls(args) + "(" + strings.Join(labelConditions(ItemTypePR, "p.id", names, args), operator) + ")"
+		issue := parents.issues(args) + "(" + strings.Join(labelConditions(ItemTypeIssue, "i.id", names, args), operator) + ")"
+		return "((item_type = 'pr' AND (repo_id, item_number) IN (SELECT p.repo_id, p.number FROM " + pr + ")) OR " +
+			activityIssueMatches(issue) + ")"
+	}
 	if len(f.Labels) > 0 {
-		pr := strings.Join(labelConditions(ItemTypePR, "p.id", f.Labels, args), " AND ")
-		issue := strings.Join(labelConditions(ItemTypeIssue, "i.id", f.Labels, args), " AND ")
-		clauses = append(clauses, activityParentMatches(pr, issue))
+		clauses = append(clauses, labels(f.Labels, " AND "))
 	}
 	if len(f.ExcludeLabels) > 0 {
-		pr := strings.Join(labelConditions(ItemTypePR, "p.id", f.ExcludeLabels, args), " OR ")
-		issue := strings.Join(labelConditions(ItemTypeIssue, "i.id", f.ExcludeLabels, args), " OR ")
-		clauses = append(clauses, notCondition(activityParentMatches(pr, issue)))
+		clauses = append(clauses, notCondition(labels(f.ExcludeLabels, " OR ")))
 	}
 	if f.Starred {
 		clauses = append(clauses,
@@ -114,20 +149,20 @@ func (f ActivityItemFilters) clauses(args *[]any) []string {
 	}
 	if f.HideBotAuthoredIssues {
 		clauses = append(clauses, notCondition(activityIssueMatches(
-			"FROM forge_issues i JOIN forge_repos r ON r.id = i.repo_id WHERE "+botAuthorCondition("i.author", "r.platform"))))
+			parents.issues(args)+"EXISTS (SELECT 1 FROM forge_repos br WHERE br.id = i.repo_id AND "+botAuthorCondition("i.author", "br.platform")+")")))
 	}
 	if f.ReferencedByPR {
-		clauses = append(clauses, "(item_type != 'issue' OR "+activityIssueMatches("FROM forge_issues i WHERE "+referencedByPRCondition("i"))+")")
+		clauses = append(clauses, "(item_type != 'issue' OR "+activityIssueMatches(parents.issues(args)+referencedByPRCondition("i"))+")")
 	}
 	if f.NotReferencedByPR {
-		clauses = append(clauses, notCondition(activityIssueMatches("FROM forge_issues i WHERE "+referencedByPRCondition("i"))))
+		clauses = append(clauses, notCondition(activityIssueMatches(parents.issues(args)+referencedByPRCondition("i"))))
 	}
 	if f.HasWorkspace || f.NoWorkspace {
 		items := f.WorkspaceIssues
 		if items == nil {
 			items = []RepoItemNumber{}
 		}
-		matches := activityIssueMatches("FROM forge_issues i WHERE " + repoItemCondition("i", items, args))
+		matches := activityIssueMatches(parents.issues(args) + repoItemCondition("i", items, args))
 		if f.HasWorkspace {
 			clauses = append(clauses, "(item_type != 'issue' OR "+matches+")")
 		} else {
@@ -137,15 +172,8 @@ func (f ActivityItemFilters) clauses(args *[]any) []string {
 	return clauses
 }
 
-// activityParentMatches matches rows whose synced pull request satisfies prCond over p, or whose
-// synced issue satisfies issueCond over i.
-func activityParentMatches(prCond, issueCond string) string {
-	return "((item_type = 'pr' AND (repo_id, item_number) IN (SELECT p.repo_id, p.number FROM forge_merge_requests p WHERE " +
-		prCond + ")) OR " + activityIssueMatches("FROM forge_issues i WHERE "+issueCond) + ")"
-}
-
 // activityIssueMatches matches issue rows whose issue the query selects, given as its FROM clause
 // with the issue aliased i.
 func activityIssueMatches(from string) string {
-	return "(item_type = 'issue' AND (repo_id, item_number) IN (SELECT i.repo_id, i.number " + from + "))"
+	return "(item_type = 'issue' AND (repo_id, item_number) IN (SELECT i.repo_id, i.number FROM " + from + "))"
 }

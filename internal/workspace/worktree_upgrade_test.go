@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 )
@@ -152,7 +153,7 @@ func TestRollbackReadsPreKwtOwnershipMarker(t *testing.T) {
 
 			mgr.rollbackWorktree(t.Context(), cloneDir, ws, branch)
 
-			_, exists, err := gitRefSHA(t.Context(), cloneDir, "refs/heads/"+branch)
+			_, exists, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+branch)
 			require.NoError(err)
 			if tt.removed {
 				require.NoDirExists(ws.WorktreePath)
@@ -218,7 +219,7 @@ func gitDirTracksWorktreePath(
 	if err != nil {
 		return false, fmt.Errorf("resolve workspace path: %w", err)
 	}
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, gitDir, "worktree", "list", "--porcelain",
 	)
 	if err != nil {
@@ -241,7 +242,7 @@ func gitDirTracksWorktreePath(
 }
 
 func worktreeGitDir(ctx context.Context, path string) (string, error) {
-	out, err := gitCombinedOutput(ctx, path, "rev-parse", "--path-format=absolute", "--git-dir")
+	out, err := worktreegit.CombinedOutput(ctx, path, "rev-parse", "--path-format=absolute", "--git-dir")
 	return strings.TrimSpace(out), err
 }
 
@@ -344,7 +345,7 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 			if tt.duringKill {
 				stopRuntimes = nil
 				script := filepath.Join(t.TempDir(), "fake-tmux")
-				require.NoError(writeExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
+				require.NoError(gitfixture.WriteExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
 				manager.SetTmuxCommand([]string{script})
 			}
 
@@ -386,7 +387,7 @@ func TestDeleteRefusesSubmoduleEditsHiddenByIgnoreSetting(t *testing.T) {
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			lib := gitfixture.ScratchDir(t)
-			initFingerprintRepo(t, lib)
+			gitfixture.InitRepository(t, lib)
 			runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
 			runWorkspaceTestGit(t, root, "config", "-f", ".gitmodules", "submodule.lib.ignore", ignore)
 			runWorkspaceTestGit(t, root, "add", ".gitmodules")
@@ -431,7 +432,7 @@ func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
 	t.Helper()
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	lib := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, lib)
+	gitfixture.InitRepository(t, lib)
 	runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
 	runWorkspaceTestGit(t, root, "commit", "-m", "Add lib")
 	path := filepath.Join(t.TempDir(), "issue-7")

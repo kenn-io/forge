@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getCommentNavigation } from "../stores/router.svelte.js";
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import { getSidebar, getStores } from "../context.js";
   import SidebarLayout from "../components/shared/SidebarLayout.svelte";
   import IssueList
@@ -11,6 +11,10 @@
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import { getPaneLayoutStore, type PaneLayoutStore, type PaneTabSpec } from "../stores/paneLayout.svelte.js";
+  import { canStepIssues, stepIssue } from "../stores/keyboard/actions.js";
+  import { listDetailActions, sidebarListViewport } from "../stores/keyboard/list-detail-navigation.js";
+  import { navigationKeysEnabled } from "../stores/keyboard/navigation-keys.svelte.js";
+  import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
   import { isSessionPaneKey } from "../stores/session-pane-key.js";
   import type { IssueDetailSyncMode } from "../stores/issues.svelte.js";
   import type { IssueRouteRef } from "../routes.js";
@@ -143,6 +147,34 @@
     },
     ...sessionTabs,
   ]);
+
+  let detailHost = $state<HTMLElement>();
+
+  async function focusIssueList(): Promise<void> {
+    if (isSidebarCollapsed) {
+      toggleSidebar();
+      await tick();
+    }
+    sidebarListViewport("issue-list")?.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    return registerScopedActions("issues-view", listDetailActions({
+      id: "issues",
+      page: "issues",
+      scope: "view-issues",
+      name: "issue",
+      layout: () => paneLayout,
+      detail: () => (selectedIssue === null ? undefined : detailHost),
+      pane: () => "conversation",
+      list: () => sidebarListViewport("issue-list"),
+      listOwnsArrowKeys: (focused) => sidebarListViewport("issue-list")?.contains(focused) === true,
+      canStep: canStepIssues,
+      step: stepIssue,
+      canFocusList: () => !hideSidebar,
+      focusList: focusIssueList,
+    }));
+  });
 </script>
 
 <SidebarLayout
@@ -160,7 +192,7 @@
   {/snippet}
 
   {#if selectedIssue !== null}
-    <div class="detail-host">
+    <div class="detail-host" bind:this={detailHost}>
       {#if detailPresentation === "focused"}
         <IssueDetail
           owner={selectedIssue.owner}
@@ -244,7 +276,7 @@
   {:else}
     <div class="placeholder-content">
       <p class="placeholder-text">Select an issue</p>
-      <p class="placeholder-hint">j/k to navigate</p>
+      {#if navigationKeysEnabled()}<p class="placeholder-hint">j/k to navigate</p>{/if}
     </div>
   {/if}
 </SidebarLayout>

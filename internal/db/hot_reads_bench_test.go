@@ -331,6 +331,45 @@ func BenchmarkActivityInvolvesMeHotPullRequest(b *testing.B) {
 	}
 }
 
+// BenchmarkActivityPullFilters reads one page of Activity from the last 100
+// pull requests through filters on the pull request. The time must not grow
+// with the older pull requests the window leaves out.
+func BenchmarkActivityPullFilters(b *testing.B) {
+	for _, stored := range []int{1000, 10000} {
+		path := seedHotReadDatabase(b, 1, stored, 2)
+		d, err := Open(path)
+		require.NoError(b, err)
+		b.Cleanup(func() { require.NoError(b, d.Close()) })
+		ctx := b.Context()
+		check := `{"name":"build","status":"completed","conclusion":"%s","url":"https://example.com/acme/widget/actions/runs/1/job/1"}`
+		passed := strings.Repeat(fmt.Sprintf(check, "success")+",", 19)
+		_, err = d.WriteDB().ExecContext(ctx, `UPDATE forge_merge_requests SET ci_status = 'failure', ci_checks_json = ?`,
+			"["+passed+fmt.Sprintf(check, "failure")+"]")
+		require.NoError(b, err)
+		require.NoError(b, d.Optimize(ctx))
+		since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(stored-99) * time.Minute)
+		for _, filter := range []struct {
+			name string
+			opts ListActivityOpts
+			rows int
+		}{
+			{"failed-ci", ListActivityOpts{PullAttributes: []string{"failed_ci"}}, 200},
+			{"hide-drafts", ListActivityOpts{HideDrafts: true}, 200},
+			{"label", ListActivityOpts{Labels: []string{"none"}}, 0},
+			{"without-label", ListActivityOpts{ExcludeLabels: []string{"none"}}, 200},
+		} {
+			b.Run(fmt.Sprintf("%d/%s", stored, filter.name), func(b *testing.B) {
+				filter.opts.Since, filter.opts.Limit = &since, 200
+				for b.Loop() {
+					items, err := d.ListActivity(ctx, filter.opts)
+					require.NoError(b, err)
+					require.Len(b, items, filter.rows)
+				}
+			})
+		}
+	}
+}
+
 // BenchmarkListsByWorkspaceActivity reads the first page of both lists when
 // workspace times change the order. The time must not grow with items times
 // workspaces.

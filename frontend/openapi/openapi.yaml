@@ -4586,6 +4586,7 @@ components:
         tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:
@@ -9406,8 +9407,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated
@@ -11974,7 +11979,6 @@ components:
       required:
         - interval
         - restart_required
-        - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false

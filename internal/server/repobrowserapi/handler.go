@@ -57,6 +57,7 @@ type RepoBrowserRefsResponse struct {
 
 type RepoBrowserTreeResponse struct {
 	Repo      httpapi.RepoRefResponse         `json:"repo"`
+	WebURL    string                          `json:"web_url" doc:"Repository page on the provider, which links to its files extend."`
 	Ref       gitclone.RepoBrowserRef         `json:"ref"`
 	Entries   []gitclone.RepoBrowserTreeEntry `json:"entries"`
 	Truncated bool                            `json:"truncated"`
@@ -275,6 +276,7 @@ func (h *Handler) listRepoBrowserTreeFor(
 	}
 	return &httpapi.BodyOutput[RepoBrowserTreeResponse]{Body: RepoBrowserTreeResponse{
 		Repo:      h.repoRefFromRepo(*repo),
+		WebURL:    httpapi.RepositoryWebURL(httpapi.ProviderKind(*repo), repo.PlatformHost, repo.Owner, repo.Name, repo.WebURL),
 		Ref:       resolvedRef,
 		Entries:   entries,
 		Truncated: truncated,

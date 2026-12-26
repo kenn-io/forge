@@ -43,7 +43,9 @@ document fills the width, and **Files** returns to the list.
 
 Use the tree filter to narrow files by name. Docs reads Markdown files and
 supported local images while ignoring content outside the registered folder.
-Links between Markdown files and wiki-style links open inside Docs.
+Links between Markdown files and wiki-style links open inside Docs. An image
+embed such as `![[chart.png]]` shows the image next to the note, or else one
+with that name elsewhere in the folder.
 
 Docs hides files that a `.gitignore` in the registered folder or its subfolders
 ignores. As in Git, a `.gitignore` that is a link is not read. Unlike Git, Docs

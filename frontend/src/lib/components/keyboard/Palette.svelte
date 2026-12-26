@@ -72,7 +72,6 @@
     readRecents,
     recentItemState,
     refreshRecents,
-    recentRef,
     sameRecent,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
@@ -701,14 +700,14 @@
           item.kind === "pr"
             ? {
                 kind: "recent-pr",
-                ref: recentRef(item.ref, loadedItemFor(item)),
+                ref: item.ref,
                 lastSelectedAt: item.lastSelectedAt,
                 ...(item.title !== undefined ? { title: item.title } : {}),
                 ...(item.state !== undefined ? { state: item.state } : {}),
               }
             : {
                 kind: "recent-issue",
-                ref: recentRef(item.ref, loadedItemFor(item)),
+                ref: item.ref,
                 lastSelectedAt: item.lastSelectedAt,
                 ...(item.title !== undefined ? { title: item.title } : {}),
                 ...(item.state !== undefined ? { state: item.state } : {}),

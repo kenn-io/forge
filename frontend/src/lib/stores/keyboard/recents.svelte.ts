@@ -108,8 +108,7 @@ export function readRecents(): RecentsState {
   return state ? { version: 1, items: normalizeItems(state.items) } : emptyState();
 }
 
-export function recentRef(ref: RoutedItemRef, item?: PullRequest | Issue): RoutedItemRef {
-  if (!item) return ref;
+function recentRef(ref: RoutedItemRef, item: PullRequest | Issue): RoutedItemRef {
   const { owner, name, repo_path: repoPath } = item.repo;
   return { ...ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
 }

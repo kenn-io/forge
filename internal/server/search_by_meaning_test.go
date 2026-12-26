@@ -275,6 +275,26 @@ func TestSearchByMeaningTurnOnDownloadsThenAsksForRestart(t *testing.T) {
 	assert.Equal(t, int32(1), fake.installs.Load())
 }
 
+func TestSearchByMeaningFailedSaveCanRetry(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	close(fake.release)
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	fake.onInstall = func() {
+		assert.NoError(t, os.WriteFile(cfgPath, []byte("[broken"), 0o600))
+	}
+	postSearchByMeaning(t, srv, searchByMeaningTestSize)
+	failed := waitSearchByMeaningState(t, srv, "failed")
+	assert.Contains(t, failed.Error, "Couldn't save the search by meaning settings")
+	assert.False(t, settingsSearchByMeaningRestart(t, srv))
+
+	fake.onInstall = nil
+	require.NoError(t, os.WriteFile(cfgPath, before, 0o600))
+	postSearchByMeaning(t, srv, searchByMeaningTestSize)
+	waitSearchByMeaningState(t, srv, "restart")
+}
+
 func TestSearchByMeaningFailedInstallKeepsConfig(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	fake.inspect = embedlocal.Status{DownloadBytes: searchByMeaningTestSize}

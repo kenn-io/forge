@@ -52,6 +52,30 @@ func TestConfiguredEncoderDefaults(t *testing.T) {
 	assert.Equal(t, embedconfig.DefaultTimeout, options.Transport.Timeout)
 }
 
+func TestEncoderReachableServerMissingModel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusFailedDependency)
+		_, _ = io.WriteString(w, `{"error":{"code":"model_unavailable"}}`)
+	}))
+	t.Cleanup(server.Close)
+	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
+	local, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
+	require.NoError(t, err)
+	_, err = local.query(t.Context(), "cache")
+	assert.ErrorIs(t, err, ErrModelPending)
+	local.recordModel(ErrModelDownloading)
+	_, err = local.query(t.Context(), "cache")
+	assert.ErrorIs(t, err, ErrModelDownloading)
+
+	configured, err := NewEncoder(cfg, nil)
+	require.NoError(t, err)
+	_, err = configured.query(t.Context(), "cache")
+	var apiErr *embedclient.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusFailedDependency, apiErr.StatusCode)
+	assert.NotErrorIs(t, err, ErrModelUnavailable)
+}
+
 func TestEncoderSplitsTimedOutBatch(t *testing.T) {
 	var sizes []int
 	var mu sync.Mutex

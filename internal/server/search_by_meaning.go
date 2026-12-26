@@ -319,20 +319,20 @@ func (s *Server) installSearchByMeaning(ctx context.Context) {
 		m.downloaded, m.total = downloaded, total
 		m.mu.Unlock()
 	}
+	job, message := "restart", ""
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
-	if err == nil {
-		err = s.saveSearchByMeaning(endpoint)
+	if err != nil {
+		job, message = "failed", searchByMeaningFailure(err)
+	} else if err = s.saveSearchByMeaning(endpoint); err != nil {
+		job, message = "failed", "Couldn't save the search by meaning settings. Check Forge's log, then try again."
 	}
-	m.mu.Lock()
 	if err != nil {
 		slog.Warn("turn on search by meaning", "err", err)
-		m.job, m.err = "failed", searchByMeaningFailure(err)
-	} else {
-		m.job = "restart"
 	}
-	restart := m.job == "restart"
+	m.mu.Lock()
+	m.job, m.err = job, message
 	m.mu.Unlock()
-	if restart {
+	if err == nil {
 		s.restartForSearchByMeaning()
 	}
 }

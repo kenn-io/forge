@@ -140,12 +140,28 @@ func (e *Encoder) query(ctx context.Context, text string) (vector.Vector, error)
 	}, text)
 }
 
-func (e *Encoder) embed(ctx context.Context, role embedconfig.Role, texts []string) ([][]float32, error) {
+func (e *Encoder) embed(ctx context.Context, role embedconfig.Role, texts []string) (vectors [][]float32, err error) {
 	client, err := e.clientForRequest(ctx)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		vectors, err = client.EmbedTexts(ctx, role, texts)
 	}
-	return client.EmbedTexts(ctx, role, texts)
+	return vectors, e.requestError(err)
+}
+
+func (e *Encoder) requestError(err error) error {
+	if err == nil || e.resolve == nil {
+		return err
+	}
+	// A running server can discover missing model files only when it loads them.
+	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok && apiErr.StatusCode == http.StatusFailedDependency {
+		err = ErrModelPending
+	}
+	if errors.Is(err, ErrModelPending) {
+		if cause := e.modelError(); cause != nil {
+			return cause
+		}
+	}
+	return err
 }
 
 func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, bool, error) {
@@ -154,11 +170,6 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 		return options, false, nil
 	}
 	endpoint, builtin, err := e.resolve(ctx, nil)
-	if errors.Is(err, ErrModelPending) {
-		if cause := e.modelError(); cause != nil {
-			err = cause
-		}
-	}
 	if err != nil {
 		return options, false, err
 	}

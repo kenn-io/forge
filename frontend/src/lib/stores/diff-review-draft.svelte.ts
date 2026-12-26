@@ -21,6 +21,7 @@ import { showFlash } from "./flash.svelte.js";
 import {
   invokeMutationCallback,
   invokeMutationFailure,
+  isProviderRefusal,
   ProviderMutations,
   providerMutationFailureMessage,
   providerMutationProblem,
@@ -420,6 +421,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (isCurrent()) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (isProviderRefusal(failure)) showFlash(message, { tone: "danger" });
           } else if (callbacks.onFailure === undefined) {
             showFlash(message, { tone: "danger" });
           }
@@ -538,6 +540,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     storeWarning = null;
     let mutationAcknowledged = false;
     let partial = false;
+    let reason: string | undefined;
     const program = Effect.gen(function* () {
       const mutations = yield* ProviderMutations;
       const commit = executeGeneratedApiRequest("POST publish pull request review draft", (client, signal) =>
@@ -556,6 +559,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             partial = response.status === "partially_published";
+            reason = response.reason;
           }),
         ),
         Effect.asVoid,
@@ -602,6 +606,11 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (partial) {
           storeWarning =
             "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
+          if (reason) {
+            storeWarning += ` ${reason}`;
+            // The inline warning can be scrolled out of view.
+            showFlash(reason, { tone: "warning" });
+          }
         }
       });
       yield* invokeMutationCallback(() => callbacks.onSuccess?.(partial));
@@ -660,6 +669,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (isProviderRefusal(failure)) showFlash(message, { tone: "danger" });
           } else if (callbacks.onFailure === undefined) {
             showFlash(message, { tone: "danger" });
           }

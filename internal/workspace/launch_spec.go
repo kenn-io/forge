@@ -66,7 +66,19 @@ func (m *Manager) launchSpecNow() time.Time {
 	return time.Now().UTC()
 }
 
-func providerBackedWorkspace(workspace *Workspace) bool {
+// PRMonitorEligible reports whether a pull request can still be found for ws.
+func PRMonitorEligible(ws *Workspace) bool {
+	return ws != nil && ws.ProjectID == "" &&
+		(ws.ItemType == db.WorkspaceItemTypeIssue ||
+			ws.ItemType == db.WorkspaceItemTypeKataTask ||
+			ws.ItemType == db.WorkspaceItemTypeAdHoc) &&
+		ws.AssociatedPRNumber == nil &&
+		ws.Status == "ready" &&
+		strings.TrimSpace(ws.WorktreePath) != ""
+}
+
+// ProviderBacked reports whether ws belongs to a pull request or issue.
+func ProviderBacked(workspace *Workspace) bool {
 	return workspace != nil &&
 		(workspace.ItemType == db.WorkspaceItemTypePullRequest ||
 			workspace.ItemType == db.WorkspaceItemTypeIssue)
@@ -129,7 +141,7 @@ func (m *Manager) RequireWorkspaceLaunchSpec(
 		}
 		return spec, nil
 	}
-	if !providerBackedWorkspace(workspace) {
+	if !ProviderBacked(workspace) {
 		return nil, nil
 	}
 	if m == nil || m.db == nil {
@@ -224,7 +236,7 @@ func (m *Manager) RefreshWorkspaceLaunchSpec(
 	if workspace == nil {
 		return nil, ErrWorkspaceNotFound
 	}
-	if !providerBackedWorkspace(workspace) {
+	if !ProviderBacked(workspace) {
 		return nil, nil
 	}
 	if m == nil || m.db == nil {
@@ -376,7 +388,7 @@ func (m *Manager) lifecycleSummary(
 		summary.SourceTitle = &title
 		summary.MRTitle = &title
 	}
-	if !providerBackedWorkspace(workspace) {
+	if !ProviderBacked(workspace) {
 		return &summary, nil
 	}
 	if m == nil || m.db == nil {

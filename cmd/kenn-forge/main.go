@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/browserlogin"
 	"go.kenn.io/forge/internal/cli/ghcli"
+	"go.kenn.io/forge/internal/cli/providerstartup"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/daemonruntime"
@@ -378,6 +378,12 @@ func writeRuntimeStatus(dataDir string, asJSON bool, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read runtime status: %w", err)
 	}
+	if !st.Running {
+		logPath := filepath.Join(dataDir, backgroundLogName)
+		if _, err := os.Stat(logPath); err == nil {
+			st.LogPath = logPath
+		}
+	}
 
 	return runtimelock.FormatStatus(stdout, st, asJSON)
 }
@@ -505,11 +511,15 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		}
 	}()
 
-	ctx, stopSignals := signal.NotifyContext(
-		parent,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-	)
+	shutdownSignals := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	// A closing terminal sends SIGHUP, unless nohup had it ignored.
+	if !signal.Ignored(syscall.SIGHUP) {
+		shutdownSignals = append(shutdownSignals, syscall.SIGHUP)
+		// It can arrive twice. Keep catching it after stopSignals so the
+		// second one doesn't cut shutdown short.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP)
+	}
+	ctx, stopSignals := signal.NotifyContext(parent, shutdownSignals...)
 	ctx, cancelRestart := context.WithCancelCause(ctx)
 	defer cancelRestart(nil)
 	stopSignalsOnce := sync.OnceFunc(stopSignals)
@@ -705,8 +715,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	var srv *server.Server
 	var mcpSrv *mcpserver.Server
 	var syncer *ghclient.Syncer
-	var providerPlane *providerControlPlane
-	var hostRecovery *providerHostRecovery
+	var providerPlane *providerstartup.ControlPlane
+	var hostRecovery *providerstartup.HostRecovery
 	var telemetryReporter telemetry.Client
 	var setup *setupFinished
 	var profilerSrv *profiler.Server
@@ -788,10 +798,10 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 						return err
 					}
 					if providerPlane != nil {
-						providerPlane.flushRateTrackers()
+						providerPlane.FlushRateTrackers()
 					}
 					if hostRecovery != nil {
-						hostRecovery.flushRateTrackers()
+						hostRecovery.FlushRateTrackers()
 					}
 					return errors.Join(err, database.Close())
 				},
@@ -887,8 +897,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	if !opts.DisableSync {
 		identityResolver = ghclient.HTTPIdentityResolver{}
 	}
-	controlPlanes, err := buildServeControlPlanes(
-		ctx, database, cfg, tokenSources, defaultProviderFactories(),
+	controlPlanes, err := providerstartup.BuildControlPlanes(
+		ctx, database, cfg, tokenSources, providerstartup.DefaultFactories(),
 		identityResolver, opts.DisableSync,
 	)
 	if err != nil {
@@ -907,7 +917,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	if broker, ok := controlPlanes.Git.(*devbox.BrokerClient); ok {
 		defer broker.Close()
 	}
-	configureCloneTransportPolicy(cloneMgr, cfg)
+	providerstartup.ConfigureCloneTransportPolicy(cloneMgr, cfg)
 
 	// Preparation checks Git credential routes, so a declared spoke joins
 	// once the clone manager exists.
@@ -937,8 +947,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		controlPlane := controlPlanes.Provider
 		providerPlane = controlPlane
 		syncer = ghclient.NewSyncerWithRegistry(
-			controlPlane.registry, database, cloneMgr, nil,
-			cfg.SyncDuration(), controlPlane.rateTrackers, controlPlane.budgets,
+			controlPlane.Registry, database, cloneMgr, nil,
+			cfg.SyncDuration(), controlPlane.RateTrackers, controlPlane.Budgets,
 		)
 		syncer.SetAirplaneMode(cfg.AirplaneMode)
 		if !cfg.NotificationPollingEnabled() {
@@ -947,8 +957,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		if opts.DisableSync {
 			syncer.DisableSync()
 		}
-		repos = resolveStartupRepos(
-			ctx, cfg, database, controlPlane.githubRouters,
+		repos = providerstartup.ResolveStartupRepos(
+			ctx, cfg, database, controlPlane.GitHubRouters,
 		)
 		slog.Debug("startup repos resolved", "count", len(repos))
 		syncer.SetBranchActivityLimits(
@@ -958,14 +968,14 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		syncer.SetActiveMRWindow(cfg.ActivePRWindowDuration())
 		syncer.SetActiveMRRefreshPolicy(cfg.ActivePRHotWindowDuration(), cfg.ActivePRWarmRefreshDuration())
 		syncer.SetPreferGitHubNativeStacks(cfg.PullRequests.GitHubNativeStacksEnabled())
-		syncer.SetFetchers(controlPlane.fetchers)
-		syncer.SetGitHubRouters(controlPlane.githubRouters)
-		syncer.SetRatePrincipalLabels(controlPlane.ratePrincipalLabels)
-		syncer.SetQuotaRegistry(controlPlane.quotaRegistry)
-		syncer.SetWriteRateTrackers(controlPlane.writeRateTrackers)
-		syncer.SetWriteGQLRateTrackers(controlPlane.writeGQLRateTrackers)
+		syncer.SetFetchers(controlPlane.Fetchers)
+		syncer.SetGitHubRouters(controlPlane.GitHubRouters)
+		syncer.SetRatePrincipalLabels(controlPlane.RatePrincipalLabels)
+		syncer.SetQuotaRegistry(controlPlane.QuotaRegistry)
+		syncer.SetWriteRateTrackers(controlPlane.WriteRateTrackers)
+		syncer.SetWriteGQLRateTrackers(controlPlane.WriteGQLRateTrackers)
 		archiveService, err = archive.NewService(
-			database, controlPlane.registry, syncer, syncer, nil, nil,
+			database, controlPlane.Registry, syncer, syncer, nil, nil,
 		)
 		if err != nil {
 			return fmt.Errorf("create archive service: %w", err)
@@ -976,14 +986,14 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		if err := syncer.SetReposWithContext(ctx, repos, false); err != nil {
 			return fmt.Errorf("prepare archive repositories: %w", err)
 		}
-		hostRecovery = &providerHostRecovery{
-			database: database, set: tokenSources,
-			factories: defaultProviderFactories(), resolver: identityResolver,
-			syncer: syncer, quota: controlPlane.quotaRegistry,
-			git: controlPlanes.GitRoutes, now: time.Now, wait: waitUntil,
+		hostRecovery = &providerstartup.HostRecovery{
+			Database: database, Set: tokenSources,
+			Factories: providerstartup.DefaultFactories(), Resolver: identityResolver,
+			Syncer: syncer, Quota: controlPlane.QuotaRegistry,
+			Git: controlPlanes.GitRoutes, Now: time.Now, Wait: providerstartup.WaitUntil,
 		}
 		for key, err := range controlPlanes.HostFailures {
-			if loop := hostRecovery.begin(key, err); loop != nil {
+			if loop := hostRecovery.Begin(key, err); loop != nil {
 				hostRecoveryLoops = append(hostRecoveryLoops, loop)
 			}
 		}
@@ -1072,14 +1082,14 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 
 	if syncer != nil {
 		// Wire status callbacks only when this process owns a provider plane.
-		wireSyncStatus(syncer, srv.Hub())
+		providerstartup.WireSyncStatus(syncer, srv.Hub())
 		syncer.SetOnNotificationSyncComplete(func() {
 			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 		})
 		syncer.SetOnWatchedMRSyncCompleted(func() {
 			srv.Hub().Broadcast(syncevents.Event{Type: "data_changed", Data: struct{}{}})
 		})
-		wireRepoSynced(ctx, syncer, database, srv.Hub())
+		providerstartup.WireRepoSynced(ctx, syncer, database, srv.Hub())
 		syncCompleted := fleetapi.WorktreeLinksSyncHook(
 			ctx, database, syncer,
 			srv.Fleet().NotifyWorktreeLinksChanged,
@@ -1142,15 +1152,15 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		srv.SetLocalMCPHandler(mainMCPGate.Wrap(mcpSrv.HTTPHandler()), mcpGuard)
 	}
 	if hostRecovery != nil {
-		hostRecovery.withConfig = srv.WithConfig
-		hostRecovery.restartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
+		hostRecovery.WithConfig = srv.WithConfig
+		hostRecovery.RestartRequired = func(current *config.Config, kind platform.Kind, host string) bool {
 			return srv.ProviderHostRestartRequired(current, string(kind), host)
 		}
-		hostRecovery.onStarted = func(runCtx context.Context, kind platform.Kind, host string) {
+		hostRecovery.OnStarted = func(runCtx context.Context, kind platform.Kind, host string) {
 			resolveStartedProviderHost(runCtx, srv, syncer, database, kind, host)
 		}
-		srv.SetProviderAccountConnector(hostRecovery.validateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
-			return hostRecovery.publish(runCtx, current, providerHostKey(kind, host))
+		srv.SetProviderAccountConnector(hostRecovery.ValidateAccount, func(runCtx context.Context, current *config.Config, kind, host string) error {
+			return hostRecovery.Publish(runCtx, current, providerstartup.HostKey(kind, host))
 		})
 	}
 	switcher.Swap(srv)
@@ -1205,13 +1215,13 @@ func resolveStartedProviderHost(
 func initializeProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB) (time.Time, error) {
 	var pauseUntil time.Time
 	err := srv.InitializeProviderRepositories(ctx, func(resolveCtx context.Context, current *config.Config) []ghclient.RepoRef {
-		return resolveProviderRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
+		return providerstartup.ResolveRepos(resolveCtx, current, syncer.SyncRegistry(), database, syncer.GitHubRouters(), &pauseUntil)
 	})
 	return pauseUntil, err
 }
 
 func retryProviderRepositories(ctx context.Context, srv *server.Server, syncer *ghclient.Syncer, database *db.DB, pauseUntil time.Time) {
-	for !pauseUntil.IsZero() && waitUntil(ctx, pauseUntil) {
+	for !pauseUntil.IsZero() && providerstartup.WaitUntil(ctx, pauseUntil) {
 		var err error
 		pauseUntil, err = initializeProviderRepositories(ctx, srv, syncer, database)
 		if err != nil {
@@ -1394,232 +1404,4 @@ func profilerSrvDone(srv *profiler.Server) <-chan error {
 		return nil
 	}
 	return srv.Done()
-}
-
-func configureCloneTransportPolicy(clones *gitclone.Manager, cfg *config.Config) {
-	if clones == nil || cfg == nil {
-		return
-	}
-	for _, configured := range cfg.Platforms {
-		if configured.AllowInsecure {
-			clones.SetAllowInsecureHTTP(
-				configured.Type, configured.Host, true,
-			)
-		}
-	}
-}
-
-// resolveStartupRepos restores the configured catalog without contacting a provider.
-// Live discovery runs after the ready handler is installed.
-func resolveStartupRepos(
-	ctx context.Context,
-	cfg *config.Config,
-	database *db.DB,
-	githubRouters map[string]*ghclient.HostRouter,
-) []ghclient.RepoRef {
-	set := ghclient.NewExpandedRepoSet()
-	for _, raw := range cfg.Repos {
-		var repos []ghclient.RepoRef
-		if raw.HasNameGlob() {
-			repos = fallbackGlobFromDB(ctx, database, raw)
-		} else {
-			repos = fallbackExactFromDB(ctx, database, raw)
-		}
-		ghclient.RegisterConfiguredRepoCredentialAliases(githubRouters, raw, repos)
-		for _, repo := range repos {
-			if repo.Key.IsZero() {
-				continue
-			}
-			set.Add(repo, false)
-		}
-	}
-	return set.Refs()
-}
-
-func resolveProviderRepos(
-	ctx context.Context,
-	cfg *config.Config,
-	registry *platform.Registry,
-	database *db.DB,
-	githubRouters map[string]*ghclient.HostRouter,
-	pauseUntil *time.Time,
-) []ghclient.RepoRef {
-	set := ghclient.NewExpandedRepoSet()
-	for _, raw := range cfg.Repos {
-		resolveCtx := ctx
-		if raw.PlatformOrDefault() == string(platform.KindGitHub) &&
-			cfg.ResolveGitHubArchiveTokenSource(raw).Key.Host != "" {
-			// A repository with no ordinary PAT may still be discoverable
-			// through its dedicated archive App on a fresh startup.
-			resolveCtx = ghclient.WithArchiveSyncBudget(ctx)
-		}
-		pinnedKey := raw.RepositoryKey()
-		var expanded []ghclient.RepoRef
-		var err error
-		if !cfg.AirplaneMode {
-			_, expanded, err = ghclient.ResolveConfiguredRepoWithRegistry(
-				resolveCtx, registry, raw,
-			)
-		}
-		if cfg.AirplaneMode || err != nil {
-			if err != nil {
-				ghclient.EarlierBackgroundPause(pauseUntil, err)
-				slog.Warn("resolve configured repo", "err", err)
-			}
-			if raw.HasNameGlob() {
-				expanded = fallbackGlobFromDB(
-					ctx, database, raw,
-				)
-			} else {
-				expanded = fallbackExactFromDB(ctx, database, raw)
-				if len(expanded) == 0 {
-					if pinnedKey.IsZero() {
-						expanded = ghclient.FallbackConfiguredRepoRefs(nil, raw)
-					}
-				} else {
-					// The catalog recovered a stable identity on a renamed
-					// route; without the alias, repo-scoped credentials for
-					// the configured route would fall through to owner or
-					// host credentials.
-					ghclient.RegisterConfiguredRepoCredentialAliases(
-						githubRouters, raw, expanded,
-					)
-				}
-			}
-		} else {
-			ghclient.RegisterConfiguredRepoCredentialAliases(
-				githubRouters, raw, expanded,
-			)
-		}
-		for _, repo := range expanded {
-			set.Add(repo, err == nil && !cfg.AirplaneMode)
-		}
-	}
-	return set.Refs()
-}
-
-func providerHostKey(platformName, host string) string {
-	return strings.ToLower(platformName) + "\x00" + strings.ToLower(host)
-}
-
-func splitProviderHostKey(key string) (string, string) {
-	platformName, host, ok := strings.Cut(key, "\x00")
-	if !ok {
-		return key, ""
-	}
-	return platformName, host
-}
-
-// fallbackExactFromDB recovers the stored identity for an exact config
-// entry whose provider resolution failed at startup. Catalog route history
-// follows a provider-side rename, so the fallback keeps the stable provider
-// id — deduplicating against overlapping resolved entries — instead of
-// synthesizing an identity-less ref under the stale configured route.
-func fallbackExactFromDB(
-	ctx context.Context,
-	database *db.DB,
-	raw config.Repo,
-) []ghclient.RepoRef {
-	if database == nil {
-		return nil
-	}
-	repoPath := strings.TrimSpace(raw.RepoPath)
-	if repoPath == "" {
-		repoPath = raw.Owner + "/" + raw.Name
-	}
-	filter := db.RepositoryCatalogFilter{
-		Platform:     raw.PlatformOrDefault(),
-		PlatformHost: raw.PlatformHostOrDefault(),
-		Lifecycle:    db.RepositoryLifecycleActive,
-	}
-	if pinned := raw.RepositoryKey(); !pinned.IsZero() {
-		filter.RepoKey = pinned
-	} else {
-		filter.RepoPath = repoPath
-	}
-	entries, err := database.ListRepositoryCatalog(ctx, filter)
-	if err != nil {
-		slog.Warn("fallback exact from db", "err", err)
-		return nil
-	}
-	// An ID filter matches one row, and a route has at most one active
-	// occupant.
-	if len(entries) != 1 {
-		return nil
-	}
-	entry := &entries[0]
-	return []ghclient.RepoRef{{
-		Platform:           platform.Kind(raw.PlatformOrDefault()),
-		Owner:              entry.Repository.Owner,
-		Name:               entry.Repository.Name,
-		PlatformHost:       entry.Repository.PlatformHost,
-		RepoPath:           entry.Repository.RepoPath,
-		Key:                entry.Repository.Key,
-		WebURL:             entry.Repository.WebURL,
-		CloneURL:           entry.Repository.CloneURL,
-		DefaultBranch:      entry.Repository.DefaultBranch,
-		ConfiguredRepoPath: repoPath,
-	}}
-}
-
-// fallbackGlobFromDB returns repos from the database that match
-// the glob config entry, preserving previously tracked matches
-// when GitHub is unreachable at startup.
-func fallbackGlobFromDB(
-	ctx context.Context,
-	database *db.DB,
-	raw config.Repo,
-) []ghclient.RepoRef {
-	if database == nil {
-		return nil
-	}
-	dbRepos, err := database.ListRepos(ctx)
-	if err != nil {
-		slog.Warn("fallback glob from db", "err", err)
-		return nil
-	}
-	rawPlatform := platform.Kind(raw.PlatformOrDefault())
-	host := raw.PlatformHostOrDefault()
-	var matches []ghclient.RepoRef
-	for _, r := range dbRepos {
-		dbPlatform := platform.Kind(r.Platform)
-		if dbPlatform == "" {
-			dbPlatform = platform.KindGitHub
-		}
-		dbHost := r.PlatformHost
-		if dbHost == "" {
-			dbHost = platform.DefaultGitHubHost
-		}
-		if dbPlatform != rawPlatform ||
-			!strings.EqualFold(dbHost, host) ||
-			!ghclient.GlobOwnerMatches(rawPlatform, raw.Owner, r.Owner) {
-			continue
-		}
-		matched, _ := path.Match(
-			strings.ToLower(raw.Name),
-			strings.ToLower(r.Name),
-		)
-		if matched {
-			repo := ghclient.RepoRef{
-				Platform:      rawPlatform,
-				Owner:         r.Owner,
-				Name:          r.Name,
-				PlatformHost:  dbHost,
-				RepoPath:      r.RepoPath,
-				Key:           r.Key,
-				WebURL:        r.WebURL,
-				CloneURL:      r.CloneURL,
-				DefaultBranch: r.DefaultBranch,
-			}
-			matches = append(matches, repo)
-		}
-	}
-	if len(matches) > 0 {
-		slog.Info(
-			"using DB-persisted repos for offline glob",
-			"pattern", raw.Owner+"/"+raw.Name,
-			"count", len(matches),
-		)
-	}
-	return matches
 }

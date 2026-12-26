@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchInput } from "@kenn-io/kit-ui";
+  import { SearchInput, isComposingKey } from "@kenn-io/kit-ui";
   import { searchQueryHighlights, type SearchQueryHighlight } from "../../utils/search-query.js";
 
   // Search field for list queries that understand negation and @org/team filters.
@@ -94,7 +94,7 @@
   oninput={(next) => oninput?.(next)}
   onclear={() => onsubmit?.("")}
   onkeydown={(event) => {
-    if (event.key === "Enter" && !event.isComposing && !event.repeat) onsubmit?.(value);
+    if (event.key === "Enter" && !isComposingKey(event) && !event.repeat) onsubmit?.(value);
   }}
   class={hasHighlights ? "query-field query-field--operators" : "query-field"}
 />

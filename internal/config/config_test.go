@@ -2326,6 +2326,19 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabPipelinesURL(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/group/project-owner/widgets/-/pipelines"
+`))
+	require.NoError(t, err)
+	require.Len(t, cfg.Repos, 1)
+	assert.Equal(t, "group/project-owner", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
+}
+
 func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [[repos]]
@@ -2489,6 +2502,42 @@ name = "https://gitlab.com/acme"
 	_, err := Load(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "incomplete GitLab reference")
+}
+
+func TestLoadRejectsGitLabGroupPage(t *testing.T) {
+	for _, tc := range []struct{ fields, page string }{
+		{`owner = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/Groups/acme/-/epics"`, "Groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/team/-/issues"`, "groups/acme/team"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme"`, "groups/acme"},
+		{`repo_path = "groups/acme/-/epics"`, "groups/acme"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+`+tc.fields))
+			require.ErrorContains(t, err, `GitLab group page "`+tc.page)
+			assert.ErrorContains(t, err, "is not a project")
+		})
+	}
+}
+
+func TestLoadAcceptsGitLabSubgroupNamedGroups(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/acme/groups/widgets"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "acme/groups", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
 }
 
 func TestRepoPlatformHostOrDefault(t *testing.T) {
@@ -3587,7 +3636,7 @@ repo_path = "acme/other"
 }
 
 func TestSyncBudgetPerHour(t *testing.T) {
-	t.Run("default is 500 when not set", func(t *testing.T) {
+	t.Run("default depends on the provider when not set", func(t *testing.T) {
 		path := writeConfig(t, `
 [[repos]]
 owner = "a"
@@ -3595,11 +3644,8 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 500, cfg.BudgetPerHour())
-	})
-
-	t.Run("unset value on a config built without Load resolves to the default", func(t *testing.T) {
-		assert.Equal(t, 500, (&Config{}).BudgetPerHour())
+		assert.Equal(t, 2500, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 500, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
 	t.Run("rejects value below 50", func(t *testing.T) {
@@ -3635,13 +3681,14 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 1000, cfg.BudgetPerHour())
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
-	t.Run("round-trips through Save", func(t *testing.T) {
+	t.Run("a limit equal to a default survives Save", func(t *testing.T) {
 		require := require.New(t)
 		path := writeConfig(t, `
-sync_budget_per_hour = 750
+sync_budget_per_hour = 500
 [[repos]]
 owner = "a"
 name = "b"
@@ -3654,7 +3701,7 @@ name = "b"
 
 		cfg2, err := Load(savePath)
 		require.NoError(err)
-		assert.Equal(t, 750, cfg2.BudgetPerHour())
+		assert.Equal(t, 500, cfg2.BudgetPerHour(platformpkg.KindGitHub))
 	})
 }
 

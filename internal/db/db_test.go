@@ -49,7 +49,7 @@ func openDBWithMigrations(t *testing.T) *DB {
 func idsBeyondSQLiteVariableLimit(start int64, include ...int64) []int64 {
 	const count = 33_000
 	ids := make([]int64, 0, count+len(include))
-	for i := range int64(count) {
+	for i := range int64(count) { //nolint:kennlint // benchtest: has to exceed SQLite's limit of 32,766 variables
 		ids = append(ids, start+i)
 	}
 	return append(ids, include...)

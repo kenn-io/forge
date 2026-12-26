@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/kwt/worktree"
 	"golang.org/x/sync/singleflight"
@@ -116,7 +117,7 @@ type Deps struct {
 	) bool
 	ProviderWriteGate           providerplane.WriteAdmitter
 	LaunchSpecResolver          providerplane.WorkspaceLaunchSpecResolver
-	PullCandidates              workspace.PullCandidateSource
+	PullCandidates              prmonitor.PullCandidateSource
 	ProviderWorkspaceAutomation ProviderWorkspaceAutomation
 	MergeRequestWorktreeSource  MergeRequestWorktreeSource
 	WorkspaceTargetSource       WorkspaceTargetSource
@@ -157,14 +158,14 @@ type Handler struct {
 	enqueueDetailSync              func(string, []any, db.Repo, int, func(context.Context) error, func(context.Context)) bool
 	providerWriteGate              providerplane.WriteAdmitter
 	launchSpecResolver             providerplane.WorkspaceLaunchSpecResolver
-	pullCandidates                 workspace.PullCandidateSource
+	pullCandidates                 prmonitor.PullCandidateSource
 	providerWorkspaceAutomation    ProviderWorkspaceAutomation
 	mergeRequestWorktreeSource     MergeRequestWorktreeSource
 	workspaceTargetSource          WorkspaceTargetSource
 	kataTargets                    WorkspaceKataTargets
 	hub                            *eventHubAdapter
-	workspacePRMonitor             *workspace.PRMonitor
-	workspacePushedHeadObserver    *workspace.PushedHeadObserver
+	workspacePRMonitor             *prmonitor.Monitor
+	workspacePushedHeadObserver    *prmonitor.PushedHeadObserver
 	workspaceDiffCache             *workspaceDiffCache
 	tmuxActivity                   *tmuxActivityTracker
 	idle                           atomic.Pointer[idleRuntimes] // nil while idle stop is off
@@ -332,15 +333,15 @@ func New(deps Deps) *Handler {
 		h.workerBroker = devbox.NewBrokerClient(deps.ExecutionWorker.BrokerSocket)
 	}
 	if deps.DB != nil && deps.Workspaces != nil && !deps.ExecutionWorker.Enabled {
-		monitorOptions := workspace.PRMonitorOptions{
+		monitorOptions := prmonitor.Options{
 			LaunchSpecs: deps.Workspaces, PullCandidates: deps.PullCandidates,
-			MissingWorktrees: &workspace.MissingWorktrees{},
+			MissingWorktrees: &prmonitor.MissingWorktrees{},
 			RetireUnresolvedWorkspace: func(_ context.Context, workspaceID string) error {
 				return h.queueWorkspaceRetirement(workspaceID)
 			},
 		}
-		h.workspacePRMonitor = workspace.NewPRMonitor(deps.DB, monitorOptions)
-		h.workspacePushedHeadObserver = workspace.NewPushedHeadObserver(
+		h.workspacePRMonitor = prmonitor.New(deps.DB, monitorOptions)
+		h.workspacePushedHeadObserver = prmonitor.NewPushedHeadObserver(
 			deps.DB, deps.Workspaces, monitorOptions,
 		)
 	}

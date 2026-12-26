@@ -40,6 +40,7 @@ func TestDefaultServerComesFromForgeConfig(t *testing.T) {
 	require.NoError(os.WriteFile(configpkg.DefaultConfigPath(), []byte(`
 host = "127.0.0.1"
 port = 8123
+base_path = "/forge/"
 `), 0o600))
 	var got struct {
 		url string
@@ -56,7 +57,7 @@ port = 8123
 
 	require.NoError(cmd.Execute())
 
-	assert.Equal("http://127.0.0.1:8123/api/v1/repos", got.url)
+	assert.Equal("http://127.0.0.1:8123/forge/api/v1/repos", got.url)
 }
 
 func TestWorkspaceReads(t *testing.T) {
@@ -702,7 +703,7 @@ func TestAPIRequesterFetchesCompleteJSON(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodGet, server.URL+"/api/v1/repos", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodGet, server.URL+"/api/v1/repos", nil)
 
 	require.NoError(err)
 	assert.JSONEq(fmt.Sprintf(`[{"name":%q}]`, longTitle), string(body))
@@ -719,7 +720,7 @@ func TestAPIRequesterSetsJSONContentTypeForMutations(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodPost, server.URL+"/api/v1/sync", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodPost, server.URL+"/api/v1/sync", nil)
 
 	require.NoError(err)
 	assert.Empty(body)
@@ -740,7 +741,7 @@ func TestAPIRequesterEncodesShorthandBodyArgs(t *testing.T) {
 
 	body, err := makeAPIRequest(
 		t.Context(),
-		cliConfig{timeout: 30 * time.Second},
+		cliConfig{client: server.Client()},
 		http.MethodPost,
 		server.URL+"/api/v1/pulls/gh/acme/widget/7/comments",
 		[]string{"body: LGTM"},
@@ -761,7 +762,7 @@ func TestAPIRequesterReturnsErrorResponseBody(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodGet, server.URL+"/api/v1/missing", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodGet, server.URL+"/api/v1/missing", nil)
 
 	require.Error(err)
 	assert.Contains(err.Error(), "404 Not Found")

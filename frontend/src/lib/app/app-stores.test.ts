@@ -291,6 +291,44 @@ describe("app store composition", () => {
     },
   );
 
+  it("finishes the list refresh when the open pull disappears during catch-up", async () => {
+    const api = createMockApiFetch();
+    let missing = false;
+    let pullGone = () => {};
+    const pullRead = new Promise<void>((resolve) => (pullGone = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      if (missing && url.pathname.endsWith("/pulls/github/acme/widgets/42")) {
+        const headers = { "content-type": "application/problem+json" };
+        setTimeout(pullGone, 50);
+        return Response.json({ code: "notFound", title: "Not Found", status: 404 }, { status: 404, headers });
+      }
+      if (missing && url.pathname === "/api/v1/pulls") {
+        await pullRead;
+        return Response.json([]);
+      }
+      return api.fetch(input, init);
+    });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.settings.setAirplaneMode(true);
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test stale reconnect events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    stores.pulls.loadPulls();
+    await vi.waitFor(() => expect(stores.pulls.getPulls().length).toBeGreaterThan(0));
+    missing = true;
+    emit(eventSources[0]!, "reconnect.stale", {});
+    await vi.waitFor(() => expect(stores.pulls.getPulls()).toEqual([]));
+    stores.detail.stopDetailPolling();
+  });
+
   it("loads a failed diff on the next data_changed", async () => {
     let cloning = true;
     const api = createMockApiFetch([

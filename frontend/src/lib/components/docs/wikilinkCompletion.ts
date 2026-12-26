@@ -1,3 +1,4 @@
+import { foldText } from "@kenn-io/kit-ui";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import type { FolderIndex } from "../../api/docs/folderLinks";
@@ -23,7 +24,7 @@ export function buildWikilinkCompletionSource(getIndex: () => FolderIndex) {
     const query = match.text.slice(2);
     const index = getIndex();
     if (index.byPath.size === 0) return null;
-    const lower = query.toLowerCase();
+    const folded = foldText(query);
 
     const seen = new Set<string>();
     const options: Completion[] = [];
@@ -37,11 +38,11 @@ export function buildWikilinkCompletionSource(getIndex: () => FolderIndex) {
         if (seen.has(path)) continue;
         seen.add(path);
         const candidate = wikilinkCandidate(path, ambiguous);
-        if (!matchesQuery(candidate, lower)) continue;
+        if (!matchesQuery(candidate, folded)) continue;
         options.push(buildOption(candidate, path));
       }
     }
-    options.sort(rankCompletion(lower));
+    options.sort(rankCompletion(folded));
 
     return {
       from: match.from,
@@ -58,10 +59,10 @@ interface WikilinkCandidate {
   target: string;
   // basename (no extension) used for ranking and display.
   basename: string;
-  // Lowercased forms cached so the ranker doesn't re-lower per compare.
-  lowerTarget: string;
-  lowerBasename: string;
-  lowerPath: string;
+  // Folded forms cached so matching doesn't refold them.
+  foldedTarget: string;
+  foldedBasename: string;
+  foldedPath: string;
 }
 
 function wikilinkCandidate(path: string, ambiguous: boolean): WikilinkCandidate {
@@ -84,9 +85,9 @@ function wikilinkCandidate(path: string, ambiguous: boolean): WikilinkCandidate 
   return {
     target,
     basename,
-    lowerTarget: target.toLowerCase(),
-    lowerBasename: basename.toLowerCase(),
-    lowerPath: stripExtension(path).toLowerCase(),
+    foldedTarget: foldText(target),
+    foldedBasename: foldText(basename),
+    foldedPath: foldText(stripExtension(path)),
   };
 }
 
@@ -120,32 +121,32 @@ function buildOption(candidate: WikilinkCandidate, path: string): Completion {
   return option;
 }
 
-function matchesQuery(candidate: WikilinkCandidate, lower: string): boolean {
-  if (!lower) return true;
-  if (candidate.lowerTarget.includes(lower)) return true;
-  if (candidate.lowerBasename.includes(lower)) return true;
-  if (candidate.lowerPath.includes(lower)) return true;
+function matchesQuery(candidate: WikilinkCandidate, query: string): boolean {
+  if (!query) return true;
+  if (candidate.foldedTarget.includes(query)) return true;
+  if (candidate.foldedBasename.includes(query)) return true;
+  if (candidate.foldedPath.includes(query)) return true;
   return false;
 }
 
-function rankCompletion(lower: string) {
+function rankCompletion(query: string) {
   return (a: Completion, b: Completion): number => {
-    if (!lower) {
+    if (!query) {
       // Alpha sort by label when there's no query so the first menu
       // pop is predictable.
       return compareLabels(a.label, b.label);
     }
-    const aScore = score(a.label.toLowerCase(), lower);
-    const bScore = score(b.label.toLowerCase(), lower);
+    const aScore = score(foldText(a.label), query);
+    const bScore = score(foldText(b.label), query);
     if (aScore !== bScore) return aScore - bScore;
     return compareLabels(a.label, b.label);
   };
 }
 
 // Smaller is better: prefix match beats substring match.
-function score(label: string, lower: string): number {
-  if (label.startsWith(lower)) return 0;
-  if (label.includes(lower)) return 1;
+function score(label: string, query: string): number {
+  if (label.startsWith(query)) return 0;
+  if (label.includes(query)) return 1;
   return 2;
 }
 

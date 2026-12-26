@@ -5,7 +5,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -376,7 +377,7 @@ func contextEvents(events []DetailEvent, limit int) []contextEvent {
 			Author:      event.Author,
 			CreatedAt:   formatMCPTime(event.CreatedAt),
 			Summary:     event.Summary,
-			BodyPreview: truncateBytes(event.Body, 500),
+			BodyPreview: textcut.PrefixBytes(event.Body, 500),
 		})
 	}
 	return out
@@ -395,25 +396,4 @@ func boolDefault(value *bool, def bool) bool {
 		return def
 	}
 	return *value
-}
-
-func truncateBytes(value string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(value) <= limit {
-		return value
-	}
-	end := 0
-	for i, r := range value {
-		size := utf8.RuneLen(r)
-		if r == utf8.RuneError {
-			_, size = utf8.DecodeRuneInString(value[i:])
-		}
-		if i+size > limit {
-			break
-		}
-		end = i + size
-	}
-	return value[:end]
 }

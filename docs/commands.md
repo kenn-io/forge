@@ -63,6 +63,10 @@ kenn-forge serve --config /path/to/config.toml
 
 Foreground starts reject a second process using the same data directory.
 
+Container health checks can run `kenn-forge healthcheck`, which exits 0 when the
+server at `127.0.0.1` on port `KENN_FORGE_PORT` (default `8091`) is ready. Pass
+`--host` and `--port` to check another address.
+
 ## Check build information
 
 Print the version and build metadata for the binary:
@@ -90,6 +94,11 @@ kenn-forge workspaces targets ID
 kenn-forge workspaces agent-sessions ID
 kenn-forge sync --help
 ```
+
+These commands find the running local daemon and use its address, base path,
+and sign-in token. To query another Forge server, pass its URL with
+`--server`, including any base path. Forge never sends the local token to
+another server.
 
 `workspaces get ID` reads one workspace, `workspaces targets ID` lists its
 owning item and tracked targets, and `workspaces agent-sessions ID` lists live
@@ -321,9 +330,22 @@ kenn-forge agent-hook status
 When you omit `--agent`, each command acts on every supported
 integration. The installed hooks report lifecycle activity to the running
 daemon. Codex prompts you once through `/hooks` to review the installed
-commands. On Windows, Claude hooks need Claude Code 2.1.139 or later. After
-upgrading Forge, rerun `kenn-forge agent-hook install` so it rewrites existing
-Claude hooks.
+commands.
+
+On Windows, Claude hooks need Claude Code 2.1.139 or later. The Interrupt hook
+needs 2.1.335 or later. Versions 2.1.101 through 2.1.334 show a "Settings
+Warning" dialog at startup and skip that hook. Versions before 2.1.101 ignore
+the whole `settings.json`, including your permission rules. After upgrading
+Forge, rerun `kenn-forge agent-hook install --agent claude` so Esc marks the
+turn done.
+
+With Codex 0.150.0 or later, also rerun
+`kenn-forge agent-hook install --agent codex` after upgrading Forge, then trust
+the new "Forge interrupt" hook in Codex's `/hooks`. Until you do, a turn you
+stop with Esc keeps showing as working.
+
+On Codex older than 0.150.0, `kenn-forge agent setup` reports Forge's Codex
+hooks as `unknown`. Upgrade Codex, or trust the hooks directly in `/hooks`.
 
 Codex hooks installed before Forge named them stay unnamed when you rerun
 `install`, unless their command changes, such as with a different `--config`. To

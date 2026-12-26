@@ -10,13 +10,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // activityPullAttributeClause keeps rows whose pull request matches every selected PR filter.
 // Issue, repository, and other non-PR rows always pass. A pull request that has not synced
 // cannot be shown to match, so only a selection made purely of exclusions keeps it.
 func activityPullAttributeClause(
-	attributes []string, hideDrafts, hideMergeQueued, onlyMergeQueued bool, held, workspaces []RepoItemNumber, args *[]any,
+	attributes []string, hideDrafts, hideMergeQueued, onlyMergeQueued bool, held, workspaces []RepoItemNumber,
+	parents activityParents, args *[]any,
 ) string {
 	selected := slices.Clone(attributes)
 	// A required choice wins over the saved hide choice in the same section.
@@ -28,16 +31,18 @@ func activityPullAttributeClause(
 	} else if hideMergeQueued {
 		selected = append(selected, "not_merge_queued")
 	}
-	cond := filterSectionsCondition(pullAttributeSections(selected, held, workspaces, args)...)
+	var condArgs []any
+	cond := filterSectionsCondition(pullAttributeSections(selected, held, workspaces, &condArgs)...)
 	if cond == "" {
 		return ""
 	}
-	matched := "(repo_id, item_number) IN (SELECT p.repo_id, p.number FROM forge_merge_requests p WHERE " + cond + ")"
+	matched := "(repo_id, item_number) IN (SELECT p.repo_id, p.number FROM " + parents.pulls(args) + "(" + cond + "))"
+	*args = append(*args, condArgs...)
 	onlyExclusions := !slices.ContainsFunc(selected, func(attribute string) bool {
 		return !slices.Contains([]string{"not_draft", "not_approved", "no_merge_conflicts", "not_merge_queued", "no_workspace", "not_fork"}, attribute)
 	})
 	if onlyExclusions {
-		matched += " OR (repo_id, item_number) NOT IN (SELECT p.repo_id, p.number FROM forge_merge_requests p)"
+		matched += " OR (repo_id, item_number) NOT IN (SELECT p.repo_id, p.number FROM " + parents.pulls(args) + "TRUE)"
 	}
 	return "(item_type != 'pr' OR " + matched + ")"
 }
@@ -216,11 +221,15 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			activityPRCommitIdentitySQL() + " ELSE '' END"
 		searchBranchColumn = ", CASE WHEN r.platform = 'github' THEN " + activityBranchCommitIdentitySQL("bc.repo_id", "bc.commit_sha", "CASE WHEN bc.author_name != '' THEN NULLIF(ce.author, '') END", "''") + " ELSE '' END"
 	}
-	if cond, condArgs := searchText.sqlCondition(func(contains textContains) string {
-		return "(item_type IN ('pr', 'issue') AND " + contains("'#' || item_number || ' ' || item_title") + ") OR " +
+	if cond, condArgs := searchText.sqlCondition(func(term string, contains textContains) string {
+		itemMatch := contains("'#' || item_number || ' ' || item_title")
+		if HasHashDigit(term) {
+			itemMatch = "(" + itemMatch + " OR " + contains("repo_path || '#' || item_number") + ")"
+		}
+		return "(item_type IN ('pr', 'issue') AND " + itemMatch + ") OR " +
 			contains("item_title", "body_preview", "branch_name", "commit_sha", "before_sha", "after_sha",
 				"author", "item_author", "author_name", "author_email", "committer_name", "committer_email", "search_commit_author", displayAccount("unified", "unified.author"), displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
-	}, 17); cond != "" {
+	}); cond != "" {
 		whereClauses = append(whereClauses, cond)
 		args = append(args, condArgs...)
 	}
@@ -248,11 +257,12 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 		whereClauses = append(whereClauses, activityNotBotCondition("author"))
 	}
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
+		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems,
+		activityParents{since: opts.Since}, &args,
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 	}
-	whereClauses = append(whereClauses, opts.clauses(&args)...)
+	whereClauses = append(whereClauses, opts.clauses(activityParents{since: opts.Since}, &args)...)
 	if opts.HideDefaultBranch {
 		whereClauses = append(whereClauses,
 			"activity_type NOT IN ('default_branch_commit', 'default_branch_force_push')")
@@ -446,7 +456,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'pr', p.number, p.title, p.url, p.state,
 			       e.author, p.author, e.created_at,
 			       p.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -487,7 +497,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       'issue', i.number, i.title, i.url, i.state,
 			       e.author, i.author, e.created_at,
 			       i.id,
-			       substr(COALESCE(e.body, ''), 1, 200),
+			       COALESCE(e.body, ''),
 			       '', '', '', '',
 			       '', '',
 			       '', '',
@@ -513,7 +523,7 @@ func activityEventsFrom(opts ListActivityOpts) (string, []any) {
 			       '', '',
 			       substr(bc.author_name, 1, %[1]d), '', bc.committed_at,
 			       NULL,
-			       substr(bc.subject, 1, 200),
+			       substr(bc.subject, 1, 201),
 			       bc.branch_name, bc.commit_sha, '', '',
 			       substr(bc.author_name, 1, %[1]d),
 			       substr(bc.author_email, 1, %[1]d),
@@ -862,7 +872,7 @@ func queryActivityWithQueryer(
 		       platform_repo_id, bitbucket_repository_uuid, repo_path, repo_owner, repo_name,
 		       item_type, item_number, item_title,
 		       item_url, item_state, author, item_author,
-		       created_at, parent_id, body_preview,
+		       created_at, parent_id, substr(body_preview, 1, 201) AS body_preview,
 		       branch_name, commit_sha, before_sha, after_sha,
 		       author_name, author_email, committer_name, committer_email,
 		       authored_at, committed_at, activity_url,
@@ -927,6 +937,8 @@ func queryActivityWithQueryer(
 		); err != nil {
 			return nil, fmt.Errorf("scan activity item: %w", err)
 		}
+		// The query reads one code point past the preview, so the cut sees it.
+		it.BodyPreview = textcut.PrefixRunes(it.BodyPreview, 200)
 		t, err := parseDBTime(createdAtStr)
 		if err != nil {
 			return nil, fmt.Errorf(
@@ -1056,9 +1068,13 @@ func queryActivitySubjects(
 	}
 	searchQuery := ParseSearchQuery(opts.Search)
 	if len(searchQuery.Exclude) > 0 {
-		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(contains textContains) string {
-			return contains("'#' || item_number || ' ' || item_title", "item_title", "item_author", displayAccount("unified", "unified.item_author")) + " OR " + activityAssigneeMatch(contains)
-		}, 5)
+		excludeCond, excludeArgs := SearchQuery{Exclude: searchQuery.Exclude}.sqlCondition(func(term string, contains textContains) string {
+			cond := contains("'#' || item_number || ' ' || item_title", "item_title", "item_author", displayAccount("unified", "unified.item_author"))
+			if HasHashDigit(term) {
+				cond += " OR " + contains("repo_path || '#' || item_number")
+			}
+			return cond + " OR " + activityAssigneeMatch(contains)
+		})
 		whereClauses = append(whereClauses, excludeCond)
 		whereArgs = append(whereArgs, excludeArgs...)
 	}
@@ -1081,11 +1097,12 @@ func queryActivitySubjects(
 		whereClauses = append(whereClauses, activityNotBotCondition("item_author"))
 	}
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems, &whereArgs,
+		opts.PullAttributes, opts.HideDrafts, opts.HideMergeQueued, opts.OnlyMergeQueued, opts.DeferredMergeItems, opts.WorkspaceItems,
+		activityParents{since: opts.Since}, &whereArgs,
 	); cond != "" {
 		whereClauses = append(whereClauses, cond)
 	}
-	whereClauses = append(whereClauses, opts.clauses(&whereArgs)...)
+	whereClauses = append(whereClauses, opts.clauses(activityParents{since: opts.Since}, &whereArgs)...)
 	if opts.Unassigned {
 		whereClauses = append(whereClauses, activityUnassignedCondition())
 	}
@@ -1290,20 +1307,20 @@ func activitySubjectArmSearchCondition(
 	if len(searchQuery.Include) == 0 {
 		return ""
 	}
-	argsPerTerm := 4
-	if itemType == "issue" {
-		argsPerTerm++
-	}
 	assigneeTerm := func(contains textContains) string {
 		if itemType == "issue" {
 			return " OR " + issueAssigneeMatch(contains)
 		}
 		return ""
 	}
-	subjectTerm := func(contains textContains) string {
-		return contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author", displayAccount("r", alias+".author")) + assigneeTerm(contains)
+	subjectTerm := func(term string, contains textContains) string {
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".title", alias+".author", displayAccount("r", alias+".author"))
+		if HasHashDigit(term) {
+			cond += " OR " + contains("r.repo_path || '#' || "+alias+".number")
+		}
+		return cond + assigneeTerm(contains)
 	}
-	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm, argsPerTerm)
+	includeCond, includeArgs := SearchQuery{Include: searchQuery.Include}.sqlCondition(subjectTerm)
 	branches := []string{includeCond}
 	*args = append(*args, includeArgs...)
 	if eventOpts == nil {
@@ -1325,10 +1342,10 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author")) +
+			if cond, condArgs := eventSearch.sqlCondition(func(term string, contains textContains) string {
+				return subjectTerm(term, contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author")) +
 					" OR (r.platform = 'github' AND e.event_type = 'commit' AND " + contains(activityPRCommitIdentitySQL()) + ")"
-			}, argsPerTerm+4); cond != "" {
+			}); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1348,9 +1365,9 @@ func activitySubjectArmSearchCondition(
 			} else if eventOpts.HideBots {
 				evConds = append(evConds, activityNotBotCondition("e.author"))
 			}
-			if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-				return subjectTerm(contains) + " OR " + contains("substr(COALESCE(e.body, ''), 1, 200)", "e.author", displayAccount("r", "e.author"))
-			}, argsPerTerm+3); cond != "" {
+			if cond, condArgs := eventSearch.sqlCondition(func(term string, contains textContains) string {
+				return subjectTerm(term, contains) + " OR " + contains("COALESCE(e.body, '')", "e.author", displayAccount("r", "e.author"))
+			}); cond != "" {
 				evConds = append(evConds, cond)
 				*args = append(*args, condArgs...)
 			}
@@ -1382,9 +1399,13 @@ func activitySubjectArmSearchCondition(
 			ntfConds = append(ntfConds, activityNotBotCondition(ntfAuthor))
 		}
 		ntfTitle := "COALESCE(NULLIF(" + alias + ".title, ''), n.subject_title)"
-		if cond, condArgs := eventSearch.sqlCondition(func(contains textContains) string {
-			return contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor)) + assigneeTerm(contains)
-		}, argsPerTerm+1); cond != "" {
+		if cond, condArgs := eventSearch.sqlCondition(func(term string, contains textContains) string {
+			cond := contains("'#' || "+alias+".number || ' ' || "+ntfTitle, ntfTitle, "substr(n.reason, 1, 200)", ntfAuthor, displayAccount("r", ntfAuthor))
+			if HasHashDigit(term) {
+				cond += " OR " + contains("r.repo_path || '#' || "+alias+".number")
+			}
+			return cond + assigneeTerm(contains)
+		}); cond != "" {
 			ntfConds = append(ntfConds, cond)
 			*args = append(*args, condArgs...)
 		}
@@ -1759,10 +1780,6 @@ func DecodeCursor(cursor string) (
 			fmt.Errorf("invalid cursor source_id: %w", err)
 	}
 	return time.Unix(seconds, nanoseconds).UTC(), parts[2], sourceID, nil
-}
-
-func lowerLikePattern(term string) string {
-	return "%" + strings.ToLower(term) + "%"
 }
 
 // The cached author records original authorship even when the actor is a committer.

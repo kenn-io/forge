@@ -19,6 +19,14 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
       "theme light dark system contrast e-reader eink e-ink color pr pull request list layout table rows navigation",
   },
   {
+    id: "settings-keyboard",
+    label: "Keyboard",
+    title: "Keyboard",
+    group: "General",
+    description: "Navigation keys on this device",
+    keywords: "keyboard shortcuts hotkeys keys navigation j k h l vim arrows",
+  },
+  {
     id: "settings-modes",
     label: "Visible modes",
     title: "Visible modes",

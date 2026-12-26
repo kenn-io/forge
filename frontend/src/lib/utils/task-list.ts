@@ -1,9 +1,8 @@
-// kit-ui-check-ignore: token types only; rendering and sanitizing stay in markdown.ts
-import type { Tokens } from "marked";
-import { lexMarkdown } from "./markdown.js";
+// kit-ui-check-ignore: kit-ui's lexMarkdown flattens the tree that line numbers are counted from
+import { Marked, type Tokens } from "marked";
 
 // Source positions of the task-list items renderMarkdown makes interactive.
-// They come from the renderer's own lexer, so a task's data-task-index and
+// They come from the lexer the renderer parses with, so a task's data-task-index and
 // its place in the source cannot disagree about what counts as a task.
 
 // Every list marker that opens on the task's line, then its checkbox. The
@@ -80,7 +79,7 @@ function collectTasks(tokens: Tokens.Generic[], line: number, lines: string[], p
 
 function parseTasks(source: string): TaskSource {
   const parsed: TaskSource = { tasks: [], htmlLines: [] };
-  collectTasks(lexMarkdown(source), 0, source.split(LINE_BREAK), parsed);
+  collectTasks(new Marked({ gfm: true }).lexer(source) as Tokens.Generic[], 0, source.split(LINE_BREAK), parsed);
   return parsed;
 }
 

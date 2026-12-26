@@ -35,6 +35,7 @@ import (
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gitlab "gitlab.com/gitlab-org/api/client-go/v3"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
@@ -2296,6 +2297,89 @@ func TestAPIPublishReviewDraftRejectsStoredCommentWithoutDiffHeadSHA(t *testing.
 	require.Equal(http.StatusConflict, rr.Code, rr.Body.String())
 }
 
+func TestAPIPublishReviewDraftKeepsConcurrentChanges(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, tc := range []struct {
+		name        string
+		partial     bool
+		summaryOnly bool
+		want        []string
+	}{
+		{name: "full", want: []string{"edited", "added"}},
+		{name: "partial", partial: true, want: []string{"edited", "unsent", "added"}},
+		{name: "summary only", summaryOnly: true, want: []string{"added"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &platform.Capabilities{
+				ReadRepositories: true, ReadMergeRequests: true, ReviewDraftMutation: true,
+				SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+			})
+			ctx := t.Context()
+			repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+				Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+			})
+			require.NoError(err)
+			require.NotNil(repo)
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+			require.NoError(err)
+			require.NotNil(mr)
+			input := db.MRReviewDraftCommentInput{
+				Range: db.ReviewLineRange{Path: "main.go", Side: "right", Line: 42, LineType: "add", DiffHeadSHA: mr.PlatformHeadSHA},
+			}
+			add := func(body string) *db.MRReviewDraftComment {
+				draft, err := database.GetOrCreateMRReviewDraft(ctx, mr.ID)
+				require.NoError(err)
+				input.Body = body
+				comment, err := database.CreateMRReviewDraftComment(ctx, draft.ID, input)
+				require.NoError(err)
+				return comment
+			}
+			var first *db.MRReviewDraftComment
+			if !tc.summaryOnly {
+				first = add("original")
+				second := add("unchanged")
+				if tc.partial {
+					add("unsent")
+					provider.PublishReviewErr = &platform.DiffReviewPublishPartialError{
+						Err:                 errors.New("last comment failed"),
+						PublishedCommentIDs: []int64{first.ID, second.ID},
+					}
+				}
+			}
+			provider.OnPublishReview = func() {
+				if first != nil {
+					input.Body = "edited"
+					_, err := database.UpdateMRReviewDraftComment(ctx, first.DraftID, first.ID, input)
+					require.NoError(err)
+				}
+				add("added")
+			}
+
+			rr := testutil.DoJSON(t, srv, http.MethodPost,
+				"/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft/publish",
+				map[string]string{"action": "comment", "body": "Review summary"})
+			require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+			require.Len(provider.PublishedReviews, 1)
+			sent := provider.PublishedReviews[0].Comments
+			if tc.summaryOnly {
+				require.Empty(sent)
+			} else {
+				require.NotEmpty(sent)
+				require.Equal("original", sent[0].Body)
+			}
+			remaining, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			require.NotNil(remaining)
+			var bodies []string
+			for _, comment := range remaining.Comments {
+				bodies = append(bodies, comment.Body)
+			}
+			require.Equal(tc.want, bodies)
+		})
+	}
+}
+
 func TestAPIPublishReviewDraftUsesPlatformHeadSHAWhenDiffHeadIsUnavailable(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -2453,6 +2537,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 			PlatformHost: "gitlab.example.com",
 			Capability:   "approve_merge_request",
 			Hint:         "summary note already posted before stale approval",
+			Err:          &gitlab.ErrorResponse{StatusCode: 409, Message: "Head SHA changed", Body: []byte(`{"message":"Head SHA changed"}`)},
 		},
 	}
 	provider.MergeRequests[0].HeadSHA = "fresh-head"
@@ -2504,6 +2589,7 @@ func TestAPIPublishReviewDraftMapsPartialStaleProviderErrorToConflict(t *testing
 	assert.Equal(true, details["partialPublish"])
 	assert.EqualValues(0, details["publishedCommentCount"])
 	assert.Equal("summary note already posted before stale approval", details["context"])
+	assert.Contains(problem.Detail, "GitLab refused the review: Head SHA changed")
 	select {
 	case <-provider.MrFetchStarted:
 	case <-time.After(10 * time.Second):
@@ -2711,6 +2797,7 @@ func TestAPIPublishReviewDraftPreservesDraftWhenPartialStatusIsUnknown(t *testin
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	require.Equal("partially_published", publishStatus.Status)
+	require.Equal("Part of the review failed on GitLab.", publishStatus.Reason)
 	require.Len(provider.PublishedReviews, 1)
 	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
 	require.NoError(err)
@@ -2897,7 +2984,7 @@ func TestAPIPublishReviewDraftDefiniteGitLabRejectionIsNotUnknownOutcome(t *test
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 	require.Equal("upstreamError", problem.Code)
-	require.Contains(problem.Detail, "422 Unprocessable Entity")
+	require.Equal("The review failed on GitLab.", problem.Detail)
 	require.Equal("gitlab", problem.Details["provider"])
 	require.Equal("gitlab.example.com", problem.Details["platformHost"])
 
@@ -3513,6 +3600,13 @@ func TestAPIResolveReviewThreadPersistsProviderState(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(thread)
 	assert.False(thread.Resolved)
+
+	provider.ResolveThreadErr = errors.New("discussion is locked")
+	refused := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-threads/"+threadID+"/resolve", nil)
+	require.Equal(http.StatusBadGateway, refused.Code)
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(refused.Body).Decode(&problem))
+	assert.Equal("The review thread update failed on GitLab.", problem.Detail)
 }
 
 func TestAPIResolveReviewThreadReturnsServerErrorForCorruptStoredThread(t *testing.T) {
@@ -4664,6 +4758,108 @@ func TestWorkspaceActivitySearchExcludedTermOverridesMatchingProviderEvents(t *t
 
 	require.Len(got, 1)
 	assert.Equal(keptKey.ItemNumber, got[0].ItemNumber)
+}
+
+func TestWorkspaceActivitySearchRepoNumber(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	widgetPR12 := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	widgetPR99 := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 99}
+	gadgetPR12 := db.WorkspaceSubjectKey{RepoID: 8, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	subject := func(key db.WorkspaceSubjectKey, owner, name string) workspaceapi.SubjectActivity {
+		return workspaceapi.SubjectActivity{
+			Subject: db.WorkspaceSubjectMetadata{
+				Key: key, Platform: "github", PlatformHost: "github.com",
+				RepoOwner: owner, RepoName: name, RepoPath: owner + "/" + name,
+				Title: "Workspace work", Author: "alice", State: "open",
+			},
+			Workspace:  workspaceapi.WorkspaceRef{ID: "ws-" + name + "-" + strconv.Itoa(key.ItemNumber), Status: "ready"},
+			ActivityAt: &now,
+		}
+	}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+			widgetPR12: subject(widgetPR12, "acme", "widget"),
+			widgetPR99: subject(widgetPR99, "acme", "widget"),
+			gadgetPR12: subject(gadgetPR12, "other", "gadget"),
+		},
+	}
+	srv := wiredServer(&Server{
+		repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}),
+		cfg: &config.Config{Activity: config.Activity{
+			UseWorkspaceActivityForRecency: true,
+		}},
+	})
+	run := func(search string) []string {
+		got := srv.itemapi.WorkspaceActivityResponse(
+			&itemapi.ListActivityInput{},
+			db.ListActivityOpts{Search: search, Since: &since},
+			snapshot, nil, nil, nil, true, nil,
+		)
+		out := make([]string, 0, len(got))
+		for _, item := range got {
+			out = append(out, item.Repo.RepoPath+"#"+strconv.Itoa(item.ItemNumber))
+		}
+		return out
+	}
+
+	assert.ElementsMatch([]string{"acme/widget#12", "other/gadget#12"}, run("#12"))
+	assert.ElementsMatch([]string{"acme/widget#12"}, run("acme/widget#12"))
+	assert.ElementsMatch([]string{"acme/widget#12"}, run("widget#12"))
+	assert.ElementsMatch([]string{"acme/widget#99", "other/gadget#12"}, run("!acme/widget#12"))
+	require.Empty(run("other/widget#12"))
+}
+
+func TestWorkspaceActivitySearchTrailingHash(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	csharpPR := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 12}
+	unrelatedPR := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 13}
+	subject := func(key db.WorkspaceSubjectKey, title string) workspaceapi.SubjectActivity {
+		return workspaceapi.SubjectActivity{
+			Subject: db.WorkspaceSubjectMetadata{
+				Key: key, Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "grpc", RepoPath: "acme/grpc",
+				Title: title, Author: "alice", State: "open",
+			},
+			Workspace:  workspaceapi.WorkspaceRef{ID: "ws-grpc-" + strconv.Itoa(key.ItemNumber), Status: "ready"},
+			ActivityAt: &now,
+		}
+	}
+	snapshot := workspaceapi.WorkspaceSubjectSnapshot{
+		OwnReferences: map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef{},
+		Subjects: map[db.WorkspaceSubjectKey]workspaceapi.SubjectActivity{
+			csharpPR:    subject(csharpPR, "add C# bindings"),
+			unrelatedPR: subject(unrelatedPR, "unrelated"),
+		},
+	}
+	srv := wiredServer(&Server{
+		repoResolver: httpapi.NewRepositoryResolver(httpapi.RepositoryResolverDeps{}),
+		cfg: &config.Config{Activity: config.Activity{
+			UseWorkspaceActivityForRecency: true,
+		}},
+	})
+	run := func(search string) []string {
+		got := srv.itemapi.WorkspaceActivityResponse(
+			&itemapi.ListActivityInput{},
+			db.ListActivityOpts{Search: search, Since: &since},
+			snapshot, nil, nil, nil, true, nil,
+		)
+		out := make([]string, 0, len(got))
+		for _, item := range got {
+			out = append(out, item.Repo.RepoPath+"#"+strconv.Itoa(item.ItemNumber))
+		}
+		return out
+	}
+
+	assert.ElementsMatch([]string{"acme/grpc#12"}, run("c#"))
+	assert.ElementsMatch([]string{"acme/grpc#13"}, run("!c#"))
 }
 
 func TestWorkspaceActivityHideDraftsDropsDraftPullRequests(t *testing.T) {
@@ -9714,4 +9910,18 @@ func TestWorkspaceActivityBitbucketAuthor(t *testing.T) {
 		rows := srv.itemapi.WorkspaceActivityResponse(&itemapi.ListActivityInput{}, db.ListActivityOpts{Search: term}, snapshot, nil, nil, nil, true, nil)
 		assert.Len(t, rows, count, term)
 	}
+}
+
+func TestAPICommentShowsGitHubRefusal(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const message = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization."
+	mock := &serverfake.MockGH{CreateIssueCommentFn: func(context.Context, string, string, int, string) (*gh.IssueComment, error) {
+		return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: message}
+	}}
+	srv, database, _ := setupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 42)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/42/comments", map[string]string{"body": "hello"})
+	var problem serverfake.RawProblemDetail
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&problem))
+	assert.Equal(t, "GitHub refused the comment: "+message, problem.Detail)
 }

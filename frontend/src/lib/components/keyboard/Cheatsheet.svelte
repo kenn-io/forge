@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { getStores } from "../../context.js";
   import KbdBadge from "./KbdBadge.svelte";
-  import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, TextInput, foldText } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import {
     closeCheatsheet,
@@ -35,6 +36,7 @@
           if (ctx.page === "pulls") return "view-pulls";
           if (ctx.page === "issues") return "view-issues";
           if (ctx.page === "worklists") return "view-worklists";
+          if (ctx.page === "activity") return "view-activity";
           return null;
         })()
       : null,
@@ -49,13 +51,15 @@
       : getAllActions(),
   );
 
-  const allCheatsheetEntries = $derived<CheatsheetEntry[]>(
-    getAllCheatsheetEntries(),
+  // Read once per opening: this list's modal switches some view keys off, and
+  // their owners then withdraw their rows.
+  const allCheatsheetEntries = $derived.by<CheatsheetEntry[]>(() =>
+    isCheatsheetOpen() ? untrack(getAllCheatsheetEntries) : [],
   );
 
   function matchesFilter(label: string): boolean {
     if (filter === "") return true;
-    return label.toLowerCase().includes(filter.toLowerCase());
+    return foldText(label).includes(foldText(filter));
   }
 
   // Group 1: actions whose scope matches the current view AND have a binding.

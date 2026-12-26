@@ -622,7 +622,7 @@ func Run(t *testing.T, adapter Adapter) {
 		require.NoError(t, err)
 		prTitle := "pr"
 		prBody := "body"
-		_, err = client.EditMergeRequestContent(t.Context(), ref, 7, &prTitle, &prBody)
+		_, err = client.EditMergeRequestContent(t.Context(), ref, 7, &prTitle, &prBody, nil)
 		require.NoError(t, err)
 		_, err = client.MergeMergeRequest(t.Context(), ref, 7, "title", "message", "squash", "", false)
 		require.NoError(t, err)

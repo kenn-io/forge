@@ -1,3 +1,4 @@
+import { foldText } from "@kenn-io/kit-ui";
 import { visitSetting } from "../../stores/visit-setting.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import type { PullRequest } from "../../api/types.js";
@@ -114,9 +115,9 @@ export function mergeQueueFiltersActive(filters: MergeQueueFilters): boolean {
 }
 
 function searchText(pr: PullRequest): string {
-  return [pr.Title, `#${pr.Number}`, pr.Author, pr.AuthorDisplayName, pr.repo.repo_path, pr.BaseBranch]
-    .join("\n")
-    .toLowerCase();
+  return foldText(
+    [pr.Title, `#${pr.Number}`, pr.Author, pr.AuthorDisplayName, pr.repo.repo_path, pr.BaseBranch].join("\n"),
+  );
 }
 
 /**
@@ -124,7 +125,7 @@ function searchText(pr: PullRequest): string {
  * the title, `#number`, author, repository path, or branch.
  */
 export function filterMergeQueuePulls(pulls: readonly PullRequest[], filters: MergeQueueFilters): PullRequest[] {
-  const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldText(filters.query).split(/\s+/).filter(Boolean);
   const statuses = new Set(filters.statuses);
   const authors = new Set(filters.authors);
   return pulls.filter((pr) => {

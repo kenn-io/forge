@@ -31,13 +31,28 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${REVISION} -X main.buildDate=${BUILD_DATE}" \
     -o /out/kenn-forge ./cmd/kenn-forge
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git openssh-client tmux \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ca-certificates)" ge 20250419~deb12u2 \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 1000 forge \
-    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh forge
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS base
+
+# Forge runs Git, OpenSSH, and tmux. Workspace terminals add a shell and the
+# basic text and file tools that people and agent CLIs use in it.
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f AS packages
+ARG TARGETARCH
+COPY --from=base /var/lib/dpkg/status.d /base/status.d
+COPY --from=base /etc/passwd /etc/group /runtime/etc/
+COPY docker/unpack-packages.sh /usr/local/bin/
+# tmux needs the UTF-8 locale in libc-bin and the terminal database in
+# ncurses-base. libatomic1 is for Node.js, which many agent CLIs run on.
+RUN unpack-packages.sh "$TARGETARCH" /base/status.d /runtime \
+    bash coreutils dash findutils git grep less libatomic1 libc-bin mawk ncurses-base \
+    openssh-client sed tmux \
+    && ln -s mawk /runtime/usr/bin/awk \
+    && ln -s less /runtime/usr/bin/pager \
+    && echo 'forge:x:1000:1000::/home/forge:/bin/sh' >> /runtime/etc/passwd \
+    && echo 'forge:x:1000:' >> /runtime/etc/group \
+    && install -d -o 1000 -g 1000 /runtime/home/forge
+
+FROM base
+COPY --from=packages /runtime/ /
 COPY --from=build /out/kenn-forge /usr/local/bin/kenn-forge
 COPY LICENSE /usr/share/doc/kenn-forge/LICENSE
 ARG VERSION=dev
@@ -56,8 +71,6 @@ USER 1000:1000
 WORKDIR /home/forge
 EXPOSE 8091
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=6 \
-    CMD curl --noproxy '*' --fail --silent --show-error \
-    -H "X-Forwarded-Host: 127.0.0.1:${KENN_FORGE_PORT}" \
-    "http://127.0.0.1:${KENN_FORGE_PORT}/healthz" || exit 1
+    CMD ["kenn-forge", "healthcheck"]
 ENTRYPOINT ["kenn-forge"]
 CMD ["serve"]

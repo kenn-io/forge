@@ -72,10 +72,10 @@ func (s *Handler) writePullAssignees(
 		ctx, platformRepoRefFromDB(*repo), input.Number, names,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the assignee change",
 		)
 	}
 	if err := s.db.UpdateMergeRequestAssignees(ctx, repo.ID, mr.ID, assignees); err != nil {
@@ -139,10 +139,10 @@ func (s *Handler) writePullReviewers(
 	ref := platformRepoRefFromDB(*repo)
 	current, err := mutator.RequestMergeRequestReviewers(ctx, ref, number, nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			"the reviewer change",
 		)
 	}
 
@@ -161,20 +161,20 @@ func (s *Handler) writePullReviewers(
 			}
 		}
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}
 	if len(toRemove) > 0 {
 		reviewers, err = mutator.RemoveMergeRequestReviewers(ctx, ref, number, toRemove)
 		if err != nil {
-			return nil, httpapi.ProviderCallProblemWithDetail(
+			return nil, httpapi.ProviderActionProblem(
 				err,
 				string(repoProviderKind(*repo)), repoProviderHost(*repo),
-				"provider API error: "+err.Error(),
+				"the reviewer change",
 			)
 		}
 	}
@@ -299,7 +299,7 @@ func (s *Handler) getReviewerAccounts(ctx context.Context, input *reviewerAccoun
 	}
 	accounts, err := directory.ListReviewerAccounts(ctx, platformRepoRefFromDB(repo.Repo), input.Number)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "provider API error: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the reviewer list refresh")
 	}
 	return &reviewerAccountsOutput{Body: accounts}, nil
 }

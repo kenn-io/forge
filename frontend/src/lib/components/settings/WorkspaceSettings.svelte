@@ -54,87 +54,15 @@ import DevboxSettings from "./DevboxSettings.svelte";
     })),
   );
 
-  function toggleListAgentStatus(): void {
-    if (saving) return;
-    const baseline = workspaces;
-    const pending = {
-      ...workspaces,
-      show_agent_status_in_lists: !workspaces.show_agent_status_in_lists,
-    };
-    onUpdate(pending);
-    saving = true;
-    runtime.runCommand(
-      Effect.gen(function* () {
-        return yield* saveWorkspaceSettings({
-          baseline,
-          changes: { show_agent_status_in_lists: pending.show_agent_status_in_lists },
-          store: settingsStore,
-        });
-      }).pipe(
-        Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => {
-              onUpdate(settingsStore.getWorkspaceSettings());
-              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
-            }),
-          onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
-        }),
-        Effect.ensuring(Effect.sync(() => {
-          saving = false;
-        })),
-      ),
-      {
-        operation: "save workspace settings",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
-  }
-
-  function toggleAutoAssign(): void {
-    if (saving) return;
-    const baseline = workspaces;
-    const pending = {
-      ...workspaces,
-      auto_assign_on_create: !workspaces.auto_assign_on_create,
-    };
-    onUpdate(pending);
-    saving = true;
-    runtime.runCommand(
-      Effect.gen(function* () {
-        return yield* saveWorkspaceSettings({
-          baseline,
-          changes: { auto_assign_on_create: pending.auto_assign_on_create },
-          store: settingsStore,
-        });
-      }).pipe(
-        Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => {
-              onUpdate(settingsStore.getWorkspaceSettings());
-              console.warn("Failed to save workspace settings:", settingsErrorMessage(failure));
-            }),
-          onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
-        }),
-        Effect.ensuring(Effect.sync(() => {
-          saving = false;
-        })),
-      ),
-      {
-        operation: "save workspace settings",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
-  }
-
   function saveWorkspaceChoice<
     K extends
       | "default_sidebar_view"
       | "detail_session_placement"
       | "issue_branch_style"
       | "idle_runtime_stop_hours"
-      | "adopt_external_agents",
+      | "adopt_external_agents"
+      | "auto_assign_on_create"
+      | "show_agent_status_in_lists",
   >(
     key: K,
     value: Settings["workspaces"][K],
@@ -212,7 +140,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
       class={["toggle-btn", workspaces.show_agent_status_in_lists && "toggle-on"]}
       type="button"
       disabled={saving}
-      onclick={toggleListAgentStatus}
+      onclick={() => saveWorkspaceChoice("show_agent_status_in_lists", !workspaces.show_agent_status_in_lists)}
       aria-label="Show agent status in lists"
       aria-pressed={workspaces.show_agent_status_in_lists}
     >
@@ -230,7 +158,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
       class={["toggle-btn", workspaces.auto_assign_on_create && "toggle-on"]}
       type="button"
       disabled={saving}
-      onclick={toggleAutoAssign}
+      onclick={() => saveWorkspaceChoice("auto_assign_on_create", !workspaces.auto_assign_on_create)}
       aria-label="Assign new workspace items to me"
       aria-pressed={workspaces.auto_assign_on_create}
     >

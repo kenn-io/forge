@@ -200,12 +200,16 @@ func RunACPHost(ctx context.Context, configPath string) (err error) {
 	stderr := &acpStderrTail{out: io.Discard, done: make(chan struct{})}
 	exited := make(chan struct{})
 	go stderr.drain(process.stderr, exited)
+	hostCtx, stopHost := context.WithCancel(ctx)
 	reap := sync.OnceFunc(func() {
-		_ = killSessionProcess(process.cmd.Process)
-		_ = process.cmd.Wait()
+		exitCtx, cancel := context.WithTimeout(hostCtx, acpSelfExitGrace)
+		defer cancel()
+		_ = reapACPProcess(exitCtx, process.cmd)
 		close(exited)
 	})
 	defer reap()
+	// A host that is stopping does not wait for the agent to exit by itself.
+	defer stopHost()
 	host := &acpHost{cfg: cfg, agentIn: process.stdin, owners: make(map[*acpHostOwner]struct{}), sessions: make(map[string]*acpHostOwner), pending: make(map[string]acpHostRequest), agentRequests: make(map[string]*acpHostOwner), closing: make(map[string][]acpHostHeldLoad), idle: make(chan struct{}, 1)}
 	agentOut := bufio.NewReader(process.stdout)
 	initCtx, cancel := context.WithTimeout(startCtx, acpHandshakeTimeout)
@@ -484,7 +488,6 @@ func (h *acpHost) claimLocked(owner *acpHostOwner, sessionID string) {
 }
 
 func (h *acpHost) disconnect(owner *acpHostOwner) {
-	_ = owner.conn.Close()
 	h.mu.Lock()
 	delete(h.owners, owner)
 	for id, request := range h.pending {
@@ -519,6 +522,8 @@ func (h *acpHost) disconnect(owner *acpHostOwner) {
 		}
 	}
 	h.mu.Unlock()
+	// EOF tells the chat a new load will wait for the old session to close.
+	_ = owner.conn.Close()
 	for _, id := range unanswered {
 		h.toAgent(acpHostLine(map[string]any{"jsonrpc": "2.0", "id": jsontext.Value(id), "error": acpsdk.NewInternalError(map[string]any{"error": "chat closed"})}))
 	}

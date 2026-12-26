@@ -90,7 +90,7 @@ func TestProviderMutationsNormalizeTransportResponses(t *testing.T) {
 	require.NoError(err)
 	prTitle := "new title"
 	prBody := "new body"
-	editedPR, err := provider.EditMergeRequestContent(t.Context(), ref, 7, &prTitle, &prBody)
+	editedPR, err := provider.EditMergeRequestContent(t.Context(), ref, 7, &prTitle, &prBody, nil)
 	require.NoError(err)
 
 	assert.Equal("done", mrComment.Body)

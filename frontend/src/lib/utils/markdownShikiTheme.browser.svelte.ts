@@ -5,11 +5,13 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import "../../app.css";
+import { renderHighlightedDocsMarkdown } from "../api/docs/markdown.js";
+import { buildFolderIndex } from "../api/docs/folderLinks.js";
 import { renderMarkdown } from "./markdown.js";
 
-function mountedMarkdown(html: string): HTMLDivElement {
+function mountedMarkdown(html: string, className = "markdown-body"): HTMLDivElement {
   const root = document.createElement("div");
-  root.className = "markdown-body";
+  root.className = className;
   root.innerHTML = html;
   document.body.append(root);
   return root;
@@ -48,5 +50,24 @@ describe("markdown Shiki theme styles (browser)", () => {
     expect(darkPreStyle.backgroundColor).toBe("rgb(13, 17, 23)");
     expect(darkPreStyle.color).not.toBe(lightPreColor);
     expect(darkTokenStyle.color).not.toBe(lightTokenColor);
+  });
+
+  it("colors Docs code in both themes", async () => {
+    const html = await renderHighlightedDocsMarkdown('```toml\nmodel_provider = "my-custom"\n```', {
+      folderID: "notes",
+      currentDocPath: "README.md",
+      index: buildFolderIndex(null),
+      buildDocURL: () => "",
+      buildBlobURL: () => "",
+    });
+    const root = mountedMarkdown(html, "doc-markdown");
+    root.dataset.markdownShikiThemeTest = "true";
+    const token = root.querySelector("pre.shiki span[style]") as HTMLElement;
+
+    const lightColor = getComputedStyle(token).color;
+    expect(lightColor).not.toBe(getComputedStyle(root).color);
+    // kit-ui-check-ignore: shiki dual-theme test drives the dark class directly
+    document.documentElement.classList.add("dark");
+    expect(getComputedStyle(token).color).not.toBe(lightColor);
   });
 });

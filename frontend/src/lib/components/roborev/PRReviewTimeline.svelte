@@ -27,7 +27,12 @@
 
   let { timeline, events, headSha, workspaceId, workspacePending, onRefresh }: Props = $props();
 
-  // Showing the panel is the read: there is no polling while it stays open.
+  $effect(() => {
+    timeline.setPanelShown(true);
+    return () => timeline.setPanelShown(false);
+  });
+
+  // Showing the panel is the read; only a queued or running review is followed after it.
   $effect(() => {
     const id = workspaceId;
     untrack(() => timeline.load(id));

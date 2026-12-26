@@ -1,10 +1,19 @@
 package runtimelock
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestReadMissingDataDirReportsNotRunning(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new")
+	st, err := Read(dir)
+	require.NoError(t, err)
+	require.Equal(t, Status{DataDir: dir, LockPath: LockPath(dir)}, st)
+	require.NoDirExists(t, dir)
+}
 
 func TestReadOnEmptyDataDirReportsNotRunning(t *testing.T) {
 	require := require.New(t)

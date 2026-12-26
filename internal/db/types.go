@@ -773,8 +773,10 @@ type MergeRequest struct {
 	// records a provider-confirmed empty set.
 	AssigneesJSON      string   `json:"-"`
 	ReviewersJSON      string   `json:"-"`
+	RequestedTeamsJSON string   `json:"-"`
 	Assignees          []string `json:"assignees,omitzero"`
 	RequestedReviewers []string `json:"requested_reviewers,omitzero"`
+	RequestedTeams     []string `json:"requested_teams,omitzero"`
 }
 
 type MergeRequestState string

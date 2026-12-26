@@ -2642,6 +2642,33 @@ describe("WorkspaceTerminalView", () => {
     );
   });
 
+  it("reloads the diff when a new copy is ready after the tab was hidden", async () => {
+    window.__BASE_PATH__ = window.location.origin;
+    localStorage.setItem("kenn-forge-workspace-sidebar-open", "true");
+    localStorage.setItem("kenn-forge-workspace-sidebar-tab:ws-1", "diff");
+    const eventSources = installEventSourceRecorder();
+    const loadWorkspaceDiff = vi.spyOn(mocks.diffStore, "loadWorkspaceDiff").mockResolvedValue();
+    render(WorkspaceTerminalView, {
+      props: { workspaceId: "ws-1" },
+      context: new Map([[STORES_KEY, { diff: mocks.diffStore }]]),
+    });
+    await waitFor(() => expect(loadWorkspaceDiff).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(latestWorkspaceEventListeners(eventSources).workspace_diff_ready).toBeTypeOf("function"),
+    );
+
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    latestWorkspaceEventListeners(eventSources).workspace_diff_ready?.(
+      new MessageEvent("workspace_diff_ready", {
+        data: JSON.stringify({ workspace_id: "ws-1", version: "generation:2" }),
+      }),
+    );
+    await waitFor(() => expect(loadWorkspaceDiff).toHaveBeenCalledTimes(2));
+  });
+
   it("prewarms a selected fleet diff and reloads it when the remote watch advances", async () => {
     window.__BASE_PATH__ = window.location.origin;
     localStorage.setItem("kenn-forge-workspace-sidebar-open", "true");

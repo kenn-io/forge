@@ -71,6 +71,14 @@ func TestScanBodyReturnsCodePointOffsets(t *testing.T) {
 	assert.Equal(16, hit.Snippet.Matches[0].End)
 }
 
+func TestScanBodySnippetKeepsCharactersWhole(t *testing.T) {
+	// An accented letter written as two code points straddles the snippet's end.
+	line := "budget " + strings.Repeat("x", MaxSnippetRunes-8) + "e\u0301 and more"
+	hit, _, err := scanBody(writeTempFile(t, "u.md", line+"\n"), "budget")
+	require.NoError(t, err)
+	assert.Equal(t, "budget "+strings.Repeat("x", MaxSnippetRunes-8), hit.Snippet.Text)
+}
+
 func TestScanBodyReturnsNoHitForEmptyQuery(t *testing.T) {
 	path := writeTempFile(t, "e.md", "anything")
 	hit, warn, err := scanBody(path, "")

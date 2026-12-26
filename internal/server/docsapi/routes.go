@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/docs"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/kit/fsname"
 )
 
 const docsMaxBodyBytes = 4 << 20
@@ -390,7 +391,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 	if s.saveFolders == nil {
 		return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
-	path := strings.TrimSpace(in.Body.Path)
+	path := fsname.UnquoteWindowsPath(strings.TrimSpace(in.Body.Path))
 	if strings.TrimSpace(path) == "" {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "path is required", map[string]any{"reason": "missingPath"})
 	}
@@ -489,7 +490,7 @@ func (s *Handler) deleteDocsFolder(_ context.Context, in *docsFolderIDInput) (*d
 }
 
 func (s *Handler) browseDocsFolders(_ context.Context, in *docsBrowseInput) (*docsBrowseOutput, error) {
-	path := in.Path
+	path := fsname.UnquoteWindowsPath(in.Path)
 	if path == "" {
 		path = "~"
 	}

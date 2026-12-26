@@ -24,14 +24,14 @@ HUMA_CHECK_VERSION := 532a5501741e6210c8d811a090771c1e77c1a691
 # fastgcl builds ./custom-gcl: golangci-lint with the kit analyzers and a faster
 # engine. .custom-gcl.yml pins the golangci-lint version, and each fastgcl
 # release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
 CUSTOM_GCL := ./custom-gcl
 DOWNLOAD_RETRY ?= ./scripts/retry-linter-build.sh
 KIT_MODULE := go.kenn.io/kit
 # Tooling pin must match .custom-gcl.yml.
-KIT_VERSION := v0.63.1-0.20261204120028-b78c0022f2f4
+KIT_VERSION := v0.72.0
 KENNLINT := go run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)
 # Static-analysis and code-generation tools do not need VCS stamping.
 GO_ANALYSIS_ENV = GOFLAGS="$${GOFLAGS:+$$GOFLAGS }-buildvcs=false"

@@ -320,6 +320,7 @@ export const ProviderEventsCheckpointLive = Layer.effect(
 
 export interface ProviderEventsProgramOptions<Requirements = never> {
   readonly url: string;
+  readonly waitedForVisibility?: boolean;
   readonly onState?: (state: ProviderEventsConnectionState) => void;
   readonly onEvent?: (event: ProviderEvent) => Effect.Effect<void, ProviderEventsError, Requirements>;
   readonly onConsequenceFailure?: (failure: ApiProblemError, event: ProviderEvent) => void;
@@ -608,7 +609,7 @@ const providerEventSourceStream = (url: string) =>
           }),
         );
       }),
-    { bufferSize: 64, strategy: "dropping" },
+    { bufferSize: 512, strategy: "dropping" },
   );
 
 // The server sends data_changed whenever any synced projection may have moved,
@@ -689,7 +690,15 @@ export const providerEventsProgram = Effect.fn("ProviderEvents.run")(function* <
         if (signal._tag === "Open") {
           return Effect.sync(() => {
             opened = true;
-          }).pipe(Effect.andThen(notifyState(options.onState, "connected")));
+          }).pipe(
+            Effect.andThen(notifyState(options.onState, "connected")),
+            // Without a cursor the server only sends future changes.
+            Effect.andThen(() =>
+              options.waitedForVisibility && cursor === ""
+                ? runConsequence({ type: "reconnect.stale", payload: {} }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
         }
         return Effect.gen(function* () {
           const id = signal.frame.lastEventId;

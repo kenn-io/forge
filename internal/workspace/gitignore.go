@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 const (
@@ -65,7 +67,7 @@ func EnsureGeneratedContextFilesIgnored(
 		return nil
 	}
 
-	excludePathOut, err := gitCombinedOutput(ctx, worktreePath, "rev-parse", "--git-path", "info/exclude")
+	excludePathOut, err := worktreegit.CombinedOutput(ctx, worktreePath, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
 		return fmt.Errorf("resolve git exclude path: %w", err)
 	}
@@ -127,7 +129,7 @@ func EnsureGeneratedContextFilesIgnored(
 // distinguishing check-ignore's "not ignored" exit status 1 from fatal
 // git failures.
 func gitPathIgnored(ctx context.Context, worktreePath, rel string) (bool, error) {
-	_, err := gitCombinedOutput(ctx, worktreePath, "check-ignore", "--quiet", "--", rel)
+	_, err := worktreegit.CombinedOutput(ctx, worktreePath, "check-ignore", "--quiet", "--", rel)
 	if err == nil {
 		return true, nil
 	}

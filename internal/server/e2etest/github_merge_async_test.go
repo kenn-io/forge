@@ -395,7 +395,7 @@ func TestGitHubAsyncMergeFailureLeavesPullRequestOpen(t *testing.T) {
 	var problem conflictProblemBody
 	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
 	assert.Equal("conflict", problem.Code)
-	assert.Equal("The stack must be rebased before it can be merged.", problem.Detail)
+	assert.Equal("GitHub refused the merge: The stack must be rebased before it can be merged.", problem.Detail)
 	assert.Equal("conflict", problem.Details["reason"])
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)

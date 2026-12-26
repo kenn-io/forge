@@ -1,10 +1,13 @@
 package db
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
 func TestParseSearchQuery(t *testing.T) {
@@ -76,6 +79,47 @@ func TestParseSearchQuery(t *testing.T) {
 	}
 }
 
+func TestTitleSearchFollowsTextMatchExamples(t *testing.T) {
+	t.Parallel()
+
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	numbers := map[string]int{}
+	for _, example := range textmatchtest.Examples() {
+		if numbers[example.Text] != 0 {
+			continue
+		}
+		number := len(numbers) + 1
+		numbers[example.Text] = number
+		insertTestMRWithOptions(t, d, testMR(repoID, number, withMRTitle(example.Text)))
+		insertTestIssueWithOptions(t, d, testIssue(repoID, number, withIssueTitle(example.Text)))
+	}
+
+	for _, example := range textmatchtest.Examples() {
+		t.Run(fmt.Sprintf("%+q in %+q", example.Query, example.Text), func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			number := numbers[example.Text]
+
+			prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{TitleContains: example.Query})
+			require.NoError(err)
+			assert.Equal(example.Match, slices.ContainsFunc(prs, func(pr MergeRequest) bool {
+				return pr.Number == number
+			}), "pull requests")
+
+			issues, err := d.ListIssues(t.Context(), ListIssuesOpts{TitleContains: example.Query})
+			require.NoError(err)
+			assert.Equal(example.Match, slices.ContainsFunc(issues, func(issue Issue) bool {
+				return issue.Number == number
+			}), "issues")
+
+			query := SearchQuery{Include: []string{example.Query}}
+			assert.Equal(example.Match, query.Matches(example.Text), "in memory")
+		})
+	}
+}
+
 func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 	t.Parallel()
 
@@ -106,14 +150,14 @@ func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 		{search: `!"50%"`, want: []int{2, 3, 4, 5, 6, 7, 8}},
 		{search: `"build\id"`, want: []int{3}},
 		{search: `!"build\id"`, want: []int{1, 2, 4, 5, 6, 7, 8}},
-		{search: "café", want: []int{4}},
-		{search: "CAFÉ", want: []int{4}},
-		{search: "cafe", want: []int{5}},
-		{search: "!café", want: []int{1, 2, 3, 5, 6, 7, 8}},
+		{search: "café", want: []int{4, 5}},
+		{search: "CAFÉ", want: []int{4, 5}},
+		{search: "cafe", want: []int{4, 5}},
+		{search: "!café", want: []int{1, 2, 3, 6, 7, 8}},
 		{search: "STRAßE", want: []int{6}},
-		{search: "strasse", want: nil},
+		{search: "strasse", want: []int{6}},
 		{search: "İstanbul", want: []int{7, 8}},
-		{search: "istanbul", want: []int{7}},
+		{search: "istanbul", want: []int{7, 8}},
 	} {
 		t.Run(tt.search, func(t *testing.T) {
 			t.Parallel()

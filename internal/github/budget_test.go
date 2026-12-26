@@ -395,3 +395,28 @@ func TestArchiveProviderReserveHoldsBackFifthOfLimit(t *testing.T) {
 	assert.Equal(RateReserveBuffer, ArchiveProviderReserve(0))
 	assert.Equal(RateReserveBuffer, ArchiveProviderReserve(-100))
 }
+
+func TestSetBudgetLimitAsksForEachProvider(t *testing.T) {
+	assert := assert.New(t)
+	d := openTestDB(t)
+	gitHubKey := RateBucketKey("github", "github.com", "user-a")
+	gitLabKey := RateBucketKey("gitlab", "gitlab.example.com", "host")
+	gitHub, gitLab := NewSyncBudgetWithEssentialReserve(1000), NewSyncBudgetWithEssentialReserve(1000)
+	syncer := NewSyncer(nil, d, nil, nil, time.Minute, map[string]*RateTracker{
+		gitHubKey: NewPlatformRateTracker(d, "github", "github.com", "user-a", "rest"),
+		gitLabKey: NewPlatformRateTracker(d, "gitlab", "gitlab.example.com", "host", "rest"),
+	}, map[string]*SyncBudget{gitHubKey: gitHub, gitLabKey: gitLab})
+	limits := func(gitHub, other int) func(platform.Kind) int {
+		return func(kind platform.Kind) int {
+			if kind == platform.KindGitHub {
+				return gitHub
+			}
+			return other
+		}
+	}
+
+	assert.True(syncer.SetBudgetLimit(limits(2500, 500)))
+	assert.Equal([]int{2500, 500}, []int{gitHub.Limit(), gitLab.Limit()})
+	assert.False(syncer.SetBudgetLimit(limits(800, 500)), "no budget was raised")
+	assert.True(syncer.SetBudgetLimit(limits(800, 800)))
+}

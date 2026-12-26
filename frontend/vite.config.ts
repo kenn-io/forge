@@ -350,6 +350,9 @@ const config = {
       return hostType === "js" || hostType === "css" ? { relative: true } : undefined;
     },
   },
+  // A single-file worker holds the grammar of every language, 11 MB for the diff
+  // worker, although the page loads the grammars it needs and hands them over.
+  worker: { format: "es" },
   plugins: [
     frontendApiClient(),
     holdFirstPaint(),
@@ -406,6 +409,10 @@ const config = {
       "@tiptap/suggestion",
       "prosemirror-state",
       "shiki",
+      "@kenn-io/kit-ui > shiki/core",
+      "@kenn-io/kit-ui > shiki/engine/javascript",
+      "@kenn-io/kit-ui > shiki/langs",
+      "@kenn-io/kit-ui > shiki/themes",
       "svelte-tiptap",
       "uqr",
       // kit-ui-owned transitive deps, reached through its excluded barrel

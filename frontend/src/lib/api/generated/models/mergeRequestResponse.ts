@@ -77,6 +77,7 @@ export interface MergeRequestResponse {
   repo_name: string;
   repo_owner: string;
   requested_reviewers?: string[];
+  requested_teams?: string[];
   /** @nullable */
   review_decision_observed_at?: string | null;
   /** Verdict of the newest roborev comment that reviews the current head: findings or clean. Omitted when no comment reviews the current head (no review yet, the head's review still pending or running, or a review of a commit sync has not stored as the head) and when that review has no verdict line (failed, skipped, or unstructured). */

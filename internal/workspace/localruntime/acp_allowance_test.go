@@ -136,15 +136,15 @@ func acpToolStatus(t *testing.T, agent *ACP, id string, status acpsdk.ToolCallSt
 	acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id), Status: &status}})
 }
 
-// askPermission makes the agent ask to run toolCall and returns the request
+// askPermission makes the agent ask to run call and returns the request
 // the chat shows. The request stays pending until it is answered or the
 // turn ends.
-func askPermission(t *testing.T, agent *ACP, toolCall string) ACPPermission {
+func askPermission(t *testing.T, agent *ACP, call acpsdk.ToolCallUpdate) ACPPermission {
 	t.Helper()
 	go func() {
 		_, _ = agent.RequestPermission(t.Context(), acpsdk.RequestPermissionRequest{
 			SessionId: "session",
-			ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: acpsdk.ToolCallId(toolCall)},
+			ToolCall:  call,
 			Options:   []acpsdk.PermissionOption{{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}},
 		})
 	}()
@@ -271,7 +271,7 @@ func TestACPBlockedTurnStopsItsClock(t *testing.T) {
 		advance(2500 * time.Millisecond)
 		// Agents announce the tool call they ask permission to run.
 		acpToolCall(t, agent, "edit", acpsdk.ToolCallStatusPending)
-		permission := askPermission(t, agent, "edit")
+		permission := askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "edit"})
 		assert.True(t, publishedACPState(t, agent).Blocked)
 		assert.Equal(t, int64(2500), runningTurn(t, agent).ActiveMillis)
 
@@ -301,7 +301,7 @@ func TestACPRequestBesideRunningToolIsNotBlocked(t *testing.T) {
 		require.NoError(t, agent.Prompt("work", ACPSender{Kind: ACPSenderUser}))
 		acpToolCall(t, agent, "build", acpsdk.ToolCallStatusInProgress)
 		acpToolCall(t, agent, "edit", acpsdk.ToolCallStatusPending)
-		permission := askPermission(t, agent, "edit")
+		permission := askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "edit"})
 		assert.False(t, publishedACPState(t, agent).Blocked)
 
 		advance(3 * time.Second)
@@ -350,7 +350,7 @@ func TestACPSubagentPermissionBlocksTheTurn(t *testing.T) {
 		subagentToolCall("child-1", "agent-1", acpsdk.ToolCallStatusPending)
 
 		advance(1500 * time.Millisecond)
-		askPermission(t, agent, "child-1")
+		askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "child-1"})
 		assert.True(t, publishedACPState(t, agent).Blocked)
 		advance(10 * time.Second)
 		assert.Equal(t, int64(1500), runningTurn(t, agent).ActiveMillis, "waiting for a person is not active time")

@@ -68,7 +68,16 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 							listed.NodeID = new(fmt.Sprintf("NODE_%d", number))
 							mc.openIssues = append(mc.openIssues, listed)
 						} else {
+							if mode == "cold" {
+								updated = now
+							}
 							listed := buildOpenPR(number, updated)
+							if mode == "changed" && number == 2 {
+								listed.RequestedTeams = []*gh.Team{{Slug: new("core")}, {Slug: new("docs")}}
+							}
+							if mode == "cold" && number == 1 {
+								listed.RequestedTeams = []*gh.Team{{Slug: new("core")}}
+							}
 							listed.NodeID, listed.Base.SHA = new(fmt.Sprintf("NODE_%d", number)), new("base123")
 							mc.openPRs = append(mc.openPRs, listed)
 						}
@@ -141,6 +150,15 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 						return
 					}
 					queries = append(queries, request.Query)
+					if !issue && mode == "changed" {
+						row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)
+						if !assert.NoError(err) {
+							return
+						}
+						row.RequestedTeamsJSON = "[]"
+						_, err = d.UpsertMergeRequest(ctx, row)
+						assert.NoError(err)
+					}
 					ids := request.Variables.IDs
 					var nodes []any
 					if ids != nil {
@@ -247,11 +265,28 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 						row, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)
 						require.NoError(err)
 						assert.Equal("Stored PR", row.Title)
+						assert.Equal([]string{}, row.RequestedTeams)
 					}
 					if mode == "closed" {
 						row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 2)
 						require.NoError(err)
 						assert.Equal("dirty", row.MergeableState)
+					}
+					if mode == "cold" {
+						row, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+						require.NoError(err)
+						require.Equal([]string{"core"}, row.RequestedTeams)
+						for _, want := range [][]string{{}, {"core"}} {
+							mc.openPRs[0].RequestedTeams = make([]*gh.Team, len(want))
+							for i, slug := range want {
+								mc.openPRs[0].RequestedTeams[i] = &gh.Team{Slug: new(slug)}
+							}
+							syncer.RunOnce(ctx)
+							require.Len(queries, 2, "team changes should not fetch details")
+							row, err = d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
+							require.NoError(err)
+							assert.Equal(want, row.RequestedTeams)
+						}
 					}
 					if mode != "closed" && mode != "empty" {
 						assert.Zero(mc.getPRCalls.Load())

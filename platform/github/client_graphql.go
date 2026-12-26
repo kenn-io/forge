@@ -414,15 +414,35 @@ func readyForReviewGraphQLErrorMeta(graphQLErrors []graphQLError) (int, bool) {
 	return 0, false
 }
 
-func joinGraphQLErrorMessages(graphQLErrors []graphQLError) string {
+type graphQLFailureError struct {
+	message string
+	reason  string
+}
+
+func (e graphQLFailureError) Error() string {
+	if e.message == "" {
+		return "unknown GraphQL error"
+	}
+	return e.message
+}
+
+func (e graphQLFailureError) ProviderReason() string { return e.reason }
+
+func newGraphQLFailure(errs []graphQLError, message string) graphQLFailureError {
+	for _, e := range errs {
+		if e.Type != "RATE_LIMITED" && e.Type != "STALE_DATA" && !graphQLRefusal([]graphQLError{e}) {
+			return graphQLFailureError{message: message}
+		}
+	}
+	return graphQLFailureError{message: message, reason: message}
+}
+
+func joinGraphQLErrorMessages(graphQLErrors []graphQLError) graphQLFailureError {
 	messages := make([]string, 0, len(graphQLErrors))
 	for _, graphQLError := range graphQLErrors {
 		if graphQLError.Message != "" {
 			messages = append(messages, graphQLError.Message)
 		}
 	}
-	if len(messages) == 0 {
-		return "unknown GraphQL error"
-	}
-	return strings.Join(messages, "; ")
+	return newGraphQLFailure(graphQLErrors, strings.Join(messages, "; "))
 }

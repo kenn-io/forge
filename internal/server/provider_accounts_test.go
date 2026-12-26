@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -322,6 +323,82 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	after, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+}
+
+func TestProviderAccountsReportRejectedToken(t *testing.T) {
+	setToken := func(name, token string) tokenauth.Candidate {
+		t.Setenv(name, token)
+		return tokenauth.Candidate{Kind: tokenauth.SourceKindEnv, EnvName: name}
+	}
+	cli := rand.Text()
+	sources := tokenauth.NewSourceSet(tokenauth.Options{GitHubCLI: func(context.Context, string) (string, error) { return cli, nil }})
+	hostToken, orgToken := setToken("REJECTED_TEST_HOST", rand.Text()), setToken("REJECTED_TEST_ORG", "")
+	hostKey := tokenauth.Key{Platform: "github", Host: "github.com"}
+	orgKey := tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}
+	sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{hostToken}})
+	org := sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{orgToken, hostToken}})
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	srv.tokenSources = sources
+
+	reject := func(t *testing.T, source tokenauth.Source) {
+		t.Helper()
+		rt := platform.AuthTransport{Source: source, SetHeader: platform.BearerAuthHeader, RetryOnUnauthorized: true, Base: platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+		})}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+source.Descriptor().Key.Host+"/user", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+	check := func(reason string) {
+		t.Helper()
+		accounts, _ := srv.providerAccounts(hostKey.Platform, hostKey.Host)
+		require.Len(t, accounts, 1)
+		require.True(t, accounts[0].Credential)
+		require.Equal(t, reason == "", accounts[0].Ready)
+		require.Equal(t, reason, accounts[0].Reason)
+	}
+
+	reject(t, org) // empty org token falls back to the host's
+	check("Token rejected")
+	setToken("REJECTED_TEST_HOST", "rejected-test-host-new") // replaced outside the page, before any sync
+	check("")
+	setToken("REJECTED_TEST_ORG", "rejected-test-org")
+	reject(t, org) // an org's own token doesn't blame the host's
+	check("")
+
+	// The host's source caches the CLI token; sync renews it through the org's source.
+	cliCandidate := tokenauth.Candidate{Kind: tokenauth.SourceKindGitHubCLI, Host: "github.com"}
+	sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{cliCandidate}})
+	sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{cliCandidate}})
+	check("")
+	reject(t, org)
+	check("Token rejected")
+	cli = "rejected-test-cli-new"
+	check("")
+
+	t.Run("enterprise with only organization tokens", func(t *testing.T) {
+		key := tokenauth.Key{Platform: "github", Host: "github.example.org"}
+		provider := &serverfake.ApiTestGitLabProvider{Ref: platform.RepoRef{Platform: platform.KindGitHub, Host: key.Host, Owner: "example", Name: "widgets", Key: platform.RepositoryIDKey(123)}}
+		require.NoError(t, srv.syncer.AddProviderHost(platform.KindGitHub, key.Host, ghclient.ProviderHostWiring{Providers: []platform.Provider{provider}}))
+		owner := key
+		owner.Scope = "owner:example"
+		source := sources.Upsert(tokenauth.Descriptor{Key: owner, Candidates: []tokenauth.Candidate{setToken("ENTERPRISE_ORG", rand.Text())}})
+		require.True(t, srv.providerAccount(key).Ready)
+
+		reject(t, source)
+		account := srv.providerAccount(key)
+		require.False(t, account.Credential)
+		require.False(t, account.Ready)
+		require.Equal(t, "Token rejected", account.Reason)
+
+		owner.Scope = "owner:other"
+		sources.Upsert(tokenauth.Descriptor{Key: owner, Candidates: []tokenauth.Candidate{setToken("ENTERPRISE_OTHER", rand.Text())}})
+		account = srv.providerAccount(key)
+		require.True(t, account.Ready)
+		require.Empty(t, account.Reason)
+	})
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

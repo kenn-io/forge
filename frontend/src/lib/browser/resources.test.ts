@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import * as Socket from "effect/socket/Socket";
-import { eventSourceStream, openEventSource } from "./event-source.js";
+import { openEventSource } from "./event-source.js";
 import { byteStreamFromReader, type ByteReader } from "./streaming-fetch.js";
 import { observeResize } from "./observers.js";
 import { makeWebSocketWithArrayBufferFrames, openWebSocket } from "./web-socket.js";
@@ -93,24 +93,6 @@ it.layer(EventSourceFactoryTest)("EventSource release after interruption", (it) 
 
       yield* Fiber.interrupt(fiber);
 
-      assert.strictEqual(yield* probe.closeCount, 1);
-    }),
-  );
-});
-
-it.layer(EventSourceFactoryTest)("EventSource overflow", (it) => {
-  it.effect("fails the stream and closes the source when a callback burst fills the buffer", () =>
-    Effect.gen(function* () {
-      const probe = yield* EventSourceProbe;
-      const fiber = yield* Effect.forkChild(Stream.runDrain(eventSourceStream("/api/v1/events")));
-      yield* probe.awaitOpened;
-      yield* Effect.yieldNow;
-
-      yield* probe.emitMessages(65);
-
-      const failure = yield* Fiber.join(fiber).pipe(Effect.flip);
-      assert.strictEqual(failure._tag, "TransientTransportError");
-      assert.strictEqual(failure.operation, "buffer EventSource /api/v1/events");
       assert.strictEqual(yield* probe.closeCount, 1);
     }),
   );

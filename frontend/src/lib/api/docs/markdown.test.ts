@@ -85,6 +85,49 @@ describe("renderDocsMarkdown", () => {
     for (const id of ["links", "title", "images", "location"]) expect(html).toContain(`<h2 id="${id}">`);
   });
 
+  test("preserves such IDs on headings written in HTML", () => {
+    const html = renderDocsMarkdown('<h2 id="links" class="a">Links</h2>', baseOptions);
+    expect(html).toContain('<h2 id="links" class="a">Links</h2>');
+  });
+
+  test.each(['<h2 title="foo"id="links">Links</h2>', '<h2 id="links" id="other">Links</h2>'])(
+    "preserves the first ID the HTML parser reads: %s",
+    (source) => {
+      const heading = document.createElement("template");
+      heading.innerHTML = renderDocsMarkdown(source, baseOptions);
+      expect(heading.content.querySelector("h2")?.id).toBe("links");
+    },
+  );
+
+  test.each(['<h2 title="foo id=bar" id="links">Links</h2>', '<h2 title="foo data-heading-id=bar">Links</h2>'])(
+    "leaves quoted attribute text alone: %s",
+    (source) => {
+      expect(renderDocsMarkdown(source, baseOptions)).toContain(source);
+    },
+  );
+
+  test("renders a GitHub note as a callout", () => {
+    const html = renderDocsMarkdown("> [!NOTE]\n> Read this first.", baseOptions);
+    expect(html).toContain('class="kit-markdown-alert kit-markdown-alert--note"');
+    expect(html).toContain('role="note"');
+    expect(html).not.toContain("[!NOTE]");
+  });
+
+  test("removes videos and forms written in HTML", () => {
+    const html = renderDocsMarkdown(
+      '<video src="https://example.com/a.mp4" autoplay></video>\n\n<form action="https://example.com"><input></form>',
+      baseOptions,
+    );
+    expect(html).not.toMatch(/<(video|form|input)/);
+  });
+
+  test("keeps text after an unclosed comment in an HTML block hidden", () => {
+    const html = renderDocsMarkdown("<div>Shown <!-- open\n- hidden item\n", baseOptions);
+    expect(html).toContain("Shown");
+    expect(html).not.toContain("hidden item");
+    expect(html).not.toContain("open");
+  });
+
   test("strips frontmatter and renders heading with id anchor", () => {
     const html = renderDocsMarkdown("---\ntitle: x\n---\n# Hello World\n", baseOptions);
     expect(html).toContain('<h1 id="hello-world">Hello World</h1>');
@@ -129,6 +172,29 @@ describe("renderDocsMarkdown", () => {
     expect(html).toMatch(/data-anchor="architecture"/);
   });
 
+  test.each([
+    ["[[#Usage]]", "Usage", "Usage"],
+    ["[[#Getting Started|start here]]", "Getting Started", "start here"],
+    ["[[#%E5%AE%89%E8%A3%85]]", "安装", "安装"],
+  ])("links %s to a heading in the current note", (source, anchor, text) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    const link = template.content.querySelector("a");
+    expect(link?.getAttribute("data-doc-link")).toBe("Projects/alpha.md");
+    expect(link?.getAttribute("data-anchor")).toBe(anchor);
+    expect(link?.textContent).toBe(text);
+  });
+
+  test("keeps a wiki link without a note or heading missing", () => {
+    expect(renderDocsMarkdown("[[#]]", baseOptions)).toContain('data-wikilink="missing"');
+  });
+
+  test("escapes heading text shown for a wiki link", () => {
+    const html = renderDocsMarkdown('[[#<img src="https://evil.example/x.png">]]', baseOptions);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+
   test("decodes wiki link fragments once", () => {
     const html = renderDocsMarkdown("[[obsidian#%E5%AE%89%E8%A3%85%2520]]", baseOptions);
     expect(html).toContain('data-anchor="安装%20"');
@@ -137,7 +203,7 @@ describe("renderDocsMarkdown", () => {
   test("opens external links in a new tab", () => {
     const html = renderDocsMarkdown("[Example Docs](https://docs.example.com)", baseOptions);
     expect(html).toContain('target="_blank"');
-    expect(html).toContain('rel="noreferrer"');
+    expect(html).toContain('rel="noopener noreferrer"');
   });
 
   test("tags kata issue links so the app can intercept them", () => {

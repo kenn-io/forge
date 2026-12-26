@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption, foldText } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -105,10 +105,10 @@
   const viewMode = $derived(store.getViewMode());
   const canPreview = $derived(selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large);
   const shownFiles = $derived.by(() => {
-    const query = pathFilter.trim().toLowerCase();
+    const query = foldText(pathFilter.trim());
     const files = store.getVisibleFileEntries();
     if (!query) return files;
-    return files.filter((entry) => entry.path.toLowerCase().includes(query));
+    return files.filter((entry) => foldText(entry.path).includes(query));
   });
   const treeEntries = $derived(shownFiles.map((file): FileTreeEntry => ({ path: file.path })));
   const categoryCounts = $derived(store.getFileCategoryCounts());
@@ -116,15 +116,15 @@
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
   );
   const markdownIndex = $derived(buildMarkdownIndex(store.getFileEntries()));
-  const forgeHref = $derived(buildForgeHref(route, selectedRef, selectedPath));
+  const forgeHref = $derived(buildForgeHref(route, store.getWebURL(), selectedRef, selectedPath));
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {
-    const query = refPickerQuery.trim().toLowerCase();
+    const query = foldText(refPickerQuery.trim());
     const refs = refPickerType === "branch" ? branchRefs : tagRefs;
     if (!query) return refs;
     return refs.filter((ref) =>
-      [ref.type, ref.name, ref.sha].some((part) => part.toLowerCase().includes(query)),
+      [ref.type, ref.name, ref.sha].some((part) => foldText(part).includes(query)),
     );
   });
   const refPickerOptions = $derived<TypeaheadOption[]>(
@@ -393,6 +393,16 @@
     }
     refPickerQuery = "";
     return true;
+  }
+
+  // Opening the picker moves focus into its search field.
+  function reloadRefsOnOpen(event: FocusEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    runtime.runCommand(mounted.reloadRefs(), {
+      operation: "reload repository browser refs",
+      safeContext: {},
+      onFailure: () => {},
+    });
   }
 
   function setRefPickerType(type: RefPickerType): void {
@@ -691,7 +701,7 @@
       <span class="repo-browser__ref">{refLabel(selectedRef)}</span>
     </div>
     <div class="repo-browser__actions">
-      <div class="repo-browser__ref-picker">
+      <div class="repo-browser__ref-picker" onfocusin={reloadRefsOnOpen}>
         <Typeahead
           options={refPickerOptions}
           value={selectedRef && refPickerRefType(selectedRef) ? refKey(selectedRef) : ""}

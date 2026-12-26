@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
+import { flushSync } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { PREvent } from "../../api/types.js";
@@ -9,6 +10,10 @@ const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 let runtime: OwnedAppRuntime;
 let reviewOutput: string;
 let jobStatus: string;
+let otherJobs: object[];
+let streamCount: number;
+let closedStreamCount: number;
+let sendEvent: () => void;
 
 const providerComment: PREvent = {
   Author: "roborev-ci[bot]",
@@ -87,11 +92,32 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
       case "/api/roborev/api/repos/resolve":
         return Response.json({ tracked: true, repo: { root_path: "/repos/widgets", identity: "", name: "widgets" } });
       case "/api/roborev/api/jobs":
-        return Response.json({ jobs: [localJob()], has_more: false });
+        return Response.json({ jobs: [localJob(), ...otherJobs], has_more: false });
       case "/api/roborev/api/job/cancel":
         jobStatus = "canceled";
         return Response.json({ success: true });
+      case "/api/roborev/api/stream/events":
+        streamCount += 1;
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              const event = {
+                type: "review.completed",
+                ts: "2026-11-10T19:05:00Z",
+                job_id: 8,
+                repo: "/repos/widgets",
+                repo_name: "widgets",
+                sha: HEAD,
+              };
+              sendEvent = () => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+            },
+            cancel() {
+              closedStreamCount += 1;
+            },
+          }),
+        );
       case "/api/roborev/api/review":
+        if (jobStatus === "running") return Response.json({ error: "Review not found" }, { status: 404 });
         return Response.json({
           id: 80,
           job_id: 8,
@@ -126,6 +152,10 @@ describe("PRReviewTimeline", () => {
     runtime = makeAppRuntime();
     reviewOutput = "Local review found nothing";
     jobStatus = "done";
+    otherJobs = [];
+    streamCount = 0;
+    closedStreamCount = 0;
+    sendEvent = () => {};
   });
 
   afterEach(async () => {
@@ -206,6 +236,57 @@ describe("PRReviewTimeline", () => {
     await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Failed"));
   });
 
+  it.each([
+    ["the panel is shown", true],
+    ["only the drawer is still open", false],
+  ])("shows a watched review's result when it finishes while %s", async (_name, panelShown) => {
+    jobStatus = "running";
+    // A running fix job is not on the timeline, so it must not keep the daemon watched.
+    otherJobs = [{ ...localJob(), id: 9, job_type: "fix" }];
+    const calls = stubServer({ daemonAvailable: true });
+    const view = renderTimeline("ws-1");
+    await waitFor(() => expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Running"));
+    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(screen.getByText("Review in progress...")).toBeTruthy());
+    // Opening the stream lists the jobs again; wait for that so only the event can deliver the result.
+    const listings = () =>
+      calls.filter((url) => url.pathname === "/api/roborev/api/jobs" && !url.searchParams.has("id"));
+    await waitFor(() => expect(listings()).toHaveLength(2));
+    // A rerender reloads a shown panel, which would deliver the result without the event.
+    if (!panelShown) await view.rerender({ panelShown });
+
+    jobStatus = "done";
+    sendEvent();
+
+    await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
+    if (panelShown) expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Clean");
+    await waitFor(() => expect(closedStreamCount).toBe(1));
+  });
+
+  it("stops listening once neither the panel nor the drawer shows a running review", async () => {
+    stubServer({ daemonAvailable: true });
+    otherJobs = [{ ...localJob(), id: 9, status: "running" }];
+    const view = renderTimeline("ws-1");
+    const openReview = async (index: number) => {
+      await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(3));
+      await fireEvent.click(within(screen.getAllByRole("listitem")[index] as HTMLElement).getByRole("button"));
+    };
+
+    // The panel closes over the running review, then its drawer closes too.
+    await openReview(2);
+    await waitFor(() => expect(streamCount).toBe(1));
+    await view.rerender({ panelShown: false });
+    await fireEvent.click(screen.getByRole("button", { name: "Close review details" }));
+    await waitFor(() => expect(closedStreamCount).toBe(1));
+
+    // The panel closes over a finished review while another is running.
+    await view.rerender({ panelShown: true });
+    await openReview(1);
+    await waitFor(() => expect(streamCount).toBe(2));
+    await view.rerender({ panelShown: false });
+    await waitFor(() => expect(closedStreamCount).toBe(2));
+  });
+
   it("says the workspace is not ready instead of reading local reviews", async () => {
     const calls = stubServer({ daemonAvailable: true });
     renderTimeline(null, true);
@@ -256,6 +337,60 @@ describe("PRReviewTimeline", () => {
 
     expect(onRefresh).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(listings()).toBe(before + 1));
+  });
+
+  it("shows tags written in review text and keeps diagram blocks in both drawers", async () => {
+    stubServer({ daemonAvailable: true });
+    const written = "Run kata show <ref> on a Vec<u8>\n\n```mermaid\ngraph TD; A-->B\n```\n";
+    reviewOutput = `Local: ${written}`;
+    renderTimeline("ws-1", false, [{ ...providerComment, Body: `${providerComment.Body}\nProvider: ${written}` }]);
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+
+    for (const [index, source] of ["Provider", "Local"].entries()) {
+      await fireEvent.click(within(screen.getAllByRole("listitem")[index] as HTMLElement).getByRole("button"));
+      await waitFor(() => expect(screen.getByText(`${source}: Run kata show <ref> on a Vec<u8>`)).toBeTruthy());
+      expect(document.querySelector("pre.mermaid")?.textContent).toContain("graph TD; A-->B");
+    }
+  });
+
+  it("never shows the previous review under another review's header", async () => {
+    stubServer({ daemonAvailable: true });
+    const other: PREvent = {
+      ...providerComment,
+      ID: 32,
+      DedupeKey: "comment-32",
+      Author: "second-reviewer[bot]",
+      CreatedAt: "2026-11-10T20:00:00Z",
+      Body: providerComment.Body.replace("Leaks the connection", "Closes the pool twice"),
+    };
+    renderTimeline(null, false, [providerComment, other]);
+    const [first, second] = screen.getAllByRole("listitem");
+    const drawer = () => screen.getByRole("region", { name: "Review details" });
+    await fireEvent.click(within(first as HTMLElement).getByRole("button"));
+    await waitFor(() => expect(within(drawer()).getByText("Leaks the connection", { exact: false })).toBeTruthy());
+
+    // Look before the new body finishes rendering, which a failed render never does.
+    within(second as HTMLElement)
+      .getByRole("button")
+      .click();
+    flushSync();
+
+    expect(within(drawer()).getByText("second-reviewer[bot]")).toBeTruthy();
+    expect(within(drawer()).queryByText("Leaks the connection", { exact: false })).toBeNull();
+    await waitFor(() => expect(within(drawer()).getByText("Closes the pool twice", { exact: false })).toBeTruthy());
+  });
+
+  it("never autoplays a video written in a review", async () => {
+    stubServer({ daemonAvailable: true });
+    const raw = `\n\n<video autoplay muted loop src="/x.mp4"></video>\n`;
+    renderTimeline(null, false, [{ ...providerComment, Body: `${providerComment.Body}${raw}` }]);
+    await fireEvent.click(within(screen.getByRole("listitem")).getByRole("button"));
+
+    await waitFor(() => expect(document.querySelector("video")).not.toBeNull());
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video.hasAttribute("autoplay")).toBe(false);
+    expect(video.hasAttribute("controls")).toBe(true);
+    expect(video.getAttribute("preload")).toBe("none");
   });
 
   it("shows the latest text of an open roborev-ci review after the comment is edited", async () => {

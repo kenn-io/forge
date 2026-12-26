@@ -2916,7 +2916,7 @@ func (s *Handler) getFilePreview(ctx context.Context, input *getFilePreviewInput
 
 	previewRef := resolved.toSHA
 	previewPath := input.Path
-	files, err := s.clones.DiffFiles(
+	file, found, err := s.clones.DiffFile(
 		ctx,
 		resolved.platform,
 		resolved.host,
@@ -2924,6 +2924,7 @@ func (s *Handler) getFilePreview(ctx context.Context, input *getFilePreviewInput
 		resolved.name,
 		resolved.fromSHA,
 		resolved.toSHA,
+		input.Path,
 	)
 	if err != nil {
 		if errors.Is(err, gitclone.ErrNotFound) {
@@ -2932,38 +2933,19 @@ func (s *Handler) getFilePreview(ctx context.Context, input *getFilePreviewInput
 		slog.Error("failed to validate preview path", "owner", input.Owner, "name", input.Name, "number", input.Number, "path", input.Path, "err", err)
 		return nil, httpapi.Upstream("failed to validate file preview", "", "")
 	}
-	found := false
-	for _, file := range files {
-		if file.Path != input.Path {
-			continue
-		}
-		found = true
-		if side == "old" {
-			if file.Status == "added" {
-				return nil, httpapi.NotFound(httpapi.CodeNotFound, "file preview not available: old side does not exist", nil)
-			}
-			previewRef = resolved.fromSHA
-			previewPath = file.OldPath
-			if previewPath == "" {
-				previewPath = file.Path
-			}
-		} else if side == "new" {
-			if file.Status == "deleted" {
-				return nil, httpapi.NotFound(httpapi.CodeNotFound, "file preview not available: new side does not exist", nil)
-			}
-			previewRef = resolved.toSHA
-			previewPath = file.Path
-		} else if file.Status == "deleted" {
-			previewRef = resolved.fromSHA
-			previewPath = file.OldPath
-			if previewPath == "" {
-				previewPath = file.Path
-			}
-		}
-		break
-	}
 	if !found {
 		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file preview not available: file is not changed in this diff", nil)
+	}
+	switch {
+	case side == "old" && file.Status == "added":
+		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file preview not available: old side does not exist", nil)
+	case side == "new" && file.Status == "deleted":
+		return nil, httpapi.NotFound(httpapi.CodeNotFound, "file preview not available: new side does not exist", nil)
+	case side == "old" || side == "" && file.Status == "deleted":
+		previewRef = resolved.fromSHA
+		if file.OldPath != "" {
+			previewPath = file.OldPath
+		}
 	}
 
 	content, err := s.clones.FileContent(

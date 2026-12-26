@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/processjob"
 	"go.kenn.io/forge/internal/testutil/testsignal"
 	"go.kenn.io/forge/internal/testutil/testtmux"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
 )
 
 var privateTmuxOwner *testtmux.Owner
@@ -2425,7 +2426,7 @@ func TestManagerSubmitInitialMessageWaitsForTmuxAgentInput(t *testing.T) {
 	require.Eventually(func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.inputModes.observed[2004]
+		return s.inputModes.Observed[2004]
 	}, 5*time.Second, 10*time.Millisecond)
 	captureArgs := append(slices.Clone(tmuxCommand[1:]), "capture-pane", "-p", "-t", info.TmuxSession)
 	require.Eventually(func() bool {
@@ -3110,7 +3111,7 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 					start := 0
 					for _, end := range []int{first, second, len(input)} {
 						s.broadcast([]byte(input[start:end]))
-						pending := trailingIncompleteTerminalDataLen([]byte(input[:end]))
+						pending := terminalstream.IncompleteTailLen([]byte(input[:end]))
 						require.Equal(t, input[end-pending:end], string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
 						start = end
 					}

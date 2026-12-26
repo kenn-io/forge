@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/ptysize"
 	"go.kenn.io/forge/internal/terminalwebsocket"
-	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
 )
 
 type rexOutput struct {
@@ -44,7 +44,7 @@ func serveRexTerminal(parent context.Context, conn *websocket.Conn, target *db.W
 				return
 			}
 			if kind == websocket.MessageBinary {
-				if typed != nil && !localruntime.TerminalRepliesOnly(b) {
+				if typed != nil && !terminalstream.RepliesOnly(b) {
 					typed()
 				}
 				select {

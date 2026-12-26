@@ -1,4 +1,4 @@
-package localruntime
+package terminalstream
 
 import (
 	"strconv"
@@ -188,25 +188,25 @@ func TestTerminalInputModeStateObserve(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var baseline, current terminalInputModeState
+			var baseline, current InputModes
 			for _, chunk := range tt.baselineChunks {
-				baseline.observe([]byte(chunk))
+				baseline.Observe([]byte(chunk))
 			}
 			for _, chunk := range tt.currentChunks {
-				current.observe([]byte(chunk))
+				current.Observe([]byte(chunk))
 			}
-			assert.Equal(t, tt.want, string(current.appendTransitions(nil, baseline)))
+			assert.Equal(t, tt.want, string(current.AppendTransitions(nil, baseline)))
 		})
 	}
 }
 
 func TestTerminalInputModeStateAppendTransitionsPreservesPrefix(t *testing.T) {
-	var state terminalInputModeState
-	state.observe([]byte("\x1b[?1000h"))
+	var state InputModes
+	state.Observe([]byte("\x1b[?1000h"))
 	prefix := []byte("screen")
 	original := append([]byte(nil), prefix...)
 
-	got := state.appendTransitions(prefix, terminalInputModeState{})
+	got := state.AppendTransitions(prefix, InputModes{})
 
 	assert := assert.New(t)
 	assert.Equal("screen\x1b[?1000h", string(got))
@@ -218,27 +218,27 @@ func TestTerminalInputModeStateHandlesEverySplit(t *testing.T) {
 	want := "\x1b[?1;1002;1004;1006;2004h"
 	for split := 1; split < len(sequence); split++ {
 		t.Run(strconv.Itoa(split), func(t *testing.T) {
-			var state terminalInputModeState
-			state.observe([]byte(sequence[:split]))
-			state.observe([]byte(sequence[split:]))
+			var state InputModes
+			state.Observe([]byte(sequence[:split]))
+			state.Observe([]byte(sequence[split:]))
 			assert.Equal(
 				t,
 				want,
-				string(state.appendTransitions(nil, terminalInputModeState{})),
+				string(state.AppendTransitions(nil, InputModes{})),
 			)
 		})
 	}
 }
 
 func TestTerminalInputModeStateRecoversAfterOverlongSequence(t *testing.T) {
-	var state terminalInputModeState
-	state.observe([]byte("\x1b[?" + strings.Repeat("1", maxTerminalInputModeSequence)))
-	state.observe([]byte("\x1b[?2004h"))
+	var state InputModes
+	state.Observe([]byte("\x1b[?" + strings.Repeat("1", maxTerminalInputModeSequence)))
+	state.Observe([]byte("\x1b[?2004h"))
 
 	assert.Equal(
 		t,
 		"\x1b[?2004h",
-		string(state.appendTransitions(nil, terminalInputModeState{})),
+		string(state.AppendTransitions(nil, InputModes{})),
 	)
 }
 
@@ -263,12 +263,12 @@ func TestTerminalInputModeStateHandlesSplitResetSequences(t *testing.T) {
 	for _, tt := range tests {
 		for split := 1; split < len(tt.sequence); split++ {
 			t.Run(tt.name+"/"+strconv.Itoa(split), func(t *testing.T) {
-				var baseline, current terminalInputModeState
-				baseline.observe([]byte("\x1b[?1;1000;1004;1006;2004h"))
-				current.observe([]byte("\x1b[?1;1000;1004;1006;2004h"))
-				current.observe([]byte(tt.sequence[:split]))
-				current.observe([]byte(tt.sequence[split:]))
-				assert.Equal(t, tt.want, string(current.appendTransitions(nil, baseline)))
+				var baseline, current InputModes
+				baseline.Observe([]byte("\x1b[?1;1000;1004;1006;2004h"))
+				current.Observe([]byte("\x1b[?1;1000;1004;1006;2004h"))
+				current.Observe([]byte(tt.sequence[:split]))
+				current.Observe([]byte(tt.sequence[split:]))
+				assert.Equal(t, tt.want, string(current.AppendTransitions(nil, baseline)))
 			})
 		}
 	}

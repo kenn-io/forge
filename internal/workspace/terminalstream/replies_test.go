@@ -1,4 +1,4 @@
-package localruntime
+package terminalstream
 
 import (
 	"testing"
@@ -45,7 +45,7 @@ func TestTerminalRepliesOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.reply, TerminalRepliesOnly([]byte(tc.input)))
+			assert.Equal(t, tc.reply, RepliesOnly([]byte(tc.input)))
 		})
 	}
 }

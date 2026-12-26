@@ -303,6 +303,7 @@ func TestTimelineThreadsRepliesAndKeepsTicketHistory(t *testing.T) {
 	issueEvents, err := client.ListIssueEvents(t.Context(), repoRef(t), 7)
 	require.NoError(err)
 	assert.Equal("closed", issueEvents[5].EventType, "a completed issue is closed, not merged")
+	assert.Equal("closed:2026-01-06T00:00:00Z", issueEvents[5].DedupeKey, "close detection stores the same closure under this key")
 }
 
 func TestRepositoryKeepsItsDIDAndCurrentRoute(t *testing.T) {
@@ -441,7 +442,7 @@ func TestCommentsMissingFromTheirListFailTheRead(t *testing.T) {
 	}}
 	client := newClient(t, api)
 	_, err := client.ListMergeRequestEvents(t.Context(), repoRef(t), 7)
-	require.ErrorContains(t, err, "1 of 2 comments")
+	require.ErrorContains(t, err, "1 of 2 records")
 
 	api.replies["org.tangled.feed.listComments"] = comments("1")
 	events, err := client.ListMergeRequestEvents(t.Context(), repoRef(t), 7)
@@ -464,4 +465,17 @@ func TestOnlyTangledSourcesAreForks(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, fork, repo.Fork, source)
 	}
+}
+
+func TestIncompleteRepositoryAndLabelListsFail(t *testing.T) {
+	repos := `{"output":{"total":2,"items":[{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + ownerDID + `","name":"widgets"}}}]},"data":{}}`
+	client := newClient(t, &fakeAPI{replies: map[string]string{
+		"org.tangled.temp.identity.resolveActor": `{"actor":{"did":"` + ownerDID + `","handle":"owner.example"}}`,
+		"org.tangled.repo.listRepos":             repos,
+		"org.tangled.label.listDefinitions":      strings.Replace(labelList, `"items"`, `"total":2,"items"`, 1),
+	}})
+	_, err := client.ListRepositories(t.Context(), "owner.example", platform.RepositoryListOptions{})
+	require.ErrorContains(t, err, "1 of 2 records")
+	_, err = client.ListLabels(t.Context(), repoRef(t))
+	require.ErrorContains(t, err, "1 of 2 records")
 }

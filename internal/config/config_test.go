@@ -5598,3 +5598,18 @@ func TestTerminalRexConfigRoundTrip(t *testing.T) {
 		require.ErrorContains(t, err, "terminal.rex_endpoint")
 	}
 }
+
+func TestTangledAcceptsOnlyItsPublicHost(t *testing.T) {
+	repo := func(host string) string {
+		return "[[repos]]\nplatform = \"tangled\"\nplatform_host = \"" + host + "\"\nowner = \"owner.example\"\nname = \"widgets\"\n"
+	}
+	for _, host := range []string{"tangled.org", "https://Tangled.org/"} {
+		cfg, err := Load(writeConfig(t, repo(host)))
+		require.NoError(t, err)
+		assert.Equal(t, "tangled.org", cfg.Repos[0].PlatformHostOrDefault())
+	}
+	_, err := Load(writeConfig(t, repo("knot.example")))
+	require.ErrorContains(t, err, `use "tangled.org"`)
+	_, err = Load(writeConfig(t, "[[platforms]]\ntype = \"tangled\"\nhost = \"knot.example\"\n"))
+	require.ErrorContains(t, err, `use "tangled.org"`)
+}

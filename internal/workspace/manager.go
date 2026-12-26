@@ -3582,6 +3582,18 @@ func workspaceStartsAtSubmittedHead(ws *Workspace) bool {
 	return ws.ItemType == db.WorkspaceItemTypePullRequest && ws.Platform == string(platform.KindTangled)
 }
 
+// launchSpecAtHead returns a copy of spec with a newer head. The stored one
+// keeps the commit that was submitted when the workspace was created.
+func launchSpecAtHead(spec *WorkspaceLaunchSpec, headSHA string) *WorkspaceLaunchSpec {
+	if spec.Pull == nil {
+		return spec
+	}
+	current, pull := *spec, *spec.Pull
+	pull.HeadOID = headSHA
+	current.Pull = &pull
+	return &current
+}
+
 func workspaceFallbackStartRef(
 	ctx context.Context, cloneDir, remote string, ws *Workspace, useMergeRequestHeadRef bool,
 ) (string, error) {
@@ -5821,9 +5833,10 @@ func workspaceFetchRecovery(run func(context.Context, string, ...string) error, 
 // of a ready pull-request workspace into its repository, under the
 // repository lock. The worktree must pass the same provenance checks and
 // origin retargeting that gate reuse, so a checkout kenn-forge does not own
-// is never fetched into and a renamed repository still authenticates.
+// is never fetched into and a renamed repository still authenticates. headSHA
+// is the provider's current head, for providers fetched by commit ID.
 func (m *Manager) RefreshWorkspaceMergeRequestHeadRef(
-	ctx context.Context, ws *Workspace,
+	ctx context.Context, ws *Workspace, headSHA string,
 ) error {
 	if ws == nil || ws.ItemType != db.WorkspaceItemTypePullRequest {
 		return errors.New("merge request head refresh requires a pull-request workspace")
@@ -5831,6 +5844,9 @@ func (m *Manager) RefreshWorkspaceMergeRequestHeadRef(
 	launchSpec, err := m.RequireWorkspaceLaunchSpec(ctx, ws)
 	if err != nil {
 		return err
+	}
+	if launchSpec != nil && workspaceStartsAtSubmittedHead(ws) {
+		launchSpec = launchSpecAtHead(launchSpec, headSHA)
 	}
 	if launchSpec != nil && m.requireProviderCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)

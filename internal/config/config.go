@@ -874,7 +874,14 @@ func normalizePlatformHost(platform, raw string) (string, error) {
 			)
 		}
 	}
-	return normalizePlatformHostAuthority(raw, host)
+	host, err = normalizePlatformHostAuthority(raw, host)
+	if err != nil {
+		return "", err
+	}
+	if platformpkg.IsTangled(platform) && host != platformpkg.DefaultTangledHost {
+		return "", fmt.Errorf("platform_host %q is not supported for Tangled; use %q", raw, platformpkg.DefaultTangledHost)
+	}
+	return host, nil
 }
 
 func normalizePlatformHostAuthority(raw, host string) (string, error) {

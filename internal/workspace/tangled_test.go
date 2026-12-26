@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,6 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 )
 
 func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
@@ -66,4 +72,58 @@ func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestTangledHeadRefreshFetchesTheCurrentRound(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	const host, owner, name, branch = "tangled.org", "owner.example", "widgets", "gears"
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repoID, err := reposeed.Seed(t.Context(), d, db.RepoIdentity{Platform: "tangled", PlatformHost: host, Key: key, Owner: owner, Name: name})
+	require.NoError(err)
+	seedMRWithHeadRepo(t, d, repoID, 7, branch, "https://tangled.org/contributor.example/widgets")
+
+	seedClone := setupBareCloneForWorkspaceGitTest(t)
+	git := func(dir string, args ...string) string {
+		return strings.TrimSpace(string(runWorkspaceTestGit(t, dir, args...)))
+	}
+	remote := git(seedClone, "remote", "get-url", "origin")
+	tree := git(seedClone, "rev-parse", "main^{tree}")
+	first := git(seedClone, "commit-tree", tree, "-p", "main", "-m", "round one")
+	second := git(seedClone, "commit-tree", tree, "-p", first, "-m", "round two")
+	git(seedClone, "push", "origin", second+":refs/hidden/7")
+	git(remote, "config", "transfer.hideRefs", "refs/hidden")
+	git(remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+
+	cloneBase := gitfixture.ScratchDir(t)
+	clones := gitclone.New(cloneBase, nil)
+	cloneDir, err := clones.ClonePathForContext(
+		gitclone.WithRepositoryIdentity(t.Context(), platform.RepositoryIdentity{Key: key}), "tangled", host, owner, name)
+	require.NoError(err)
+	require.NoError(os.MkdirAll(filepath.Dir(cloneDir), 0o755))
+	git(cloneBase, "clone", "--bare", remote, cloneDir)
+	mgr := newTestManager(t, d, gitfixture.ScratchDir(t))
+	mgr.SetClones(clones)
+	tmuxScript, _ := writeRecorderScript(t)
+	mgr.SetTmuxCommand([]string{tmuxScript})
+
+	spec, err := databaseLaunchSpecResolver{db: d}.ResolveWorkspaceLaunchSpec(t.Context(), providerplane.WorkspaceLaunchRequest{
+		Repository: providerplane.RepositoryRoute{Provider: "tangled", PlatformHost: host, Owner: owner, Name: name},
+		ItemType:   db.WorkspaceItemTypePullRequest, ItemNumber: 7,
+	})
+	require.NoError(err)
+	spec.Pull.HeadOID = first
+	git(cloneDir, "remote", "set-url", "origin", spec.Repository.CloneURL)
+	git(cloneDir, "config", "url."+remote+".insteadOf", spec.Repository.CloneURL)
+	ws, err := mgr.CreateFromLaunchSpec(t.Context(), spec)
+	require.NoError(err)
+	require.NoError(mgr.Setup(t.Context(), ws))
+	require.Equal(first, git(ws.WorktreePath, "rev-parse", "HEAD"))
+
+	require.NoError(mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws, second))
+
+	require.Equal(second, git(ws.WorktreePath, "rev-parse", workspaceMergeRequestHeadRef(ws)))
+	require.Equal(first, git(ws.WorktreePath, "rev-parse", "HEAD"), "a refresh must not move the checkout")
 }

@@ -21,7 +21,13 @@ import (
 
 // tangledTicketAPI serves one repository with one pull request whose state
 // the test changes between syncs.
-type tangledTicketAPI struct{ state string }
+type tangledTicketAPI struct {
+	state string
+	// head is the submitted commit, when there is a patch. patchLost makes
+	// Tangled leave the patch out of an otherwise successful answer.
+	head      string
+	patchLost bool
+}
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	const (
@@ -41,8 +47,16 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		name = body.XRPC
 	}
-	reply := `{"items":[],"total":0}`
+	reply, data := `{"items":[],"total":0}`, `{}`
 	switch name {
+	case "org.tangled.temp.review.listPatches":
+		switch {
+		case a.patchLost:
+			reply = `{"items":[],"total":1}`
+		case a.head != "":
+			// Tangled stamps a pull request and its first patch in the same second.
+			reply = `{"total":1,"items":[{"value":{"base":{"oid":"` + strings.Repeat("b", 40) + `"},"head":{"oid":"` + a.head + `"},"createdAt":"2026-01-02T03:04:05Z"}}]}`
+		}
 	case "org.tangled.repo.getRepoByRepoDid", "org.tangled.repo.getRepoByName":
 		reply = `{"uri":"at://` + repo + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + owner + `","name":"widgets"},"createdAt":"2026-01-01T00:00:00Z"}}`
 	case "org.tangled.temp.identity.resolveActor":
@@ -50,6 +64,9 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "org.tangled.repo.listPulls":
 		if a.state == "open" {
 			reply = `{"items":[{"uri":"` + uri + `","author":"` + owner + `","state":"open","commentCount":1,"value":{` + value + `}}]}`
+			if a.head != "" {
+				data = `{"` + uri + `":{"org.tangled.review.patch:subject":{"org.tangled.query.enrichResponse#count":1}}}`
+			}
 		}
 	case "org.tangled.track.getTicketView":
 		reply = `{"state":` + strconv.Quote(a.state) + `,"author":{"did":"` + owner + `","handle":"owner.example"},` + value + `}`
@@ -59,7 +76,7 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		reply = `{"total":1,"items":[{"uri":"at://c/1","editor":"` + owner + `","body":{"text":"hello"},"createdAt":"2026-01-04T00:00:00Z"}]}`
 	}
 	if enriched {
-		reply = `{"output":` + reply + `,"data":{}}`
+		reply = `{"output":` + reply + `,"data":` + data + `}`
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(reply)), Request: r}, nil
 }
@@ -151,4 +168,46 @@ func TestTangledListSyncFetchesASubmittedHeadForItsDiff(t *testing.T) {
 	require.NotNil(shas)
 	require.Equal(head, shas.DiffHeadSHA)
 	require.Equal(base, shas.MergeBaseSHA)
+}
+
+func TestTangledSyncKeepsAStoredHeadWhenItsPatchIsLost(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	api := &tangledTicketAPI{state: "open", head: strings.Repeat("a", 40)}
+	// Each sync starts a new client, as a restart does, so nothing is remembered.
+	syncAfterRestart := func() (string, string, error) {
+		provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+		require.NoError(err)
+		registry, err := platform.NewRegistry(provider)
+		require.NoError(err)
+		syncErr := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil).syncRepo(t.Context(), repo)
+		mr, err := d.GetMergeRequest(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 7)
+		require.NoError(err)
+		require.NotNil(mr)
+		return string(mr.State), mr.PlatformHeadSHA, syncErr
+	}
+	_, head, err := syncAfterRestart()
+	require.NoError(err)
+	require.Equal(api.head, head)
+
+	api.patchLost = true
+	for _, state := range []string{"open", "closed"} {
+		api.state = state
+		stored, head, err := syncAfterRestart()
+		require.Error(err, "the lost patch must be reported")
+		require.Equal(api.head, head)
+		require.Equal("open", stored)
+	}
+
+	api.patchLost = false
+	stored, head, err := syncAfterRestart()
+	require.NoError(err)
+	require.Equal("closed", stored)
+	require.Equal(api.head, head)
 }

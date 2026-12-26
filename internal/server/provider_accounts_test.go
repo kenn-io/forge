@@ -418,6 +418,9 @@ func TestUnusedTangledStaysOutOfProviderListings(t *testing.T) {
 		Platform: platform.KindTangled, PlatformHost: "tangled.org",
 		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
 	}})
-	// One account, one rate limit pool, and one local ceiling.
-	require.GreaterOrEqual(strings.Count(listings(), `"tangled.org"`), 3)
+	accounts := httptest.NewRecorder()
+	srv.ServeHTTP(accounts, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/accounts", nil))
+	require.NotContains(accounts.Body.String(), "tangled.org", "anonymous access has no account")
+	// One rate limit pool and one local ceiling.
+	require.Equal(2, strings.Count(listings(), `"tangled.org"`))
 }

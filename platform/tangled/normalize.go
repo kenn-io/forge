@@ -214,7 +214,7 @@ func (r repoRecord) normalize(ownerHandle string) (platform.Repository, error) {
 // UpdatedAt is the newest patch, not the newest state change: open lists omit
 // when a pull request was reopened, and a time that went backwards would make
 // sync reject the reopened row as stale.
-func (t ticket) mergeRequest(ref platform.RepoRef, number int, author string, assignees []string, labels []platform.Label, latest patchState) (platform.MergeRequest, error) {
+func (t ticket) mergeRequest(ref platform.RepoRef, repoDID string, number int, author string, assignees []string, labels []platform.Label, latest patchState) (platform.MergeRequest, error) {
 	state := t.State
 	switch state {
 	case "open", "closed":
@@ -234,7 +234,7 @@ func (t ticket) mergeRequest(ref platform.RepoRef, number int, author string, as
 		HeadBranch: latest.sourceBranch, HeadSHA: latest.headSHA, BaseSHA: latest.baseSHA,
 		CreatedAt: t.CreatedAt.UTC(), UpdatedAt: updated,
 	}
-	if did, _ := ref.Key.DID(); did != "" && latest.sourceRepo == did {
+	if latest.sourceRepo == repoDID {
 		mr.HeadRepoCloneURL = webURL(ref.Owner, ref.Name)
 	} else {
 		mr.HeadRepoCloneURL = latest.sourceCloneURL

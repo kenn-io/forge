@@ -75,7 +75,7 @@ type remoteHeadGitReader interface {
 }
 
 type mergeRequestHeadRefFetcher interface {
-	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *Workspace) error
+	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *Workspace, headSHA string) error
 }
 
 const (
@@ -524,7 +524,7 @@ func (o *PushedHeadObserver) reserveMergeRequestHeadRefFetch(
 // counts. A failure is logged and retried by a later pass.
 func (o *PushedHeadObserver) FetchHeadRef(ctx context.Context, fetch HeadRefFetch) bool {
 	fetchCtx, cancel := context.WithTimeout(ctx, mergeRequestHeadFetchTimeout)
-	err := o.headRefs.RefreshWorkspaceMergeRequestHeadRef(fetchCtx, &fetch.workspace)
+	err := o.headRefs.RefreshWorkspaceMergeRequestHeadRef(fetchCtx, &fetch.workspace, fetch.providerSHA)
 	cancel()
 	failureKey := "head-ref:" + fetch.WorkspaceID
 	o.mu.Lock()

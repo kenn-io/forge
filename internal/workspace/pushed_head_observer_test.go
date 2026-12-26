@@ -893,7 +893,7 @@ type fakeHeadRefFetcher struct {
 	fetchedSHA string
 }
 
-func (f *fakeHeadRefFetcher) RefreshWorkspaceMergeRequestHeadRef(_ context.Context, ws *Workspace) error {
+func (f *fakeHeadRefFetcher) RefreshWorkspaceMergeRequestHeadRef(_ context.Context, ws *Workspace, _ string) error {
 	f.calls = append(f.calls, ws.ID)
 	if f.err != nil {
 		return f.err

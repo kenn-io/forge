@@ -15,8 +15,8 @@ import (
 func (m *Manager) FetchTangledPullRequestHead(
 	ctx context.Context, host, owner, name string, number int, headSHA string,
 ) error {
-	if number <= 0 || headSHA == "" {
-		return errors.New("pull request number and head are required")
+	if number <= 0 || !IsFullHexSHA(headSHA) {
+		return errors.New("pull request number and full head commit ID are required")
 	}
 	kind := string(platform.KindTangled)
 	dir, err := m.clonePathForContext(ctx, kind, host, owner, name)

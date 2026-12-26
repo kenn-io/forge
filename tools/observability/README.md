@@ -3,8 +3,8 @@
 A persistent trace, metric, and log store for a kenn-forge development host.
 One [`grafana/otel-lgtm`](https://github.com/grafana/docker-otel-lgtm)
 container runs the OpenTelemetry Collector, Tempo (traces), Prometheus
-(metrics), Loki (logs), and Grafana. Data lives in the `lgtm-data` volume and
-is kept for 7 days.
+(metrics), Loki (logs), and Grafana. Data lives in the `lgtm-data` and
+`tempo-data` volumes and is kept for 7 days.
 
 ## What reports to it
 

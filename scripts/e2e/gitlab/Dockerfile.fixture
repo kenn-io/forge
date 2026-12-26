@@ -9,4 +9,5 @@ RUN chmod +x \
     /opt/kenn-forge/gitlab-fixture/wait.sh \
     /usr/local/bin/kenn-forge-gitlab-fixture-entrypoint
 
+# Stays root, as docker-compose.yml explains.
 CMD ["/usr/local/bin/kenn-forge-gitlab-fixture-entrypoint"]

@@ -44,6 +44,8 @@ export GITLAB_READY_TIMEOUT_SECONDS="${GITLAB_READY_TIMEOUT_SECONDS:-1200}"
 
 docker exec "$CONTAINER_NAME" gitlab-ctl stop >/dev/null
 
+# Runs as root to read and record files that belong to root and to several
+# GitLab service users.
 docker run --rm --volumes-from "$CONTAINER_NAME" -v "$DATA_DIR:/out" alpine:3.22 \
   sh -c 'tar -C /etc/gitlab -czf /out/etc-gitlab.tgz . && tar -C /var/opt/gitlab -czf /out/var-opt-gitlab.tgz .'
 

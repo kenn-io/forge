@@ -505,6 +505,13 @@ func activateFleetContainerMember(
 		}
 	}()
 
+	// The copy belongs to root and only its owner can read it.
+	code, _, err := member.Exec(
+		ctx, []string{"chown", "1000:1000", tokenPath}, tcexec.WithUser("root"),
+	)
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
 	fleetContainerExecOutput(t, ctx, member,
 		"/data/member/kenn-forge", "fleet", "join", "https://hub:18091",
 		"--config", "/data/member/member.toml",

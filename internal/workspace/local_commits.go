@@ -184,7 +184,11 @@ func (m *Manager) localOnlyRepositoryCommits(
 			return nil, err
 		}
 		checkouts[path] = true
-		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+		removals, err := checkedOutRemovalBranches(ctx, repository, ws)
+		if err != nil {
+			return nil, err
+		}
+		for _, branch := range removals {
 			branches[branch.Name] = true
 		}
 	}

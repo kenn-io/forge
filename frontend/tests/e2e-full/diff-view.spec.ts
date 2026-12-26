@@ -1606,6 +1606,15 @@ async function selectPierreReviewLine(file: Locator, line: number, side: "left" 
   ].join(",");
   const target = file.locator(`.kit-pierre-diff__container ${selector}`).first().locator("[data-line-number-content]");
   await expect(target).toBeVisible({ timeout: 10_000 });
+  await target.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest" }));
+  // Scrolling queues the diff redraw for the next frame. Wait through that paint
+  // before focusing a line number, since the redraw replaces those elements.
+  await target.page().evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await target.press("Enter");
   await clickVisibleTarget(file.getByRole("button", { name: "Add comment to selected lines" }));
 }

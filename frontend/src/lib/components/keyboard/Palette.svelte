@@ -62,12 +62,15 @@
   import {
     itemSearchQueryFor,
     loadPaletteWorkspaces,
+    loadRecentItems,
     searchPaletteItems,
     type PaletteItemMatches,
   } from "../../stores/keyboard/palette-items.js";
   import {
     pruneStale,
     readRecents,
+    refreshRecents,
+    refMatchesItem,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
   import {
@@ -152,6 +155,7 @@
   let query = $state("");
   let highlightIndex = $state(0);
   let highlightMoved = false;
+  let refreshed = $state<PaletteItemMatches>({ pulls: [], issues: [] });
   let recents = $state<RecentsState>({ version: 1, items: [] });
   let docsResult = $state<DocsSearchResult | null>(null);
   let modeLoading = $state(false);
@@ -202,10 +206,21 @@
       });
       return;
     }
-    untrack(() => {
+    return untrack(() => {
       pruneStale();
       recents = readRecents();
       query = getPaletteInitialQuery();
+      refreshed = { pulls: [], issues: [] };
+      if (!recents.items.length) return;
+      return runtime.runCommand(
+        loadRecentItems(recents.items).pipe(
+          Effect.tap((matches) => Effect.sync(() => {
+            refreshed = matches;
+            recents = refreshRecents(matches);
+          })),
+        ),
+        { operation: "refresh command palette recents", safeContext: {}, onFailure: () => {} },
+      ).interrupt;
     });
   });
 
@@ -958,16 +973,10 @@
     return itemKey(pr.repo.provider, pr.repo.platform_host, pr.repo.repo_path, pr.Number);
   }
 
-  function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
-    return (
-      ref.repoPath === item.repo.repo_path &&
-      ref.number === item.Number &&
-      ref.provider === item.repo.provider &&
-      (ref.platformHost ?? "") === (item.repo.platform_host ?? "")
-    );
-  }
-
   function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
+    const current = recent.kind === "recent-pr" ? refreshed.pulls : refreshed.issues;
+    const match = current.find((item) => refMatchesItem(recent.ref, item));
+    if (match) return match;
     const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
     return list.find((item) => refMatchesItem(recent.ref, item));
   }

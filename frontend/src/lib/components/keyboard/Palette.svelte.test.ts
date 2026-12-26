@@ -1088,6 +1088,47 @@ describe("Palette", () => {
     expect(window.location.pathname).toBe("/terminal/ws-auth");
   });
 
+  it("refreshes a merged recent by repository identity and opens its renamed route", async () => {
+    const lastSelectedAt = new Date(Date.now() - 60_000).toISOString();
+    const ref = {
+      itemType: "pr",
+      provider: "github",
+      platformHost: "github.com",
+      repositoryKey: { kind: "id", id: 12 },
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+      number: 42,
+    };
+    localStorage.setItem(
+      RECENTS_KEY,
+      JSON.stringify({ version: 1, items: [{ kind: "pr", ref, title: "Old title", state: "open", lastSelectedAt }] }),
+    );
+    const pull = mockPullFixture(42);
+    const replacement = { ...pull, repo: { ...pull.repo, platform_repo_id: 13 } };
+    const merged: PullRequest = {
+      ...pull,
+      Title: "Updated title",
+      State: "merged",
+      repo: { ...pull.repo, platform_repo_id: 12, owner: "team", name: "tools", repo_path: "team/tools" },
+    };
+    const listPulls = vi.fn(async () => [replacement, merged]);
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls } });
+    const onOpenItem = vi.fn();
+    render(Palette, { props: { client, onOpenItem } });
+    openPalette();
+    const title = await screen.findByText("Updated title");
+    expect(listPulls).toHaveBeenCalledWith({ numbers: [42], state: "all" }, { signal: expect.any(AbortSignal) });
+    expect(screen.getByText(/merged/i)).toBeTruthy();
+    expect(screen.getByText(/team\/tools #42/)).toBeTruthy();
+    const renamed = { ...ref, owner: "team", name: "tools", repoPath: "team/tools" };
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([
+      { kind: "pr", ref: renamed, title: "Updated title", state: "merged", lastSelectedAt },
+    ]);
+    await fireEvent.click(title);
+    expect(onOpenItem).toHaveBeenCalledWith(renamed);
+  });
+
   it("shows cached title and state for recents even when item lists are unloaded", async () => {
     localStorage.setItem(
       RECENTS_KEY,

@@ -1,5 +1,8 @@
 import { visitSetting } from "../visit-setting.js";
 
+import { repositoryKeyFromWire, sameRepositoryKey } from "../../api/repository-key.js";
+import type { Issue, PullRequest } from "../../api/types.js";
+import type { PaletteItemMatches } from "./palette-items.js";
 import type { RoutedItemRef } from "../../routes.js";
 
 import type { RecentsState } from "./types.js";
@@ -99,6 +102,32 @@ export function readRecents(): RecentsState {
   const state = recents.value;
   if (invalidRecents) safeSet(emptyState());
   return state ? { version: 1, items: normalizeItems(state.items) } : emptyState();
+}
+
+export function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
+  return (
+    ref.number === item.Number &&
+    ref.provider === item.repo.provider &&
+    (ref.platformHost ?? "") === (item.repo.platform_host ?? "") &&
+    (ref.repositoryKey
+      ? sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(item.repo))
+      : ref.repoPath === item.repo.repo_path)
+  );
+}
+
+export function refreshRecents(matches: PaletteItemMatches): RecentsState {
+  const state = readRecents();
+  for (const recent of state.items) {
+    const rows = recent.kind === "pr" ? matches.pulls : matches.issues;
+    const item = rows.find((row) => refMatchesItem(recent.ref, row));
+    if (!item) continue;
+    const { owner, name, repo_path: repoPath } = item.repo;
+    recent.ref = { ...recent.ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
+    recent.title = item.Title;
+    recent.state = "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
+  }
+  safeSet(state);
+  return state;
 }
 
 function dedupeKey(kind: "pr" | "issue", ref: RoutedItemRef): string {

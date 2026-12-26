@@ -159,7 +159,6 @@ func localOnlyRepositoryCommits(
 	ctx context.Context, repository string, workspaces []*Workspace, pullHead string, extraExcludes ...string,
 ) ([]string, error) {
 	checkouts := map[string]bool{}
-	created := map[string][]string{}
 	branches := map[string]bool{}
 	for _, ws := range workspaces {
 		// Resolves symlinked parents even when the checkout folder is gone.
@@ -168,7 +167,13 @@ func localOnlyRepositoryCommits(
 			return nil, err
 		}
 		checkouts[path] = true
-		created[path] = append(created[path], workspaceBranchCandidates(ws, ws.WorkspaceBranch)...)
+		removals, err := checkedOutRemovalBranches(ctx, repository, ws)
+		if err != nil {
+			return nil, err
+		}
+		for _, branch := range removals {
+			branches[branch.Name] = true
+		}
 	}
 
 	list, err := worktreegit.Output(ctx, repository, "worktree", "list", "--porcelain")
@@ -187,10 +192,6 @@ func localOnlyRepositoryCommits(
 		path, err := canonicalWorktreeListPath(entry.Path)
 		if err != nil {
 			return nil, err
-		}
-		// See checkedOutRemovalBranches.
-		if slices.Contains(created[path], entry.Branch) {
-			branches[entry.Branch] = true
 		}
 		switch {
 		case checkouts[path]:

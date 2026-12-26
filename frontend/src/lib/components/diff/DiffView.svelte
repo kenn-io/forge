@@ -589,21 +589,24 @@
     if (diffArea) {
       onScrollTopChange?.(diffArea.scrollTop);
     }
-    if (!diffArea || !diff) return;
+    if (!diffArea || !diffContent || !diff) return;
     if (diffStore.isScrolling()) return;
     const rect = diffArea.getBoundingClientRect();
     const threshold = rect.top + 60;
 
-    let current: string | null = null;
-    for (const file of visibleFiles) {
-      const el = diffFileElement(file.path);
-      if (!el) continue;
-      const elRect = el.getBoundingClientRect();
-      if (elRect.top <= threshold) {
-        current = file.path;
-      }
+    // Files are stacked in document order, so bisect for the last one that
+    // starts above the threshold instead of measuring all of them. A comment
+    // inside a file can carry the same attribute, so take direct children only.
+    const files = diffContent.querySelectorAll<HTMLElement>(":scope > [data-file-path]");
+    let start = 0;
+    let end = files.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (files[middle]!.getBoundingClientRect().top <= threshold) start = middle + 1;
+      else end = middle;
     }
-    if (current !== null) {
+    const current = files[start - 1]?.dataset.filePath;
+    if (current !== undefined) {
       diffStore.setActiveFile(current);
     }
   }

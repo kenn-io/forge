@@ -94,7 +94,18 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
       ...(state !== undefined ? { state } : {}),
     });
   }
-  return normalized;
+  return uniqueRecents(normalized);
+}
+
+function uniqueRecents(items: RecentItem[]): RecentItem[] {
+  // Selections are newest first. After a rename two paths can resolve to the same row.
+  const seen = new Set<string>();
+  return items.filter(({ kind, ref }) => {
+    const key = dedupeKey(kind, ref);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function readRecents(): RecentsState {
@@ -126,6 +137,7 @@ export function refreshRecents(matches: PaletteItemMatches): RecentsState {
     recent.title = item.Title;
     recent.state = "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
   }
+  state.items = uniqueRecents(state.items);
   safeSet(state);
   return state;
 }

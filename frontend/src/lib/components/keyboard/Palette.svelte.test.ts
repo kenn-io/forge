@@ -1129,6 +1129,34 @@ describe("Palette", () => {
     expect(onOpenItem).toHaveBeenCalledWith(renamed);
   });
 
+  it("keeps the newest selection when two recent paths resolve to the same pull after a rename", async () => {
+    const pull = mockPullFixture(42);
+    const repo = { ...pull.repo, platform_repo_id: 12 };
+    const ref = {
+      itemType: "pr",
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      repositoryKey: { kind: "id", id: 12 },
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+      number: pull.Number,
+    };
+    const newest = { kind: "pr", ref, lastSelectedAt: new Date().toISOString() };
+    const older = {
+      kind: "pr",
+      ref: { ...ref, name: "old", repoPath: "acme/old" },
+      lastSelectedAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: [newest, older] }));
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls: async () => [{ ...pull, repo }] } });
+    render(Palette, { props: { client } });
+    openPalette();
+    await screen.findByText(pull.Title);
+    expect(screen.getAllByText(/acme\/widgets #42/)).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!).items).toEqual([expect.objectContaining(newest)]);
+  });
+
   it("shows cached title and state for recents even when item lists are unloaded", async () => {
     localStorage.setItem(
       RECENTS_KEY,

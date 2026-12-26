@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { buildCanonicalProviderItemURL, buildProviderIssueListURL, parseProviderItemURL } from "./item-reference.js";
+import {
+  buildCanonicalProviderItemURL,
+  buildProviderIssueListURL,
+  parseKnownProviderItemURL,
+  parseProviderItemURL,
+} from "./item-reference.js";
 
 describe("HTTP provider item links", () => {
   const repo = { provider: "gitea", platformHost: "gitea.example.test:3000" };
@@ -94,6 +99,7 @@ describe("Bitbucket item references", () => {
     [undefined, "https://bitbucket.org/EX/widgets/pull-requests/7"],
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7"],
     ["bitbucket.example.com", "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/7/overview"],
+    ["bitbucket.org", "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide"],
   ])("recognizes pasted pull request links on %s", (platformHost, url) => {
     expect(parseProviderItemURL(url, { provider: "bitbucket", platformHost })).toEqual({
       ...pull,
@@ -102,10 +108,70 @@ describe("Bitbucket item references", () => {
     });
   });
 
+  it.each([
+    "https://bitbucket.org/EX/widgets/pull-requests/new/7",
+    "https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/7",
+  ])("leaves %s alone", (url) => {
+    expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
+  });
+
+  it.each(["diff", "commits", "activity"])("previews the %s tab after a title but leaves its click alone", (tab) => {
+    const url = `https://bitbucket.org/EX/widgets/pull-requests/7/add-setup-guide/${tab}`;
+    expect(parseProviderItemURL(url, { provider: "bitbucket" })).toBeNull();
+    expect(parseProviderItemURL(url, { provider: "bitbucket" }, { pullRequestTabs: true })).toMatchObject({
+      number: 7,
+      itemType: "pr",
+    });
+  });
+
   it("builds Cloud issue links", () => {
     expect(buildCanonicalProviderItemURL({ ...pull, itemType: "issue" })).toBe(
       "https://bitbucket.org/EX/widgets/issues/7",
     );
+  });
+});
+
+describe("links to a tab of a pull request", () => {
+  it.each([
+    ["github", undefined, "https://github.com/acme/widgets/pull/42", ["files", "changes", "commits", "checks"]],
+    [
+      "gitlab",
+      "gitlab.example.com",
+      "https://gitlab.example.com/group/sub/widgets/-/merge_requests/42",
+      ["diffs", "commits", "pipelines"],
+    ],
+    ["forgejo", "code.example.com", "https://code.example.com/acme/widgets/pulls/42", ["files", "commits"]],
+    ["gitea", "git.example.com", "https://git.example.com/acme/widgets/pulls/42", ["files", "commits"]],
+    ["bitbucket", undefined, "https://bitbucket.org/acme/widgets/pull-requests/42", ["diff", "commits", "activity"]],
+    [
+      "bitbucket",
+      "bitbucket.example.com",
+      "https://bitbucket.example.com/projects/EX/repos/widgets/pull-requests/42",
+      ["diff", "commits", "builds"],
+    ],
+  ])("recognizes the %s tabs on %s only when asked", (provider, platformHost, pullURL, tabs) => {
+    const contexts = [{ provider, platformHost }];
+    const pullRef = parseKnownProviderItemURL(pullURL, contexts);
+    expect(pullRef).toMatchObject({ provider, number: 42, itemType: "pr" });
+
+    for (const tab of tabs) {
+      const url = `${pullURL}/${tab}`;
+      expect(parseKnownProviderItemURL(url, contexts, { pullRequestTabs: true }), url).toEqual({
+        ...pullRef,
+        externalUrl: url,
+      });
+      expect(parseKnownProviderItemURL(url, contexts), url).toBeNull();
+    }
+  });
+
+  it.each([
+    "https://github.com/acme/widgets/pull/42/unknown",
+    "https://github.com/acme/widgets/pull/42/commits/abc123",
+    "https://github.com/acme/widgets/issues/42/files",
+    "https://github.com/acme/widgets/pull/files",
+    "https://gitlab.com/acme/widgets/-/issues/42/diffs",
+  ])("does not recognize %s", (url) => {
+    expect(parseKnownProviderItemURL(url, [], { pullRequestTabs: true })).toBeNull();
   });
 });
 

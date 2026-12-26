@@ -340,7 +340,7 @@
       provider: repo.provider,
       platformHost: repo.platform_host,
     }));
-    const ref = resolveAnchorItemReference(anchor, providerContexts);
+    const ref = resolveAnchorItemReference(anchor, providerContexts, { pullRequestTabs: true });
     if (!ref || isCurrentOpenItem(ref)) return null;
     if (!isTrackedConfiguredRepo(ref, configuredRepos)) {
       const repos = getCachedRepositories();
@@ -537,11 +537,12 @@
     return "open";
   }
 
-  function reviewStatusChip(pr: PullRequest): { label: string; tone: "success" | "danger" } | null {
+  function reviewStatusChip(pr: PullRequest): { label: string; tone: "success" | "danger" | "neutral" } | null {
     if (pr.State !== "open") return null;
     const decision = (pr.ReviewDecision ?? "").trim().toUpperCase();
     if (decision === "APPROVED") return { label: "Approved", tone: "success" };
     if (decision === "CHANGES_REQUESTED") return { label: "Changes requested", tone: "danger" };
+    if (decision === "REVIEW_REQUIRED") return { label: "Review required", tone: "neutral" };
     return null;
   }
 

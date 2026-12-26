@@ -232,6 +232,48 @@ describe("item reference hover popover", () => {
     expect(popoverEl()).toBeNull();
   });
 
+  it("previews a link to a pull request tab, says a review is required, and leaves the click to the browser", async () => {
+    const current = makePullRow({
+      ...currentPull,
+      Body: "Compare https://github.com/acme/widgets/pull/104/files before merging.",
+    });
+    const target = makePullRow({ ReviewDecision: "REVIEW_REQUIRED" });
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", {
+      overrides: [
+        (req) => {
+          if (req.method !== "GET" || req.url.pathname !== "/api/v1/pulls") return null;
+          return jsonResponse(req.url.searchParams.getAll("numbers").includes("104") ? [target] : [current, target]);
+        },
+        (req) =>
+          /^\/api\/v1\/pulls\/github\/acme\/widgets\/205(\/sync\/async)?$/.test(req.url.pathname)
+            ? jsonResponse(detailEnvelope(current))
+            : null,
+        ...overrides(),
+      ],
+    });
+    await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);
+
+    const link = document.querySelector<HTMLAnchorElement>('.markdown-body a[href$="/pull/104/files"]')!;
+    expect(link.href).toBe("https://github.com/acme/widgets/pull/104/files");
+    dispatchPointer(link, "pointerover");
+
+    await vi.waitFor(() => expect(popoverEl()?.textContent).toContain("Configure retry backoff pool"), WAIT);
+    const review = [...popoverEl()!.querySelectorAll(".kit-chip")].find(
+      (chip) => chip.textContent?.trim() === "Review required",
+    );
+    expect(review?.classList.contains("kit-chip--tone-neutral")).toBe(true);
+
+    let interceptedByForge = true;
+    const observe = (event: Event) => {
+      interceptedByForge = event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener("click", observe, { once: true });
+    link.click();
+    expect(interceptedByForge).toBe(false);
+    expect(window.location.pathname).toBe("/pulls/github/acme/widgets/205");
+  });
+
   it("consumes Escape only while visible, preserving pull details and the Activity drawer until the next press", async () => {
     mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", { overrides: overrides() });
     await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);

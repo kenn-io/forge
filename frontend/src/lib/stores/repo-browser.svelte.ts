@@ -87,6 +87,7 @@ export function createRepoBrowserStore() {
   let selectedRef = $state<RepoBrowserRef | null>(null);
   let tree = $state.raw<RepoBrowserTreeEntry[]>([]);
   let treeTruncated = $state(false);
+  let webURL = $state<string | null>(null);
   let lastChanged = $state.raw<Record<string, RepoBrowserCommit>>({});
   let treePathSet = new Set<string>();
   let loadedLastChangedPaths = new Set<string>();
@@ -368,6 +369,7 @@ export function createRepoBrowserStore() {
               selectedRef = payload.ref ?? requestedRef;
               setTreeEntries(payload.entries ?? []);
               treeTruncated = payload.truncated;
+              webURL = payload.web_url;
               const requestedPathKind = requestedPath ? repoBrowserPathKind(requestedPath) : "missing";
               const requestedPathExists = requestedPathKind !== "missing";
               return requestedPathExists || !requestedPath || missingPathBehavior === "fallback"
@@ -732,6 +734,7 @@ export function createRepoBrowserStore() {
     refs = [];
     defaultRef = null;
     selectedRef = null;
+    webURL = null;
     lastUsablePathState = null;
     clearTreeData();
   }
@@ -771,6 +774,7 @@ export function createRepoBrowserStore() {
     getTree: () => tree,
     isTreeTruncated: () => treeTruncated,
     getLastChanged: () => lastChanged,
+    getWebURL: () => webURL,
     getSelectedPath: () => selectedPath,
     getBlob: () => blob,
     getFileHistory: () => fileHistory,

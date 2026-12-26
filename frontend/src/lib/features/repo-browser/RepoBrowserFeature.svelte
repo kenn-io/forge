@@ -116,7 +116,7 @@
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
   );
   const markdownIndex = $derived(buildMarkdownIndex(store.getFileEntries()));
-  const forgeHref = $derived(buildForgeHref(route, selectedRef, selectedPath));
+  const forgeHref = $derived(buildForgeHref(route, store.getWebURL(), selectedRef, selectedPath));
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {

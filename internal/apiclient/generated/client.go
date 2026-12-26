@@ -75666,6 +75666,9 @@ type RepoBrowserTreeResponse struct {
 	Ref       RepoBrowserRef         `json:"ref"`
 	Repo      RepoRefResponse        `json:"repo"`
 	Truncated bool                   `json:"truncated"`
+
+	// WebURL Repository page on the provider, which links to its files extend.
+	WebURL string `json:"web_url"`
 }
 
 type RepoLabelsResponse struct {

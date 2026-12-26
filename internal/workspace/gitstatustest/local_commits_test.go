@@ -281,7 +281,7 @@ func TestDeleteKeepingCommits(t *testing.T) {
 		},
 		{
 			name: "commit on a detached HEAD", opts: keep, branchKept: true,
-			refusal: "this workspace's detached HEAD has commits that no branch holds",
+			refusal: "a detached HEAD in this workspace has commits that no branch holds",
 			arrange: func(t *testing.T, _ localCommitsFixture, ws *workspace.Workspace) {
 				t.Helper()
 				gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")

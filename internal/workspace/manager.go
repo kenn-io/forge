@@ -3767,6 +3767,16 @@ func removedRefs(ctx context.Context, ws *Workspace) (map[string]string, error) 
 	if ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
 		return refs, nil
 	}
+	// A detached worktree inside the checkout goes away with its HEAD.
+	nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+	if err != nil {
+		return refs, err
+	}
+	for _, wt := range nested {
+		if wt.Detached {
+			refs["HEAD of "+wt.name] = wt.Head
+		}
+	}
 	names := []string{"HEAD"}
 	for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
 		names = append(names, "refs/heads/"+branch.Name)
@@ -3789,12 +3799,15 @@ func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []s
 		return nil
 	}
 	files, err := dirtyFiles(ctx, ws.WorktreePath, true)
-	if err != nil && !m.rexCheckoutRolledBack(ctx, ws) {
+	if err != nil {
+		if m.rexCheckoutRolledBack(ctx, ws) {
+			return nil
+		}
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
 		return []string{fmt.Sprintf("(dirty check failed: %v)", err)}
 	}
-	return files
+	return append(files, nestedWorktreeBlockers(ctx, ws.WorktreePath)...)
 }
 
 // RequestRetry prepares an errored workspace for another setup

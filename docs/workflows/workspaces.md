@@ -293,6 +293,10 @@ this computer are checked. A dirty worktree blocks normal deletion so
 uncommitted work is not discarded. Review the files first; force deletion
 becomes available only after that warning.
 
+These checks also cover Git worktrees of the same repository inside the
+workspace folder, such as those a coding agent makes in `.claude/worktrees/`.
+They do not look for other repositories in folders that Git ignores.
+
 To delete several workspaces at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Delete N workspaces...**. Bulk delete totals
 local-only commits across the selected local workspaces (counting shared

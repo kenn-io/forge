@@ -90,6 +90,7 @@ const ALLOWED_TAGS = [
   "h6",
   "hr",
   "img",
+  "input",
   "li",
   "ol",
   "p",
@@ -108,6 +109,7 @@ const ALLOWED_TAGS = [
 
 const ALLOWED_ATTR = [
   "alt",
+  "checked",
   "class",
   "data-anchor",
   "data-anchor-link",
@@ -131,6 +133,7 @@ const ALLOWED_ATTR = [
   "data-repo-path",
   "data-wikilink",
   "decoding",
+  "disabled",
   "href",
   "id",
   "loading",
@@ -142,6 +145,7 @@ const ALLOWED_ATTR = [
   "tabindex",
   "target",
   "title",
+  "type",
 ];
 
 // The options hold closures and the current path, so each call builds its own
@@ -183,6 +187,7 @@ function restrictDocsHtml(root: HTMLElement, imageToken: string): void {
   // DOMPurify's default data-URI image allowance.
   DOMPurify.addHook("uponSanitizeElement", dropUntrustedImages(imageToken));
   DOMPurify.addHook("uponSanitizeAttribute", sanitizeDocAttribute);
+  DOMPurify.addHook("uponSanitizeElement", dropUntrustedInputs(imageToken));
   try {
     const sanitized = DOMPurify.sanitize(root.innerHTML, {
       ALLOWED_TAGS,
@@ -192,6 +197,7 @@ function restrictDocsHtml(root: HTMLElement, imageToken: string): void {
   } finally {
     DOMPurify.removeHook("uponSanitizeElement");
     DOMPurify.removeHook("uponSanitizeAttribute");
+    DOMPurify.removeHook("uponSanitizeElement");
   }
 }
 
@@ -236,6 +242,15 @@ function newImageToken(): string {
   const crypto = globalThis.crypto;
   if (crypto && "randomUUID" in crypto) return crypto.randomUUID();
   return Math.random().toString(36).slice(2);
+}
+
+// Only the renderer's task checkboxes may be inputs. One written in HTML could
+// take typed text or, as type="image", fetch any address.
+function dropUntrustedInputs(imageToken: string): UponSanitizeElementHook {
+  return (node: Node, data: UponSanitizeElementHookEvent): void => {
+    if (data.tagName !== "input" || !(node instanceof Element)) return;
+    if (node.getAttribute("data-doc-image-token") !== imageToken) node.remove();
+  };
 }
 
 function trustedImageAttr(imageToken: string): string {
@@ -464,8 +479,6 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
   const headings = new GithubSlugger();
   const heading = document.createElement("template");
   return {
-    // Documents show no task boxes.
-    checkbox: () => "",
     // The source is drawn as written, not as kit-ui's literal text for unknown
     // tags, and heading IDs written in it are carried like generated ones.
     html: (token) => carryHeadingIDs(token.raw),
@@ -527,6 +540,10 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
         );
       }
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
+    },
+    checkbox({ checked }) {
+      // kit-ui-check-ignore: sanitized HTML cannot instantiate a Svelte Checkbox
+      return `<input ${trustedImageAttr(imageToken)} type="checkbox" aria-label="Task" disabled${checked ? " checked" : ""}> `;
     },
     image(token) {
       const alt = escapeHtml(token.text ?? "");

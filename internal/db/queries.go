@@ -3113,11 +3113,45 @@ func (d *DB) GetMergedMRNumbersMissingMergedActor(
 	return missing, rows.Err()
 }
 
-func (d *DB) CountOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
+// InsertNewMergeRequests stores the merge requests that have no row yet, in one
+// transaction, and returns their number. It leaves existing rows alone.
+func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (int, error) {
+	inserted := 0
+	err := d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, mr := range mrs {
+			var exists bool
+			if err := tx.QueryRowContext(ctx,
+				`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
+				mr.RepoID, mr.Number,
+			).Scan(&exists); err != nil {
+				return fmt.Errorf("find merge request #%d: %w", mr.Number, err)
+			}
+			if exists {
+				continue
+			}
+			if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
+				return err
+			}
+			inserted++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// CountIndexedOpenMergeRequestsForRepo counts a repository's open merge requests
+// that a sync read beyond its first list. That list stores each new one once,
+// without details, so a repository whose first sync was cut short does not look
+// indexed.
+func (d *DB) CountIndexedOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_merge_requests
-		WHERE repo_id = ? AND state = 'open'`,
+		WHERE repo_id = ? AND state = 'open'
+		  AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`,
 		repoID,
 	).Scan(&count)
 	if err != nil {

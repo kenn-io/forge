@@ -85,7 +85,7 @@ func (s *Syncer) StaleVisibleMRs(ctx context.Context, focus *WatchedMR, visible 
 		row, err := s.db.GetMergeRequest(
 			ctx, string(platform.KindGitHub), watchedMRHost(mr), mr.Owner, mr.Name, mr.Number,
 		)
-		if err != nil || row == nil || row.State != db.MergeRequestStateOpen {
+		if err != nil || row == nil || row.State != db.MergeRequestStateOpen || s.firstReadPending(*row) {
 			continue
 		}
 		key := watchedMRKey(mr)

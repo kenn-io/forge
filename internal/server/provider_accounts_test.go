@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -322,6 +323,69 @@ func TestConnectAccountSucceedsWhileAnotherCredentialIsBroken(t *testing.T) {
 	after, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+}
+
+func TestProviderAccountsReportRejectedToken(t *testing.T) {
+	setToken := func(name, token string) tokenauth.Candidate {
+		t.Setenv(name, token)
+		return tokenauth.Candidate{Kind: tokenauth.SourceKindEnv, EnvName: name}
+	}
+	cli := rand.Text()
+	sources := tokenauth.NewSourceSet(tokenauth.Options{GitHubCLI: func(context.Context, string) (string, error) { return cli, nil }})
+	hostToken, orgToken := setToken("REJECTED_TEST_HOST", rand.Text()), setToken("REJECTED_TEST_ORG", "")
+	hostKey := tokenauth.Key{Platform: "github", Host: "github.com"}
+	orgKey := tokenauth.Key{Platform: "github", Host: "github.com", Scope: "owner:example"}
+	host := sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{hostToken}})
+	org := sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{orgToken, hostToken}})
+	srv, _, _, _ := setupTestServerWithConfig(t)
+	srv.tokenSources = sources
+
+	send := func(source tokenauth.Source, method string, status int) {
+		t.Helper()
+		rt := platform.AuthTransport{Source: source, SetHeader: platform.BearerAuthHeader, RetryOnUnauthorized: true, Base: platform.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+		})}
+		req, err := http.NewRequestWithContext(t.Context(), method, "https://api.github.com/user", nil)
+		require.NoError(t, err)
+		resp, err := rt.RoundTrip(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+	check := func(reason string) {
+		t.Helper()
+		accounts, _ := srv.providerAccounts(hostKey.Platform, hostKey.Host)
+		require.Len(t, accounts, 1)
+		require.True(t, accounts[0].Credential)
+		require.Equal(t, reason == "", accounts[0].Ready)
+		require.Equal(t, reason, accounts[0].Reason)
+	}
+
+	send(host, http.MethodPost, http.StatusUnauthorized) // a refused write isn't a refused token
+	check("")
+	send(org, http.MethodGet, http.StatusUnauthorized) // empty org token falls back to the host's
+	check("Token rejected")
+	send(host, http.MethodGet, http.StatusForbidden)
+	check("Token rejected")
+	send(host, http.MethodGet, http.StatusBadGateway)
+	check("Token rejected")
+	send(host, http.MethodGet, http.StatusOK)
+	check("")
+	send(host, http.MethodGet, http.StatusUnauthorized)
+	setToken("REJECTED_TEST_HOST", "rejected-test-host-new") // replaced outside the page, before any sync
+	check("")
+	setToken("REJECTED_TEST_ORG", "rejected-test-org")
+	send(org, http.MethodGet, http.StatusUnauthorized) // an org's own token doesn't blame the host's
+	check("")
+
+	// The host's source caches the CLI token; sync renews it through the org's source.
+	cliCandidate := tokenauth.Candidate{Kind: tokenauth.SourceKindGitHubCLI, Host: "github.com"}
+	sources.Upsert(tokenauth.Descriptor{Key: hostKey, Candidates: []tokenauth.Candidate{cliCandidate}})
+	sources.Upsert(tokenauth.Descriptor{Key: orgKey, Candidates: []tokenauth.Candidate{cliCandidate}})
+	check("")
+	send(org, http.MethodGet, http.StatusUnauthorized)
+	check("Token rejected")
+	cli = "rejected-test-cli-new"
+	check("")
 }
 
 func TestProviderAccountsCredentialAndAppReadiness(t *testing.T) {

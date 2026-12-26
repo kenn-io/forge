@@ -154,3 +154,10 @@ supported queries, and debug logging.
 kenn-forge is licensed under the [MIT License](LICENSE). Copyright (c) 2026
 [Kenn Software, Inc.](https://kenn.io). See [NOTICE](NOTICE) for earlier
 contributor attribution.
+
+## Contributing
+
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.

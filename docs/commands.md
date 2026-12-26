@@ -17,17 +17,22 @@ Run local embeddings setup from the CLI:
 
 ```sh
 kenn-forge embeddings local
-kenn-forge embeddings local --yes --config /path/to/config.toml
-kenn-forge embeddings local --embedding-server http://127.0.0.1:8000/v1 --embedding-model model-a --embedding-dimensions 384
+kenn-forge embeddings local --config /path/to/config.toml
+kenn-forge embeddings local --yes --embedding-server http://127.0.0.1:8000/v1 --embedding-model model-a --embedding-dimensions 384
 ```
 
-Setup asks for confirmation before downloading files, before replacing a shared
-embedding server that lists Forge, before switching to a named embedding
-server, and before switching to the built-in server. Pass `--embedding-server`,
-`--embedding-model`, and `--embedding-dimensions` together to point Forge at a
-custom embedding server; the command validates the settings before writing and
-re-enables search by meaning if it was turned off. After setup finishes,
-restart Forge to apply the new settings.
+Setup prints the size of any download and says when a switch rebuilds the
+index, then continues without asking, so scripts and agents can run it without
+a terminal. It re-enables search by meaning if it was turned off.
+
+Pass `--embedding-server`, `--embedding-model`, and `--embedding-dimensions`
+together to point Forge at a custom embedding server. The command validates the
+settings before writing and asks for confirmation, because Forge sends text to
+that server. Pass `--yes` to accept without a prompt.
+
+After setup, the command restarts Forge without interrupting workspaces. If
+Forge is stopped, the settings apply when it starts. If Forge can't restart, the
+command says why and the settings stay saved.
 
 ## Manage the daemon
 

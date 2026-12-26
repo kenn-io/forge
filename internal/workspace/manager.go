@@ -4400,9 +4400,15 @@ func (m *Manager) AdHocForTakenBranch(ctx context.Context, projectID string, rep
 		return nil, err
 	}
 	for _, ws := range workspaces {
-		if ws.ItemType == db.WorkspaceItemTypeAdHoc && ws.ProjectID == projectID && ws.RepoID == repoID &&
-			ws.ItemKey != itemKey && strings.Replace(ws.ItemKey, "-"+adHocBranchHash(ws.ID, 0), "", 1) == itemKey {
-			return &ws, nil
+		if ws.ItemType != db.WorkspaceItemTypeAdHoc || ws.ProjectID != projectID || ws.RepoID != repoID || ws.ItemKey == itemKey {
+			continue
+		}
+		// A suffix is taken only by rare chance, so a few attempts cover it. More
+		// would make a name that someone typed, as in fix-2024, match too often.
+		for attempt := range 10 {
+			if strings.Replace(ws.ItemKey, "-"+adHocBranchHash(ws.ID, attempt), "", 1) == itemKey {
+				return &ws, nil
+			}
 		}
 	}
 	return nil, nil

@@ -827,3 +827,23 @@ func TestProjectWorkspaceStartsFromCheckoutHead(t *testing.T) {
 	require.NoError(manager.Setup(t.Context(), ws))
 	require.Equal(strings.TrimSpace(string(runWorkspaceTestGit(t, local, "rev-parse", "HEAD"))), strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))))
 }
+
+func TestAdHocForTakenBranchFindsALaterSuffix(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	d := openTestDB(t)
+	seedRepo(t, d, "github.com", "acme", "widget")
+	mgr := newWorkspaceTestManager(t, d, t.TempDir())
+	ws, err := mgr.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", CreateAdHocOptions{BranchName: "topic"})
+	require.NoError(err)
+	// The first suffix was taken as well.
+	_, err = d.WriteDB().ExecContext(t.Context(), `UPDATE forge_workspaces SET item_key = ? WHERE id = ?`,
+		db.AdHocWorkspaceItemKey("topic-"+adHocBranchHash(ws.ID, 1)), ws.ID)
+	require.NoError(err)
+
+	found, err := mgr.AdHocForTakenBranch(t.Context(), "", ws.RepoID, db.AdHocWorkspaceItemKey("topic"))
+
+	require.NoError(err)
+	require.NotNil(found)
+	require.Equal(ws.ID, found.ID)
+}

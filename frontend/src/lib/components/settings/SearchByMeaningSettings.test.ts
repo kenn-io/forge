@@ -98,7 +98,7 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("keeps the reason and no progress bar after Turn on for a missing model", async () => {
+  it("keeps the reason and no progress bar after a retry for a missing model", async () => {
     vi.useFakeTimers();
     const missing = status({
       state: "unavailable",
@@ -111,7 +111,7 @@ describe("SearchByMeaningSettings", () => {
 
     expect(screen.queryByText("No download needed")).toBeNull();
     expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await tick(0);
     expect(screen.getByText(missing.error!)).toBeTruthy();
     expect(screen.queryByRole("progressbar")).toBeNull();
@@ -135,7 +135,7 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.getByText("On")).toBeTruthy();
   });
 
-  it("offers Turn on for a missing model it can download again", async () => {
+  it("offers a retry for a missing model it can download again", async () => {
     const calls = stubStatus(
       [status({ state: "unavailable", repairable: true, download_bytes: 295_000_000 })],
       status({ state: "downloading", total: 295_000_000 }),
@@ -143,8 +143,10 @@ describe("SearchByMeaningSettings", () => {
     renderSettings();
 
     expect(await screen.findByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+    expect(screen.queryByText("Off")).toBeNull();
     expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
       expect(calls.filter((call) => call.method === "POST")).toEqual([
         { method: "POST", body: { shown_bytes: 295_000_000 } },

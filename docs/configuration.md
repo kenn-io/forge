@@ -659,7 +659,7 @@ If the built-in model stops or goes missing, Forge starts it again in the
 background, downloading it first if needed, and keeps retrying if that fails.
 Until it's running, Meaning searches in the palette and semantic searches by
 agents return keyword results and say why. The Settings panel shows the reason
-too. Click **Turn on** there to retry sooner, or **Turn off** to stop the
+too. Click **Try again** there to retry sooner, or **Turn off** to stop the
 download. On an Intel Mac, start Ollama and add the model with
 `ollama pull nomic-embed-text`.
 

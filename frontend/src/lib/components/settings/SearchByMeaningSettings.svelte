@@ -50,6 +50,8 @@
     // A model Forge already has can be another server's, so don't say where it is.
     downloaded: "No download needed",
     ...(ollama ? { downloaded: "Uses Ollama on this computer" } : {}),
+    // A repairable model is turned on but not working, so Turn on only retries.
+    ...(status?.repairable ? { off: "Unavailable", turnOn: "Try again" } : {}),
     // A missing model has its reason below, and Forge may still download it.
     ...(status?.state === "unavailable" ? { downloaded: "" } : {}),
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),

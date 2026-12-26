@@ -820,6 +820,9 @@
   }
 
   function folderDaemon(): string | undefined {
+    // Until the roster loads, trust the binding. The server refuses a daemon
+    // that is no longer configured.
+    if (!kataDaemons.loaded()) return activeFolder?.daemon;
     return effectiveDocsFolderDaemon(
       folders,
       route.folder,

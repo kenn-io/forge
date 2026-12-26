@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 const maxOutputReplay = 64 * 1024
@@ -660,7 +661,7 @@ func resolveExecutable(name string) (string, error) {
 		return name, nil
 	}
 	if !strings.ContainsRune(name, filepath.Separator) {
-		path, err := exec.LookPath(name)
+		path, err := pathenv.LookPath(name)
 		if err != nil {
 			return "", fmt.Errorf(
 				"resolve session command %q via PATH: %w",

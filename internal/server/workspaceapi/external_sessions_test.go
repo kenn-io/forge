@@ -301,6 +301,38 @@ func TestAdoptedChatShowsTheAgentWorkingBeforeItsNextHook(t *testing.T) {
 	}
 }
 
+// A subagent's events reach an adopted session's activity without changing what
+// Forge saved about the session.
+func TestAdoptedSessionSubagentApprovalKeepsSavedSession(t *testing.T) {
+	require := require.New(t)
+	f := newExternalSessionFixture(t)
+	f.openPull(t, "feature/login", f.head)
+	f.hook(t, "claude", "session-1", "UserPromptSubmit", runningAgentHeaders())
+	f.pass(t)
+	_, rows := f.adopted(t)
+	saved, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(err)
+	require.NotNil(saved)
+
+	subagent := map[string]any{"agent_id": "a", "cwd": t.TempDir(), "transcript_path": "/tmp/subagent.jsonl"}
+	state := func() agentactivity.State {
+		snapshot, ok := f.handler.agentActivity.SnapshotForWorkspace(f.worktree, []string{rows[0].SessionKey})
+		require.True(ok)
+		return snapshot.State
+	}
+	f.hookWith(t, "claude", "session-1", "PermissionRequest", subagent, runningAgentHeaders())
+	f.hookWith(t, "claude", "session-1", "Notification",
+		map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission"}, runningAgentHeaders())
+	assert.Equal(t, agentactivity.StateApproval, state())
+	f.hookWith(t, "claude", "session-1", "PostToolUse", subagent, runningAgentHeaders())
+	assert.Equal(t, agentactivity.StateWorking, state())
+	after, err := f.database.GetExternalAgentSession(t.Context(), "claude", "session-1")
+	require.NoError(err)
+	require.NotNil(after)
+	assert.Equal(t, saved.CWD, after.CWD)
+	assert.Equal(t, saved.TranscriptPath, after.TranscriptPath)
+}
+
 // An idle notice after a turn whose Stop Forge missed means the turn is over.
 func TestAdoptedChatShowsAnAgentIdleAfterAnIdleNotice(t *testing.T) {
 	f := newExternalSessionFixture(t)

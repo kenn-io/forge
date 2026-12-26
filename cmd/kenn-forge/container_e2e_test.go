@@ -80,6 +80,10 @@ func TestVanillaContainerStartupE2E(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, requestStatus("/api/v1/snapshot", "", ""))
 		assert.Equal(t, http.StatusOK, requestStatus("/api/v1/snapshot", strings.TrimSpace(string(token)), ""))
 		assert.Equal(t, http.StatusForbidden, requestStatus("/healthz", "", "attacker.example:8091"))
+		healthcheck := func() error {
+			return procutil.Command(bin, "healthcheck", "--port", strconv.Itoa(port)).Run()
+		}
+		require.NoError(t, healthcheck())
 		out, stderr, err := runDaemonLifecycle(os.Environ(), bin, "status", "--json")
 		require.NoError(t, err, stderr)
 		assert.Contains(t, out, authority)
@@ -91,5 +95,6 @@ func TestVanillaContainerStartupE2E(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			require.FailNow(t, "serve did not stop gracefully")
 		}
+		require.Error(t, healthcheck())
 	}
 }

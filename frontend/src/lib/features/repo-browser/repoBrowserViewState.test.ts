@@ -39,6 +39,9 @@ describe("repo browser view state", () => {
     expect(formatRepoBrowserFileSize(512)).toBe("512 B");
     expect(formatRepoBrowserFileSize(1536)).toBe("1.5 KB");
     expect(formatRepoBrowserFileSize(1024 * 1024 * 2.25)).toBe("2.3 MB");
+    expect(formatRepoBrowserFileSize(2 * 1024 ** 3)).toBe("2 GB");
+    expect(formatRepoBrowserFileSize(1024 ** 2 - 1)).toBe("1 MB");
+    expect(formatRepoBrowserFileSize(1024 ** 3 - 1)).toBe("1 GB");
   });
 
   it("formats commit timestamps as stable local dates", () => {
@@ -60,15 +63,21 @@ describe("repo browser view state", () => {
 
 describe("Bitbucket source links", () => {
   it.each([
-    [undefined, "https://bitbucket.org/EX/widgets/src/0123456789abcdef/docs/setup%20guide.md"],
+    [
+      undefined,
+      "https://bitbucket.org/EX/widgets",
+      "https://bitbucket.org/EX/widgets/src/0123456789abcdef/docs/setup%20guide.md",
+    ],
     [
       "bitbucket.example.com",
+      "https://bitbucket.example.com/projects/EX/repos/widgets",
       "https://bitbucket.example.com/projects/EX/repos/widgets/browse/docs/setup%20guide.md?at=0123456789abcdef",
     ],
-  ])("links the selected revision on %s", (platformHost, expected) => {
+  ])("links the selected revision on %s", (platformHost, webURL, expected) => {
     expect(
       buildForgeHref(
-        { provider: "bitbucket", platformHost, owner: "EX", name: "widgets", repoPath: "EX/widgets" },
+        { provider: "bitbucket", platformHost },
+        webURL,
         { type: "branch", name: "feature/setup", sha: "0123456789abcdef", stale: false },
         "docs/setup guide.md",
       ),
@@ -80,7 +89,8 @@ describe("buildForgeHref", () => {
   it("offers no link for a name that is not UTF-8", () => {
     expect(
       buildForgeHref(
-        { provider: "github", owner: "acme", name: "widgets", repoPath: "acme/widgets" },
+        { provider: "github" },
+        "https://github.com/acme/widgets",
         { type: "branch", name: "main", sha: "0123456789abcdef", stale: false },
         "docs/caf\u0000\\xE9.md",
       ),

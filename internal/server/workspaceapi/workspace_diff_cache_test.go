@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/gitclone"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreediff"
 )
 
 func TestWorkspaceDiffCacheMissThenHitPreparesOnce(t *testing.T) {
@@ -24,13 +24,13 @@ func TestWorkspaceDiffCacheMissThenHitPreparesOnce(t *testing.T) {
 	key := workspaceDiffTestKey()
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 		now: func() time.Time { return now },
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			prepareCalls++
 			return workspaceDiffTestResult("one.txt"), nil
 		},
@@ -74,16 +74,16 @@ func TestWorkspaceDiffCacheWarningRequiresHeadMismatch(t *testing.T) {
 			now := time.Unix(100, 0)
 			cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 				now: func() time.Time { return now },
-				resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+				resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 					return workspaceDiffTestResolved(), true, nil
 				},
-				resolveHead: func(context.Context, workspace.DiffSnapshotSpec) (string, error) {
+				resolveHead: func(context.Context, worktreediff.SnapshotSpec) (string, error) {
 					return tt.currentHead, tt.headErr
 				},
-				fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+				fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 					return "v1", nil
 				},
-				prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+				prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 					return workspaceDiffTestResult("one.txt"), nil
 				},
 			})
@@ -109,17 +109,17 @@ func TestWorkspaceDiffCacheHitDoesNotRepeatFullSnapshotResolution(t *testing.T) 
 	assert := assert.New(t)
 	resolveCalls := 0
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			resolveCalls++
 			return workspaceDiffTestResolved(), true, nil
 		},
-		resolveHead: func(context.Context, workspace.DiffSnapshotSpec) (string, error) {
+		resolveHead: func(context.Context, worktreediff.SnapshotSpec) (string, error) {
 			return "head", nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult("one.txt"), nil
 		},
 	})
@@ -147,16 +147,16 @@ func TestWorkspaceDiffCacheHeadMismatchQueuesImmediateValidation(t *testing.T) {
 			after: func(time.Duration) <-chan time.Time {
 				return make(chan time.Time)
 			},
-			resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+			resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 				return resolved, true, nil
 			},
-			resolveHead: func(context.Context, workspace.DiffSnapshotSpec) (string, error) {
+			resolveHead: func(context.Context, worktreediff.SnapshotSpec) (string, error) {
 				return resolved.HeadOID, nil
 			},
-			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
-				return workspace.DiffFingerprint(resolved.HeadOID), nil
+			fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
+				return worktreediff.Fingerprint(resolved.HeadOID), nil
 			},
-			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+			prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 				return workspaceDiffTestResult(resolved.HeadOID + ".txt"), nil
 			},
 		})
@@ -202,7 +202,7 @@ func TestWorkspaceDiffCacheProtectedEntriesDoNotConsumeCostBudget(t *testing.T) 
 			})
 			protectedKey := workspaceDiffTestKey()
 			inactiveKey := protectedKey
-			inactiveKey.Spec.Base = workspace.WorktreeDiffBasePushed
+			inactiveKey.Spec.Base = worktreediff.BasePushed
 			newestInactiveKey := inactiveKey
 			newestInactiveKey.Spec.HideWhitespace = true
 			entry := func(version string, costExempt bool) *workspaceDiffCacheEntry {
@@ -253,16 +253,16 @@ func TestWorkspaceDiffCacheReconnectRetainsActiveScopes(t *testing.T) {
 		var fingerprintCalls atomic.Int64
 		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
 			now: func() time.Time { return now },
-			resolve: func(_ context.Context, spec workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+			resolve: func(_ context.Context, spec worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 				resolved := workspaceDiffTestResolved()
-				resolved.DiffSnapshotSpec = spec
+				resolved.SnapshotSpec = spec
 				return resolved, true, nil
 			},
-			fingerprint: func(_ context.Context, resolved workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+			fingerprint: func(_ context.Context, resolved worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 				fingerprintCalls.Add(1)
-				return workspace.DiffFingerprint(resolved.Base), nil
+				return worktreediff.Fingerprint(resolved.Base), nil
 			},
-			prepare: func(_ context.Context, resolved workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+			prepare: func(_ context.Context, resolved worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 				return workspaceDiffTestResult(string(resolved.Base) + ".txt"), nil
 			},
 		})
@@ -272,7 +272,7 @@ func TestWorkspaceDiffCacheReconnectRetainsActiveScopes(t *testing.T) {
 		}()
 		headKey := workspaceDiffTestKey()
 		pushedKey := headKey
-		pushedKey.Spec.Base = workspace.WorktreeDiffBasePushed
+		pushedKey.Spec.Base = worktreediff.BasePushed
 		release := cache.Select(headKey.WorkspaceID, nil)
 		_, _, err := cache.Get(root, headKey)
 		require.NoError(err)
@@ -300,19 +300,19 @@ func TestWorkspaceDiffCacheChangedValidationReplacesStableSnapshot(t *testing.T)
 	require := require.New(t)
 	assert := assert.New(t)
 	now := time.Unix(100, 0)
-	fingerprint := workspace.DiffFingerprint("v1")
+	fingerprint := worktreediff.Fingerprint("v1")
 	preparePath := "one.txt"
 	var changes []uint64
 	key := workspaceDiffTestKey()
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 		now: func() time.Time { return now },
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return fingerprint, nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult(preparePath), nil
 		},
 		onChanged: func(_ string, revision uint64, _ string) { changes = append(changes, revision) },
@@ -342,13 +342,13 @@ func TestWorkspaceDiffCacheConcurrentMissesCoalesce(t *testing.T) {
 	waiting := make(chan struct{}, 2)
 	prepareCalls := 0
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			prepareCalls++
 			if prepareCalls == 1 {
 				close(started)
@@ -390,9 +390,9 @@ func TestWorkspaceDiffCacheConcurrentMissesCoalesce(t *testing.T) {
 func workspaceDiffTestKey() workspaceDiffLogicalKey {
 	return workspaceDiffLogicalKey{
 		WorkspaceID: "ws-1",
-		Spec: workspace.DiffSnapshotSpec{
+		Spec: worktreediff.SnapshotSpec{
 			WorktreePath: "/tmp/worktree",
-			Base:         workspace.WorktreeDiffBaseHead,
+			Base:         worktreediff.BaseHead,
 		},
 	}
 }
@@ -407,19 +407,19 @@ func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T
 		var fingerprintCalls atomic.Int64
 		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
 			now: func() time.Time { return now },
-			resolve: func(_ context.Context, spec workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+			resolve: func(_ context.Context, spec worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 				resolved := workspaceDiffTestResolved()
-				resolved.DiffSnapshotSpec = spec
-				if spec.Base == workspace.WorktreeDiffBaseMergeTarget {
+				resolved.SnapshotSpec = spec
+				if spec.Base == worktreediff.BaseMergeTarget {
 					return resolved, false, errors.New("base unavailable")
 				}
 				return resolved, true, nil
 			},
-			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+			fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 				fingerprintCalls.Add(1)
 				return "v1", nil
 			},
-			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+			prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 				return workspaceDiffTestResult("one.txt"), nil
 			},
 		})
@@ -429,7 +429,7 @@ func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T
 		}()
 		latest := workspaceDiffTestKey()
 		older := latest
-		older.Spec.Base = workspace.WorktreeDiffBasePushed
+		older.Spec.Base = worktreediff.BasePushed
 		release := cache.Select(latest.WorkspaceID, nil)
 		_, _, err := cache.Get(root, older)
 		require.NoError(err)
@@ -438,7 +438,7 @@ func TestWorkspaceDiffCacheKeepsOnlyLatestExpiredEntryWhileSelected(t *testing.T
 		require.NoError(err)
 		now = now.Add(time.Second)
 		failed := latest
-		failed.Spec.Base = workspace.WorktreeDiffBaseMergeTarget
+		failed.Spec.Base = worktreediff.BaseMergeTarget
 		_, _, err = cache.Get(root, failed)
 		require.Error(err)
 		calls := fingerprintCalls.Load()
@@ -465,13 +465,13 @@ func TestWorkspaceDiffCacheSelectionRetriesFailedPrewarm(t *testing.T) {
 	resolveCalls := 0
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 		after: func(time.Duration) <-chan time.Time { return retry },
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult("one.txt"), nil
 		},
 		onReady: func(string, uint64, string) { close(ready) },
@@ -509,13 +509,13 @@ func TestWorkspaceDiffCacheSelectedColdFailureWaitsForPrewarmBackoff(t *testing.
 			close(backoffStarted)
 			return retry
 		},
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			call := prepareCalls.Add(1)
 			attempts <- call
 			if call == 1 {
@@ -557,13 +557,13 @@ func TestWorkspaceDiffCacheSelectedColdPrewarmSignalsReady(t *testing.T) {
 	var readyWorkspaceID string
 	var readyVersion string
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult("one.txt"), nil
 		},
 		onReady: func(workspaceID string, _ uint64, version string) {
@@ -587,13 +587,13 @@ func TestWorkspaceDiffCacheSelectedWarmPrewarmDoesNotSignalReady(t *testing.T) {
 	assert := assert.New(t)
 	readyCalls := 0
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult("one.txt"), nil
 		},
 		onReady: func(string, uint64, string) { readyCalls++ },
@@ -624,17 +624,17 @@ func TestWorkspaceDiffCacheRevalidateWorkspaceChecksCachedSnapshots(t *testing.T
 			assert := assert.New(t)
 			key := workspaceDiffTestKey()
 			var fingerprint atomic.Value
-			fingerprint.Store(workspace.DiffFingerprint("v1"))
+			fingerprint.Store(worktreediff.Fingerprint("v1"))
 			var prepareCalls atomic.Int64
 			changed := make(chan string, 1)
 			cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-				resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+				resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 					return workspaceDiffTestResolved(), true, nil
 				},
-				fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
-					return fingerprint.Load().(workspace.DiffFingerprint), nil
+				fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
+					return fingerprint.Load().(worktreediff.Fingerprint), nil
 				},
-				prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+				prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 					prepareCalls.Add(1)
 					return workspaceDiffTestResult("one.txt"), nil
 				},
@@ -649,7 +649,7 @@ func TestWorkspaceDiffCacheRevalidateWorkspaceChecksCachedSnapshots(t *testing.T
 				cache.mu.Unlock()
 			}
 
-			fingerprint.Store(workspace.DiffFingerprint("v2"))
+			fingerprint.Store(worktreediff.Fingerprint("v2"))
 			cache.RevalidateWorkspace(key.WorkspaceID)
 
 			select {
@@ -670,13 +670,13 @@ func TestWorkspaceDiffCacheValidationTimeoutDoesNotPoisonForegroundWaiter(t *tes
 	prepareStarted := make(chan struct{})
 	releasePrepare := make(chan struct{})
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(ctx context.Context, _ workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(ctx context.Context, _ worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			close(prepareStarted)
 			select {
 			case <-releasePrepare:
@@ -717,16 +717,16 @@ func TestWorkspaceDiffCacheBackgroundValidationDoesNotRenewAccess(t *testing.T) 
 	assert := assert.New(t)
 	now := time.Unix(100, 0)
 	key := workspaceDiffTestKey()
-	fingerprint := workspace.DiffFingerprint("v1")
+	fingerprint := worktreediff.Fingerprint("v1")
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 		now: func() time.Time { return now },
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return fingerprint, nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			return workspaceDiffTestResult("one.txt"), nil
 		},
 	})
@@ -750,18 +750,18 @@ func TestWorkspaceDiffCacheSelectedValidationMeetsMaxAge(t *testing.T) {
 		now := time.Unix(100, 0)
 		key := workspaceDiffTestKey()
 		var fingerprint atomic.Value
-		fingerprint.Store(workspace.DiffFingerprint("v1"))
+		fingerprint.Store(worktreediff.Fingerprint("v1"))
 		var fingerprintCalls atomic.Int64
 		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
 			now: func() time.Time { return now },
-			resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+			resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 				return workspaceDiffTestResolved(), true, nil
 			},
-			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+			fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 				fingerprintCalls.Add(1)
-				return fingerprint.Load().(workspace.DiffFingerprint), nil
+				return fingerprint.Load().(worktreediff.Fingerprint), nil
 			},
-			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+			prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 				return workspaceDiffTestResult("one.txt"), nil
 			},
 		})
@@ -776,7 +776,7 @@ func TestWorkspaceDiffCacheSelectedValidationMeetsMaxAge(t *testing.T) {
 		cache.selected[key.WorkspaceID] = 1
 		cache.active[key.WorkspaceID] = map[workspaceDiffLogicalKey]time.Time{key: now}
 		cache.mu.Unlock()
-		fingerprint.Store(workspace.DiffFingerprint("v2"))
+		fingerprint.Store(worktreediff.Fingerprint("v2"))
 
 		now = now.Add(workspaceDiffCacheFreshFor - workspaceDiffValidationPoll - time.Nanosecond)
 		cache.ValidateSelected()
@@ -799,13 +799,13 @@ func TestWorkspaceDiffCacheRetainsOversizedSnapshotForCoherentPair(t *testing.T)
 	cache := newWorkspaceDiffCache(t.Context(), workspaceDiffCacheDeps{
 		now:      func() time.Time { return now },
 		maxBytes: 1,
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			prepareCalls++
 			return workspaceDiffTestResult("one.txt"), nil
 		},
@@ -834,10 +834,10 @@ func TestWorkspaceDiffCacheHitBoundsBlockedHeadProbe(t *testing.T) {
 		root, cancel := context.WithCancel(t.Context())
 		cache := newWorkspaceDiffCache(root, workspaceDiffCacheDeps{
 			now: time.Now,
-			resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+			resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 				return workspaceDiffTestResolved(), true, nil
 			},
-			resolveHead: func(ctx context.Context, _ workspace.DiffSnapshotSpec) (string, error) {
+			resolveHead: func(ctx context.Context, _ worktreediff.SnapshotSpec) (string, error) {
 				select {
 				case probeStarted <- struct{}{}:
 				default:
@@ -845,10 +845,10 @@ func TestWorkspaceDiffCacheHitBoundsBlockedHeadProbe(t *testing.T) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			},
-			fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+			fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 				return "v1", nil
 			},
-			prepare: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+			prepare: func(context.Context, worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 				return workspaceDiffTestResult("one.txt"), nil
 			},
 		})
@@ -876,9 +876,9 @@ func TestWorkspaceDiffCacheHitBoundsBlockedHeadProbe(t *testing.T) {
 	})
 }
 
-func workspaceDiffTestResolved() workspace.ResolvedDiffSnapshotSpec {
-	return workspace.ResolvedDiffSnapshotSpec{
-		DiffSnapshotSpec: workspaceDiffTestKey().Spec,
+func workspaceDiffTestResolved() worktreediff.ResolvedSnapshotSpec {
+	return worktreediff.ResolvedSnapshotSpec{
+		SnapshotSpec:     workspaceDiffTestKey().Spec,
 		BaseRef:          "HEAD",
 		BaseOID:          "base",
 		HeadOID:          "head",

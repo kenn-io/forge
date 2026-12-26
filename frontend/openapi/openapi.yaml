@@ -130,12 +130,22 @@ components:
       properties:
         id:
           type: string
+        locations:
+          items:
+            $ref: "#/components/schemas/ACPToolLocation"
+          type: array
         options:
           items:
             $ref: "#/components/schemas/ACPPermissionOption"
           type: array
+        rawInput:
+          type: string
         title:
           type: string
+        toolContent:
+          items:
+            $ref: "#/components/schemas/ACPToolContent"
+          type: array
       required:
         - id
         - title
@@ -249,6 +259,8 @@ components:
         exitCode:
           format: int64
           type: integer
+        kind:
+          type: string
         newText:
           type: string
         oldText:
@@ -363,6 +375,8 @@ components:
         approved_count:
           format: int64
           type: integer
+        reason:
+          type: string
         status:
           type: string
       required:
@@ -3380,6 +3394,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3394,6 +3410,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3410,6 +3428,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3424,6 +3444,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -4550,6 +4572,8 @@ components:
           type: string
         hook_event_name:
           type: string
+        message:
+          type: string
         notification_type:
           type: string
         reason:
@@ -4559,8 +4583,10 @@ components:
           type: string
         source:
           type: string
+        tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:
@@ -6509,6 +6535,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6866,6 +6896,10 @@ components:
         repo_owner:
           type: string
         requested_reviewers:
+          items:
+            type: string
+          type: array
+        requested_teams:
           items:
             type: string
           type: array
@@ -9373,8 +9407,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated
@@ -11941,7 +11979,6 @@ components:
       required:
         - interval
         - restart_required
-        - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false
@@ -13623,6 +13660,8 @@ components:
         agentExitOutput:
           type: string
         agentNoRestart:
+          type: boolean
+        agentTurn:
           type: boolean
         background:
           type: boolean

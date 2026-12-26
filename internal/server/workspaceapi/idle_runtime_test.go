@@ -235,6 +235,31 @@ func TestIdleRuntimeStopParksAgentsAndResumesOnReopen(t *testing.T) { //nolint:p
 	report("claude", "other-conversation", "SessionEnd")
 	report("claude", "saved-conversation", "UserPromptSubmit")
 	report("claude", "saved-conversation", "Stop")
+	subagentApproval := func(hook string) {
+		require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+			SessionID: "saved-conversation", CWD: worktree, HookEventName: hook,
+			AgentID: "sub", ToolName: "Bash", ToolInput: []byte(`{"command":"lint"}`),
+		}, agent.Key))
+	}
+	permissionNotice := func() {
+		require.NoError(activity.HandleEvent(t.Context(), "claude", &agentactivity.HookEvent{
+			SessionID: "saved-conversation", CWD: worktree, HookEventName: "Notification",
+			NotificationType: "permission_prompt", Message: "Claude needs your permission",
+		}, agent.Key))
+	}
+	report("claude", "saved-conversation", "UserPromptSubmit")
+	subagentApproval("PermissionRequest")
+	permissionNotice()
+	stopIdle()
+	assert.True(running(agent.Key), "an agent working behind a subagent approval keeps running")
+	subagentApproval("PostToolUse")
+	report("claude", "saved-conversation", "Interrupt")
+	subagentApproval("PermissionRequest")
+	permissionNotice()
+	stopIdle()
+	assert.True(running(agent.Key), "an agent waiting behind a subagent approval keeps running")
+	subagentApproval("PostToolUse")
+	report("claude", "saved-conversation", "Stop")
 	report("claude", "saved-conversation", "PermissionRequest")
 	stopIdle()
 	assert.Empty(runtime.ListSessions(ws.ID), "an agent waiting on approval stops")

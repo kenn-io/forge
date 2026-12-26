@@ -79,7 +79,7 @@ for hub launch specs.
   named `session_key` without launching a second runtime. Native prompt
   arguments (Claude `--`, `agy --prompt-interactive`) are recorded as delivered
   so startup dialogs cannot consume them and retries never paste them twice.
-- **Agent hooks and trust (`codexhooks`, `localruntime/agy.go`, Kit profiles):**
+- **Agent hooks and trust (`codexhooks`, `launchargs/agy.go`, Kit profiles):**
   Kit owns hook config mutation and normalization; never enable auto-approval.
   Reuse Codex approvals only for identical hook hashes in sibling worktrees.
   Reuse `agy` workspace trust via a session-only `--settings` override without

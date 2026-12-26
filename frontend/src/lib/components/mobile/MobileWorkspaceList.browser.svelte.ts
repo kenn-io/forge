@@ -9,7 +9,9 @@ const mockPost = vi.fn();
 const mockDelete = vi.fn();
 const detailStore = { isPullMerging: () => false };
 
-vi.mock("../../context.js", () => ({ getStores: () => ({ detail: detailStore }) }));
+vi.mock("../../context.js", () => ({
+  getStores: () => ({ detail: detailStore, events: { subscribeWorkspaceEvents: () => () => {} } }),
+}));
 
 vi.mock("../../app/runtime.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../app/runtime.js")>();
@@ -21,12 +23,6 @@ vi.mock("../../app/runtime.js", async (importOriginal) => {
   };
   return { ...actual, makeAppRuntime: () => actual.makeAppRuntime(makeGeneratedClientFromRouteMocks(client)) };
 });
-
-class MockEventSource {
-  addEventListener = vi.fn();
-  removeEventListener = vi.fn();
-  close = vi.fn();
-}
 
 const fixture = {
   id: "ws-1",
@@ -57,13 +53,11 @@ const fixture = {
 };
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 it("colors mobile PR badges by lifecycle state using the desktop palette", async () => {
   localStorage.clear();
-  vi.stubGlobal("EventSource", MockEventSource);
   await page.viewport(390, 844);
   mockGet.mockImplementation((path: string) =>
     Promise.resolve({
@@ -135,4 +129,47 @@ it("colors mobile PR badges by lifecycle state using the desktop palette", async
       swatch.remove();
     }
   }
+});
+
+it("shows the end of long paths that tell two local repositories apart", async () => {
+  localStorage.clear();
+  await page.viewport(390, 844);
+  const local = { ...fixture, item_number: 0, item_type: "adhoc", repo_owner: "", repo_name: "site", repo: undefined };
+  const root = "/srv/projects/customers/a-long-shared-folder-name/another-long-shared-folder-name";
+  mockGet.mockResolvedValue({
+    data: {
+      hosts: [],
+      workspaces: ["first", "second"].map((name) => ({
+        ...local,
+        id: name,
+        project_id: name,
+        project_path: `${root}/${name}/site`,
+      })),
+    },
+  });
+  render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+  // Measures the last characters, which clipping would hide first.
+  const expectEndVisible = (name: string) => {
+    const text = [...document.querySelectorAll("h2 > span, .mobile-workspace-row__meta > span")]
+      .flatMap((element) => [...element.childNodes])
+      .find((node) => node.textContent?.endsWith(`${name}/site`))!;
+    const range = document.createRange();
+    range.setStart(text, text.textContent!.length - `${name}/site`.length);
+    range.setEnd(text, text.textContent!.length);
+    const box = text.parentElement!.getBoundingClientRect();
+    for (const rect of range.getClientRects()) {
+      expect(rect.right).toBeLessThanOrEqual(Math.min(box.right, window.innerWidth) + 1);
+      expect(rect.bottom).toBeLessThanOrEqual(box.bottom + 1);
+    }
+  };
+  await expect.element(page.getByRole("heading", { name: /second\/site/ })).toBeVisible();
+  for (const name of ["first", "second"]) expectEndVisible(name);
+
+  await page.getByRole("button", { name: "Workspace filters" }).click();
+  await page.getByRole("radio", { name: /Created/ }).click();
+  await page.getByRole("button", { name: "Close filters" }).click();
+  await expect.element(page.getByRole("heading", { name: /site/ })).not.toBeInTheDocument();
+  for (const name of ["first", "second"]) expectEndVisible(name);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });

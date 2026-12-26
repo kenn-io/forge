@@ -31,6 +31,7 @@ import {
   requestSessionFocus,
   sessionHostPrefix,
 } from "./session-host.svelte.ts";
+import type { RepositoryRouteRef } from "../routes.js";
 import { forgetWorkspaceRoute, getRoute, navigate, replaceUrl } from "./router.svelte.ts";
 
 export type HostedWorkspaceKey = { workspaceId: string; hostKey: string | undefined };
@@ -106,6 +107,8 @@ let hostedSessions = $state<{ key: HostedWorkspaceKey; sessions: PublishedSessio
   key: { workspaceId: "", hostKey: undefined },
   sessions: [],
 });
+// The repository of the workspace the live view has loaded.
+let hostedRepo = $state.raw<{ key: HostedWorkspaceKey; repo: RepositoryRouteRef } | null>(null);
 // Supplied by WorkspaceHost, because a snippet can only be written in a
 // component: the terminal side stays in the frontend and the views never touch
 // the session registry.
@@ -617,6 +620,16 @@ export function publishHostedSessions(key: HostedWorkspaceKey, sessions: readonl
   hostedSessions = { key, sessions: [...sessions] };
 }
 
+/** Called by the live view with its loaded workspace's repository, or null. */
+export function publishHostedRepo(hosted: { key: HostedWorkspaceKey; repo: RepositoryRouteRef } | null): void {
+  hostedRepo = hosted;
+}
+
+/** The repository of a workspace, or null until the live view has loaded that workspace. */
+export function hostedWorkspaceRepo(key: HostedWorkspaceKey): RepositoryRouteRef | null {
+  return hostedRepo !== null && workspaceKeyString(hostedRepo.key) === workspaceKeyString(key) ? hostedRepo.repo : null;
+}
+
 /** The registry key of a promoted pane's session, or null when it is not hosted. */
 export function hostedSessionRegistryKey(paneKey: string): string | null {
   return hostedSessions.sessions.find((session) => session.paneKey === paneKey)?.hostKey ?? null;
@@ -1087,6 +1100,7 @@ export function resetWorkspaceHostForTest(): void {
   invalidationListeners.clear();
   workspaceIdentityById.clear();
   hostedSessions = { key: { workspaceId: "", hostKey: undefined }, sessions: [] };
+  hostedRepo = null;
   sessionPaneSnippet = null;
   hostedControls = null;
   hostedControlsBusy = null;

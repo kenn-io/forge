@@ -2354,6 +2354,63 @@ func TestListPullRequestsFilterBySearchNumber(t *testing.T) {
 	require.Len(prs, 3)
 }
 
+func TestListPullRequestsFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestMR(t, d, widgetRepoID, 12, "widget fix", base)
+	insertTestMR(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestMR(t, d, gadgetRepoID, 12, "gadget fix", base.Add(2*time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(prs, 1, search)
+		assert.Equal(widgetRepoID, prs[0].RepoID, search)
+		assert.Equal(12, prs[0].Number, search)
+	}
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+	for _, pr := range prs {
+		assert.False(pr.RepoID == widgetRepoID && pr.Number == 12)
+	}
+}
+
+func TestListPullRequestsFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestMR(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestMR(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(12, prs[0].Number)
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(13, prs[0].Number)
+}
+
 func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparallel // subtests share the seeded pull-request database and filter fixture.
 	t.Parallel()
 	d := openTestDB(t)
@@ -2371,6 +2428,7 @@ func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparall
 		{query: "0001", want: []int{1}},
 		{query: "01", want: []int{1}},
 		{query: " #0001 ", want: []int{1}},
+		{query: "#０００１", want: []int{1}},
 		{query: "0009", want: []int{}},
 		{query: "1", want: []int{2}},
 		{query: "release 0001", want: []int{2}},
@@ -3730,6 +3788,63 @@ func TestListIssuesFilterBySearchRepoFragment(t *testing.T) {
 	assert.Equal(2, issues[0].Number)
 }
 
+func TestListIssuesFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestIssue(t, d, widgetRepoID, 12, "widget bug", base)
+	insertTestIssue(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestIssue(t, d, gadgetRepoID, 12, "gadget bug", base.Add(2*time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(issues, 1, search)
+		assert.Equal(widgetRepoID, issues[0].RepoID, search)
+		assert.Equal(12, issues[0].Number, search)
+	}
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+	for _, issue := range issues {
+		assert.False(issue.RepoID == widgetRepoID && issue.Number == 12)
+	}
+}
+
+func TestListIssuesFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestIssue(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestIssue(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(12, issues[0].Number)
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(13, issues[0].Number)
+}
+
 func TestListIssuesFilterBySearchLabel(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -4374,6 +4489,11 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 12", "issue 12", "issue 127"},
 		},
 		{
+			name:  "full-width digits match the number",
+			items: []item{{"issue", 12, "Notes"}, {"issue", 127, "Notes"}, {"issue", 9, "Notes"}}, query: "１２",
+			want: []string{"issue 12", "issue 127"},
+		},
+		{
 			name:  "a kind keeps its own exact number",
 			items: []item{{"issue", 12, "Notes"}, {"pull", 12, "Notes"}, {"issue", 127, "Notes"}}, query: "12", kind: "issue",
 			want: []string{"issue 12", "issue 127"},
@@ -4404,9 +4524,9 @@ func TestListCommentAutocompleteReferencesMatchesNumbersAndTitlesExactly(t *test
 			want: []string{"pull 1"},
 		},
 		{
-			name:  "accented letters ignore case",
+			name:  "accents and case are ignored",
 			items: []item{{"pull", 1, "Repair CAFÉ export"}, {"pull", 2, "Repair cafe export"}}, query: "café",
-			want: []string{"pull 1"},
+			want: []string{"pull 2", "pull 1"},
 		},
 	}
 	for _, tt := range tests {

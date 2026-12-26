@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kwt/rex"
 
 	"go.kenn.io/forge/internal/config"
@@ -345,9 +347,5 @@ func SanitizeRexLabel(raw string) string {
 		}
 		return r
 	}, raw)
-	runes := []rune(strings.Join(strings.Fields(spaced), " "))
-	if len(runes) > rexMaxLabelRunes {
-		runes = runes[:rexMaxLabelRunes]
-	}
-	return strings.TrimSpace(string(runes))
+	return strings.TrimSpace(textcut.PrefixRunes(strings.Join(strings.Fields(spaced), " "), rexMaxLabelRunes))
 }

@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 )
 
@@ -416,8 +417,8 @@ func TestPrepareAgentLaunchContextSkipsSymlinkedFile(t *testing.T) {
 	require := require.New(t)
 	d := openTestDB(t)
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/widgets")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/widgets")
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.Create(t.Context(), "github", "github.com", "acme", "widget", 42)
 	require.NoError(err)
@@ -449,8 +450,8 @@ func TestPrepareAgentLaunchContextUsesPersistedFactsWithoutProviderRefresh(t *te
 	require := require.New(t)
 	d := openTestDB(t)
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/widgets")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/widgets")
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.Create(t.Context(), "github", "github.com", "acme", "widget", 42)
 	require.NoError(err)
@@ -462,7 +463,7 @@ func TestPrepareAgentLaunchContextUsesPersistedFactsWithoutProviderRefresh(t *te
 	// The provider row changes and the visibility lease expires after workspace
 	// creation. Starting another local agent must use the persisted launch facts
 	// rather than becoming dependent on hub availability.
-	seedMR(t, d, repoID, 42, "feature/widgets-renamed")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/widgets-renamed")
 	spec, err := d.GetWorkspaceLaunchSpec(t.Context(), ws.ID)
 	require.NoError(err)
 	require.NotNil(spec)
@@ -488,8 +489,8 @@ func TestPrepareAgentLaunchContextPreservesUserFileAndRefreshesMarkedFile(t *tes
 	require := require.New(t)
 	d := openTestDB(t)
 
-	repoID := seedRepo(t, d, "github.com", "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/widgets")
+	repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/widgets")
 	mgr := newTestManager(t, d, t.TempDir())
 	ws, err := mgr.Create(t.Context(), "github", "github.com", "acme", "widget", 42)
 	require.NoError(err)
@@ -531,7 +532,7 @@ func TestRenderAgentContextForWorktreeUsesPersistedWorkspace(t *testing.T) {
 	assert := assert.New(t)
 	database := openTestDB(t)
 	worktree := t.TempDir()
-	repoID := seedRepo(t, database, "github.com", "acme", "widget")
+	repoID := reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
 	workspace := &db.Workspace{
 		ID:           "ws-hook-context",
 		RepoID:       repoID,
@@ -556,7 +557,7 @@ func TestRenderAgentContextForWorktreeUsesPersistedWorkspace(t *testing.T) {
 			Version: WorkspaceLaunchSpecVersion,
 			Repository: WorkspaceLaunchRepository{
 				Provider: "github", PlatformHost: "github.com",
-				Key: platform.RepositoryIDKey(testRepoID("acme", "widget")), Owner: "acme", Name: "widget",
+				Key: platform.RepositoryIDKey(reposeed.GitHubRepoID("acme", "widget")), Owner: "acme", Name: "widget",
 				CloneURL: "https://github.com/acme/widget.git", DefaultBranch: "main",
 			},
 			ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 42,
@@ -565,8 +566,8 @@ func TestRenderAgentContextForWorktreeUsesPersistedWorkspace(t *testing.T) {
 			SourceVisibleUntil: issuedAt.Add(WorkspaceLaunchSpecVisibilityLease),
 		},
 	))
-	seedMR(t, database, repoID, 6, "feature/base")
-	seedMR(t, database, repoID, 7, "feature/linked")
+	reposeed.PullRequest(t, database, repoID, 6, "feature/base")
+	reposeed.PullRequest(t, database, repoID, 7, "feature/linked")
 	seedStack(t, database, repoID, false, 6, 7)
 	manager := newTestManager(t, database, t.TempDir())
 
@@ -597,11 +598,11 @@ func TestPrepareAgentLaunchContextDescribesPRStack(t *testing.T) {
 			require := require.New(t)
 			d := openTestDB(t)
 
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
-			seedMR(t, d, repoID, 41, "feature/base")
-			seedMR(t, d, repoID, 42, "feature/widgets")
-			seedMR(t, d, repoID, 43, "feature/top")
-			seedMR(t, d, repoID, 50, "feature/unstacked")
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+			reposeed.PullRequest(t, d, repoID, 41, "feature/base")
+			reposeed.PullRequest(t, d, repoID, 42, "feature/widgets")
+			reposeed.PullRequest(t, d, repoID, 43, "feature/top")
+			reposeed.PullRequest(t, d, repoID, 50, "feature/unstacked")
 			seedStack(t, d, repoID, tc.native, 41, 42, 43)
 
 			mgr := newTestManager(t, d, gitfixture.ScratchDir(t))
@@ -672,8 +673,8 @@ func TestPrepareAgentLaunchContextUsesPullStackSource(t *testing.T) {
 			d := openTestDB(t)
 
 			// No local stack rows, as on a spoke: only the source knows the stack.
-			repoID := seedRepo(t, d, "github.com", "acme", "widget")
-			seedMR(t, d, repoID, 42, "feature/widgets")
+			repoID := reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
+			reposeed.PullRequest(t, d, repoID, 42, "feature/widgets")
 			mgr := newTestManager(t, d, gitfixture.ScratchDir(t))
 			var requested []int
 			mgr.SetPullStackSource(func(_ context.Context, _ WorkspaceSummary, number int) (*AgentStackContext, error) {
@@ -708,9 +709,9 @@ func TestRenderAgentContextDescribesKataLinkedPRStack(t *testing.T) {
 	require := require.New(t)
 	database := openTestDB(t)
 	worktree := t.TempDir()
-	repoID := seedRepo(t, database, "github.com", "acme", "widget")
-	seedMR(t, database, repoID, 6, "feature/base")
-	seedMR(t, database, repoID, 7, "feature/linked")
+	repoID := reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
+	reposeed.PullRequest(t, database, repoID, 6, "feature/base")
+	reposeed.PullRequest(t, database, repoID, 7, "feature/linked")
 	seedStack(t, database, repoID, false, 6, 7)
 	kataMetadata := &db.WorkspaceKataMetadata{
 		DaemonID: "home", ProjectUID: "project-1", IssueUID: "issue-1", ShortID: "KAT-12",

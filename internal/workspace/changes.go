@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 // ChangeObservation is a live, names-only read. An empty list is evidence
@@ -44,7 +45,7 @@ func (m *Manager) ObserveChanges(ctx context.Context, ws *Workspace) ChangeObser
 func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, error) {
 	// This requires .git in the directory itself: an abandoned directory
 	// inside another repository must not report that repository's changes.
-	_, commonDir, err := resolveWorktreeGitDirs(ws.WorktreePath)
+	_, commonDir, err := worktreegit.ResolveDirs(ws.WorktreePath)
 	if err != nil {
 		return "", err
 	}
@@ -54,7 +55,7 @@ func (m *Manager) readChangeStatus(ctx context.Context, ws *Workspace) (string, 
 		}
 	}
 	// With rename detection off Git reports both affected names independently.
-	cmd := workspaceGitCommand(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false",
+	cmd := worktreegit.Command(ctx, ws.WorktreePath, "--no-optional-locks", "-c", "core.fsmonitor=false",
 		"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
 	var warnings bytes.Buffer

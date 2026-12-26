@@ -448,6 +448,24 @@ func TestRepoBrowserTreeAssetLastChangedAndHistory(t *testing.T) {
 
 // A Git path is bytes, so a name can hold bytes that JSON cannot carry. The rest
 // of the directory stays readable and no returned path reaches another file.
+func TestRepoBrowserTreeReportsTheRepositoryWebURL(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	srv, _, _ := setupRepoBrowserServerWithWebURL(
+		t, "gitea", "gitea.example.test:3000", "acme/widgets", "http://gitea.example.test:3000/git/acme/widgets",
+	)
+
+	tree := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/host/gitea.example.test:3000/repo/gitea/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main",
+	)
+
+	require.Equal(t, http.StatusOK, tree.Code, tree.Body.String())
+	var body struct {
+		WebURL string `json:"web_url"`
+	}
+	require.NoError(t, json.Unmarshal(tree.Body.Bytes(), &body))
+	assert.Equal(t, "http://gitea.example.test:3000/git/acme/widgets", body.WebURL)
+}
+
 func TestRepoBrowserTreeKeepsNamesThatAreNotUTF8(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)
@@ -912,6 +930,15 @@ func setupRepoBrowserServerWithClones(
 	initArgs ...string,
 ) (*server.Server, string, *gitclone.Manager) {
 	t.Helper()
+	return setupRepoBrowserServerWithWebURL(t, provider, host, repoPath, "https://"+host+"/"+repoPath, initArgs...)
+}
+
+func setupRepoBrowserServerWithWebURL(
+	t *testing.T,
+	provider, host, repoPath, webURL string,
+	initArgs ...string,
+) (*server.Server, string, *gitclone.Manager) {
+	t.Helper()
 	database := dbtest.Open(t)
 	remote, work := setupServerRepoBrowserGitRepo(t, initArgs...)
 	owner, name := splitServerRepoPathForTest(repoPath)
@@ -927,7 +954,7 @@ func setupRepoBrowserServerWithClones(
 		t.Context(),
 		repoID,
 		db.RepoProviderMetadata{
-			WebURL:        "https://" + host + "/" + repoPath,
+			WebURL:        webURL,
 			CloneURL:      remote,
 			DefaultBranch: "main",
 		}, nil, nil,

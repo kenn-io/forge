@@ -156,6 +156,10 @@ describe("scorePaletteText", () => {
   it("supports Unicode case folding", () => {
     expect(scorePaletteText("Straße repair", "strasse")).toBeGreaterThan(0);
     expect(scorePaletteText("ΟΔΟΣΑ repair", "ΟΔΟΣ")).toBeGreaterThan(0);
+    expect(scorePaletteText("Müller", "muller")).toBeGreaterThan(0);
+    expect(scorePaletteText("Muller", "Müller")).toBeGreaterThan(0);
+    // The typed text is longer than the text it finds.
+    expect(scorePaletteText("Straße", "strasse")).toBeGreaterThan(0);
   });
 });
 
@@ -392,6 +396,8 @@ describe("parseItemNumberQuery", () => {
       explicitHash: true,
       repoHint: "acme/alpha",
     });
+    expect(parseItemNumberQuery("widgets#１２")).toEqual({ number: 12, explicitHash: true, repoHint: "widgets" });
+    expect(parsePaletteQuery("#１２")).toEqual({ scope: "items", query: "#12" });
   });
 
   it("returns null for non-number or multi-word queries", () => {

@@ -52,9 +52,6 @@ func newArchiveCommand(stdout io.Writer, now func() time.Time) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "archive",
 		Short: "Control and report on repository archives",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
 	}
 	cmd.AddCommand(
 		newArchiveMutationCommand("start", stdout),

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/gitsafe"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 func TestWorkspaceGitEnvironmentOmitsForgeRoborevKey(t *testing.T) {
@@ -23,7 +24,7 @@ func TestWorkspaceGitEnvironmentOmitsForgeRoborevKey(t *testing.T) {
 	t.Setenv("ROBOREV_DATA_DIR", roborevDataDir)
 
 	// The hook installer uses the same environment for the Roborev CLI.
-	env := workspaceGitCommand(t.Context(), t.TempDir(), "status").Env
+	env := worktreegit.Command(t.Context(), t.TempDir(), "status").Env
 	assert.NotContains(t, strings.Join(env, "\n"), "forge-secret")
 	assert.Contains(t, env, "ROBOREV_DATA_DIR="+roborevDataDir)
 }
@@ -244,7 +245,7 @@ func TestValidateManagedCloneHooksDirRejectsExistingEffectiveHooks(t *testing.T)
 	require.NoError(os.MkdirAll(customHooks, 0o755))
 	hookPath := filepath.Join(customHooks, "pre-push")
 	hookContent := []byte("#!/bin/sh\n# existing security hook\n")
-	require.NoError(writeExecutable(hookPath, hookContent))
+	require.NoError(gitfixture.WriteExecutable(hookPath, hookContent))
 
 	runWorkspaceTestGit(t, root, "init", "--initial-branch=main", source)
 	runWorkspaceTestGit(t, source, "config", "user.email", "test@example.com")

@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
 )
 
 // Handler serves WebSocket connections that bridge a
@@ -389,7 +390,7 @@ func bridgePtyOwnerAttachment(
 			}
 			switch typ {
 			case websocket.MessageBinary:
-				if !localruntime.TerminalRepliesOnly(data) {
+				if !terminalstream.RepliesOnly(data) {
 					onInput()
 				}
 				if err := attachment.Write(data); err != nil {

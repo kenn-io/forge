@@ -19,7 +19,7 @@ export interface LogStoreOptions {
 function logLineFromPayload(payload: RoborevLogLinePayload): LogLine {
   return {
     ts: payload.ts ?? "",
-    text: payload.text ?? "",
+    text: payload.text,
     lineType: payload.line_type ?? "",
   };
 }

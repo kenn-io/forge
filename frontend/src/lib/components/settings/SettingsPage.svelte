@@ -3,7 +3,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
+  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory, foldText } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { PULL_TABLE_PARTS, type PullTablePart } from "../../stores/pulls.svelte.js";
   import type { Settings } from "../../api/types.js";
@@ -96,12 +96,12 @@
     "settings-detail",
   ]);
   const categories: SettingsCategory[] = $derived.by(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = foldText(searchQuery.trim());
     const visible =
       query === ""
         ? SETTINGS_PANELS
         : SETTINGS_PANELS.filter((p) =>
-            `${p.label} ${p.group} ${p.description} ${p.keywords}`.toLowerCase().includes(query),
+            foldText(`${p.label} ${p.group} ${p.description} ${p.keywords}`).includes(query),
           );
     return visible.map((p) => ({ id: p.id, label: p.label, group: p.group }));
   });

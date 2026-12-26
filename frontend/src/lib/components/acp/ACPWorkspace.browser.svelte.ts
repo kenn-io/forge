@@ -14,6 +14,7 @@ import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import type { TerminalSessionOptions } from "../terminal/terminal-session.js";
 import { fixtureMessages, fixtureState } from "./chat-test-fixtures.js";
 import ACPWorkspace from "./ACPWorkspace.svelte";
+import renderer from "../../../../../internal/mcpserver/app.html?raw";
 import CIStatus from "../detail/CIStatus.svelte";
 import EventTimeline from "../detail/EventTimeline.svelte";
 import type { PREvent } from "../../api/types.js";
@@ -47,6 +48,8 @@ function encodeFixture(frame: Record<string, unknown>) {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+/** How far the view is from the end of a scroller. */
+const gap = (scroller: HTMLElement) => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
 const gutterMessages = [
   { role: "user", text: "Summarize the change", createdAt: "2026-09-28T21:09:00Z" },
@@ -138,6 +141,76 @@ describe("ACPWorkspace request cards under host themes (browser)", () => {
       probe.remove();
     } finally {
       restoreTheme();
+    }
+  });
+});
+
+describe("ACPWorkspace permission card diff (browser)", () => {
+  it("wraps long changed lines beside their signs and still scrolls", async () => {
+    const long = (verb: string) => `${verb} ${"one more word on the same line ".repeat(3)}end`;
+    await page.viewport(1400, 800);
+    const { host } = await renderChat(1400);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: gutterMessages,
+        messageOffset: 0,
+        messageCount: gutterMessages.length,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [
+          {
+            id: "permission",
+            title: "Edit file",
+            options: [],
+            toolContent: [
+              {
+                type: "diff",
+                path: "/r/a.ts",
+                oldText: long("removed"),
+                newText: long("added") + "\nfiller".repeat(40),
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await expect.poll(() => host.querySelector(".diff li.added")).not.toBeNull();
+    const diff = host.querySelector<HTMLElement>(".diff ol")!;
+
+    for (const { width, wraps } of [
+      { width: 1400, wraps: false },
+      { width: 420, wraps: true },
+    ]) {
+      await page.viewport(width, 800);
+      host.style.width = `${width}px`;
+      await nextFrame();
+      diff.scrollTop = 0;
+      const visibleRight = diff.getBoundingClientRect().left + diff.clientLeft + diff.clientWidth;
+      for (const kind of ["removed", "added"]) {
+        const line = diff.querySelector<HTMLElement>(`li.${kind}`)!;
+        const sign = line.querySelector(".sign")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(line.lastChild!);
+        const rects = [...range.getClientRects()];
+        // A wrapped row can report its trailing space as a second rect, so group by row.
+        const rows = Map.groupBy(rects, (rect) => rect.top);
+        if (wraps) expect(rows.size).toBeGreaterThan(1);
+        else expect(rows.size).toBe(1);
+        for (const row of rows.values()) {
+          expect(Math.abs(Math.min(...row.map((rect) => rect.left)) - sign.right)).toBeLessThanOrEqual(1);
+          expect(Math.max(...row.map((rect) => rect.right))).toBeLessThanOrEqual(visibleRight + 1);
+        }
+      }
+      // The overlay scrollbar inside the diff moves a frame or two after a resize.
+      await expect.poll(() => diff.scrollWidth - diff.clientWidth).toBeLessThanOrEqual(0);
+      expect(diff.scrollHeight).toBeGreaterThan(diff.clientHeight);
+      diff.scrollTop = diff.scrollHeight;
+      expect(gap(diff)).toBeLessThanOrEqual(1);
+      const last = [...diff.querySelectorAll("li")].at(-1)!.getBoundingClientRect();
+      expect(last.bottom).toBeLessThanOrEqual(diff.getBoundingClientRect().bottom);
     }
   });
 });
@@ -386,8 +459,22 @@ describe("ACPWorkspace turn status (browser)", () => {
 
     // Stopping adds visible text to the row, and must still fit beside the
     // queue, stop, and steer controls.
+    const stopColor = () => getComputedStyle(page.getByRole("button", { name: "Stop reply" }).element()).color;
+    const enabledColor = stopColor();
     await pushTurn({ busy: true, steeringSupported: true, stopping: true });
     expect(layout(host)).toEqual(idle);
+    expect(stopColor()).not.toBe(enabledColor);
+
+    // A turn the agent started itself has no Queue button, so its Stopping
+    // text sits next to Stop.
+    await pushTurn({ busy: false, background: true, agentTurn: true, steeringSupported: true, stopping: true });
+    const words = document.createRange();
+    words.selectNodeContents(status);
+    const gap =
+      page.getByRole("button", { name: "Stop reply" }).element().getBoundingClientRect().left -
+      words.getBoundingClientRect().right;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(8);
 
     await pushTurn({ busy: false, steeringSupported: true });
     expect(host.querySelector(".toolbar .kit-spinner")).toBeNull();
@@ -1323,19 +1410,191 @@ describe("ACPWorkspace transcript paging (browser)", () => {
       }),
     );
     const conversation = host.querySelector<HTMLElement>(".conversation")!;
-    const gap = () => conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight;
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     const composer = page.getByRole("textbox", { name: "Message agent" });
     await userEvent.fill(composer, "A long follow-up\n\n".repeat(20));
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => host.querySelector(".outgoing")?.textContent).toContain("Sending…");
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
 
     const { id } = socket.sent.map((frame) => JSON.parse(frame) as { id: string })[0]!;
     socket.options!.onMessage(JSON.stringify({ commandError: "The agent is not running.", command: "prompt", id }));
     await expect.poll(() => host.querySelector(".outgoing__refused")).not.toBeNull();
-    await expect.poll(gap).toBeLessThan(2);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+  });
+});
+
+describe("ACPWorkspace following late layout (browser)", () => {
+  it("opens on the newest message once code and tables render, and leaves a reader who scrolled up", async () => {
+    const reply =
+      "```ts\n" +
+      "const total = items.reduce((sum, item) => sum + item.count, 0);\n".repeat(12) +
+      "```\n\n| File | Change |\n| --- | --- |\n" +
+      "| a.ts | edited |\n".repeat(8);
+    const messages = Array.from({ length: 6 }, () => ({ ...gutterMessages[1]!, text: reply }));
+    const { host } = await renderChat(900, {}, messages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    await expect.poll(() => host.querySelectorAll("pre.shiki").length).toBe(messages.length);
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+
+    // On a slow device the scroll event from following arrives after more has rendered.
+    const last = host.querySelector<HTMLElement>("article:last-of-type")!;
+    last.style.paddingBottom = "200px";
+    conversation.dispatchEvent(new Event("scroll"));
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+
+    conversation.scrollTop = 0;
+    await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+    last.style.paddingBottom = "400px";
+    await nextFrame();
+    await nextFrame();
+    expect(conversation.scrollTop).toBe(0);
+  });
+
+  const longReply = { ...gutterMessages[1]!, text: "Reading the files.\n\n".repeat(30) };
+
+  it("keeps what a reader opens at the end in place", async () => {
+    const lines = "line\n".repeat(30);
+    const tools = Array.from({ length: 30 }, (_, index) => ({
+      role: "tool",
+      text: `Inspect ${index + 1}`,
+      status: "completed",
+      detailsOmitted: index === 29,
+    }));
+    // The host sends a tool call's details once the reader opens it.
+    const details = {
+      ...tools[29]!,
+      detailsOmitted: false,
+      rawInput: lines,
+      rawOutput: lines,
+      toolContent: [{ type: "content", content: { type: "text", text: lines } }],
+    };
+    const thought = { role: "thought", text: "Considering.\n\n".repeat(20) };
+    const attached = {
+      role: "assistant",
+      text: "",
+      content: { type: "resource", title: "Attached notes", name: "notes.txt", text: lines },
+    };
+    const messages = [longReply, ...tools, thought, attached] as typeof gutterMessages;
+    const state = {
+      messageOffset: 0,
+      messageCount: messages.length,
+      configOptions: [],
+      configuring: false,
+      permissions: [],
+      busy: true,
+      connected: true,
+      error: "",
+    };
+    const { host } = await renderChat(900, {}, messages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+
+    for (const target of [
+      page.getByRole("button", { name: "30 tools · 1 thought" }),
+      page.getByRole("button", { name: /Inspect 30/ }),
+      page.getByText("Raw input", { exact: true }),
+      page.getByText("Raw output", { exact: true }),
+      page.getByRole("button", { name: "Thinking", exact: true }),
+      page.getByText("Attached notes", { exact: true }),
+    ]) {
+      // Asking for the latest messages follows again, so each step stands alone.
+      host.querySelector<HTMLElement>(".latest")?.click();
+      conversation.scrollTop = conversation.scrollHeight;
+      await expect.poll(() => host.querySelector(".latest")).toBeNull();
+      const button = target.element();
+      const top = button.getBoundingClientRect().top;
+      await userEvent.click(button);
+      if (button.textContent?.includes("Inspect 30")) {
+        await expect.poll(() => socket.sent.length).toBe(1);
+        // The chat can change while the details load.
+        socket.options!.onMessage(encodeFixture({ ...state, messages }));
+        await nextFrame();
+        await nextFrame();
+        socket.options!.onMessage(JSON.stringify({ toolDetails: fixtureMessages([details], 30)[0] }));
+      }
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await nextFrame();
+      await nextFrame();
+      // Chromium may snap the scroll offset by a pixel as the content grows.
+      expect(Math.abs(button.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("follows a reply that renders late after a small expansion and a click in the chat", async () => {
+    const thought = { role: "thought", text: "Considering." };
+    const { host } = await renderChat(900, {}, [longReply, thought] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    await page.getByRole("button", { name: "1 thought" }).click();
+    await userEvent.click(host.querySelector("article p:last-of-type")!);
+
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: [
+          longReply,
+          thought,
+          { ...gutterMessages[1]!, text: "```ts\n" + "const total = 1;\n".repeat(30) + "```" },
+        ],
+        messageOffset: 0,
+        messageCount: 3,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [],
+      }),
+    );
+    await expect.poll(() => host.querySelector("pre.shiki")).not.toBeNull();
+    await nextFrame();
+    await nextFrame();
+    expect(gap(conversation)).toBeLessThan(2);
+  });
+
+  /** A chat at its end whose last item is a ready widget showing `html`. */
+  async function renderWidgetChat(html: string) {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/mcp-apps/resource")) return Response.json({ html: renderer });
+      return Response.json({ content: [] });
+    });
+    const widget = {
+      role: "assistant",
+      text: "",
+      content: {
+        type: "text",
+        text: JSON.stringify({ kind: "kenn-forge://apps/generated", title: "Attention", html }),
+      },
+    };
+    const { host } = await renderChat(900, {}, [longReply, widget] as typeof gutterMessages);
+    const conversation = host.querySelector<HTMLElement>(".conversation")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("section.mcp-app iframe")!;
+    await expect.poll(() => host.querySelector('section.mcp-app [role="status"]')?.textContent).toBe("Ready");
+    await expect.poll(() => gap(conversation)).toBeLessThan(2);
+    return { host, conversation, iframe };
+  }
+
+  it("keeps a widget's opened section in place", async () => {
+    try {
+      const { host, conversation, iframe } = await renderWidgetChat(
+        `<style>body { margin: 0; } summary { display: block; height: 32px; line-height: 32px; }</style>` +
+          // kit-ui-check-ignore: agent-authored widget HTML fixture
+          `<details><summary>First</summary><div style="height: 360px"></div></details>`,
+      );
+      expect(host.querySelector(".latest")).toBeNull();
+
+      const top = iframe.getBoundingClientRect().top;
+      await userEvent.click(iframe, { position: { x: 40, y: 16 } });
+      await expect.poll(() => iframe.getBoundingClientRect().height).toBeGreaterThanOrEqual(360);
+      await expect.poll(() => gap(conversation)).toBeGreaterThan(80);
+      await expect.element(page.getByRole("button", { name: "Latest messages" })).toBeVisible();
+      await nextFrame();
+      await nextFrame();
+      expect(Math.abs(iframe.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -1745,5 +2004,154 @@ describe("ACPWorkspace prompt recall (browser)", () => {
     expect(composer.selectionStart).toBe(longPrompt.length);
     await userEvent.keyboard("{ArrowDown}");
     await expect.poll(() => composer.value).toBe("");
+  });
+});
+
+describe("ACPWorkspace agent questions (browser)", () => {
+  // The shape claude-agent-acp sends: each question is a choice list paired
+  // with an "Other" box, and none is required.
+  const question = (title: string) =>
+    [
+      { type: "string", title, oneOf: [{ const: `${title} A`, title: `${title} A` }] },
+      { type: "string", title: "Other" },
+    ] as const;
+  const [cache, cacheOther] = question("Cache");
+  const [queue, queueOther] = question("Queue");
+
+  async function ask(schema: object) {
+    await renderChat(900);
+    socket.options!.onMessage(
+      encodeFixture({
+        messages: gutterMessages,
+        messageOffset: 0,
+        messageCount: gutterMessages.length,
+        connected: true,
+        configOptions: [],
+        configuring: false,
+        busy: false,
+        error: "",
+        permissions: [],
+        elicitations: [{ id: "ask", message: "Please answer the following questions.", schema }],
+      }),
+    );
+    await expect.element(page.getByRole("button", { name: "Submit" })).toBeVisible();
+    socket.sent.length = 0;
+  }
+  const questions = {
+    properties: {
+      question_0: cache,
+      question_0_custom: cacheOther,
+      question_1: queue,
+      question_1_custom: queueOther,
+    },
+  };
+
+  it("holds the form on Enter until every question has an answer", async () => {
+    await ask(questions);
+    const others = () => page.getByRole("textbox", { name: "Other" }).elements() as HTMLInputElement[];
+    await expect.poll(() => others().length).toBe(2);
+
+    await userEvent.fill(others()[0]!, "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    const queueChoice = page.getByRole("radio", { name: "Queue A" }).element();
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(queueChoice);
+
+    await userEvent.fill(others()[1]!, "Kafka");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        {
+          type: "elicitation",
+          id: "ask",
+          action: "accept",
+          content: { question_0_custom: "DuckDB", question_1_custom: "Kafka" },
+        },
+      ]);
+  });
+
+  it("wraps back to a skipped question on Enter in a choice", async () => {
+    await ask(questions);
+    await userEvent.click(page.getByRole("radio", { name: "Queue A" }));
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
+  it("counts fields that only share a `_custom` suffix as separate questions", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, name_custom: { type: "string", title: "Nickname" } },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  it("does not pair a `question_<n>_custom` box with a text question", async () => {
+    await ask({
+      properties: {
+        question_0: { type: "string", title: "Name" },
+        question_0_custom: { type: "string", title: "Nickname" },
+      },
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Forge");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("textbox", { name: "Nickname" }).element());
+  });
+
+  it("does not pair a number named `question_<n>_custom` with a choice", async () => {
+    await ask({ properties: { question_0: cache, question_0_custom: { type: "integer", title: "Retries" } } });
+    await userEvent.fill(page.getByLabelText("Retries"), "3");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "Cache A" }).element());
+  });
+
+  // The shape codex-acp sends: a question with an optional note box beside it.
+  const codexQuestion = (id: string) => ({
+    [id]: { type: "string", title: id, oneOf: [{ const: `${id} A`, title: `${id} A` }] },
+    [`${id}_note`]: {
+      type: "string",
+      title: `${id} note`,
+      _meta: { codex: { questionId: id, role: "user_note", isSecret: false } },
+    },
+  });
+
+  it("sends a Codex form on Enter once each question or its note is answered", async () => {
+    await ask({ properties: { ...codexQuestion("cache"), ...codexQuestion("queue") } });
+    await userEvent.fill(page.getByRole("textbox", { name: "cache note" }), "DuckDB");
+    await userEvent.keyboard("{Enter}");
+    expect(socket.sent).toEqual([]);
+    expect(document.activeElement).toBe(page.getByRole("radio", { name: "queue A" }).element());
+
+    await userEvent.click(page.getByRole("radio", { name: "queue A" }));
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => socket.sent.map((frame) => JSON.parse(frame) as unknown))
+      .toEqual([
+        { type: "elicitation", id: "ask", action: "accept", content: { cache_note: "DuckDB", queue: "queue A" } },
+      ]);
+  });
+
+  it("leaves the form alone on the Enter that confirms IME input in Safari", async () => {
+    await ask(questions);
+    const other = page.getByRole("textbox", { name: "Other" }).first().element() as HTMLInputElement;
+    other.focus();
+    other.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("says a required field is empty on Enter", async () => {
+    await ask({
+      properties: { name: { type: "string", title: "Name" }, note: { type: "string", title: "Note" } },
+      required: ["name"],
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Note" }), "Later");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Enter a value.")).toBeVisible();
+    expect(socket.sent).toEqual([]);
   });
 });

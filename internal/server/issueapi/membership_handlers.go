@@ -45,7 +45,7 @@ func (s *Handler) liveIssue(
 	ctx context.Context,
 	input *updateIssueMembershipInput,
 	capability string,
-	field string,
+	field, action string,
 ) (platform.Issue, func(), error) {
 	active, err := s.resolver.LookupRoute(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name)
 	if err != nil {
@@ -68,8 +68,8 @@ func (s *Handler) liveIssue(
 	live, err := reader.GetIssue(ctx, httpapi.PlatformRepoRef(*repo), input.Number)
 	if err != nil {
 		release()
-		return platform.Issue{}, nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "provider API error: "+err.Error(),
+		return platform.Issue{}, nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), action,
 		)
 	}
 	return live, release, nil
@@ -81,7 +81,7 @@ func (s *Handler) updateIssueLabels(
 	ctx context.Context,
 	input *updateIssueMembershipInput,
 ) (*setLabelsOutput, error) {
-	live, release, err := s.liveIssue(ctx, input, capabilityLabelMutation, "labels")
+	live, release, err := s.liveIssue(ctx, input, capabilityLabelMutation, "labels", "the label change")
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *Handler) updateIssueAssignees(
 	ctx context.Context,
 	input *updateIssueMembershipInput,
 ) (*setAssigneesOutput, error) {
-	live, release, err := s.liveIssue(ctx, input, capabilityAssigneeMutation, "assignees")
+	live, release, err := s.liveIssue(ctx, input, capabilityAssigneeMutation, "assignees", "the assignee change")
 	if err != nil {
 		return nil, err
 	}

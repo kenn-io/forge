@@ -482,7 +482,7 @@ func TestGitLabSetPullLabelsRejectsCommaNamesFromCatalog(t *testing.T) {
 		"labels": {"reviewed,deploy"},
 	})
 	require.Equal(http.StatusBadRequest, rr.Code, "response: %s", rr.Body.String())
-	assert.Contains(rr.Body.String(), "comma")
+	assert.Contains(rr.Body.String(), "The label change failed on GitLab.")
 
 	fake.mu.Lock()
 	sent := fake.mrLabelBody
@@ -883,7 +883,7 @@ func TestGitealikeSetLabelsFailsWhenCatalogNameVanishedUpstream(t *testing.T) {
 				"labels": {"ghost"},
 			})
 			require.Equal(http.StatusNotFound, rr.Code, "response: %s", rr.Body.String())
-			assert.Contains(rr.Body.String(), "ghost")
+			assert.Contains(rr.Body.String(), "The label change failed on ")
 
 			fake.mu.Lock()
 			sent := fake.replaceBody[11]

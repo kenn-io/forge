@@ -28,6 +28,9 @@ import (
 	"go.kenn.io/forge/internal/procutil"
 	ptyownerruntime "go.kenn.io/forge/internal/ptyowner/runtime"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/forge/internal/workspace/launchargs"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
+	"go.kenn.io/kit/pathenv"
 )
 
 type SessionStatus string
@@ -338,8 +341,8 @@ type session struct {
 	alternateScreenActive     bool
 	alternateScreenTail       []byte
 	terminalSequenceTail      []byte
-	terminalSequenceScan      terminalSequenceScanner
-	inputModes                terminalInputModeState
+	terminalSequenceScan      terminalstream.SequenceScanner
+	inputModes                terminalstream.InputModes
 	lifecycleMu               sync.Mutex
 	lifecycleClosed           bool
 	stopRequested             bool
@@ -595,7 +598,7 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 	}
 	initialMessageProvided := false
 	if initialMessage != "" && target.Kind == LaunchTargetAgent {
-		target.Command, initialMessageProvided = appendNativeInitialMessage(target.Command, initialMessage)
+		target.Command, initialMessageProvided = launchargs.AppendInitialMessage(target.Command, initialMessage)
 	}
 
 	if err := m.ensureOpen(); err != nil {
@@ -638,7 +641,7 @@ func (m *Manager) launch(ctx context.Context, workspaceID, cwd, targetKey string
 		if err := codexhooks.ReuseApprovals(ctx, target.Command, env, cwd); err != nil {
 			slog.Warn("reuse Codex hook approvals", "workspace_id", workspaceID, "err", err)
 		}
-		if updated, err := reuseAgyWorkspaceTrust(
+		if updated, err := launchargs.ReuseAgyWorkspaceTrust(
 			ctx, target.Command, env, cwd, m.worktreeRoots, launchCfg.allowSiblingTrust,
 		); err != nil {
 			slog.Warn("reuse Antigravity workspace trust", "workspace_id", workspaceID, "err", err)
@@ -1023,7 +1026,7 @@ func (m *Manager) LaunchTargets() []LaunchTarget {
 	}
 	m.mu.Unlock()
 	for i := range targets {
-		targets[i] = refreshBuiltinAvailability(targets[i], exec.LookPath)
+		targets[i] = refreshBuiltinAvailability(targets[i], pathenv.LookPath)
 	}
 	ApplyT3CodeAvailability(targets, m.t3CodeAvailable)
 	return targets
@@ -2223,7 +2226,7 @@ func (m *Manager) target(key string) (LaunchTarget, error) {
 	if !ok {
 		return LaunchTarget{}, fmt.Errorf("target not found: %s", key)
 	}
-	target = refreshBuiltinAvailability(target, exec.LookPath)
+	target = refreshBuiltinAvailability(target, pathenv.LookPath)
 	target.Command = agentCommand(target.Command, target.Env)
 	return target, nil
 }
@@ -2725,7 +2728,7 @@ func (s *session) broadcast(data []byte) {
 	var droppedQueues []int // queued chunks of each dropped subscriber
 
 	s.mu.Lock()
-	s.inputModes.observe(chunk)
+	s.inputModes.Observe(chunk)
 	s.appendReplayOutputLocked(chunk)
 	replayReady := len(s.terminalSequenceTail) == 0
 
@@ -2820,17 +2823,17 @@ func (s *session) updateTerminalSequenceTailLocked(chunk []byte) {
 		scan = s.terminalSequenceTail
 		scan = append(scan, chunk...)
 	}
-	tailLen := s.terminalSequenceScan.scan(scan)
+	tailLen := s.terminalSequenceScan.Scan(scan)
 	if tailLen == 0 || tailLen > maxSessionOutputReplay {
 		s.terminalSequenceTail = nil
-		s.terminalSequenceScan = terminalSequenceScanner{}
+		s.terminalSequenceScan = terminalstream.SequenceScanner{}
 		return
 	}
 	s.terminalSequenceTail = scan[len(scan)-tailLen:]
 	if !hadTail {
 		s.terminalSequenceTail = slices.Clone(s.terminalSequenceTail)
 	}
-	s.terminalSequenceScan.rebase(len(scan) - tailLen)
+	s.terminalSequenceScan.Rebase(len(scan) - tailLen)
 }
 
 func (s *session) appendOutputBufferLocked(chunk []byte) {
@@ -2934,16 +2937,16 @@ func (s *session) subscribeInternal(
 			start := replaySuffixStart(s.outputBuffer, max(0, len(s.outputBuffer)-maxSessionOutputReplay))
 			replay = append(replay, s.outputBuffer[start:]...)
 		}
-		var replayModes terminalInputModeState
-		replayModes.observe(replay)
-		if pendingLen := trailingIncompleteTerminalDataLen(replay); pendingLen > 0 {
+		var replayModes terminalstream.InputModes
+		replayModes.Observe(replay)
+		if pendingLen := terminalstream.IncompleteTailLen(replay); pendingLen > 0 {
 			stableLen := len(replay) - pendingLen
 			pending := slices.Clone(replay[stableLen:])
 			replay = slices.Clone(replay[:stableLen])
-			replay = s.inputModes.appendTransitions(replay, replayModes)
+			replay = s.inputModes.AppendTransitions(replay, replayModes)
 			replay = append(replay, pending...)
 		} else {
-			replay = s.inputModes.appendTransitions(replay, replayModes)
+			replay = s.inputModes.AppendTransitions(replay, replayModes)
 		}
 		if s.alternateScreenActive {
 			replay = append(replay, s.terminalSequenceTail...)
@@ -3312,7 +3315,7 @@ func resolveExecutable(name string) (string, error) {
 		path := procutil.ResolveBinary(name)
 		if path == name {
 			var err error
-			path, err = exec.LookPath(name)
+			path, err = pathenv.LookPath(name)
 			if err != nil {
 				return "", fmt.Errorf(
 					"resolve session command %q via PATH: %w",
@@ -3524,7 +3527,7 @@ func attachToSession(
 			if err := s.writeInput(data); err != nil {
 				return err
 			}
-			if !TerminalRepliesOnly(data) {
+			if !terminalstream.RepliesOnly(data) {
 				typed()
 			}
 			return nil
@@ -3582,7 +3585,7 @@ func attachToSession(
 // even after the caller stopped waiting.
 func (s *session) submitInitialMessage(ctx context.Context, message string, typed func()) error {
 	s.mu.Lock()
-	if !s.inputModes.observed[2004] {
+	if !s.inputModes.Observed[2004] {
 		s.mu.Unlock()
 		return ErrBracketedPasteInactive
 	}

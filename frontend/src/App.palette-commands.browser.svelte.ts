@@ -28,6 +28,7 @@ import {
   resetKeyboardModuleState,
   type MountedBrowserApp,
 } from "./test/browserAppHarness.js";
+import { jsonResponse, type MockRouteOverride } from "./test/mockApiFetch.js";
 
 function paletteDialogEl(): HTMLElement | null {
   return document.querySelector<HTMLElement>("[role='dialog'][aria-label='Command palette']");
@@ -46,6 +47,47 @@ async function waitForPaletteOpenAndFocused(): Promise<void> {
     expect(paletteDialogEl()).not.toBeNull();
     expect(document.activeElement).toBe(paletteInput());
   });
+}
+
+function workspaceRoutes(repo: {
+  provider: string;
+  platform_host: string;
+  owner: string;
+  name: string;
+  repo_path: string;
+}): MockRouteOverride {
+  const workspace = {
+    id: "ws-9",
+    platform_host: repo.platform_host,
+    repo_owner: repo.owner,
+    repo_name: repo.name,
+    repo,
+    item_type: "adhoc",
+    item_number: 0,
+    source_item_visible: false,
+    git_head_ref: "feature/auth",
+    worktree_path: "/tmp/worktrees/ws-9",
+    tmux_session: "forge-ws-9",
+    status: "ready",
+    enrichment_status: "fresh",
+    created_at: "2026-04-10T12:00:00Z",
+  };
+  return (req) => {
+    if (req.method !== "GET") return null;
+    if (req.url.pathname === "/api/v1/workspaces") return jsonResponse({ workspaces: [workspace] });
+    if (req.url.pathname === "/api/v1/workspaces/ws-9") return jsonResponse(workspace);
+    if (req.url.pathname === "/api/v1/workspaces/ws-9/runtime")
+      return jsonResponse({ launch_targets: [], sessions: [] });
+    return null;
+  };
+}
+
+// A workspace without sessions opens its launcher, which holds the keyboard.
+async function closeEmptyWorkspaceLauncher(): Promise<void> {
+  const launcher = page.getByRole("dialog", { name: "Launch a session" });
+  await expect.element(launcher, { timeout: 10_000 }).toBeVisible();
+  await launcher.getByRole("button", { name: /^Close/ }).click();
+  await expect.element(launcher).not.toBeInTheDocument();
 }
 
 describe("palette command dispatch", () => {
@@ -100,6 +142,43 @@ describe("palette command dispatch", () => {
     pressKey("Enter", {}, input);
 
     await vi.waitFor(() => expect(window.location.pathname).toBe("/settings"));
+  });
+
+  it("opens the source of the open workspace's repository", async () => {
+    const repo = {
+      provider: "gitlab",
+      platform_host: "gitlab.example.com",
+      owner: "group/sub",
+      name: "widgets",
+      repo_path: "group/sub/widgets",
+    };
+    mounted = await mountBrowserApp("/terminal/ws-9", { overrides: [workspaceRoutes(repo)] });
+    await closeEmptyWorkspaceLauncher();
+    pressKey("k", { meta: true });
+    await waitForPaletteOpenAndFocused();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill(">repository source");
+    const command = page.getByRole("option", { name: /View repository source/ });
+    await expect.element(command).toBeVisible();
+    await command.click();
+
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/repo/browser"));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("provider")).toBe("gitlab");
+    expect(params.get("platform_host")).toBe("gitlab.example.com");
+    expect(params.get("repo_path")).toBe("group/sub/widgets");
+  });
+
+  it("offers no repository source for a workspace of a local project", async () => {
+    const repo = { provider: "", platform_host: "", owner: "", name: "notes", repo_path: "notes" };
+    mounted = await mountBrowserApp("/terminal/ws-9", { overrides: [workspaceRoutes(repo)] });
+    await closeEmptyWorkspaceLauncher();
+    pressKey("k", { meta: true });
+    await waitForPaletteOpenAndFocused();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill(">show keyboard");
+    await expect.element(page.getByRole("option", { name: /Show keyboard shortcuts/ })).toBeVisible();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill(">repository source");
+    await expect.element(page.getByRole("option", { name: /Show keyboard shortcuts/ })).not.toBeInTheDocument();
+    expect(page.getByRole("option", { name: /View repository source/ }).elements()).toHaveLength(0);
   });
 
   it("typing a single character in the search input does not fire global j", async () => {

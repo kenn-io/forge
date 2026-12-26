@@ -1,4 +1,4 @@
-import { providerDefaultHost } from "../../api/provider-routes.js";
+import { resolvedPlatformHost } from "../../api/provider-routes.js";
 import type { RepoBrowserRef } from "../../api/types.js";
 import type { RepositoryRouteRef } from "../../routes.js";
 
@@ -13,8 +13,11 @@ export function formatRepoBrowserFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
   const kib = bytes / 1024;
-  if (kib < 1024) return `${formatDecimal(kib)} KB`;
-  return `${formatDecimal(kib / 1024)} MB`;
+  // Round before picking the unit, so 1023.99 KB reads "1 MB" rather than "1024 KB".
+  if (Math.round(kib) < 1024) return `${formatDecimal(kib)} KB`;
+  const mib = kib / 1024;
+  if (Math.round(mib) < 1024) return `${formatDecimal(mib)} MB`;
+  return `${formatDecimal(mib / 1024)} GB`;
 }
 
 const commitDateFormatter = new Intl.DateTimeFormat(undefined, {
@@ -68,29 +71,28 @@ function formatDecimal(value: number): string {
   return value >= 10 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, "");
 }
 
+// webURL is the repository's page on the provider.
 export function buildForgeHref(
-  value: RepositoryRouteRef,
+  value: Pick<RepositoryRouteRef, "provider" | "platformHost">,
+  webURL: string | null,
   ref: RepoBrowserRef | null,
   path: string | null,
 ): string | null {
-  if (!ref || !path || path.includes("\0")) return null;
-  const host = value.platformHost ?? providerDefaultHost(value.provider);
-  if (!host) return null;
-  const encodedRepo = value.repoPath.split("/").map(encodeURIComponent).join("/");
+  if (!webURL || !ref || !path || path.includes("\0")) return null;
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
   const encodedRef = encodeURIComponent(ref.name || ref.sha);
   if (value.provider === "gitlab") {
-    return `https://${host}/${encodedRepo}/-/blob/${encodedRef}/${encodedPath}`;
+    return `${webURL}/-/blob/${encodedRef}/${encodedPath}`;
   }
   if (value.provider === "bitbucket") {
-    if (host.toLowerCase() === "bitbucket.org") {
-      return `https://${host}/${encodedRepo}/src/${encodeURIComponent(ref.sha)}/${encodedPath}`;
+    if (resolvedPlatformHost(value.provider, value.platformHost).toLowerCase() === "bitbucket.org") {
+      return `${webURL}/src/${encodeURIComponent(ref.sha)}/${encodedPath}`;
     }
-    return `https://${host}/projects/${encodeURIComponent(value.owner)}/repos/${encodeURIComponent(value.name)}/browse/${encodedPath}?at=${encodeURIComponent(ref.sha)}`;
+    return `${webURL}/browse/${encodedPath}?at=${encodeURIComponent(ref.sha)}`;
   }
   if (value.provider === "forgejo" || value.provider === "gitea") {
     const refKind = ref.type === "tag" ? "tag" : ref.type === "commit" ? "commit" : "branch";
-    return `https://${host}/${encodedRepo}/src/${refKind}/${encodedRef}/${encodedPath}`;
+    return `${webURL}/src/${refKind}/${encodedRef}/${encodedPath}`;
   }
-  return `https://${host}/${encodedRepo}/blob/${encodedRef}/${encodedPath}`;
+  return `${webURL}/blob/${encodedRef}/${encodedPath}`;
 }

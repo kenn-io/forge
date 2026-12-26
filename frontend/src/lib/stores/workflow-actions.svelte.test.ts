@@ -8,6 +8,7 @@ import {
   type MockApiHandle,
   type MockRouteOverride,
 } from "../../test/mockApiFetch.js";
+import { getFlash } from "./flash.svelte.js";
 import { WorkflowDispatchProgressEvent } from "./provider-events-workflow.js";
 import {
   createWorkflowActionsStore,
@@ -120,6 +121,20 @@ function progress(
   });
 }
 
+/** The dispatch response when the provider names the run it started. */
+function acceptedWithRun(runId: string): () => Response {
+  return () =>
+    jsonResponse(
+      {
+        accepted: true,
+        dispatch_id: "dispatch-1",
+        actor: "maintainer",
+        run: { ...run(runId, ""), run_number: 0, name: "", conclusion: "" },
+      },
+      202,
+    );
+}
+
 async function settle(): Promise<void> {
   for (let index = 0; index < 4; index += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -203,7 +218,7 @@ describe("workflow actions store", () => {
     }
     status = "completed";
     reads.length = 0;
-    store.refreshRuns(ref);
+    store.refreshRunsIfIdle(ref);
     await settle();
     expect(reads).toEqual(["1", "2", "3", "4", "5", "6"]);
     expect(store.getRuns(ref)).toHaveLength(300);
@@ -246,7 +261,10 @@ describe("workflow actions store", () => {
     let refreshed = false;
     const old = Array.from({ length: 100 }, (_, i) => `old-${i}`);
     const current = ["new-1", "new-2", ...old.filter((id) => id !== "old-24")];
-    routeRunIds(() => (refreshed ? current : old));
+    routeRunIds(
+      () => (refreshed ? current : old),
+      () => "completed",
+    );
     await openDeploy();
     store.loadMoreRuns(ref);
     await settle();
@@ -269,6 +287,24 @@ describe("workflow actions store", () => {
     await settle();
     expect(store.getRuns(ref)).toEqual([]);
     expect(store.getSnapshot(ref)?.runsPage.exhausted).toBe(true);
+  });
+
+  it("skips no run after a deletion from a list longer than a refresh reads", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => String(i));
+    routeRunIds(() => ids);
+    await openDeploy();
+    for (let i = 0; i < 6; i++) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    ids.splice(0, 2);
+    store.refreshRunsIfIdle(ref);
+    await settle();
+    while (!store.getSnapshot(ref)?.runsPage.exhausted) {
+      store.loadMoreRuns(ref);
+      await settle();
+    }
+    expect(store.getRuns(ref).map((item) => item.id)).toEqual(ids);
   });
 
   it("continues from the refreshed sixth page after 300 new runs arrive", async () => {
@@ -416,21 +452,49 @@ describe("workflow actions store", () => {
     expect(snapshot?.jobs).toEqual({});
   });
 
-  it.each([{ jobs: [] }, { jobs: [{ id: "job-1", name: "Build", status: "in_progress", conclusion: "", steps: [] }] }])(
-    "reuses successful job responses, including empty results: %j",
-    async ({ jobs }) => {
-      api = createMockApiFetch([
-        (request) => (request.url.pathname.endsWith("/runs/run-1/jobs") ? jsonResponse({ repo, items: jobs }) : null),
-      ]);
-      globalThis.fetch = api.fetch;
-      store.loadJobs(ref, "run-1");
-      await settle();
-      expect(store.getJobs(ref, "run-1")).toEqual(jobs);
-      store.loadJobs(ref, "run-1");
-      await settle();
-      expect(api.requests).toHaveLength(1);
-    },
-  );
+  it.each(["in_progress", "completed", "empty"])("refreshes %s jobs when a run fails", async (initial) => {
+    let failed = false;
+    api = createMockApiFetch([
+      ({ url }) => {
+        if (url.pathname.endsWith("/runs")) {
+          const item = failed ? run("run-1", "completed", "failure") : run("run-1", "in_progress");
+          return jsonResponse({ repo, items: [item], exhausted: true });
+        }
+        if (!url.pathname.endsWith("/jobs")) return null;
+        const status = failed ? "completed" : initial;
+        const conclusion = failed ? "failure" : "";
+        const steps = [{ number: 1, name: "Run tests", status, conclusion }];
+        const job = { id: "job-1", name: "Verify", status, conclusion, steps };
+        return jsonResponse({ repo, items: status === "empty" ? [] : [job] });
+      },
+      routes(fixture),
+    ]);
+    globalThis.fetch = api.fetch;
+    await openDeploy();
+    store.loadJobs(ref, "run-1");
+    await settle();
+    expect(store.getJobs(ref, "run-1")[0]?.status).toBe(initial === "empty" ? undefined : initial);
+    failed = true;
+    store.refreshRuns(ref);
+    await settle();
+    store.loadJobs(ref, "run-1");
+    await settle();
+    expect(store.getJobs(ref, "run-1")[0]).toMatchObject({ conclusion: "failure", steps: [{ conclusion: "failure" }] });
+  });
+
+  it("reads a run's jobs again on a second open", async () => {
+    const job = { id: "job-1", name: "Build", status: "completed", conclusion: "success", steps: [] };
+    api = createMockApiFetch([() => jsonResponse({ repo, items: [job] })]);
+    globalThis.fetch = api.fetch;
+    store.loadJobs(ref, "run-1");
+    await settle();
+    store.loadJobs(ref, "run-1");
+    expect(store.getJobs(ref, "run-1")).toEqual([job]);
+    expect(store.getLoading(ref).jobs).toEqual(["run-1"]);
+    await settle();
+    expect(api.requests).toHaveLength(2);
+    expect(store.getLoading(ref).jobs).toEqual([]);
+  });
 
   it("clears the initial catalog error after a successful retry", async () => {
     api = createMockApiFetch([
@@ -476,7 +540,6 @@ describe("workflow actions store", () => {
     store.loadJobs(ref, "run-1");
     await settle();
     store.selectWorkflow(ref, null);
-    store.loadJobs(ref, "run-1");
     expect(store.getLoading(ref).jobs).toEqual(["run-1"]);
     responseReady.resolve();
     await settle();
@@ -490,8 +553,6 @@ describe("workflow actions store", () => {
     }
     expect(store.getJobs(ref, "run-1")).toEqual(jobs);
     store.selectWorkflow(ref, "deploy.yml");
-    await settle();
-    store.loadJobs(ref, "run-1");
     await settle();
     expect(jobReads).toBe(fail ? 2 : 1);
     expect(store.getJobs(ref, "run-1")).toEqual(jobs);
@@ -520,6 +581,7 @@ describe("workflow actions store", () => {
   it.each([ref, { ...ref, owner: "Acme", name: "App", repoPath: "Acme/App" }])(
     "applies canonical server progress to route %j",
     async (ref) => {
+      fixture.dispatchResponse = acceptedWithRun("run-new");
       store.loadCatalog(ref);
       await settle();
       store.selectWorkflow(ref, "deploy.yml");
@@ -534,7 +596,7 @@ describe("workflow actions store", () => {
       });
       expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "pending" });
       await settle();
-      expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+      expect(store.getDispatch(ref, "deploy.yml")).toMatchObject({ kind: "succeeded", run: { id: "run-new" } });
       expect(api.requests.filter((request) => request.method === "POST")).toHaveLength(1);
 
       store.applyDispatchProgress(progress("located", "dispatch-1", run("run-new", "queued")));
@@ -665,16 +727,7 @@ describe("workflow actions store", () => {
   });
 
   it("keeps the listed run when the response names only an id and applies progress that arrived first", async () => {
-    fixture.dispatchResponse = () =>
-      jsonResponse(
-        {
-          accepted: true,
-          dispatch_id: "dispatch-1",
-          actor: "maintainer",
-          run: { ...run("run-new", ""), run_number: 0, name: "", conclusion: "" },
-        },
-        202,
-      );
+    fixture.dispatchResponse = acceptedWithRun("run-new");
     store.loadCatalog(ref);
     await settle();
     store.selectWorkflow(ref, "deploy.yml");
@@ -701,6 +754,7 @@ describe("workflow actions store", () => {
   });
 
   it("retains the last known run when tracking times out", async () => {
+    fixture.dispatchResponse = acceptedWithRun("run-new");
     store.loadCatalog(ref);
     await settle();
     store.selectWorkflow(ref, "deploy.yml");
@@ -720,7 +774,7 @@ describe("workflow actions store", () => {
     expect(store.getRuns(ref)[0]).toEqual(lastRun);
   });
 
-  it("reports an unresolved dispatch and ignores progress for other dispatches or repositories", async () => {
+  it("reports a dispatch that names no run as unresolved and ignores other dispatches or repositories", async () => {
     store.loadCatalog(ref);
     await settle();
     store.dispatch({
@@ -732,18 +786,21 @@ describe("workflow actions store", () => {
     });
     await settle();
 
+    const unresolved = { kind: "unresolved", dispatchId: "dispatch-1" };
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
+
     store.applyDispatchProgress(progress("located", "someone-elses-dispatch", run("run-x", "queued")));
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
 
     store.applyDispatchProgress({
       ...progress("located", "dispatch-1", run("run-x", "queued")),
       platform_repo_id: 1016,
     } as WorkflowDispatchProgressEvent);
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "locating", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
     expect(store.getSnapshot(otherRef)).toBeNull();
 
     store.applyDispatchProgress(progress("unresolved", "dispatch-1"));
-    expect(store.getDispatch(ref, "deploy.yml")).toEqual({ kind: "unresolved", dispatchId: "dispatch-1" });
+    expect(store.getDispatch(ref, "deploy.yml")).toEqual(unresolved);
   });
 
   it("distinguishes rejected dispatches from uncertain outcomes and never replays the POST", async () => {
@@ -777,6 +834,33 @@ describe("workflow actions store", () => {
     await settle();
     expect(store.getDispatch(ref, "deploy.yml")).toMatchObject({ kind: "uncertain" });
     expect(api.requests.filter((request) => request.method === "POST")).toHaveLength(2);
+  });
+
+  it("flashes a provider's refusal, since the dispatch dialog may be closed", async () => {
+    const detail = "GitHub refused the workflow run: Actions are disabled.";
+    fixture.dispatchResponse = () =>
+      jsonResponse(
+        {
+          code: "forbidden",
+          detail,
+          status: 403,
+          title: "Forbidden",
+          type: "about:blank",
+          details: { provider: "github" },
+        },
+        403,
+      );
+    store.loadCatalog(ref);
+    await settle();
+    store.dispatch({
+      ref,
+      workflowId: "deploy.yml",
+      expectedDefinitionSha: "definition-1",
+      dispatchRef: "main",
+      inputs: {},
+    });
+    await settle();
+    expect(getFlash()).toMatchObject({ message: detail, tone: "danger" });
   });
 
   it("refreshes the catalog after a definition conflict and clears that workflow's cycle", async () => {

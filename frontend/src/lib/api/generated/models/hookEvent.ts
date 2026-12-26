@@ -9,12 +9,15 @@ export interface HookEvent {
   background_tasks?: unknown;
   cwd: string;
   hook_event_name: string;
+  message?: string;
   notification_type?: string;
   reason?: string;
   session_crons?: unknown;
   session_id: string;
   source?: string;
+  tool_input?: unknown;
   tool_name?: string;
+  tool_response?: unknown;
   transcript_path?: string;
   [key: string]: unknown;
 }

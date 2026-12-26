@@ -1,35 +1,35 @@
+<script module lang="ts">
+  import { Drafts } from "@kenn-io/kit-ui";
+
+  const drafts = new Drafts("forge-roborev-comment");
+</script>
+
 <script lang="ts">
   import { getStores } from "../../context.js";
-  import { formatRelativeTime } from "@kenn-io/kit-ui";
+  import { formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   const stores = getStores();
-  let commentText = $state("");
-  let submitting = $state(false);
-
-  $effect(() => {
-    void stores.roborevReview?.getSelectedJobId();
-    commentText = "";
-  });
+  const draftKey = $derived(String(stores.roborevReview?.getSelectedJobId() ?? ""));
+  const commentText = $derived(drafts.get(draftKey) ?? "");
+  const submitting = $derived(drafts.sending(draftKey));
 
   function handleSubmit(): void {
     const review = stores.roborevReview;
     const jobId =
       review?.getSelectedJobId();
-    const comment = commentText.trim();
-    if (!review || !jobId || !comment) return;
-    submitting = true;
-    review.addComment(jobId, comment, {
-      onSuccess: () => {
-        commentText = "";
-        submitting = false;
-      },
-      onFailure: () => {
-        submitting = false;
-      },
-    });
+    if (!review || !jobId || !commentText.trim()) return;
+    // The store reports a failed comment, and the draft puts its text back.
+    void drafts
+      .send(draftKey, (text) => new Promise<void>((resolve, reject) => {
+        review.addComment(jobId, text.trim(), {
+          onSuccess: resolve,
+          onFailure: () => reject(new Error("Roborev comment failed")),
+        });
+      }))
+      .catch(() => {});
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isComposingKey(e)) {
       handleSubmit();
     }
   }
@@ -68,7 +68,8 @@
         <textarea
           class="comment-textarea"
           placeholder="Add a comment..."
-          bind:value={commentText}
+          value={commentText}
+          oninput={(event) => drafts.set(draftKey, event.currentTarget.value)}
           onkeydown={handleKeydown}
           disabled={submitting}
         ></textarea>

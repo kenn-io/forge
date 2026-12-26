@@ -51,6 +51,18 @@ export function quickActionAgentLabel(
   return quickActionTarget(action, launchTargets)?.label ?? action.agent;
 }
 
+/** What a menu shows beside a quick action: its agent, then why it cannot run, if anything. */
+export function quickActionDetail(
+  action: Pick<QuickAction, "agent">,
+  launchTargets: readonly LaunchTarget[],
+  disabledReason: string,
+): string {
+  const target = quickActionTarget(action, launchTargets);
+  if (!disabledReason) return target?.label ?? action.agent;
+  // The reason for an unknown agent already names it.
+  return target ? `${target.label} · ${disabledReason}` : disabledReason;
+}
+
 /** Quick actions ordered by label, then by agent label, ignoring case. */
 export function sortQuickActionsByLabel(
   actions: readonly QuickAction[],

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Effect } from "effect";
+import type { WorkspaceEventsNotification } from "../../stores/events.svelte.js";
 import { createDetailStore } from "../../stores/detail.svelte.js";
 import { clearGitHubTeamMembersCache } from "../../stores/github-team-members.svelte.js";
 import { createPinnedQueryFiltersStore } from "../../stores/pinned-query-filters.svelte.js";
@@ -17,13 +18,21 @@ const mockGet = vi.fn();
 const mockPost = vi.fn();
 const mockPut = vi.fn();
 const mockDelete = vi.fn();
-let workspaceEventListener: EventListener | null = null;
+let workspaceEventListener: ((event: WorkspaceEventsNotification) => void) | null = null;
+const events = {
+  subscribeWorkspaceEvents(listener: (event: WorkspaceEventsNotification) => void) {
+    workspaceEventListener = listener;
+    return () => {
+      workspaceEventListener = null;
+    };
+  },
+};
 let detailStore: Pick<ReturnType<typeof createDetailStore>, "isPullMerging">;
 let settingsStore: ReturnType<typeof createSettingsStore>;
 let pinnedFiltersStore: ReturnType<typeof createPinnedQueryFiltersStore>;
 
 vi.mock("../../context.js", () => ({
-  getStores: () => ({ detail: detailStore, settings: settingsStore, pinnedFilters: pinnedFiltersStore }),
+  getStores: () => ({ events, detail: detailStore, settings: settingsStore, pinnedFilters: pinnedFiltersStore }),
 }));
 
 vi.mock("../../app/runtime.js", async (importOriginal) => {
@@ -37,14 +46,6 @@ vi.mock("../../app/runtime.js", async (importOriginal) => {
   };
   return { ...actual, makeAppRuntime: () => actual.makeAppRuntime(makeGeneratedClientFromRouteMocks(client)) };
 });
-
-class MockEventSource {
-  addEventListener = vi.fn((type: string, listener: EventListener) => {
-    if (type === "workspace_status") workspaceEventListener = listener;
-  });
-  removeEventListener = vi.fn();
-  close = vi.fn();
-}
 
 const fixture = {
   id: "ws-1",
@@ -88,7 +89,6 @@ describe("MobileWorkspaceList", () => {
     clearGitHubTeamMembersCache();
     resetModalStack();
     resetNewWorkspaceDialogState();
-    vi.stubGlobal("EventSource", MockEventSource);
     mockGet.mockImplementation((path: string) => {
       if (path === "/snapshot") {
         return Promise.resolve({ data: { hosts: [], workspaces: [fixture] } });
@@ -101,7 +101,6 @@ describe("MobileWorkspaceList", () => {
     cleanup();
     clearGitHubTeamMembersCache();
     resetModalStack();
-    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -148,6 +147,77 @@ describe("MobileWorkspaceList", () => {
     expect(onOpen).toHaveBeenCalledWith("ws-1", undefined);
   });
 
+  it("tells same-named local repositories apart by path, also while a search leaves one", async () => {
+    const local = {
+      ...fixture,
+      item_type: "adhoc",
+      item_number: 0,
+      mr_title: undefined,
+      git_head_ref: "redesign",
+      platform_host: "",
+      repo_owner: "",
+      repo_name: "site",
+      repo: undefined,
+    };
+    const workspaces = [
+      { ...local, id: "ws-business", project_id: "business", project_path: "/business/site" },
+      { ...local, id: "ws-personal", project_id: "personal", project_path: "/personal/site" },
+      { ...local, id: "ws-notes", project_id: "notes", project_path: "/personal/notes", repo_name: "notes" },
+    ];
+    mockGet.mockResolvedValue({ data: { hosts: [], workspaces } });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+    const heading = (name: string) => screen.findByRole("heading", { name: new RegExp(`^${name}\\s*1$`) });
+    expect(await heading("site · /business/site")).toBeTruthy();
+    expect(await heading("site · /personal/site")).toBeTruthy();
+    expect(await heading("notes")).toBeTruthy();
+
+    // The path also names the repository in lists without headings.
+    await fireEvent.click(screen.getByRole("button", { name: "Workspace filters" }));
+    await fireEvent.click(screen.getByRole("radio", { name: /Created/ }));
+    await fireEvent.click(screen.getByRole("button", { name: "Close filters" }));
+    expect(screen.queryByRole("heading", { name: /site/ })).toBeNull();
+    expect(screen.getByText("site · /business/site")).toBeTruthy();
+    expect(screen.getByText("notes")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Open workspace .*, site · \/personal\/site$/ })).toBeTruthy();
+
+    await fireEvent.input(screen.getByRole("searchbox", { name: "Filter workspaces" }), {
+      target: { value: "/personal/site" },
+    });
+    expect(screen.getByText("site · /personal/site")).toBeTruthy();
+    expect(screen.queryByText("site · /business/site")).toBeNull();
+  });
+
+  it("adds the machine when two of them hold the same local path", async () => {
+    const local = {
+      ...fixture,
+      item_type: "adhoc",
+      item_number: 0,
+      platform_host: "",
+      repo_owner: "",
+      repo_name: "site",
+      repo: undefined,
+      project_path: "/work/site",
+    };
+    const workspaces = [
+      { ...local, id: "ws-self", project_id: "p1" },
+      { ...local, id: "ws-builder", project_id: "p2", fleet_host_key: "builder", fleet_host_name: "Builder" },
+      { ...local, id: "ws-spare", project_id: "p3", fleet_host_key: "spare" },
+      { ...local, id: "ws-other", project_id: "p4", project_path: "/other/site" },
+    ];
+    mockGet.mockResolvedValue({ data: { hosts: [], workspaces } });
+    render(MobileWorkspaceList, { props: { onOpen: vi.fn(), onOpenItem: vi.fn() } });
+
+    for (const name of [
+      "site · /work/site · This machine",
+      "site · /work/site · Builder",
+      "site · /work/site · spare",
+      "site · /other/site",
+    ]) {
+      expect(await screen.findByRole("heading", { name: new RegExp(`^${name}\\s*1$`) })).toBeTruthy();
+    }
+  });
+
   it("filters workspace rows by author and clears the selection", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -172,7 +242,7 @@ describe("MobileWorkspaceList", () => {
       },
     });
     await waitFor(() => expect(workspaceEventListener).not.toBeNull());
-    workspaceEventListener?.(new MessageEvent("workspace_status"));
+    workspaceEventListener?.({ type: "workspace_status", payload: { id: fixture.id, status: "ready" } });
     await screen.findByText("No matching workspaces");
     await fireEvent.click(screen.getByRole("button", { name: "Filter authors: alice" }));
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Anyone" }));
@@ -954,7 +1024,7 @@ describe("MobileWorkspaceList", () => {
 
     await screen.findByText("Degraded Fleet workspace");
     await waitFor(() => expect(workspaceEventListener).not.toBeNull());
-    workspaceEventListener?.(new MessageEvent("workspace_status"));
+    workspaceEventListener?.({ type: "workspace_status", payload: { id: fixture.id, status: "ready" } });
 
     await waitFor(() => expect(snapshotReads).toBeGreaterThan(1));
     expect(screen.getByText("Degraded Fleet workspace")).toBeTruthy();

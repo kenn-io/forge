@@ -321,6 +321,8 @@ describe("RepoSettings", () => {
     await fireEvent.input(input, {
       target: { value: "github/acme/widget" },
     });
+    await fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(mockAddRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(mockAddRepo).toHaveBeenCalledWith("acme", "widget", {
       provider: "github",
@@ -372,9 +374,10 @@ describe("RepoSettings", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Configure acme/api" }));
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit local clone path…" }));
 
-    await fireEvent.input(screen.getByPlaceholderText("~/path/to/existing/clone"), {
-      target: { value: "/Users/acme/api" },
-    });
+    const path = screen.getByPlaceholderText("~/path/to/existing/clone");
+    await fireEvent.input(path, { target: { value: "/Users/acme/api" } });
+    await fireEvent.keyDown(path, { key: "Enter", keyCode: 229 });
+    expect(mockUpdateRepoWorktreeBasePath).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Save local clone path for acme/api" }));
 
     expect(mockUpdateRepoWorktreeBasePath).toHaveBeenCalledWith(
@@ -571,9 +574,10 @@ describe("RepoSettings", () => {
     await screen.findByRole("dialog", { name: "Promote wildcard repository" });
     expect(screen.getByRole("radiogroup", { name: "Wildcard matches" })).toBeTruthy();
     await screen.findByText("acme/api");
-    await fireEvent.input(screen.getByLabelText("Local clone path for acme/api"), {
-      target: { value: "/Users/acme/api" },
-    });
+    const path = screen.getByLabelText("Local clone path for acme/api");
+    await fireEvent.input(path, { target: { value: "/Users/acme/api" } });
+    await fireEvent.keyDown(path, { key: "Enter", keyCode: 229 });
+    expect(mockPromoteRepo).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Promote repository" }));
 
     expect(mockPreviewRepos).toHaveBeenCalledWith("acme", "*", {
@@ -805,6 +809,29 @@ describe("RepoSettings", () => {
     failed.reject(new Error("repository not found"));
     await waitFor(() => expect(flash.getFlash()).toMatchObject({ message: "repository not found", tone: "danger" }));
     expect((screen.getByRole("button", { name: "Add acme/tools" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("names the host of tracked and suggested repositories that share a name", async () => {
+    const east = { ...exactRepo("acme", "widgets"), platform_host: "east.example.com" };
+    const west = { ...exactRepo("acme", "widgets"), platform_host: "west.example.com" };
+    mockListUntrackedOpens.mockResolvedValueOnce([
+      { ...untrackedOpen("acme", "widgets", 2), host: west.platform_host },
+    ]);
+    const view = renderRepoSettings({ repos: [east, exactRepo("acme", "api")], onUpdate: vi.fn() });
+
+    await screen.findByRole("button", { name: "Add west.example.com/acme/widgets" });
+    expect(screen.getByText("east.example.com/acme/widgets")).toBeTruthy();
+    expect(screen.getByText("acme/api")).toBeTruthy();
+
+    mockListUntrackedOpens.mockResolvedValueOnce([]);
+    await view.rerender({ component: RepoSettings, componentProps: { repos: [east, west], onUpdate: vi.fn() } });
+
+    await waitFor(() => expect(screen.queryByText("Suggested from links you opened")).toBeNull());
+    for (const host of ["east.example.com", "west.example.com"]) {
+      expect(screen.getByText(`${host}/acme/widgets`)).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Configure ${host}/acme/widgets` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Remove ${host}/acme/widgets` })).toBeTruthy();
+    }
   });
 
   it("refetches suggestions when another control changes the tracked list", async () => {

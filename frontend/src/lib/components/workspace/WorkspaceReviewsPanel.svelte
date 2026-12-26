@@ -8,7 +8,9 @@
   import { createDaemonStore } from "../../stores/roborev/daemon.svelte.js";
   import { createJobsStore } from "../../stores/roborev/jobs.svelte.js";
   import { createReviewStore } from "../../stores/roborev/review.svelte.js";
+  import { followRoborevReviews } from "../../stores/roborev/follow-reviews.svelte.js";
   import { createLogStore } from "../../stores/roborev/log.svelte.js";
+  import { isActiveStatus } from "../../utils/roborev-panel.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { loadReviewWorkspace, resolveRoborevRepoRoot } from "../../stores/roborev/resolve-repo.js";
   import { makeRoborevOwner, RoborevWorkflow } from "../../stores/roborev/roborev-workflow.js";
@@ -73,8 +75,8 @@
           jobs.setRepoBranchFilter(jobs.getFilterRepo(), branch);
         }
         yield* jobs.loadJobsEffect();
-        const selectedID = jobs.getSelectedJobId();
-        if (selectedID !== undefined) yield* review.loadReviewEffect(selectedID);
+        // Refresh reads the selected review again once loading ends, whatever its status.
+        yield* Effect.sync(rereadSelectedReview);
       }).pipe(
         Effect.catch(() => Effect.sync(() => {
           // Keep reviews already on screen when a later refresh fails.
@@ -92,11 +94,24 @@
     const id = jobs.getSelectedJobId();
     review.setSelectedJobId(id);
     drawerTab = "review";
-    if (id === undefined) return;
-    const execution = untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
-      operation: "load selected local review", safeContext: { owner, jobId: id }, onFailure: () => {},
-    }));
-    return execution.interrupt;
+  });
+
+  const rereadSelectedReview = followRoborevReviews({
+    runtime, jobs, review, owner,
+    baseUrl: untrack(() => roborevBaseUrl),
+    listedJobs: () => jobs.getVisibleJobs(),
+    isRefreshing: () => loading,
+  });
+
+  const activeJobs = $derived(
+    jobs.getVisibleJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
+  );
+  // The header's worker count comes from the daemon's status, not the job list.
+  $effect(() => {
+    void activeJobs;
+    untrack(() => {
+      if (daemon.isAvailable()) daemon.loadStatus();
+    });
   });
 
   onDestroy(() => {

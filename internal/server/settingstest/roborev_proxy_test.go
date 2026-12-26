@@ -140,6 +140,38 @@ func TestRoborevProxyE2EForwardsSubpathAndNonGETMethod(t *testing.T) {
 	assert.JSONEq(`{"ok":true}`, string(respBody))
 }
 
+// A daemon without a key refuses a write whose Origin names another host. The
+// browser names Forge there, and omits Sec-Fetch-Site on plain HTTP.
+func TestRoborevProxyDropsBrowserOrigin(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+
+	daemon := httptest.NewServer(http.NewCrossOriginProtection().Handler(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	))
+	t.Cleanup(daemon.Close)
+	srv := servertest.SetupTestServerWithRoborev(t, daemon.URL)
+	forge := httptest.NewServer(srv)
+	t.Cleanup(forge.Close)
+
+	for origin, want := range map[string]int{
+		forge.URL:              http.StatusNoContent,
+		"https://site.example": http.StatusForbidden,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+			forge.URL+"/api/roborev/api/job/cancel", strings.NewReader(`{"job_id":1}`))
+		require.NoError(err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(err)
+		require.NoError(resp.Body.Close())
+		assert.Equal(t, want, resp.StatusCode, origin)
+	}
+}
+
 func TestRoborevProxy502(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

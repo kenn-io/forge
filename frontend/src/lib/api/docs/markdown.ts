@@ -19,8 +19,10 @@ import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { providerItemRefExtension, type RepoContext } from "../../utils/markdown.js";
 import { buildItemReferenceLink, parseProviderItemURL } from "../../utils/item-reference.js";
 import {
+  isAssetRef,
   joinFolderPath,
   parseWikilink,
+  resolveImageEmbed,
   resolveRelativeDocPath,
   resolveWikilink,
   type FolderIndex,
@@ -91,6 +93,7 @@ const ALLOWED_TAGS = [
   "h6",
   "hr",
   "img",
+  "input",
   "li",
   "ol",
   "p",
@@ -109,6 +112,7 @@ const ALLOWED_TAGS = [
 
 const ALLOWED_ATTR = [
   "alt",
+  "checked",
   "class",
   "data-anchor",
   "data-anchor-link",
@@ -132,6 +136,7 @@ const ALLOWED_ATTR = [
   "data-repo-path",
   "data-wikilink",
   "decoding",
+  "disabled",
   "href",
   "id",
   "loading",
@@ -143,6 +148,7 @@ const ALLOWED_ATTR = [
   "tabindex",
   "target",
   "title",
+  "type",
   "width",
 ];
 
@@ -186,6 +192,7 @@ function restrictDocsHtml(root: HTMLElement, options: DocsMarkdownOptions, image
   DOMPurify.addHook("uponSanitizeElement", resolveHTMLImages(options, imageToken));
   DOMPurify.addHook("uponSanitizeElement", resolveDocElements(options, imageToken));
   DOMPurify.addHook("uponSanitizeAttribute", sanitizeDocAttribute);
+  DOMPurify.addHook("uponSanitizeElement", dropUntrustedInputs(imageToken));
   try {
     const sanitized = DOMPurify.sanitize(root.innerHTML, {
       ALLOWED_TAGS,
@@ -196,6 +203,7 @@ function restrictDocsHtml(root: HTMLElement, options: DocsMarkdownOptions, image
     DOMPurify.removeHook("uponSanitizeElement");
     DOMPurify.removeHook("uponSanitizeElement");
     DOMPurify.removeHook("uponSanitizeAttribute");
+    DOMPurify.removeHook("uponSanitizeElement");
   }
 }
 
@@ -359,6 +367,15 @@ function newImageToken(): string {
   return Math.random().toString(36).slice(2);
 }
 
+// Only the renderer's task checkboxes may be inputs. One written in HTML could
+// take typed text or, as type="image", fetch any address.
+function dropUntrustedInputs(imageToken: string): UponSanitizeElementHook {
+  return (node: Node, data: UponSanitizeElementHookEvent): void => {
+    if (data.tagName !== "input" || !(node instanceof Element)) return;
+    if (node.getAttribute("data-doc-image-token") !== imageToken) node.remove();
+  };
+}
+
 function trustedImageAttr(imageToken: string): string {
   return `data-doc-image-token="${escapeHtml(imageToken)}"`;
 }
@@ -404,7 +421,8 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
         if (isExternal(parsed.target) || !isAssetRef(parsed.target)) {
           return escapeHtml(parsed.alias ?? parsed.target);
         }
-        const src = options.buildBlobURL(options.folderID, parsed.target);
+        const path = resolveImageEmbed(parsed.target, options.currentDocPath, options.index.images);
+        const src = options.buildBlobURL(options.folderID, path ?? parsed.target);
         const alt = escapeHtml(parsed.alias ?? parsed.target);
         return `<img ${trustedImageAttr(imageToken)} src="${escapeHtml(src)}" alt="${alt}" loading="lazy" decoding="async">`;
       }
@@ -582,8 +600,6 @@ function wikilinkAnchor(
 
 function docsRenderer(options: DocsMarkdownOptions, imageToken: string): RendererObject {
   return {
-    // Documents show no task boxes.
-    checkbox: () => "",
     // The source is drawn as written, not as kit-ui's literal text for unknown
     // tags, and the IDs and names links point at cross kit-ui's sanitizer.
     html: (token) => carryLinkTargets(token.raw),
@@ -605,6 +621,10 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
       if (isUnsafeUri(href)) return `<span>${inner}</span>`;
       // resolveDocElements points the link at its target.
       return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
+    },
+    checkbox({ checked }) {
+      // kit-ui-check-ignore: sanitized HTML cannot instantiate a Svelte Checkbox
+      return `<input ${trustedImageAttr(imageToken)} type="checkbox" aria-label="Task" disabled${checked ? " checked" : ""}> `;
     },
     image(token) {
       const alt = escapeHtml(token.text ?? "");
@@ -668,10 +688,6 @@ function normalizeURIForScheme(href: string): string {
 
 function cleanURIForScheme(href: string): string {
   return href.replace(/[\t\n\r]/g, "").trim();
-}
-
-function isAssetRef(href: string): boolean {
-  return /\.(png|jpe?g|gif|webp)$/i.test(href);
 }
 
 function stripLeadingSlash(href: string): string {

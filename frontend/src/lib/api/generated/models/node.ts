@@ -6,6 +6,7 @@ export interface Node {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   children?: Node[];
+  images?: string[];
   is_dir: boolean;
   name: string;
   rel_path: string;

@@ -87,8 +87,28 @@ function providerVerdict(
   return { verdict: "unknown", findings: null, verdictStated: false };
 }
 
+/**
+ * Whether roborev's CI integration published the event. Anyone can copy its
+ * comment format. Keep the rule the same as roborevPublisherSQL in
+ * internal/db/queries_roborev.go: a user account could own the bare login, so
+ * that form also needs the Bot account type.
+ */
+function isRoborevPublisher(event: PREvent): boolean {
+  const author = event.Author.toLowerCase();
+  if (author === "roborev-ci[bot]") return true;
+  if (author !== "roborev-ci") return false;
+  try {
+    const metadata = JSON.parse(event.MetadataJSON) as { actor_account_type?: unknown } | null;
+    return metadata?.actor_account_type === "bot";
+  } catch {
+    return false;
+  }
+}
+
 function isRoborevComment(event: PREvent): boolean {
-  return event.EventType === "issue_comment" && event.Body.includes(ROBOREV_PR_COMMENT_MARKER);
+  return (
+    event.EventType === "issue_comment" && event.Body.includes(ROBOREV_PR_COMMENT_MARKER) && isRoborevPublisher(event)
+  );
 }
 
 function providerKey(event: PREvent): string {

@@ -196,6 +196,22 @@ func TestLocalOnlyCommitsCountsNestedWorktrees(t *testing.T) {
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "the nested worktree's branch stays")
 }
 
+func TestLocalOnlyCommitsCountsCommitInNestedWorktreeBeingDeleted(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	leaving := f.workspace(t, "leaving")
+	commitFiles(t, leaving.WorktreePath, "shared")
+	ws := f.workspace(t, "agent")
+	gitfixture.Run(t, ws.WorktreePath, "reset", "--hard", "leaving")
+	inner := f.nestedWorktree(t, leaving, "--detach")
+	started, err := f.database.BeginWorkspaceDeletion(t.Context(), leaving.ID)
+	require.NoError(t, err)
+	require.True(t, started)
+	assert.Equal(t, 1, f.count(t, false, ws.ID), "the nested checkout goes with the other workspace")
+
+	gitfixture.Run(t, inner, "switch", "-c", "inner")
+	assert.Equal(t, 0, f.count(t, false, ws.ID), "the nested worktree's branch stays")
+}
+
 func TestDeleteKeepingCommitsChecksNestedWorktrees(t *testing.T) {
 	for name, tt := range map[string]struct {
 		arrange func(t *testing.T, inner string)

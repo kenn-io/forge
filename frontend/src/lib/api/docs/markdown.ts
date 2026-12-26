@@ -266,13 +266,13 @@ function assignLinkTargets(body: Element, imageToken: string): void {
   const headings = [...body.querySelectorAll("h1,h2,h3,h4,h5,h6")];
   const taken = new Set(headings.map((heading) => heading.getAttribute("data-heading-id")).filter(Boolean));
   for (const heading of headings) {
+    if (heading.getAttribute("data-heading-id")) continue;
     const visible = heading.cloneNode(true) as Element;
     for (const image of visible.querySelectorAll(`a[data-doc-image-token="${imageToken}"]`)) image.remove();
     const content = visible.textContent ?? "";
     // HTML headings often put their text on its own indented line.
     const text = content.includes("\n") ? content.trim() : content;
     let id = slugger.slug(text);
-    if (heading.getAttribute("data-heading-id")) continue;
     while (taken.has(id)) id = slugger.slug(text);
     taken.add(id);
     heading.setAttribute("data-heading-id", id);

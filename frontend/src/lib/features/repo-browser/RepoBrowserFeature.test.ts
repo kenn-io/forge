@@ -1197,6 +1197,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
         return {
           data: {
             repo,
+            web_url: "https://github.com/acme/widgets",
             ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
             entries: treeEntries,
             truncated: false,

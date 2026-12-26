@@ -1072,16 +1072,28 @@ func TestPublishDatabasePreservesConcurrentCreation(t *testing.T) {
 	assert.Equal(t, "winner", string(got))
 }
 
-func TestOpenRefusesOrphanWAL(t *testing.T) {
+func TestOpenCreatesFreshDatabaseWithOrphanWAL(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "forge.db")
-	require.NoError(t, os.WriteFile(path+"-wal", []byte("old log"), 0o600))
-	_, err := Open(path)
-	require.ErrorContains(t, err, path+"-wal")
-	assert.NoFileExists(t, path)
-	got, err := os.ReadFile(path + "-wal")
-	require.NoError(t, err)
-	assert.Equal(t, "old log", string(got))
+	require := require.New(t)
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.db")
+	raw, err := sql.Open("sqlite", old)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE old_data (id INTEGER)")
+	require.NoError(err)
+	wal, err := os.ReadFile(old + "-wal")
+	require.NoError(err)
+	require.NotEmpty(wal)
+
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(os.WriteFile(path+"-wal", wal, 0o600))
+	d, err := Open(path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(d.Close()) })
+	var count int
+	require.NoError(d.ReadDB().QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name = 'old_data'").Scan(&count))
+	assert.Zero(t, count)
 }
 
 func TestOpenFollowsDatabaseSymlink(t *testing.T) {

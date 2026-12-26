@@ -13,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"go.kenn.io/forge/internal/db/dbupgrade"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // DB holds separate read-write and read-only connections to the SQLite database.
@@ -74,8 +75,9 @@ func Open(path string) (*DB, error) {
 // needs a disk sync. A crash before publication leaves no partial database
 // for the next Open to recover.
 func createDatabaseIfMissing(path string) error {
-	// Leave symlinks (including dangling ones) and SQLite DSNs to SQLite.
-	if path == "" || path == ":memory:" || strings.HasPrefix(path, "file:") || strings.Contains(path, "?") {
+	// SQLite treats everything after '?' as connection options, so a
+	// staging path beneath such a directory wouldn't name our private file.
+	if strings.Contains(path, "?") {
 		return nil
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
@@ -91,15 +93,8 @@ func createDatabaseIfMissing(path string) error {
 	if err != nil {
 		return err
 	}
-	// Only the main file will be linked. Checkpoint explicitly because
-	// SQLite's implicit checkpoint at close can fail silently.
-	var busy, frames, written int
-	err = d.rwQueryRowContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written)
-	if err := errors.Join(err, d.Close()); err != nil {
+	if err := d.Close(); err != nil {
 		return err
-	}
-	if busy != 0 || written != frames {
-		return errors.New("incomplete checkpoint of new database")
 	}
 	f, err := os.OpenFile(tmp, os.O_RDWR, 0)
 	if err != nil {
@@ -113,21 +108,17 @@ func createDatabaseIfMissing(path string) error {
 }
 
 func publishDatabase(tmp, path string) error {
-	// Never pair a new database with another database's recovery log.
-	// A concurrent creator may already have opened its own database.
+	// Let SQLite handle leftover recovery logs with its usual creation path.
 	for _, suffix := range []string{"-wal", "-journal"} {
 		if _, err := os.Lstat(path + suffix); err == nil {
-			if _, err := os.Lstat(path); err == nil {
-				return nil
-			}
-			return fmt.Errorf("cannot create database beside existing %s", path+suffix)
+			return nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	// Link never replaces a concurrent creator's file. If the filesystem
-	// doesn't support links, let SQLite create the database as usual.
-	_ = os.Link(tmp, path)
+	// Preserve a concurrent creator's file. SQLite can create the database
+	// if neither a hard link nor a no-replace rename works.
+	_ = atomicfile.PublishNoReplace(tmp, path)
 	return nil
 }
 

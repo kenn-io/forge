@@ -537,6 +537,10 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	if err != nil {
 		return fmt.Errorf("ensure auth token: %w", err)
 	}
+	mcpReadToken, err := runtimelock.EnsureMCPReadToken(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("ensure MCP read token: %w", err)
+	}
 	var federationCredentials *federationauth.Store
 	var federationEnrollments *federation.Store
 	if !cfg.ExecutionWorker.Enabled {
@@ -611,7 +615,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		return fmt.Errorf("initialize daemon ping: %w", err)
 	}
 	daemonAccess := authapi.DaemonAccessOptions{
-		Token: authToken, RequireAPIAuth: cfg.API.RequireAuth,
+		Token: authToken, MCPReadToken: mcpReadToken, RequireAPIAuth: cfg.API.RequireAuth,
 		ProofHandler:                daemonProofHandler,
 		TailscaleServeEnabled:       cfg.API.TailscaleServe.Enabled,
 		TailscaleServeUsers:         cfg.API.TailscaleServe.AllowedUsers,
@@ -659,7 +663,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 			return fmt.Errorf("parse MCP listener address %s: %w", mcpListenAddr, parseErr)
 		}
 		mcpGuard = mcpapi.MCPHTTPGuardOptions{
-			Bind: bind, Token: authToken, RequireAuth: cfg.API.RequireAuth,
+			Bind: bind, Token: authToken, ReadToken: mcpReadToken, RequireAuth: cfg.API.RequireAuth,
 		}
 	}
 	if mcpLn != nil {

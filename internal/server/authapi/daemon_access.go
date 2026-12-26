@@ -14,6 +14,7 @@ import (
 // DaemonAccessOptions configures startup-bound daemon authentication and proof.
 type DaemonAccessOptions struct {
 	Token                       string
+	MCPReadToken                string
 	RequireAPIAuth              bool
 	ProofHandler                http.Handler
 	TailscaleServeEnabled       bool
@@ -23,6 +24,7 @@ type DaemonAccessOptions struct {
 
 type DaemonRequestPolicy struct {
 	Token                       string
+	MCPReadToken                string
 	RequireAPIAuth              bool
 	proof                       http.Handler
 	tailscaleServeEnabled       bool
@@ -42,6 +44,7 @@ func NewDaemonRequestPolicy(options DaemonAccessOptions) DaemonRequestPolicy {
 	}
 	return DaemonRequestPolicy{
 		Token:                       options.Token,
+		MCPReadToken:                options.MCPReadToken,
 		RequireAPIAuth:              options.RequireAPIAuth,
 		proof:                       options.ProofHandler,
 		tailscaleServeEnabled:       options.TailscaleServeEnabled,

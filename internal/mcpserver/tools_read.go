@@ -109,16 +109,16 @@ type searchItemsOutput struct {
 	Capped  bool           `json:"capped"`
 }
 
-func (s *Server) registerReadTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerReadTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_repos",
 		Description: "List tracked repositories and their sync freshness.",
 	}, wrapTool(s.listRepos))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_activity",
 		Description: "List recent cached activity.",
 	}, wrapTool(s.listActivity))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_search_items",
 		Description: "Search cached PRs and issues by text, including quiet ones. Set semantic to rank by meaning instead, best match first.",
 	}, wrapTool(s.searchItems))

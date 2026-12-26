@@ -25,6 +25,7 @@ type Server struct {
 	kataToolMu               sync.Mutex
 	kataToolEnabled          bool
 	mcp                      *mcp.Server
+	readOnly                 *mcp.Server
 	agentHandoffPollInterval time.Duration
 	diffCacheBytes           int64
 	diffMu                   sync.Mutex
@@ -44,20 +45,35 @@ func New(opts Options) (*Server, error) {
 		agentHandoffPollInterval: agenthandoff.DefaultPollInterval,
 		diffCacheBytes:           diffCacheBytes,
 	}
-	s.mcp = mcp.NewServer(
-		&mcp.Implementation{Name: "kenn-forge", Version: opts.Version},
-		&mcp.ServerOptions{
-			Instructions: serverInstructions,
-			Capabilities: &mcp.ServerCapabilities{
-				Prompts:   &mcp.PromptCapabilities{},
-				Resources: &mcp.ResourceCapabilities{},
-				Tools:     &mcp.ToolCapabilities{},
-			},
-		},
-	)
-	s.mcp.AddReceivingMiddleware(omitErrorStructuredContent, reportIgnoredArguments)
+	s.mcp = newMCP(opts.Version, serverInstructions, &mcp.ServerCapabilities{
+		Prompts:   &mcp.PromptCapabilities{},
+		Resources: &mcp.ResourceCapabilities{},
+		Tools:     &mcp.ToolCapabilities{},
+	})
 	s.registerTools()
+	s.readOnly = newMCP(opts.Version, readInstructions, &mcp.ServerCapabilities{
+		Tools: &mcp.ToolCapabilities{},
+	})
+	s.registerProviderReadTools(s.readOnly)
+	s.registerDiffSummaryTool(s.readOnly)
 	return s, nil
+}
+
+func newMCP(version, instructions string, capabilities *mcp.ServerCapabilities) *mcp.Server {
+	server := mcp.NewServer(
+		&mcp.Implementation{Name: "kenn-forge", Version: version},
+		&mcp.ServerOptions{Instructions: instructions, Capabilities: capabilities},
+	)
+	server.AddReceivingMiddleware(omitErrorStructuredContent, reportIgnoredArguments)
+	return server
+}
+
+type readOnlyKey struct{}
+
+// WithReadOnly limits an MCP request to the tools that read cached pull
+// requests and issues. The guard that accepts a read-only credential sets it.
+func WithReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyKey{}, true)
 }
 
 // omitErrorStructuredContent drops the zero-valued output the SDK attaches
@@ -75,11 +91,8 @@ func omitErrorStructuredContent(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 func (s *Server) registerTools() {
-	s.registerReadTools()
-	s.registerCandidateTools()
-	s.registerItemTools()
+	s.registerProviderReadTools(s.mcp)
 	s.registerDiffTools()
-	s.registerStackTools()
 	s.registerWorklistTools()
 	s.registerAgentTools()
 	s.registerWorkspaceTargetTools()
@@ -87,6 +100,16 @@ func (s *Server) registerTools() {
 	s.registerGuidance()
 	s.registerAppTools()
 	s.registerMediaTools()
+}
+
+// registerProviderReadTools adds the tools that also serve read-only clients.
+// They must not change provider, worklist or workspace state, or act on agents.
+// Forge may still fill its own cache to answer them.
+func (s *Server) registerProviderReadTools(server *mcp.Server) {
+	s.registerReadTools(server)
+	s.registerCandidateTools(server)
+	s.registerItemTools(server)
+	s.registerStackTools(server)
 }
 
 // HTTPHandler serves the single stateless Streamable HTTP MCP endpoint.
@@ -106,7 +129,12 @@ func (s *Server) TailnetHTTPHandler() http.Handler {
 
 func (s *Server) httpHandler(options *mcp.StreamableHTTPOptions) http.Handler {
 	stream := mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return s.mcp },
+		func(r *http.Request) *mcp.Server {
+			if r.Context().Value(readOnlyKey{}) != nil {
+				return s.readOnly
+			}
+			return s.mcp
+		},
 		options,
 	)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

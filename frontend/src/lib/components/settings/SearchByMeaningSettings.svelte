@@ -185,7 +185,7 @@
       {@render row(rowState)}
     {/if}
     {#if status?.state === "unavailable"}
-      <p class="error">{status.error ?? "Search by meaning's model is missing or damaged."}</p>
+      <p class="note">{status.error ?? "Search by meaning's model is missing or damaged."}</p>
     {:else if status?.state === "failed" && status.error}
       <p class="error" role="alert">{status.error}</p>
     {/if}

@@ -127,6 +127,30 @@ describe("palette command dispatch", () => {
     await vi.waitFor(() => expect(paletteDialogEl()).toBeNull());
   });
 
+  it("fits a meaning search on a phone", async () => {
+    await page.viewport(390, 800);
+    const noMeaning: MockRouteOverride = (req) =>
+      req.url.searchParams.has("semantic")
+        ? jsonResponse(
+            {
+              code: "serviceUnavailable",
+              detail: "The search by meaning model was missing, so Forge is downloading it again.",
+              details: { reason: "semanticSearchUnavailable" },
+            },
+            503,
+          )
+        : null;
+    mounted = await mountBrowserApp("/pulls", { overrides: [noMeaning] });
+    pressKey("k", { meta: true });
+    await waitForPaletteOpenAndFocused();
+    await page.getByRole("radio", { name: "Meaning" }).click();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill("browser regression");
+    await expect.element(page.getByText(/downloading it again/)).toBeVisible();
+
+    const palette = document.querySelector<HTMLElement>(".palette")!;
+    expect(palette.scrollWidth).toBeLessThanOrEqual(palette.clientWidth);
+  });
+
   it("'>' filters to commands; running Open settings navigates", async () => {
     mounted = await mountBrowserApp("/pulls");
     // Wait until the PR list has populated from the mock fixtures.

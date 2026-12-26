@@ -78,4 +78,14 @@ describe("SearchByMeaningSettings Turn off layout (browser)", () => {
 
     expect(tryAgain.getBoundingClientRect().top).toBeCloseTo(button.getBoundingClientRect().top, 0);
   });
+
+  it("doesn't show a missing model's progress as an error", async () => {
+    const message = "The search by meaning model was missing, so Forge is downloading it again.";
+    await renderState({ state: "unavailable", repairable: true, error: message });
+    const muted = document.body.appendChild(document.createElement("span"));
+    muted.style.color = "var(--text-muted)";
+
+    expect(getComputedStyle(page.getByText(message).element()).color).toBe(getComputedStyle(muted).color);
+    muted.remove();
+  });
 });

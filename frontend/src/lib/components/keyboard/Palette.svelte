@@ -1556,6 +1556,7 @@
   .palette {
     height: min(480px, calc(100vh - 64px));
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 

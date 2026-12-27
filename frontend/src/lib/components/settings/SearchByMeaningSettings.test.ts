@@ -152,7 +152,7 @@ describe("SearchByMeaningSettings", () => {
 
   it.each([
     ["on", status({ state: "on" })],
-    ["a model that couldn't start", status({ state: "unavailable" })],
+    ["a model that couldn't start", status({ state: "unavailable", error: "Search by meaning couldn't start." })],
     ["a repair that failed", status({ state: "failed", repairable: true, error: "Couldn't turn on." })],
   ])("offers Turn off for %s", async (_name, current) => {
     vi.useFakeTimers();
@@ -268,15 +268,6 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toBe(finished);
   });
 
-  it("says when search by meaning couldn't start", async () => {
-    const error = "Search by meaning couldn't start.";
-    stubStatus([status({ state: "unavailable", error })]);
-    renderSettings();
-
-    expect(await screen.findByText(error)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-  });
-
   it("shows changes from another tab or the command when Settings regains focus", async () => {
     stubStatus([status({ state: "off" }), status({ state: "on" })]);
     renderSettings();
@@ -286,11 +277,15 @@ describe("SearchByMeaningSettings", () => {
   });
 
   it("reloads after a restart from another section", async () => {
-    const reads = [status({ state: "unavailable" }), status({ state: "on" })];
+    const reads = [
+      status({ state: "unavailable", error: "Search by meaning couldn't start." }),
+      status({ state: "on" }),
+    ];
     vi.stubGlobal("fetch", async () => Response.json(reads.length > 1 ? reads.shift()! : reads[0]!));
     const view = renderWithAppRuntime(SearchByMeaningSettings, { restarting: false });
 
-    expect(await screen.findByRole("button", { name: "Turn off" })).toBeTruthy();
+    expect(await screen.findByText("Search by meaning couldn't start.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
     for (const restarting of [true, false]) {
       await view.rerender({ component: SearchByMeaningSettings, componentProps: { restarting } });
     }

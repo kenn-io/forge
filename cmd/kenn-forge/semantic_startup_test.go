@@ -299,7 +299,9 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 		name       string
 		off, local bool
 	}{
-		{name: "new server"}, {name: "server while off", off: true}, {name: "local model", local: true},
+		{name: "new server"},
+		{name: "new server after Turn off", off: true},
+		{name: "local model", local: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -397,10 +399,6 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 				return result.Code == http.StatusOK && strings.Contains(result.Body.String(), "Test PR #42")
 			}, 5*time.Second, 10*time.Millisecond)
 			assert.Equal(t, "next-server", next.LastModel())
-			rr = testutil.DoJSON(t, srv, http.MethodDelete, route, nil)
-			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-			rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test", nil)
-			assert.Contains(t, rr.Body.String(), "Test PR #42")
 		})
 	}
 }

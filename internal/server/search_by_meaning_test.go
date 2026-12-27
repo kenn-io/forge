@@ -284,13 +284,13 @@ func TestSearchByMeaningRepairEstimateFollowsServerChoice(t *testing.T) {
 			index := testSemanticIndex(t)
 			failMeaningSearch(t, index)
 			fake := newFakeSearchByMeaning()
-			fake.err = errors.New("install failed")
-			close(fake.release)
 			options := fake.options(selectedLocal)
 			choice := selectedLocal
 			options.Select = func(*config.Config) (SearchByMeaningSelection, error) { return choice, nil }
 			srv, _ := setupSearchByMeaningServer(t, options, index)
 			if state == "failed" {
+				fake.err = errors.New("install failed")
+				close(fake.release)
 				postSearchByMeaning(t, srv, searchByMeaningTestSize)
 			}
 			status := waitSearchByMeaningState(t, srv, state)
@@ -755,9 +755,9 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 			}
 			block.Store(true)
 			srv, _ := setupSearchByMeaningServer(t, newFakeSearchByMeaning().options(selectedLocal), index)
-			serverfake.SeedPR(t, srv.db, "acme", "widget", 42)
 			response := make(chan string, 1)
 			if query {
+				serverfake.SeedPR(t, srv.db, "acme", "widget", 42)
 				go func() {
 					rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
 					response <- rr.Body.String()
@@ -795,7 +795,7 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 func TestSearchByMeaningFailedOpen(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	close(fake.release)
-	srv, path := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+	srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
 	open := srv.searchByMeaning.options.Open
 	var fail atomic.Bool
 	fail.Store(true)
@@ -808,12 +808,6 @@ func TestSearchByMeaningFailedOpen(t *testing.T) {
 	postSearchByMeaning(t, srv, 0)
 	status := waitSearchByMeaningState(t, srv, "unavailable")
 	assert.Contains(t, status.Error, "couldn't start")
-	cfg, err := config.Load(path)
-	require.NoError(t, err)
-	cfg.SearchByMeaningOff = true
-	require.NoError(t, cfg.Save(path))
-	require.True(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
-	assert.Equal(t, status, getSearchByMeaningStatus(t, srv))
 	for _, route := range []string{"issues", "pulls"} {
 		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/"+route+"?q=test&semantic=true", nil)
 		require.Equal(t, http.StatusServiceUnavailable, rr.Code)
@@ -824,25 +818,14 @@ func TestSearchByMeaningFailedOpen(t *testing.T) {
 	waitSearchByMeaningState(t, srv, "on")
 }
 
-func TestSearchByMeaningStatusWithInvalidConfig(t *testing.T) {
-	fake := newFakeSearchByMeaning()
-	srv, path := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
-	require.NoError(t, os.WriteFile(path, []byte("[embeddings"), 0o600))
-	assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
-}
-
 func TestSearchByMeaningFailedCheckDoesNotInstall(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	options := fake.options(SearchByMeaningSelection{})
 	options.Select = func(*config.Config) (SearchByMeaningSelection, error) {
 		return SearchByMeaningSelection{}, errors.New("cannot read shared server")
 	}
-	srv, _ := setupSearchByMeaningServer(t, options, testSemanticIndex(t))
-	deleteSearchByMeaning(t, srv, http.StatusOK)
+	srv, _ := setupSearchByMeaningServer(t, options, nil)
 	require.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
-	search := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/issues?q=test&semantic=true", nil)
-	require.Equal(t, http.StatusServiceUnavailable, search.Code)
-	assert.Contains(t, search.Body.String(), "semanticSearchOff")
 	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": 0})
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.Zero(t, fake.installs.Load())

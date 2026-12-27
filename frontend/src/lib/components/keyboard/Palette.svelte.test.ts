@@ -571,30 +571,34 @@ describe("Palette", () => {
   });
 
   it.each([
-    ["flaky ci", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
-    ["flaky ci", [], "No pull requests or issues match these keywords."],
-    ["pr:flaky ci", [], "No pull requests match these keywords."],
-    ["issue:flaky ci", [], "No issues match these keywords."],
-  ])("Meaning mode searches %s by keyword and says why while the model is missing", async (typed, pulls, outcome) => {
+    ["off", "flaky ci", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
+    ["unavailable", "flaky ci", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
+    ["unavailable", "flaky ci", [], "No pull requests or issues match these keywords."],
+    ["unavailable", "pr:flaky ci", [], "No pull requests match these keywords."],
+    ["unavailable", "issue:flaky ci", [], "No issues match these keywords."],
+  ])("Meaning mode is %s: searches %s by keyword and says why", async (state, typed, pulls, outcome) => {
     registerScopedActions("test", [action("test.flaky-ci", "Flaky CI command")]);
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const detail = "Search by meaning needs Ollama running with the nomic-embed-text model.";
-    const missing = new GeneratedProblemResponse(
+    const off = state === "off";
+    const detail = off
+      ? "Search by meaning is off. Turn it on in Settings."
+      : "Search by meaning needs Ollama running with the nomic-embed-text model.";
+    const problem = new GeneratedProblemResponse(
       {
         status: 503,
         code: "serviceUnavailable",
         title: "Service Unavailable",
         detail,
-        details: { reason: "semanticSearchUnavailable" },
+        details: { reason: off ? "semanticSearchOff" : "semanticSearchUnavailable" },
       },
       new Response(null, { status: 503 }),
     );
     const listPulls = vi.fn(async (params?: { semantic?: boolean }) => {
-      if (params?.semantic) throw missing;
+      if (params?.semantic) throw problem;
       return pulls;
     });
     const listIssues = vi.fn(async (params?: { semantic?: boolean }) => {
-      if (params?.semantic) throw missing;
+      if (params?.semantic) throw problem;
       return [];
     });
     const client = makeGeneratedClient({ PullRequestsService: { listPulls }, IssuesService: { listIssues } });
@@ -609,57 +613,29 @@ describe("Palette", () => {
     });
 
     const list = screen.getByRole("listbox", { name: "Search results" });
-    const notice = await within(list).findByText(`${detail} ${outcome}`);
-    expect(announcer.textContent).toBe(`${detail} ${outcome}`);
+    const message = `${off ? "Search by meaning is off." : detail} ${outcome}`;
+    const notice = off
+      ? await within(list).findByRole("button", { name: "Set up" })
+      : await within(list).findByText(message);
+    expect(announcer.textContent).toBe(message);
     expect(list.contains(announcer)).toBe(false);
     expect(typed.startsWith("issue:") ? listIssues : listPulls).toHaveBeenLastCalledWith(
       { q: "flaky ci", state: "all", limit: 10 },
       { signal: expect.any(AbortSignal) },
     );
     expect(screen.queryByText("No results")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
     for (const pull of pulls) {
       const row = within(list).getByText(pull.Title);
       expect(notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
-  });
-
-  it("Meaning mode searches by keyword and offers Set up when search by meaning is off", async () => {
-    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const off = new GeneratedProblemResponse(
-      {
-        status: 503,
-        code: "serviceUnavailable",
-        title: "Service Unavailable",
-        detail: "Search by meaning is off. Turn it on in Settings.",
-        details: { reason: "semanticSearchOff" },
-      },
-      new Response(null, { status: 503 }),
-    );
-    const pull = { ...mockPullFixture(42), Title: "Flaky CI on retries" };
-    const listPulls = vi.fn(async (params?: { semantic?: boolean }) => {
-      if (params?.semantic) throw off;
-      return [pull];
-    });
-    const listIssues = vi.fn(async (params?: { semantic?: boolean }) => {
-      if (params?.semantic) throw off;
-      return [];
-    });
-    const client = makeGeneratedClient({ PullRequestsService: { listPulls }, IssuesService: { listIssues } });
-    const { rerender } = render(Palette, { props: { client } });
-    openPalette();
-    await rerender({ client });
-    const input = screen.getByRole("textbox", { name: "Search command palette" });
-    await fireEvent.input(input, { target: { value: "flaky ci" } });
-
-    const setUp = await screen.findByRole("button", { name: "Set up" });
-    expect(screen.getByRole("status").textContent).toBe("Search by meaning is off. Showing keyword results.");
-    expect(screen.queryByText("Search by meaning is off. Turn it on in Settings.")).toBeNull();
-    const row = within(screen.getByRole("listbox", { name: "Search results" })).getByText(pull.Title);
-    expect(setUp.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await fireEvent.click(setUp);
-    expect(window.location.pathname + window.location.search).toBe("/settings?section=settings-search-by-meaning");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+    if (off) {
+      expect(screen.queryByText(detail)).toBeNull();
+      await fireEvent.click(notice);
+      expect(window.location.pathname + window.location.search).toBe("/settings?section=settings-search-by-meaning");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+    } else {
+      expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    }
   });
 
   it("searches unloaded PRs and issues on the server for short Meaning queries", async () => {

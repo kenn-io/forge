@@ -436,13 +436,20 @@ func submoduleLocalOnlyCommits(ctx context.Context, subGitDir string) ([]string,
 	return shas, nil
 }
 
+// submoduleGitOutput runs Git in a submodule's Git directory. Git 2.54 and older
+// enter the checkout named in core.worktree even with --bare, and fail when it
+// is gone. An explicit work tree replaces it.
+func submoduleGitOutput(ctx context.Context, gitDir string, args ...string) ([]byte, error) {
+	return worktreegit.Output(ctx, gitDir, append([]string{"--git-dir=" + gitDir, "--work-tree=" + gitDir}, args...)...)
+}
+
 func submoduleRevList(ctx context.Context, subGitDir string, tips, excludes []string) ([]string, error) {
-	args := make([]string, 0, 4+len(tips)+len(excludes))
-	args = append(args, "--bare", "--git-dir="+subGitDir, "rev-list")
+	args := make([]string, 0, 2+len(tips)+len(excludes))
+	args = append(args, "rev-list")
 	args = append(args, tips...)
 	args = append(args, "--not")
 	args = append(args, excludes...)
-	out, err := worktreegit.Output(ctx, subGitDir, args...)
+	out, err := submoduleGitOutput(ctx, subGitDir, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +533,7 @@ func parseFetchHeadLine(line string) (oid, source string, ok bool) {
 // bareGitRemoteURLs returns the normalized addresses subGitDir's remotes fetch
 // from, after any url.<base>.insteadOf rewrite, as FETCH_HEAD records them.
 func bareGitRemoteURLs(ctx context.Context, subGitDir string) (map[string]struct{}, error) {
-	out, err := worktreegit.Output(ctx, subGitDir, "--bare", "--git-dir="+subGitDir, "remote", "-v")
+	out, err := submoduleGitOutput(ctx, subGitDir, "remote", "-v")
 	if err != nil {
 		return nil, err
 	}
@@ -579,10 +586,7 @@ func submoduleStashCommits(ctx context.Context, subGitDir string) ([]string, err
 	if !hasStash {
 		return nil, nil
 	}
-	out, err := worktreegit.Output(
-		ctx, subGitDir, "--bare", "--git-dir="+subGitDir,
-		"rev-list", "--walk-reflogs", "--no-walk", "refs/stash",
-	)
+	out, err := submoduleGitOutput(ctx, subGitDir, "rev-list", "--walk-reflogs", "--no-walk", "refs/stash")
 	if err != nil {
 		return nil, fmt.Errorf("list submodule stashes: %w", err)
 	}
@@ -654,10 +658,7 @@ func gitmodulesPaths(ctx context.Context, workDir, gitmodulesPath string) ([]str
 }
 
 func bareGitRefSHA(ctx context.Context, gitDir, ref string) (string, bool, error) {
-	out, err := worktreegit.Output(
-		ctx, gitDir, "--bare", "--git-dir="+gitDir,
-		"rev-parse", "--verify", "--quiet", ref+"^{commit}",
-	)
+	out, err := submoduleGitOutput(ctx, gitDir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err == nil {
 		return strings.TrimSpace(string(out)), true, nil
 	}
@@ -668,10 +669,7 @@ func bareGitRefSHA(ctx context.Context, gitDir, ref string) (string, bool, error
 }
 
 func bareGitSymbolicRefExists(ctx context.Context, gitDir, ref string) (bool, error) {
-	_, err := worktreegit.Output(
-		ctx, gitDir, "--bare", "--git-dir="+gitDir,
-		"symbolic-ref", "--quiet", ref,
-	)
+	_, err := submoduleGitOutput(ctx, gitDir, "symbolic-ref", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}
@@ -682,10 +680,7 @@ func bareGitSymbolicRefExists(ctx context.Context, gitDir, ref string) (bool, er
 }
 
 func bareGitBranches(ctx context.Context, gitDir string) (map[string]string, error) {
-	out, err := worktreegit.Output(
-		ctx, gitDir, "--bare", "--git-dir="+gitDir,
-		"for-each-ref", "--format=%(objectname) %(refname)", "refs/heads",
-	)
+	out, err := submoduleGitOutput(ctx, gitDir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
 	if err != nil {
 		return nil, err
 	}

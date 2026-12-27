@@ -17,19 +17,19 @@ const (
 	SemanticSearchUnavailableReason = "semanticSearchUnavailable"
 )
 
-// SemanticSearchAvailable validates a list request that ranks by meaning: it
-// needs q and an embedding index on this node.
-func SemanticSearchAvailable(q string, indexed, failed bool) error {
+// SemanticSearchIndex validates the query and returns the index to rank with.
+func SemanticSearchIndex(q string, live *semantic.Live) (*semantic.Indexer, error) {
 	if strings.TrimSpace(q) == "" {
-		return Validation("query.q", "semantic ranking requires q")
+		return nil, Validation("query.q", "semantic ranking requires q")
 	}
+	index, failed := live.Current()
 	if failed {
-		return NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, SemanticSearchStartFailure, map[string]any{"reason": SemanticSearchUnavailableReason})
+		return nil, NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, SemanticSearchStartFailure, map[string]any{"reason": SemanticSearchUnavailableReason})
 	}
-	if !indexed {
-		return semanticSearchOff()
+	if index == nil {
+		return nil, semanticSearchOff()
 	}
-	return nil
+	return index, nil
 }
 
 // SemanticSearchFailed reports a ranking failure, such as an unreachable

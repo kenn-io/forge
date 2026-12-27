@@ -292,8 +292,8 @@ func issueResponseIdentity(row IssueResponse) providerplane.ItemIdentity {
 func (s *Handler) listIssuesByMeaning(
 	ctx context.Context, input *listIssuesInput, items []db.RepoItemNumber,
 ) (*listIssuesOutput, error) {
-	index, failed := s.semantic.Current()
-	if err := httpapi.SemanticSearchAvailable(input.Q, index != nil, failed); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input

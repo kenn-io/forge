@@ -510,8 +510,8 @@ func (item ItemIdentity) routeInput() *repoNumberInput {
 func (s *Handler) listPullsByMeaning(
 	ctx context.Context, input *listPullsInput, items []db.RepoItemNumber,
 ) (*listPullsOutput, error) {
-	index, failed := s.semantic.Current()
-	if err := httpapi.SemanticSearchAvailable(input.Q, index != nil, failed); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input

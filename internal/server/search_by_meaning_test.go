@@ -766,7 +766,7 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
-				t.Fatal("embedding did not start")
+				require.FailNow(t, "embedding did not start")
 			}
 			done := make(chan error, 1)
 			go func() { _, err := srv.turnOffSearchByMeaning(t.Context(), nil); done <- err }()
@@ -775,7 +775,7 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 				require.NoError(t, err)
 			case <-time.After(5 * time.Second):
 				close(release)
-				t.Fatal("Turn off waited for embedding")
+				require.FailNow(t, "Turn off waited for embedding")
 			}
 			if query {
 				close(release)
@@ -784,7 +784,7 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 				select {
 				case <-canceled:
 				default:
-					t.Error("indexing was not canceled")
+					assert.Fail(t, "indexing was not canceled")
 				}
 				assert.Empty(t, endpoint.Inputs())
 			}

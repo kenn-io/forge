@@ -4,8 +4,22 @@
 # See README.md for wiring the daemon and browser to it.
 name: kenn-forge-observability
 services:
+  # Runs as root because new and older volumes belong to root.
+  volume-owner:
+    image: grafana/otel-lgtm:0.39.0
+    user: root
+    network_mode: none
+    command: chown -R 10001:0 /data /var/tempo
+    volumes:
+      - lgtm-data:/data
+      - tempo-data:/var/tempo
   lgtm:
     image: grafana/otel-lgtm:0.39.0
+    # The image supports any UID, but its files need group 0.
+    user: "10001:0"
+    depends_on:
+      volume-owner:
+        condition: service_completed_successfully
     environment:
       # Keep one week of every signal, then drop it.
       PROMETHEUS_EXTRA_ARGS: --storage.tsdb.retention.time=7d
@@ -18,6 +32,9 @@ services:
       - "127.0.0.1:4318:4318" # OTLP HTTP
     volumes:
       - lgtm-data:/data
+      # Tempo keeps recent traces and work state here, outside /data.
+      - tempo-data:/var/tempo
     restart: unless-stopped
 volumes:
   lgtm-data:
+  tempo-data:

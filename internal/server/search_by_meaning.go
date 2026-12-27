@@ -150,10 +150,8 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) SearchByMeaningStatu
 			return status
 		}
 	}
-	if s.cfgPath != "" {
-		if choice, err := s.searchByMeaningChoice(); err == nil {
-			selection = choice
-		}
+	if choice, err := s.searchByMeaningChoice(); err == nil {
+		selection = choice
 	}
 	if selection.Selected && !selection.Local {
 		return status

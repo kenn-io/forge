@@ -26,7 +26,7 @@ semantic ranking of the pull request and issue lists.
 - On Intel Macs, `nomic-embed-text` at Ollama's default address counts as local,
   so discovery can explain when Ollama cannot serve it
   (`cmd/kenn-forge/embeddings_cli.go::localEmbeddingDeps.useOllama`).
-- Built-in setup shares consent across apps; Ollama and saved config do not record it. An unconfigured provider owner reads that choice at launch and on Turn on (`cmd/kenn-forge/semantic.go`). Launch saves no recipe. A shared server that lists `kenn-forge` comes before that choice.
+- Built-in setup shares consent across Kenn apps; Ollama and saved config do not record it. An unconfigured provider owner reads that choice at launch and on Turn on (`cmd/kenn-forge/semantic.go`). Launch saves no recipe. A shared server that lists `kenn-forge` comes before that choice.
 - Only the provider owner builds an index; spokes forward list requests with
   `semantic` to the hub like any other list request (`cmd/kenn-forge/main.go`).
 - Semantic search is a ranking mode of the existing list routes and
@@ -95,9 +95,6 @@ semantic ranking of the pull request and issue lists.
   stops indexing and waits only for SQLite readers. A search still embedding
   its query can fail when it reaches the closed index
   (`internal/semantic/live.go::Live.Replace`).
-- `kenn-forge embeddings local` posts Turn on to a running Forge even when the
-  settings on disk already match, because the running index may use another
-  server (`cmd/kenn-forge/embeddings_cli.go::turnOnEmbeddings`).
 - `kenn-forge embeddings local` asks for consent only with
   `--embedding-server`, which can send text off the computer
   (`cmd/kenn-forge/embeddings_cli.go`).

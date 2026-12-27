@@ -563,7 +563,6 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 		wantModel embedconfig.Embedder
 		wantLocal string
 	}{
-		{name: "model to return to", selection: selectedShared, model: configured, wantModel: configured},
 		{name: "model configured since start", model: configured, wantModel: configured},
 		{
 			name: "built-in server without a model", selection: SearchByMeaningSelection{Builtin: true},

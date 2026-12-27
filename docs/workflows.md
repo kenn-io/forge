@@ -68,6 +68,7 @@ The same keys work in **Activity**, **PRs**, and **Issues**:
 | `↓` / `↑` | Same as `j` / `k` | Scroll |
 | `l` | Move to the detail, or back to the comment you left | |
 | `h` | | Move to the list |
+| `c` | | Copy the comment you are on |
 | `m` | Merge the open pull request | Merge the open pull request |
 | `Escape` | Close the detail | Close the detail |
 

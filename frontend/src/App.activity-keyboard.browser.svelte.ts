@@ -519,6 +519,27 @@ describe.each([
     await vi.waitFor(() => expect(selectedRow()).toBe(1));
   });
 
+  it("copies the comment the keyboard is on, or the reply inside it", async () => {
+    const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await open();
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-comment]").length).toBe(3), WAIT);
+    await userEvent.keyboard("l");
+    await vi.waitFor(() => expect(focusedLabel()).toBe(conversation));
+    expect(pressKey("c").defaultPrevented).toBe(false);
+
+    for (let i = 0; i < 3; i++) {
+      await userEvent.keyboard("jc");
+      const id = focusedComment();
+      await vi.waitFor(() => expect(copied).toHaveBeenCalledTimes(i + 1));
+      expect(copied.mock.lastCall?.[0]).toMatch(new RegExp(`^Discussion ${id}\\n`));
+      const button = document.activeElement!.querySelector(".copy-comment")!;
+      await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe("Copied"));
+      expect(getComputedStyle(button.closest(".kit-card__actions, .thread-reply-actions")!).pointerEvents).toBe("auto");
+    }
+    copied.mockRestore();
+  });
+
   it("continues from the item Escape closed", async () => {
     await open();
     await userEvent.keyboard("j");
@@ -541,7 +562,7 @@ describe.each([
 
   it("does nothing with the keys turned off in Settings", async () => {
     mounted = await mountBrowserApp("/settings?section=settings-keyboard");
-    const toggle = page.getByRole("switch", { name: "Browse and merge with j, k, h, l, m, and arrow keys" });
+    const toggle = page.getByRole("switch", { name: "Browse, copy, and merge with j, k, h, l, c, m, and arrow keys" });
     await expect.element(toggle).toBeChecked();
     await toggle.click();
     await expect.element(toggle).not.toBeChecked();

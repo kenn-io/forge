@@ -41,5 +41,6 @@ export function writeNewIssueDraft(ref: ProviderRouteRef, value: NewIssueDraft):
 export function discardSentIssueDraft(ref: ProviderRouteRef, sent: NewIssueDraft): void {
   const draft = key(ref);
   const kept = draft && drafts.get(draft);
-  if (kept && kept.title === sent.title && kept.body === sent.body) drafts.discard(draft);
+  // Unlike discard, send keeps what another tab saved while storage refused this tab's text.
+  if (kept && kept.title === sent.title && kept.body === sent.body) void drafts.send(draft, () => undefined);
 }

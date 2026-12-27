@@ -1487,11 +1487,23 @@ describe("RepoSummaryPage", () => {
       window.dispatchEvent(new StorageEvent("storage"));
     }
 
-    it("keeps a newer draft that another tab wrote while the request was running", async () => {
+    it.each([
+      { sent: "saved", storageFull: false },
+      { sent: "only in memory", storageFull: true },
+    ])("keeps a newer draft from another tab when the one sent was $sent", async ({ storageFull }) => {
       const creation = Promise.withResolvers<{ data: { Number: number }; error: undefined }>();
       mockPost.mockReturnValueOnce(creation.promise);
       const page = await openNewIssue(42);
-      await writeIssue();
+      await fireEvent.input(issueTitle(), { target: { value: "Half a title" } });
+      const setItem = vi.spyOn(Storage.prototype, "setItem");
+      if (storageFull) {
+        setItem.mockImplementation(() => {
+          throw new DOMException("full", "QuotaExceededError");
+        });
+      }
+      await fireEvent.input(issueBody(), { target: { value: "Half a body" } });
+      expect(Object.values(localStorage).join().includes("Half a body")).toBe(!storageFull);
+      setItem.mockRestore();
       await fireEvent.submit(createButton());
       await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
       saveInAnotherTab({ title: "Next issue", body: "Next body" });

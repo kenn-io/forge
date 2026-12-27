@@ -1060,7 +1060,7 @@ func installCredentialCapturingGit(t *testing.T, dir string) string {
 	require.NoError(t, os.MkdirAll(gitWrapperDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(gitWrapperDir, "git"), []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 out="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 helper=""
 i=0
@@ -1074,7 +1074,7 @@ while [ "$i" -lt "$count" ]; do
 	i=$((i + 1))
 done
 if [ -n "$helper" ]; then
-	run_credential_helper "$helper" get >> "$out"
+	ask_credential_helper "$helper" get >> "$out"
 	echo "---" >> "$out"
 fi
 exec "$KENN_FORGE_TEST_REAL_GIT" "$@"

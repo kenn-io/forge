@@ -36,7 +36,7 @@ binary.
 </p>
 
 Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
-[user documentation](docs/index.md) for setup and workflows.
+[user documentation](https://github.com/kenn-io/forge/blob/main/docs/index.md) for setup and workflows.
 
 ## What you can do
 
@@ -80,7 +80,7 @@ include a `SHA256SUMS` file.
 | Android | Universal | `forge_<version>_android.apk` |
 
 For Windows archive upgrades, follow the
-[upgrade steps](docs/quickstart.md#install-a-release). For a first installation
+[upgrade steps](https://github.com/kenn-io/forge/blob/main/docs/quickstart.md#install-a-release). For a first installation
 from an archive on Windows, or an archive installation on Linux or macOS,
 extract the archive and move `kenn-forge` or `kenn-forge.exe` to a directory on
 your `PATH`.
@@ -127,11 +127,11 @@ Connect GitHub, GitLab, Forgejo, or Gitea accounts from first-run setup or
 **Settings → Accounts**, and select repositories in **Settings → Repositories**.
 GitLab, Forgejo, and Gitea hosts also reuse an authenticated `glab` or `fj`
 session. Configure explicit credentials through environment variables or
-`~/.kenn/forge/config.toml`; see [Configuration](docs/configuration.md).
+`~/.kenn/forge/config.toml`; see [Configuration](https://github.com/kenn-io/forge/blob/main/docs/configuration.md).
 
-For Docker or Umbrel, use the [local image and startup settings](docs/configuration.md#container-startup).
+For Docker or Umbrel, use the [local image and startup settings](https://github.com/kenn-io/forge/blob/main/docs/configuration.md#container-startup).
 
-Local workspaces require Git and tmux (or [Rex](docs/configuration.md#rex-workspaces))
+Local workspaces require Git and tmux (or [Rex](https://github.com/kenn-io/forge/blob/main/docs/configuration.md#rex-workspaces))
 on a Unix-like host. The Windows release supports the dashboard and provider
 actions. Use WSL or a remote Unix-like kenn-forge host when you need workspace
 sessions.
@@ -141,30 +141,30 @@ sessions.
 A `gh` symlink to `kenn-forge` (or `kenn-forge gh ...`) is an opt-in stand-in
 for `gh` that answers piped `gh pr list`, `gh pr view <number>`, and `gh issue
 view <number>` JSON queries from synced Forge data and passes everything else
-to the real `gh`. See the [GitHub CLI shim guide](docs/gh-shim.md) for setup,
+to the real `gh`. See the [GitHub CLI shim guide](https://github.com/kenn-io/forge/blob/main/docs/gh-shim.md) for setup,
 supported queries, and debug logging.
 
 ## Documentation
 
-- [Quick Start](docs/quickstart.md)
-- [Workflows](docs/workflows.md)
-- [Devboxes](docs/devboxes.md)
-- [Federated fleet](docs/federated-fleet.md)
-- [Integrations](docs/integrations.md)
-- [Configuration](docs/configuration.md)
-- [Commands](docs/commands.md)
-- [MCP companion](docs/kenn-forge-mcp.md)
-- [GitHub CLI shim](docs/gh-shim.md)
-- [Changelog](docs/changelog.md)
-- [Troubleshooting](docs/troubleshooting.md)
+- [Quick Start](https://github.com/kenn-io/forge/blob/main/docs/quickstart.md)
+- [Workflows](https://github.com/kenn-io/forge/blob/main/docs/workflows.md)
+- [Devboxes](https://github.com/kenn-io/forge/blob/main/docs/devboxes.md)
+- [Federated fleet](https://github.com/kenn-io/forge/blob/main/docs/federated-fleet.md)
+- [Integrations](https://github.com/kenn-io/forge/blob/main/docs/integrations.md)
+- [Configuration](https://github.com/kenn-io/forge/blob/main/docs/configuration.md)
+- [Commands](https://github.com/kenn-io/forge/blob/main/docs/commands.md)
+- [MCP companion](https://github.com/kenn-io/forge/blob/main/docs/kenn-forge-mcp.md)
+- [GitHub CLI shim](https://github.com/kenn-io/forge/blob/main/docs/gh-shim.md)
+- [Changelog](https://github.com/kenn-io/forge/blob/main/docs/changelog.md)
+- [Troubleshooting](https://github.com/kenn-io/forge/blob/main/docs/troubleshooting.md)
 
-kenn-forge is licensed under the [MIT License](LICENSE). Copyright (c) 2026
-[Kenn Software, Inc.](https://kenn.io). See [NOTICE](NOTICE) for earlier
+kenn-forge is licensed under the [MIT License](https://github.com/kenn-io/forge/blob/main/LICENSE). Copyright (c) 2026
+[Kenn Software, Inc.](https://kenn.io). See [NOTICE](https://github.com/kenn-io/forge/blob/main/NOTICE) for earlier
 contributor attribution.
 
 ## Contributing
 
 We welcome bug reports and feature requests from everyone. To protect our users'
 security, we accept pull requests only from trusted collaborators, so please do
-not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+not send unsolicited ones. See [CONTRIBUTING.md](https://github.com/kenn-io/forge/blob/main/CONTRIBUTING.md) for how to
 report a problem, request a feature, or become a collaborator.

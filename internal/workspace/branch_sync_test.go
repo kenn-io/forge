@@ -702,7 +702,7 @@ func TestPushWorktreeBranchUsesAuthenticatedRunnerAndMutationAuth(t *testing.T) 
 	capturePath := filepath.Join(fakeDir, "credentials.txt")
 	require.NoError(gitfixture.WriteExecutable(filepath.Join(fakeDir, "git"), []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 real="${KENN_FORGE_TEST_REAL_GIT:?}"
 capture="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 op="${1:-}"
@@ -726,7 +726,7 @@ push|fetch|ls-remote)
 		echo "fatal: Authentication failed: no credential helper" >&2
 		exit 128
 	fi
-	password="$(run_credential_helper "$helper" get | sed -n 's/^password=//p')"
+	password="$(ask_credential_helper "$helper" get | sed -n 's/^password=//p')"
 	if [ -z "$password" ]; then
 		echo "fatal: Authentication failed: empty credential" >&2
 		exit 128

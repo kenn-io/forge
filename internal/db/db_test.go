@@ -1032,6 +1032,87 @@ func TestWorkflowCutoverNormalizesInvalidStatuses(t *testing.T) {
 	assert.Equal("new", orphaned)
 }
 
+func TestCreateDatabasePublishesCompleteSchema(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(createDatabaseIfMissing(path))
+	entries, err := os.ReadDir(dir)
+	require.NoError(err)
+	require.Len(entries, 1)
+	require.Equal("forge.db", entries[0].Name())
+
+	// Inspect the published file before Open can run any missing migrations.
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(raw.Close()) })
+	var version int
+	var dirty bool
+	require.NoError(raw.QueryRowContext(t.Context(), "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty))
+	latest, err := latestMigrationVersion()
+	require.NoError(err)
+	assert.Equal(t, latest, version)
+	assert.False(t, dirty)
+	var result string
+	require.NoError(raw.QueryRowContext(t.Context(), "PRAGMA integrity_check").Scan(&result))
+	assert.Equal(t, "ok", result)
+}
+
+func TestPublishDatabasePreservesConcurrentCreation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tmp := filepath.Join(dir, "staged.db")
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(t, os.WriteFile(tmp, []byte("staged"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("winner"), 0o600))
+	require.NoError(t, publishDatabase(tmp, path))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "winner", string(got))
+}
+
+func TestOpenCreatesFreshDatabaseWithOrphanWAL(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.db")
+	raw, err := sql.Open("sqlite", old)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE old_data (id INTEGER)")
+	require.NoError(err)
+	wal, err := os.ReadFile(old + "-wal")
+	require.NoError(err)
+	require.NotEmpty(wal)
+
+	path := filepath.Join(dir, "forge.db")
+	require.NoError(os.WriteFile(path+"-wal", wal, 0o600))
+	d, err := Open(path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(d.Close()) })
+	var count int
+	require.NoError(d.ReadDB().QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name = 'old_data'").Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestOpenFollowsDatabaseSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.db")
+	path := filepath.Join(dir, "forge.db")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	d, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	assert.FileExists(t, target)
+	got, err := os.Readlink(path)
+	require.NoError(t, err)
+	assert.Equal(t, target, got)
+}
+
 func TestOpenIdempotent(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

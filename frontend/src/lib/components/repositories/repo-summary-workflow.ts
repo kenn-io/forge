@@ -20,6 +20,8 @@ export type RepoSummaryIssueBody = Pick<CreateIssueInputBody, "title" | "body">;
 
 export interface RepoSummaryIssueRequest extends RepoSummaryIssueBody {
   readonly ref: ProviderRouteRef;
+  /** Runs once the issue exists, even if the page that sent it has closed. */
+  readonly onCreated?: () => void;
 }
 
 interface AcceptedRepoSummaryIssueRequest extends RepoSummaryIssueRequest {
@@ -191,6 +193,7 @@ export const RepoSummaryWorkflowLive = Layer.effect(RepoSummaryWorkflow)(
               onSuccess: (issue): RepoSummaryIssueState => ({ kind: "succeeded", request: accepted, issue }),
             }),
           );
+        if (result.kind === "succeeded") yield* Effect.sync(() => accepted.onCreated?.());
         yield* storeAndPresentIssueState(result);
       }),
     );

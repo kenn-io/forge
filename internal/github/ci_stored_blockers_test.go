@@ -11,6 +11,7 @@ import (
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
 )
 
 func ciCheckRun(id int64, name, status, conclusion string) *gh.CheckRun {
@@ -166,13 +167,17 @@ func TestADirectReadStoresABlockerAfterALaterRollup(t *testing.T) {
 // but the later page is still the newer answer.
 func TestALaterPageStoresItsFailureAfterADirectRead(t *testing.T) {
 	f := newRetarget(t, nil)
-	f.syncer.SetClock(func() time.Time { return time.Date(2026, 4, 28, 13, 30, 0, 0, time.UTC) })
+	began := time.Date(2026, 4, 28, 13, 30, 0, 0, time.UTC)
+	now := began.Add(time.Second)
+	f.syncer.SetClock(func() time.Time { return now })
 	f.directRead(t)
 
-	f.bulkSync(t, "release/1.x", 13, func(bulk *BulkPR) {
-		bulk.RequestedAfter = time.Second
-		bulk.CheckRuns[0].Conclusion = new("failure")
-	})
+	now = began.Add(3 * time.Second)
+	bulk := bulkRollupPR(began, blockingChecksHead)
+	bulk.RequestedAfter = 2 * time.Second
+	bulk.CheckRuns[0].Conclusion = new("failure")
+	require.NoError(t, f.syncer.syncOpenMRFromBulk(t.Context(), f.repo, f.repoID,
+		snapshotRevisions(t, f.syncer.db, f.repoID, db.ArchiveItemTypeMergeRequest), began, bulk, false))
 
 	assert.Equal(t, "failure", f.row(t).CIStatus)
 }

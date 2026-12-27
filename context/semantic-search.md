@@ -95,8 +95,9 @@ semantic ranking of the pull request and issue lists.
   stops indexing and waits only for SQLite readers. A search still embedding
   its query can fail when it reaches the closed index
   (`internal/semantic/live.go::Live.Replace`).
-- `kenn-forge embeddings local` posts Turn on to a running Forge, even if
-  the settings on disk already match. The running index may use another server.
+- `kenn-forge embeddings local` posts Turn on to a running Forge even when the
+  settings on disk already match, because the running index may use another
+  server (`cmd/kenn-forge/embeddings_cli.go::turnOnEmbeddings`).
 - `kenn-forge embeddings local` asks for consent only with
   `--embedding-server`, which can send text off the computer
   (`cmd/kenn-forge/embeddings_cli.go`).

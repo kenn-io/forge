@@ -89,7 +89,7 @@ type searchItemsInput struct {
 	ItemTypes []string        `json:"item_types,omitempty" jsonschema:"pr, issue"`
 	Repo      repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	State     string          `json:"state,omitempty" jsonschema:"open, closed, merged or all; default open"`
-	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; turn on search by meaning in Forge Settings"`
+	Semantic  bool            `json:"semantic,omitempty" jsonschema:"rank by meaning across titles, descriptions, and comments instead of matching text; returns keyword matches if search by meaning is off in Forge Settings"`
 	Limit     int             `json:"limit,omitempty"`
 }
 

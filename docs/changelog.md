@@ -31,9 +31,10 @@ and release notes are published on
 
 - **Turn search by meaning on and off without a restart.** **Turn on** and
   **Turn off** in Settings take effect right away, so the page, workspaces,
-  syncs, and agent connections carry on. `kenn-forge embeddings local` turns it
-  on the same way, even when switching servers. The command no longer asks
-  before setting up a local model, so agents can run it without a terminal. See
+  syncs, and agent connections carry on. **Turn on** downloads the model if
+  needed. `kenn-forge embeddings local` applies its settings the same way, even
+  when you switch servers, and no longer asks before setting up a local model,
+  so agents can run it without a terminal. See
   [Set up local embeddings](commands.md#set-up-local-embeddings).
 - **Pinned query filters across list views.** Save reusable search queries
   (`[[pinned_filters]]` in `config.toml`, synced from hub to spokes) as

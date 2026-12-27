@@ -30,9 +30,9 @@ together to point Forge at a custom embedding server. The command validates the
 settings before writing and asks for confirmation, because Forge sends text to
 that server. Pass `--yes` to accept without a prompt.
 
-The running Forge applies the settings without restarting, even when you switch
-models or servers. A search in progress can fail during the switch.
-If Forge is stopped, the settings apply when it starts. If Forge
+A running Forge applies the settings without restarting, even when you switch
+models or servers. A search by meaning in progress during the switch can fail;
+run it again. If Forge is stopped, the settings apply when it starts. If Forge
 can't apply them, the command says why and the settings stay saved.
 
 ## Manage the daemon

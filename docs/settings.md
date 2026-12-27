@@ -35,7 +35,7 @@ category.
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
 | Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. Multiple quick actions can share a label when each targets a different agent. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
-| Search by meaning | Turn on search by meaning, which finds pull requests and issues from a description. The panel estimates the initial download size, and **Turn on** and **Turn off** take effect without a restart. If search by meaning can't start, the panel shows why. **Turn off** doesn't affect other apps. Results are incomplete until Forge finishes indexing existing pull requests and issues. If a hub manages search, change it there. |
+| Search by meaning | Turn on search by meaning, which finds pull requests and issues from a description. The panel estimates the initial download size, and **Turn on** and **Turn off** take effect without a restart. If search by meaning can't start, the panel shows why. **Turn off** doesn't affect other apps. Results are incomplete until Forge finishes indexing existing pull requests and issues. On a fleet spoke, the hub manages it. |
 | MCP companion | Enable or disable the local MCP companion, configure its listener port and diff cache size, and inspect its endpoint. |
 
 Each form saves from its own panel, and you can switch between categories
@@ -59,10 +59,10 @@ configuration-file option, see [Airplane mode](configuration.md#airplane-mode).
 **Sync → Sync every**, **Activity → Notifications**, **MCP companion**, and
 **Fleet federation** take effect when Forge restarts. After you save a change
 that needs a restart, the panel shows **Restart now**; Settings reconnects once
-Forge is back. If the saved settings fail to load
-or a configured port is already in use, Forge reports the error and keeps
-running. On a fleet spoke, Sync and Notifications belong to the hub, so the row
-says they apply after the hub restarts.
+Forge is back. If the saved settings fail to load or a configured port is
+already in use, Forge reports the error and keeps running. On a fleet spoke,
+Sync and Notifications belong to the hub, so the row says they apply after the
+hub restarts.
 
 Notifications **Off** stops Forge from checking your provider for new
 notifications. Notifications already saved stay in Activity, and marking one
@@ -70,8 +70,8 @@ read or done still reaches the provider. **Slower** checks every 6 hours.
 **Hide notifications** under Activity only filters the feed.
 
 Search by meaning, branch history, branch names, idle session stop, and
-outside-agent adoption apply without a restart. The settings API reads branch history from
-`activity.default_branch_retention_days` and changes it through
+outside-agent adoption apply without a restart. The settings API reads branch
+history from `activity.default_branch_retention_days` and changes it through
 `sync.branch_retention_days`.
 
 ## ACP fonts

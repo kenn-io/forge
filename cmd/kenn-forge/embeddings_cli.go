@@ -216,7 +216,7 @@ func turnOnEmbeddings(ctx context.Context, daemon daemonclient.Client, stdout io
 				detail = *result.Error.Detail
 			}
 			if result.StatusCode == http.StatusConflict {
-				detail += " Restart Forge to apply them."
+				detail += " Restart Forge to apply the settings."
 			}
 		}
 		return fmt.Errorf(failure, detail)

@@ -587,7 +587,7 @@ func TestTurnOnEmbeddings(t *testing.T) {
 		{name: "unavailable", code: 200, body: `{"state":"unavailable"}`, failure: "check Forge's log"},
 		{name: "older Forge", code: 200, body: `{"state":"restart"}`, want: "applying them"},
 		{name: "already on", code: 200, body: `{"state":"on"}`, want: "configured"},
-		{name: "older conflict", code: 409, failure: "Restart Forge to apply them"},
+		{name: "older conflict", code: 409, failure: "Restart Forge to apply the settings"},
 		{name: "shutting down", code: 503, failure: "cannot turn on"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

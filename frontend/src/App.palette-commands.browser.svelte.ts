@@ -145,7 +145,8 @@ describe("palette command dispatch", () => {
     await waitForPaletteOpenAndFocused();
     await page.getByRole("radio", { name: "Meaning" }).click();
     await page.getByRole("textbox", { name: "Search command palette" }).fill("browser regression");
-    await expect.element(page.getByText(/needs Ollama running/)).toBeVisible();
+    const results = page.getByRole("listbox", { name: "Search results" });
+    await expect.element(results.getByText(/needs Ollama running/)).toBeVisible();
 
     const palette = document.querySelector<HTMLElement>(".palette")!;
     expect(palette.scrollWidth).toBeLessThanOrEqual(palette.clientWidth);

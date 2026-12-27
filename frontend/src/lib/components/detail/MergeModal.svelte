@@ -40,7 +40,6 @@
 
   onMount(() => {
     const popFrame = pushModalFrame("merge-modal", []);
-    // Failing CI has to be read first, so Enter must not merge over it.
     if (focusPrimary && !landingCIFailed) primaryAction?.querySelector("button")?.focus();
     return popFrame;
   });
@@ -215,6 +214,15 @@
   // for a merge of this pull request, whose request replaces any deletion an
   // earlier merge of it kept; a merge up to another member leaves it alone.
   const workspaceLands = $derived(workspaceId !== undefined && mergingThis);
+  // Failing CI has to be read first, so Enter must not merge over it. CI can fail
+  // while the dialog is open and turn "Merge after CI" into "Merge Anyway" under
+  // the keyboard, so the button gives up focus until the user returns to it.
+  $effect(() => {
+    if (!landingCIFailed) return;
+    const button = primaryAction?.querySelector("button");
+    if (button && button === document.activeElement) button.closest<HTMLElement>("[role='dialog']")?.focus();
+  });
+
   // The primary action merges immediately unless it queues a deferred merge.
   const primaryBlocked = $derived(mergeBlocked || (!offerDeferredMerge && !immediateAllowed));
 

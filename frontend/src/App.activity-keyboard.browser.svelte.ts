@@ -605,8 +605,11 @@ describe("merging from the keyboard", () => {
     await resetKeyboardModuleState();
   });
 
+  let ciStatus = "";
+
   /** Opens pull request 42 with 55 below it. */
-  async function open(path: string, ciStatus: string, detail: object = {}): Promise<void> {
+  async function open(path: string, initialCI: string, detail: object = {}): Promise<void> {
+    ciStatus = initialCI;
     const routes: MockRouteOverride = ({ method, url }) => {
       if (method === "GET" && url.pathname === "/api/v1/pulls") {
         return jsonResponse([42, 55].map((number) => mockPullFixture(number)));
@@ -696,6 +699,24 @@ describe("merging from the keyboard", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("button", { name: "Merge Anyway" })).toBeVisible();
     expect(merges()).toEqual([]);
+  });
+
+  it("gives up the merge button when CI fails behind the open dialog", async () => {
+    await open("/pulls/github/acme/widgets/42", "pending");
+    await userEvent.keyboard("m");
+    await expect.element(page.getByRole("button", { name: "Merge after CI" }).last()).toHaveFocus();
+
+    ciStatus = "failure";
+    document.querySelector<HTMLElement>('[aria-label="Refresh detail"]')!.click();
+    const mergeAnyway = page.getByRole("button", { name: "Merge Anyway" });
+    await expect.element(mergeAnyway).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(mergeAnyway).toBeVisible();
+    expect(merges()).toEqual([]);
+
+    // Going back to the button confirms the merge.
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Enter}");
+    await vi.waitFor(() => expect(merges().length).toBe(1));
   });
 
   it("does nothing to a pull request already waiting to merge", async () => {

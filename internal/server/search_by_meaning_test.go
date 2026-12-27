@@ -735,4 +735,6 @@ func TestSearchByMeaningBlockedRestart(t *testing.T) {
 		status := getSearchByMeaningStatus(t, srv)
 		return status.State == "restart" && strings.Contains(status.Error, "Cannot listen")
 	}, 5*time.Second, 10*time.Millisecond)
+	// Wait past the two-second restart delay so cleanup can't cancel an unexpected restart.
+	time.Sleep(3 * time.Second)
 }

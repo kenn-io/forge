@@ -130,12 +130,22 @@ components:
       properties:
         id:
           type: string
+        locations:
+          items:
+            $ref: "#/components/schemas/ACPToolLocation"
+          type: array
         options:
           items:
             $ref: "#/components/schemas/ACPPermissionOption"
           type: array
+        rawInput:
+          type: string
         title:
           type: string
+        toolContent:
+          items:
+            $ref: "#/components/schemas/ACPToolContent"
+          type: array
       required:
         - id
         - title
@@ -249,6 +259,8 @@ components:
         exitCode:
           format: int64
           type: integer
+        kind:
+          type: string
         newText:
           type: string
         oldText:
@@ -363,6 +375,8 @@ components:
         approved_count:
           format: int64
           type: integer
+        reason:
+          type: string
         status:
           type: string
       required:
@@ -3150,6 +3164,11 @@ components:
           type: string
         message:
           type: string
+        reviewed_commits:
+          description: Unpushed commits from the preview that may be pushed too
+          items:
+            type: string
+          type: array
       type: object
     DocsReadFileOutputBody:
       additionalProperties: false
@@ -3380,6 +3399,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3394,6 +3415,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3410,6 +3433,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3424,6 +3449,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -4333,11 +4360,16 @@ components:
           type: boolean
         suggested_message:
           type: string
+        unpushed_commits:
+          items:
+            $ref: "#/components/schemas/UnpushedCommit"
+          type: array
         upstream:
           type: string
       required:
         - is_repo
         - changes
+        - unpushed_commits
         - ignored_non_markdown_count
       type: object
     GitHubRepositoryIDRequest:
@@ -4550,6 +4582,8 @@ components:
           type: string
         hook_event_name:
           type: string
+        message:
+          type: string
         notification_type:
           type: string
         reason:
@@ -4559,8 +4593,10 @@ components:
           type: string
         source:
           type: string
+        tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:
@@ -6509,6 +6545,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6869,6 +6909,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -7140,6 +7184,10 @@ components:
         children:
           items:
             $ref: "#/components/schemas/Node"
+          type: array
+        images:
+          items:
+            type: string
           type: array
         is_dir:
           type: boolean
@@ -9373,8 +9421,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated
@@ -10671,7 +10723,7 @@ components:
           format: int64
           type: integer
         error:
-          description: What stopped the last Turn on.
+          description: Why setup, restart, or search by meaning is unavailable.
           type: string
         model:
           description: Model used for search by meaning when on.
@@ -11941,7 +11993,6 @@ components:
       required:
         - interval
         - restart_required
-        - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false
@@ -12311,7 +12362,7 @@ components:
           readOnly: true
           type: string
         shown_bytes:
-          description: The download size Settings showed; a clearly larger download stops before it starts.
+          description: The download size Settings showed.
           format: int64
           minimum: 0
           type: integer
@@ -12328,6 +12379,17 @@ components:
       required:
         - workspace
         - reason
+      type: object
+    UnpushedCommit:
+      additionalProperties: false
+      properties:
+        commit:
+          type: string
+        subject:
+          type: string
+      required:
+        - commit
+        - subject
       type: object
     UntrackedOpenInputBody:
       additionalProperties: false
@@ -13623,6 +13685,8 @@ components:
         agentExitOutput:
           type: string
         agentNoRestart:
+          type: boolean
+        agentTurn:
           type: boolean
         background:
           type: boolean

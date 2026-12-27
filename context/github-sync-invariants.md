@@ -81,7 +81,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   and base. After a new base or a reopen, CI has no observation time and stays
   `pending`, or `failure` when a stored check failed, until a direct read applies
   the rules (`ciRulesUnread`); no rollup replaces it.
-  No check or status name satisfies a required workflow. GitHub fails a whole
+  No check or status name satisfies a required workflow, and neither does the
+  repository's own workflow of the same path; a path required from two
+  repositories needs a run of two workflows. GitHub fails a whole
   bulk query that asks for workflow runs without Actions read access, so a
   refusal drops them for that repository.
 - **SHA-sensitive rules:**

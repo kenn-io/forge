@@ -154,6 +154,7 @@ type MergeRequest struct {
 	// responses never wipe synced data.
 	Assignees          []string
 	RequestedReviewers []string
+	RequestedTeams     []string // Team slugs use the same nil and empty semantics.
 
 	// AutoMergeEnabled reports that the provider will merge the pull request
 	// itself once its requirements pass (GitHub auto-merge).

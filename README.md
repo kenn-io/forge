@@ -1,17 +1,20 @@
+<p align="center">
+  <img src="https://forge.kenn.io/favicon.svg" width="160" height="160" alt="kenn-forge logo">
+</p>
+
 <h1 align="center">kenn-forge</h1>
 
 <p align="center">
   <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27.5+-00ADD8?logo=go" alt="Go 1.27.5+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://github.com/kenn-io/forge/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://forge.kenn.io"><img src="https://img.shields.io/badge/Docs-forge.kenn.io-blue" alt="Docs"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
-  <a href="https://forge.kenn.io">Website</a> ·
-  <a href="https://forge.kenn.io/guide/">Guide</a> ·
-  <a href="docs/quickstart.md">Quick Start</a> ·
-  <a href="docs/configuration.md">Configuration</a> ·
-  <a href="docs/changelog.md">Changelog</a>
+  <a href="https://forge.kenn.io/docs/">Documentation</a> ·
+  <a href="https://forge.kenn.io/docs/quickstart/">Setup Guide</a> ·
+  <a href="https://forge.kenn.io/guide/">Guide to Forge</a>
 </p>
 
 **An integrated agent workspace with local-first code forge sync.**
@@ -22,37 +25,41 @@ mirror of your pull requests, issues, diffs, merge queues, security alerts, and
 activity across GitHub, GitLab, Forgejo, Gitea, and Bitbucket, served from one
 binary.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://forge.kenn.io/docs/assets/generated/maintainer-overview-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://forge.kenn.io/docs/assets/generated/maintainer-overview-light.svg">
+    <img src="https://forge.kenn.io/docs/assets/generated/maintainer-overview-light.svg" alt="kenn-forge Activity with a selected pull request, live workspace, and coding-agent session">
+  </picture>
+  <br>
+  <sub>Activity keeps the selected pull request beside its live workspace and coding-agent session.</sub>
+</p>
+
 Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
-[user documentation](docs/index.md) for setup and workflows.
-
-## Teaser
-
-<picture>
-  <source
-    media="(prefers-color-scheme: dark)"
-    srcset="https://forge.kenn.io/docs/assets/generated/maintainer-overview-dark.svg"
-  >
-  <source
-    media="(prefers-color-scheme: light)"
-    srcset="https://forge.kenn.io/docs/assets/generated/maintainer-overview-light.svg"
-  >
-  <img
-    src="https://forge.kenn.io/docs/assets/generated/maintainer-overview-light.svg"
-    alt="kenn-forge Activity with a selected pull request, live workspace, and coding-agent session"
-  >
-</picture>
-
-<sub>Activity keeps the selected pull request beside its live workspace and coding-agent session.</sub>
+[user documentation](https://github.com/kenn-io/forge/blob/main/docs/index.md) for setup and workflows.
 
 ## What you can do
 
-- Triage activity, pull requests, issues, and merge queues across repositories and provider hosts (GitHub, GitLab, Forgejo, Gitea, and Bitbucket).
-- Review pull requests and merge requests with discussion, inline diffs, hover link previews, CI context, stacked-PR awareness, and bulk actions.
-- Run coding agents (Claude Code, Codex, Antigravity, Pi, T3 Code, or custom CLIs) in worktree-backed workspaces with ACP or embedded T3 Code chats, durable tmux or Rex sessions, one-click quick actions, and external-agent adoption.
-- Connect agents to synced backlog data and workspace handoff over HTTP MCP or the `kenn-forge mcp serve` stdio relay, and step through agent-built Worklists.
-- Track repository Dependabot vulnerabilities and CVEs alongside the repository source browser.
-- Read and respond to local and `roborev-ci` Roborev reviews, link Kata tasks, and edit registered local Markdown folders.
-- Scale across machines with a federated hub-and-spoke fleet or remote Linux devboxes, and supervise workspaces and worklists from a phone or the Android app.
+- **Triage across repositories.** Follow activity, pull requests, issues, and
+  merge queues across repositories and provider hosts (GitHub, GitLab, Forgejo,
+  Gitea, and Bitbucket).
+- **Review pull requests and merge requests.** Work with discussion, inline
+  diffs, hover link previews, CI context, stacked-PR awareness, and bulk actions.
+- **Run coding agents in worktrees.** Give Claude Code, Codex, Antigravity, Pi,
+  T3 Code, or a custom CLI its own worktree-backed workspace, with ACP or
+  embedded T3 Code chats, durable tmux or Rex sessions, one-click quick actions,
+  and external-agent adoption.
+- **Connect agents to your backlog.** Share synced backlog data and workspace
+  handoff over HTTP MCP or the `kenn-forge mcp serve` stdio relay, and step
+  through agent-built Worklists.
+- **Track vulnerabilities.** See repository Dependabot vulnerabilities and CVEs
+  alongside the repository source browser.
+- **Work with reviews, tasks, and notes.** Read and respond to local and
+  `roborev-ci` Roborev reviews, link Kata tasks, and edit registered local
+  Markdown folders.
+- **Scale across machines.** Use a federated hub-and-spoke fleet or remote Linux
+  devboxes, and supervise workspaces and worklists from a phone or the Android
+  app.
 
 Provider capabilities vary. kenn-forge shows unsupported actions as unavailable.
 
@@ -73,7 +80,7 @@ include a `SHA256SUMS` file.
 | Android | Universal | `forge_<version>_android.apk` |
 
 For Windows archive upgrades, follow the
-[upgrade steps](docs/quickstart.md#install-a-release). For a first installation
+[upgrade steps](https://github.com/kenn-io/forge/blob/main/docs/quickstart.md#install-a-release). For a first installation
 from an archive on Windows, or an archive installation on Linux or macOS,
 extract the archive and move `kenn-forge` or `kenn-forge.exe` to a directory on
 your `PATH`.
@@ -120,11 +127,11 @@ Connect GitHub, GitLab, Forgejo, or Gitea accounts from first-run setup or
 **Settings → Accounts**, and select repositories in **Settings → Repositories**.
 GitLab, Forgejo, and Gitea hosts also reuse an authenticated `glab` or `fj`
 session. Configure explicit credentials through environment variables or
-`~/.kenn/forge/config.toml`; see [Configuration](docs/configuration.md).
+`~/.kenn/forge/config.toml`; see [Configuration](https://github.com/kenn-io/forge/blob/main/docs/configuration.md).
 
-For Docker or Umbrel, use the [local image and startup settings](docs/configuration.md#container-startup).
+For Docker or Umbrel, use the [local image and startup settings](https://github.com/kenn-io/forge/blob/main/docs/configuration.md#container-startup).
 
-Local workspaces require Git and tmux (or [Rex](docs/configuration.md#rex-workspaces))
+Local workspaces require Git and tmux (or [Rex](https://github.com/kenn-io/forge/blob/main/docs/configuration.md#rex-workspaces))
 on a Unix-like host. The Windows release supports the dashboard and provider
 actions. Use WSL or a remote Unix-like kenn-forge host when you need workspace
 sessions.
@@ -134,23 +141,30 @@ sessions.
 A `gh` symlink to `kenn-forge` (or `kenn-forge gh ...`) is an opt-in stand-in
 for `gh` that answers piped `gh pr list`, `gh pr view <number>`, and `gh issue
 view <number>` JSON queries from synced Forge data and passes everything else
-to the real `gh`. See the [GitHub CLI shim guide](docs/gh-shim.md) for setup,
+to the real `gh`. See the [GitHub CLI shim guide](https://github.com/kenn-io/forge/blob/main/docs/gh-shim.md) for setup,
 supported queries, and debug logging.
 
 ## Documentation
 
-- [Quick Start](docs/quickstart.md)
-- [Workflows](docs/workflows.md)
-- [Devboxes](docs/devboxes.md)
-- [Federated fleet](docs/federated-fleet.md)
-- [Integrations](docs/integrations.md)
-- [Configuration](docs/configuration.md)
-- [Commands](docs/commands.md)
-- [MCP companion](docs/kenn-forge-mcp.md)
-- [GitHub CLI shim](docs/gh-shim.md)
-- [Changelog](docs/changelog.md)
-- [Troubleshooting](docs/troubleshooting.md)
+- [Quick Start](https://github.com/kenn-io/forge/blob/main/docs/quickstart.md)
+- [Workflows](https://github.com/kenn-io/forge/blob/main/docs/workflows.md)
+- [Devboxes](https://github.com/kenn-io/forge/blob/main/docs/devboxes.md)
+- [Federated fleet](https://github.com/kenn-io/forge/blob/main/docs/federated-fleet.md)
+- [Integrations](https://github.com/kenn-io/forge/blob/main/docs/integrations.md)
+- [Configuration](https://github.com/kenn-io/forge/blob/main/docs/configuration.md)
+- [Commands](https://github.com/kenn-io/forge/blob/main/docs/commands.md)
+- [MCP companion](https://github.com/kenn-io/forge/blob/main/docs/kenn-forge-mcp.md)
+- [GitHub CLI shim](https://github.com/kenn-io/forge/blob/main/docs/gh-shim.md)
+- [Changelog](https://github.com/kenn-io/forge/blob/main/docs/changelog.md)
+- [Troubleshooting](https://github.com/kenn-io/forge/blob/main/docs/troubleshooting.md)
 
-kenn-forge is licensed under the [MIT License](LICENSE). Copyright (c) 2026
-[Kenn Software, Inc.](https://kenn.io). See [NOTICE](NOTICE) for earlier
+kenn-forge is licensed under the [MIT License](https://github.com/kenn-io/forge/blob/main/LICENSE). Copyright (c) 2026
+[Kenn Software, Inc.](https://kenn.io). See [NOTICE](https://github.com/kenn-io/forge/blob/main/NOTICE) for earlier
 contributor attribution.
+
+## Contributing
+
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](https://github.com/kenn-io/forge/blob/main/CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.

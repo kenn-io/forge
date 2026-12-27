@@ -7,15 +7,16 @@
     import { SelectDropdown } from "@kenn-io/kit-ui";
   import DiffReviewDraftTrayItem from "./DiffReviewDraftTrayItem.svelte";
 
-  import { readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import { pendingEditField, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     draftKey?: string | undefined;
+    editDraftKey?: ((comment: DiffReviewDraftComment) => string | undefined) | undefined;
     publishBlocked?: boolean;
     onjump?: ((comment: DiffReviewDraftComment) => void) | undefined;
   }
 
-  const { onjump, draftKey, publishBlocked = false }: Props = $props();
+  const { onjump, draftKey, editDraftKey, publishBlocked = false }: Props = $props();
   const { diffReviewDraft } = getStores();
 
   let localBody = $state<string | undefined>(undefined);
@@ -37,7 +38,11 @@
       : (supportedActions[0] ?? "comment"),
   );
   const submitting = $derived(diffReviewDraft.isSubmitting());
-  const pendingCommentEdits = $derived(diffReviewDraft.hasPendingCommentEdits());
+  // An edit kept while its file is collapsed has no open editor, and publishing would send the old text.
+  const pendingCommentEdits = $derived(
+    diffReviewDraft.hasPendingCommentEdits() ||
+      comments.some((comment) => readPRDraft(editDraftKey?.(comment)) !== undefined),
+  );
   const error = $derived(diffReviewDraft.getError());
   const draftActionDisabled = $derived(submitting || pendingCommentEdits);
 
@@ -113,14 +118,18 @@
       </IconButton>
     </div>
     <div class="draft-list" {@attach overlayScrollbars({ axis: "y" })}>
-      {#each comments as comment (comment.id)}
+      {#each comments as comment (pendingEditField(comment))}
         <DiffReviewDraftTrayItem
           {comment}
+          draftKey={editDraftKey?.(comment)}
           location={commentLocation(comment)}
           olderCommit={diffReviewDraft.isFromOlderCommit(comment)}
           disabled={submitting}
           {onjump}
-          ondelete={(id) => diffReviewDraft.deleteComment(id)}
+          ondelete={(id) => {
+            const key = editDraftKey?.(comment);
+            diffReviewDraft.deleteComment(id, { onSuccess: () => takePRDraft(key) });
+          }}
           onsave={(draftComment, draftBody, callbacks) =>
             diffReviewDraft.editComment(draftComment, draftBody, callbacks)}
           oneditstatechange={(id, state) => diffReviewDraft.setCommentEditState(id, state)}

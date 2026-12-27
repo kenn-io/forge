@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/t3code"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 // Recheck local changes (a pull request opening, a snooze expiring, or
@@ -248,7 +249,7 @@ func (s *Handler) adoptT3CodeThread(ctx context.Context, thread *t3code.ThreadSh
 	// A thread in a repository's main checkout follows whatever branch that
 	// checkout moves to, so it has no stable workspace. A thread may run in a
 	// folder inside its worktree, so the worktree's root names the workspace.
-	worktree, err := workspace.LinkedWorktreeRoot(ctx, thread.Dir)
+	worktree, err := worktreegit.LinkedRoot(ctx, thread.Dir)
 	if err != nil || worktree == "" {
 		return err
 	}

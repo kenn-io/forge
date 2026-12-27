@@ -278,7 +278,7 @@ func NewClient(
 		AllowedOrigin:       allowedOrigin,
 		TokenContext:        githubCredentialContext,
 	}
-	et := &etagTransport{base: newRevalidatingTransport(authRT)}
+	et := &etagTransport{base: newRevalidatingTransport(readingPosts(authRT))}
 	httpClient := &http.Client{Transport: wrapPublicGitHubAPIGuard(et)}
 	writeBudget := budget
 	if options.notificationBudget != nil {
@@ -441,6 +441,11 @@ func (t mutationAuthTransport) RoundTrip(req *http.Request) (*http.Response, err
 		marked.Body = req.Body
 	}
 	return t.base.RoundTrip(marked)
+}
+
+func readingPosts(t platform.AuthTransport) platform.AuthTransport {
+	t.PostIsRead = true // The read client's POSTs are all queries.
+	return t
 }
 
 func restAPIOriginForHost(platformHost string) string {

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/devbox"
 	"go.kenn.io/forge/internal/fleet"
+	"go.kenn.io/forge/internal/server/devboxapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -605,4 +606,17 @@ func TestDevboxTerminalsBypassDefaultHTTPProxy(t *testing.T) { //nolint:parallel
 		require.NoError(conn.Close(websocket.StatusNormalClosure, "done"))
 	}
 	assert.Zero(proxyRequests.Load(), "worker credentials and terminal traffic must bypass the default proxy")
+}
+
+func TestDevboxBranchConflict(t *testing.T) {
+	response := httptest.NewRecorder()
+	response.WriteHeader(http.StatusConflict)
+	response.WriteString(`{"code":"branchConflict","type":"urn:kenn-forge:error:issue-workspace-branch-conflict","details":{"remote":true,"branch":"topic"},"errors":[{"location":"body.git_head_ref","value":"topic"}]}`)
+	err := devboxapi.DevboxResponseProblem(response.Result())
+	var problem *httpapi.ProblemError
+	require.ErrorAs(t, err, &problem)
+	require.Equal(t, httpapi.CodeBranchConflict, problem.Code)
+	require.Equal(t, "urn:kenn-forge:error:issue-workspace-branch-conflict", problem.Type)
+	require.Equal(t, true, problem.Details["remote"])
+	require.Equal(t, "topic", problem.Errors[0].Value)
 }

@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
 	"go.kenn.io/forge/internal/server/pullapi"
@@ -1460,7 +1461,7 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			var problem serverfake.RawProblemDetail
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			assert.Equal("upstreamError", problem.Code)
-			assert.Equal("publish review draft on provider failed", problem.Detail)
+			assert.Equal("GitHub refused the review: "+tc.message, problem.Detail)
 			require.NotNil(problem.Details)
 			assert.Equal("github", problem.Details["provider"])
 			assert.Equal("github.com", problem.Details["platformHost"])
@@ -1750,7 +1751,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 		case "/api/v4/projects/4242/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "approve")
-			http.Error(w, "approval failed", http.StatusBadRequest)
+			authapi.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "400 approval failed"})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			assert.Equal(http.MethodGet, r.Method)
 			writeRawJSONForTest(w, `[
@@ -1817,6 +1818,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
+	assert.Equal("GitLab refused part of the review: approval failed", publishStatus.Reason)
 	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
@@ -2396,6 +2398,34 @@ func setupActualGitLabReviewServer(
 func writeRawJSONForTest(w http.ResponseWriter, body string) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
+}
+
+func TestGitLabIssueWritesCanUseBackgroundReserve(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, _, syncer := setupGitLabCapabilityServerWithProvider(t, &platform.Capabilities{
+		ReadRepositories: true, ReadIssues: true, ReadComments: true,
+		CommentMutation: true, StateMutation: true,
+	})
+	const host = "gitlab.example.com"
+	rt := ghclient.NewPlatformRateTracker(database, "gitlab", host, "host", "rest")
+	syncer.RateTrackers()[rt.BucketKey()] = rt
+	reset := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	for _, remaining := range []int{99, 0, 1} {
+		rt.UpdateFromRate(platform.Rate{Limit: 100, Remaining: remaining, Reset: reset})
+		assert.True(t, rt.IsPaused(), "background sync should respect the reserve")
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/host/gitlab.example.com/issues/gitlab/group/project/11", nil)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var body issueapi.IssueDetailResponse
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		ops := body.Repo.Operations
+		require.NotNil(t, ops)
+		assert.Equal(t, remaining > 0, ops.AddComment.Available)
+		assert.Equal(t, remaining > 0, ops.CloseIssue.Available)
+		if remaining == 0 {
+			assert.Equal(t, operationapi.AvailabilityCodeRateLimited, ops.AddComment.Code)
+			assert.Equal(t, reset.Format(time.RFC3339), ops.CloseIssue.RetryAt)
+		}
+	}
 }
 
 func TestAPIApplyReviewSuggestionRejectsRateLimitedOperationBeforeProviderCall(t *testing.T) {

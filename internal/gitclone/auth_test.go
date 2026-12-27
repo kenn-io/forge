@@ -88,7 +88,7 @@ func TestGitOwnerRoutesSelectAndInvalidateOnlyTheirSource(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 out="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 tmp="$out.current"
 helper=""
@@ -358,7 +358,7 @@ func TestGitNetworkedResolvesTokenSourceForEachCall(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 out="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 i=0
 count="${GIT_CONFIG_COUNT:-0}"
@@ -366,7 +366,7 @@ while [ "$i" -lt "$count" ]; do
 	eval "key=\${GIT_CONFIG_KEY_$i:-}"
 	eval "value=\${GIT_CONFIG_VALUE_$i:-}"
 	if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
-		run_credential_helper "$value" get >> "$out"
+		ask_credential_helper "$value" get >> "$out"
 		echo "---" >> "$out"
 	fi
 	i=$((i + 1))
@@ -407,7 +407,7 @@ func TestGitNetworkedResolvesTokenFileSourceForEachCall(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 out="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 i=0
 count="${GIT_CONFIG_COUNT:-0}"
@@ -415,7 +415,7 @@ while [ "$i" -lt "$count" ]; do
 	eval "key=\${GIT_CONFIG_KEY_$i:-}"
 	eval "value=\${GIT_CONFIG_VALUE_$i:-}"
 	if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
-		run_credential_helper "$value" get >> "$out"
+		ask_credential_helper "$value" get >> "$out"
 		echo "---" >> "$out"
 	fi
 	i=$((i + 1))
@@ -467,13 +467,13 @@ func TestBitbucketGitCredentials(t *testing.T) {
 			capture := filepath.Join(dir, "credentials")
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 i=0
 while [ "$i" -lt "${GIT_CONFIG_COUNT:-0}" ]; do
   eval "key=\${GIT_CONFIG_KEY_$i:-}"
   eval "value=\${GIT_CONFIG_VALUE_$i:-}"
   if [ "$key" = "credential.helper" ] && [ -n "$value" ]; then
-    run_credential_helper "$value" get >> "$KENN_FORGE_TEST_GIT_CAPTURE"
+    ask_credential_helper "$value" get >> "$KENN_FORGE_TEST_GIT_CAPTURE"
   fi
   i=$((i + 1))
 done
@@ -499,7 +499,7 @@ func TestGitRetriesAuthFailureAfterInvalidatingTokenSource(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 out="${KENN_FORGE_TEST_GIT_CAPTURE:?}"
 tmp="$out.current"
 helper=""
@@ -555,7 +555,7 @@ func TestCloneBareRetriesAuthFailureAfterCleaningPartialClone(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 if [ "$*" = "rev-parse --git-common-dir --is-bare-repository" ]; then
 	printf '%s\ntrue\n' "$PWD"
 	exit 0
@@ -641,7 +641,7 @@ func TestCloneStoreReadsUseReadCredential(t *testing.T) {
 	gitPath := filepath.Join(dir, "git")
 	require.NoError(os.WriteFile(gitPath, []byte(`#!/bin/sh
 set -eu
-`+gitfake.CredentialHelperRunner+`
+`+gitfake.CredentialHelperRunner+gitfake.CredentialScopeConfig+gitfake.AskCredentialHelper+`
 if [ "$*" = "rev-parse --git-common-dir --is-bare-repository" ]; then
 	printf '%s\ntrue\n' "$PWD"
 	exit 0

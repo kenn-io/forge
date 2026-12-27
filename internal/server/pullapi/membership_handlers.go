@@ -45,7 +45,7 @@ func (s *Handler) livePull(
 	ctx context.Context,
 	input *updatePullMembershipInput,
 	capability string,
-	field string,
+	field, action string,
 ) (platform.MergeRequest, func(), error) {
 	active, err := s.lookupRepoByProviderRoute(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name)
 	if err != nil {
@@ -68,10 +68,10 @@ func (s *Handler) livePull(
 	live, err := reader.GetMergeRequest(ctx, platformRepoRefFromDB(*repo), input.Number)
 	if err != nil {
 		release()
-		return platform.MergeRequest{}, nil, httpapi.ProviderCallProblemWithDetail(
+		return platform.MergeRequest{}, nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(*repo)), repoProviderHost(*repo),
-			"provider API error: "+err.Error(),
+			action,
 		)
 	}
 	return live, release, nil
@@ -83,7 +83,7 @@ func (s *Handler) updatePullLabels(
 	ctx context.Context,
 	input *updatePullMembershipInput,
 ) (*setLabelsOutput, error) {
-	live, release, err := s.livePull(ctx, input, capabilityLabelMutation, "labels")
+	live, release, err := s.livePull(ctx, input, capabilityLabelMutation, "labels", "the label change")
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *Handler) updatePullAssignees(
 	ctx context.Context,
 	input *updatePullMembershipInput,
 ) (*setAssigneesOutput, error) {
-	live, release, err := s.livePull(ctx, input, capabilityAssigneeMutation, "assignees")
+	live, release, err := s.livePull(ctx, input, capabilityAssigneeMutation, "assignees", "the assignee change")
 	if err != nil {
 		return nil, err
 	}

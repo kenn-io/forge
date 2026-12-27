@@ -137,6 +137,13 @@ describe("repo import selection helpers", () => {
     expect(filterRows(rows, "", "unselected", selected).map((row) => row.name)).toEqual(["api", "empty"]);
   });
 
+  it("matches accented and plain spellings in both directions", () => {
+    const spellings = ["Müller", "Muller"].map((description) => ({ ...rows[0]!, description }));
+    for (const query of ["muller", "Müller"]) {
+      expect(filterRows(spellings, query, "all")).toEqual(spellings);
+    }
+  });
+
   it("filters private repositories and forks independently", () => {
     expect(filterRows(rows, "", "all", new Set(), { hidePrivate: true }).map((row) => row.name)).toEqual([
       "worker",

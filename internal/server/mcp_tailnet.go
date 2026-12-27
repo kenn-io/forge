@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/mcpapi"
@@ -64,8 +65,8 @@ func (s *Server) registerMCPRoute(adapter huma.Adapter) {
 }
 
 // serveMCP is the /mcp route. Direct loopback requests use the shared
-// companion when one is installed; others need a daemon bearer or an allowed
-// Tailscale Serve user. The identity header is ambient like a cookie, so a
+// companion when one is installed; others need a daemon bearer, the read-only
+// MCP bearer, or an allowed Tailscale Serve user. The identity header is ambient like a cookie, so a
 // request that names another origin is rejected rather than letting a web
 // page drive agent tools.
 func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +79,8 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !authapi.HasValidBearer(r, s.daemonRequests.Token) &&
+	readOnly := authapi.HasValidBearer(r, s.daemonRequests.MCPReadToken)
+	if !readOnly && !authapi.HasValidBearer(r, s.daemonRequests.Token) &&
 		!s.daemonRequests.AcceptsTailscaleServeUser(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="kenn-forge"`)
 		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
@@ -97,6 +99,9 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 			nil,
 		))
 		return
+	}
+	if readOnly {
+		r = r.WithContext(mcpserver.WithReadOnly(r.Context()))
 	}
 	(*handler).ServeHTTP(w, r)
 }

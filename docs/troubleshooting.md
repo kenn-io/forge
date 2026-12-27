@@ -41,6 +41,8 @@ Forge watches `config.toml` and applies changes to repository, activity, termina
 kenn-forge daemon restart
 ```
 
+If Forge can't load an edit, for example because a token variable isn't set, it keeps using the last settings it loaded. **Settings** then refuses to save and shows the reason, so your edits stay in the file. Fix and save the file, or restart Forge if it needs a new environment variable.
+
 If you need isolated state for a test run, set `KENN_FORGE_HOME` before starting Forge.
 
 ## Repositories do not sync
@@ -63,7 +65,7 @@ If you use `[[github_owner_tokens]]`, confirm that the entered owner matches the
 
 ## Local sync ceiling reached
 
-Seeing `local sync ceiling reached (500 / 500)` in the status bar means Forge has spent its local hourly sync allowance. Sync requests that need more of that allowance must wait, even though the provider may still have quota available.
+Seeing `local sync ceiling reached (2.5k / 2.5k)` in the status bar means Forge has spent its local hourly sync allowance. Sync requests that need more of that allowance must wait, even though the provider may still have quota available.
 
 Forge spreads watched pull request refreshes and detail fetches across the hour, so it can pause while part of the local ceiling is still unspent. Work resumes as the hour progresses. To inspect how the current window is spending its budget by kind of sync work, run `kenn-forge rate-limits`.
 
@@ -131,7 +133,7 @@ Local discovery follows `KATA_HOME` and `KATA_DB`, while storage configured
 through `KATA_DSN` or `[storage].dsn` requires a catalog entry with a URL. If
 Kata is stopped, `local` appears as down with a `kata daemon start` hint.
 
-The catalog entry must be connected and report a supported Kata API schema. If a daemon is incompatible, the UI keeps it visible and tells you whether Kata or Forge needs an upgrade.
+The catalog entry must be connected. Forge does not check the daemon's Kata version, so if actions fail on a connected daemon, upgrade Kata.
 
 ## A Kata workspace has no repository
 

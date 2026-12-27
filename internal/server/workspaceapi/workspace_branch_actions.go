@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 )
 
 type workspaceBranchActionInput struct {
@@ -133,7 +134,7 @@ func workspaceBranchActionProblem(err error) error {
 	case errors.Is(err, workspace.ErrWorktreeInSync):
 		// Bulk pulls report an up-to-date branch as a no-op, not a failure.
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "in_sync"})
-	case errors.Is(err, workspace.ErrWorktreeNoUpstream):
+	case errors.Is(err, worktreegit.ErrNoUpstream):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)
 	default:
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), nil)

@@ -157,6 +157,21 @@ describe("SettingsPage", () => {
     setRepoPresets.mockReset();
   });
 
+  it("keeps the unsaved sync budget when a settings search has no match", async () => {
+    loadSettings.mockReturnValue(Effect.succeed(makeSettings()));
+    renderWithAppRuntime(SettingsPage, {});
+    await fireEvent.click(await screen.findByRole("button", { name: /^Sync/ }));
+    await fireEvent.input(screen.getByLabelText("Hourly sync budget"), { target: { value: "2300" } });
+
+    const search = screen.getByLabelText("Search settings");
+    await fireEvent.input(search, { target: { value: "Appearence" } });
+    await screen.findByText("No matching settings");
+    await fireEvent.input(search, { target: { value: "" } });
+
+    expect(await screen.findByLabelText("Hourly sync budget")).toHaveProperty("value", "2300");
+    expect(persistSettings).not.toHaveBeenCalled();
+  });
+
   it("persists airplane mode and applies the confirmed value", async () => {
     const settings = makeSettings();
     loadSettings.mockReturnValue(Effect.succeed(settings));

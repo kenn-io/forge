@@ -14,6 +14,7 @@ function fakeApi(overrides: Partial<DocsAPI> = {}): DocsAPI {
       branch: "main",
       upstream: "origin/main",
       changes: [{ path: "new.md", status: "untracked" }],
+      unpushed_commits: [],
       ignored_non_markdown_count: 0,
       suggested_message: "docs: update new.md\n\n- new.md\n",
     }),
@@ -67,6 +68,7 @@ describe("PublishDocsDialog", () => {
           gitChanges: async () => ({
             is_repo: false,
             changes: [],
+            unpushed_commits: [],
             ignored_non_markdown_count: 0,
           }),
         }),
@@ -90,6 +92,7 @@ describe("PublishDocsDialog", () => {
             branch: "main",
             upstream: "origin/main",
             changes: [],
+            unpushed_commits: [],
             ignored_non_markdown_count: 0,
           }),
         }),
@@ -167,6 +170,7 @@ describe("PublishDocsDialog", () => {
         branch: "main",
         upstream: "origin/main",
         changes: [{ path: "new.md", status: "untracked" }],
+        unpushed_commits: [],
         ignored_non_markdown_count: 0,
         suggested_message: `docs: publish ${requestedFolderID}`,
       }),
@@ -198,7 +202,7 @@ describe("PublishDocsDialog", () => {
     await Effect.runPromise(blockerExecution.await);
 
     await waitFor(() => expect(gitPublish).toHaveBeenCalledOnce());
-    expect(gitPublish).toHaveBeenCalledWith("notes", "docs: submitted message", expect.any(AbortSignal));
+    expect(gitPublish).toHaveBeenCalledWith("notes", "docs: submitted message", [], expect.any(AbortSignal));
   });
 
   test("remounted dialog adopts an unfinished publish failure for its folder", async () => {
@@ -311,6 +315,38 @@ describe("PublishDocsDialog", () => {
     await waitFor(() => expect(screen.getByText(/Committed abcdef1 locally, but push failed/i)).toBeTruthy());
     expect(onClose).not.toHaveBeenCalled();
     expect(onPublished).not.toHaveBeenCalled();
+  });
+
+  test("lists unpushed commits and asks again when the branch gains one", async () => {
+    const first = { commit: "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", subject: "add private notes" };
+    const second = { commit: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", subject: "add more" };
+    const branch = [first];
+    const gitPublish = vi.fn(async (_folderID: string, _message: string, reviewed: string[]) => {
+      if (branch.some((entry) => !reviewed.includes(entry.commit))) {
+        throw Object.assign(new Error("not in the preview"), { status: 409, code: "unreviewed_commits" });
+      }
+      return fakeApi().gitPublish("", "", []);
+    });
+    const api = fakeApi({
+      gitChanges: async (folderID) => ({ ...(await fakeApi().gitChanges(folderID)), unpushed_commits: [...branch] }),
+      gitPublish,
+    });
+    const onPublished = vi.fn();
+    render(PublishDocsDialogTestHarness, {
+      props: { runtime, open: true, folderID: "notes", api, onClose: () => {}, onPublished },
+    });
+    expect(await screen.findByText("add private notes")).toBeTruthy();
+    await fireEvent.input(screen.getByRole("textbox", { name: /commit message/i }), { target: { value: "my text" } });
+    branch.unshift(second);
+    await fireEvent.click(screen.getByRole("button", { name: /commit & push/i }));
+
+    expect(await screen.findByText("add more")).toBeTruthy();
+    expect(screen.getByText("The branch has new commits. Review them, then publish again.")).toBeTruthy();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: /commit message/i }).value).toBe("my text");
+    expect(onPublished).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole("button", { name: /commit & push/i }));
+    await waitFor(() => expect(onPublished).toHaveBeenCalledOnce());
+    expect(gitPublish.mock.lastCall?.[2]).toEqual([second.commit, first.commit]);
   });
 
   test("index_not_clean renders actionable guidance", async () => {

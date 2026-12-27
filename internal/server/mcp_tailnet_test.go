@@ -2,9 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,7 +49,7 @@ func tailnetMCPInitialize(
 func newTailnetMCPTestServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	return newMainMCPTestServer(t, authapi.DaemonAccessOptions{
-		Token: "local-secret", RequireAPIAuth: true,
+		Token: "local-secret", MCPReadToken: "read-secret", RequireAPIAuth: true,
 		TailscaleServeEnabled: true,
 		TailscaleServeUsers:   []string{"user@example.com"},
 	}, true)
@@ -237,6 +240,13 @@ func newSharedPortMCPTestServer(
 	t *testing.T, trustReverseProxy bool,
 ) (*httptest.Server, config.HostKey, string) {
 	t.Helper()
+	return newSharedPortMCPAuthTestServer(t, trustReverseProxy, false)
+}
+
+func newSharedPortMCPAuthTestServer(
+	t *testing.T, trustReverseProxy, requireAuth bool,
+) (*httptest.Server, config.HostKey, string) {
+	t.Helper()
 	ts := httptest.NewUnstartedServer(nil)
 	bind, err := config.ParseHostKey(ts.Listener.Addr().String())
 	require.NoError(t, err)
@@ -246,18 +256,103 @@ func newSharedPortMCPTestServer(
 	srv := New(dbtest.Open(t), nil, nil, "/forge/", &config.Config{
 		Host: "127.0.0.1", Port: port, AllowedHosts: []string{publicHost},
 		TrustReverseProxy: trustReverseProxy,
-	}, ServerOptions{DaemonAccess: authapi.DaemonAccessOptions{Token: "local-secret"}})
+	}, ServerOptions{DaemonAccess: authapi.DaemonAccessOptions{
+		Token: "local-secret", MCPReadToken: "read-secret", RequireAPIAuth: requireAuth,
+	}})
 	mcp, err := mcpserver.New(mcpserver.Options{Backend: srv.MCPBackend(), Version: "test"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = mcp.Close() })
 	srv.SetTailnetMCPHandler(mcp.TailnetHTTPHandler())
 	srv.SetLocalMCPHandler(mcp.HTTPHandler(), mcpapi.MCPHTTPGuardOptions{
-		Bind: bind, Token: "local-secret",
+		Bind: bind, Token: "local-secret", ReadToken: "read-secret", RequireAuth: requireAuth,
 	})
 	ts.Config.Handler = srv
 	ts.Start()
 	t.Cleanup(ts.Close)
 	return ts, bind, publicHost
+}
+
+// mcpCall sends one stateless MCP request and returns the response body.
+func mcpCall(t *testing.T, url, body string, headers map[string]string) string {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(body))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	for name, value := range headers {
+		if name == "Host" {
+			request.Host = value
+			continue
+		}
+		request.Header.Set(name, value)
+	}
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(data))
+	return string(data)
+}
+
+func TestMCPReadTokenOnlyReadsPullRequestsAndIssues(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	open, _, _ := newSharedPortMCPAuthTestServer(t, false, false)
+	locked, _, lockedHost := newSharedPortMCPAuthTestServer(t, false, true)
+	tailnet, tailnetHost := newTailnetMCPTestServer(t)
+	toolName := regexp.MustCompile(`"name":"(kenn_forge_\w+)"`)
+
+	tests := []struct {
+		name    string
+		url     string
+		headers map[string]string
+	}{
+		{name: "companion that needs no token", url: open.URL + "/forge/mcp"},
+		{name: "companion that needs a token", url: locked.URL + "/forge/mcp"},
+		{name: "main listener", url: locked.URL + "/forge/mcp", headers: map[string]string{"Host": lockedHost}},
+		{name: "allowed Tailscale Serve user", url: tailnet.URL + "/mcp", headers: map[string]string{
+			"Host": tailnetHost, "Tailscale-User-Login": "user@example.com",
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			headers := map[string]string{"Authorization": "Bearer read-secret"}
+			maps.Copy(headers, test.headers)
+
+			listed := mcpCall(t, test.url, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`, headers)
+			var names []string
+			for _, match := range toolName.FindAllStringSubmatch(listed, -1) {
+				names = append(names, match[1])
+			}
+			assert.ElementsMatch(t, []string{
+				"kenn_forge_find_review_candidates",
+				"kenn_forge_get_item_context",
+				"kenn_forge_get_item_diff",
+				"kenn_forge_get_stack_context",
+				"kenn_forge_list_activity",
+				"kenn_forge_list_pull_contexts",
+				"kenn_forge_list_repos",
+				"kenn_forge_search_items",
+			}, names)
+
+			read := mcpCall(t, test.url, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kenn_forge_list_activity","arguments":{}}}`, headers)
+			assert.Contains(t, read, `"structuredContent"`)
+			write := mcpCall(t, test.url, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kenn_forge_dismiss_worklist","arguments":{"worklist_id":"1"}}}`, headers)
+			assert.Contains(t, write, "unknown tool")
+			file := mcpCall(t, test.url, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kenn_forge_get_item_diff","arguments":{`+
+				`"item":{"type":"pr","owner":"acme","name":"widget","number":1},"emit_diff_file":true}}}`, headers)
+			assert.Contains(t, file, "emit_diff_file")
+		})
+	}
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tailnet.URL+"/api/v1/settings", nil)
+	require.NoError(t, err)
+	request.Host = tailnetHost
+	request.Header.Set("Authorization", "Bearer read-secret")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, response.StatusCode, "the token opens nothing but MCP")
 }
 
 func TestMainListenerMCPAppliesCompanionPolicyWhenSharingPort(t *testing.T) {

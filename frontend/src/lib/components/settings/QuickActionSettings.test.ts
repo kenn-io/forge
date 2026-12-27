@@ -371,28 +371,31 @@ describe("QuickActionSettings", () => {
       await waitFor(() => expect(mockPersistSettings).toHaveBeenCalledWith({ quick_actions: saved }));
     });
 
-    it("lets a choice the agent no longer reports be cleared", async () => {
-      mockProbeACPOptions.mockImplementation(offeredFor);
-      mockPersistSettings.mockResolvedValue({ quick_actions: [] });
-      renderQuickActionSettings({
-        quickActions: [{ label: "Review", agent: "chat", prompt: "review", acp_options: { effort: "high" } }],
-        launchTargets: [...launchTargets, chatTarget],
-        onUpdate: vi.fn(),
-      });
+    it.each([{ options: [] }, { options: [model] }])(
+      "clears a saved choice when offered $options.length options",
+      async ({ options }) => {
+        mockProbeACPOptions.mockReturnValue(Effect.succeed({ options }));
+        mockPersistSettings.mockResolvedValue({ quick_actions: [] });
+        renderQuickActionSettings({
+          quickActions: [{ label: "Review", agent: "chat", prompt: "review", acp_options: { effort: "high" } }],
+          launchTargets: [...launchTargets, chatTarget],
+          onUpdate: vi.fn(),
+        });
 
-      expect(saveButton().disabled).toBe(true);
-      await expand("Review");
-      await fireEvent.click(screen.getByRole("button", { name: /Agent options/ }));
-      expect(await screen.findByText("effort: high is not offered by this agent.")).toBeTruthy();
-      await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+        expect(saveButton().disabled).toBe(true);
+        await expand("Review");
+        await fireEvent.click(screen.getByRole("button", { name: /Agent options/ }));
+        expect(await screen.findByText("effort: high is not offered by this agent.")).toBeTruthy();
+        await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
 
-      await fireEvent.click(saveButton());
-      await waitFor(() =>
-        expect(mockPersistSettings).toHaveBeenCalledWith({
-          quick_actions: [{ label: "Review", agent: "chat", prompt: "review" }],
-        }),
-      );
-    });
+        await fireEvent.click(saveButton());
+        await waitFor(() =>
+          expect(mockPersistSettings).toHaveBeenCalledWith({
+            quick_actions: [{ label: "Review", agent: "chat", prompt: "review" }],
+          }),
+        );
+      },
+    );
 
     it("drops the options when the action switches to another agent", async () => {
       mockPersistSettings.mockResolvedValue({ quick_actions: [] });
@@ -414,24 +417,24 @@ describe("QuickActionSettings", () => {
       );
     });
 
+    function failedProbe() {
+      return Effect.fail(
+        new ApiProblemError({
+          operation: "probe ACP options",
+          problem: {
+            code: "upstreamError",
+            status: 502,
+            title: "Bad Gateway",
+            detail: "read ACP options: agent exited",
+          },
+        }),
+      );
+    }
+
     it("reports an agent that could not be read and retries", async () => {
-      mockProbeACPOptions
-        .mockReturnValueOnce(
-          Effect.fail(
-            new ApiProblemError({
-              operation: "probe ACP options",
-              problem: {
-                code: "upstreamError",
-                status: 502,
-                title: "Bad Gateway",
-                detail: "read ACP options: agent exited",
-              },
-            }),
-          ),
-        )
-        .mockImplementation(offeredFor);
+      mockProbeACPOptions.mockReturnValueOnce(failedProbe()).mockImplementation(offeredFor);
       renderQuickActionSettings({
-        quickActions: [{ label: "Review", agent: "chat", prompt: "review" }],
+        quickActions: [{ label: "Review", agent: "chat", prompt: "review", acp_options: { effort: "high" } }],
         launchTargets: [...launchTargets, chatTarget],
         onUpdate: vi.fn(),
       });
@@ -439,9 +442,16 @@ describe("QuickActionSettings", () => {
       await expand("Review");
       await fireEvent.click(screen.getByRole("button", { name: /Agent options/ }));
       expect(await screen.findByText("read ACP options: agent exited")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
       await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(await screen.findByRole("button", { name: "Search model...: Remembered choice" })).toBeTruthy();
       expect(mockProbeACPOptions).toHaveBeenCalledTimes(2);
+
+      mockProbeACPOptions.mockReturnValueOnce(failedProbe());
+      await choose("Search model...: Remembered choice", "deep");
+      expect(await screen.findByText("read ACP options: agent exited")).toBeTruthy();
+      await fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      expect(screen.queryByText("effort: high is not offered by this agent.")).toBeNull();
     });
   });
 });

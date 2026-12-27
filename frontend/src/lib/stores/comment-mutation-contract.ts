@@ -200,7 +200,8 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
 
       expect(await result).toBe(false);
       expect(get).not.toHaveBeenCalled();
-      expect(store.error()).toBe("provider denied deletion");
+      expect(store.error()).toBeNull();
+      expect(getFlash()).toMatchObject({ message: "provider denied deletion", tone: "danger" });
       expect(store.snapshot()?.events).toEqual([original]);
     });
 
@@ -314,7 +315,7 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
       expect(store.error()).toBeNull();
     });
 
-    it("keeps a deletion failure after reloading the same selection", async () => {
+    it("flashes a deletion failure after reloading the same selection", async () => {
       const pendingDelete = Promise.withResolvers<ReturnType<typeof deletionFailed>>();
       const del = vi.fn(() => pendingDelete.promise);
       const store = adapter.create({
@@ -333,7 +334,8 @@ export function runCommentMutationContract(adapter: CommentMutationContractAdapt
       pendingDelete.resolve(deletionFailed("provider denied deletion"));
 
       expect(await result).toBe(false);
-      expect(store.error()).toBe("provider denied deletion");
+      expect(store.error()).toBeNull();
+      expect(getFlash()).toMatchObject({ message: "provider denied deletion", tone: "danger" });
     });
 
     it("does not apply an acknowledged deletion over a newer selection", async () => {

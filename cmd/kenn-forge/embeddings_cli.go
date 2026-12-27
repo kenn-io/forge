@@ -2,25 +2,35 @@ package main
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
 type localEmbeddingDeps struct {
+	intelMac bool
 	endpoint func(context.Context, embedlocal.Options) (string, error)
 	install  func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
 }
 
+func (d localEmbeddingDeps) useOllama(recipe embedconfig.Embedder) bool {
+	return d.intelMac && recipe.Model == embedlocal.TextModel && (recipe.BaseURL == "" || config.DefaultOllamaURL(recipe.BaseURL))
+}
+
 func defaultLocalEmbeddingDeps() localEmbeddingDeps {
-	return localEmbeddingDeps{embedlocal.Endpoint, embedlocal.Install}
+	return localEmbeddingDeps{intelMac: !config.GraniteServed(), endpoint: embedlocal.Endpoint, install: embedlocal.Install}
 }
 
 func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, model string, confirm func(context.Context, int64) (bool, error), progress func(downloaded, total int64)) (string, error) {
@@ -73,6 +83,8 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 		rebuild := switching && !config.LocalEmbeddingCompatible(recipe)
 		if namedServer {
 			recipe, local, switching = serverRecipe, "", true
+		} else if deps.useOllama(recipe) {
+			local, switching = "auto", false
 		} else {
 			if !recipe.Enabled() {
 				if _, listed, _ := embedlocal.ServerFor(sharedServerApp); listed {
@@ -90,7 +102,11 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 				recipe.APIKey = embedconfig.Embedder{}.APIKey
 				rebuild = rebuild || recipe.InputTypeMode != ""
 				recipe.InputTypeMode = ""
-				local = "builtin"
+				if deps.intelMac {
+					local = "auto"
+				} else {
+					local = "builtin"
+				}
 				var upgraded bool
 				recipe, upgraded = config.UpgradeStockLocalEmbeddingRecipe(recipe)
 				rebuild = rebuild || upgraded
@@ -116,7 +132,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 					return false, err
 				}
 			}
-			if yes {
+			if !namedServer || yes {
 				confirmed = true
 				return true, nil
 			}
@@ -127,7 +143,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 			confirmed = ok
 			return ok, err
 		}
-		// A switch and any download share one confirmation.
+		// Report a switch even when the model is already installed.
 		var endpoint string
 		if !namedServer {
 			endpoint, err = deps.resolve(cmd.Context(), local == "builtin", config.LocalEmbeddingModel(recipe), confirm, nil)
@@ -163,15 +179,61 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 				fmt.Fprintf(stderr, "Warning: search by meaning choice write reported an error: %v\n", err)
 			}
 		}
-		_, err = fmt.Fprintf(stdout, "Local embeddings configured. If Forge runs as a service, restart it through your service manager. Otherwise run%s:\n  %s\n", commandHintShell, commandHint(cmd, []string{"kenn-forge", "daemon", "restart"}, "config"))
-		return err
+		return applyEmbeddings(cmd.Context(), path, stdout)
 	}}
 	local.Flags().StringVar(&path, "config", config.DefaultConfigPath(), "path to config file")
-	local.Flags().BoolVar(&yes, "yes", false, "accept setup and downloads")
+	local.Flags().BoolVar(&yes, "yes", false, "accept the selected embedding server")
 	local.Flags().StringVar(&serverURL, "embedding-server", "", "embedding server URL")
 	local.Flags().StringVar(&model, "embedding-model", "", "embedding model name")
 	local.Flags().IntVar(&dimensions, "embedding-dimensions", 0, "embedding dimensions")
 	local.MarkFlagsRequiredTogether("embedding-server", "embedding-model", "embedding-dimensions")
 	root.AddCommand(local)
 	return root
+}
+
+func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
+	daemon, err := daemonclient.Discover(path, 10*time.Second)
+	if errors.Is(err, daemonclient.ErrNotRunning) || (err == nil && !daemon.MatchesConfig(path)) {
+		return reportPendingEmbeddings(ctx, path, stdout)
+	}
+	if err != nil {
+		return err
+	}
+	req, err := generated.NewRestartServerRequest(ctx, daemon.BaseURL+"/api/v1")
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := daemon.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("restart Forge: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		detail := resp.Status
+		var problem generated.ProblemError
+		if err := json.UnmarshalRead(io.LimitReader(resp.Body, 8<<10), &problem); err == nil && problem.Detail != nil && *problem.Detail != "" {
+			detail = *problem.Detail
+		}
+		return fmt.Errorf("embedding settings saved, but Forge couldn't restart: %s", detail)
+	}
+	_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge is restarting.")
+	return err
+}
+
+func reportPendingEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
+	lifecycle := daemonLifecycle{deps: defaultDaemonLifecycleDeps()}
+	store, err := lifecycle.deps.store()
+	if err != nil {
+		return fmt.Errorf("embedding settings saved, but couldn't locate Forge: %w", err)
+	}
+	running, err := lifecycle.identifiedRuntimeForConfig(ctx, "embeddings local", store, path)
+	if err != nil {
+		return fmt.Errorf("embedding settings saved, but couldn't locate Forge: %w", err)
+	}
+	if running != nil {
+		return fmt.Errorf("embedding settings saved, but data_dir changed. Forge is still using %q. Restart Forge to apply the changes", running.DataDir)
+	}
+	_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge will use them when it starts.")
+	return err
 }

@@ -2,13 +2,42 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
+
+// rejectedTokens holds the hashes of tokens whose latest read was refused with
+// HTTP 401. Keying by token, not host, means a replacement starts clean.
+var rejectedTokens sync.Map
+
+// TokenRejected reports whether the provider refused token on its latest read.
+func TokenRejected(token string) bool {
+	_, rejected := rejectedTokens.Load(sha256.Sum256([]byte(token)))
+	return rejected
+}
+
+// sendWithToken ignores writes, which GitLab also refuses with 401 when a valid
+// token lacks permission, and failures that don't show the token was accepted.
+func (t AuthTransport) sendWithToken(base http.RoundTripper, req *http.Request, token string) (*http.Response, error) {
+	resp, err := base.RoundTrip(req)
+	read := req.Method == http.MethodGet || (t.PostIsRead && req.Method == http.MethodPost)
+	if err != nil || resp == nil || !read {
+		return resp, err
+	}
+	switch hash := sha256.Sum256([]byte(token)); {
+	case resp.StatusCode == http.StatusUnauthorized:
+		rejectedTokens.Store(hash, struct{}{})
+	case resp.StatusCode/100 == 2, resp.StatusCode == http.StatusNotModified:
+		rejectedTokens.Delete(hash)
+	}
+	return resp, nil
+}
 
 type RoundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -42,6 +71,7 @@ type AuthTransport struct {
 	Base                http.RoundTripper
 	SetHeader           HeaderSetter
 	RetryOnUnauthorized bool
+	PostIsRead          bool // Only for clients that use POST exclusively for queries.
 	AllowedOrigin       string
 	TokenContext        func(*http.Request) context.Context
 }
@@ -55,7 +85,7 @@ func (t AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := base.RoundTrip(first)
+	resp, err := t.sendWithToken(base, first, firstToken)
 	if err != nil ||
 		!t.RetryOnUnauthorized ||
 		resp == nil ||
@@ -69,11 +99,11 @@ func (t AuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	t.Source.Invalidate(firstToken)
-	second, _, err := t.authorizedRequest(retry)
+	second, secondToken, err := t.authorizedRequest(retry)
 	if err != nil {
 		return nil, err
 	}
-	return base.RoundTrip(second)
+	return t.sendWithToken(base, second, secondToken)
 }
 
 func (t AuthTransport) authorizedRequest(req *http.Request) (*http.Request, string, error) {

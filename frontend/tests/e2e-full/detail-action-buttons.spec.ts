@@ -1211,7 +1211,9 @@ test.describe("detail action buttons", () => {
       await modal.getByRole("button", { name: "Merge now" }).click();
       expect((await mergeResponse).status()).toBe(502);
 
-      await expect(page.locator(".kit-flash-stack").getByRole("status")).toContainText("provider rejected merge");
+      await expect(page.locator(".kit-flash-stack").getByRole("status")).toContainText(
+        "GitHub didn't confirm the merge.",
+      );
       await expect(modal).toHaveCount(0);
       await expect(page.locator(".btn--merge").first()).toBeEnabled();
       await page.locator(".btn--merge").first().click();

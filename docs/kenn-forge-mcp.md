@@ -219,6 +219,39 @@ SQLite directly over stdio. That standalone server is removed. MCP is served by
 the running daemon over HTTP, and stdio clients should run
 `kenn-forge mcp serve` to relay to that daemon.
 
+## Give an agent read-only access
+
+Some agents should read pull requests and issues but not start other agents,
+send them messages, or edit worklists. Give those agents the token in
+`mcp_read_token`, next to `auth_token` in Forge's data directory, instead of the
+daemon token. Forge creates it at startup and accepts it as a bearer token
+everywhere it serves `/mcp`. The token grants nothing else, such as access to the
+HTTP API or the web UI.
+
+An agent with this token gets these tools:
+
+- `kenn_forge_list_repos`
+- `kenn_forge_list_activity`
+- `kenn_forge_search_items`
+- `kenn_forge_find_review_candidates`
+- `kenn_forge_list_pull_contexts`
+- `kenn_forge_get_item_context`
+- `kenn_forge_get_item_diff`, for the changed files and line counts. It cannot
+  use `emit_diff_file`, which writes a file on the daemon host.
+- `kenn_forge_get_stack_context`
+
+The agent can read every repository that Forge tracks, including which
+workspaces and agents are working on an item. To answer a read, Forge may update
+its own cache, as it does when you open a pull request in the web UI. For
+example, a diff summary can fetch commits of a tracked repository.
+
+Turn on `[api].require_auth` when you rely on this. Without it, an agent on the
+same machine can leave out the token and get every tool, and anyone who can
+reach the main port can use the HTTP API. An agent that runs as the same user
+as Forge can also read the daemon token itself.
+
+To replace the token, delete `mcp_read_token` and restart Forge.
+
 ## Review workflow
 
 Use `kenn_forge_list_repos` to check sync freshness. For repository filters and
@@ -246,7 +279,8 @@ activity, use `kenn_forge_search_items`. Candidate output defaults to 25 items
 and never exceeds 100. With `semantic: true`, it ranks items by how closely
 their titles, descriptions, and comments match the query instead of matching
 its text; this requires [semantic search](configuration.md#semantic-search)
-to be configured. `kenn_forge_search_items`,
+to be configured. If the local model can't start, the tool
+returns keyword results with a `keyword_results` hint that says why. `kenn_forge_search_items`,
 `kenn_forge_find_review_candidates`, `kenn_forge_list_pull_contexts`, and
 `kenn_forge_get_item_context` include each item's linked workspace and its
 reported `agent_state` when a live agent session has reported one.

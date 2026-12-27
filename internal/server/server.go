@@ -84,6 +84,7 @@ import (
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 )
 
@@ -854,7 +855,7 @@ func newServer(
 	if !options.ExecutionWorker {
 		launchSpecResolver = s
 	}
-	var workspacePullCandidates workspace.PullCandidateSource
+	var workspacePullCandidates prmonitor.PullCandidateSource
 	if s.providerSource != nil {
 		launchSpecResolver = s.providerSource
 		workspacePullCandidates = s.providerSource

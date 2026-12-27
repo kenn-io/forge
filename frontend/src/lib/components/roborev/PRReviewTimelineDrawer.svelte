@@ -1,8 +1,6 @@
 <script lang="ts">
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { BottomDock, Chip } from "@kenn-io/kit-ui";
-  import { untrack } from "svelte";
-  import { getAppRuntime } from "../../app/runtime-context.js";
   import type { PRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
   import SidebarStoreScope from "../workspace/SidebarStoreScope.svelte";
   import ReviewContent from "./ReviewContent.svelte";
@@ -17,7 +15,6 @@
   }
 
   let { timeline, events, headSha }: Props = $props();
-  const runtime = getAppRuntime();
   let drawerTab = $state<"review" | "log" | "prompt">("review");
   const providerEntry = $derived.by(() => {
     const key = timeline.getOpenProviderKey();
@@ -25,17 +22,8 @@
   });
 
   $effect(() => {
-    const id = timeline.getSelectedJobId();
-    const review = timeline.review;
-    review.setSelectedJobId(id);
+    timeline.review.setSelectedJobId(timeline.getSelectedJobId());
     drawerTab = "review";
-    if (id === undefined) return;
-    const execution = untrack(() => runtime.runCommand(review.loadReviewEffect(id), {
-      operation: "load pull request Roborev review",
-      safeContext: { jobId: id },
-      onFailure: () => {},
-    }));
-    return execution.interrupt;
   });
 </script>
 

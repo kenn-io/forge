@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
+import { ApiProblemError, type TransientTransportError } from "../../api/effect-errors.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import type { Issue, PullRequest } from "../../api/types.js";
 import { parseItemNumberQuery, type ParsedQuery } from "./palette-search.svelte.js";
@@ -26,7 +26,11 @@ export type SemanticQuery = { scope: "all" | "pr" | "issue"; query: string };
 export interface SemanticMatches {
   pulls: PullRequest[];
   issues: Issue[];
+  // Why these are keyword matches instead of a ranking by meaning.
+  notice?: string;
 }
+
+type ListParams = { q: string; state: string; limit: number; semantic?: boolean };
 
 export function readSearchMode(): PaletteSearchMode {
   return searchMode.value;
@@ -50,26 +54,39 @@ export function semanticQueryFor(mode: PaletteSearchMode, parsed: ParsedQuery): 
   return { scope: parsed.scope === "items" ? "all" : parsed.scope, query };
 }
 
-// rankByMeaning reads the best matches in every state, since related or
-// duplicate work is often already closed.
-export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query: SemanticQuery) {
-  const params = { q: query.query, semantic: true, state: "all", limit: SEMANTIC_RESULT_LIMIT };
+const listMatches = Effect.fn("Palette.listMatches")(function* (scope: SemanticQuery["scope"], params: ListParams) {
+  const verb = params.semantic ? "rank" : "search";
+  const by = params.semantic ? "meaning" : "keyword";
   const [pulls, issues] = yield* Effect.all(
     [
-      query.scope === "issue"
+      scope === "issue"
         ? Effect.succeed<PullRequest[]>([])
-        : executeGeneratedApiRequest("rank pull requests by meaning", (client, signal) =>
+        : executeGeneratedApiRequest(`${verb} pull requests by ${by}`, (client, signal) =>
             client.PullRequestsService.listPulls(params, { signal }),
           ),
-      query.scope === "pr"
+      scope === "pr"
         ? Effect.succeed<Issue[]>([])
-        : executeGeneratedApiRequest("rank issues by meaning", (client, signal) =>
+        : executeGeneratedApiRequest(`${verb} issues by ${by}`, (client, signal) =>
             client.IssuesService.listIssues(params, { signal }),
           ),
     ],
     { concurrency: "unbounded" },
   );
   return { pulls, issues } satisfies SemanticMatches;
+});
+
+// rankByMeaning reads the best matches in every state, since related or
+// duplicate work is often already closed. While the model is missing it
+// returns keyword matches with the server's reason.
+export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query: SemanticQuery) {
+  const params = { q: query.query, state: "all", limit: SEMANTIC_RESULT_LIMIT };
+  return yield* listMatches(query.scope, { ...params, semantic: true }).pipe(
+    Effect.catchIf(semanticSearchUnavailable, (failure) =>
+      listMatches(query.scope, params).pipe(
+        Effect.map((matches): SemanticMatches => ({ ...matches, notice: semanticFailureMessage(failure) })),
+      ),
+    ),
+  );
 });
 
 // SEARCH_BY_MEANING_SETTINGS opens the Settings section that turns it on.
@@ -79,6 +96,10 @@ export const SEARCH_BY_MEANING_SETTINGS = "/settings?section=settings-search-by-
 // syncs providers, as opposed to failing.
 export function semanticSearchOff(failure: ApiProblemError | TransientTransportError): boolean {
   return failure._tag === "ApiProblemError" && failure.problem.details?.["reason"] === "semanticSearchOff";
+}
+
+function semanticSearchUnavailable(failure: unknown): failure is ApiProblemError {
+  return failure instanceof ApiProblemError && failure.problem.details?.["reason"] === "semanticSearchUnavailable";
 }
 
 // semanticFailureMessage shows the server's explanation.

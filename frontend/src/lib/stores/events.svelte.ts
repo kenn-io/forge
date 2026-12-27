@@ -3,6 +3,7 @@ import { untrack } from "svelte";
 import type { AppRuntime, AppServices } from "../app/runtime.js";
 import { getStreamEventsUrl } from "../api/generated/system/system.js";
 import { configuredAPIPath } from "../api/runtime-base.js";
+import { DocumentVisibility } from "../browser/document-visibility.js";
 import type { SyncStatus } from "../api/types.js";
 import {
   providerEventsProgram,
@@ -147,15 +148,19 @@ export function createEventsStore(opts: EventsStoreOptions) {
   }
 
   const streamAttempt = Effect.gen(function* () {
+    const visibility = yield* DocumentVisibility;
+    const waitedForVisibility = !visibility.visible();
+    yield* visibility.untilVisible;
     lastError = null;
     const restart = yield* Deferred.make<void>();
     yield* Effect.sync(() => {
       streamRestartSignal = restart;
     });
     const url = buildURL();
-    yield* Effect.raceFirst(
+    const hidden = yield* Effect.raceAllFirst([
       providerEventsProgram({
         url,
+        waitedForVisibility,
         onState: (state) => {
           setConnectionState(state);
           if (state === "connected") notifyWorkspaceEventSubscribers({ type: "open" });
@@ -166,15 +171,17 @@ export function createEventsStore(opts: EventsStoreOptions) {
           lastError = message;
           opts.onRecoverableFailure?.(message);
         },
-      }),
-      Deferred.await(restart),
-    ).pipe(
+      }).pipe(Effect.as(false)),
+      Effect.as(Deferred.await(restart), false),
+      Effect.as(visibility.untilHidden, true),
+    ]).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           if (streamRestartSignal === restart) streamRestartSignal = null;
         }),
       ),
     );
+    if (hidden) setConnectionState("disconnected");
   });
 
   const waitForReconnect = Effect.gen(function* () {

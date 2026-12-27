@@ -17,6 +17,7 @@ export interface WorkspaceChat {
   agentExit?: string;
   agentExitOutput?: string;
   agentNoRestart?: boolean;
+  agentTurn?: boolean;
   background?: boolean;
   blocked?: boolean;
   busy?: boolean;

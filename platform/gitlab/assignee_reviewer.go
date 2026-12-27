@@ -227,11 +227,10 @@ func (c *Client) lookupUserID(ctx context.Context, username string) (int64, erro
 		return user.ID, nil
 	}
 	return 0, &platform.Error{
-		Code:         platform.ErrCodeNotFound,
-		Provider:     platform.KindGitLab,
-		PlatformHost: c.host,
-		Capability:   "user_lookup",
-		Err:          fmt.Errorf("gitlab user %q not found", username),
+		Code: platform.ErrCodeNotFound, Provider: platform.KindGitLab,
+		PlatformHost: c.host, Capability: "user_lookup",
+		Hint: fmt.Sprintf("GitLab user %q not found", username),
+		Err:  fmt.Errorf("gitlab user %q not found", username),
 	}
 }
 

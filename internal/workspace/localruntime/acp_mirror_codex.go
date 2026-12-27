@@ -3,6 +3,8 @@ package localruntime
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -17,21 +19,27 @@ type codexTranscriptRecord struct {
 	} `json:"payload"`
 }
 
+type codexFileChange struct {
+	MovePath string `json:"move_path"`
+}
+
 type codexItem struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"`
 	Content []struct {
 		Text string `json:"text"`
 	} `json:"content"`
-	SummaryText      []string       `json:"summary_text"`
-	Command          []string       `json:"command"`
-	AggregatedOutput string         `json:"aggregated_output"`
-	ExitCode         *int           `json:"exit_code"`
-	Status           string         `json:"status"`
-	Server           string         `json:"server"`
-	Tool             string         `json:"tool"`
-	Arguments        jsontext.Value `json:"arguments"`
-	Result           jsontext.Value `json:"result"`
+	SummaryText      []string                   `json:"summary_text"`
+	Command          []string                   `json:"command"`
+	AggregatedOutput string                     `json:"aggregated_output"`
+	ExitCode         *int                       `json:"exit_code"`
+	Status           string                     `json:"status"`
+	Changes          map[string]codexFileChange `json:"changes"`
+	Stderr           string                     `json:"stderr"`
+	Server           string                     `json:"server"`
+	Tool             string                     `json:"tool"`
+	Arguments        jsontext.Value             `json:"arguments"`
+	Result           jsontext.Value             `json:"result"`
 }
 
 func (item codexItem) text() string {
@@ -70,6 +78,16 @@ func (codexTranscriptReader) apply(offset int64, record []byte, transcript *acpM
 		}
 		transcript.add(id, ACPMessage{Role: "tool", Text: command, ToolCallID: item.ID, Status: "in_progress", Kind: "execute"})
 		transcript.finishTool(item.ID, item.ExitCode != nil && *item.ExitCode != 0, item.AggregatedOutput)
+	case "FileChange":
+		paths := slices.Sorted(maps.Keys(item.Changes))
+		for i, path := range paths {
+			if dest := item.Changes[path].MovePath; dest != "" {
+				paths[i] += " → " + dest
+			}
+		}
+		title := "Edit " + strings.Join(paths, ", ")
+		transcript.add(id, ACPMessage{Role: "tool", Text: title, ToolCallID: item.ID, Status: "in_progress", Kind: "edit"})
+		transcript.finishTool(item.ID, item.Status == "failed" || item.Status == "declined", item.Stderr)
 	case "McpToolCall":
 		transcript.add(id, ACPMessage{
 			Role: "tool", Text: item.Server + " " + item.Tool, ToolCallID: item.ID, Status: "in_progress",

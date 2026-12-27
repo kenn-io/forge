@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -75,6 +77,14 @@ func (c *Client) pullPath(ref platform.RepoRef, n int) (string, error) {
 	return path + "/pull-requests/" + strconv.Itoa(n), nil
 }
 
+type HTTPError struct {
+	Status     string
+	StatusCode int
+	Body       []byte
+}
+
+func (e *HTTPError) Error() string { return e.Status }
+
 func request[T any](ctx context.Context, c *Client, method, path string, body any) (T, error) {
 	var result T
 	var data []byte
@@ -100,6 +110,8 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var code platform.PlatformErrorCode
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		failure := &HTTPError{Status: resp.Status, StatusCode: resp.StatusCode, Body: body}
 		switch resp.StatusCode {
 		case http.StatusBadRequest:
 			code = platform.ErrCodeInvalidArgument
@@ -112,9 +124,9 @@ func request[T any](ctx context.Context, c *Client, method, path string, body an
 		case http.StatusTooManyRequests:
 			code = platform.ErrCodeRateLimited
 		default:
-			return result, errors.New("bitbucket data center: " + resp.Status)
+			return result, fmt.Errorf("bitbucket data center: %w", failure)
 		}
-		return result, &platform.Error{Code: code, Provider: c.Platform(), PlatformHost: c.host, Err: errors.New(resp.Status)}
+		return result, &platform.Error{Code: code, Provider: c.Platform(), PlatformHost: c.host, Err: failure}
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		return result, nil

@@ -10,14 +10,16 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
 // LocalOnlyCommits counts the commits that deleting these workspaces would
 // leave unreachable: those held only by the branches and checkouts that delete
-// removes. A commit shared by several of the workspaces counts once. skipDirty
-// leaves out the workspaces that a delete without force keeps. It changes
-// nothing on disk, and a Git failure is an error, never a zero count.
+// removes, including checkouts inside the workspaces and the submodule
+// repositories they own. A commit shared by several of the workspaces counts
+// once. skipDirty leaves out the workspaces that a delete without force keeps.
+// It changes nothing on disk, and a Git failure is an error, never a zero count.
 func (m *Manager) LocalOnlyCommits(
 	ctx context.Context, ids []string, skipDirty bool,
 ) (int, error) {
@@ -31,8 +33,15 @@ func (m *Manager) LocalOnlyCommits(
 		if ws == nil || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
 			continue
 		}
-		if skipDirty && len(m.unforcedDeleteBlockers(ctx, ws)) > 0 {
-			continue
+		if skipDirty {
+			files, failures := m.uncommittedWork(ctx, ws)
+			if len(files) > 0 {
+				continue
+			}
+			// The check can work again by the time of the delete.
+			if len(failures) > 0 {
+				return 0, fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
+			}
 		}
 		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
 		if err != nil {
@@ -45,12 +54,21 @@ func (m *Manager) LocalOnlyCommits(
 
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
-		shas, err := localOnlyRepositoryCommits(ctx, repository, workspaces, "")
+		shas, err := m.localOnlyRepositoryCommits(ctx, repository, workspaces, "")
 		if err != nil {
 			return 0, err
 		}
 		for _, sha := range shas {
 			commits[sha] = struct{}{}
+		}
+		for _, ws := range workspaces {
+			subSHAs, err := m.localOnlySubmoduleCommits(ctx, repository, ws)
+			if err != nil {
+				return 0, err
+			}
+			for _, sha := range subSHAs {
+				commits[sha] = struct{}{}
+			}
 		}
 	}
 	return len(commits), nil
@@ -68,12 +86,16 @@ func (m *Manager) workspaceRemovalRepository(
 	if err != nil || !ok {
 		return "", false, err
 	}
-	commonDir, err := worktreeCommonGitDir(ctx, gitDir)
-	if err != nil {
-		return "", false, err
-	}
-	commonDir, err = canonicalFilesystemPath(commonDir)
+	commonDir, err := canonicalCommonDir(ctx, gitDir)
 	return commonDir, err == nil, err
+}
+
+func canonicalCommonDir(ctx context.Context, gitDir string) (string, error) {
+	commonDir, err := worktreegit.CommonDir(ctx, gitDir)
+	if err != nil {
+		return "", err
+	}
+	return canonicalFilesystemPath(commonDir)
 }
 
 // keepBranchOnDelete reports whether a delete of ws must keep the branch it
@@ -83,7 +105,21 @@ func (m *Manager) workspaceRemovalRepository(
 func (m *Manager) keepBranchOnDelete(
 	ctx context.Context, repository string, ws *Workspace,
 ) (bool, error) {
+	nested, err := nestedWorktrees(ctx, repository, ws.WorktreePath)
+	if err != nil {
+		return false, err
+	}
+	for _, wt := range nested {
+		inner := *ws
+		inner.WorktreePath = wt.Path
+		if err := m.requireNoPausedGitOperation(ctx, repository, &inner); err != nil {
+			return false, fmt.Errorf("worktree %s: %w", wt.name, err)
+		}
+	}
 	if err := m.requireNoPausedGitOperation(ctx, repository, ws); err != nil {
+		return false, err
+	}
+	if err := m.requireNoSubmoduleWorkAtRisk(ctx, repository, ws); err != nil {
 		return false, err
 	}
 	// A squash or rebase merge leaves the branch's own commits out of the base,
@@ -91,18 +127,18 @@ func (m *Manager) keepBranchOnDelete(
 	head := m.storedPullHead(ctx, repository, ws)
 	// The stash is shared, and popping it drops its hold on the commit below.
 	const noStash = "--exclude=refs/stash"
-	lost, err := localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head, noStash)
+	lost, err := m.localOnlyRepositoryCommits(ctx, repository, []*Workspace{ws}, head, noStash)
 	if err == nil && len(lost) == 0 {
 		return false, nil
 	}
 	branchKept := *ws
 	branchKept.WorkspaceBranch = ""
-	lost, err = localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head, noStash)
+	lost, err = m.localOnlyRepositoryCommits(ctx, repository, []*Workspace{&branchKept}, head, noStash)
 	if err != nil {
 		return false, fmt.Errorf("check the workspace for commits held nowhere else: %w", err)
 	}
 	if len(lost) > 0 {
-		return false, errors.New("this workspace's detached HEAD has commits that no branch holds; create a branch for them, then delete again")
+		return false, errors.New("a detached HEAD in this workspace has commits that no branch holds; create a branch for them, then delete again")
 	}
 	return true, nil
 }
@@ -118,18 +154,29 @@ func (m *Manager) requireNoPausedGitOperation(ctx context.Context, repository st
 	if registration.GitDir == "" {
 		return nil
 	}
+	op, err := pausedGitOperation(registration.GitDir)
+	if err != nil {
+		return fmt.Errorf("inspect workspace Git directory: %w", err)
+	}
+	if op != "" {
+		return fmt.Errorf("a %s is in progress in this workspace; finish or abort it, then delete again", op)
+	}
+	return nil
+}
+
+func pausedGitOperation(gitDir string) (string, error) {
 	for _, state := range []struct{ file, operation string }{
 		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
 	} {
-		_, err := os.Lstat(filepath.Join(registration.GitDir, state.file))
+		_, err := os.Lstat(filepath.Join(gitDir, state.file))
 		if err == nil {
-			return fmt.Errorf("a %s is in progress in this workspace; finish or abort it, then delete again", state.operation)
+			return state.operation, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect workspace Git directory: %w", err)
+			return "", err
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // storedPullHead returns the head Forge last stored for the workspace's pull
@@ -146,15 +193,16 @@ func (m *Manager) storedPullHead(ctx context.Context, repository string, ws *Wor
 	if err != nil || mr == nil || mr.PlatformHeadSHA == "" {
 		return ""
 	}
-	sha, _, _ := gitRefSHA(ctx, repository, mr.PlatformHeadSHA)
+	sha, _, _ := worktreegit.RefSHA(ctx, repository, mr.PlatformHeadSHA)
 	return sha
 }
 
 // localOnlyRepositoryCommits lists the commits that only the workspaces'
 // checkouts and removable branches hold. Commits reachable from pullHead, if
-// set, count as held elsewhere. extraExcludes are --exclude options for refs
-// that must not count.
-func localOnlyRepositoryCommits(
+// set, count as held elsewhere. Another workspace that is being deleted holds
+// nothing: its own check may have counted on these workspaces. extraExcludes
+// are --exclude options for refs that must not count.
+func (m *Manager) localOnlyRepositoryCommits(
 	ctx context.Context, repository string, workspaces []*Workspace, pullHead string, extraExcludes ...string,
 ) ([]string, error) {
 	checkouts := map[string]bool{}
@@ -166,12 +214,49 @@ func localOnlyRepositoryCommits(
 			return nil, err
 		}
 		checkouts[path] = true
-		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+		removals, err := checkedOutRemovalBranches(ctx, repository, ws)
+		if err != nil {
+			return nil, err
+		}
+		for _, branch := range removals {
 			branches[branch.Name] = true
 		}
 	}
 
-	list, err := worktreeGitOutput(ctx, repository, "worktree", "list", "--porcelain")
+	excludes := slices.Clone(extraExcludes)
+	common, err := canonicalCommonDir(ctx, repository)
+	if err != nil {
+		return nil, err
+	}
+	leaving := map[string]bool{}
+	all, err := m.db.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		ws := &all[i]
+		if ws.Status != "deleting" || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) ||
+			slices.ContainsFunc(workspaces, func(own *Workspace) bool { return own.ID == ws.ID }) {
+			continue
+		}
+		// Git unregisters a checkout before the delete removes its branch, and
+		// nothing then says which repository the branch is in. It counts as
+		// leaving this one, which at worst asks about a commit that is safe.
+		other, ok, err := m.workspaceRemovalRepository(ctx, ws)
+		if err == nil && ok && other != common {
+			continue
+		}
+		path, err := canonicalWorktreeListPath(ws.WorktreePath)
+		if err != nil {
+			return nil, err
+		}
+		leaving[path] = true
+		for _, branch := range workspaceRemovalBranches(ws, ws.WorkspaceBranch) {
+			excludes = append(excludes, "--exclude=refs/heads/"+branch.Name)
+		}
+	}
+
+	list, err := worktreegit.Output(ctx, repository, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("list worktrees: %w", err)
 	}
@@ -188,18 +273,27 @@ func localOnlyRepositoryCommits(
 		if err != nil {
 			return nil, err
 		}
+		// A checkout inside one that goes away holds nothing either.
+		inside := func(roots map[string]bool) bool {
+			for root := range roots {
+				if _, ok := nestedPath(root, path); ok {
+					return entry.Detached && !entry.Prunable
+				}
+			}
+			return false
+		}
 		switch {
-		case checkouts[path]:
+		case checkouts[path] || inside(checkouts):
 			tips = append(tips, entry.Head)
+		case leaving[path] || inside(leaving):
 		// Git keeps a branch that another checkout has out.
 		case !entry.Prunable || entry.Branch != "":
 			held = append(held, entry.Head)
 		}
 	}
 
-	excludes := slices.Clone(extraExcludes)
 	for branch := range branches {
-		sha, ok, err := gitRefSHA(ctx, repository, "refs/heads/"+branch)
+		sha, ok, err := worktreegit.RefSHA(ctx, repository, "refs/heads/"+branch)
 		if err != nil {
 			return nil, fmt.Errorf("resolve branch %s: %w", branch, err)
 		}
@@ -218,7 +312,7 @@ func localOnlyRepositoryCommits(
 	args = append(args, excludes...)
 	args = append(args, "--glob=refs/*")
 	args = append(args, held...)
-	out, err := worktreeGitOutput(ctx, repository, args...)
+	out, err := worktreegit.Output(ctx, repository, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list local-only commits: %w", err)
 	}

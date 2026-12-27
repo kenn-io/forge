@@ -20,6 +20,7 @@
     SearchByMeaningHint,
     SegmentedControl,
     TextInput,
+    isComposingKey,
   } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
   import type { Issue, PullRequest, RepoCatalog } from "../../api/types.js";
@@ -33,6 +34,7 @@
   import {
     repositoryKeyFromCatalog,
     repositoryKeyFromWire,
+    repositoryKeyString,
     sameRepositoryKey,
   } from "../../api/repository-key.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
@@ -61,12 +63,16 @@
   import {
     itemSearchQueryFor,
     loadPaletteWorkspaces,
+    loadRecentItems,
     searchPaletteItems,
     type PaletteItemMatches,
   } from "../../stores/keyboard/palette-items.js";
   import {
     pruneStale,
     readRecents,
+    recentItemState,
+    refreshRecents,
+    sameRecent,
     writeRecent,
   } from "../../stores/keyboard/recents.svelte.js";
   import {
@@ -151,6 +157,7 @@
   let query = $state("");
   let highlightIndex = $state(0);
   let highlightMoved = false;
+  let refreshed = $state<PaletteItemMatches>({ pulls: [], issues: [] });
   let recents = $state<RecentsState>({ version: 1, items: [] });
   let docsResult = $state<DocsSearchResult | null>(null);
   let modeLoading = $state(false);
@@ -201,10 +208,21 @@
       });
       return;
     }
-    untrack(() => {
+    return untrack(() => {
       pruneStale();
       recents = readRecents();
       query = getPaletteInitialQuery();
+      refreshed = { pulls: [], issues: [] };
+      if (!recents.items.length) return;
+      return runtime.runCommand(
+        loadRecentItems(recents.items).pipe(
+          Effect.tap((matches) => Effect.sync(() => preserveHighlightAround(() => {
+            refreshed = matches;
+            recents = refreshRecents(({ ref }) => findRecentItem(ref, matches));
+          }))),
+        ),
+        { operation: "refresh command palette recents", safeContext: {}, onFailure: () => {} },
+      ).interrupt;
     });
   });
 
@@ -793,7 +811,7 @@
       result: { kind: "doc", item: doc } satisfies FlatResult,
     }));
     const recentEntries = recentResults.map((recent) => ({
-      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repoPath, recent.ref.number)}`,
+      key: `${recent.kind}|${itemKey(recent.ref.provider, recent.ref.platformHost, recent.ref.repositoryKey ? repositoryKeyString(recent.ref.repositoryKey) : recent.ref.repoPath, recent.ref.number)}`,
       result: recent satisfies FlatResult,
     }));
 
@@ -859,8 +877,16 @@
   const sections = $derived(sectionModel.sections);
   const flatResults = $derived(sectionModel.flat);
 
+  const semanticNotice = $derived(semanticResult?.ok ? semanticResult.notice : undefined);
+  const keywordOutcome = $derived.by(() => {
+    if (shownPulls.length > 0 || shownIssues.length > 0) return "Showing keyword results.";
+    const items = parsed.scope === "pr" ? "pull requests" : parsed.scope === "issue" ? "issues" : "pull requests or issues";
+    return `No ${items} match these keywords.`;
+  });
+
   const hasFeedback = $derived(
-    modeLoading ||
+    semanticNotice !== undefined ||
+      modeLoading ||
       docsResult?.ok === false ||
       semanticLoading ||
       semanticResult?.ok === false ||
@@ -913,10 +939,7 @@
       return a.item.folder === b.item.folder && a.item.rel_path === b.item.rel_path;
     }
     if ((a.kind === "recent-pr" && b.kind === "recent-pr") || (a.kind === "recent-issue" && b.kind === "recent-issue")) {
-      return (
-        itemKey(a.ref.provider, a.ref.platformHost, a.ref.repoPath, a.ref.number) ===
-        itemKey(b.ref.provider, b.ref.platformHost, b.ref.repoPath, b.ref.number)
-      );
+      return sameRecent(a.ref, b.ref);
     }
     return false;
   }
@@ -959,16 +982,20 @@
 
   function refMatchesItem(ref: RoutedItemRef, item: PullRequest | Issue): boolean {
     return (
-      ref.repoPath === item.repo.repo_path &&
+      (ref.repositoryKey ? sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(item.repo)) : ref.repoPath === item.repo.repo_path) &&
       ref.number === item.Number &&
       ref.provider === item.repo.provider &&
       (ref.platformHost ?? "") === (item.repo.platform_host ?? "")
     );
   }
 
-  function loadedItemFor(recent: RecentResult): PullRequest | Issue | undefined {
-    const list = recent.kind === "recent-pr" ? localItems.pulls : localItems.issues;
-    return list.find((item) => refMatchesItem(recent.ref, item));
+  function findRecentItem(ref: RoutedItemRef, matches: PaletteItemMatches) {
+    const rows = ref.itemType === "pr" ? matches.pulls : matches.issues;
+    return rows.find((item) => refMatchesItem(ref, item));
+  }
+
+  function loadedItemFor(recent: { ref: RoutedItemRef }): PullRequest | Issue | undefined {
+    return findRecentItem(recent.ref, refreshed) ?? findRecentItem(recent.ref, localItems);
   }
 
   function recentTitle(recent: RecentResult): string {
@@ -980,11 +1007,7 @@
 
   function recentState(recent: RecentResult): string | undefined {
     const loaded = loadedItemFor(recent);
-    if (loaded) {
-      if ("IsDraft" in loaded && loaded.IsDraft) return "draft";
-      if (loaded.State) return loaded.State.toLowerCase();
-    }
-    return recent.state?.toLowerCase();
+    return loaded?.State ? recentItemState(loaded) : recent.state?.toLowerCase();
   }
 
   function primaryBinding(action: Action): KeySpec | null {
@@ -1093,7 +1116,7 @@
       };
       writeRecent("pr", ref, {
         title: pr.Title,
-        state: (pr.IsDraft ? "draft" : pr.State).toLowerCase(),
+        state: recentItemState(pr),
       });
       closePalette();
       openItem(ref, secondary);
@@ -1151,16 +1174,7 @@
       else navigate(href);
       return;
     }
-    if (result.kind === "recent-pr") {
-      writeRecent("pr", result.ref, {
-        title: recentTitle(result),
-        state: recentState(result),
-      });
-      closePalette();
-      openItem(result.ref, secondary);
-      return;
-    }
-    writeRecent("issue", result.ref, {
+    writeRecent(result.ref.itemType, result.ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
@@ -1218,6 +1232,7 @@
   }
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "n")) {
       e.preventDefault();
       moveHighlight(1);
@@ -1316,11 +1331,18 @@
           {/if}
         {/snippet}
       </TextInput>
+      <!-- Always mounted, so screen readers announce the text when it arrives. -->
+      <div class="kit-sr-only" role="status">{semanticNotice ? `${semanticNotice} ${keywordOutcome}` : ""}</div>
       <!-- kit-ui-check-ignore: command palette picker renders heterogeneous command/item/repo/workspace/doc sections with modal keyboard handling -->
       <div id={LISTBOX_ID} role="listbox" aria-label="Search results" class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
         {#if !hasResults}
           <div class="palette-row palette-row-disabled">No results</div>
         {:else}
+          {#if semanticNotice}
+            <div class="palette-group">
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {keywordOutcome}</div>
+            </div>
+          {/if}
           {#each sections as section (section.id)}
             <div class="palette-group" role="group" aria-labelledby={`palette-group-${section.id}`}>
               <div id={`palette-group-${section.id}`} class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
@@ -1373,7 +1395,7 @@
                       )}<RepoPrivateIcon isPrivate={pr.repo.private} />
                     </span>
                     <span class="palette-row-label">{pr.Title}</span>
-                    <ItemStateChip state={(pr.IsDraft ? "draft" : pr.State).toLowerCase()} class="palette-row-state" />
+                    <ItemStateChip state={recentItemState(pr)} class="palette-row-state" />
                     {#if pr.LastActivityAt || pr.UpdatedAt}
                       <span class="palette-row-meta">{formatRelativeTime(pr.LastActivityAt || pr.UpdatedAt)}</span>
                     {/if}
@@ -1536,6 +1558,7 @@
   .palette {
     height: min(480px, calc(100vh - 64px));
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 

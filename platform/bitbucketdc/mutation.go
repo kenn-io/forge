@@ -44,10 +44,15 @@ func (c *Client) SetMergeRequestState(ctx context.Context, ref platform.RepoRef,
 	return row.normalize(ref)
 }
 
-func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body *string) (platform.MergeRequest, error) {
+func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body, expectedBody *string) (platform.MergeRequest, error) {
 	prior, err := c.getPull(ctx, ref, number)
 	if err != nil {
 		return platform.MergeRequest{}, err
+	}
+	// The write below carries this read's version, so a description changed
+	// before this read would otherwise be overwritten.
+	if body != nil && expectedBody != nil && prior.Description != *expectedBody {
+		return c.refuseStaleDescription(ref, prior)
 	}
 	if title != nil {
 		prior.Title = *title
@@ -64,6 +69,16 @@ func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoR
 		return platform.MergeRequest{}, err
 	}
 	return row.normalize(ref)
+}
+
+// refuseStaleDescription returns the pull request just read with the refusal, so
+// the caller can show the newer description.
+func (c *Client) refuseStaleDescription(ref platform.RepoRef, prior pull) (platform.MergeRequest, error) {
+	read, err := prior.normalize(ref)
+	if err != nil {
+		return platform.MergeRequest{}, err
+	}
+	return read, &platform.Error{Code: platform.ErrCodeStaleState, Provider: c.Platform(), PlatformHost: c.host}
 }
 
 func (c *Client) MergeMergeRequest(ctx context.Context, ref platform.RepoRef, number int, title, body, method, expected string, _ bool) (platform.MergeResult, error) {

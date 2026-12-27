@@ -13,10 +13,8 @@ export class EventSourceProbe extends Context.Service<
   {
     readonly awaitOpened: Effect.Effect<void>;
     readonly closeCount: Effect.Effect<number>;
-    readonly emitMessages: (count: number) => Effect.Effect<void>;
     readonly opened: Deferred.Deferred<void>;
     readonly counter: { value: number };
-    readonly source: { current: TestEventSource | undefined };
   }
 >()("kenn-forge/testing/EventSourceProbe") {}
 
@@ -48,19 +46,11 @@ const probeLayer = Layer.effect(EventSourceProbe)(
   Effect.gen(function* () {
     const opened = yield* Deferred.make<void>();
     const counter = { value: 0 };
-    const source: { current: TestEventSource | undefined } = { current: undefined };
     return {
       awaitOpened: Deferred.await(opened),
       closeCount: Effect.sync(() => counter.value),
-      emitMessages: (count: number) =>
-        Effect.sync(() => {
-          for (let index = 0; index < count; index++) {
-            source.current?.dispatchEvent(new MessageEvent("message", { data: String(index) }));
-          }
-        }),
       opened,
       counter,
-      source,
     };
   }),
 );
@@ -72,11 +62,9 @@ const factoryLayer = Layer.effect(EventSourceFactory)(
       open: (url: string) =>
         Effect.gen(function* () {
           yield* Deferred.succeed(probe.opened, undefined);
-          const source = new TestEventSource(url, () => {
+          return new TestEventSource(url, () => {
             probe.counter.value += 1;
           });
-          probe.source.current = source;
-          return source;
         }),
     };
   }),

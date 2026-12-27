@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/docs"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/kit/fsname"
 )
 
 const docsMaxBodyBytes = 4 << 20
@@ -238,7 +239,8 @@ type docsBrowseOutput struct {
 type docsGitPublishInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Message string `json:"message" required:"false"`
+		Message         string   `json:"message" required:"false"`
+		ReviewedCommits []string `json:"reviewed_commits,omitempty" doc:"Unpushed commits from the preview that may be pushed too"`
 	}
 }
 
@@ -390,7 +392,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 	if s.saveFolders == nil {
 		return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
-	path := strings.TrimSpace(in.Body.Path)
+	path := fsname.UnquoteWindowsPath(strings.TrimSpace(in.Body.Path))
 	if strings.TrimSpace(path) == "" {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "path is required", map[string]any{"reason": "missingPath"})
 	}
@@ -420,7 +422,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	added, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -452,7 +454,7 @@ func (s *Handler) updateDocsFolder(_ context.Context, in *updateDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	renamed, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -483,13 +485,13 @@ func (s *Handler) deleteDocsFolder(_ context.Context, in *docsFolderIDInput) (*d
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	return &docsNoContentOutput{Status: http.StatusNoContent}, nil
 }
 
 func (s *Handler) browseDocsFolders(_ context.Context, in *docsBrowseInput) (*docsBrowseOutput, error) {
-	path := in.Path
+	path := fsname.UnquoteWindowsPath(in.Path)
 	if path == "" {
 		path = "~"
 	}
@@ -566,7 +568,7 @@ func (s *Handler) publishDocsGit(ctx context.Context, in *docsGitPublishInput) (
 	}
 	defer s.docsPublishLocks.Release(folder.Path)
 
-	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message)
+	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message, in.Body.ReviewedCommits)
 	if err != nil {
 		return nil, docsGitPublishProblem(err)
 	}
@@ -800,6 +802,8 @@ func docsGitPublishProblem(err error) huma.StatusError {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "notGitRepo"})
 	case errors.Is(err, docs.ErrIndexNotClean):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "indexNotClean"})
+	case errors.Is(err, docs.ErrUnreviewedCommits):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "unreviewedCommits"})
 	case errors.Is(err, docs.ErrConflict):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	default:

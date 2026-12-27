@@ -275,11 +275,11 @@ func (s *Handler) applyReviewSuggestions(
 	)
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "review_suggestion_apply", nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)),
 			repoProviderHost(repo.Repo),
-			"apply review suggestions on provider failed",
+			"the suggestion",
 		)
 	}
 	response := ApplyReviewSuggestionResponse{Status: "applied"}
@@ -661,7 +661,10 @@ func (s *Handler) publishDiffReviewDraft(
 		host := repoProviderHost(repo.Repo)
 		if partialErr, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err); ok {
 			if draft != nil && len(partialErr.PublishedCommentIDs) > 0 {
-				if discardErr := s.deletePublishedReviewDraftComments(ctx, draft.ID, mr.ID, partialErr.PublishedCommentIDs); discardErr != nil {
+				published := slices.DeleteFunc(draftComments, func(comment db.MRReviewDraftComment) bool {
+					return !slices.Contains(partialErr.PublishedCommentIDs, comment.ID)
+				})
+				if discardErr := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, published); discardErr != nil {
 					return nil, huma.Error500InternalServerError("discard partially published review draft comments failed")
 				}
 			}
@@ -680,7 +683,11 @@ func (s *Handler) publishDiffReviewDraft(
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
-			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
+			body := ActionStatusBody{Status: "partially_published"}
+			if partialErr.Err != nil {
+				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
+			}
+			return &actionStatusOutput{Body: body}, nil
 		}
 		unknown := isOutcomeUnknown(err)
 		if errors.Is(err, platform.ErrStaleState) || unknown {
@@ -693,15 +700,17 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			provider,
 			host,
-			"publish review draft on provider failed",
+			"the review",
 		)
 	}
-	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
-		return nil, huma.Error500InternalServerError("discard published review draft failed")
+	if draft != nil {
+		if err := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, draftComments); err != nil {
+			return nil, huma.Error500InternalServerError("discard published review draft failed")
+		}
 	}
 	if err := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr); err != nil {
 		s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
@@ -767,7 +776,7 @@ func diffReviewPartialPublishProblem(
 	if platformErr.Code != platform.ErrCodeStaleState {
 		return nil
 	}
-	mapped := httpapi.ProviderCallProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo))
+	mapped := httpapi.ProviderActionProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo), "the review")
 	if problem, ok := mapped.(*httpapi.ProblemError); ok {
 		if problem.Details == nil {
 			problem.Details = map[string]any{}
@@ -776,27 +785,6 @@ func diffReviewPartialPublishProblem(
 		problem.Details["publishedCommentCount"] = len(err.PublishedCommentIDs)
 	}
 	return mapped
-}
-
-func (s *Handler) deletePublishedReviewDraftComments(
-	ctx context.Context,
-	draftID int64,
-	mrID int64,
-	commentIDs []int64,
-) error {
-	for _, commentID := range commentIDs {
-		if err := s.db.DeleteMRReviewDraftComment(ctx, draftID, commentID); err != nil {
-			return err
-		}
-	}
-	remaining, err := s.db.ListMRReviewDraftComments(ctx, draftID)
-	if err != nil {
-		return err
-	}
-	if len(remaining) == 0 {
-		return s.db.DeleteMRReviewDraft(ctx, mrID)
-	}
-	return nil
 }
 
 func (s *Handler) resolveDiffReviewThread(
@@ -863,7 +851,10 @@ func (s *Handler) setDiffReviewThreadResolved(
 		)
 	}
 	if err != nil {
-		return nil, huma.Error502BadGateway("update review thread on provider failed")
+		return nil, httpapi.ProviderActionProblem(
+			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+			"the review thread update",
+		)
 	}
 	var resolvedAt *time.Time
 	if resolved {

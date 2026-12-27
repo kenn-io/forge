@@ -217,8 +217,7 @@ describe("ActionsPage", () => {
     },
   };
 
-  function renderPage() {
-    const workflowActions = createWorkflowActionsStore({ runtime });
+  function renderPage(workflowActions = createWorkflowActionsStore({ runtime })) {
     render(ActionsPage, {
       context: new Map([
         [
@@ -257,6 +256,7 @@ describe("ActionsPage", () => {
 
   afterEach(async () => {
     cleanup();
+    vi.useRealTimers();
     localStorage.clear();
     vi.unstubAllGlobals();
     setGlobalRepo(undefined);
@@ -352,6 +352,177 @@ describe("ActionsPage", () => {
     expect(refInput.value).toBe("feature/draft");
     cleanup();
     expect(listeners.size).toBe(0);
+  });
+
+  it("polls runs every 30 seconds only while one is unfinished", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    let finished = false;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const item = workflowRun("alpha", {
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+      });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    finished = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await waitFor(() => expect(screen.getByRole("table").textContent).toContain("failure"));
+    expect(reads).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(2);
+  });
+
+  it("stops polling after a failed read until Retry succeeds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      if (++reads === 2) return jsonResponse({ code: "rateLimited", detail: "Rate limited" }, 429);
+      const item = workflowRun("alpha", { status: "in_progress", conclusion: "" });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(2);
+
+    await fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByText("Workflow data may be stale.")).toBeNull());
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(4);
+  });
+
+  it("keeps polling after a failed older-page read and keeps its Retry until it succeeds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    let olderFails = true;
+    let finished = false;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const repo = repoSummary("alpha").repo;
+      if (request.url.searchParams.get("cursor") === "older-page") {
+        if (olderFails) return jsonResponse({ code: "upstreamError", detail: "Unavailable" }, 502);
+        const older = workflowRun("alpha", { id: "older", run_number: 5 });
+        return jsonResponse({ repo, items: [older], exhausted: true });
+      }
+      const item = workflowRun("alpha", {
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+      });
+      return jsonResponse({ repo, items: [item], next_cursor: "older-page", exhausted: false });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await waitFor(() => expect(observeEnd).toBeDefined());
+    observeEnd!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await screen.findByRole("button", { name: "Retry" });
+
+    finished = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await waitFor(() => expect(screen.getByRole("table").textContent).toContain("failure"));
+    expect(reads).toBe(3);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads).toBe(3);
+
+    olderFails = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /Run 5 alpha deploy/ })).toBeTruthy();
+    expect(reads).toBe(4);
+  });
+
+  it("shows the outcome of a watched run that a new arrival pushes onto the second page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let arrived = false;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      const repo = repoSummary("alpha").repo;
+      const finished = Array.from({ length: 49 }, (_, i) =>
+        workflowRun("alpha", { id: `run-${50 - i}`, run_number: 50 - i }),
+      );
+      const watched = workflowRun("alpha", {
+        id: "watched",
+        run_number: 1,
+        status: arrived ? "completed" : "in_progress",
+        conclusion: arrived ? "failure" : "",
+      });
+      if (request.url.searchParams.get("cursor") === "page-2") {
+        return jsonResponse({ repo, items: [watched], exhausted: true });
+      }
+      if (!arrived) return jsonResponse({ repo, items: [...finished, watched], exhausted: true });
+      const arrival = workflowRun("alpha", { id: "run-51", run_number: 51 });
+      return jsonResponse({ repo, items: [arrival, ...finished], next_cursor: "page-2", exhausted: false });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 1 alpha deploy/ });
+
+    arrived = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await screen.findByRole("button", { name: /Run 51 alpha deploy/ });
+    await waitFor(() => expect(screen.getByRole("table").textContent).toContain("failure"));
+  });
+
+  it("keeps the 30 second poll while run jobs are opened", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      const item = workflowRun("alpha", { status: "in_progress", conclusion: "" });
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    const run = await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+
+    for (let i = 0; i < 6; i++) {
+      await fireEvent.click(run);
+      await fireEvent.click(run);
+      await vi.advanceTimersByTimeAsync(20_000);
+    }
+    expect(reads).toBeGreaterThanOrEqual(4);
+  });
+
+  it("re-reads the stored runs when the page is opened again", async () => {
+    let reads = 0;
+    const runs: MockRouteOverride = (request) => {
+      if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return null;
+      reads++;
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [workflowRun("alpha")], exhausted: true });
+    };
+    api = createMockApiFetch([runs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    const store = renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: /Run 7 alpha deploy/ });
+    expect(reads).toBe(1);
+
+    cleanup();
+    renderPage(store);
+    await waitFor(() => expect(reads).toBe(2));
   });
 
   it("filters repository summaries, distinguishes unsupported repos, and demands only the selected capable repo", async () => {
@@ -479,6 +650,41 @@ describe("ActionsPage", () => {
     expect(screen.getByRole("button", { name: /Verify/ })).toBeTruthy();
   });
 
+  it.each(["workflow_runs_changed", "reconnect.stale"] as const)("refreshes jobs on %s", async (type) => {
+    let finished = false;
+    const jobs: MockRouteOverride = (request) => {
+      const { pathname } = request.url;
+      if (pathname === "/api/v1/actions/github/acme/alpha/runs") {
+        const item = workflowRun("alpha", {
+          status: finished ? "completed" : "in_progress",
+          conclusion: finished ? "failure" : "",
+        });
+        return jsonResponse({ repo: repoSummary("alpha").repo, items: [item], exhausted: true });
+      }
+      if (!pathname.endsWith("/alpha-run-1/jobs")) return null;
+      const job = {
+        id: "job-1",
+        name: "Verify",
+        status: finished ? "completed" : "in_progress",
+        conclusion: finished ? "failure" : "",
+        steps: [],
+      };
+      return jsonResponse({ repo: repoSummary("alpha").repo, items: [job] });
+    };
+    api = createMockApiFetch([jobs, workflowFixtures()]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await fireEvent.click(await screen.findByRole("button", { name: /Run 7 alpha deploy/ }));
+    await screen.findByRole("button", { name: /Verify.*in progress/ });
+    finished = true;
+    const payload = { provider: "github", platform_host: "github.com", platform_repo_id: 1003 };
+    for (const listener of listeners) listener(type === "reconnect.stale" ? { type, payload: {} } : { type, payload });
+
+    expect(await screen.findByRole("button", { name: /Verify.*failure/ })).toBeTruthy();
+  });
+
   it("changes visible runs when switching workflows without refetching cached jobs", async () => {
     const twoWorkflows: MockRouteOverride = (request) => {
       if (request.method !== "GET" || request.url.pathname !== "/api/v1/actions/github/acme/alpha/workflows")
@@ -543,6 +749,47 @@ describe("ActionsPage", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("Recent workflow runs could not be loaded.");
     expect(screen.queryByText("No recent workflow runs.")).toBeNull();
+  });
+
+  it("retries a failed first runs read in place, even after a dispatch adds a run", async () => {
+    let runReads = 0;
+    let answerRetry = () => {};
+    const retryHeld = new Promise<void>((resolve) => (answerRetry = resolve));
+    api = createMockApiFetch([
+      (request) => {
+        if (request.method === "POST" && request.url.pathname.endsWith("/workflows/alpha-deploy.yml/dispatch")) {
+          return jsonResponse(
+            {
+              accepted: true,
+              dispatch_id: "dispatch-1",
+              actor: "maintainer",
+              run: workflowRun("alpha", { id: "dispatched-run", run_number: 11 }),
+            },
+            202,
+          );
+        }
+        if (request.url.pathname !== "/api/v1/actions/github/acme/alpha/runs") return undefined;
+        if (++runReads === 1) return jsonResponse({ code: "upstreamError", detail: "Unavailable" }, 502);
+        return retryHeld.then(() => undefined);
+      },
+      workflowFixtures(),
+    ]);
+    globalThis.fetch = api.fetch;
+    renderPage();
+    await fireEvent.click(await screen.findByRole("button", { name: /alpha deploy/ }));
+    await screen.findByRole("button", { name: "Retry" });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Run workflow" }));
+    expect(await screen.findByRole("button", { name: /Run 11 alpha deploy/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(runReads).toBe(2));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    answerRetry();
+
+    expect(await screen.findByRole("button", { name: /Run 7 alpha deploy/ })).toBeTruthy();
+    expect(screen.queryByText("Workflow data may be stale.")).toBeNull();
+    expect(runReads).toBe(2);
   });
 
   it("shows job failures inside their expanded run and retries them in place", async () => {

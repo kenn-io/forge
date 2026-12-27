@@ -362,7 +362,7 @@ describe("createDiffReviewDraftStore", () => {
           error: {
             code: "conflict",
             detail: "review draft head is stale",
-            details: { reason: "stale_state" },
+            details: { reason: "stale_state", provider: "gitlab" },
           },
           response: { status: 409, ok: false },
         }),
@@ -384,6 +384,10 @@ describe("createDiffReviewDraftStore", () => {
     expect(client.GET).toHaveBeenCalledTimes(2);
     expect(store.getComments()).toEqual([{ id: "fresh", body: "fresh draft" }]);
     expect(store.getError()).toBe("review draft head is stale");
+    expect(getFlash()).toMatchObject({
+      message: "review draft head is stale. Refresh completed; review the latest state before trying again.",
+      tone: "danger",
+    });
   });
 
   it("ignores draft loads from an older diff head", async () => {
@@ -578,7 +582,7 @@ describe("createDiffReviewDraftStore", () => {
       GET: mockGet(draftLoad({ nativeMultilineRanges: false })),
       POST: mockPost(
         mutation({
-          data: { status: "partially_published" },
+          data: { status: "partially_published", reason: "GitLab refused part of the review: Approval denied." },
         }),
       ),
     });
@@ -598,8 +602,12 @@ describe("createDiffReviewDraftStore", () => {
 
     expect(ok).toBe(true);
     expect(store.getDraft()).toBeNull();
+    expect(getFlash()).toMatchObject({
+      message: "GitLab refused part of the review: Approval denied.",
+      tone: "warning",
+    });
     expect(store.getWarning()).toBe(
-      "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.",
+      "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft. GitLab refused part of the review: Approval denied.",
     );
     expect(onPublished).toHaveBeenCalledWith(ref, 7);
   });

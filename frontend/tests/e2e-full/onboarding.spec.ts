@@ -182,6 +182,47 @@ for (const recovery of [false, true])
     }
   });
 
+test("registers a repository typed with ~ under Other location", async ({ page }) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+  const previousHome = process.env.HOME;
+  let server: IsolatedE2EServer | null = null;
+  const cleanups: Array<() => void> = [];
+  try {
+    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+    repo.git("commit", "--allow-empty", "-m", "Initial commit");
+    // Outside the folders setup scans, so only typing the path can add it.
+    mkdirSync(path.join(home, "elsewhere"));
+    const projectPath = path.join(home, "elsewhere", "beta");
+    renameSync(repo.root, projectPath);
+    process.env.HOME = home;
+    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await page.route("**/api/v1/tooling-status", (route) =>
+      route.fulfill({
+        json: {
+          git: { available: true },
+          gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
+        },
+      }),
+    );
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
+    await page.goto(`${server.info.base_url}/`);
+    await page.getByRole("textbox", { name: "Other location" }).fill("~/elsewhere/beta");
+    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+    await expect(page).toHaveURL(/\/workspaces$/);
+    const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
+    const body = (await response.json()) as { projects: { local_path: string }[] };
+    expect(body.projects.map((project) => project.local_path)).toEqual([realpathSync(projectPath)]);
+  } finally {
+    await server?.stop();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    for (const cleanup of cleanups) cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("shows the Enterprise sign-in command on its own row", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
   try {

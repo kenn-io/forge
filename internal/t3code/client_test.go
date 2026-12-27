@@ -628,6 +628,7 @@ func TestManagedWorktreePathKeepsBranchesApart(t *testing.T) {
 	assert.Equal(t, target, path("feat/a-b"))
 	assert.NotEqual(t, target, path("feat-a/b"))
 	assert.NotEqual(t, path("feature/long-branch-name-one"), path("feature/long-branch-name-two"))
+	assert.Regexp(t, `^[0-9a-f]{16}$`, filepath.Base(path("👨‍👩‍👧‍👦-fix")))
 }
 
 // Git and T3 Code name a remote with several URLs by its first.

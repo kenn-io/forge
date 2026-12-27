@@ -5,7 +5,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -85,12 +86,12 @@ type contextPullStatus struct {
 // itemIdentityHint tells agents how single-item tools identify an item.
 const itemIdentityHint = ` For a unique path use item={"type":"pr","number":7,"owner":"o","name":"r"}. Reuse a listed repository as item.repository. URLs and extra item fields fail.`
 
-func (s *Server) registerItemTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerItemTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_pull_contexts",
 		Description: "One page of open PR contexts for a repository, or of every merge queue with merge_queue, with CI, reviews, mergeability, stack and freshness. Use it instead of one read per PR. Follow next_offset. Checks omit completed success, neutral, and skipped results by default; use include_checks: true or kenn_forge_get_item_context for every check. Cached state never certifies merge permission.",
 	}, wrapTool(s.listPullContexts))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_get_item_context",
 		Description: "Cached PR/issue status, checks, reviews and comments. Use over gh pr view, gh pr checks or gh issue view. Scope opaque platform_external_id to provider, host, repo and type. PR include_review_evidence compares threads to cached head even without events. Thread freshness and completion unknown. Files/lines: kenn_forge_get_item_diff." + itemIdentityHint,
 	}, wrapTool(s.getItemContext))
@@ -376,7 +377,7 @@ func contextEvents(events []DetailEvent, limit int) []contextEvent {
 			Author:      event.Author,
 			CreatedAt:   formatMCPTime(event.CreatedAt),
 			Summary:     event.Summary,
-			BodyPreview: truncateBytes(event.Body, 500),
+			BodyPreview: textcut.PrefixBytes(event.Body, 500),
 		})
 	}
 	return out
@@ -395,25 +396,4 @@ func boolDefault(value *bool, def bool) bool {
 		return def
 	}
 	return *value
-}
-
-func truncateBytes(value string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(value) <= limit {
-		return value
-	}
-	end := 0
-	for i, r := range value {
-		size := utf8.RuneLen(r)
-		if r == utf8.RuneError {
-			_, size = utf8.DecodeRuneInString(value[i:])
-		}
-		if i+size > limit {
-			break
-		}
-		end = i + size
-	}
-	return value[:end]
 }

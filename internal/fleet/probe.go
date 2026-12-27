@@ -3,7 +3,6 @@ package fleet
 import (
 	"context"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/kit/pathenv"
 )
 
 // probeCommandTimeout bounds each version-probe subprocess. Probe runs while
@@ -93,7 +93,7 @@ func commandsForDeps(deps DependencyCapabilities) CommandCapabilities {
 // gh probes keep the daemon environment: their installations may depend
 // on it, and version probes spawn no environment-retaining server.
 func commandSucceeds(ctx context.Context, executable string, args ...string) bool {
-	if _, err := exec.LookPath(executable); err != nil {
+	if _, err := pathenv.LookPath(executable); err != nil {
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeCommandTimeout)
@@ -115,7 +115,7 @@ func tmuxCommandOrDefault(tmuxCmd []string) []string {
 // probeTmux reads availability and version in one invocation, using the same
 // sanitized environment as other Forge-issued tmux commands.
 func probeTmux(ctx context.Context, tmuxCmd []string) (string, bool) {
-	if _, err := exec.LookPath(tmuxCmd[0]); err != nil {
+	if _, err := pathenv.LookPath(tmuxCmd[0]); err != nil {
 		return "", false
 	}
 	args := append(slices.Clone(tmuxCmd[1:]), "-V")

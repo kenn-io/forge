@@ -11,7 +11,16 @@
   import type { DiffReviewLineRange } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import { STORES_KEY, getStores } from "../../context.js";
-  import { readPRDraft, readPRLineDraft, takePRDraft, writePRLineDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    pendingEditField,
+    prDraftKey,
+    readPRDraft,
+    readPRLineDraft,
+    takePRDraft,
+    threadReplyField,
+    writePRLineDraft,
+  } from "../../stores/pr-drafts.svelte.js";
+  import type { RepositoryKey } from "../../api/repository-key.js";
   import DiffInlineCommentComposer from "./DiffInlineCommentComposer.svelte";
   import DiffReviewDraftInlineComment from "./DiffReviewDraftInlineComment.svelte";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
@@ -21,6 +30,7 @@
   import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import {
     reviewSideFromValue,
+    reviewThreadVersionPlacement,
     reviewThreadSnapshotState,
     reviewThreadTargetLine,
     reviewThreadTargetSide,
@@ -42,6 +52,8 @@
     contextPrefetchIdentity?: string | undefined;
     provider: string;
     platformHost?: string | undefined;
+    repositoryKey?: RepositoryKey | undefined;
+    itemURL?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -51,6 +63,7 @@
     reviewEnabled?: boolean;
     canReplyToThreads?: boolean;
     diffHeadSHA?: string | undefined;
+    diffBehindHead?: boolean;
     lineDraftKey?: string | undefined;
     nativeMultilineRanges?: boolean;
     reviewThreads?: ReviewThread[];
@@ -64,6 +77,8 @@
     contextPrefetchIdentity = "",
     provider,
     platformHost,
+    repositoryKey,
+    itemURL,
     owner,
     name,
     repoPath,
@@ -73,6 +88,7 @@
     reviewEnabled = false,
     canReplyToThreads = false,
     diffHeadSHA = undefined,
+    diffBehindHead = false,
     lineDraftKey = undefined,
     nativeMultilineRanges = false,
     reviewThreads = [],
@@ -81,7 +97,7 @@
   // Pierre annotations are mounted outside this component tree. Hand them the
   // whole component context so rendered markdown finds the app runtime.
   const annotationContext = getAllContexts();
-  const repoContext = $derived({ provider, platformHost, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
 
   const collapsed = $derived(diffStore.isFileCollapsed(owner, name, number, file.path));
   const richPreview = $derived(diffStore.getRichPreview());
@@ -157,7 +173,8 @@
         });
       }
     }
-    for (const thread of fileReviewThreads) {
+    // Replies stay out of the metadata: a change there remounts the card and drops typed text.
+    for (const { replies: _, ...thread } of fileReviewThreads) {
       if (reviewThreadPlacement(thread) !== "inline") continue;
       annotations.push({
         side: pierreSide(reviewThreadTargetSide(thread)),
@@ -281,9 +298,11 @@
   }
 
   function threadMatchesFile(thread: ReviewThread): boolean {
-    return thread.path === file.path ||
-      thread.path === file.old_path ||
-      (!!thread.old_path && !!file.old_path && thread.old_path === file.old_path);
+    if (thread.path === file.path) return true;
+    const scope = diffStore.getScope();
+    // At the selected commit both sides name one destination, and copies share its old path.
+    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope)) return false;
+    return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 
   function lineMatchesReviewThread(
@@ -325,7 +344,8 @@
 
   function reviewThreadPlacement(thread: ReviewThread): ReviewThreadCardPlacement {
     if (thread.line_type === "file") return "file";
-    if (reviewThreadSnapshotState(thread, diffHeadSHA) === "stale") return "outdated";
+    const version = reviewThreadVersionPlacement(thread, diffHeadSHA, diffStore.getScope());
+    if (version) return version;
     if (hasRenderedReviewThread(thread)) return "inline";
     if (reachedLines.has(`${reviewThreadTargetSide(thread)}:${reviewThreadTargetLine(thread)}`)) return "inline";
     return "unavailable";
@@ -337,7 +357,7 @@
   const detachedReviewThreads = $derived(
     fileReviewThreads.filter((thread) => {
       const placement = reviewThreadPlacement(thread);
-      return placement === "outdated" || placement === "unavailable";
+      return placement !== "file" && placement !== "inline";
     }),
   );
 
@@ -411,6 +431,14 @@
       range.side,
       range.line,
     ].join(":");
+  }
+
+  function draftKeyFor(field: string): string | undefined {
+    return prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, field);
+  }
+
+  function replyDraftKey(thread: ReviewThread): string | undefined {
+    return draftKeyFor(threadReplyField(thread));
   }
 
   function lineTextKey(range: DiffReviewLineRange): string | undefined {
@@ -545,7 +573,7 @@
     return metadata.kind === "draft"
       ? mount(DiffReviewDraftInlineComment, {
         target,
-        props: { runtime, comment: metadata.comment },
+        props: { runtime, comment: metadata.comment, draftKey: draftKeyFor(pendingEditField(metadata.comment)) },
         context,
       })
       : metadata.kind === "thread"
@@ -554,7 +582,11 @@
           props: {
             runtime,
             thread: metadata.thread,
+            get replies() {
+              return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
+            },
             canReply: metadata.canReply,
+            draftKey: replyDraftKey(metadata.thread),
             repo: repoContext,
             onreply: replyToThread,
           },
@@ -730,28 +762,17 @@
   {#if !collapsed}
     <!-- A far file is off screen, so it skips scrollbar setup. -->
     <div class="file-content" {@attach nearOnce && overlayScrollbars({ axis: "x" })}>
-      {#if showRichPreview}
-        {#key richPreviewKey}
-          <DiffRichPreview
+      {#snippet textDiff(fileCardsShown = false)}
+        {#each fileCardsShown ? [] : fileHeaderReviewThreads as thread (thread.id)}
+          <DiffReviewThreadInlineComment
             {runtime}
-            {file}
-            {provider}
-            {platformHost}
-            {owner}
-            {name}
-            {repoPath}
-            {number}
-            active={inViewport}
-            {viewMode}
-            reviewThreads={fileReviewThreads}
-            {canReplyToThreads}
-            {diffHeadSHA}
+            {thread}
+            repo={repoContext}
+            placement="file"
+            canReply={canReplyToThreads}
+            draftKey={replyDraftKey(thread)}
             onreply={replyToThread}
           />
-        {/key}
-      {:else}
-        {#each fileHeaderReviewThreads as thread (thread.id)}
-          <DiffReviewThreadInlineComment {runtime} {thread} repo={repoContext} placement="file" />
         {/each}
         {#if file.is_binary}
           <div class="binary-notice">Binary file changed</div>
@@ -781,14 +802,44 @@
             {/if}
           </div>
         {/if}
-        {#each detachedReviewThreads as thread (thread.id)}
+        {#each detachedReviewThreads.filter((item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable") as thread (thread.id)}
           <DiffReviewThreadInlineComment
             {runtime}
             {thread}
             repo={repoContext}
             placement={reviewThreadPlacement(thread)}
+            canReply={canReplyToThreads}
+            draftKey={replyDraftKey(thread)}
+            onreply={replyToThread}
           />
         {/each}
+      {/snippet}
+      {#if showRichPreview}
+        {#key richPreviewKey}
+          <DiffRichPreview
+            {runtime}
+            {file}
+            {provider}
+            {platformHost}
+            {itemURL}
+            {owner}
+            {name}
+            {repoPath}
+            {number}
+            active={inViewport}
+            {viewMode}
+            reviewThreads={fileReviewThreads}
+            {canReplyToThreads}
+            {replyDraftKey}
+            {diffHeadSHA}
+            {diffBehindHead}
+            onreply={replyToThread}
+            {textDiff}
+            loadFileContext={loadDiffContext}
+          />
+        {/key}
+      {:else}
+        {@render textDiff()}
       {/if}
     </div>
   {/if}

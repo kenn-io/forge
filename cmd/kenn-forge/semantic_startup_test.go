@@ -76,7 +76,7 @@ func TestSemanticStartup(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.True(t, opts.SkipOllama)
 		return endpoint.Embedder("nomic-embed-text").BaseURL, nil
-	}}
+	}, install: fakeLocalEmbeddingInstall}
 
 	t.Run("no choice", func(t *testing.T) {
 		home := t.TempDir()

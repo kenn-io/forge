@@ -213,12 +213,13 @@ func (s *Syncer) syncOpenPlatformIssue(
 		}
 		return fmt.Errorf("list issue events for #%d: %w", issue.Number, err)
 	}
-	return s.commitPlatformIssueEvents(ctx, repo, issueID, issue.Number, revision, events)
+	_, err = s.commitPlatformIssueEvents(ctx, repo, issueID, issue.Number, revision, events)
+	return err
 }
 
 func (s *Syncer) commitPlatformIssueEvents(
 	ctx context.Context, repo RepoRef, issueID int64, number int, revision int64, events []platform.IssueEvent,
-) error {
+) (applied bool, err error) {
 	comments := make([]db.IssueEvent, 0, len(events))
 	dbEvents := make([]db.IssueEvent, 0, len(events))
 	for _, event := range events {
@@ -229,10 +230,11 @@ func (s *Syncer) commitPlatformIssueEvents(
 			dbEvents = append(dbEvents, dbEvent)
 		}
 	}
-	if _, err := s.commitIssueCommentsSnapshot(ctx, repo, issueID, number, revision, comments, dbEvents, nil); err != nil {
-		return fmt.Errorf("replace issue comments for #%d: %w", number, err)
+	applied, err = s.commitIssueCommentsSnapshot(ctx, repo, issueID, number, revision, comments, dbEvents, nil)
+	if err != nil {
+		return false, fmt.Errorf("replace issue comments for #%d: %w", number, err)
 	}
-	return nil
+	return applied, nil
 }
 
 func (s *Syncer) syncOpenIssue(
@@ -561,7 +563,14 @@ func (s *Syncer) fetchAndUpdateClosedPlatformIssue(
 		return nil
 	}
 	if readsEvents {
-		return s.commitPlatformIssueEvents(ctx, repo, issueID, number, revision, withCurrentIssueCloser(issue, events))
+		applied, err := s.commitPlatformIssueEvents(ctx, repo, issueID, number, revision, withCurrentIssueCloser(issue, events))
+		if err != nil || !applied {
+			return err
+		}
+		if _, err := s.db.MarkIssueDetailFetchedSnapshot(ctx, issueID, revision); err != nil {
+			return fmt.Errorf("mark detail fetched for closed issue #%d: %w", number, err)
+		}
+		return nil
 	}
 	return s.RecordIssueCloser(ctx, issueID, issue)
 }

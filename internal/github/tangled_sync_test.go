@@ -33,6 +33,8 @@ type tangledTicketAPI struct {
 	// issues is how many open issues the repository has, numbered from 101.
 	issues int
 	calls  map[string]int
+	// commentsLost makes Tangled leave comments out of the full list.
+	commentsLost bool
 }
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -100,6 +102,10 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "org.tangled.temp.track.listTicketEvents":
 		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"2026-01-05T00:00:00Z","state":"closed"}]}`
 	case "org.tangled.feed.listComments":
+		if enriched && a.commentsLost {
+			reply = `{"total":1,"items":[]}`
+			break
+		}
 		reply = `{"total":1,"items":[{"uri":"at://c/1","editor":"` + owner + `","body":{"text":"hello"},"createdAt":"2026-01-04T00:00:00Z"}]}`
 	}
 	if enriched {
@@ -308,13 +314,20 @@ func TestTangledIssueThatClosesBeforeItsDetailReadKeepsItsComments(t *testing.T)
 	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
 	require.NoError(syncer.syncRepo(t.Context(), repo))
 
-	api.issues = 0
-	require.NoError(syncer.syncRepo(t.Context(), repo))
-
+	api.issues, api.commentsLost = 0, true
+	require.Error(syncer.syncRepo(t.Context(), repo))
 	issue, err := d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
 	require.NoError(err)
 	require.NotNil(issue)
+	require.Equal("open", issue.State, "a failed read must leave the issue open so that the next sync tries again")
+
+	api.commentsLost = false
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+	issue, err = d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
+	require.NoError(err)
+	require.NotNil(issue)
 	require.Equal("closed", issue.State)
+	require.NotNil(issue.DetailFetchedAt, "the page hides comments until the detail counts as read")
 	events, err := d.ListIssueEvents(t.Context(), issue.ID)
 	require.NoError(err)
 	var kinds []string

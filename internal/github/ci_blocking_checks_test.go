@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
-	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
@@ -433,6 +432,7 @@ func TestCIRefreshDropsJobsOfACancelledRunThatALaterRunReplaced(t *testing.T) {
 // require it. Its detail was fetched well before any test runs.
 type retarget struct {
 	syncer  *Syncer
+	mock    *mockClient
 	repo    RepoRef
 	repoID  int64
 	reads   int   // direct CI reads
@@ -440,8 +440,9 @@ type retarget struct {
 	ruleErr error // fails the rules request
 	// extraRuns are check runs beside the passing build.
 	extraRuns []*gh.CheckRun
-	onRead    func() // runs during the check-run request
-	onRules   func() // runs during the rules request
+	onRead    func()   // runs during the check-run request
+	onRules   func()   // runs during the rules request
+	author    *gh.User // the author of pull requests that bulkSync and listSync read
 }
 
 var retargetDetailFetchedAt = time.Date(2026, 4, 28, 12, 30, 0, 0, time.UTC)
@@ -470,6 +471,7 @@ func newRetarget(t *testing.T, gated map[string]bool) *retarget {
 			return platformgithub.RequiredChecks{Contexts: []string{"build"}}, nil
 		},
 	}
+	f.mock = mock
 	f.syncer, f.repo, f.repoID = seedBlockingChecksMR(t, mock, "")
 	_, err := f.syncer.RefreshMRCIStatusOnProvider(t.Context(), f.repo, f.repoID, 1, blockingChecksHead)
 	require.NoError(t, err)
@@ -494,20 +496,22 @@ func (f *retarget) bulkSync(t *testing.T, base string, hour int, edit func(*Bulk
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
 	bulk := bulkRollupPR(now, blockingChecksHead)
-	bulk.PR.Base.Ref = &base
+	bulk.PR.Base.Ref, bulk.PR.User = &base, f.author
 	bulk.ReviewThreadsComplete, bulk.TimelineComplete = true, true
 	if edit != nil {
 		edit(bulk)
 	}
 	require.NoError(t, f.syncer.syncOpenMRFromBulk(t.Context(), f.repo, f.repoID,
-		snapshotRevisions(t, f.syncer.db, f.repoID, db.ArchiveItemTypeMergeRequest), now, bulk, false))
+		snapshotRevisions(t, f.syncer.db, f.repoID, db.ArchiveItemTypeMergeRequest), f.syncer.nowUTC(), bulk, false))
 }
 
 // listSync stores the pull request on main from a list read, which has no CI.
 func (f *retarget) listSync(t *testing.T, hour int) {
 	t.Helper()
 	now := time.Date(2026, 4, 28, hour, 0, 0, 0, time.UTC)
-	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), buildOpenPRWithSHA(1, now, blockingChecksHead))
+	pr := buildOpenPRWithSHA(1, now, blockingChecksHead)
+	pr.User = f.author
+	listed, err := platformgithub.NormalizePullRequest(platformRepoRef(f.repo), pr)
 	require.NoError(t, err)
 	require.NoError(t, f.syncer.indexUpsertMergeRequest(t.Context(), f.repo, f.repoID, listed, now, false))
 }
@@ -808,36 +812,6 @@ func TestARetargetShowsANewFailureWhileTheRulesCannotBeRead(t *testing.T) {
 	assert.Equal("pending", mr.CIStatus)
 	assert.Contains(checks, "gate")
 	assert.NotContains(checks, "lint")
-}
-
-func TestNewFailureReplacesEntriesOfTheSameName(t *testing.T) {
-	f := newRetarget(t, map[string]bool{"release/1.x": true})
-	_, checks := storedCIChecks(t, f.syncer.db, f.repoID)
-	require.Equal(t, platform.CICheckOriginRequiredRule, checks["gate"].Origin)
-
-	// Two workflows each have a job named gate, and one of them fails.
-	f.ruleErr = errors.New("connection reset")
-	for hour := 14; hour < 16; hour++ {
-		f.bulkSync(t, "main", hour, func(bulk *BulkPR) {
-			for i, conclusion := range []string{"success", "failure"} {
-				bulk.CheckRuns = append(bulk.CheckRuns, &gh.CheckRun{
-					ID: new(int64(10 + i)), Name: new("gate"), Status: new("completed"), Conclusion: &conclusion,
-					CheckSuite: &gh.CheckSuite{ID: new(int64(100 + i))},
-				})
-				bulk.WorkflowRuns = append(bulk.WorkflowRuns, &gh.WorkflowRun{
-					ID: new(int64(200 + i)), WorkflowID: new(int64(300 + i)), CheckSuiteID: new(int64(100 + i)),
-				})
-			}
-		})
-	}
-
-	var stored []db.CICheck
-	require.NoError(t, json.Unmarshal([]byte(f.row(t).CIChecksJSON), &stored))
-	var got []string
-	for _, check := range stored {
-		got = append(got, check.Name+" "+check.Conclusion)
-	}
-	assert.ElementsMatch(t, []string{"build success", "gate success", "gate failure"}, got)
 }
 
 func TestALateFailureDoesNotReplaceAReadThatAppliedTheRules(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 
 	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -301,7 +302,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	// Update ci_had_pending after refreshing CI status.
 	fresh, freshErr := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 	if freshErr == nil && fresh != nil {
-		pending := ciHasPending(fresh.CIChecksJSON)
+		pending := cistate.HasPending(fresh.CIChecksJSON)
 		detailApplied, detailErr := s.db.MarkMergeRequestDetailFetchedSnapshot(
 			ctx, mrID, revision, pending, nil,
 		)
@@ -673,18 +674,12 @@ func (s *Syncer) syncMRForRepoResolved(
 		}
 		return err
 	}
-	// UpsertMergeRequest preserves ci_had_pending across upserts. Clear
-	// it here when the head SHA changed so a stale pending flag from
-	// the previous head doesn't survive across the refresh. CI that waits
-	// for the base branch's rules stays pending.
-	if headChanged && !ciRulesUnread(normalized) {
-		ciCleared, err := s.db.ClearMRCISnapshot(
-			ctx, mrID, revision, normalized.PlatformHeadSHA,
-		)
+	if headChanged {
+		applied, err := s.refreshCIHadPending(ctx, mrID, revision)
 		if err != nil {
-			return fmt.Errorf("clear stale CI for MR #%d: %w", number, err)
+			return fmt.Errorf("drop pending CI of the old head for MR #%d: %w", number, err)
 		}
-		if !ciCleared {
+		if !applied {
 			return supersededDetailSync(ctx)
 		}
 	}

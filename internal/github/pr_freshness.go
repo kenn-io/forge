@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
@@ -247,7 +248,7 @@ func (s *Syncer) markMRFreshFromProbe(
 		if err != nil || fresh == nil {
 			return false, err
 		}
-		existing, pending = fresh, ciHasPending(fresh.CIChecksJSON)
+		existing, pending = fresh, cistate.HasPending(fresh.CIChecksJSON)
 	}
 	metadataUpdates := s.computeCommitLiveness(
 		ctx, repo, existing.ID, livenessHeadForRound(existing, existing), nil,

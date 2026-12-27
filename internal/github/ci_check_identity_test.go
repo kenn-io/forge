@@ -305,7 +305,7 @@ func TestBulkRollupKeepsAMissingRequiredWorkflowWhenAStatusSharesItsPath(t *test
 	bulk.Statuses = []*gh.RepoStatus{{Context: new(gate), State: new("success")}}
 
 	err = syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
-		snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), now, bulk, false)
+		snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), syncer.nowUTC(), bulk, false)
 
 	require.NoError(t, err)
 	mr, err := syncer.db.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 1)

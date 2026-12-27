@@ -1640,7 +1640,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	ctx context.Context,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
-	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
+	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil, nil)
 }
 
 // MREventMetadataComputer derives metadata_json replacements (keyed by event
@@ -1657,10 +1657,14 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
-// rejected snapshots never invoke it.
+// rejected snapshots never invoke it. beforeWrite, when non-nil, runs before the
+// write and may change mr. It receives the stored row, of which only the state,
+// base, head, and CI are set, as no concurrent writer can change it. A new row
+// skips it.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
+	beforeWrite func(stored *MergeRequest),
 	terminalEventMetadata MREventMetadataComputer,
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
@@ -1676,22 +1680,25 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	var accepted bool
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
 		terminalTransition := false
-		if terminalEventMetadata != nil && mr.State != MergeRequestStateOpen {
-			var priorState string
-			err := tx.QueryRowContext(ctx,
-				`SELECT state FROM forge_merge_requests
-				 WHERE repo_id = ? AND number = ?`,
-				mr.RepoID, mr.Number,
-			).Scan(&priorState)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-			case err != nil:
-				return fmt.Errorf("read prior mr state: %w", err)
-			default:
-				terminalTransition = priorState == string(MergeRequestStateOpen)
+		var stored MergeRequest
+		err := tx.QueryRowContext(ctx, `
+			SELECT state, base_branch, platform_head_sha, ci_status, ci_checks_json, ci_observed_at
+			FROM forge_merge_requests
+			WHERE repo_id = ? AND number = ?`,
+			mr.RepoID, mr.Number,
+		).Scan(&stored.State, &stored.BaseBranch, &stored.PlatformHeadSHA,
+			&stored.CIStatus, &stored.CIChecksJSON, &stored.CIObservedAt)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("read prior mr: %w", err)
+		default:
+			terminalTransition = terminalEventMetadata != nil &&
+				mr.State != MergeRequestStateOpen && stored.State == MergeRequestStateOpen
+			if beforeWrite != nil {
+				beforeWrite(&stored)
 			}
 		}
-		var err error
 		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
 		if err != nil || !accepted || !terminalTransition {
 			return err
@@ -1804,6 +1811,11 @@ func upsertMergeRequestSnapshot(
 		    ci_checks_json       = excluded.ci_checks_json,
 		    ci_observed_at       = excluded.ci_observed_at,
 		    detail_fetched_at    = COALESCE(forge_merge_requests.detail_fetched_at, excluded.detail_fetched_at),
+		    ci_rules_observed_at = CASE
+		                               WHEN excluded.ci_observed_at IS NOT NULL
+		                                    AND excluded.platform_head_sha = forge_merge_requests.platform_head_sha
+		                               THEN forge_merge_requests.ci_rules_observed_at
+		                           END,
 		    ci_had_pending       = forge_merge_requests.ci_had_pending,
 		    updated_at           = excluded.updated_at,
 		    last_activity_at     = excluded.last_activity_at,
@@ -3330,39 +3342,28 @@ func (d *DB) UpdateMRCIStatus(
 	return nil
 }
 
-// UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
-// merge request still points at the head SHA that was refreshed. observedAt
-// is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending. When the result
-// depends on the branch rules that applied to readAs, the merge request as the
-// read began, the write also needs its base and whether it is open unchanged.
+// UpdateMRCIStatusForHead stores what settle makes of the stored CI, but only when
+// the merge request still points at the head SHA that was refreshed. When the
+// result depends on the branch rules that applied to readAs, the merge request as
+// the read began, the write also needs its base and whether it is open unchanged.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
 	number int,
 	headSHA string,
-	ciStatus string,
-	ciChecksJSON string,
-	ciHadPending bool,
-	observedAt *time.Time,
 	readAs *MergeRequest,
+	settle SettleCI,
 ) error {
 	anyRules, open, baseBranch := readAs == nil, false, ""
 	if readAs != nil {
 		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
 	}
-	_, err := d.execContext(ctx, `
-		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
+	_, _, err := d.settleCI(ctx, settle, `
+		repo_id = ? AND number = ? AND platform_head_sha = ?
 		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
-		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
 		repoID, number, headSHA, anyRules, open, baseBranch,
 	)
-	if err != nil {
-		return fmt.Errorf("update mr ci status for head: %w", err)
-	}
-	return nil
+	return err
 }
 
 // UpdateClosedMRState atomically updates the state, timestamps, and final

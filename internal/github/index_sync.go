@@ -221,8 +221,8 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 							listedOpen[mr.Number] = true
 						}
 					}
-					bulkRequestedAt := s.nowUTC()
 					priorRevisions, snapshotErr := s.db.SnapshotRevisions(ctx, repoID, db.ArchiveItemTypeMergeRequest)
+					bulkRequestedAt := s.nowUTC()
 					result, gqlErr := func() (*RepoBulkResult, error) {
 						if snapshotErr != nil {
 							return nil, snapshotErr

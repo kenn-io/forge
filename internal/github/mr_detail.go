@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/telemetry"
 
 	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -229,7 +230,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 
 	// Determine whether CI had pending checks for scoring by
 	// reading the DB row that refreshCIStatus just wrote. Use
-	// ciHasPending (checks individual statuses) rather than the
+	// cistate.HasPending (checks individual statuses) rather than the
 	// aggregate CIStatus, which becomes "failure" when any check
 	// fails even if others are still running.
 	pending := false
@@ -237,7 +238,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 		ctx, repoID, number,
 	)
 	if freshErr == nil && freshMR != nil {
-		pending = ciHasPending(freshMR.CIChecksJSON)
+		pending = cistate.HasPending(freshMR.CIChecksJSON)
 	}
 
 	detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(
@@ -372,7 +373,7 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 	}
 	pending := existing.CIHadPending
-	if (existing.CIHadPending || ciRulesUnread(existing) || ciHasWorkflowRunEntry(existing.CIChecksJSON)) &&
+	if (existing.CIHadPending || cistate.RulesUnread(existing) || cistate.HasWorkflowRun(existing.CIChecksJSON)) &&
 		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
 			ctx, repo, existing.ID, existing.SnapshotRevision, existing,
@@ -386,7 +387,7 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 		fresh, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 		if err == nil && fresh != nil {
-			pending = ciHasPending(fresh.CIChecksJSON)
+			pending = cistate.HasPending(fresh.CIChecksJSON)
 		}
 	}
 	if timelineErr != nil {
@@ -631,18 +632,16 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		dbChecks = []db.CICheck{}
 	}
 	ciJSON, _ := json.Marshal(dbChecks)
-	ciStatus := deriveCIStatusFromChecks(dbChecks)
-	ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
-		ctx, mrID, expectedRevision, ciStatus, string(ciJSON),
-		&ciRequestedAt,
-	)
+	ci, ciApplied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, expectedRevision, s.applyCI(cistate.Read{
+		Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: ciRequestedAt, Full: true,
+	}))
 	if err != nil {
 		return calls, false, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
 	if !ciApplied {
 		return calls, false, errParentSnapshotAdvanced
 	}
-	pending = ciHasPending(string(ciJSON))
+	pending = cistate.HasPending(ci.ChecksJSON)
 	return calls, pending, nil
 }
 

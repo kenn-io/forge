@@ -78,14 +78,19 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
   required workflows, and preserve them across GraphQL rollups on the same head
-  and base. After a new base or a reopen, CI has no observation time and stays
-  `pending`, or `failure` when a stored check failed, until a direct read applies
-  the rules (`ciRulesUnread`); no rollup replaces it.
+  and base, along with any required check the rollup leaves out. After a new base
+  or a reopen, CI has no observation time and stays `pending`, or `failure` when a
+  stored check failed, until a direct read applies the rules
+  (`cistate.RulesUnread`); no rollup replaces it.
   No check or status name satisfies a required workflow, and neither does the
   repository's own workflow of the same path; a path required from two
   repositories needs a run of two workflows. GitHub fails a whole
   bulk query that asks for workflow runs without Actions read access, so a
   refusal drops them for that repository.
+- **Overlapping CI reads (`internal/cistate`):** every CI write combines its
+  answer with the CI stored at that moment, in one transaction, ordered by when
+  each answer was requested (per GraphQL page). A pull request write keeps the CI
+  stored for its head, never CI its caller read earlier.
 - **SHA-sensitive rules:**
   - Never carry CI status or head-derived summaries across a head SHA change;
     workflow approvals bind to PR identity, not SHA alone.

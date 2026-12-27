@@ -541,6 +541,9 @@ func (s *Handler) createProjectWorkspace(ctx context.Context, input *createProje
 	branch := strings.TrimSpace(derefString(input.Body.Branch))
 	if branch != "" {
 		existing, lookupErr := s.db.GetWorkspaceByItemKeyForProject(ctx, project.ID, db.WorkspaceItemTypeAdHoc, db.AdHocWorkspaceItemKey(branch))
+		if lookupErr == nil && existing == nil {
+			existing, lookupErr = s.workspaces.AdHocForTakenBranch(ctx, project.ID, 0, db.AdHocWorkspaceItemKey(branch))
+		}
 		if lookupErr != nil {
 			return nil, httpapi.Internal("lookup workspace: " + lookupErr.Error())
 		}

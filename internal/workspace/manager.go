@@ -4525,6 +4525,29 @@ func (m *Manager) GetByItemKeyForProvider(
 	)
 }
 
+// AdHocForTakenBranch finds the newest ad-hoc workspace that got a suffixed
+// branch because the branch asked for already existed. The suffix comes from the
+// workspace ID, so it proves the request without storing the name.
+func (m *Manager) AdHocForTakenBranch(ctx context.Context, projectID string, repoID int64, itemKey string) (*Workspace, error) {
+	workspaces, err := m.db.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, ws := range workspaces {
+		if ws.ItemType != db.WorkspaceItemTypeAdHoc || ws.ProjectID != projectID || ws.RepoID != repoID || ws.ItemKey == itemKey {
+			continue
+		}
+		// A suffix is taken only by rare chance, so a few attempts cover it. More
+		// would make a name that someone typed, as in fix-2024, match too often.
+		for attempt := range 10 {
+			if strings.Replace(ws.ItemKey, "-"+adHocBranchHash(ws.ID, attempt), "", 1) == itemKey {
+				return &ws, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 // GetSummary returns a workspace with joined MR metadata.
 func (m *Manager) GetSummary(
 	ctx context.Context, id string,

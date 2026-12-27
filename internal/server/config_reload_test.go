@@ -805,9 +805,14 @@ func TestConfigReloadSerializesDocsFolderMutation(t *testing.T) {
 	for _, order := range []string{"mutation_first", "reload_first", "concurrent"} {
 		t.Run(order, func(t *testing.T) {
 			require := require.New(t)
-			initialRoot := t.TempDir()
-			reloadedRoot := t.TempDir()
-			createdRoot := t.TempDir()
+			// The registry resolves symlinks, so use physical paths in the file
+			// too when a refused save leaves its contents unchanged.
+			initialRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			reloadedRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			createdRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
 			cfgPath := filepath.Join(t.TempDir(), "config.toml")
 			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("initial", "Initial", initialRoot))
 			cfg, err := config.Load(cfgPath)

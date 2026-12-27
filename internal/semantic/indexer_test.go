@@ -335,16 +335,16 @@ func TestModelMissingTracksEachIndex(t *testing.T) {
 
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.ErrorIs(t, err, ErrModelUnavailable)
-	assert.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
-	assert.NoError(t, other.ModelError())
+	require.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
+	require.NoError(t, other.ModelError())
 
 	lookupErr = context.Canceled
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.ErrorIs(t, err, context.Canceled)
-	assert.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
+	require.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
 
 	lookupErr = nil
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.NoError(t, err)
-	assert.NoError(t, index.ModelError())
+	require.NoError(t, index.ModelError())
 }

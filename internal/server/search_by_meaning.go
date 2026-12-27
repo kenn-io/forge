@@ -134,39 +134,32 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) SearchByMeaningStatu
 		return SearchByMeaningStatus{State: "downloading", Downloaded: downloaded, Total: total}
 	}
 	index, failed := s.options.SemanticSearch.Current()
-	s.cfgMu.Lock()
-	off := s.cfg != nil && s.cfg.SearchByMeaningOff
-	s.cfgMu.Unlock()
-	if job != "failed" && failed && !off {
+	status := SearchByMeaningStatus{State: "off"}
+	switch {
+	case job == "failed":
+		status.State, status.Error, status.Repairable = "failed", message, index != nil || failed
+	case failed:
 		return SearchByMeaningStatus{State: "unavailable", Error: httpapi.SemanticSearchStartFailure}
-	}
-	if job != "failed" && index != nil {
+	case index != nil:
 		cause := index.ModelError()
-		if cause != nil {
-			status := SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}
-			if status.Repairable {
-				inspection, _ := m.options.Inspect(ctx, selection)
-				status.DownloadBytes, status.OllamaAvailable = inspection.DownloadBytes, inspection.OllamaAvailable
-			}
+		if cause == nil {
+			return SearchByMeaningStatus{State: "on", Model: selection.Name}
+		}
+		status = SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}
+		if !status.Repairable {
 			return status
 		}
-		return SearchByMeaningStatus{State: "on", Model: selection.Name}
 	}
-	if job != "failed" {
-		if s.cfgPath != "" {
-			if choice, err := s.searchByMeaningChoice(); err == nil {
-				selection = choice
-			}
+	if s.cfgPath != "" {
+		if choice, err := s.searchByMeaningChoice(); err == nil {
+			selection = choice
 		}
-		if selection.Selected && !selection.Local {
-			return SearchByMeaningStatus{State: "off"}
-		}
+	}
+	if selection.Selected && !selection.Local {
+		return status
 	}
 	inspection, _ := m.options.Inspect(ctx, selection)
-	status := SearchByMeaningStatus{State: "off", DownloadBytes: inspection.DownloadBytes, OllamaAvailable: inspection.OllamaAvailable}
-	if job == "failed" {
-		status.State, status.Error, status.Repairable = "failed", message, !off && (index != nil || failed)
-	}
+	status.DownloadBytes, status.OllamaAvailable = inspection.DownloadBytes, inspection.OllamaAvailable
 	return status
 }
 

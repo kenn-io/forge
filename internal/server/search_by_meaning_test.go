@@ -278,6 +278,30 @@ func TestSearchByMeaningTurnOnDownloads(t *testing.T) {
 	assert.True(t, recorded)
 }
 
+func TestSearchByMeaningRepairEstimateFollowsServerChoice(t *testing.T) {
+	for _, state := range []string{"unavailable", "failed"} {
+		t.Run(state, func(t *testing.T) {
+			index := testSemanticIndex(t)
+			failMeaningSearch(t, index)
+			fake := newFakeSearchByMeaning()
+			fake.err = errors.New("install failed")
+			close(fake.release)
+			options := fake.options(selectedLocal)
+			choice := selectedLocal
+			options.Select = func(*config.Config) (SearchByMeaningSelection, error) { return choice, nil }
+			srv, _ := setupSearchByMeaningServer(t, options, index)
+			if state == "failed" {
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+			}
+			status := waitSearchByMeaningState(t, srv, state)
+			require.Equal(t, int64(searchByMeaningTestSize), status.DownloadBytes)
+			choice = selectedShared
+			status.DownloadBytes = 0
+			assert.Equal(t, status, getSearchByMeaningStatus(t, srv))
+		})
+	}
+}
+
 func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
 	installReason := "internet connection"
 	if !config.GraniteServed() {
@@ -772,7 +796,7 @@ func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
 func TestSearchByMeaningFailedOpen(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	close(fake.release)
-	srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+	srv, path := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
 	open := srv.searchByMeaning.options.Open
 	var fail atomic.Bool
 	fail.Store(true)
@@ -785,6 +809,12 @@ func TestSearchByMeaningFailedOpen(t *testing.T) {
 	postSearchByMeaning(t, srv, 0)
 	status := waitSearchByMeaningState(t, srv, "unavailable")
 	assert.Contains(t, status.Error, "couldn't start")
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	cfg.SearchByMeaningOff = true
+	require.NoError(t, cfg.Save(path))
+	require.True(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
+	assert.Equal(t, status, getSearchByMeaningStatus(t, srv))
 	for _, route := range []string{"issues", "pulls"} {
 		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/"+route+"?q=test&semantic=true", nil)
 		require.Equal(t, http.StatusServiceUnavailable, rr.Code)

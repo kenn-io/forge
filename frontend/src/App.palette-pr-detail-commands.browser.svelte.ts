@@ -1,8 +1,8 @@
 // Browser-tier analog of App.palette-pr-detail-commands.test.ts. PR-detail
 // palette commands (`pr.approve`, `pr.ready`, `pr.draft`, `pr.approveWorkflows`) run through
 // the real app shell mounted in a real Chromium page, with the API mocked at the
-// fetch boundary. The merge palette command is intentionally not registered (the
-// trigger lives in PullDetail.svelte's local component state). The app is mounted
+// fetch boundary. The merge command is covered in
+// App.activity-keyboard.browser.svelte.ts. The app is mounted
 // for real so the asserted approve POST flows through the same closure the
 // detail-pane button uses.
 //

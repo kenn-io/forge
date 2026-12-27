@@ -141,6 +141,8 @@ for backend runtime rules.
   focus ring is the cursor, so stepping always moves real focus. Stepping never opens
   a row that leaves Forge. Mark such actions `navigation: true` so Settings can turn
   their keys off (`stores/keyboard/list-detail-navigation.ts`).
+- **Merge key:** `m` always opens the merge dialog, even where the merge button enqueues
+  directly, because it sits beside `j` and `k`. `Enter` must not confirm over failed CI.
 - **Pane ownership (`WorkspaceHost.svelte`, `stores/session-host.svelte.ts`,
   `stores/paneLayout.svelte.ts`):**
   - `WorkspaceHost` holds the single live workspace DOM subtree and reparents

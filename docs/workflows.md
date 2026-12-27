@@ -68,12 +68,19 @@ The same keys work in **Activity**, **PRs**, and **Issues**:
 | `↓` / `↑` | Same as `j` / `k` | Scroll |
 | `l` | Move to the detail, or back to the comment you left | |
 | `h` | | Move to the list |
+| `m` | Merge the open pull request | Merge the open pull request |
 | `Escape` | Close the detail | Close the detail |
 
 A border shows whether the list, the detail, or a single comment has the
 keyboard. `Enter` in the list does the same as `l`, and `k` on the first comment
 returns to the description. After `Escape`, the next `j` or `k` continues from
 the item you closed.
+
+`m` opens the merge dialog with the action the merge button would take: merge,
+**Merge after CI**, or **Add to merge queue**. `Enter` confirms it and `Escape`
+cancels. When CI has failed, `Enter` does nothing until you move to the button
+with `Tab`. `m` does nothing while a pull request can't merge or is already
+waiting to.
 
 To turn these keys off in this browser, open **Settings → Keyboard**. The
 commands stay in the command palette.

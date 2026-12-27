@@ -36,7 +36,14 @@
 
   const { detail } = getStores();
 
-  onMount(() => pushModalFrame("merge-modal", []));
+  let primaryAction = $state<HTMLElement>();
+
+  onMount(() => {
+    const popFrame = pushModalFrame("merge-modal", []);
+    // Failing CI has to be read first, so Enter must not merge over it.
+    if (focusPrimary && !landingCIFailed) primaryAction?.querySelector("button")?.focus();
+    return popFrame;
+  });
 
   interface Props {
     owner: string;
@@ -99,6 +106,8 @@
      * deletion waits for the queue's merge.
      */
     mergeQueue?: boolean;
+    /** Start on the merge button, so Enter confirms. */
+    focusPrimary?: boolean;
     onclose: () => void;
     onstateconflict?: ((
       reason: Exclude<ConflictReason, "conflict">,
@@ -121,7 +130,7 @@
     immediateMergeBlocked = false,
     canBypassRules = false,
     alreadyQueued = false, workspaceId, commitsNotInPR, stackNote, nativeStack, mergeQueue = false,
-    onclose, onstateconflict,
+    focusPrimary = false, onclose, onstateconflict,
   }: Props = $props();
 
   // The stack target starts at this pull request; choosing another merges up
@@ -352,6 +361,9 @@
   {onclose}
 >
   <div class="merge-body">
+      {#if mergeQueue && !nativeStackMerge}
+        <p class="queue-subject">#{number} {prTitle}</p>
+      {/if}
       {#if stackTargets.length > 1}
         <div class="field">
           <span class="field-label">Merge up to</span>
@@ -548,21 +560,28 @@
         >
           Cancel
         </Button>
-        <Button
-          class="btn btn--primary btn--green"
-          onclick={handleMerge}
-          disabled={primaryBlocked}
-          tone="success"
-          surface="solid"
-        >
-          {primaryButtonLabel()}
-        </Button>
+        <span class="merge-primary" bind:this={primaryAction}>
+          <Button
+            class="btn btn--primary btn--green"
+            onclick={handleMerge}
+            disabled={primaryBlocked}
+            tone="success"
+            surface="solid"
+          >
+            {primaryButtonLabel()}
+          </Button>
+        </span>
       </div>
     </div>
   {/snippet}
 </Modal>
 
 <style>
+  .queue-subject {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
   .stack-note {
     margin: 0;
     color: var(--text-secondary);
@@ -631,6 +650,10 @@
     display: flex;
     gap: 8px;
     margin-inline-start: auto;
+  }
+
+  .merge-primary {
+    display: contents;
   }
 
   .merge-body {

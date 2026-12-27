@@ -541,7 +541,7 @@ describe.each([
 
   it("does nothing with the keys turned off in Settings", async () => {
     mounted = await mountBrowserApp("/settings?section=settings-keyboard");
-    const toggle = page.getByRole("switch", { name: "Navigate with j, k, h, l, and arrow keys" });
+    const toggle = page.getByRole("switch", { name: "Browse and merge with j, k, h, l, m, and arrow keys" });
     await expect.element(toggle).toBeChecked();
     await toggle.click();
     await expect.element(toggle).not.toBeChecked();
@@ -586,5 +586,133 @@ describe("pull request files keyboard navigation", () => {
     await vi.waitFor(() => expect(document.activeElement?.matches(".pull-list [role='region']")).toBe(true));
     await userEvent.keyboard("j");
     await vi.waitFor(() => expect(window.location.pathname).toContain("/55/files"));
+  });
+});
+
+describe("merging from the keyboard", () => {
+  vi.setConfig({ testTimeout: 30_000 });
+
+  let mounted: MountedBrowserApp | null = null;
+
+  beforeEach(async () => {
+    await page.viewport(1400, 900);
+  });
+
+  afterEach(async () => {
+    mounted?.unmount();
+    mounted = null;
+    localStorage.clear();
+    await resetKeyboardModuleState();
+  });
+
+  /** Opens pull request 42 with 55 below it. */
+  async function open(path: string, ciStatus: string, detail: object = {}): Promise<void> {
+    const routes: MockRouteOverride = ({ method, url }) => {
+      if (method === "GET" && url.pathname === "/api/v1/pulls") {
+        return jsonResponse([42, 55].map((number) => mockPullFixture(number)));
+      }
+      if (method === "POST" && url.pathname === "/api/v1/pulls/github/acme/widgets/42/merge") {
+        return jsonResponse({ merged: false, queued: true });
+      }
+      if (!/\/pulls\/github\/acme\/widgets\/42(\/sync(\/async)?)?$/.test(url.pathname)) return null;
+      const pull = { ...mockPullFixture(42), CIStatus: ciStatus, CIChecksJSON: "[]" };
+      return jsonResponse({
+        merge_request: pull,
+        repo: { ...pull.repo, platform_repo_id: 1001 },
+        repo_owner: "acme",
+        repo_name: "widgets",
+        platform_host: "github.com",
+        platform_head_sha: pull.platform_head_sha,
+        reviewed_head_sha: pull.platform_head_sha,
+        events: [],
+        detail_loaded: true,
+        detail_fetched_at: "2026-01-01T13:00:00Z",
+        deferred_merge_pending: false,
+        worktree_links: [],
+        ...detail,
+      });
+    };
+    mounted = await mountBrowserApp(path, { overrides: [routes, ...overrides("flat", [])] });
+    await vi.waitFor(() => expect(document.querySelectorAll(".pull-item").length).toBe(2), WAIT);
+    // The key works once the merge button does.
+    await vi.waitFor(() => expect(document.querySelector(".btn--merge")).not.toBeNull(), WAIT);
+  }
+
+  const merges = () =>
+    mounted!.api.requests.filter((req) => req.method === "POST" && req.url.pathname.includes("/merge"));
+  const pullListHasFocus = () => document.activeElement?.matches(".pull-list [role='region']") ?? false;
+  const mergeQueue = { merge_queue_target: { branch: "main", merge_method: "squash" } };
+
+  it("asks before adding to the merge queue, then goes on to the next pull request", async () => {
+    await open("/pulls/github/acme/widgets/42", "success", mergeQueue);
+    await userEvent.keyboard("h");
+    await vi.waitFor(() => expect(pullListHasFocus()).toBe(true));
+
+    await userEvent.keyboard("m");
+    const dialog = page.getByRole("dialog", { name: "Add to merge queue" });
+    await expect.element(dialog.getByText("#42 Add browser regression coverage")).toBeVisible();
+    expect(document.activeElement?.textContent?.trim()).toBe("Add to merge queue");
+    expect(merges()).toEqual([]);
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(merges().length).toBe(1));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(pullListHasFocus()).toBe(true);
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(window.location.pathname).toContain("/55"));
+  });
+
+  it("merges from the files, and Escape returns to them", async () => {
+    await open("/pulls/github/acme/widgets/42/files", "success");
+    await userEvent.keyboard("m");
+    const dialog = page.getByRole("dialog", { name: "Merge Pull Request" });
+    await expect.element(dialog).toBeVisible();
+    expect(document.activeElement?.textContent?.trim()).toBe("Squash and merge");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(window.location.pathname).toContain("/42/files");
+    expect(merges()).toEqual([]);
+  });
+
+  it("opens the merge dialog from the Activity list", async () => {
+    mounted = await mountBrowserApp("/", {
+      overrides: overrides("threaded", [event("a", "pr", 42, 50)]),
+    });
+    await vi.waitFor(() => expect(document.querySelector(".item-row")).not.toBeNull(), WAIT);
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(document.querySelector(".btn--merge:not(:disabled)")).not.toBeNull(), WAIT);
+    await userEvent.keyboard("m");
+    await expect.element(page.getByRole("dialog", { name: "Merge Pull Request" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(listHasFocus()).toBe(true));
+    expect(selected()).toBe("pr:42");
+  });
+
+  it("does not let Enter merge over failing CI", async () => {
+    await open("/pulls/github/acme/widgets/42", "failure");
+    await userEvent.keyboard("m");
+    await expect.element(page.getByRole("button", { name: "Merge Anyway" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("button", { name: "Merge Anyway" })).toBeVisible();
+    expect(merges()).toEqual([]);
+  });
+
+  it("does nothing to a pull request already waiting to merge", async () => {
+    await open("/pulls/github/acme/widgets/42", "pending", { deferred_merge_pending: true });
+    expect(pressKey("m").defaultPrevented).toBe(false);
+    expect(mounted!.api.requests.filter((req) => req.method === "DELETE")).toEqual([]);
+  });
+
+  it("turns off with the other keys and stays in the command palette", async () => {
+    localStorage.setItem("kenn-forge:navigationKeys", "0");
+    await open("/pulls/github/acme/widgets/42", "success", mergeQueue);
+    expect(pressKey("m").defaultPrevented).toBe(false);
+
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("INPUT"));
+    await userEvent.keyboard(">add to merge queue{Enter}");
+    await expect.element(page.getByRole("dialog", { name: "Add to merge queue" })).toBeVisible();
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe("Add to merge queue"));
   });
 });

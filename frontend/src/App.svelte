@@ -1214,8 +1214,8 @@
   // imported from the detail workflow. The buildPRDetailInput closure
   // assembles the action input from the active PR detail, the loaded
   // capabilities, and the app stores; it returns null when nothing is
-  // ready, in which case every action's `when` returns false. pr.merge
-  // is intentionally NOT wired (see pr-detail-actions.ts).
+  // ready, in which case every action's `when` returns false. PullDetail
+  // registers pr.merge itself (see pr-detail-actions.ts).
   function buildPRDetailInput(ctx: Context): PRDetailActionInput | null {
     if (!stores) return null;
     if (stores.detail.isDetailFromCache()) return null;
@@ -1282,7 +1282,7 @@
         approveWorkflows: workflowApprovalReady
           && operationAvailable(operations?.approve_workflow),
       },
-      // pr.merge is not registered, so repoSettings is not consulted.
+      // PullDetail registers pr.merge, so repoSettings is not consulted.
       repoSettings: null,
       // Same identity check feeds `stale`; reaching this return means
       // selection and detail agree, so the action is fresh.

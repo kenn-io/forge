@@ -23,8 +23,8 @@ export const SETTINGS_PANELS: SettingsPanelMeta[] = [
     label: "Keyboard",
     title: "Keyboard",
     group: "General",
-    description: "Navigation keys on this device",
-    keywords: "keyboard shortcuts hotkeys keys navigation j k h l vim arrows",
+    description: "Browse and merge keys on this device",
+    keywords: "keyboard shortcuts hotkeys keys navigation merge j k h l m vim arrows",
   },
   {
     id: "settings-modes",

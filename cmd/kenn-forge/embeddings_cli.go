@@ -226,7 +226,7 @@ func turnOnEmbeddings(ctx context.Context, daemon daemonclient.Client, stdout io
 	case "on":
 		_, err = fmt.Fprintln(stdout, "Local embeddings configured.")
 	case "downloading", "restart":
-		_, err = fmt.Fprintln(stdout, "Embedding settings saved. Forge is applying them.")
+		_, err = fmt.Fprintln(stdout, "Embedding settings saved. Forge is applying them. If setup fails, choose Try again in Settings.")
 	default:
 		detail := "check Forge's log"
 		if status.ErrorData != nil && *status.ErrorData != "" {

@@ -79,9 +79,6 @@ func (x *Indexer) rank(ctx context.Context, text string, keys []string) ([]itemS
 	// Only readers of the sidecar delay a model switch, not network requests.
 	x.rowsMu.RLock()
 	defer x.rowsMu.RUnlock()
-	if x.closed {
-		return nil, fmt.Errorf("semantic: index closed during search")
-	}
 	built, err := x.store.BuildFilteredQuery(ctx, x.db, x.encoder.key, vec, sqlitevec.FilteredQuery{
 		ResultLimit: len(keys), GroupColumn: "item_key",
 		SourcePredicate: sqlquery.Predicate{

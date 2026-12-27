@@ -582,10 +582,10 @@ func TestTurnOnEmbeddings(t *testing.T) {
 		body          string
 		want, failure string
 	}{
-		{name: "accepted", code: 200, body: `{"state":"downloading"}`, want: "applying them"},
+		{name: "accepted", code: 200, body: `{"state":"downloading"}`, want: "Forge is applying them. If setup fails, choose Try again in Settings."},
 		{name: "failed", code: 200, body: `{"state":"failed","error":"download failed"}`, failure: "download failed"},
 		{name: "unavailable", code: 200, body: `{"state":"unavailable"}`, failure: "check Forge's log"},
-		{name: "older Forge", code: 200, body: `{"state":"restart"}`, want: "applying them"},
+		{name: "older Forge", code: 200, body: `{"state":"restart"}`, want: "Forge is applying them. If setup fails, choose Try again in Settings."},
 		{name: "already on", code: 200, body: `{"state":"on"}`, want: "configured"},
 		{name: "older conflict", code: 409, failure: "Restart Forge to apply the settings"},
 		{name: "shutting down", code: 503, failure: "cannot turn on"},

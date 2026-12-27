@@ -39,7 +39,6 @@ const sidecarDSN = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragm
 // ranks items against the configured model's vectors.
 type Indexer struct {
 	rowsMu   sync.RWMutex
-	closed   bool
 	db       *sql.DB
 	store    *sqlitevec.Store[string, string]
 	encoder  *Encoder
@@ -88,7 +87,6 @@ func Open(
 func (x *Indexer) Close() error {
 	x.rowsMu.Lock()
 	defer x.rowsMu.Unlock()
-	x.closed = true
 	return x.db.Close()
 }
 

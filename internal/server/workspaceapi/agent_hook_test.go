@@ -271,7 +271,7 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 		ItemKey: db.AdHocWorkspaceItemKey("work/nested"), GitHeadRef: "work/nested",
 		WorkspaceBranch: "work/nested", WorktreePath: worktree, Status: "ready",
 	}))
-	for _, key := range []string{"terminal", "droid-terminal"} {
+	for _, key := range []string{"terminal", "droid-terminal", "agy-terminal"} {
 		require.NoError(database.UpsertWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
 			WorkspaceID: "workspace", SessionKey: key, TargetKey: "worker",
 			Label: "Worker", Kind: "agent", Scope: "session", TmuxSession: "forge-" + key,
@@ -321,7 +321,18 @@ func TestAgentHooksKeepTheTerminalsOwnConversation(t *testing.T) {
 
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "first", HookEventName: "Stop"})
 	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "second", HookEventName: "Stop"})
+	assert.Equal("first", saved("droid-terminal").ID,
+		"Droid reports SessionEnd, so a nested conversation cannot take its place")
+	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "first", HookEventName: "SessionEnd", Reason: "clear"})
+	assert.Equal("clear", saved("droid-terminal").EndReason)
+	send("droid", "droid-terminal", agentactivity.HookEvent{SessionID: "second", HookEventName: "SessionStart", Source: "clear"})
 	assert.Equal("second", saved("droid-terminal").ID)
+	assert.Empty(saved("droid-terminal").EndReason)
+
+	send("agy", "agy-terminal", agentactivity.HookEvent{SessionID: "first", HookEventName: "Stop"})
+	send("agy", "agy-terminal", agentactivity.HookEvent{SessionID: "second", HookEventName: "Stop"})
+	assert.Equal("second", saved("agy-terminal").ID,
+		"an agent without SessionEnd hooks saves its newest conversation")
 }
 
 // Hooks can be lost while no daemon listens, as when the user runs /clear

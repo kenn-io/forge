@@ -1331,6 +1331,8 @@
           {/if}
         {/snippet}
       </TextInput>
+      <!-- Always mounted, so screen readers announce the text when it arrives. -->
+      <div class="kit-sr-only" role="status">{semanticNotice ? `${semanticNotice} ${keywordOutcome}` : ""}</div>
       <!-- kit-ui-check-ignore: command palette picker renders heterogeneous command/item/repo/workspace/doc sections with modal keyboard handling -->
       <div id={LISTBOX_ID} role="listbox" aria-label="Search results" class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
         {#if !hasResults}

@@ -601,11 +601,17 @@ describe("Palette", () => {
     const { rerender } = render(Palette, { props: { client } });
     openPalette();
     await rerender({ client });
+    // Screen readers only announce changes to a live region that already exists.
+    const announcer = screen.getByRole("status");
+    expect(announcer.textContent).toBe("");
     await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
       target: { value: typed },
     });
 
-    const notice = await screen.findByText(`${detail} ${outcome}`);
+    const list = screen.getByRole("listbox", { name: "Search results" });
+    const notice = await within(list).findByText(`${detail} ${outcome}`);
+    expect(announcer.textContent).toBe(`${detail} ${outcome}`);
+    expect(list.contains(announcer)).toBe(false);
     expect(typed.startsWith("issue:") ? listIssues : listPulls).toHaveBeenLastCalledWith(
       { q: "flaky ci", state: "all", limit: 10 },
       { signal: expect.any(AbortSignal) },
@@ -613,7 +619,6 @@ describe("Palette", () => {
     expect(screen.queryByText("No results")).toBeNull();
     expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
     for (const pull of pulls) {
-      const list = screen.getByRole("listbox", { name: "Search results" });
       const row = within(list).getByText(pull.Title);
       expect(notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }

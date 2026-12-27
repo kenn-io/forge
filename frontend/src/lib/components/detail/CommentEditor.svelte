@@ -457,7 +457,10 @@
   }
 
   function handleEditorKeydown(event: KeyboardEvent): boolean {
-    event.stopPropagation();
+    // Typing stays in the editor. App shortcuts such as Cmd-K go through, except
+    // Cmd-Enter, which submits. AltGr reports Ctrl and Alt together, so it is typing.
+    const shortcut = (event.metaKey || event.ctrlKey) && !event.altKey && event.key !== "Enter";
+    if (!shortcut) event.stopPropagation();
 
     if (isComposingKey(event)) {
       return false;

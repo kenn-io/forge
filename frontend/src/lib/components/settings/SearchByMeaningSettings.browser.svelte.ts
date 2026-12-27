@@ -70,32 +70,4 @@ describe("SearchByMeaningSettings Turn off layout (browser)", () => {
       expect(buttonBox.right).toBeLessThanOrEqual(outer.right + 0.5);
     });
   });
-
-  it.each([0, 1_000_000])("keeps Try again level with Turn off with %d bytes to download", async (bytes) => {
-    await page.viewport(1280, 800);
-    const { button } = await renderState({ state: "unavailable", repairable: true, download_bytes: bytes });
-    const tryAgain = page.getByRole("button", { name: "Try again" }).element();
-
-    expect(tryAgain.getBoundingClientRect().top).toBeCloseTo(button.getBoundingClientRect().top, 0);
-  });
-
-  it("keeps the model error separate from Turn off on a phone", async () => {
-    await page.viewport(390, 800);
-    const message = "Your disk is full.";
-    const { wrapper, row, button } = await renderState({ state: "unavailable", repairable: true, error: message });
-    const buttonBox = button.getBoundingClientRect();
-    const noteGap =
-      page.getByText(message).element().getBoundingClientRect().top - wrapper.getBoundingClientRect().bottom;
-
-    await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
-    expect(noteGap).toBeGreaterThan(buttonBox.top - row.getBoundingClientRect().bottom);
-    const muted = document.body.appendChild(document.createElement("span"));
-    muted.style.color = "var(--text-muted)";
-
-    expect(getComputedStyle(page.getByText(message).element()).color).toBe(getComputedStyle(muted).color);
-    muted.style.color = "color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary))";
-    const chip = page.getByText("Unavailable").element();
-    expect(getComputedStyle(chip).color).toBe(getComputedStyle(muted).color);
-    muted.remove();
-  });
 });

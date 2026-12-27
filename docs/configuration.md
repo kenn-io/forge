@@ -649,15 +649,14 @@ are never embedded.
 
 To enable local search, open **Settings → Search by meaning** and click
 **Turn on**, or run `kenn-forge embeddings local`. Forge downloads the model if
-it's missing, then restarts itself to apply the change. Workspaces stay active.
+needed, then restarts itself to apply the change. Workspaces stay active.
 The built-in model is Granite 30M; Intel Macs use Nomic through Ollama. Run the
 command again if you want to switch from automatic discovery or a configured
 endpoint to the built-in server, or to Ollama on an Intel Mac. A configured
 endpoint takes precedence over `local_embeddings = "builtin"`.
 
 If the local model can't start, Meaning searches in the palette and semantic
-searches by agents return keyword results and say why. In Settings, click
-**Try again** to retry a failed installation. On an Intel Mac, start Ollama
+searches by agents return keyword results and say why. On an Intel Mac, start Ollama
 and add the model with `ollama pull nomic-embed-text`.
 
 An existing stock Nomic configuration moves to Granite on the next start and

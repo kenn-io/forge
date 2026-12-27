@@ -54,8 +54,7 @@ redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning
 requires [semantic search](configuration.md#semantic-search); when it is off,
 the palette offers **Set up** to open **Settings → Search by meaning**. If the
-local model is missing or not running, the palette says why and shows keyword
-results until it's back.
+local model can't start, the palette shows keyword results and says why.
 
 Press `?` to see keyboard shortcuts for the current view.
 

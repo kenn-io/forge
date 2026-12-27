@@ -125,16 +125,11 @@ describe("SearchByMeaningSettings", () => {
     renderSettings();
     await tick(0);
 
-    expect(screen.getByText("Unavailable")).toBeTruthy();
-    expect(screen.queryByText("Off")).toBeNull();
-    if (reason) {
-      expect(screen.queryByText("No download needed")).toBeNull();
-    } else {
-      expect(screen.getByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
+    expect(screen.getByText(reason ?? "Search by meaning's model is missing or damaged.")).toBeTruthy();
+    if (bytes) {
       expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
     }
-    if (reason) expect(screen.getByText(reason)).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await tick(0);
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: bytes } }]);
   });

@@ -22,7 +22,7 @@ semantic ranking of the pull request and issue lists.
   Ollama's default address, except on Intel Macs
   (`internal/config/local_embeddings.go::upgradeStockNomic`).
 - On Intel Macs, `nomic-embed-text` at Ollama's default address counts as local,
-  so discovery reports a stopped Ollama or a missing model
+  so discovery can explain when Ollama cannot serve it
   (`cmd/kenn-forge/embeddings_cli.go::localEmbeddingDeps.useOllama`).
 - Built-in setup shares consent across Kenn apps; Ollama and saved config do not record it. An unconfigured provider owner reads that choice at launch without saving a recipe (`cmd/kenn-forge/semantic.go`). A shared server that lists `kenn-forge` comes before that choice.
 - Only the provider owner builds an index; spokes forward list requests with

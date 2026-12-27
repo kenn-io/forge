@@ -50,10 +50,6 @@
     // A model Forge already has can be another server's, so don't say where it is.
     downloaded: "No download needed",
     ...(ollama ? { downloaded: "Uses Ollama on this computer" } : {}),
-    // A repairable model is turned on but not working, so Turn on only retries.
-    ...(status?.repairable ? { off: "Unavailable", turnOn: "Try again" } : {}),
-    // A missing model has its reason below, and Forge may still download it.
-    ...(status?.state === "unavailable" ? { downloaded: "" } : {}),
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
 
@@ -170,11 +166,7 @@
       />
     {/snippet}
     {#if rowState && (rowState.kind === "on" || status?.repairable)}
-      <div
-        class="status-row"
-        class:repairable={status?.repairable}
-        class:beside-turn-on={canTurnOn && (shownBytes > 0 || status?.state !== "unavailable")}
-      >
+      <div class="status-row" class:beside-turn-on={canTurnOn}>
         {@render row(rowState)}
         {@render turnOffButton()}
       </div>
@@ -182,7 +174,7 @@
       {@render row(rowState)}
     {/if}
     {#if status?.state === "unavailable"}
-      <p class="note">{status.error ?? "Search by meaning's model is missing or damaged."}</p>
+      <p class="error">{status.error ?? "Search by meaning's model is missing or damaged."}</p>
     {:else if status?.state === "failed" && status.error}
       <p class="error" role="alert">{status.error}</p>
     {/if}
@@ -203,12 +195,6 @@
     align-items: center;
   }
 
-  /* kit-ui draws the row's Unavailable chip as faintly as Off; this is its warning tone. */
-  .repairable :global(.kit-chip--tone-muted) {
-    background: color-mix(in srgb, var(--accent-amber) 15%, transparent);
-    color: color-mix(in srgb, var(--accent-amber) 65%, var(--text-primary));
-  }
-
   /* Level with the row's Turn on, above its description. */
   .beside-turn-on {
     align-items: start;
@@ -222,11 +208,6 @@
     /* Only the button: the row stays full width so its chip stays right. */
     .status-row > :global(button) {
       justify-self: start;
-    }
-
-    /* So the explanation doesn't read as Turn off's caption. */
-    .status-row + .note {
-      margin-top: var(--space-5);
     }
   }
 

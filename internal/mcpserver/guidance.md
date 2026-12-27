@@ -101,7 +101,7 @@ Worklists:
   `kenn_forge_search_items` and `semantic: true`, which ranks by meaning
   across titles, descriptions, and comments. Scores only order one response;
   judge each candidate from its context. A `keyword_results` hint means the
-  model is missing or not running and the results are keyword matches; its
+  local model is unavailable and the results are keyword matches; its
   message says why.
   If semantic search is off, turn it on in Forge Settings on the Forge that
   syncs providers or search by text.

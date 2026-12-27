@@ -249,7 +249,14 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 		progress = make(map[int]patchState, len(rows))
 	}
 	defer func() {
-		c.remember(repoDID, func(memory *repoMemory) { memory.patches = progress })
+		c.remember(repoDID, func(memory *repoMemory) {
+			for number, latest := range memory.patches {
+				if latest != known[number] {
+					progress[number] = latest // a detail read found it meanwhile
+				}
+			}
+			memory.patches = progress
+		})
 	}()
 	result := make([]platform.MergeRequest, 0, len(rows))
 	for _, row := range rows {

@@ -533,3 +533,64 @@ func TestListKeepsThePatchADetailReadFound(t *testing.T) {
 	require.NoError(err)
 	require.Equal(headTwo, pulls[0].HeadSHA)
 }
+
+// beforePatchRead calls hook once, before a patch of one ticket is read.
+type beforePatchRead struct {
+	*fakeAPI
+	ticket string
+	hook   func()
+}
+
+func (b *beforePatchRead) RoundTrip(r *http.Request) (*http.Response, error) {
+	if b.hook != nil && r.Body != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		if strings.Contains(string(body), "listPatches") && strings.Contains(string(body), "/"+b.ticket+`"`) {
+			hook := b.hook
+			b.hook = nil
+			hook()
+		}
+	}
+	return b.fakeAPI.RoundTrip(r)
+}
+
+func TestOverlappingListKeepsThePatchADetailReadFound(t *testing.T) {
+	require := require.New(t)
+	uri := func(number string) string { return "at://" + repoDID + "/org.tangled.track.ticket/" + number }
+	list := func(numbers ...string) string {
+		var items, counts []string
+		for _, number := range numbers {
+			items = append(items, `{"uri":"`+uri(number)+`","author":"`+authorDID+`","state":"open","value":{"targetBranch":"main","createdAt":"2026-01-02T03:04:05Z"}}`)
+			counts = append(counts, `"`+uri(number)+`":{"org.tangled.review.patch:subject":{"org.tangled.query.enrichResponse#count":1}}`)
+		}
+		return `{"output":{"items":[` + strings.Join(items, ",") + `]},"data":{` + strings.Join(counts, ",") + `}}`
+	}
+	api := &beforePatchRead{ticket: "8", fakeAPI: &fakeAPI{replies: map[string]string{
+		"org.tangled.repo.listPulls":              list("7"),
+		"org.tangled.label.listDefinitions":       labelList,
+		"org.tangled.track.getTicketView":         ticketView("open", "main"),
+		"org.tangled.feed.listComments":           `{"items":[]}`,
+		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+		"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
+	}}}
+	client, err := tangled.NewClient("tangled.org", api, nil)
+	require.NoError(err)
+	_, err = client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+
+	api.replies["org.tangled.repo.listPulls"] = list("7", "8")
+	api.replies["org.tangled.temp.review.listPatches"] = patchList("1", headTwo, "2026-01-02T05:00:00Z")
+	api.hook = func() {
+		_, err := client.GetMergeRequest(t.Context(), repoRef(t), 7)
+		require.NoError(err)
+	}
+	_, err = client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+
+	pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(err)
+	require.Equal(headTwo, pulls[0].HeadSHA)
+}

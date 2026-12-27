@@ -1887,7 +1887,7 @@ func (s *Handlers) trackedActivityRepoIDs(
 }
 
 func branchActivityURL(it db.ActivityItem) string {
-	if it.CommitSHA == "" && (it.AfterSHA == "" || (it.BeforeSHA == "" && it.Platform != string(platform.KindBitbucket))) {
+	if it.CommitSHA == "" && (it.AfterSHA == "" || (it.BeforeSHA == "" && it.Platform != string(platform.KindBitbucket) && !platform.IsTangled(it.Platform))) {
 		return ""
 	}
 	kind := platform.Kind(it.Platform)

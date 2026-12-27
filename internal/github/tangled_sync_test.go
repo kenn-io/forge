@@ -30,6 +30,9 @@ type tangledTicketAPI struct {
 	// patchedAt is when the patch was made, in the pull request's own second
 	// when empty.
 	patchedAt string
+	// issues is how many open issues the repository has, numbered from 101.
+	issues int
+	calls  map[string]int
 }
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -50,8 +53,18 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		name = body.XRPC
 	}
+	if a.calls == nil {
+		a.calls = make(map[string]int)
+	}
+	a.calls[name]++
 	reply, data := `{"items":[],"total":0}`, `{}`
 	switch name {
+	case "org.tangled.repo.listIssues":
+		items := make([]string, 0, a.issues)
+		for i := range a.issues {
+			items = append(items, `{"uri":"at://`+repo+`/org.tangled.track.ticket/`+strconv.Itoa(101+i)+`","author":"`+owner+`","state":"open","commentCount":1,"value":{"title":{"text":"Fix gears"},"createdAt":"2026-01-02T03:04:05Z"}}`)
+		}
+		reply = `{"items":[` + strings.Join(items, ",") + `]}`
 	case "org.tangled.temp.review.listPatches":
 		switch {
 		case a.patchLost:
@@ -245,4 +258,27 @@ func TestTangledSyncFollowsAPullRequestWhoseNewestPatchWasDeleted(t *testing.T) 
 	require.Equal("closed", string(mr.State))
 	require.Equal(first, mr.PlatformHeadSHA)
 	require.Equal(time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), mr.UpdatedAt, "the stored time must not move backwards")
+}
+
+func TestTangledListSyncLeavesIssueTimelinesToTheDetailQueue(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	api := &tangledTicketAPI{state: "closed", issues: 5}
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+
+	require.Zero(api.calls["org.tangled.feed.listComments"], "a list that reads every timeline can outgrow the hourly budget")
+	queue := BuildQueue(syncer.buildDetailQueueItems(t.Context(), syncer.TrackedRepos()), time.Now())
+	require.Len(queue, 5)
 }

@@ -115,7 +115,9 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   carry no update time: `UpdatedAt` is the newest patch, never a state change,
   because open lists omit reopen times and a regressing time is rejected as
   stale. A moderator can delete the newest patch, so pull requests set
-  `UpdatedAtCanRegress`. Pull request heads are fetched by commit ID from the
+  `UpdatedAtCanRegress`: sync applies the older snapshot but keeps the latest
+  time it has seen. List sync leaves issue timelines to the detail queue, which
+  keeps its progress when the budget runs out. Pull request heads are fetched by commit ID from the
   base repository.
 - **Markdown media:**
   - Serve markdown SVGs with a sandboxed origin and scripts disabled (including

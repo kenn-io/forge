@@ -192,6 +192,13 @@ func (s *Syncer) syncOpenPlatformIssue(
 		return nil
 	}
 
+	if repoPlatform(repo) == platform.KindTangled {
+		// A Tangled timeline takes two requests, so reading every one here can
+		// exceed the hourly budget, and the retry would start over. The detail
+		// queue reads them instead and keeps its progress.
+		return nil
+	}
+
 	if !needsTimeline {
 		if existing != nil && existing.DetailFetchedAt != nil {
 			s.queueIssueCommentSync(repo, existing.RepoID, existing.Number, existing.DetailFetchedAt)

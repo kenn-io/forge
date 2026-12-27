@@ -268,12 +268,30 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toBe(finished);
   });
 
-  it("shows changes from another tab or the command when Settings regains focus", async () => {
-    stubStatus([status({ state: "off" }), status({ state: "on" })]);
+  it("keeps Turn on's download when a status read from window focus would answer late", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let answerLate = (): void => {};
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.method === "POST") return Response.json(status({ state: "downloading", total: 295_000_000 }));
+      reads += 1;
+      if (reads === 1) return Response.json(status({ download_bytes: 295_000_000 }));
+      return new Promise<Response>((resolve) => {
+        answerLate = () => resolve(Response.json(status({ download_bytes: 295_000_000 })));
+      });
+    });
     renderSettings();
-    expect(await screen.findByRole("button", { name: "Turn on" })).toBeTruthy();
+    await tick(0);
+
     window.dispatchEvent(new Event("focus"));
-    expect(await screen.findByText("On")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await tick(0);
+    answerLate();
+    await tick(0);
+
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
   });
 
   it("reloads after a restart from another section", async () => {

@@ -115,10 +115,6 @@
 
   const waiting = $derived(status?.state === "downloading");
 
-  function refreshOnFocus(): void {
-    if (!restarting && !waiting) load();
-  }
-
   $effect(() => {
     if (!waiting) return;
     // One read at a time, stopped when the wait ends or Settings closes.
@@ -129,8 +125,6 @@
     return () => execution.interrupt();
   });
 </script>
-
-<svelte:window onfocus={refreshOnFocus} />
 
 {#snippet turnOffButton()}
   <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>

@@ -414,7 +414,7 @@ func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) 
 	assert.Equal(t, cloud, decoded)
 }
 
-func TestSearchItemsFallsBackOnlyForMissingModel(t *testing.T) {
+func TestSearchItemsFallsBackForMissingModelOrOff(t *testing.T) {
 	problem := &Error{Details: map[string]any{"reason": "semanticSearchUnavailable"}, Message: "Ollama is unavailable."}
 	backend := &fakeBackend{
 		listPullsFn: func(_ context.Context, q ItemListQuery) ([]Pull, error) {
@@ -438,6 +438,12 @@ func TestSearchItemsFallsBackOnlyForMissingModel(t *testing.T) {
 	require.Len(t, out.Results, 1)
 	assert.Equal(t, []resultHint{{Code: "keyword_results", Message: problem.Message}}, out.Hints)
 	problem.Details["reason"] = "semanticSearchOff"
+	problem.Message = "Search by meaning is off."
+	out, err = s.searchItems(t.Context(), input)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, []resultHint{{Code: "keyword_results", Message: problem.Message}}, out.Hints)
+	problem.Details["reason"] = "other"
 	_, err = s.searchItems(t.Context(), input)
 	require.ErrorIs(t, err, problem)
 }

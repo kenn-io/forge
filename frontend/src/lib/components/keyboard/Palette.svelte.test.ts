@@ -624,7 +624,7 @@ describe("Palette", () => {
     }
   });
 
-  it("Meaning mode offers Set up when search by meaning is off", async () => {
+  it("Meaning mode searches by keyword and offers Set up when search by meaning is off", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const off = new GeneratedProblemResponse(
       {
@@ -636,10 +636,16 @@ describe("Palette", () => {
       },
       new Response(null, { status: 503 }),
     );
-    const client = makeGeneratedClient({
-      PullRequestsService: { listPulls: vi.fn(async () => Promise.reject(off)) },
-      IssuesService: { listIssues: vi.fn(async () => Promise.reject(off)) },
+    const pull = { ...mockPullFixture(42), Title: "Flaky CI on retries" };
+    const listPulls = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw off;
+      return [pull];
     });
+    const listIssues = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw off;
+      return [];
+    });
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls }, IssuesService: { listIssues } });
     const { rerender } = render(Palette, { props: { client } });
     openPalette();
     await rerender({ client });
@@ -647,7 +653,10 @@ describe("Palette", () => {
     await fireEvent.input(input, { target: { value: "flaky ci" } });
 
     const setUp = await screen.findByRole("button", { name: "Set up" });
+    expect(screen.getByRole("status").textContent).toBe("Search by meaning is off. Showing keyword results.");
     expect(screen.queryByText("Search by meaning is off. Turn it on in Settings.")).toBeNull();
+    const row = within(screen.getByRole("listbox", { name: "Search results" })).getByText(pull.Title);
+    expect(setUp.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await fireEvent.click(setUp);
     expect(window.location.pathname + window.location.search).toBe("/settings?section=settings-search-by-meaning");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());

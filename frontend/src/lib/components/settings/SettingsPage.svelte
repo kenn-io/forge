@@ -490,11 +490,7 @@
           {:else if meta.id === "settings-mobile"}
             <MobileAppSettings mobile={loaded.mobile} />
           {:else if meta.id === "settings-search-by-meaning"}
-            <SearchByMeaningSettings
-              onRestarted={applyRestarted}
-              bind:restarting
-              restartRequired={loaded.search_by_meaning_restart_required ?? false}
-            />
+            <SearchByMeaningSettings {restarting} />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}

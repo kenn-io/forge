@@ -21,7 +21,7 @@ async function renderState(overrides: Partial<SearchByMeaningStatus>) {
   };
   vi.stubGlobal("fetch", async () => Response.json(status));
   const screen = await render(Harness, {
-    props: { component: SearchByMeaningSettings, componentProps: { onRestarted: vi.fn() } },
+    props: { component: SearchByMeaningSettings, componentProps: {} },
   });
 
   const turnOff = page.getByRole("button", { name: "Turn off" });

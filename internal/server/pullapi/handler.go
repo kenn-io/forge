@@ -45,9 +45,8 @@ type Deps struct {
 	ResolveSearchTeams        func(context.Context, string) error
 	ProviderSource            ProviderSource
 	ProviderWriteGate         *providerplane.ProviderWriteGate
-	// Semantic is the provider owner's embedding index; nil disables
-	// semantic list ranking on this node.
-	Semantic *semantic.Indexer
+	// Semantic holds the provider owner's current index.
+	Semantic *semantic.Live
 
 	FleetSelfKey                  func(string) string
 	FilterRepos                   func([]db.Repo) []db.Repo
@@ -75,7 +74,7 @@ type Handler struct {
 	resolveSearchTeams     func(context.Context, string) error
 	providerSource         ProviderSource
 	providerWriteGate      *providerplane.ProviderWriteGate
-	semantic               *semantic.Indexer
+	semantic               *semantic.Live
 
 	fleetSelfKey                  func(string) string
 	filterRepos                   func([]db.Repo) []db.Repo

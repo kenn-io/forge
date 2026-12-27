@@ -243,6 +243,48 @@ func TestModelChangeRebuildsTheIndex(t *testing.T) {
 	assert.Equal([]db.RepoItemNumber{item(10, 101)}, rank(t, second, "cache", "pr", 0, 0, item(10, 101)))
 }
 
+func TestLiveReplaceWaitsForRankingRows(t *testing.T) {
+	f := newFixture(t)
+	f.sources.set(pull(1, 10, 101, "Cache fix", "cache"))
+	first := f.open(t, "model-a")
+	require.NoError(t, first.Refresh(t.Context()))
+	live := NewLive(t.Context(), first, false)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
+	encoder, err := NewEncoder(f.endpoint.Embedder("model-b"), nil)
+	require.NoError(t, err)
+
+	// Hold a reader open across the switch, as rank does while scanning.
+	first.rowsMu.RLock()
+	rows, err := first.db.QueryContext(t.Context(), "SELECT content FROM semantic_docs")
+	if err != nil {
+		first.rowsMu.RUnlock()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- live.Replace(func() (*Indexer, error) {
+			return Open(t.Context(), f.path, encoder, f.sources, time.Hour)
+		})
+	}()
+	assert.Eventually(t, func() bool {
+		if !first.rowsMu.TryRLock() {
+			return true
+		}
+		first.rowsMu.RUnlock()
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.True(t, rows.Next())
+	assert.NoError(t, rows.Close())
+	first.rowsMu.RUnlock()
+	require.NoError(t, <-done)
+	next, failed := live.Current()
+	require.False(t, failed)
+	require.NotNil(t, next)
+	assert.Eventually(t, func() bool {
+		return f.endpoint.LastModel() == "model-b"
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestEndpointSwitchKeepsIndex(t *testing.T) {
 	f := newFixture(t)
 	f.sources.set(pull(1, 10, 101, "Cache fix", "cache"), pull(2, 10, 102, "Login fix", "login"))

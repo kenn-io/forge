@@ -134,7 +134,7 @@ type ServerOptions struct {
 	DocsRegistry                       *docs.Registry
 	// SemanticSearch is the provider owner's embedding index. Nil disables
 	// semantic list ranking on this node; a spoke forwards it to its hub.
-	SemanticSearch *semantic.Indexer
+	SemanticSearch *semantic.Live
 	// SearchByMeaning lets Settings turn on search by meaning. Nil on a node
 	// that doesn't sync providers.
 	SearchByMeaning *SearchByMeaningOptions

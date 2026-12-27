@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,10 +49,11 @@ func TestNamedServerSwitchStartupStatus(t *testing.T) {
 	indexer, selection, err := openSemanticSearch(t.Context(), cfg, database, localEmbeddingDeps{})
 	require.NoError(t, err)
 	require.NotNil(t, indexer)
-	t.Cleanup(func() { assert.NoError(t, indexer.Close()) })
+	live := semantic.NewLive(t.Context(), indexer, false)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
 	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
-	srv := servertest.New(t, database, syncer, nil, "/", cfg, server.ServerOptions{SemanticSearch: indexer, SearchByMeaning: &server.SearchByMeaningOptions{Selection: selection}, HostCheckAllowLoopbackAnyPort: true})
+	srv := servertest.New(t, database, syncer, nil, "/", cfg, server.ServerOptions{SemanticSearch: live, SearchByMeaning: &server.SearchByMeaningOptions{Selection: selection}, HostCheckAllowLoopbackAnyPort: true})
 	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings/search-by-meaning", nil)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var status server.SearchByMeaningStatus
@@ -290,4 +292,115 @@ func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, semantic.ErrModelUnavailable)
+}
+
+func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		off, local bool
+	}{
+		{name: "new server"}, {name: "server while off", off: true}, {name: "local model", local: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			path := filepath.Join(home, "config.toml")
+			require.NoError(t, os.WriteFile(path, []byte(serverfake.DefaultTestConfigContent), 0o600))
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			cfg.DataDir, cfg.SearchByMeaningOff = home, tc.off
+			require.NoError(t, cfg.Save(path))
+			database := dbtest.Open(t)
+			serverfake.SeedPR(t, database, "acme", "widget", 42)
+			syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, serverfake.DefaultTestRepos, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			recipe := config.DefaultLocalEmbeddingRecipe()
+			topics := make([]string, recipe.Dims-1)
+			topics[0] = "test"
+			endpoint := embedfake.New(t, topics...)
+			deps := localEmbeddingDeps{
+				endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+					assert.True(t, tc.local)
+					assert.True(t, opts.SkipOllama)
+					assert.Equal(t, config.LocalEmbeddingModel(recipe), opts.Model)
+					return endpoint.Embedder("").BaseURL, nil
+				},
+				install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					assert.True(t, tc.local)
+					assert.Equal(t, config.LocalEmbeddingModel(recipe), opts.Model)
+					return embedlocal.Installation{}, nil
+				},
+			}
+			options := searchByMeaningOptions(database, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+				if tc.local {
+					assert.True(t, opts.SkipOllama)
+					return embedlocal.Status{}, nil
+				}
+				return embedlocal.Status{DownloadBytes: 123}, nil
+			})
+			index, selection, err := options.Open(t.Context(), cfg)
+			require.NoError(t, err)
+			require.Nil(t, index)
+			options.Selection = selection
+			live := semantic.NewLive(t.Context(), index, false)
+			srv := servertest.NewWithConfig(t, database, syncer, nil, nil, cfg, path, server.ServerOptions{SemanticSearch: live, SearchByMeaning: options, HostCheckAllowLoopbackAnyPort: true})
+			t.Cleanup(func() { assert.NoError(t, live.Close()) })
+			if tc.local {
+				require.NoError(t, embedlocal.RecordChoice())
+			} else {
+				recipe = endpoint.Embedder("picked-server")
+				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}}))
+			}
+			const route = "/api/v1/settings/search-by-meaning"
+			get := func() server.SearchByMeaningStatus {
+				rr := testutil.DoJSON(t, srv, http.MethodGet, route, nil)
+				require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+				var status server.SearchByMeaningStatus
+				require.NoError(t, json.NewDecoder(rr.Body).Decode(&status))
+				return status
+			}
+			before := get()
+			require.Equal(t, "off", before.State)
+			assert.Zero(t, before.DownloadBytes)
+			rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]int64{"shown_bytes": 0})
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			require.Eventually(t, func() bool {
+				if get().State != "on" {
+					return false
+				}
+				result := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
+				return result.Code == http.StatusOK && strings.Contains(result.Body.String(), "Test PR #42")
+			}, 5*time.Second, 10*time.Millisecond)
+			assert.Equal(t, recipe.Model, endpoint.LastModel())
+			saved, err := config.Load(path)
+			require.NoError(t, err)
+			assert.False(t, saved.SearchByMeaningOff)
+			if tc.local {
+				assert.Equal(t, recipe, saved.Embeddings)
+				assert.Equal(t, "builtin", saved.LocalEmbeddings)
+			} else {
+				assert.False(t, saved.Embeddings.Enabled())
+			}
+			// A command can write a new endpoint before the config watcher runs.
+			next := embedfake.New(t, "test")
+			saved.Embeddings = next.Embedder("next-server")
+			saved.DataDir = t.TempDir()
+			require.NoError(t, saved.Save(path))
+			rr = testutil.DoJSON(t, srv, http.MethodPost, route, map[string]int64{"shown_bytes": 0})
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			require.Equal(t, "on", get().State)
+			assert.Equal(t, "next-server", get().Model)
+			assert.NoFileExists(t, filepath.Join(saved.DataDir, semantic.SidecarFile))
+			require.Eventually(t, func() bool {
+				result := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
+				return result.Code == http.StatusOK && strings.Contains(result.Body.String(), "Test PR #42")
+			}, 5*time.Second, 10*time.Millisecond)
+			assert.Equal(t, "next-server", next.LastModel())
+			rr = testutil.DoJSON(t, srv, http.MethodDelete, route, nil)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test", nil)
+			assert.Contains(t, rr.Body.String(), "Test PR #42")
+		})
+	}
 }

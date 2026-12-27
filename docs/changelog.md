@@ -29,10 +29,11 @@ and release notes are published on
 
 ### New features
 
-- **Turn on search by meaning in one step.** **Turn on** in Settings and
-  `kenn-forge embeddings local` download the model and restart Forge for you,
-  without interrupting workspaces. The command no longer asks before
-  setting up a local model, so agents can run it without a terminal. See
+- **Turn search by meaning on and off without a restart.** **Turn on** and
+  **Turn off** in Settings take effect right away, so the page, workspaces,
+  syncs, and agent connections carry on. `kenn-forge embeddings local` turns it
+  on the same way, even when switching servers. The command no longer asks
+  before setting up a local model, so agents can run it without a terminal. See
   [Set up local embeddings](commands.md#set-up-local-embeddings).
 - **Pinned query filters across list views.** Save reusable search queries
   (`[[pinned_filters]]` in `config.toml`, synced from hub to spokes) as
@@ -99,9 +100,10 @@ and release notes are published on
 
 ### Bug fixes
 
-- **Search by keyword when the local model can't start.** Meaning searches in
-  the palette and semantic searches by agents return keyword results and say why.
-  On Intel Macs, they say that Ollama must be running with `nomic-embed-text`. See
+- **Search by keyword when search by meaning is off or can't start.** Meaning
+  searches in the palette and semantic searches by agents return keyword results
+  and say why. On Intel Macs, they say that Ollama must be running with
+  `nomic-embed-text`. See
   [Semantic search](configuration.md#semantic-search).
 - **GitLab merge request CI status now uses the merge request's own head
   pipeline.** A passing tag pipeline on the same commit no longer masks a

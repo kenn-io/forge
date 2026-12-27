@@ -61,13 +61,6 @@ func (x *Indexer) ModelError() error {
 	return x.encoder.modelError()
 }
 
-// ClearModelMissing records that the local model was put back in place.
-func (x *Indexer) ClearModelMissing() {
-	x.encoder.mu.Lock()
-	x.encoder.missing = nil
-	x.encoder.mu.Unlock()
-}
-
 type itemScore struct {
 	itemKey string
 	value   float32
@@ -82,6 +75,12 @@ func (x *Indexer) rank(ctx context.Context, text string, keys []string) ([]itemS
 	encoded, err := json.Marshal(keys)
 	if err != nil {
 		return nil, fmt.Errorf("semantic: encode items: %w", err)
+	}
+	// Only readers of the sidecar delay a model switch, not network requests.
+	x.rowsMu.RLock()
+	defer x.rowsMu.RUnlock()
+	if x.closed {
+		return nil, fmt.Errorf("semantic: index closed during search")
 	}
 	built, err := x.store.BuildFilteredQuery(ctx, x.db, x.encoder.key, vec, sqlitevec.FilteredQuery{
 		ResultLimit: len(keys), GroupColumn: "item_key",

@@ -4,22 +4,18 @@
   import type { SearchByMeaningStatus } from "../../api/generated/models/index.js";
   import { executeGeneratedApiRequest, type GeneratedApi } from "../../api/generated-api.js";
   import { retryIdempotentRead } from "../../api/retry-policy.js";
-  import type { Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
-  import RestartSetting from "./RestartSetting.svelte";
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
 
   interface Props {
-    onRestarted: (settings: Settings) => void;
+    // Another section is restarting Forge; the status reloads when it ends.
     restarting?: boolean;
-    // The settings' search by meaning restart flag; a change reloads the status.
-    restartRequired?: boolean;
   }
 
-  let { onRestarted, restarting = $bindable(false), restartRequired = false }: Props = $props();
+  let { restarting = false }: Props = $props();
   const runtime = getAppRuntime();
   let status = $state<SearchByMeaningStatus | null>(null);
   let loadFailed = $state(false);
@@ -114,11 +110,14 @@
   }
 
   $effect(() => {
-    void restartRequired;
     if (!restarting) load();
   });
 
-  const waiting = $derived(status?.state === "downloading" || (status?.state === "restart" && !status.error));
+  const waiting = $derived(status?.state === "downloading");
+
+  function refreshOnFocus(): void {
+    if (!restarting && !waiting) load();
+  }
 
   $effect(() => {
     if (!waiting) return;
@@ -130,6 +129,8 @@
     return () => execution.interrupt();
   });
 </script>
+
+<svelte:window onfocus={refreshOnFocus} />
 
 {#snippet turnOffButton()}
   <Button size="sm" tone="neutral" surface="outline" onclick={turnOff}>Turn off</Button>
@@ -143,18 +144,9 @@
     <p class="note">To turn it on, pick the hub from the machine menu next to the logo. This setting opens there.</p>
   {:else if status?.state === "unavailable" && !status.repairable}
     <div class="status-row">
-      <p class="note failure">
-        {status.error ?? "Search by meaning couldn't start. Restart Forge to try again, or check Forge's log."}
-      </p>
+      <p class="note failure">{status.error}</p>
       {@render turnOffButton()}
     </div>
-  {:else if status?.state === "restart" && !status.error}
-    <p class="note" role="status">Restarting Forge to apply this. Running workspaces keep running.</p>
-  {:else if status?.state === "restart"}
-    <p class="note failure" role="alert">{status.error}</p>
-    <RestartSetting bind:restarting {onRestarted}>
-      Restart Forge to apply search by meaning changes.
-    </RestartSetting>
   {:else}
     {#snippet row(shown: SearchByMeaningState)}
       <SearchByMeaningRow

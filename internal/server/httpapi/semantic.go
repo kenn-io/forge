@@ -9,18 +9,22 @@ import (
 	"go.kenn.io/forge/internal/semantic"
 )
 
-// SemanticSearchOffReason marks a semantic list request that can't run until
-// search by meaning is turned on in Settings, so clients can offer Set up.
 const (
+	SemanticSearchStartFailure = "Search by meaning couldn't start. Turn it off and on to try again, or check Forge's log."
+	// SemanticSearchOffReason marks a semantic list request that can't run until
+	// search by meaning is turned on in Settings, so clients can offer Set up.
 	SemanticSearchOffReason         = "semanticSearchOff"
 	SemanticSearchUnavailableReason = "semanticSearchUnavailable"
 )
 
 // SemanticSearchAvailable validates a list request that ranks by meaning: it
 // needs q and an embedding index on this node.
-func SemanticSearchAvailable(q string, indexed bool) error {
+func SemanticSearchAvailable(q string, indexed, failed bool) error {
 	if strings.TrimSpace(q) == "" {
 		return Validation("query.q", "semantic ranking requires q")
+	}
+	if failed {
+		return NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, SemanticSearchStartFailure, map[string]any{"reason": SemanticSearchUnavailableReason})
 	}
 	if !indexed {
 		return semanticSearchOff()

@@ -276,7 +276,7 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 	}
 	if err != nil {
 		problem, ok := errors.AsType[*Error](err)
-		if !in.Semantic || !ok || problem.Details["reason"] != "semanticSearchUnavailable" {
+		if !in.Semantic || !ok || (problem.Details["reason"] != "semanticSearchUnavailable" && problem.Details["reason"] != "semanticSearchOff") {
 			return searchItemsOutput{}, err
 		}
 		in.Semantic = false

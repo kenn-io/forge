@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonclient"
 	"go.kenn.io/forge/internal/daemonruntime"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/kit/embedconfig"
@@ -503,7 +505,7 @@ func TestLocalEmbeddingsAfterDataDirChange(t *testing.T) {
 	assert.Equal(t, "new-model", cfg.Embeddings.Model)
 }
 
-func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
+func TestLocalEmbeddingsAppliesToRunningForge(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	t.Setenv("USERPROFILE", root)
@@ -517,19 +519,15 @@ func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 	require.NoError(t, err)
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 2 {
-			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"detail":"Cannot listen on the new port."}`))
-			return
-		}
+		calls.Add(1)
 		assert.Equal(t, http.MethodPost, r.Method)
-		assert.Equal(t, "/forge/api/v1/settings/restart", r.URL.Path)
+		assert.Equal(t, "/forge/api/v1/settings/search-by-meaning", r.URL.Path)
 		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
 		saved, err := config.Load(path)
 		if assert.NoError(t, err) {
 			assert.True(t, saved.Embeddings.Enabled())
 		}
-		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"state":"on"}`))
 	}))
 	t.Cleanup(srv.Close)
 	lock, err := runtimelock.Acquire(t.Context(), root)
@@ -544,17 +542,13 @@ func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 	assert.Equal(t, int32(1), calls.Load())
 
-	err = cmd.ExecuteContext(t.Context())
-	require.ErrorContains(t, err, "settings saved")
-	require.ErrorContains(t, err, "Cannot listen on the new port.")
-
 	alternate := filepath.Join(root, "alternate.toml")
 	require.NoError(t, cfg.Save(alternate))
 	var stdout bytes.Buffer
 	cmd = newEmbeddingsCommand(strings.NewReader(""), &stdout, &bytes.Buffer{}, deps)
 	cmd.SetArgs([]string{"local", "--config", alternate})
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
-	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, int32(1), calls.Load())
 	assert.Contains(t, stdout.String(), "Forge will use them when it starts")
 }
 
@@ -578,5 +572,45 @@ func TestLocalEmbeddingsIntelMacRerun(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "auto", saved.LocalEmbeddings)
 		assert.Equal(t, cfg.Embeddings, saved.Embeddings)
+	}
+}
+
+func TestTurnOnEmbeddings(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		code          int
+		body          string
+		want, failure string
+	}{
+		{name: "accepted", code: 200, body: `{"state":"downloading"}`, want: "applying them"},
+		{name: "failed", code: 200, body: `{"state":"failed","error":"download failed"}`, failure: "download failed"},
+		{name: "unavailable", code: 200, body: `{"state":"unavailable"}`, failure: "check Forge's log"},
+		{name: "older Forge", code: 200, body: `{"state":"restart"}`, want: "applying them"},
+		{name: "already on", code: 200, body: `{"state":"on"}`, want: "configured"},
+		{name: "older conflict", code: 409, failure: "Restart Forge to apply them"},
+		{name: "shutting down", code: 503, failure: "cannot turn on"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/api/v1/settings/search-by-meaning", r.URL.Path)
+				w.WriteHeader(tt.code)
+				if tt.code != 200 {
+					_, _ = io.WriteString(w, `{"detail":"cannot turn on"}`)
+					return
+				}
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(srv.Close)
+			var stdout bytes.Buffer
+			err := turnOnEmbeddings(t.Context(), daemonclient.Client{BaseURL: srv.URL, Client: srv.Client()}, &stdout)
+			if tt.failure != "" {
+				require.ErrorContains(t, err, "embedding settings saved")
+				require.ErrorContains(t, err, tt.failure)
+			} else {
+				require.NoError(t, err)
+				assert.Contains(t, stdout.String(), tt.want)
+			}
+		})
 	}
 }

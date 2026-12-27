@@ -316,12 +316,14 @@ func TestBridgePtyOwnerAttachmentLogsUnexpectedDisconnects(t *testing.T) { //nol
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 			bridged := make(chan struct{})
+			accepted := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(bridged)
 				conn, err := terminalwebsocket.Accept(w, r)
 				if err != nil {
 					return
 				}
+				close(accepted)
 				bridgePtyOwnerAttachment(r.Context(), conn, "ws-1", &ptyowner.Attachment{
 					Output: make(chan []byte), Done: make(chan struct{}),
 				}, func() {})
@@ -333,6 +335,10 @@ func TestBridgePtyOwnerAttachmentLogsUnexpectedDisconnects(t *testing.T) { //nol
 			}
 			require.NoError(t, err)
 
+			// Dial can return before Accept has stopped the HTTP server's read.
+			// Close only after the WebSocket owns the socket, so this tests its
+			// disconnect error instead of HTTP request cancellation during upgrade.
+			<-accepted
 			tt.disconnect(conn)
 			<-bridged
 

@@ -727,7 +727,8 @@ func TestSearchByMeaningBlockedRestart(t *testing.T) {
 	t.Cleanup(func() { _ = listener.Close() })
 	fake := newFakeSearchByMeaning()
 	srv, path := setupSearchByMeaningServer(t, fake.options(selectedShared), nil)
-	srv.options.Restart = func() { assert.Fail(t, "unexpected restart") }
+	restarted := make(chan struct{})
+	srv.options.Restart = func() { close(restarted) }
 	srv.cfg.Port = listener.Addr().(*net.TCPAddr).Port
 	require.NoError(t, srv.cfg.Save(path))
 	deleteSearchByMeaning(t, srv, http.StatusOK)
@@ -735,6 +736,10 @@ func TestSearchByMeaningBlockedRestart(t *testing.T) {
 		status := getSearchByMeaningStatus(t, srv)
 		return status.State == "restart" && strings.Contains(status.Error, "Cannot listen")
 	}, 5*time.Second, 10*time.Millisecond)
-	// Wait past the two-second restart delay so cleanup can't cancel an unexpected restart.
-	time.Sleep(3 * time.Second)
+	// Keep the server alive past the two-second restart delay.
+	select {
+	case <-restarted:
+		assert.Fail(t, "unexpected restart")
+	case <-time.After(3 * time.Second):
+	}
 }

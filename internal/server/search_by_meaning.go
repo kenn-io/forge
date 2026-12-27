@@ -146,7 +146,12 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 	}
 	if job != "failed" && s.options.SemanticSearch != nil {
 		if cause != nil {
-			return SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}, nil
+			status := SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}
+			if status.Repairable {
+				inspection, _ := m.options.Inspect(ctx, selection.Builtin)
+				status.DownloadBytes, status.OllamaAvailable = inspection.DownloadBytes, inspection.OllamaAvailable
+			}
+			return status, nil
 		}
 		return SearchByMeaningStatus{State: "on", Model: selection.Name}, nil
 	}

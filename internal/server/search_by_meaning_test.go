@@ -196,7 +196,18 @@ func TestSearchByMeaningStatus(t *testing.T) {
 		{name: "unsupported bundle", inspectErr: errors.New("unsupported bundle"), want: SearchByMeaningStatus{State: "off"}},
 		{
 			name: "missing local model", selection: selectedLocal, cause: semantic.ErrModelUnavailable,
-			want: SearchByMeaningStatus{State: "unavailable", Repairable: true, Error: semantic.ModelReason(semantic.ErrModelUnavailable)},
+			inspect: embedlocal.Status{DownloadBytes: searchByMeaningTestSize},
+			want:    SearchByMeaningStatus{State: "unavailable", Repairable: true, DownloadBytes: searchByMeaningTestSize, Error: semantic.ModelReason(semantic.ErrModelUnavailable)},
+		},
+		{
+			name: "Ollama available after local failure", selection: selectedLocal, cause: semantic.ErrModelUnavailable,
+			inspect: embedlocal.Status{OllamaAvailable: true},
+			want:    SearchByMeaningStatus{State: "unavailable", Repairable: true, OllamaAvailable: true, Error: semantic.ModelReason(semantic.ErrModelUnavailable)},
+		},
+		{
+			name: "inspection failed after local failure", selection: selectedLocal, cause: semantic.ErrModelUnavailable,
+			inspectErr: errors.New("inspection failed"),
+			want:       SearchByMeaningStatus{State: "unavailable", Repairable: true, Error: semantic.ModelReason(semantic.ErrModelUnavailable)},
 		},
 		{
 			name: "missing Ollama model", selection: selectedLocal, cause: semantic.ErrOllamaModelMissing,

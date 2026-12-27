@@ -43,15 +43,18 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		value = `"title":{"text":"Add gears"},"targetBranch":"main","createdAt":"2026-01-02T03:04:05Z"`
 	)
 	name := strings.TrimPrefix(r.URL.Path, "/xrpc/")
-	enriched := name == "org.tangled.query.enrichResponse"
+	enriched, target := name == "org.tangled.query.enrichResponse", ""
 	if enriched {
 		var body struct {
-			XRPC string `json:"xrpc"`
+			XRPC   string `json:"xrpc"`
+			Params struct {
+				URI string `json:"uri"`
+			} `json:"params"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			return nil, err
 		}
-		name = body.XRPC
+		name, target = body.XRPC, body.Params.URI
 	}
 	if a.calls == nil {
 		a.calls = make(map[string]int)
@@ -88,6 +91,11 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 		}
 	case "org.tangled.track.getTicketView":
+		if target != uri {
+			// Issues are closed once they leave the open list.
+			reply = `{"state":"closed","author":{"did":"` + owner + `","handle":"owner.example"},"title":{"text":"Fix gears"},"createdAt":"2026-01-02T03:04:05Z"}`
+			break
+		}
 		reply = `{"state":` + strconv.Quote(a.state) + `,"author":{"did":"` + owner + `","handle":"owner.example"},` + value + `}`
 	case "org.tangled.temp.track.listTicketEvents":
 		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"2026-01-05T00:00:00Z","state":"closed"}]}`
@@ -281,4 +289,37 @@ func TestTangledListSyncLeavesIssueTimelinesToTheDetailQueue(t *testing.T) {
 	require.Zero(api.calls["org.tangled.feed.listComments"], "a list that reads every timeline can outgrow the hourly budget")
 	queue := BuildQueue(syncer.buildDetailQueueItems(t.Context(), syncer.TrackedRepos()), time.Now())
 	require.Len(queue, 5)
+}
+
+func TestTangledIssueThatClosesBeforeItsDetailReadKeepsItsComments(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(err)
+	repo := RepoRef{
+		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+	}
+	api := &tangledTicketAPI{state: "closed", issues: 1}
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(provider)
+	require.NoError(err)
+	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+
+	api.issues = 0
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+
+	issue, err := d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
+	require.NoError(err)
+	require.NotNil(issue)
+	require.Equal("closed", issue.State)
+	events, err := d.ListIssueEvents(t.Context(), issue.ID)
+	require.NoError(err)
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, event.EventType)
+	}
+	require.ElementsMatch([]string{"issue_comment", "closed"}, kinds)
 }

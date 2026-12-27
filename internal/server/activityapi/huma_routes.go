@@ -1906,7 +1906,9 @@ func branchActivityURL(it db.ActivityItem) string {
 		}
 		return repoURL + "/commit/" + url.PathEscape(it.CommitSHA)
 	case platform.KindTangled:
-		// Tangled has no page that compares two commits of a branch.
+		if it.CommitSHA == "" && it.BeforeSHA != "" {
+			return repoURL + "/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+		}
 		return repoURL + "/commit/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))
 	case platform.KindBitbucket:
 		return repoURL + "/commits/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))

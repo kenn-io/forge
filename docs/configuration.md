@@ -331,7 +331,8 @@ With Tangled, you can:
   round, even when the source branch has moved on or been deleted.
 
 Tangled does not report when an older pull request or issue gets a new comment.
-Forge picks those comments up when you open the item, or within a day.
+Forge picks those comments up when you open the item, or within a day. After you
+add a large repository, its comments and history fill in over several hours.
 
 Forge does not yet support signing in to Tangled, so private repositories and
 all changes, such as commenting, closing, and merging, stay on Tangled. CI

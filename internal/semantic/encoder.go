@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -152,14 +153,14 @@ func (e *Encoder) requestError(err error) error {
 	if err == nil || e.resolve == nil {
 		return err
 	}
-	// A running server can discover missing model files only when it loads them.
-	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok && apiErr.StatusCode == http.StatusFailedDependency {
-		err = ErrModelPending
-	}
 	if errors.Is(err, ErrModelPending) {
-		if cause := e.modelError(); cause != nil {
-			return cause
-		}
+		return cmp.Or(e.modelError(), err)
+	}
+	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok && apiErr.StatusCode == http.StatusFailedDependency {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.missing = cmp.Or(e.missing, ErrModelPending)
+		return e.missing
 	}
 	return err
 }

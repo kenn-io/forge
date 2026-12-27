@@ -3,6 +3,8 @@ package semantic
 import (
 	"cmp"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -372,5 +374,48 @@ func TestRefreshRepairsMissingModelWithoutPendingDocuments(t *testing.T) {
 	require.Equal(t, 2, downloads)
 	running = true
 	require.NoError(t, x.Refresh(ctx))
-	assert.Equal(t, 3, downloads)
+	assert.Equal(t, 2, downloads)
+}
+
+func TestRefreshFillsDuringFailedModelRepair(t *testing.T) {
+	f := newFixture(t)
+	x := f.open(t, "test-model")
+	running := false
+	x.encoder.resolve = func(_ context.Context, confirm Confirm) (string, bool, error) {
+		if confirm != nil {
+			return "", false, ErrModelUnavailable
+		}
+		if !running {
+			return "", false, ErrModelPending
+		}
+		return f.endpoint.Embedder("test-model").BaseURL, true, nil
+	}
+	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelUnavailable)
+	running = true
+	f.sources.set(pull(1, 10, 101, "cache", "cold"))
+	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelUnavailable)
+	assert.ErrorIs(t, x.ModelError(), ErrModelUnavailable)
+	assert.Len(t, f.endpoint.Inputs(), 1)
+}
+
+func TestRefreshRecordsMissingModelAfterSuccessfulRepair(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusFailedDependency)
+	}))
+	t.Cleanup(server.Close)
+	f := newFixture(t)
+	f.sources.set(pull(1, 10, 101, "cache", "cold"))
+	x := f.open(t, "test-model")
+	running := false
+	x.encoder.resolve = func(_ context.Context, confirm Confirm) (string, bool, error) {
+		if confirm != nil {
+			running = true
+		}
+		if !running {
+			return "", false, ErrModelPending
+		}
+		return server.URL, true, nil
+	}
+	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelPending)
+	assert.ErrorIs(t, x.ModelError(), ErrModelPending)
 }

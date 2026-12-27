@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -145,12 +148,16 @@ func TestResolveSemanticPropagatesProbeCancellation(t *testing.T) {
 }
 
 func TestRefreshRepairsCustomNomicWithRunningServer(t *testing.T) {
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusFailedDependency)
+	}))
+	t.Cleanup(endpoint.Close)
 	recipe := embedconfig.Embedder{Model: embedlocal.TextModel, Dims: 768, QueryPrefix: "custom: "}
 	cfg := &config.Config{DataDir: t.TempDir(), LocalEmbeddings: "builtin", Embeddings: recipe}
 	missing := errors.New("could not restore model files")
 	deps := localEmbeddingDeps{
 		endpoint: func(context.Context, embedlocal.Options) (string, error) {
-			return "http://127.0.0.1:1234/v1", nil
+			return endpoint.URL, nil
 		},
 		install: func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			assert.Empty(t, opts.Model)
@@ -160,8 +167,15 @@ func TestRefreshRepairsCustomNomicWithRunningServer(t *testing.T) {
 	index, _, err := openSemanticSearch(t.Context(), cfg, dbtest.Open(t), deps)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, index.Close()) })
+	rows := []db.RepoItemNumber{{RepoID: 1, Number: 1}}
+	item := func(row db.RepoItemNumber) db.RepoItemNumber { return row }
+	_, err = semantic.Rank(t.Context(), index, "cache", "pr", rows, item, 0, 0)
+	require.ErrorIs(t, err, semantic.ErrModelPending)
+	assert.ErrorIs(t, index.ModelError(), semantic.ErrModelPending)
 	require.ErrorIs(t, index.Refresh(t.Context()), missing)
-	require.ErrorIs(t, index.ModelError(), semantic.ErrModelUnavailable)
+	_, err = semantic.Rank(t.Context(), index, "cache", "pr", rows, item, 0, 0)
+	require.ErrorIs(t, err, missing)
+	require.ErrorIs(t, index.ModelError(), missing)
 }
 
 func TestSemanticStartupIntelMacOllama(t *testing.T) {

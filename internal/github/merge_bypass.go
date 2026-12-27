@@ -125,7 +125,7 @@ func (g *GraphQLFetcher) FetchOpenPullRequestMergeRules(
 		return nil, errMergeBypassUnsupported
 	}
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
-	prs, err := fetchGraphQLPullRequestPages[gqlPullRequestMergeRules](
+	prs, _, err := fetchGraphQLPullRequestPages[gqlPullRequestMergeRules](
 		ctx, g.client, owner, name, openPullRequestMergeRulesPageSize, nil, nil, nil, true,
 	)
 	if err != nil && (isSchemaRejectionOf(err, "viewercanmergeasadmin") || isSchemaRejectionOf(err, "mergestatestatus")) {

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/telemetry"
 
@@ -46,11 +46,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		if !result.Updated {
 			return nil, nil
 		}
-		return nil, s.db.UpdateMRCIStatusForHead(
-			ctx, repoID, number, headSHA,
-			result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-			&result.RequestedAt, stored,
-		)
+		return nil, s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, stored, s.applyCI(result.read()))
 	}
 
 	ciReader, err := s.ciReaderFor(repo)
@@ -77,12 +73,8 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		dbChecks = []db.CICheck{}
 	}
 	ciJSON, _ := json.Marshal(dbChecks)
-	ciStatus := deriveCIStatusFromChecks(dbChecks)
-	if err := s.db.UpdateMRCIStatusForHead(
-		ctx, repoID, number, headSHA,
-		ciStatus, string(ciJSON), ciHasPending(string(ciJSON)),
-		&requestedAt, nil,
-	); err != nil {
+	read := cistate.Read{Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: requestedAt, Full: true}
+	if err := s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, nil, s.applyCI(read)); err != nil {
 		return nil, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
 	return nil, nil
@@ -135,11 +127,7 @@ func (s *Syncer) refreshCIStatus(
 	if !result.Updated {
 		return nil
 	}
-	return s.db.UpdateMRCIStatusForHead(
-		ctx, repoID, number, headSHA,
-		result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-		&result.RequestedAt, stored,
-	)
+	return s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, stored, s.applyCI(result.read()))
 }
 
 // refreshCIStatusSnapshot is the detail-sync variant of refreshCIStatus for mr,
@@ -157,8 +145,9 @@ func (s *Syncer) refreshCIStatusSnapshot(
 	if err != nil {
 		return false, err
 	}
+	settle := s.applyCI(result.read())
 	if !result.Updated {
-		if !ciRulesUnread(mr) {
+		if !cistate.RulesUnread(mr) {
 			return true, nil
 		}
 		if !result.Refused {
@@ -166,18 +155,32 @@ func (s *Syncer) refreshCIStatusSnapshot(
 		}
 		// This credential may not read the checks, so stop waiting for the rules.
 		// The observation time ends the wait even if the stored checks are pending.
-		return s.db.UpdateMergeRequestCISnapshot(
-			ctx, mrID, expectedRevision, ciStatusOfStoredChecks(mr.CIChecksJSON), mr.CIChecksJSON,
-			&result.RequestedAt,
-		)
+		settle = func(stored db.CIState) (db.CIState, error) {
+			if stored.ObservedAt == nil {
+				stored.Status, stored.ObservedAt = cistate.StatusOf(stored.ChecksJSON), &result.RequestedAt
+			}
+			return stored, nil
+		}
 	}
-	applied, err := s.db.UpdateMergeRequestCISnapshot(
-		ctx, mrID, expectedRevision, result.Status, result.ChecksJSON,
-		&result.RequestedAt,
-	)
+	_, applied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, expectedRevision, settle)
 	if errors.Is(err, db.ErrRepositoryIdentityChanged) {
 		return false, nil
 	}
+	return applied, err
+}
+
+// applyCI stores read unless the stored CI is newer (see cistate.Apply).
+func (s *Syncer) applyCI(read cistate.Read) db.SettleCI {
+	return func(stored db.CIState) (db.CIState, error) { return cistate.Apply(stored, read, s.nowUTC()) }
+}
+
+// refreshCIHadPending makes the pending flag follow the stored checks. The upsert
+// keeps the flag across heads, but a new head has none of the old one's checks.
+func (s *Syncer) refreshCIHadPending(ctx context.Context, mrID, revision int64) (bool, error) {
+	_, applied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, func(stored db.CIState) (db.CIState, error) {
+		stored.HadPending = cistate.HasPending(stored.ChecksJSON)
+		return stored, nil
+	})
 	return applied, err
 }
 
@@ -198,6 +201,10 @@ type ciStatusFetchResult struct {
 	RequestedAt time.Time
 }
 
+func (r ciStatusFetchResult) read() cistate.Read {
+	return cistate.Read{Status: r.Status, ChecksJSON: r.ChecksJSON, At: r.RequestedAt, Full: true}
+}
+
 // ciRulesBranch is the branch whose rules a CI read applies. Only an open PR
 // has one: today's rules say nothing about what a closed or merged PR needed.
 func ciRulesBranch(mr *db.MergeRequest) string {
@@ -205,23 +212,6 @@ func ciRulesBranch(mr *db.MergeRequest) string {
 		return ""
 	}
 	return mr.BaseBranch
-}
-
-// ciRulesUnread reports a GitHub pull request that changed base or reopened and
-// whose CI no read has observed since. Its status is pending, or failure when a
-// stored check failed, because the base branch's rules are outstanding, so only a
-// CI read may replace it.
-func ciRulesUnread(mr *db.MergeRequest) bool {
-	return mr.State == db.MergeRequestStateOpen && mr.CIStatus != "" && mr.CIObservedAt == nil
-}
-
-// ciStatusOfStoredChecks is the CI status the stored checks give on their own.
-func ciStatusOfStoredChecks(checksJSON string) string {
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(checksJSON), &checks); err != nil {
-		return ""
-	}
-	return deriveCIStatusFromChecks(checks)
 }
 
 func (s *Syncer) fetchGitHubCIStatus(
@@ -310,117 +300,6 @@ func (s *Syncer) fetchGitHubCIStatus(
 	}, nil
 }
 
-// carryBlockingChecks keeps what only the REST read knows across a GraphQL
-// rollup write for the same head: the rollup has no entry for a check that
-// never reported or a run that created no check, and no required flag. A
-// rollup entry of the same name replaces the placeholder of a required context.
-// A required check that had not passed and that the rollup does not list becomes
-// the placeholder a REST read would store for it, so that CI cannot pass without it.
-// A failed run and a required workflow stay until a REST read clears them,
-// because an entry's name says nothing about which workflow it belongs to.
-func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, error) {
-	if storedJSON == "" {
-		return rollup, nil
-	}
-	var stored []db.CICheck
-	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {
-		return nil, fmt.Errorf("decode stored CI checks: %w", err)
-	}
-	required := make(map[string]bool, len(stored))
-	for _, check := range stored {
-		if !awaitsWorkflow(check) {
-			required[check.Name] = check.Required
-		}
-	}
-	reported := make(map[string]bool, len(rollup))
-	for i := range rollup {
-		reported[rollup[i].Name] = true
-		rollup[i].Required = required[rollup[i].Name]
-	}
-	for _, check := range stored {
-		switch {
-		case awaitsWorkflow(check):
-			rollup = append(rollup, check)
-		case check.Required && !reported[check.Name] && deriveCIStatusFromChecks([]db.CICheck{check}) != "success":
-			reported[check.Name] = true
-			rollup = append(rollup, db.CICheck{
-				Name: check.Name, Status: platform.CICheckStatusExpected,
-				Required: true, Origin: platform.CICheckOriginRequiredRule,
-			})
-		}
-	}
-	slices.SortStableFunc(rollup, db.CICheck.Compare)
-	return rollup, nil
-}
-
-// storeFailuresWhileRulesUnread adds the failed checks of a rollup to the stored
-// checks of mr, whose rules could not be read. A failure holds under any rules, so
-// it must show at once. The rules stay unread. A read that has applied them in the
-// meantime wins.
-func (s *Syncer) storeFailuresWhileRulesUnread(
-	ctx context.Context, mrID, revision int64, mr *db.MergeRequest, rollup []db.CICheck,
-) error {
-	// failed reports a check whose name failed in the rollup. Jobs of several
-	// workflows can share a name, so they are replaced together.
-	failed := func(check db.CICheck) bool {
-		return slices.ContainsFunc(rollup, func(other db.CICheck) bool {
-			return other.Name == check.Name &&
-				(other.App == check.App || check.Origin == platform.CICheckOriginRequiredRule) &&
-				deriveCIStatusFromChecks([]db.CICheck{other}) == "failure"
-		})
-	}
-	if !slices.ContainsFunc(rollup, failed) {
-		return nil
-	}
-	var checks []db.CICheck
-	if mr.CIChecksJSON != "" {
-		if err := json.Unmarshal([]byte(mr.CIChecksJSON), &checks); err != nil {
-			return fmt.Errorf("decode stored CI checks for MR #%d: %w", mr.Number, err)
-		}
-	}
-	checks = slices.DeleteFunc(checks, func(check db.CICheck) bool {
-		return !awaitsWorkflow(check) && failed(check)
-	})
-	for _, check := range rollup {
-		if failed(check) {
-			checks = append(checks, check)
-		}
-	}
-	slices.SortStableFunc(checks, db.CICheck.Compare)
-	encoded, err := json.Marshal(checks)
-	if err != nil {
-		return fmt.Errorf("encode CI checks for MR #%d: %w", mr.Number, err)
-	}
-	if _, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "failure", string(encoded), nil); err != nil {
-		return fmt.Errorf("store failed CI checks for MR #%d: %w", mr.Number, err)
-	}
-	return nil
-}
-
-// awaitsWorkflow reports a stored entry that only a run of its workflow
-// resolves. A required workflow's entry names GitHub Actions as its app; a
-// required context's entry has none, because any app may report it.
-func awaitsWorkflow(check db.CICheck) bool {
-	return check.Origin == platform.CICheckOriginWorkflowRun ||
-		(check.Origin == platform.CICheckOriginRequiredRule && check.App != "")
-}
-
-// ciHasWorkflowRunEntry reports a stored failed run that created no check. A
-// rerun on the same head changes neither the parent nor the pending state, so
-// only a CI read can clear the entry.
-func ciHasWorkflowRunEntry(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	return slices.ContainsFunc(checks, func(check db.CICheck) bool {
-		return check.Origin == platform.CICheckOriginWorkflowRun
-	})
-}
-
 // refreshWorkflowApproval fetches action_required workflow runs at the
 // given head SHA and persists the result on the merge request row.
 //
@@ -503,41 +382,6 @@ func (s *Syncer) refreshWorkflowApproval(
 		)
 	}
 	return true, 1
-}
-
-// ciHasPending parses the CI checks JSON and returns true if any
-// check has a status other than "completed".
-func ciHasPending(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	for _, c := range checks {
-		if c.Status != "completed" {
-			return true
-		}
-	}
-	return false
-}
-
-// ciHasReportedPending is ciHasPending without the entries Forge adds for
-// required checks that have reported nothing: only a check that is queued
-// or running can still finish without the pull request changing.
-func ciHasReportedPending(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	return slices.ContainsFunc(checks, func(check db.CICheck) bool {
-		return check.Status != "completed" &&
-			check.Origin != platform.CICheckOriginRequiredRule
-	})
 }
 
 func (s *Syncer) canSpendWorkflowApprovalRefresh(repo RepoRef) bool {

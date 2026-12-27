@@ -307,6 +307,9 @@ type BulkIssue struct {
 // drain should fill in via REST.
 type BulkPR struct {
 	PR *gh.PullRequest
+	// RequestedAfter is how long after the read began the page that listed the
+	// pull request was asked for.
+	RequestedAfter time.Duration
 	// NativeStack is present only when the preview setting was enabled and
 	// GitHub reported authoritative membership for this PR.
 	NativeStack *platformgithub.NativeStackHint
@@ -681,11 +684,12 @@ func (g *GraphQLFetcher) FetchRepoPRsByID(ctx context.Context, owner, name strin
 }
 
 func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, nodeIDs []string, includeNativeStacks, full bool) (*RepoBulkResult, error) {
+	began := time.Now()
 	includeNativeStacks = includeNativeStacks && !g.nativeStacksRejected.Load()
 	_, workflowRunsRefused := g.workflowRunsRefused.Load(repoRouteMapKey(owner, name))
 	includeWorkflowRuns := !workflowRunsRefused
 	result, err := g.fetchRepoPRsWithPageSize(
-		ctx, owner, name, topLevelPageSize, includeNativeStacks, includeWorkflowRuns, nodeIDs, full,
+		ctx, began, owner, name, topLevelPageSize, includeNativeStacks, includeWorkflowRuns, nodeIDs, full,
 	)
 	if err != nil && includeNativeStacks && isNativeStackSchemaRejection(err) {
 		// Retrying the same shape cannot help: the host's schema has no
@@ -698,7 +702,7 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 		g.nativeStacksRejected.Store(true)
 		includeNativeStacks = false
 		result, err = g.fetchRepoPRsWithPageSize(
-			ctx, owner, name, topLevelPageSize, false, includeWorkflowRuns, nodeIDs, full,
+			ctx, began, owner, name, topLevelPageSize, false, includeWorkflowRuns, nodeIDs, full,
 		)
 	}
 	if errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrRateLimited) {
@@ -711,7 +715,7 @@ func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, n
 		)
 		refused := includeWorkflowRuns && isReadRefused(err)
 		result, err = g.fetchRepoPRsWithPageSize(
-			ctx, owner, name, retryPageSize, includeNativeStacks,
+			ctx, began, owner, name, retryPageSize, includeNativeStacks,
 			includeWorkflowRuns && !refused, nodeIDs, full,
 		)
 		if err == nil && refused {
@@ -753,7 +757,7 @@ func isNativeStackSchemaRejection(err error) bool {
 }
 
 func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
-	ctx context.Context, owner, name string, pageSize int, includeNativeStacks, includeWorkflowRuns bool, nodeIDs []string, full bool,
+	ctx context.Context, began time.Time, owner, name string, pageSize int, includeNativeStacks, includeWorkflowRuns bool, nodeIDs []string, full bool,
 ) (*RepoBulkResult, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
 	progress := newMergeRequestListFetchProgressLogger(RepoRef{
@@ -764,7 +768,7 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 	result := &RepoBulkResult{NativeStacksQueried: includeNativeStacks}
 	shapeVars := map[string]any{"workflowRuns": githubv4.Boolean(includeWorkflowRuns)}
 	if includeNativeStacks {
-		gqlPRs, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPRWithNativeStacks](
+		gqlPRs, requestedAt, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPRWithNativeStacks](
 			ctx, g.client, owner, name, pageSize, progress, shapeVars, nodeIDs, full,
 		)
 		if err != nil {
@@ -776,10 +780,11 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 			if err := g.completePRComments(ctx, owner, name, &gqlPRs[i].GraphQLPR, &bulk); err != nil {
 				return nil, err
 			}
+			bulk.RequestedAfter = requestedAt[i].Sub(began)
 			result.PullRequests = append(result.PullRequests, bulk)
 		}
 	} else {
-		gqlPRs, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPR](
+		gqlPRs, requestedAt, err := fetchGraphQLPullRequestPages[platformgithub.GraphQLPR](
 			ctx, g.client, owner, name, pageSize, progress, shapeVars, nodeIDs, full,
 		)
 		if err != nil {
@@ -791,6 +796,7 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 			if err := g.completePRComments(ctx, owner, name, &gqlPRs[i], &bulk); err != nil {
 				return nil, err
 			}
+			bulk.RequestedAfter = requestedAt[i].Sub(began)
 			result.PullRequests = append(result.PullRequests, bulk)
 		}
 	}
@@ -798,16 +804,18 @@ func (g *GraphQLFetcher) fetchRepoPRsWithPageSize(
 	return result, nil
 }
 
-// fetchGraphQLNodes reads nodes by ID. shapeVars holds the variables that T's
+// fetchGraphQLNodes reads nodes by ID and says when each was asked for. shapeVars holds the variables that T's
 // own fields use.
-func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, nodeIDs []string, pageSize int, shapeVars map[string]any) ([]T, error) {
+func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, nodeIDs []string, pageSize int, shapeVars map[string]any) ([]T, []time.Time, error) {
 	var nodes []T
+	var requestedAt []time.Time
 	for ids := range slices.Chunk(nodeIDs, pageSize) {
 		var q gqlNodesQuery[T]
 		vars := map[string]any{"ids": ids}
 		maps.Copy(vars, shapeVars)
+		at := time.Now()
 		if err := client.Query(ctx, &q, vars); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, node := range q.Nodes {
 			if node != nil {
@@ -823,15 +831,16 @@ func fetchGraphQLNodes[T any](ctx context.Context, client *githubv4.Client, node
 				if state != "OPEN" {
 					continue
 				}
-				nodes = append(nodes, *node)
+				nodes, requestedAt = append(nodes, *node), append(requestedAt, at)
 			}
 		}
 	}
-	return nodes, nil
+	return nodes, requestedAt, nil
 }
 
 // fetchGraphQLPullRequestPages reads open pull requests, or only selectedIDs
-// unless full. shapeVars holds the variables that T's own fields use: GitHub
+// unless full, and says when each was asked for. A pull request on a later page is
+// newer than the read as a whole. shapeVars holds the variables that T's own fields use: GitHub
 // rejects a query that declares a variable and never uses it.
 func fetchGraphQLPullRequestPages[T any](
 	ctx context.Context,
@@ -841,19 +850,20 @@ func fetchGraphQLPullRequestPages[T any](
 	progress *listFetchProgressLogger,
 	shapeVars map[string]any,
 	selectedIDs []string, full bool,
-) ([]T, error) {
+) ([]T, []time.Time, error) {
 	if !full {
-		nodes, err := fetchGraphQLNodes[gqlPRNode[T]](ctx, client, selectedIDs, pageSize, shapeVars)
+		nodes, requestedAt, err := fetchGraphQLNodes[gqlPRNode[T]](ctx, client, selectedIDs, pageSize, shapeVars)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		prs := make([]T, 0, len(nodes))
 		for _, node := range nodes {
 			prs = append(prs, node.PullRequest)
 		}
-		return prs, nil
+		return prs, requestedAt, nil
 	}
-	return fetchAllPagesWithProgress(ctx, func(
+	var requestedAt []time.Time
+	prs, err := fetchAllPagesWithProgress(ctx, func(
 		ctx context.Context, cursor *string,
 	) ([]T, platformgithub.GraphQLPageInfo, error) {
 		var q gqlPRQuery[T]
@@ -864,13 +874,16 @@ func fetchGraphQLPullRequestPages[T any](
 			"cursor":   cursorVar(cursor),
 		}
 		maps.Copy(vars, shapeVars)
+		at := time.Now()
 		if err := client.Query(ctx, &q, vars); err != nil {
 			return nil, platformgithub.GraphQLPageInfo{}, err
 		}
 		progress.setTotal(q.Repository.PullRequests.TotalCount)
+		requestedAt = append(requestedAt, slices.Repeat([]time.Time{at}, len(q.Repository.PullRequests.Nodes))...)
 		return q.Repository.PullRequests.Nodes,
 			q.Repository.PullRequests.PageInfo, nil
 	}, progress.recordPage)
+	return prs, requestedAt, err
 }
 
 func (g *GraphQLFetcher) FetchRepoIssues(
@@ -914,7 +927,7 @@ func (g *GraphQLFetcher) fetchRepoIssuesWithPageSize(
 	var gqlIssues []platformgithub.GraphQLIssue
 	var err error
 	if !full {
-		nodes, fetchErr := fetchGraphQLNodes[gqlIssueNode](ctx, g.client, nodeIDs, pageSize, nil)
+		nodes, _, fetchErr := fetchGraphQLNodes[gqlIssueNode](ctx, g.client, nodeIDs, pageSize, nil)
 		err = fetchErr
 		for _, node := range nodes {
 			if platform.RepositoryIDKey(node.Issue.Repository.DatabaseID) != repoKey {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
@@ -60,7 +61,7 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 // replace stored. GitHub's pull request carries no CI, so on the same head the
 // write leaves the stored CI alone: what the caller read earlier may be replaced
 // by now. An open pull request that changed base or reopened may not pass until a
-// CI read applies the base's rules (see ciRulesUnread). The checks stay: they ran
+// CI read applies the base's rules (see cistate.RulesUnread). The checks stay: they ran
 // on the same head. A pull request that closes first settles from them, because
 // rules bind only an open one. Other providers' CI does not depend on the base.
 func settleParentCI(repo RepoRef, stored, mr *db.MergeRequest) {
@@ -71,15 +72,15 @@ func settleParentCI(repo RepoRef, stored, mr *db.MergeRequest) {
 		carryCIStateOnSameHead(mr, stored)
 	}
 	if mr.State != db.MergeRequestStateOpen {
-		if ciRulesUnread(stored) {
-			mr.CIStatus = ciStatusOfStoredChecks(mr.CIChecksJSON)
+		if cistate.RulesUnread(stored) {
+			mr.CIStatus = cistate.StatusOf(mr.CIChecksJSON)
 		}
 		return
 	}
 	reopened := stored.State != db.MergeRequestStateOpen
-	if reopened || stored.BaseBranch != mr.BaseBranch || ciRulesUnread(stored) {
+	if reopened || stored.BaseBranch != mr.BaseBranch || cistate.RulesUnread(stored) {
 		// A check that failed on this head stays failed under any rules.
-		if mr.CIStatus = ciStatusOfStoredChecks(mr.CIChecksJSON); mr.CIStatus != "failure" {
+		if mr.CIStatus = cistate.StatusOf(mr.CIChecksJSON); mr.CIStatus != "failure" {
 			mr.CIStatus = "pending"
 		}
 		mr.CIObservedAt = nil

@@ -313,7 +313,9 @@ func TestWorkspacePushedHeadQueuedCIRefreshRechecksRemovedPullRequest(t *testing
 	repoID := seedPushedHeadIntegrationPR(t, fixture.database, headSHA)
 	insertPushedHeadIntegrationWorkspace(t, fixture.database, worktreePath)
 	require.NoError(fixture.database.UpdateMRCIStatusForHead(
-		t.Context(), repoID, 1, headSHA, "pending", `[]`, true, nil, nil,
+		t.Context(), repoID, 1, headSHA, nil, func(db.CIState) (db.CIState, error) {
+			return db.CIState{Status: "pending", ChecksJSON: `[]`, HadPending: true}, nil
+		},
 	))
 	change := prmonitor.PushedHeadUpdate{
 		WorkspaceID: "ws-pr", RepoID: repoID, Provider: platform.KindGitHub,

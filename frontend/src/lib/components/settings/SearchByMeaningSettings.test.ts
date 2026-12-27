@@ -25,6 +25,8 @@ function stubStatus(reads: SearchByMeaningStatus[], turnOn?: SearchByMeaningStat
   const calls: Call[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
+    // A finished restart rereads the page's settings.
+    if (new URL(request.url).pathname === "/api/v1/settings/local") return Response.json({});
     expect(new URL(request.url).pathname).toBe("/api/v1/settings/search-by-meaning");
     if (request.method === "POST") {
       calls.push({ method: request.method, body: await request.json() });
@@ -78,11 +80,34 @@ describe("SearchByMeaningSettings", () => {
     await tick(1000);
     expect(screen.getByText(restarting)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-    await tick(1000);
+    // The extra time lets the settings read finish before the status shows.
+    await tick(1100);
     expect(screen.getByText("On")).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([
       { method: "POST", body: { shown_bytes: 295_000_000 } },
     ]);
+  });
+
+  it("hands the page the settings its own restart changed", async () => {
+    vi.useFakeTimers();
+    const reads = [status({ state: "on" }), status({ state: "restart" }), status({ state: "off" })];
+    const local = { mcp: { active_url: "http://127.0.0.1:8092/mcp", restart_required: false } };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (new URL(request.url).pathname === "/api/v1/settings/local") return Response.json(local);
+      if (request.method === "DELETE") return Response.json(status({ state: "restart" }));
+      return Response.json(reads.length > 1 ? reads.shift()! : reads[0]!);
+    });
+    const onRestarted = vi.fn();
+    renderWithAppRuntime(SearchByMeaningSettings, { onRestarted });
+    await tick(0);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await tick(1000);
+    expect(onRestarted).not.toHaveBeenCalled();
+    await tick(5000);
+    expect(onRestarted.mock.calls).toEqual([[local]]);
+    expect(screen.queryByText(restarting)).toBeNull();
   });
 
   it("offers Restart now with the reason when Forge can't restart itself", async () => {

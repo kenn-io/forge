@@ -8,7 +8,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import { settingsErrorMessage } from "../../stores/settings-workflow.js";
+  import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import RestartSetting from "./RestartSetting.svelte";
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
 
@@ -65,12 +65,21 @@
     );
   }
 
+  // A finished restart also changes other panels, such as the MCP endpoint.
+  // This runs before the status changes: leaving "restart" stops the poll running it.
+  function reloadAfterRestart(next: SearchByMeaningStatus) {
+    if (status?.state !== "restart" || next.state === "restart") return Effect.void;
+    return Effect.gen(function* () {
+      onRestarted(yield* (yield* SettingsWorkflow).readLocal);
+    });
+  }
+
   const readStatus = withStatus(
     retryIdempotentRead(
       executeGeneratedApiRequest("GET /settings/search-by-meaning", (client, signal) =>
         client.SettingsService.getSearchByMeaning({ signal }),
       ),
-    ),
+    ).pipe(Effect.tap(reloadAfterRestart)),
   );
 
   function load(): void {

@@ -76,7 +76,7 @@ func TestSemanticStartup(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.True(t, opts.SkipOllama)
 		return endpoint.Embedder("nomic-embed-text").BaseURL, nil
-	}, install: fakeLocalEmbeddingInstall}
+	}}
 
 	t.Run("no choice", func(t *testing.T) {
 		home := t.TempDir()
@@ -286,7 +286,7 @@ func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 	deps := localEmbeddingDeps{endpoint: func(ctx context.Context, _ embedlocal.Options) (string, error) {
 		return "", ctx.Err()
 	}}
-	_, _, err := deps.resolveSemantic(ctx, true, "", nil)
+	_, _, err := deps.resolveSemantic(ctx, true, "")
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, semantic.ErrModelUnavailable)

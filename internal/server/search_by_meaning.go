@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"sync"
 	"time"
 
@@ -143,7 +144,7 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 	if s.bootCfgSnapshot.SearchByMeaningOff && selection.Selected {
 		return SearchByMeaningStatus{State: "off"}, nil
 	}
-	if s.options.SemanticSearch != nil {
+	if job != "failed" && s.options.SemanticSearch != nil {
 		if cause != nil {
 			return SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}, nil
 		}
@@ -188,10 +189,6 @@ func (s *Server) turnOnSearchByMeaning(
 	}
 	if status.State != "off" && status.State != "failed" && status.State != "restart" && !status.Repairable {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned on from its current state.", nil)
-	}
-	if status.Repairable && s.options.SemanticSearch != nil {
-		s.options.SemanticSearch.Wake()
-		return &SearchByMeaningOutput{Body: status}, nil
 	}
 	// Clearing the saved choice is enough when a restart is pending, which may
 	// be for Turn off, or when turned off with a model to return to, which
@@ -264,9 +261,6 @@ func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
 		return httpapi.Internal("save search by meaning: " + err.Error())
 	}
 	s.cfg.SearchByMeaningOff = off
-	if off && s.options.SemanticSearch != nil {
-		s.options.SemanticSearch.Stop()
-	}
 	if m.job != "restart" || m.err != "" {
 		s.restartForSearchByMeaning()
 	}
@@ -319,8 +313,12 @@ func (s *Server) installSearchByMeaning(ctx context.Context) {
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
 	if err != nil {
 		job, message = "failed", searchByMeaningFailure(err)
-	} else if err = s.saveSearchByMeaning(endpoint); err != nil {
+	} else if changed, saveErr := s.saveSearchByMeaning(endpoint); saveErr != nil {
+		err = saveErr
 		job, message = "failed", "Couldn't save the search by meaning settings. Check Forge's log, then try again."
+	} else if !changed && s.options.SemanticSearch != nil {
+		s.options.SemanticSearch.ClearModelMissing()
+		job = ""
 	}
 	if err != nil {
 		slog.Warn("turn on search by meaning", "err", err)
@@ -328,7 +326,7 @@ func (s *Server) installSearchByMeaning(ctx context.Context) {
 	m.mu.Lock()
 	m.job, m.err = job, message
 	m.mu.Unlock()
-	if err == nil {
+	if job == "restart" {
 		s.restartForSearchByMeaning()
 	}
 }
@@ -344,32 +342,44 @@ func searchByMeaningFailure(err error) string {
 
 // saveSearchByMeaning saves the default local recipe, as the embeddings CLI
 // does, unless a model is already configured, and records the choice for
-// other apps that share the built-in model.
-func (s *Server) saveSearchByMeaning(endpoint string) error {
+// other apps that share the built-in model. It reports whether the saved
+// model differs from the one Forge started with.
+func (s *Server) saveSearchByMeaning(endpoint string) (bool, error) {
 	s.configReloadMu.Lock()
 	defer s.configReloadMu.Unlock()
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
-	if err := s.saveLocalRecipe(); err != nil {
-		return err
+	saved, err := s.saveLocalRecipe()
+	if err != nil {
+		return false, err
 	}
 	if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
 		slog.Warn("record search by meaning choice", "err", err)
 	}
-	return nil
+	return saved, nil
+}
+
+// modelChangedSinceStart reports whether cfg's model differs from the one the
+// running index started with.
+func (s *Server) modelChangedSinceStart(cfg *config.Config) bool {
+	boot := s.bootCfgSnapshot
+	return !reflect.DeepEqual(cfg.Embeddings, boot.Embeddings) ||
+		cfg.LocalEmbeddings != boot.LocalEmbeddings
 }
 
 // saveLocalRecipe adds the default local recipe to the config file as it is
 // now, unless the file already configures a model, so a hand edit Forge
-// hasn't loaded survives. It also clears a saved Turn off. The caller holds cfgMu.
-func (s *Server) saveLocalRecipe() error {
+// hasn't loaded survives. It also clears a saved Turn off. It reports whether
+// the file's model differs from the one Forge started with. The caller holds
+// cfgMu.
+func (s *Server) saveLocalRecipe() (bool, error) {
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
 	if err != nil {
-		return err
+		return false, err
 	}
 	configured := candidate.Embeddings.Enabled()
 	if configured && !candidate.SearchByMeaningOff {
-		return nil
+		return s.modelChangedSinceStart(candidate), nil
 	}
 	candidate.SearchByMeaningOff = false
 	if !configured {
@@ -384,9 +394,9 @@ func (s *Server) saveLocalRecipe() error {
 		}
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
-		return err
+		return false, err
 	}
 	s.cfg.Embeddings, s.cfg.LocalEmbeddings = candidate.Embeddings, candidate.LocalEmbeddings
 	s.cfg.SearchByMeaningOff = false
-	return nil
+	return !configured || s.modelChangedSinceStart(candidate), nil
 }

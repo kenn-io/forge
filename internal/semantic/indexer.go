@@ -27,30 +27,11 @@ func (x *Indexer) Wake() {
 // next tick or wake; the endpoint client already retries transient errors
 // within a pass.
 func (x *Indexer) Run(ctx context.Context) {
-	x.runMu.Lock()
-	if x.stopped {
-		x.runMu.Unlock()
-		return
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	x.cancel = cancel
-	x.runMu.Unlock()
-	defer cancel()
 	schedulePasses(ctx, x.interval, x.wake, func() {
 		if err := x.Refresh(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("semantic index refresh failed", "err", err)
 		}
 	})
-}
-
-// Stop cancels the index pass and any model download when search is turned off.
-func (x *Indexer) Stop() {
-	x.runMu.Lock()
-	defer x.runMu.Unlock()
-	x.stopped = true
-	if x.cancel != nil {
-		x.cancel()
-	}
 }
 
 // schedulePasses runs pass now, then after every tick or wake until ctx
@@ -87,25 +68,6 @@ func (x *Indexer) Refresh(ctx context.Context) error {
 	if err := x.syncMirror(ctx); err != nil {
 		return err
 	}
-	// A full index has no batches to trigger discovery after a disk cleanup.
-	var repairErr error
-	if resolve := x.encoder.resolve; resolve != nil {
-		previous := x.ModelError()
-		if _, _, err := resolve(ctx, nil); err != nil || previous != nil {
-			_, _, repairErr = resolve(ctx, func(ctx context.Context, _ int64) (bool, error) {
-				// A running server may still serve searches during a bundle upgrade.
-				if _, _, lookupErr := resolve(ctx, nil); lookupErr != nil && ctx.Err() == nil {
-					x.encoder.recordModel(ErrModelDownloading)
-				}
-				return true, nil
-			})
-			if ctx.Err() != nil {
-				x.encoder.recordModel(previous)
-				return ctx.Err()
-			}
-			x.encoder.recordModel(repairErr)
-		}
-	}
 	_, err := vector.Fill(ctx, x.store, x.encoder.key, x.encoder.documents,
 		vector.WithFillSplit[string](splitOptions),
 		vector.WithFillBatch[string](x.encoder.fillBatchOptions()...),
@@ -119,9 +81,9 @@ func (x *Indexer) Refresh(ctx context.Context) error {
 		}),
 	)
 	if err != nil {
-		return errors.Join(repairErr, fmt.Errorf("semantic: fill: %w", err))
+		return fmt.Errorf("semantic: fill: %w", err)
 	}
-	return repairErr
+	return nil
 }
 
 // inputRejected reports an endpoint refusal of the input itself, such as

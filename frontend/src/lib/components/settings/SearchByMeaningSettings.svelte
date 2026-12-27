@@ -57,9 +57,6 @@
     ...(status?.state === "failed" ? { turnOn: "Try again" } : {}),
   });
 
-  // A missing model Forge is already getting back, where Try again would do nothing.
-  const gettingModel = $derived(status?.state === "unavailable" && !!status.error);
-
   function withStatus<E, R>(request: Effect.Effect<SearchByMeaningStatus, E, R>): Effect.Effect<void, E, R> {
     return request.pipe(
       Effect.tap((next) =>
@@ -125,14 +122,7 @@
     if (!restarting) load();
   });
 
-  // States Forge leaves on its own: a download, its own restart, and a missing
-  // model it keeps trying to get back, which comes with a reason.
-  const waiting = $derived(
-    status !== null &&
-      (status.state === "downloading" ||
-        (status.state === "restart" && !status.error) ||
-        gettingModel),
-  );
+  const waiting = $derived(status?.state === "downloading" || (status?.state === "restart" && !status.error));
 
   $effect(() => {
     if (!waiting) return;
@@ -175,7 +165,6 @@
         state={shown}
         itemNoun="pull requests and issues"
         {labels}
-        readonly={gettingModel}
         onturnon={turnOn}
         onusebuiltin={() => {}}
       />

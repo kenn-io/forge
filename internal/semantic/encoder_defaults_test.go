@@ -38,7 +38,7 @@ func TestLocalEncoderDefaults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := embedconfig.Embedder{BaseURL: "http://127.0.0.1:1/v1", Model: "test", Dims: 2, BatchSize: tc.batch, TimeoutSeconds: tc.timeout}
-			enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return cfg.BaseURL, tc.builtin, nil })
+			enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return cfg.BaseURL, tc.builtin, nil })
 			require.NoError(t, err)
 			options, _, err := enc.optionsForRequest(t.Context())
 			require.NoError(t, err)
@@ -56,27 +56,6 @@ func TestConfiguredEncoderDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, embedconfig.DefaultBatchItems, options.Batch.Items)
 	assert.Equal(t, embedconfig.DefaultTimeout, options.Transport.Timeout)
-}
-
-func TestEncoderReachableServerMissingModel(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusFailedDependency)
-		_, _ = io.WriteString(w, `{"error":{"code":"model_unavailable"}}`)
-	}))
-	t.Cleanup(server.Close)
-	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	local, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
-	require.NoError(t, err)
-	_, err = local.query(t.Context(), "cache")
-	require.ErrorIs(t, err, ErrModelPending)
-
-	configured, err := NewEncoder(cfg, nil)
-	require.NoError(t, err)
-	_, err = configured.query(t.Context(), "cache")
-	var apiErr *embedclient.APIError
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusFailedDependency, apiErr.StatusCode)
-	assert.NotErrorIs(t, err, ErrModelUnavailable)
 }
 
 func TestEncoderSplitsTimedOutBatch(t *testing.T) {
@@ -133,7 +112,7 @@ func TestBuiltinEncoderSerializesRequests(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	first := make(chan error, 1)
 	go func() { _, err := enc.query(t.Context(), "first"); first <- err }()
@@ -197,7 +176,7 @@ func TestBuiltinQueryRunsBetweenDocumentBatches(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	docs := make([]string, embedlocal.BatchItems+1)
 	for i := range docs {
@@ -246,7 +225,7 @@ func TestBuiltinQueryRunsBeforeTimedOutBatchSplits(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	cfg := embedconfig.Embedder{BaseURL: server.URL, Model: "test", Dims: 2}
-	enc, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return server.URL, true, nil })
+	enc, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return server.URL, true, nil })
 	require.NoError(t, err)
 	enc.options.HTTP = &http.Client{Timeout: time.Second}
 	docsDone := make(chan error, 1)

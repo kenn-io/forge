@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"     // registers the "sqlite" driver
@@ -44,9 +43,6 @@ type Indexer struct {
 	source   SourceReader
 	interval time.Duration
 	wake     chan struct{}
-	runMu    sync.Mutex
-	cancel   context.CancelFunc
-	stopped  bool
 }
 
 // Open opens or creates the sidecar at path for encoder's model. A sidecar

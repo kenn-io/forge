@@ -300,7 +300,7 @@ func TestLocalEmbeddingsReuseRunningGranite(t *testing.T) {
 		},
 	}
 	for range 3 {
-		endpoint, builtin, err := deps.resolveSemantic(t.Context(), true, embedlocal.Granite30MModel, nil)
+		endpoint, builtin, err := deps.resolveSemantic(t.Context(), true, embedlocal.Granite30MModel)
 		require.NoError(t, err)
 		assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
 		assert.True(t, builtin)

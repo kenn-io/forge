@@ -415,7 +415,7 @@ func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) 
 }
 
 func TestSearchItemsFallsBackOnlyForMissingModel(t *testing.T) {
-	problem := &Error{Details: map[string]any{"reason": "semanticSearchUnavailable"}, Message: "Model downloading."}
+	problem := &Error{Details: map[string]any{"reason": "semanticSearchUnavailable"}, Message: "Ollama is unavailable."}
 	backend := &fakeBackend{
 		listPullsFn: func(_ context.Context, q ItemListQuery) ([]Pull, error) {
 			if q.Semantic {

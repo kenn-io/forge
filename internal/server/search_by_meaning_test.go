@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server/configreload"
 	"go.kenn.io/forge/internal/server/spokeapi"
@@ -99,7 +100,7 @@ func testSemanticIndex(t *testing.T) *semantic.Indexer {
 
 func testSemanticIndexWithError(t *testing.T, cause error) *semantic.Indexer {
 	t.Helper()
-	missingModel := func(context.Context, semantic.Confirm) (string, bool, error) {
+	missingModel := func(context.Context) (string, bool, error) {
 		return "", false, fmt.Errorf("local embeddings: %w", cause)
 	}
 	encoder, err := semantic.NewEncoder(embedfake.New(t, "cache").Embedder("test-model"), missingModel)
@@ -114,6 +115,15 @@ var (
 	selectedLocal  = SearchByMeaningSelection{Selected: true, Local: true}
 	selectedShared = SearchByMeaningSelection{Selected: true}
 )
+
+// failMeaningSearch reports a meaning search that couldn't find the local model.
+func failMeaningSearch(t *testing.T, index *semantic.Indexer) {
+	t.Helper()
+	item := db.RepoItemNumber{RepoID: 1, Number: 1}
+	_, err := semantic.Rank(t.Context(), index, "cache", "pr", []db.RepoItemNumber{item},
+		func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
+	require.ErrorIs(t, err, semantic.ErrModelUnavailable)
+}
 
 func setupSearchByMeaningServer(t *testing.T, options *SearchByMeaningOptions, index *semantic.Indexer) (*Server, string) {
 	t.Helper()
@@ -216,7 +226,7 @@ func TestSearchByMeaningStatus(t *testing.T) {
 			var index *semantic.Indexer
 			if tt.cause != nil {
 				index = testSemanticIndexWithError(t, tt.cause)
-				require.ErrorIs(t, index.Refresh(t.Context()), tt.cause)
+				failMeaningSearch(t, index)
 			} else if tt.index {
 				index = testSemanticIndex(t)
 			}
@@ -386,7 +396,12 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
-			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tc.selection), nil)
+			var index *semantic.Indexer
+			if !tc.meanwhile && tc.edit == "" {
+				index = testSemanticIndex(t)
+				failMeaningSearch(t, index)
+			}
+			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tc.selection), index)
 			if tc.edit != "" {
 				data, err := os.ReadFile(cfgPath)
 				require.NoError(t, err)
@@ -658,36 +673,31 @@ func TestSearchByMeaningShutdownWaitsForInstall(t *testing.T) {
 	})
 }
 
-func TestSearchByMeaningTurnOffStopsBackgroundRepair(t *testing.T) {
+// The encoder resolves the endpoint on every request, so repairing a missing
+// model on a running index needs no restart.
+func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
 	fake := newFakeSearchByMeaning()
-	close(fake.canceled)
-	opts := fake.options(selectedLocal)
-	resolver := func(ctx context.Context, confirm semantic.Confirm) (string, bool, error) {
-		if confirm == nil {
-			return "", false, semantic.ErrModelPending
-		}
-		ep, err := opts.Install(ctx, true, confirm, func(int64, int64) {})
-		return ep, true, err
-	}
-	encoder, err := semantic.NewEncoder(embedfake.New(t, "cache").Embedder("test-model"), resolver)
-	require.NoError(t, err)
-	index, err := semantic.Open(t.Context(), filepath.Join(t.TempDir(), semantic.SidecarFile), encoder, dbtest.Open(t), time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, index.Close()) })
-	srv, path := setupSearchByMeaningServer(t, opts, index)
-	done := make(chan struct{})
-	go func() { defer close(done); index.Run(t.Context()) }()
-	t.Cleanup(func() { index.Stop(); <-done })
+	close(fake.release)
+	index := testSemanticIndex(t)
+	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(selectedLocal), index)
+	// Forge started with the recipe saved, so the repair changes no config.
+	srv.cfgMu.Lock()
+	srv.cfg.Embeddings, srv.cfg.LocalEmbeddings = config.DefaultLocalEmbeddingRecipe(), "auto"
+	require.NoError(t, srv.cfg.Save(cfgPath))
+	srv.bootCfgSnapshot = configreload.SnapshotStartupConfig(srv.cfg)
+	srv.cfgMu.Unlock()
+	failMeaningSearch(t, index)
+	require.True(t, getSearchByMeaningStatus(t, srv).Repairable)
+
+	postSearchByMeaning(t, srv, searchByMeaningTestSize)
 	require.Eventually(t, func() bool { return fake.installs.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
-	status := postSearchByMeaning(t, srv, 0)
-	require.Equal(t, "unavailable", status.State)
-	require.True(t, status.Repairable)
-	deleteSearchByMeaning(t, srv, http.StatusOK)
-	require.Eventually(t, fake.returned.Load, 5*time.Second, 10*time.Millisecond)
-	saved, err := config.Load(path)
-	require.NoError(t, err)
-	assert.True(t, saved.SearchByMeaningOff)
-	assert.Equal(t, int32(1), fake.installs.Load())
+	var state string
+	require.Eventually(t, func() bool {
+		state = getSearchByMeaningStatus(t, srv).State
+		return state != "downloading"
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "on", state)
+	assert.False(t, settingsSearchByMeaningRestart(t, srv))
 }
 
 // With no config path, explain why the selection cannot be saved.

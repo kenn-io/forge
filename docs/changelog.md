@@ -99,9 +99,8 @@ and release notes are published on
 
 ### Bug fixes
 
-- **Search by meaning recovers when its model goes missing.** Forge downloads
-  the model again in the background. Until it's running, Meaning searches in the
-  palette and semantic searches by agents return keyword results and say why.
+- **Search by keyword when the local model can't start.** Meaning searches in
+  the palette and semantic searches by agents return keyword results and say why.
   On Intel Macs, they say that Ollama must be running with `nomic-embed-text`. See
   [Semantic search](configuration.md#semantic-search).
 - **GitLab merge request CI status now uses the merge request's own head

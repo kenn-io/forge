@@ -578,7 +578,7 @@ describe("Palette", () => {
   ])("Meaning mode searches %s by keyword and says why while the model is missing", async (typed, pulls, outcome) => {
     registerScopedActions("test", [action("test.flaky-ci", "Flaky CI command")]);
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
-    const detail = "The search by meaning model was missing, so Forge is downloading it again.";
+    const detail = "Search by meaning needs Ollama running with the nomic-embed-text model.";
     const missing = new GeneratedProblemResponse(
       {
         status: 503,

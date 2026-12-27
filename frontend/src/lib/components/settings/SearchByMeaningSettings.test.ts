@@ -98,23 +98,21 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("says why Ollama can't serve the model, with only Turn off, and watches for it", async () => {
+  it("says why Ollama can't serve the model, with only Turn off", async () => {
     vi.useFakeTimers();
     const error = "Search by meaning needs Ollama running with the nomic-embed-text model.";
-    stubStatus([status({ state: "unavailable", error }), status({ state: "on" })]);
+    stubStatus([status({ state: "unavailable", error })]);
     renderSettings();
     await tick(0);
 
     expect(screen.getByText(error)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn off" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
-    await tick(1000);
-    expect(screen.getByText("On")).toBeTruthy();
   });
 
   it.each([
     { bytes: 295_000_000, reason: undefined },
-    { bytes: 0, reason: "The search by meaning model was missing, so Forge is downloading it again." },
+    { bytes: 0, reason: "Your disk is full." },
   ])("shows a missing model with $bytes bytes to download", async ({ bytes, reason }) => {
     vi.useFakeTimers();
     const missing = status({
@@ -135,12 +133,7 @@ describe("SearchByMeaningSettings", () => {
       expect(screen.getByText("Search by meaning's model is missing or damaged.")).toBeTruthy();
       expect(screen.getByText("Downloads 295 MB once, shared with other apps that search by meaning")).toBeTruthy();
     }
-    // With a reason, Forge is already getting the model back, so there's nothing to retry.
-    if (reason) {
-      expect(screen.getByText(reason)).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-      return;
-    }
+    if (reason) expect(screen.getByText(reason)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await tick(0);
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: bytes } }]);

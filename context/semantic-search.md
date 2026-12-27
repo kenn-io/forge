@@ -54,14 +54,9 @@ semantic ranking of the pull request and issue lists.
 - Passes start at least a minute apart, wakes included; every sync completion
   wakes the indexer, and each pass rereads every description and comment
   (`internal/semantic/indexer.go::schedulePasses`).
-- Only the start of an index pass may install, repair, or start the local model,
-  and it checks on every pass, even with nothing to embed. It alone records why
-  the model is unavailable (`internal/semantic/indexer.go::Indexer.Refresh`).
-- Searches and document batches only look for a running server. Never let them
-  reach kit's `Install`, whose lock can hold them for another app's whole
-  download. A search that finds no server returns
-  `semantic.ErrModelUnavailable` and wakes the indexer
-  (`cmd/kenn-forge/semantic.go::localEmbeddingDeps.resolveSemantic`).
+- Queries and document batches discover the local endpoint on demand.
+  A successful lookup clears the last model error; cancellation preserves it
+  (`internal/semantic/encoder.go::Encoder.resolveEndpoint`).
 - Skip a document only when the endpoint refuses that input; any other encode
   failure aborts the pass so an outage never stamps the corpus as skipped
   (`internal/semantic/indexer.go::inputRejected`).
@@ -88,19 +83,14 @@ semantic ranking of the pull request and issue lists.
   return the 503, since a bare array has nowhere to say why. A chosen server
   that is down stays an error everywhere.
 - Settings status reads the startup selection, the running index, and its last
-  model error. A background repair reads as `unavailable` with the reason, never
-  `downloading`, which is only for the first Turn on
-  (`internal/server/search_by_meaning.go`).
-- Turn on downloads and saves the default local recipe when none is configured.
-  While a running index's model is unavailable, it only wakes the indexer, so
-  there is one download, no restart, and Turn off stays available.
-- Turn on and Turn off otherwise restart Forge themselves, 2 seconds after
-  saving. A blocked restart stays in `restart` with the reason.
+  model error. Turn on saves the default local recipe when none is configured.
+  A failed local install can be retried from Settings.
+- Turn on and Turn off restart Forge 2 seconds after saving. A blocked restart
+  stays in `restart` with the reason (`internal/server/search_by_meaning.go`).
 - `kenn-forge embeddings local` asks for consent only with
   `--embedding-server`, which can send text off the computer
   (`cmd/kenn-forge/embeddings_cli.go`).
-- Turn off saves only `search_by_meaning_off` and stops the indexer, ending any
-  download even if the restart is blocked. Startup
+- Turn off saves only `search_by_meaning_off`. Startup
   then opens no index, outranking a configured model, a listed shared server,
   and the shared choice, none of which it changes. Turn on or
   `kenn-forge embeddings local` clears the key

@@ -134,7 +134,7 @@ describe("palette command dispatch", () => {
         ? jsonResponse(
             {
               code: "serviceUnavailable",
-              detail: "The search by meaning model was missing, so Forge is downloading it again.",
+              detail: "Search by meaning needs Ollama running with the nomic-embed-text model.",
               details: { reason: "semanticSearchUnavailable" },
             },
             503,
@@ -145,7 +145,7 @@ describe("palette command dispatch", () => {
     await waitForPaletteOpenAndFocused();
     await page.getByRole("radio", { name: "Meaning" }).click();
     await page.getByRole("textbox", { name: "Search command palette" }).fill("browser regression");
-    await expect.element(page.getByText(/downloading it again/)).toBeVisible();
+    await expect.element(page.getByText(/needs Ollama running/)).toBeVisible();
 
     const palette = document.querySelector<HTMLElement>(".palette")!;
     expect(palette.scrollWidth).toBeLessThanOrEqual(palette.clientWidth);

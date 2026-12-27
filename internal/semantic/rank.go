@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -62,6 +61,13 @@ func (x *Indexer) ModelError() error {
 	return x.encoder.modelError()
 }
 
+// ClearModelMissing records that the local model was put back in place.
+func (x *Indexer) ClearModelMissing() {
+	x.encoder.mu.Lock()
+	x.encoder.missing = nil
+	x.encoder.mu.Unlock()
+}
+
 type itemScore struct {
 	itemKey string
 	value   float32
@@ -71,9 +77,6 @@ type itemScore struct {
 func (x *Indexer) rank(ctx context.Context, text string, keys []string) ([]itemScore, error) {
 	vec, err := x.encoder.query(ctx, text)
 	if err != nil {
-		if errors.Is(err, ErrModelUnavailable) {
-			x.Wake()
-		}
 		return nil, fmt.Errorf("semantic: embed query: %w", err)
 	}
 	encoded, err := json.Marshal(keys)

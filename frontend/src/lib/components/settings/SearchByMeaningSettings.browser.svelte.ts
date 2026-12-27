@@ -79,15 +79,15 @@ describe("SearchByMeaningSettings Turn off layout (browser)", () => {
     expect(tryAgain.getBoundingClientRect().top).toBeCloseTo(button.getBoundingClientRect().top, 0);
   });
 
-  it("shows a missing model's progress without an error or a Try again button", async () => {
+  it("keeps the model error separate from Turn off on a phone", async () => {
     await page.viewport(390, 800);
-    const message = "The search by meaning model was missing, so Forge is downloading it again.";
+    const message = "Your disk is full.";
     const { wrapper, row, button } = await renderState({ state: "unavailable", repairable: true, error: message });
     const buttonBox = button.getBoundingClientRect();
     const noteGap =
       page.getByText(message).element().getBoundingClientRect().top - wrapper.getBoundingClientRect().bottom;
 
-    expect(page.getByRole("button", { name: "Try again" }).elements()).toHaveLength(0);
+    await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
     expect(noteGap).toBeGreaterThan(buttonBox.top - row.getBoundingClientRect().bottom);
     const muted = document.body.appendChild(document.createElement("span"));
     muted.style.color = "var(--text-muted)";

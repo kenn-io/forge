@@ -3,8 +3,6 @@ package semantic
 import (
 	"cmp"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -315,7 +313,7 @@ func TestLocalEndpointRediscoveredForRequests(t *testing.T) {
 	second := embedfake.New(t, "cache")
 	cfg := first.Embedder("nomic-embed-text")
 	endpoint := cfg.BaseURL
-	encoder, err := NewEncoder(cfg, func(context.Context, Confirm) (string, bool, error) { return endpoint, false, nil })
+	encoder, err := NewEncoder(cfg, func(context.Context) (string, bool, error) { return endpoint, false, nil })
 	require.NoError(t, err)
 	_, err = encoder.query(t.Context(), "cache")
 	require.NoError(t, err)
@@ -326,96 +324,27 @@ func TestLocalEndpointRediscoveredForRequests(t *testing.T) {
 	assert.Equal(t, []string{"cache document"}, second.Inputs())
 }
 
-func TestRefreshRepairsMissingModelWithoutPendingDocuments(t *testing.T) {
-	f := newFixture(t)
-	f.sources.set(pull(1, 10, 101, "cache", "cold"))
-	x := f.open(t, "test-model")
-	ctx := t.Context()
-	require.NoError(t, x.Refresh(ctx))
-	downloads := 0
-	running := false
-	x.encoder.resolve = func(ctx context.Context, confirm Confirm) (string, bool, error) {
-		if confirm == nil {
-			if !running {
-				return "", false, ErrModelPending
-			}
-			return f.endpoint.Embedder("test-model").BaseURL, true, nil
-		}
-		ok, err := confirm(ctx, 100)
-		require.NoError(t, err)
-		require.True(t, ok)
-		downloads++
-		if running {
-			require.NoError(t, x.ModelError())
-		} else {
-			_, err = x.encoder.query(ctx, "cache")
-			require.ErrorIs(t, err, ErrModelDownloading)
-		}
-		if downloads == 1 {
-			return "", false, ErrModelUnavailable
-		}
-		return f.endpoint.Embedder("test-model").BaseURL, true, nil
-	}
-	_, err := x.rank(ctx, "cache", []string{"pr"})
-	require.ErrorIs(t, err, ErrModelPending)
-	require.NoError(t, x.ModelError())
-	require.Len(t, x.wake, 1)
-	require.Zero(t, downloads)
-	require.ErrorIs(t, x.Refresh(ctx), ErrModelUnavailable)
-	_, err = x.encoder.query(ctx, "cache")
-	require.ErrorIs(t, err, ErrModelUnavailable)
-	running = true
-	_, err = x.encoder.query(ctx, "cache")
+func TestModelMissingTracksEachIndex(t *testing.T) {
+	lookupErr := ErrModelUnavailable
+	encoder, err := NewEncoder(embedfake.New(t, "cache").Embedder("test-model"), func(context.Context) (string, bool, error) {
+		return "http://127.0.0.1:1234/v1", false, lookupErr
+	})
 	require.NoError(t, err)
-	require.ErrorIs(t, x.ModelError(), ErrModelUnavailable)
-	running = false
-	require.NoError(t, x.Refresh(ctx))
-	require.NoError(t, x.ModelError())
-	require.Equal(t, 2, downloads)
-	running = true
-	require.NoError(t, x.Refresh(ctx))
-	assert.Equal(t, 2, downloads)
-}
+	index := &Indexer{encoder: encoder}
+	other := &Indexer{encoder: &Encoder{}}
 
-func TestRefreshFillsDuringFailedModelRepair(t *testing.T) {
-	f := newFixture(t)
-	x := f.open(t, "test-model")
-	running := false
-	x.encoder.resolve = func(_ context.Context, confirm Confirm) (string, bool, error) {
-		if confirm != nil {
-			return "", false, ErrModelUnavailable
-		}
-		if !running {
-			return "", false, ErrModelPending
-		}
-		return f.endpoint.Embedder("test-model").BaseURL, true, nil
-	}
-	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelUnavailable)
-	running = true
-	f.sources.set(pull(1, 10, 101, "cache", "cold"))
-	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelUnavailable)
-	require.ErrorIs(t, x.ModelError(), ErrModelUnavailable)
-	assert.Len(t, f.endpoint.Inputs(), 1)
-}
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.ErrorIs(t, err, ErrModelUnavailable)
+	assert.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
+	assert.NoError(t, other.ModelError())
 
-func TestRefreshRecordsMissingModelAfterSuccessfulRepair(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusFailedDependency)
-	}))
-	t.Cleanup(server.Close)
-	f := newFixture(t)
-	f.sources.set(pull(1, 10, 101, "cache", "cold"))
-	x := f.open(t, "test-model")
-	running := false
-	x.encoder.resolve = func(_ context.Context, confirm Confirm) (string, bool, error) {
-		if confirm != nil {
-			running = true
-		}
-		if !running {
-			return "", false, ErrModelPending
-		}
-		return server.URL, true, nil
-	}
-	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelPending)
-	assert.ErrorIs(t, x.ModelError(), ErrModelPending)
+	lookupErr = context.Canceled
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
+
+	lookupErr = nil
+	_, _, err = encoder.resolveEndpoint(t.Context())
+	require.NoError(t, err)
+	assert.NoError(t, index.ModelError())
 }

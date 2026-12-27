@@ -66,12 +66,12 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	selection.Model = config.LocalEmbeddingModel(recipe)
 	selection.Name = recipe.Model
 	selection.Selected = true
-	var resolve semantic.Resolver
+	var resolve func(context.Context) (string, bool, error)
 	if strings.TrimSpace(recipe.BaseURL) == "" || ollama {
 		selection.Local = true
 		recipe = config.LocalEmbeddingRecipe(recipe)
-		resolve = func(ctx context.Context, confirm semantic.Confirm) (string, bool, error) {
-			return deps.resolveSemantic(ctx, selection.Builtin, selection.Model, confirm)
+		resolve = func(ctx context.Context) (string, bool, error) {
+			return deps.resolveSemantic(ctx, selection.Builtin, selection.Model)
 		}
 	}
 	encoder, err := semantic.NewEncoder(recipe, resolve)
@@ -82,12 +82,13 @@ func openSemanticSearch(ctx context.Context, cfg *config.Config, database *db.DB
 	return indexer, selection, err
 }
 
-func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, model string, confirm semantic.Confirm) (string, bool, error) {
-	var endpoint string
-	var err error
-	if confirm == nil {
-		endpoint, err = d.endpoint(ctx, embedlocal.Options{SkipOllama: builtin, Model: model})
-	} else {
+func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, model string) (string, bool, error) {
+	var confirm func(context.Context, int64) (bool, error)
+	if model == embedlocal.Granite30MModel {
+		confirm = func(context.Context, int64) (bool, error) { return true, nil }
+	}
+	endpoint, err := d.endpoint(ctx, embedlocal.Options{SkipOllama: builtin, Model: model})
+	if errors.Is(err, embedlocal.ErrNotFound) && !d.intelMac {
 		endpoint, err = d.resolve(ctx, builtin, model, confirm, nil)
 	}
 	if ctx.Err() != nil {
@@ -96,9 +97,6 @@ func (d localEmbeddingDeps) resolveSemantic(ctx context.Context, builtin bool, m
 	if err != nil {
 		if d.intelMac {
 			return "", false, fmt.Errorf("%w: %w", semantic.ErrOllamaModelMissing, err)
-		}
-		if confirm == nil && errors.Is(err, embedlocal.ErrNotFound) {
-			return "", false, semantic.ErrModelPending
 		}
 		return "", false, fmt.Errorf("local embeddings: %w: %w", semantic.ErrModelUnavailable, err)
 	}

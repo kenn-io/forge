@@ -37,7 +37,7 @@ func (d localEmbeddingDeps) resolve(ctx context.Context, builtin bool, model str
 	opts := embedlocal.Options{SkipOllama: builtin, Model: model}
 	if model == "" {
 		endpoint, err := d.endpoint(ctx, opts)
-		if (err != nil && !errors.Is(err, embedlocal.ErrNotFound)) || config.DefaultOllamaURL(endpoint) {
+		if !errors.Is(err, embedlocal.ErrNotFound) {
 			return endpoint, err
 		}
 	}

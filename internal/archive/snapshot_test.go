@@ -37,7 +37,7 @@ func TestSnapshotReadsConfiguredCachedWork(t *testing.T) {
 	require.NoError(err)
 	service := newArchiveTestService(t, database, registry, []platform.RepoRef{ref}, nil, now)
 	requireEnsureConfigured(t, service, []platform.RepoRef{ref})
-	mrID, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, Number: 7, Title: "Release repair", Author: "author", AuthorAssociation: new("MEMBER"), State: db.MergeRequestStateOpen, IsDraft: true, Body: strings.Repeat("x", 9000), CreatedAt: now.Add(-90 * 24 * time.Hour), UpdatedAt: now, Additions: 42, AdditionsKnown: true})
+	mrID, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: repoID, Number: 7, Title: "Release repair", Author: "author", AuthorAssociation: new("MEMBER"), State: db.MergeRequestStateOpen, IsDraft: true, Body: strings.Repeat("x", 8191) + "e\u0301 and more", CreatedAt: now.Add(-90 * 24 * time.Hour), UpdatedAt: now, Additions: 42, AdditionsKnown: true})
 	require.NoError(err)
 	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: otherID, Number: 8, Title: "Outside scope", State: db.MergeRequestStateOpen, CreatedAt: now, UpdatedAt: now})
 	require.NoError(err)
@@ -59,7 +59,7 @@ func TestSnapshotReadsConfiguredCachedWork(t *testing.T) {
 	pr := result.PullRequests[0]
 	assert.True(pr.Draft)
 	assert.Equal(new("MEMBER"), pr.AuthorAssociation)
-	assert.Len(pr.Body, 8192)
+	assert.Equal(strings.Repeat("x", 8191), pr.Body, "the accented letter does not fit")
 	assert.True(pr.BodyTruncated)
 	require.NotNil(pr.Additions)
 	assert.Equal(42, *pr.Additions)

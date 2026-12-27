@@ -10,29 +10,58 @@
 
   const stores = getStores();
   const logStore = stores.roborevLog;
-  let container: HTMLElement | undefined;
+  let container = $state<HTMLDivElement>();
+  let atBottom = $state(true);
+  let wasFollowing = false;
+  let scrollAfterRender = false;
   const lines = $derived(logStore?.getLines() ?? []);
   const lineCount = $derived(lines.length);
   const isStreaming = $derived(logStore?.isStreaming() ?? false);
   const followMode = $derived(logStore?.getFollowMode() ?? false);
 
+  // Derived, so a list refresh that changes neither does not restart the log
+  // and lose the reader's place.
+  const logJobId = $derived(jobId);
+  const logStatus = $derived(jobStatus);
+
   $effect(() => {
     if (!logStore) return;
     logStore.clear();
     const logOwner =
-      jobStatus === "running" || jobStatus === "queued"
-        ? logStore.startStreaming(jobId)
-        : logStore.loadSnapshot(jobId);
+      logStatus === "running" || logStatus === "queued"
+        ? logStore.startStreaming(logJobId)
+        : logStore.loadSnapshot(logJobId);
     return () => logStore.stopStreaming(logOwner);
   });
 
-  $effect(() => {
-    if (!logStore || !container) return;
-    void lineCount;
-    if (followMode) {
-      container.scrollTop = container.scrollHeight;
-    }
+  // Measure against the old content before the next batch of lines is rendered.
+  $effect.pre(() => {
+    void lines;
+    scrollAfterRender =
+      followMode && container !== undefined && (!wasFollowing || isAtBottom(container));
+    wasFollowing = followMode;
   });
+
+  $effect(() => {
+    void lines;
+    void followMode;
+    if (!container) return;
+    if (scrollAfterRender) container.scrollTop = container.scrollHeight;
+    atBottom = isAtBottom(container);
+  });
+
+  function isAtBottom(element: HTMLElement): boolean {
+    // scrollTop can be fractional even though the element heights are integers.
+    return element.scrollHeight - element.clientHeight - element.scrollTop <= 1;
+  }
+
+  function toggleFollow(): void {
+    if (followMode && container && !isAtBottom(container)) {
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+    logStore?.toggleFollow();
+  }
 
   function lineClass(lineType: string): string {
     if (lineType === "stderr") return "line-stderr";
@@ -52,8 +81,9 @@
     </span>
     <button
       class="follow-btn"
-      class:active={followMode}
-      onclick={() => logStore?.toggleFollow()}
+      class:active={followMode && atBottom}
+      aria-pressed={followMode && atBottom}
+      onclick={toggleFollow}
       title="Auto-scroll to bottom"
     >
       Follow
@@ -62,6 +92,7 @@
   <div
     class="log-container"
     bind:this={container}
+    onscroll={(event) => (atBottom = isAtBottom(event.currentTarget))}
     {@attach overlayScrollbars({ axis: "y" })}
   >
     {#if logStore}

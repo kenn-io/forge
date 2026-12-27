@@ -69,7 +69,14 @@ export interface DocsAPI {
   searchAll(query: string, limit?: number, signal?: AbortSignal): Promise<CrossFolderSearchResponse>;
   gitStatus(folderID: string, signal?: AbortSignal): Promise<GitStatusResponse>;
   gitChanges(folderID: string, signal?: AbortSignal): Promise<GitChangesResponse>;
-  gitPublish(folderID: string, message: string, signal?: AbortSignal): Promise<GitPublishResponse>;
+  // reviewedCommits names the preview's unpushed commits. Throws DocsAPIError
+  // with code "unreviewed_commits" when the push would also send another one.
+  gitPublish(
+    folderID: string,
+    message: string,
+    reviewedCommits: string[],
+    signal?: AbortSignal,
+  ): Promise<GitPublishResponse>;
   // Fast-forward the folder's branch to its upstream. Throws DocsAPIError
   // with code "diverged" when local and remote history have both moved.
   gitPull(folderID: string, signal?: AbortSignal): Promise<GitPullResponse>;
@@ -229,9 +236,13 @@ export function createDocsAPI(options: DocsAPIClientOptions = {}): DocsAPI {
       const data = await request(() => api.DocsService.getDocsGitChanges({ id: folderID }, generatedOptions(signal)));
       return normalizeGitChanges(data);
     },
-    async gitPublish(folderID, message, signal) {
+    async gitPublish(folderID, message, reviewedCommits, signal) {
       const data = await request(() =>
-        api.DocsService.publishDocsGit({ id: folderID }, { message }, generatedOptions(signal)),
+        api.DocsService.publishDocsGit(
+          { id: folderID },
+          { message, reviewed_commits: reviewedCommits },
+          generatedOptions(signal),
+        ),
       );
       return normalizeGitPublish(data);
     },
@@ -276,7 +287,11 @@ function normalizeGitFileStatus(status: string): GitFileStatus {
 }
 
 function normalizeGitChanges(payload: GeneratedGitChangesResponse): GitChangesResponse {
-  return { ...payload, changes: (payload.changes ?? []).map(normalizeGitPublishChange) };
+  return {
+    ...payload,
+    changes: (payload.changes ?? []).map(normalizeGitPublishChange),
+    unpushed_commits: payload.unpushed_commits ?? [],
+  };
 }
 
 function normalizeGitPublish(payload: PublishResponse): GitPublishResponse {
@@ -382,6 +397,8 @@ function docsErrorCodeFromEnvelope(
     switch (reason) {
       case "indexNotClean":
         return "index_not_clean";
+      case "unreviewedCommits":
+        return "unreviewed_commits";
       case "noUpstream":
         return "no_upstream";
       case "pushFailedAfterCommit":

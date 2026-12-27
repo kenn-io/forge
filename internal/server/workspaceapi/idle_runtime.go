@@ -445,7 +445,8 @@ func (i *idleRuntimes) stoppable(ctx context.Context, ws *db.Workspace, row db.W
 		return !ok
 	})
 	if len(reports) == 0 || slices.ContainsFunc(reports, func(report agentactivity.Report) bool {
-		return report.State == agentactivity.StateWorking || report.State == agentactivity.StateWaiting || report.PendingWork
+		return report.State == agentactivity.StateWorking || report.State == agentactivity.StateWaiting || report.PendingWork ||
+			(report.State == agentactivity.StateApproval && (report.ResumeState == agentactivity.StateWorking || report.ResumeState == agentactivity.StateWaiting))
 	}) {
 		return false
 	}

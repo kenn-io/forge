@@ -14,7 +14,7 @@ function renderedTasks(source: string): RenderedTask[] {
   root.innerHTML = renderMarkdownSync(source, undefined, { interactiveTasks: true, collapseSingleLineBreaks: true });
   return [...root.querySelectorAll<HTMLInputElement>("input[data-task-index]")].map((box) => ({
     index: Number(box.dataset["taskIndex"]),
-    label: (box.nextSibling?.textContent ?? "").trim().split("\n")[0]!,
+    label: (box.closest("label")?.nextSibling?.textContent ?? "").trim().split("\n")[0]!,
     checked: box.checked,
   }));
 }

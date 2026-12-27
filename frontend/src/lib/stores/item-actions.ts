@@ -16,7 +16,7 @@ import {
 } from "../components/detail/merge-policy.js";
 import { firstUnavailableGate, type OperationGate } from "../components/detail/operation-gates.js";
 import { showFlash } from "./flash.svelte.js";
-import { ProviderMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
+import { ProviderMutations, providerMutationFailureMessage, asSentence } from "./ordered-mutations.js";
 import { providerMutationKey } from "./provider-key.js";
 import {
   finishPullMerge,
@@ -249,6 +249,7 @@ function submitAction(target: ListItemTarget, action: ListItemAction) {
 
 function mergeParams(pr: PullRequest, action: Extract<ListItemAction, { type: "merge" }>): MergeParams {
   const commit = defaultMergeCommit({
+    provider: pr.repo.provider,
     number: pr.Number,
     title: pr.Title,
     body: pr.Body,
@@ -475,7 +476,11 @@ export function runListItemAction(
           options.afterChange?.();
           const failures = outcomes.flatMap(({ target, result }) =>
             Result.isFailure(result)
-              ? [`${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}.`]
+              ? [
+                  asSentence(
+                    `${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}`,
+                  ),
+                ]
               : [],
           );
           const skipped = outcomes.filter(({ result }) => Result.isSuccess(result) && result.success === null).length;

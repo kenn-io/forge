@@ -40,9 +40,9 @@ func (s *Handler) postIssueComment(ctx context.Context, input *postIssueCommentI
 	}
 	providerEvent, err := mutator.CreateIssueComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.Body.Body)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"create comment on provider failed",
+			"the comment",
 		)
 	}
 	event := platformdb.DBIssueEvent(issueID, providerEvent)
@@ -76,7 +76,7 @@ func (s *Handler) reactComment(ctx context.Context, input *reactCommentInput) (*
 		return nil, httpapi.NotFound(httpapi.CodeCommentNotFound, "comment not found for issue", nil)
 	}
 	if err := reactor.ReactToComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.CommentID, input.Body.Content); err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+		return nil, httpapi.ProviderMutationProblem(err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the reaction")
 	}
 	return &reactCommentOutput{Status: http.StatusNoContent}, nil
 }
@@ -113,9 +113,9 @@ func (s *Handler) editIssueComment(ctx context.Context, input *editIssueCommentI
 		ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.CommentID, input.Body.Body,
 	)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"edit comment on provider failed",
+			"the comment edit",
 		)
 	}
 	providerEvent.IssueNumber = input.Number
@@ -165,9 +165,9 @@ func (s *Handler) deleteIssueComment(ctx context.Context, input *deleteIssueComm
 		return nil, httpapi.NotFound(httpapi.CodeCommentNotFound, "comment not found for issue", nil)
 	}
 	if err := mutator.DeleteIssueComment(ctx, httpapi.PlatformRepoRef(repo.Repo), input.Number, input.CommentID); err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-			"delete comment on provider failed",
+			"the comment deletion",
 		)
 	}
 	return &deleteIssueCommentOutput{Status: http.StatusNoContent}, nil
@@ -219,8 +219,8 @@ func (s *Handler) writeIssueLabels(ctx context.Context, input *setIssueLabelsInp
 	}
 	providerLabels, err := mutator.SetIssueLabels(ctx, httpapi.PlatformRepoRef(*repo), input.Number, names)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "provider API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "the label change",
 		)
 	}
 	labels := platformdb.DBLabels(providerLabels, time.Now().UTC())
@@ -281,8 +281,8 @@ func (s *Handler) writeIssueAssignees(ctx context.Context, input *setIssueAssign
 	}
 	assignees, err := mutator.SetIssueAssignees(ctx, httpapi.PlatformRepoRef(*repo), input.Number, names)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "provider API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(*repo)), httpapi.ProviderHost(*repo), "the assignee change",
 		)
 	}
 	if err := s.db.UpdateIssueAssignees(ctx, repo.ID, issue.ID, assignees); err != nil {
@@ -354,17 +354,17 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 			if clientErr != nil {
 				return nil, httpapi.ProviderCallProblemWithDetail(
 					clientErr, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo),
-					"GitHub API error: "+err.Error(),
+					"Forge couldn't confirm the issue state on GitHub.",
 				)
 			}
 			githubIssue, fetchErr := client.GetIssue(ctx, input.Owner, input.Name, input.Number)
 			if fetchErr == nil {
 				if githubIssue == nil {
-					return nil, httpapi.Upstream("GitHub API returned no issue", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				normalized, normalizeErr := ghclient.NormalizeIssue(repo.ID, githubIssue)
 				if normalizeErr != nil {
-					return nil, httpapi.Upstream("GitHub API error: "+normalizeErr.Error(), string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
+					return nil, httpapi.Upstream("Forge couldn't confirm the issue state on GitHub.", string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo))
 				}
 				_, _ = s.db.UpsertIssue(ctx, normalized)
 				s.markClosedLinkedNotificationsDone(ctx)
@@ -375,8 +375,8 @@ func (s *Handler) setIssueGitHubState(ctx context.Context, input *githubStateInp
 				}
 			}
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
-			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "GitHub API error: "+err.Error(),
+		return nil, httpapi.ProviderActionProblem(
+			err, string(httpapi.ProviderKind(repo.Repo)), httpapi.ProviderHost(repo.Repo), "the issue state change",
 		)
 	}
 	var closedAt *time.Time

@@ -1092,6 +1092,8 @@ func mapGitLabErrorForHost(platformHost, capability string, err error) error {
 		code = platform.ErrCodeNotFound
 	} else if gitlabErr, ok := errors.AsType[*gitlab.ErrorResponse](err); ok {
 		switch {
+		case gitlabErr.HasStatusCode(http.StatusBadRequest), gitlabErr.HasStatusCode(http.StatusUnprocessableEntity):
+			code = platform.ErrCodeInvalidArgument
 		case gitlabErr.HasStatusCode(http.StatusUnauthorized), gitlabErr.HasStatusCode(http.StatusForbidden):
 			code = platform.ErrCodePermissionDenied
 		case gitlabErr.HasStatusCode(http.StatusNotFound):

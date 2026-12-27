@@ -217,8 +217,9 @@ type editPRContentHostInput struct {
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
 	Body         struct {
-		Title *string `json:"title,omitempty"`
-		Body  *string `json:"body,omitempty"`
+		Title        *string `json:"title,omitempty"`
+		Body         *string `json:"body,omitempty"`
+		ExpectedBody *string `json:"expected_body,omitempty"`
 	}
 }
 

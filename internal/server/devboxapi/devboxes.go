@@ -32,10 +32,12 @@ type CreateDevboxWorkspaceInput struct {
 }
 
 func DevboxResponseProblem(response *http.Response) error {
-	var problem struct {
-		Detail string `json:"detail"`
+	var problem httpapi.ProblemError
+	if err := json.UnmarshalRead(io.LimitReader(response.Body, 64<<10), &problem); err == nil && response.StatusCode == http.StatusConflict && problem.Code == httpapi.CodeBranchConflict {
+		conflict := httpapi.NewProblem(response.StatusCode, problem.Code, problem.Detail, problem.Details)
+		conflict.Type, conflict.Title, conflict.Errors = problem.Type, problem.Title, problem.Errors
+		return conflict
 	}
-	_ = json.UnmarshalRead(io.LimitReader(response.Body, 64<<10), &problem)
 	if problem.Detail == "" {
 		problem.Detail = http.StatusText(response.StatusCode)
 	}

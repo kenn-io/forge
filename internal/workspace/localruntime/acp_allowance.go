@@ -242,7 +242,7 @@ func (a *ACP) cancel(generation uint64) error {
 func (a *ACP) stopTurnLocked() {
 	a.cancelling = true
 	a.pauseQueueLocked()
-	a.state.Stopping = a.state.Busy || a.state.Steering
+	a.state.Stopping = a.state.Busy || a.state.Steering || a.agentTurn
 	a.clearPendingLocked()
 }
 

@@ -5,6 +5,7 @@ export type RepoBrowserOwner = string;
 
 export interface RepoBrowserWorkflowService {
   readonly repo: <A, E>(owner: RepoBrowserOwner, request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
+  readonly refs: <A, E>(owner: RepoBrowserOwner, request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
   readonly tree: <A, E>(owner: RepoBrowserOwner, request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
   readonly initialPath: <E>(
     owner: RepoBrowserOwner,
@@ -27,6 +28,7 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
   Effect.gen(function* () {
     const api = yield* GeneratedApi;
     const repoFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
+    const refsFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const treeFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const pathFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const commitFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
@@ -57,7 +59,12 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
       });
 
     return {
-      repo: (owner, request) => clearTreeWork(owner).pipe(Effect.andThen(run(repoFibers, owner, request))),
+      repo: (owner, request) =>
+        clearTreeWork(owner).pipe(
+          Effect.andThen(FiberMap.remove(refsFibers, owner)),
+          Effect.andThen(run(repoFibers, owner, request)),
+        ),
+      refs: (owner, request) => run(refsFibers, owner, request),
       tree: (owner, request) =>
         clearPathWork(owner).pipe(
           Effect.andThen(FiberMap.remove(metadataFibers, owner)),
@@ -79,6 +86,7 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
         Effect.all(
           [
             FiberMap.remove(repoFibers, owner),
+            FiberMap.remove(refsFibers, owner),
             FiberMap.remove(treeFibers, owner),
             FiberMap.remove(pathFibers, owner),
             FiberMap.remove(commitFibers, owner),

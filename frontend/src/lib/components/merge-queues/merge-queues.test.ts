@@ -110,6 +110,15 @@ describe("filterMergeQueuePulls", () => {
     expect(numbers(filterMergeQueuePulls(pulls, { ...none, query: "caching hubot" }))).toEqual([]);
   });
 
+  it("matches accented and plain spellings in both directions", () => {
+    const spellings = ["Müller", "Muller"].map((Title, i) =>
+      mkPR("acme/api", i + 4, { Title, ...entry(1, "2026-07-10T15:00:00Z") }),
+    );
+    for (const query of ["muller", "Müller"]) {
+      expect(numbers(filterMergeQueuePulls(spellings, { ...none, query }))).toEqual([4, 5]);
+    }
+  });
+
   it("keeps only the chosen statuses and authors", () => {
     expect(pulls.map(mergeQueueStatusKey)).toEqual(["queued", "queued", "removed"]);
     expect(numbers(filterMergeQueuePulls(pulls, { ...none, statuses: ["removed"] }))).toEqual([3]);

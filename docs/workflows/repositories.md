@@ -92,7 +92,6 @@ exists.
 For GitHub repositories, ensure your token or GitHub App grants Dependabot
 alert read access (see [Security alerts permissions](../configuration.md#security-alerts-permissions)).
 
-Repositories you open by link that are not tracked yet appear in an
-**Untracked repositories** section under **Repos** and **Settings →
-Repositories**, with open counts, last-opened times, and a one-click **Add**
-action.
+Repositories you open by link that are not tracked yet appear under **Suggested
+from links you opened** in **Settings → Repositories**, with open counts,
+last-opened times, and a one-click **Add** action.

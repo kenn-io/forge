@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/viper"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	configpkg "go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonclient"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -50,9 +51,9 @@ type commandDeps struct {
 }
 
 type cliConfig struct {
-	server  string
-	output  string
-	timeout time.Duration
+	server string
+	output string
+	client *http.Client
 }
 
 func RegisterCommands(root *cobra.Command, opts Options) {
@@ -102,7 +103,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
-	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to kenn-forge config host/port)")
+	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to the running local daemon, then the configured host, port, and base path)")
 	root.PersistentFlags().StringP("output", "o", "json", "response format: json, yaml, or jsonl")
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "HTTP request timeout")
 	mustBind(cfg, root.PersistentFlags().Lookup("server"), "server")
@@ -245,29 +246,49 @@ func readConfig(cfg *viper.Viper) (cliConfig, error) {
 	if out != "json" && out != "yaml" && out != "jsonl" {
 		return cliConfig{}, fmt.Errorf("unsupported output format %q", out)
 	}
-	server, err := resolveServer(cfg)
+	server := strings.TrimSpace(cfg.GetString("server"))
+	timeout := cfg.GetDuration("timeout")
+	current := cliConfig{server: server, output: out, client: &http.Client{Timeout: timeout}}
+	path := configpkg.DefaultConfigPath()
+	if server == "" {
+		if err := configpkg.EnsureDefault(path); err != nil {
+			return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
+		}
+	}
+	forgeCfg, err := configpkg.Load(path)
 	if err != nil {
+		if server != "" {
+			return current, nil
+		}
+		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
+	}
+	daemon, err := daemonclient.DiscoverConfig(forgeCfg, timeout)
+	if err == nil {
+		if server == "" || matchesDaemon(server, daemon.BaseURL) {
+			current.client = daemon.Client
+			current.server = daemon.BaseURL
+		}
+		return current, nil
+	}
+	// An explicit server works independently of the local configuration.
+	if server != "" {
+		return current, nil
+	}
+	if !errors.Is(err, daemonclient.ErrNotRunning) {
 		return cliConfig{}, err
 	}
-	return cliConfig{
-		server:  server,
-		output:  out,
-		timeout: cfg.GetDuration("timeout"),
-	}, nil
+	current.server = "http://" + forgeCfg.ListenAddr() + strings.TrimSuffix(forgeCfg.BasePath, "/")
+	return current, nil
 }
 
-func resolveServer(cfg *viper.Viper) (string, error) {
-	if raw := strings.TrimSpace(cfg.GetString("server")); raw != "" {
-		return strings.TrimRight(raw, "/"), nil
+func matchesDaemon(server, baseURL string) bool {
+	u, err := url.Parse(strings.TrimRight(server, "/"))
+	if err != nil || u.Scheme != "http" {
+		return false
 	}
-	if err := configpkg.EnsureDefault(configpkg.DefaultConfigPath()); err != nil {
-		return "", fmt.Errorf("ensure kenn-forge config: %w", err)
-	}
-	forgeCfg, err := configpkg.Load(configpkg.DefaultConfigPath())
-	if err != nil {
-		return "", fmt.Errorf("load kenn-forge config: %w", err)
-	}
-	return "http://" + forgeCfg.ListenAddr(), nil
+	base, err := url.Parse(baseURL)
+	return err == nil && base != nil && strings.EqualFold(u.Host, base.Host) &&
+		(u.Path == "" || u.Path == base.Path)
 }
 
 // APIURL scopes a relative request path to the Forge API under the server base URL.
@@ -808,7 +829,7 @@ func makeAPIRequest(ctx context.Context, cfg cliConfig, method, requestURL strin
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := (&http.Client{Timeout: cfg.timeout}).Do(req)
+	resp, err := cfg.client.Do(req)
 	if err != nil {
 		return nil, err
 	}

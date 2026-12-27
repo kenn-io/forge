@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"go.kenn.io/forge/internal/db"
@@ -94,6 +95,40 @@ func ProviderHost(repo db.Repo) string {
 		return host
 	}
 	return platform.DefaultGitHubHost
+}
+
+// RepositoryWebURL is the repository page that provider links extend: the
+// stored web URL, or an HTTPS address on the host. A rename can leave the
+// stored URL at the old path, so it must still name the repository's current
+// one. It is empty when the provider has no default host and none is given.
+func RepositoryWebURL(kind platform.Kind, platformHost, owner, name, storedWebURL string) string {
+	host, ok := platform.HostOrDefault(kind, platformHost)
+	if !ok || host == "" {
+		return ""
+	}
+	repoPath, browse := "/"+escapedRepoPath(owner, name), ""
+	if kind == platform.KindBitbucket && host != platform.DefaultBitbucketHost {
+		// Data Center reports the repository's file browser.
+		repoPath, browse = "/projects/"+url.PathEscape(owner)+"/repos/"+url.PathEscape(name), "/browse"
+	}
+	if web, err := url.Parse(storedWebURL); err == nil && (web.Scheme == "http" || web.Scheme == "https") && web.Host != "" {
+		path := strings.TrimSuffix(strings.TrimRight(web.EscapedPath(), "/"), browse)
+		if strings.HasSuffix(strings.ToLower(path), strings.ToLower(repoPath)) {
+			return web.Scheme + "://" + web.Host + path
+		}
+	}
+	return "https://" + host + repoPath
+}
+
+func escapedRepoPath(owner, name string) string {
+	parts := strings.Split(strings.Trim(owner+"/"+name, "/"), "/")
+	escaped := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part != "" {
+			escaped = append(escaped, url.PathEscape(part))
+		}
+	}
+	return strings.Join(escaped, "/")
 }
 
 func PlatformRepoRef(repo db.Repo) platform.RepoRef {

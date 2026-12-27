@@ -1,9 +1,12 @@
 <script lang="ts">
   import { sharedStoredText } from "../utils/stored-text.js";
-  import { untrack, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
   import { providerItemKey } from "../stores/provider-key.js";
   import { getStackDepth } from "../stores/keyboard/modal-stack.svelte.js";
+  import { listDetailActions } from "../stores/keyboard/list-detail-navigation.js";
+  import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
+  import type { Context } from "../stores/keyboard/types.js";
   import ActivityFeed from "../components/ActivityFeed.svelte";
   import CommitDiffPanel from "../components/CommitDiffPanel.svelte";
   import { IconButton, SidebarToggle, SplitResizeHandle } from "@kenn-io/kit-ui";
@@ -511,6 +514,66 @@
     activityPaneCollapsed = false;
   }
 
+  let feed = $state<ActivityFeed>();
+  let activityPane = $state<HTMLElement>();
+  let detailSection = $state<HTMLElement>();
+
+  // j and k step the list unless a detail pane has focus: a conversation steps
+  // its comments, a diff its files, and a workspace pane keeps its own keys.
+  function canStepActivity(ctx: Context): boolean {
+    return ctx.page === "activity" && (paneLayout.paneRender()?.activeInputTabKey ?? null) === null;
+  }
+
+  async function focusActivityList(): Promise<void> {
+    expandActivityPane();
+    await tick();
+    // A narrow window shows the detail in place of the list.
+    if (hasActiveDetail && activityPane?.checkVisibility() === false) {
+      handleClose();
+      await tick();
+    }
+    feed?.focusList();
+  }
+
+  $effect(() => {
+    return registerScopedActions("activity-view", [
+      {
+        id: "activity.next",
+        label: "Next activity item",
+        scope: "view-activity",
+        binding: { key: "j" },
+        priority: 0,
+        navigation: true,
+        when: canStepActivity,
+        handler: () => feed?.step(1),
+      },
+      {
+        id: "activity.prev",
+        label: "Previous activity item",
+        scope: "view-activity",
+        binding: { key: "k" },
+        priority: 0,
+        navigation: true,
+        when: canStepActivity,
+        handler: () => feed?.step(-1),
+      },
+      ...listDetailActions({
+        id: "activity",
+        page: "activity",
+        scope: "view-activity",
+        name: "activity",
+        layout: () => paneLayout,
+        detail: () => (hasActiveDetail ? detailSection : undefined),
+        pane: () => (commitDrawer ? "commit" : effectiveDetailTab),
+        list: () => feed?.listViewport() ?? null,
+        listOwnsArrowKeys: (focused) => activityPane?.contains(focused) === true,
+        canStep: canStepActivity,
+        step: (delta) => feed?.step(delta),
+        focusList: focusActivityList,
+      }),
+    ]);
+  });
+
   // Escape closes the active drawer when one is open. Mirrors the
   // behavior of the previous DetailDrawer the split view replaced.
   // Dialogs register on the modal stack and their kit-ui Escape handler
@@ -542,6 +605,7 @@
 >
   <section
     class="activity-pane"
+    bind:this={activityPane}
     class:activity-pane--collapsed={hasActiveDetail && activityPaneCollapsed}
     style:--activity-pane-width={`${activityPaneWidth}px`}
   >
@@ -567,6 +631,7 @@
     {/if}
     <div class="activity-feed-wrap" {@attach revealSelectedActivityRow}>
       <ActivityFeed
+        bind:this={feed}
         compact={phone || hasActiveDetail}
         selectedItem={activeDrawer}
         selectedBranchCommit={commitDrawer}
@@ -589,7 +654,7 @@
   {/if}
 
   {#if activeDrawer || commitDrawer}
-    <section class="activity-detail">
+    <section class="activity-detail" bind:this={detailSection}>
       <div class="activity-detail-header">
         <span>
           {#if commitDrawer}

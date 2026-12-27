@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SearchInput, SidebarToggle } from "@kenn-io/kit-ui";
+  import { SearchInput, SidebarToggle, foldText } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import CommitListSection from "./CommitListSection.svelte";
   import PierreFileTree from "./PierreFileTree.svelte";
@@ -45,9 +45,9 @@
     // Only apply filter when the filter UI is visible to avoid
     // silent hiding when the next PR has fewer files.
     if (!showFileFilter) return list;
-    const q = fileFilterText.trim().toLowerCase();
+    const q = foldText(fileFilterText.trim());
     if (!q) return list;
-    const files = list.files.filter((f) => f.path.toLowerCase().includes(q));
+    const files = list.files.filter((f) => foldText(f.path).includes(q));
     return {
       ...list,
       files,

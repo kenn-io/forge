@@ -394,6 +394,23 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
 	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
+	// A subagent's permission prompt and its approved result reach the same
+	// runtime session.
+	for _, step := range []struct {
+		hook  map[string]any
+		state agentactivity.State
+	}{
+		{map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"}, agentactivity.StateWorking},
+		{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"}, agentactivity.StateApproval},
+		{map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}, agentactivity.StateWorking},
+	} {
+		step.hook["session_id"], step.hook["cwd"] = "claude-sub-1", f.worktree
+		rec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", step.hook, hookHeaders)
+		require.Equal(http.StatusOK, rec.Code, rec.Body.String())
+		reports = f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
+		require.Len(reports, 1)
+		assert.Equal(step.state, reports[0].State, step.hook["hook_event_name"])
+	}
 	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
 	// even after its agent goes idle and its activity report ends.
 	// An agent the thread's agent starts in the same worktree reports under

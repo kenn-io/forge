@@ -1,7 +1,21 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vite-plus/test";
-import { renderMarkdownDiff, renderMarkdownSplitDiff } from "./markdown-diff.js";
+import * as markdownDiff from "./markdown-diff.js";
+
+// kit-ui names each mark it adds with a class, which would hide the marks from these comparisons.
+function withoutMarkClass(html: string): string {
+  return html.replaceAll(/ class="kit-markdown-diff__mark"|(?<=")kit-markdown-diff__mark /g, "");
+}
+
+function renderMarkdownDiff(before: string, after: string): string {
+  return withoutMarkClass(markdownDiff.renderMarkdownDiff(before, after));
+}
+
+function renderMarkdownSplitDiff(before: string, after: string): { beforeHtml: string; afterHtml: string } {
+  const split = markdownDiff.renderMarkdownSplitDiff(before, after);
+  return { beforeHtml: withoutMarkClass(split.beforeHtml), afterHtml: withoutMarkClass(split.afterHtml) };
+}
 
 function htmlFragment(html: string): DocumentFragment {
   const template = document.createElement("template");

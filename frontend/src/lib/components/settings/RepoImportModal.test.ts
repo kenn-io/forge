@@ -323,6 +323,17 @@ describe("RepoImportModal", () => {
     expect(preview).toHaveBeenCalledTimes(1);
   });
 
+  it("does not preview on the Enter that confirms input method text", async () => {
+    preview.mockReset();
+    renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
+    const input = screen.getByLabelText(/repository pattern/i);
+    await fireEvent.input(input, { target: { value: "acme/*" } });
+
+    await fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+
+    expect(preview).not.toHaveBeenCalled();
+  });
+
   it("sets Forgejo and Gitea default hosts and keeps owner patterns non-nested", async () => {
     renderRepoImportModal({ open: true, onClose: vi.fn(), onImported: vi.fn() });
 

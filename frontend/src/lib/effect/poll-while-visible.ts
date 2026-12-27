@@ -17,7 +17,7 @@ export interface PollWhileVisibleOptions {
  * visible again the poll runs immediately and the interval restarts from
  * that point. Each poll finishes before the next wait starts, so runs never
  * overlap. The shared visibility source lets every timer-based poll in the
- * app pause together; event-driven refreshes are unaffected.
+ * app pause together.
  *
  * `interval` may also be an Effect that completes when the next poll is
  * due, for pollers whose cadence changes at runtime or that can be woken

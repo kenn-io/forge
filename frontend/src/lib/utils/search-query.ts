@@ -1,6 +1,7 @@
 // Free-text list search, mirroring internal/db/search_query.go so client-side
 // filters (workspaces, worklists) and server-side filters (pulls, issues,
 // activity) read a query the same way.
+import { foldText } from "@kenn-io/kit-ui";
 import { canonicalProvider, providerDefaultHost } from "../api/provider-routes.js";
 
 export interface SearchTeam {
@@ -222,8 +223,11 @@ export function matchesSearchQuery(
   fields: ReadonlyArray<string | null | undefined>,
   teamMatch?: SearchTeamMatchContext,
 ): boolean {
-  const lowered = fields.map((field) => field?.toLowerCase() ?? "");
-  const contains = (term: string) => lowered.some((field) => field.includes(term));
+  const folded = fields.map((field) => foldText(field ?? ""));
+  const contains = (term: string) => {
+    const needle = foldText(term);
+    return folded.some((field) => field.includes(needle));
+  };
   if (!query.include.every(contains) || query.exclude.some(contains)) return false;
   if (!teamMatch) return query.includeTeams.length === 0;
   return (

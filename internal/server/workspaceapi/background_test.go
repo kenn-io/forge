@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 )
 
@@ -18,7 +18,7 @@ func TestPublishWorkspacePRAssociationUpdatesBroadcastsInvalidation(t *testing.T
 		return uint64(len(events))
 	}})
 
-	h.publishWorkspacePRAssociationUpdates([]workspace.WorkspacePRAssociation{{
+	h.publishWorkspacePRAssociationUpdates([]prmonitor.Association{{
 		WorkspaceID: "ws-1", Provider: platform.KindGitHub,
 		PlatformHost: "github.com", RepoPath: "acme/widget", Owner: "acme", Name: "widget",
 		IssueNumber: 7, PRNumber: 42, AssociatedAt: time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC),
@@ -44,8 +44,8 @@ func TestPublishWorkspacePushedHeadResultBroadcastsDomainEvents(t *testing.T) {
 	}})
 	observedAt := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
 
-	h.publishWorkspacePushedHeadResult(t.Context(), workspace.PushedHeadPassResult{
-		HeadChanges: []workspace.PushedHeadUpdate{{
+	h.publishWorkspacePushedHeadResult(t.Context(), prmonitor.PushedHeadPassResult{
+		HeadChanges: []prmonitor.PushedHeadUpdate{{
 			WorkspaceID: "ws-pr", RepoID: 1, Provider: platform.KindGitHub,
 			PlatformHost: "github.com", RepoPath: "acme/widget",
 			Owner: "acme", Name: "widget", Number: 42,

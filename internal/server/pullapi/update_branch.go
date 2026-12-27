@@ -63,7 +63,7 @@ func (s *Handler) updateBranch(ctx context.Context, input *updateBranchInput) (*
 		return nil, unsupportedCapabilityProblem(repo.Repo, "update_branch")
 	}
 	if err := mutator.UpdateBranch(ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.ExpectedHeadSHA); err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo))
+		return nil, httpapi.ProviderMutationProblem(err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo), "the branch update")
 	}
 	// register makes 202 Accepted this operation's default status.
 	return &actionStatusOutput{Body: ActionStatusBody{Status: "update_requested"}}, nil

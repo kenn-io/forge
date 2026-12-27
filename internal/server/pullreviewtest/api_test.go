@@ -267,7 +267,7 @@ func TestAPIMergePRNetworkErrorReturns502(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "connection refused")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePR422ForwardsGitHubMessage(t *testing.T) {
@@ -357,7 +357,7 @@ func TestAPIMergePR5xxReturns502WithGitHubMessage(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "Service unavailable")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
@@ -404,8 +404,7 @@ func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
 	var body generated.ProblemError
 	require.NoError(json.Unmarshal(resp.Body, &body))
 	require.NotNil(body.Detail)
-	assert.Contains(*body.Detail, "Required status check \"build\" is failing")
-	assert.NotEqual("GitHub Server Error", *body.Detail)
+	assert.Equal("GitHub didn't confirm the merge.", *body.Detail)
 
 	logText := logBuf.String()
 	assert.Contains(logText, "level=ERROR")
@@ -744,6 +743,27 @@ func TestAPISyncPRPreservesMergeableStateWhenRefreshHasNoAnswer(t *testing.T) {
 	}
 }
 
+func TestAPIApproveWorkflowsReportsPullReadFailure(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	mock := &serverfake.MockGH{
+		GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return nil, errors.New("GET /pulls/1: permission denied")
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	client := servertest.SetupTestClient(t, srv)
+
+	resp, err := client.HTTP.ApprovePullWorkflowsWithResponse(t.Context(), &generated.ApprovePullWorkflowsRequestOptions{PathParams: &generated.ApprovePullWorkflowsPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
+	require.Error(err)
+	require.NotNil(resp)
+	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.NotNil(resp.Error)
+	require.NotNil(resp.Error.Detail)
+	require.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
+}
+
 func TestAPIApproveWorkflows(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -951,7 +971,7 @@ func TestAPIApproveWorkflowsReturnsUnderlyingApprovalErrorAfterPartialFailure(t 
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
-	assert.Contains(*resp.Error.Detail, "permission denied")
+	assert.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
 	assert.Equal([]int64{91, 92}, approvedRunIDs)
 
 	// Runs approved before the failure still change the pull request, so it
@@ -2329,6 +2349,7 @@ func TestAPIClosePR422NilFallbackPayloadDoesNotCorruptDB(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.Contains(string(resp.Body), "couldn't confirm the pull request state")
 
 	after, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
 	require.NoError(err)
@@ -2412,10 +2433,7 @@ func TestAPIReadyForReviewReturnsUnderlyingErrorDetail(t *testing.T) {
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
-	require.Equal(
-		"marking acme/widget#1 ready for review: draft review threads still pending",
-		*resp.Error.Detail,
-	)
+	require.Equal("The change to ready for review failed on GitHub.", *resp.Error.Detail)
 }
 
 func TestAPIReadyForReviewStaleStateRefreshesAndReturnsSuccess(t *testing.T) {
@@ -3358,7 +3376,7 @@ func TestAPIApplyReviewSuggestionMapsProviderStaleStateAndRefreshesDetail(t *tes
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
 	assert.Equal(string(httpapi.CodeConflict), problem.Code)
-	assert.Equal("target changed since it was reviewed; refresh and retry", problem.Detail)
+	assert.Equal("The suggestion failed on GitHub. Target changed since it was reviewed; refresh and retry", problem.Detail)
 	require.NotNil(problem.Details)
 	assert.Equal("stale_state", problem.Details["reason"])
 	assert.Empty(provider.AppliedSuggestions)
@@ -3906,6 +3924,7 @@ func TestAPIGitealikeMergeHeadMismatchMapsToStaleState(t *testing.T) {
 	require.NotNil(resp.Error.Details)
 	assert.Equal("stale_state", resp.Error.Details["reason"])
 	assert.Equal([]string{"abc123"}, transport.MergeHeadPins)
+	assert.Contains(string(resp.Body), "refresh and retry")
 }
 
 func TestAPIGitealikeApproveBeforeHeadRace(t *testing.T) {

@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/mcpserver"
 )
 
 type MCPHTTPGuardOptions struct {
 	Bind        config.HostKey
 	Token       string
+	ReadToken   string
 	RequireAuth bool
 }
 
@@ -20,6 +22,11 @@ func NewMCPHTTPGuard(next http.Handler, opts MCPHTTPGuardOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !mcpDirectLoopbackRequest(r, opts.Bind.Port) {
 			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// The read-only token limits its holder even where no token is needed.
+		if mcpBearerMatches(r, opts.ReadToken) {
+			next.ServeHTTP(w, r.WithContext(mcpserver.WithReadOnly(r.Context())))
 			return
 		}
 		if opts.RequireAuth && !mcpBearerMatches(r, opts.Token) {
@@ -83,6 +90,9 @@ func mcpLoopbackOrigin(origin, port string) bool {
 }
 
 func mcpBearerMatches(r *http.Request, token string) bool {
+	if token == "" {
+		return false
+	}
 	got := strings.TrimSpace(r.Header.Get("Authorization"))
 	want := "Bearer " + token
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1

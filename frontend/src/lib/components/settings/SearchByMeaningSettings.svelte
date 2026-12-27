@@ -29,7 +29,7 @@
     status !== null && (status.state === "off" || status.state === "failed" || status.repairable),
   );
   const ollama = $derived(canTurnOn && status?.ollama_available === true);
-  // The size the row shows. Forge stops before a larger download and shows its size.
+  // The size the row shows.
   const shownBytes = $derived(status === null || ollama ? 0 : status.download_bytes);
   const rowState: SearchByMeaningState | null = $derived.by(() => {
     if (status === null) return null;
@@ -118,14 +118,14 @@
     if (!restarting) load();
   });
 
-  const downloading = $derived(status?.state === "downloading");
+  const waiting = $derived(status?.state === "downloading" || (status?.state === "restart" && !status.error));
 
   $effect(() => {
-    if (!downloading) return;
-    // One read at a time, stopped when the download ends or Settings closes.
+    if (!waiting) return;
+    // One read at a time, stopped when the wait ends or Settings closes.
     const execution = runtime.runCommand(
       pollWhileVisible(readStatus.pipe(Effect.catch(() => Effect.void)), "1 second"),
-      { operation: "poll search by meaning download", safeContext: {}, onFailure: () => {} },
+      { operation: "poll search by meaning status", safeContext: {}, onFailure: () => {} },
     );
     return () => execution.interrupt();
   });
@@ -143,10 +143,15 @@
     <p class="note">To turn it on, pick the hub from the machine menu next to the logo. This setting opens there.</p>
   {:else if status?.state === "unavailable" && !status.repairable}
     <div class="status-row">
-      <p class="note failure">Search by meaning couldn't start. Restart Forge to try again, or check Forge's log.</p>
+      <p class="note failure">
+        {status.error ?? "Search by meaning couldn't start. Restart Forge to try again, or check Forge's log."}
+      </p>
       {@render turnOffButton()}
     </div>
+  {:else if status?.state === "restart" && !status.error}
+    <p class="note" role="status">Restarting Forge to apply this. Running workspaces keep running.</p>
   {:else if status?.state === "restart"}
+    <p class="note failure" role="alert">{status.error}</p>
     <RestartSetting bind:restarting {onRestarted}>
       Restart Forge to apply search by meaning changes.
     </RestartSetting>
@@ -169,11 +174,9 @@
       {@render row(rowState)}
     {/if}
     {#if status?.state === "unavailable"}
-      <p class="error">Search by meaning's model is missing or damaged.</p>
+      <p class="error">{status.error ?? "Search by meaning's model is missing or damaged."}</p>
     {:else if status?.state === "failed" && status.error}
       <p class="error" role="alert">{status.error}</p>
-    {:else if status?.error}
-      <p class="detail">{status.error}</p>
     {/if}
   {/if}
 </div>
@@ -218,18 +221,10 @@
     color: var(--accent-red);
   }
 
-  .error,
-  .detail {
+  .error {
     margin: var(--space-3) 0 0;
     font-size: var(--font-size-xs);
     line-height: 1.45;
-  }
-
-  .error {
     color: var(--accent-red);
-  }
-
-  .detail {
-    color: var(--text-muted);
   }
 </style>

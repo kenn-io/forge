@@ -222,12 +222,14 @@ export interface PRDetailActionInput {
   // context carries provider side-effect detail (details.context):
   // an approval that could not be revoked, posted review text a
   // retry would repeat. Present only when the server reported one.
+  // refusedByProvider means the problem's message carries the provider's refusal.
   onHeadConflict?: (
     reason: "stale_state" | "head_unknown",
     context: string | undefined,
     expectedHeadSha: string,
     ref: ProviderRouteRef,
     number: number,
+    refusedByProvider: boolean,
   ) => void;
   /** Owned by PullDetail; runOpenMerge flips this to true. */
   setMergeModalOpen?: (open: boolean) => void;
@@ -275,7 +277,8 @@ function approvalCallbacks(input: PRDetailActionInput, expectedHeadSha: string):
       const reason = isProblem(problem) ? problemConflictReason(problem) : undefined;
       if (reason !== "stale_state" && reason !== "head_unknown") return;
       const context = isProblem(problem) ? problemConflictContext(problem) : undefined;
-      input.onHeadConflict?.(reason, context, expectedHeadSha, input.ref, input.number);
+      const refusedByProvider = isProblem(problem) && problem.details?.["provider"] !== undefined;
+      input.onHeadConflict?.(reason, context, expectedHeadSha, input.ref, input.number, refusedByProvider);
     },
   };
 }

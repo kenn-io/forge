@@ -9,11 +9,9 @@
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import { Effect, Schedule, Stream } from "effect";
+  import { Effect } from "effect";
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
-  import { configuredAPIPath } from "../../api/runtime-base.js";
-  import { getStreamEventsUrl } from "../../api/generated/system/system.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
   import { ProblemCodes } from "../../api/problems.js";
   import {
@@ -27,7 +25,7 @@
   import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
-  import { eventSourceStream } from "../../browser/event-source.js";
+  import { workspaceListEventStream } from "../terminal/workspace-event-stream.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -57,6 +55,7 @@
     type WorkspaceListSort,
   } from "../terminal/workspaceListSort.js";
   import {
+    createLocalRepositoryLabel,
     groupMobileWorkspaces,
     mobileWorkspaceDisplayName,
     mobileWorkspaceItemNumber,
@@ -78,7 +77,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail, settings, pinnedFilters } = getStores();
+  const { events, detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -114,7 +113,8 @@
         workspaceMatchesMobileSearch(workspace, effectiveSearch, getCachedGitHubTeamMembers),
     ),
   );
-  const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
+  const localRepositoryLabel = $derived(createLocalRepositoryLabel(workspaces));
+  const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames, localRepositoryLabel));
   const flat = $derived(
     sortMode === "repo" ? [] : sortMobileWorkspaces(filtered, sortMode),
   );
@@ -497,17 +497,14 @@
   });
 
   onMount(() => {
-    const events = eventSourceStream(configuredAPIPath(getStreamEventsUrl()), "workspace_status").pipe(
-      Stream.retry(Schedule.exponential("1 second").pipe(Schedule.jittered)),
-      Stream.catch(() => Stream.empty),
-    );
+    const workspaceEvents = workspaceListEventStream(events.subscribeWorkspaceEvents);
     const execution = appRuntime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {
           const workflow = yield* WorkspaceListWorkflow;
           if (workflow.snapshot) applySnapshot(workflow.snapshot);
           yield* workflow.claim(refreshOwner, refreshWorkspaces.request);
-          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents: events });
+          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents });
         }),
       ),
       {
@@ -610,11 +607,13 @@
   {@const merging = workspaceMerging(workspace)}
   {@const agentState = agentStatePresentation(workspace)}
   {@const sortTimestamp = workspaceListSortTimestamp(workspace, sortMode)}
+  {@const localRepository = localRepositoryLabel(workspace)}
+  {@const showPath = showRepository && localRepository !== null && localRepository !== workspace.repo_name}
   <article class="mobile-workspace-row">
     <button
       class="mobile-workspace-row__main"
       type="button"
-      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
+      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${showPath ? `, ${localRepository}` : ""}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
       disabled={!workspaceOperationAvailable(workspace, "workspaceRead") || !workspaceOperationAvailable(workspace, "terminalAttach")}
       onclick={() => openWorkspace(workspace)}
     >
@@ -631,10 +630,10 @@
           >{agentState.label}</span>
         {/if}
       </span>
-      <span class="mobile-workspace-row__meta">
+      <span class={["mobile-workspace-row__meta", { "mobile-workspace-row__meta--path": showPath }]}>
         {#if workspace.fleet_host_key}<em>{workspace.fleet_host_key}</em>{/if}
         {#if showRepository}
-          <span>{displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>
+          <span>{localRepository ?? (displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name)}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>
         {/if}
         <code>{workspace.git_head_ref.replace(/^refs\/heads\//, "")}</code>
         {#if displayOptions.showDiffStats && workspace.mr_additions !== null && workspace.mr_additions !== undefined}
@@ -794,6 +793,7 @@
   .mobile-workspace-list__state { min-height: 12rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
   .mobile-workspace-list__state strong { color: var(--text-primary); }
   .mobile-workspace-group h2 { min-height: 2.5rem; display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 0.5rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); background: var(--bg-inset); font-size: var(--font-size-sm); font-weight: 700; letter-spacing: var(--letter-spacing-label, 0.055em); text-transform: var(--label-transform, uppercase); }
+  .mobile-workspace-group h2 > span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .mobile-workspace-group__count { font-family: var(--font-mono); font-weight: 500; }
   .mobile-workspace-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; border-bottom: thin solid var(--border-default); background: var(--bg-surface); }
   .mobile-workspace-row:focus-within { box-shadow: inset 0 0 0 1px var(--accent-blue); }
@@ -809,6 +809,9 @@
   .mobile-workspace-row__agent-state--idle { color: var(--text-muted); }
   .mobile-workspace-row__meta { min-width: 0; display: flex; align-items: center; gap: 0.5rem; overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); }
   .mobile-workspace-row__meta > span, .mobile-workspace-row__meta code, .mobile-workspace-row__meta em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A path sets two repositories apart, so it wraps instead of truncating. */
+  .mobile-workspace-row__meta--path { flex-wrap: wrap; }
+  .mobile-workspace-row__meta--path > span { flex: 1 0 100%; overflow-wrap: anywhere; white-space: normal; }
   .mobile-workspace-row__meta code { flex: 1; color: var(--text-secondary); font-family: var(--font-mono); }
   .mobile-workspace-row__meta em { color: var(--accent-blue); font-style: normal; font-weight: 650; }
   .mobile-workspace-row__item-stack { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; margin: 0.25rem; }

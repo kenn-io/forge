@@ -18,7 +18,7 @@
 // -- still fails. The approve effect is observed as the POST on the mock wire.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   mountBrowserApp,
@@ -202,6 +202,20 @@ describe("PR-detail palette commands", () => {
     // reject the action when the head moved after review.
     const body = JSON.parse(approvePost.bodyText || "{}") as { expected_head_sha?: string };
     expect(body.expected_head_sha).toBe("42aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa42");
+  });
+
+  it("opens from the comment box and returns to the draft", async () => {
+    mounted = await mountBrowserApp("/pulls/github/acme/widgets/42");
+    const comment = page.getByRole("textbox", { name: /Write a comment/ });
+    await comment.click();
+    await userEvent.keyboard("Looks good");
+    await userEvent.keyboard("{Control>}k{/Control}");
+    await vi.waitFor(() => expect(document.activeElement).toBe(paletteInput()));
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(paletteDialogEl()).toBeNull());
+    await userEvent.keyboard(" to me");
+    await expect.element(comment).toHaveTextContent("Looks good to me");
   });
 
   it("Approve PR is absent from the palette when the PR is closed", async () => {

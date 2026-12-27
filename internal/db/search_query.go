@@ -3,6 +3,8 @@ package db
 import (
 	"slices"
 	"strings"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // SearchTeam identifies a GitHub team (@org/team) or bare handle (@org / @user)
@@ -227,13 +229,9 @@ func (q SearchQuery) teamAuthorCondition(platformExpr, hostExpr, authorExpr stri
 // in any single field by the same rule as searchTermSQL.
 func (q SearchQuery) Matches(fields ...string) bool {
 	containsTerm := func(term string) bool {
-		fold := searchFold
-		if isASCII(term) {
-			fold = lowerASCII
-		}
-		term = fold(term)
+		term = textmatch.Fold(term)
 		return slices.ContainsFunc(fields, func(field string) bool {
-			return strings.Contains(fold(field), term)
+			return strings.Contains(textmatch.Fold(field), term)
 		})
 	}
 	for _, term := range q.Include {
@@ -244,14 +242,15 @@ func (q SearchQuery) Matches(fields ...string) bool {
 	return !slices.ContainsFunc(q.Exclude, containsTerm)
 }
 
-// lowerASCII lowers the letters whose case LIKE ignores.
-func lowerASCII(text string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
+// HasHashDigit reports whether term contains '#' followed by an ASCII digit,
+// indicating a possible repository-qualified item reference such as "repo#12".
+func HasHashDigit(term string) bool {
+	for i := 0; i+1 < len(term); i++ {
+		if term[i] == '#' && term[i+1] >= '0' && term[i+1] <= '9' {
+			return true
 		}
-		return r
-	}, text)
+	}
+	return false
 }
 
 // likeEscaper keeps a term's own LIKE metacharacters literal under ESCAPE '\'.
@@ -259,19 +258,22 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // sqlCondition ANDs termCondition once per term, wrapping excluded terms in
 // NOT COALESCE(..., 0) so NULL columns never hide rows from a negated search.
-// termCondition must pass argsPerTerm expressions in all to contains.
-func (q SearchQuery) sqlCondition(termCondition func(contains textContains) string, argsPerTerm int) (string, []any) {
+// Each expression passed to contains binds the term's search value.
+func (q SearchQuery) sqlCondition(termCondition func(term string, contains textContains) string) (string, []any) {
 	if q.Empty() {
 		return "", nil
 	}
 	conds := make([]string, 0, len(q.Include)+len(q.Exclude))
-	args := make([]any, 0, (len(q.Include)+len(q.Exclude))*argsPerTerm)
+	var args []any
 	conditionFor := func(term string) string {
-		contains, value := searchTermSQL(term)
-		for range argsPerTerm {
-			args = append(args, value)
+		rawContains, value := searchTermSQL(term)
+		contains := func(exprs ...string) string {
+			for range exprs {
+				args = append(args, value)
+			}
+			return rawContains(exprs...)
 		}
-		return termCondition(contains)
+		return termCondition(term, contains)
 	}
 	for _, term := range q.Include {
 		conds = append(conds, "("+conditionFor(term)+")")

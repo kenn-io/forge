@@ -98,8 +98,8 @@ type candidateGroup struct {
 	reasonsSeen map[string]bool
 }
 
-func (s *Server) registerCandidateTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerCandidateTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_find_review_candidates",
 		Description: "Find recently active PRs and issues worth reviewing, with workspace and stack state.",
 	}, wrapTool(s.findReviewCandidates))

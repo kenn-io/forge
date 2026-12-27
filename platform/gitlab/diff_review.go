@@ -276,11 +276,10 @@ func (c *Client) draftPositionError(
 	reason string,
 ) error {
 	return &platform.Error{
-		Code:         code,
-		Provider:     platform.KindGitLab,
-		PlatformHost: c.host,
-		Capability:   "create_draft_note",
-		Err:          fmt.Errorf("%s:%d: %s", lineRange.Path, lineRange.Line, reason),
+		Code: code, Provider: platform.KindGitLab,
+		PlatformHost: c.host, Capability: "create_draft_note",
+		Hint: fmt.Sprintf("%s (%s:%d)", reason, lineRange.Path, lineRange.Line),
+		Err:  fmt.Errorf("%s:%d: %s", lineRange.Path, lineRange.Line, reason),
 	}
 }
 

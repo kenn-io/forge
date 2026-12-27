@@ -9,7 +9,6 @@ import type {
 export type WorkflowDispatchPresentationState =
   | { readonly kind: "idle"; readonly reloadError?: string }
   | { readonly kind: "pending" }
-  | { readonly kind: "locating" }
   | { readonly kind: "succeeded"; readonly run?: WorkflowRun; readonly message?: string }
   | { readonly kind: "timed_out"; readonly run?: WorkflowRun; readonly message: string }
   | { readonly kind: "failed"; readonly message: string }
@@ -39,8 +38,6 @@ export function workflowDispatchPresentation(
   switch (dispatch.kind) {
     case "pending":
       return { kind: "pending" };
-    case "locating":
-      return { kind: "locating" };
     case "succeeded":
       return dispatch.run === undefined ? { kind: "succeeded" } : { kind: "succeeded", run: dispatch.run };
     case "timed_out":

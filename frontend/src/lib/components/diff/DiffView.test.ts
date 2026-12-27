@@ -5,6 +5,7 @@ import type { DiffFile, DiffResult, FilesResult } from "../../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { STORES_KEY } from "../../context.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
+import { getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
 import {
   createDiffStore,
   repositoryDownloadingMessage,
@@ -272,6 +273,38 @@ describe("DiffView", () => {
     },
   );
 
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Alt", { altKey: true }],
+  ])("leaves the diff in place for %s with j or k", async (_name, modifier) => {
+    const requestScrollToFile = vi.fn();
+    const diff = makeDiffStore({ requestScrollToFile });
+
+    renderDiffView(diff);
+    const notPrevented = await Promise.all(["j", "k"].map((key) => fireEvent.keyDown(window, { key, ...modifier })));
+
+    expect(requestScrollToFile).not.toHaveBeenCalled();
+    expect(notPrevented).toEqual([true, true]);
+  });
+
+  it("lists its keys in the shortcut list only while they work", async () => {
+    const listed = (): string[] => getAllCheatsheetEntries().map((entry) => entry.label);
+    const view = renderDiffView(makeDiffStore());
+    await waitFor(() => expect(listed()).toEqual(["Next file", "Previous file", "Previous commit", "Next commit"]));
+
+    await view.rerender({ keyboardActive: false });
+
+    expect(listed()).toEqual([]);
+  });
+
+  it("leaves the commit keys out of the shortcut list for a single commit's diff", async () => {
+    const view = renderDiffView(makeDiffStore());
+    await view.rerender({ number: 0 });
+
+    expect(getAllCheatsheetEntries().map((entry) => entry.label)).toEqual(["Next file", "Previous file"]);
+  });
+
   it("uses the workspace file list for keyboard navigation", async () => {
     const requestScrollToFile = vi.fn();
     const diff = makeDiffStore({ requestScrollToFile });
@@ -537,6 +570,45 @@ describe("DiffView", () => {
 
     expect(consumeScrollTarget).toHaveBeenCalledOnce();
     expect(clearScrolling).toHaveBeenCalledOnce();
+  });
+
+  it("follows the file at the top of a long diff without measuring every file", async () => {
+    const files = Array.from({ length: 32 }, (_, index) => makeFile(`src/file-${index}.ts`));
+    const setActiveFile = vi.fn();
+    const { container } = renderDiffView(
+      makeDiffStore({
+        getDiff: () => ({ stale: false, whitespace_only_count: 0, files }),
+        getVisibleDiffFiles: () => files,
+        setActiveFile,
+      }),
+    );
+    const diffArea = container.querySelector<HTMLElement>(".diff-area .kit-scrollbox__viewport")!;
+    // Comments render HTML that people write, inside the file they belong to.
+    container.querySelector("[data-file-path='src/file-0.ts']")!.innerHTML = '<p data-file-path="999">quoted</p>';
+    let measured = 0;
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const path = (this as HTMLElement).dataset.filePath;
+      if (path === undefined) return new DOMRect(0, 40, 800, 600);
+      measured++;
+      return new DOMRect(0, 40 + Number(/\d+/.exec(path)![0]) * 200 - diffArea.scrollTop, 800, 200);
+    });
+    onTestFinished(() => rect.mockRestore());
+
+    // A file becomes current when its top is 60px or less below the top of the pane.
+    for (const [scrollTop, current] of [
+      [0, 0],
+      [139, 0],
+      [140, 1],
+      [3200, 16],
+      [6140, 31],
+      [60, 0],
+    ] as const) {
+      diffArea.scrollTop = scrollTop;
+      measured = 0;
+      await fireEvent.scroll(diffArea);
+      expect(setActiveFile).toHaveBeenLastCalledWith(`src/file-${current}.ts`);
+      expect(measured).toBeLessThanOrEqual(6);
+    }
   });
 
   it("contains wheel overscroll at diff pane boundaries", async () => {

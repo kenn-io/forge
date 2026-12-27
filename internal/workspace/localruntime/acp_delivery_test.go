@@ -171,6 +171,87 @@ func TestACPUpdatesOnlyKnownToolCallsNewestFirst(t *testing.T) {
 	assert.Equal(t, "completed", state.Messages[1].Status)
 }
 
+// Codex sends an edit's diff only with the tool call, and asks by its ID.
+func TestACPPermissionToolCallDetails(t *testing.T) {
+	terminal := acpsdk.ToolCallContent{Terminal: &acpsdk.ToolCallContentTerminal{TerminalId: "run"}}
+	text := acpsdk.ToolCallContent{Content: &acpsdk.ToolCallContentContent{Content: acpsdk.TextBlock("Lists files")}}
+	oldText := "old"
+	diff := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{Path: "/repo/app.go", OldText: &oldText, NewText: "new"}}
+
+	t.Run("shows a request whose call never arrived", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			permission := askPermission(t, agent, acpsdk.ToolCallUpdate{
+				ToolCallId: "run", RawInput: map[string]any{"command": "ls"},
+				Content: []acpsdk.ToolCallContent{terminal},
+			})
+
+			assert.JSONEq(t, `{"command": "ls"}`, permission.RawInput)
+			assert.Empty(t, permission.ToolContent, "terminals hold output")
+		})
+	})
+
+	t.Run("fills from a call that arrives after its request", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "run", Content: []acpsdk.ToolCallContent{terminal}})
+
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "ls", RawInput: map[string]any{"command": "ls"},
+				Content:   []acpsdk.ToolCallContent{terminal, text, diff},
+				Locations: []acpsdk.ToolCallLocation{{Path: "/repo/app.go"}},
+			}})
+
+			updates, err := decodedACPUpdates(t, agent, 0)
+			require.NoError(t, err)
+			require.Len(t, updates.Permissions, 1)
+			permission := updates.Permissions[0]
+			assert.Equal(t, "ls", permission.Title)
+			assert.JSONEq(t, `{"command": "ls"}`, permission.RawInput)
+			require.Len(t, permission.ToolContent, 2)
+			assert.Equal(t, "content", permission.ToolContent[0].Type)
+			assert.Equal(t, ACPToolContent{Type: "diff", Path: "/repo/app.go", OldText: &oldText, NewText: "new"}, permission.ToolContent[1])
+			assert.Equal(t, []ACPToolLocation{{Path: "/repo/app.go"}}, permission.Locations)
+		})
+	})
+
+	t.Run("says when the call deletes the file", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			// How codex-acp sends a deletion.
+			removed := acpsdk.ToolCallContent{Diff: &acpsdk.ToolCallContentDiff{
+				Path: "/repo/app.go", OldText: &oldText, Meta: map[string]any{"kind": "delete"},
+			}}
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "Edit files", Content: []acpsdk.ToolCallContent{removed},
+			}})
+
+			permission := askPermission(t, agent, acpsdk.ToolCallUpdate{ToolCallId: "run"})
+
+			content, err := json.Marshal(permission.ToolContent)
+			require.NoError(t, err)
+			assert.JSONEq(t, `[{"type": "diff", "path": "/repo/app.go", "oldText": "old", "kind": "delete"}]`, string(content))
+		})
+	})
+
+	t.Run("keeps what the request says over the call", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, _ := newScriptedACP(t)
+			acpUpdate(t, agent, acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+				ToolCallId: "run", Title: "ls", RawInput: map[string]any{"command": "ls"},
+			}})
+			title := "ls -a"
+
+			permission := askPermission(t, agent, acpsdk.ToolCallUpdate{
+				ToolCallId: "run", Title: &title, RawInput: map[string]any{"command": "ls -a"},
+			})
+
+			assert.Equal(t, "ls -a", permission.Title)
+			assert.JSONEq(t, `{"command": "ls -a"}`, permission.RawInput)
+		})
+	})
+}
+
 func TestACPTurnEndCancelsOpenPermissions(t *testing.T) {
 	agent := newDetachedACP(t)
 	agent.state.Busy = true

@@ -3,15 +3,15 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"reflect"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -49,16 +49,10 @@ type SearchByMeaningOptions struct {
 type searchByMeaning struct {
 	options SearchByMeaningOptions
 
-	mu sync.Mutex
-	// job is "", "downloading", "failed", "off" (the download was larger than
-	// shown), or "restart".
-	job        string
-	downloaded int64
-	total      int64
-	// asked is the download size of a Turn on that stopped because it was
-	// larger than the size shown.
-	asked int64
-	err   string
+	mu                sync.Mutex
+	job               string
+	downloaded, total int64
+	err               string
 }
 
 func newSearchByMeaning(options *SearchByMeaningOptions) *searchByMeaning {
@@ -76,14 +70,14 @@ type SearchByMeaningStatus struct {
 	Repairable      bool   `json:"repairable" doc:"Whether Turn on can download the unavailable model again."`
 	Downloaded      int64  `json:"downloaded" doc:"Bytes downloaded so far while downloading."`
 	Total           int64  `json:"total" doc:"Total bytes to download while downloading; zero when unknown."`
-	Error           string `json:"error,omitempty" doc:"What stopped the last Turn on."`
+	Error           string `json:"error,omitempty" doc:"Why setup, restart, or search by meaning is unavailable."`
 }
 
 type SearchByMeaningOutput = httpapi.BodyOutput[SearchByMeaningStatus]
 
 type TurnOnSearchByMeaningInput struct {
 	Body struct {
-		ShownBytes int64 `json:"shown_bytes" minimum:"0" doc:"The download size Settings showed; a clearly larger download stops before it starts."`
+		ShownBytes int64 `json:"shown_bytes" minimum:"0" doc:"The download size Settings showed."`
 	}
 }
 
@@ -137,41 +131,46 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 		return SearchByMeaningStatus{State: "hub"}, nil
 	}
 	m.mu.Lock()
-	job, asked, message, downloaded, total := m.job, m.asked, m.err, m.downloaded, m.total
+	job, message, downloaded, total := m.job, m.err, m.downloaded, m.total
 	m.mu.Unlock()
-	missing := s.options.SemanticSearch.ModelMissing()
+	cause := s.options.SemanticSearch.ModelError()
 	selection := m.options.Selection
-	unavailable := selection.Selected && (s.options.SemanticSearch == nil || missing)
 	switch job {
 	case "downloading":
 		return SearchByMeaningStatus{State: "downloading", Downloaded: downloaded, Total: total}, nil
 	case "restart":
-		return SearchByMeaningStatus{State: "restart"}, nil
-	case "off":
-		return SearchByMeaningStatus{State: "off", DownloadBytes: asked, Error: message, Repairable: unavailable}, nil
+		return SearchByMeaningStatus{State: "restart", Error: message}, nil
 	}
 	if s.bootCfgSnapshot.SearchByMeaningOff && selection.Selected {
 		return SearchByMeaningStatus{State: "off"}, nil
 	}
-	if job != "failed" && !unavailable && s.options.SemanticSearch != nil {
+	if job != "failed" && s.options.SemanticSearch != nil {
+		if cause != nil {
+			status := SearchByMeaningStatus{State: "unavailable", Error: semantic.ModelReason(cause), Repairable: selection.Local && !errors.Is(cause, semantic.ErrOllamaModelMissing)}
+			if status.Repairable {
+				inspection, _ := m.options.Inspect(ctx, selection.Builtin)
+				status.DownloadBytes, status.OllamaAvailable = inspection.DownloadBytes, inspection.OllamaAvailable
+			}
+			return status, nil
+		}
 		return SearchByMeaningStatus{State: "on", Model: selection.Name}, nil
 	}
-	if job != "failed" && unavailable && !selection.Local {
+	if selection.Selected && !selection.Local {
 		return SearchByMeaningStatus{State: "unavailable"}, nil
 	}
 	inspection, err := m.options.Inspect(ctx, selection.Builtin)
-	if err != nil && unavailable {
+	if err != nil && selection.Selected && job != "failed" {
 		return SearchByMeaningStatus{State: "unavailable"}, nil
-	} else if err != nil {
-		return SearchByMeaningStatus{}, httpapi.Internal("inspect local embeddings: " + err.Error())
 	}
+	// An unsupported built-in bundle can prevent Inspect from probing Ollama.
+	// Turn on can still discover it.
 	status := SearchByMeaningStatus{State: "off", DownloadBytes: inspection.DownloadBytes, OllamaAvailable: inspection.OllamaAvailable}
 	switch {
 	case job == "failed":
-		status.State, status.Error, status.Repairable = "failed", message, unavailable
-	case unavailable && (missing || inspection.DownloadBytes > 0 && !inspection.OllamaAvailable):
+		status.State, status.Error, status.Repairable = "failed", message, selection.Selected
+	case selection.Selected && inspection.DownloadBytes > 0 && !inspection.OllamaAvailable:
 		status.State, status.Repairable = "unavailable", true
-	case unavailable:
+	case selection.Selected:
 		// The model is in place, so a download can't fix what stopped startup,
 		// such as an index file Forge can't open.
 		return SearchByMeaningStatus{State: "unavailable"}, nil
@@ -180,7 +179,7 @@ func (s *Server) searchByMeaningStatus(ctx context.Context) (SearchByMeaningStat
 }
 
 func (s *Server) turnOnSearchByMeaning(
-	ctx context.Context, input *TurnOnSearchByMeaningInput,
+	ctx context.Context, _ *TurnOnSearchByMeaningInput,
 ) (*SearchByMeaningOutput, error) {
 	m := s.searchByMeaning
 	if m == nil || s.cfgPath == "" {
@@ -210,10 +209,9 @@ func (s *Server) turnOnSearchByMeaning(
 		m.mu.Unlock()
 		return s.getSearchByMeaning(ctx, nil)
 	}
-	m.job, m.downloaded, m.total, m.asked, m.err = "downloading", 0, 0, 0, ""
+	m.job, m.downloaded, m.total, m.err = "downloading", 0, 0, ""
 	m.mu.Unlock()
-	shown := input.Body.ShownBytes
-	if !s.streamapi.RunBackground(func(ctx context.Context) { s.installSearchByMeaning(ctx, shown) }) {
+	if !s.streamapi.RunBackground(s.installSearchByMeaning) {
 		m.mu.Lock()
 		m.job = ""
 		m.mu.Unlock()
@@ -268,7 +266,10 @@ func (s *Server) askRestartForSearchByMeaningOff(off bool) error {
 		return httpapi.Internal("save search by meaning: " + err.Error())
 	}
 	s.cfg.SearchByMeaningOff = off
-	m.job = "restart"
+	if m.job != "restart" || m.err != "" {
+		s.restartForSearchByMeaning()
+	}
+	m.job, m.err = "restart", ""
 	return nil
 }
 
@@ -280,58 +281,68 @@ func (s *Server) turnOnUnavailable() string {
 	return "Forge started without a config file, so it has nowhere to save search by meaning."
 }
 
-// finishedSearchByMeaningJob is the job a finished Turn on leaves: a restart
-// for a Forge that started without the index or whose model changed since,
-// none once a running index finds the model again.
-func (s *Server) finishedSearchByMeaningJob(modelChanged bool) string {
-	index := s.options.SemanticSearch
-	if index == nil || modelChanged {
-		return "restart"
-	}
-	index.ClearModelMissing()
-	return ""
+func (s *Server) restartForSearchByMeaning() {
+	s.streamapi.RunBackground(func(ctx context.Context) {
+		var message string
+		if s.options.Restart == nil {
+			message = "Restart Forge the way you started it."
+		} else if err := s.checkRestartConfig(ctx); err != nil {
+			message = err.Error()
+		}
+		if message != "" {
+			m := s.searchByMeaning
+			m.mu.Lock()
+			m.err = message
+			m.mu.Unlock()
+			return
+		}
+		// Give clients polling once a second time to see the saved choice.
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			s.options.Restart()
+		}
+	})
 }
 
-func (s *Server) installSearchByMeaning(ctx context.Context, shown int64) {
+func (s *Server) installSearchByMeaning(ctx context.Context) {
 	m := s.searchByMeaning
-	asked, modelChanged := int64(0), false
-	confirm := func(_ context.Context, size int64) (bool, error) {
-		if size > shown {
-			asked = size
-			return false, nil
-		}
-		return true, nil
-	}
+
+	confirm := func(context.Context, int64) (bool, error) { return true, nil }
 	progress := func(downloaded, total int64) {
 		m.mu.Lock()
 		m.downloaded, m.total = downloaded, total
 		m.mu.Unlock()
 	}
+	job, message := "restart", ""
 	endpoint, err := m.options.Install(ctx, m.options.Selection.Builtin, confirm, progress)
-	if err == nil {
-		modelChanged, err = s.saveSearchByMeaning(endpoint)
+	if err != nil {
+		job, message = "failed", searchByMeaningFailure(err)
+	} else if changed, saveErr := s.saveSearchByMeaning(endpoint); saveErr != nil {
+		err = saveErr
+		job, message = "failed", "Couldn't save the search by meaning settings. Check Forge's log, then try again."
+	} else if !changed && s.options.SemanticSearch != nil {
+		s.options.SemanticSearch.ClearModelMissing()
+		job = ""
+	}
+	if err != nil {
+		slog.Warn("turn on search by meaning", "err", err)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	switch {
-	case err != nil && asked > 0:
-		m.job, m.asked = "off", asked
-		m.err = fmt.Sprintf("The download grew to about %d MB. Turn on again to start it.", (asked+500_000)/1_000_000)
-	case err != nil:
-		slog.Warn("turn on search by meaning", "err", err)
-		m.job, m.err = "failed", searchByMeaningFailure(err)
-	default:
-		m.job = s.finishedSearchByMeaningJob(modelChanged)
+	m.job, m.err = job, message
+	m.mu.Unlock()
+	if job == "restart" {
+		s.restartForSearchByMeaning()
 	}
 }
 
 // searchByMeaningFailure tells the person what to do after a failed Turn on;
 // the cause goes to Forge's log.
 func searchByMeaningFailure(err error) string {
-	if _, ok := errors.AsType[net.Error](err); ok {
-		return "Couldn't download search by meaning. Check your internet connection, then try again."
+	if !config.GraniteServed() {
+		return semantic.ModelReason(semantic.ErrOllamaModelMissing)
 	}
-	return "Couldn't turn on search by meaning. Try again, or check Forge's log."
+	return semantic.ModelFailure(err) + " Then try again."
 }
 
 // saveSearchByMeaning saves the default local recipe, as the embeddings CLI

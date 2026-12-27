@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Card, Chip, IconButton } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import { onDestroy, onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
@@ -14,9 +14,11 @@
     DiffReviewDraftCommentEditState,
   } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
+  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     comment: DiffReviewDraftComment;
+    draftKey?: string | undefined;
     location: string;
     olderCommit: boolean;
     disabled: boolean;
@@ -26,12 +28,13 @@
     oneditstatechange: (id: string, state: DiffReviewDraftCommentEditState) => void;
   }
 
-  const { comment, location, olderCommit, disabled, onjump, ondelete, onsave, oneditstatechange }: Props = $props();
+  const { comment, draftKey, location, olderCommit, disabled, onjump, ondelete, onsave, oneditstatechange }: Props = $props();
   const runtime = getAppRuntime();
 
   let expanded = $state(false);
-  let editing = $state(false);
-  let draftBody = $state("");
+  const keptBody = untrack(() => readPRDraft(draftKey));
+  let editing = $state(keptBody !== undefined);
+  let draftBody = $state(keptBody ?? "");
   let saving = $state(false);
   let truncated = $state(false);
   let bodyElement: HTMLParagraphElement | undefined = $state();
@@ -39,7 +42,7 @@
   let measureExecution: AppExecution<void, never> | undefined;
   let focusExecution: AppExecution<void, never> | undefined;
   const editStateID = $derived(`tray:${comment.id}`);
-  const editDisabled = $derived(disabled || saving);
+  const editDisabled = $derived(disabled || saving || isSendingPRDraft(draftKey));
   const saveDisabled = $derived(editDisabled || draftBody.trim() === "");
 
   function measureTruncation(): void {
@@ -88,7 +91,7 @@
   }
 
   function beginEdit(): void {
-    draftBody = comment.body;
+    draftBody = readPRDraft(draftKey) ?? comment.body;
     editing = true;
     reportEditState(true);
     expanded = true;
@@ -102,6 +105,11 @@
   }
 
   function cancelEdit(): void {
+    takePRDraft(draftKey);
+    closeEdit();
+  }
+
+  function closeEdit(): void {
     draftBody = comment.body;
     editing = false;
     reportEditState(false);
@@ -109,27 +117,40 @@
 
   function handleDraftBodyInput(event: Event): void {
     draftBody = (event.currentTarget as HTMLTextAreaElement).value;
+    writePRDraft(draftKey, draftBody);
     reportEditState(true);
   }
 
   function saveEdit(): void {
     if (saveDisabled) return;
     if (draftBody === comment.body) {
-      editing = false;
-      reportEditState(false);
+      cancelEdit();
       return;
     }
+    const body = draftBody;
     saving = true;
-    onsave(comment, draftBody, {
-      onSuccess: () => {
-        editing = false;
-        reportEditState(false);
-      },
-      onSettled: () => {
-        saving = false;
-      },
-    });
+    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
+      onsave(comment, body, {
+        onSuccess: () => {
+          resolve();
+          closeEdit();
+        },
+        onSettled: () => {
+          saving = false;
+          reject(new Error("pending comment save failed"));
+        },
+      });
+    }));
   }
+
+  followPRDraft(
+    () => (editing ? draftKey : undefined),
+    (body) => {
+      draftBody = body;
+      reportEditState(true);
+    },
+    closeEdit,
+  );
 
   function scheduleMeasure(_body: string, _expanded: boolean): void {
     queueMeasureAfterTick();

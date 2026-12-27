@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/cli/providerstartup"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/tokenauth"
 )
@@ -76,10 +77,10 @@ name = "widget"
 	// fake local gh process miss the production startup guard.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	sources, err := collectProviderTokenSources(ctx, cfg, set)
+	sources, err := providerstartup.CollectTokenSources(ctx, cfg, set)
 	require.NoError(err)
 
-	key := providerHostKey("github", "ghe.example.com")
+	key := providerstartup.HostKey("github", "ghe.example.com")
 	got, err := sources[key].Token(ctx)
 	require.NoError(err)
 	assert.Equal(fakeToken, got,
@@ -127,9 +128,9 @@ func TestCollectProviderTokenSourcesReadsRotatedTokenFile(t *testing.T) {
 	require.NoError(cfg.Validate())
 
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
-	sources, err := collectProviderTokenSources(t.Context(), cfg, set)
+	sources, err := providerstartup.CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
-	src := sources[providerHostKey("github", "github.com")]
+	src := sources[providerstartup.HostKey("github", "github.com")]
 
 	first, err := src.Token(t.Context())
 	require.NoError(err)

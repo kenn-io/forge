@@ -258,7 +258,7 @@ export function createMockDocsBackend(options: MockDocsBackendOptions = {}): Doc
       if (idx < 0) throw makeError(404, "folder_not_found", `folder not found: ${folderID}`);
       const repo = repoState[idx]!;
       if (!repo.isRepo) {
-        return { is_repo: false, changes: [], ignored_non_markdown_count: 0 };
+        return { is_repo: false, changes: [], unpushed_commits: [], ignored_non_markdown_count: 0 };
       }
       const folder = state[idx]!;
       const changes: GitPublishChange[] = [];
@@ -276,6 +276,7 @@ export function createMockDocsBackend(options: MockDocsBackendOptions = {}): Doc
         is_repo: true,
         branch: repo.branch,
         changes,
+        unpushed_commits: [],
         ignored_non_markdown_count: nonMd,
       };
       if (repo.upstream) out.upstream = repo.upstream;

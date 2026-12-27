@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/kit/textcut"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/forge/platform"
 )
@@ -56,6 +58,21 @@ func (s *Server) registerDiffTools() {
 		Meta:        mcp.Meta{"ui": map[string]any{"visibility": []string{"model"}}},
 		Description: "Cached PR diff file summary; emit_diff_file writes the full diff to a temp file." + itemIdentityHint,
 	}, wrapTool(s.getItemDiff))
+}
+
+type getItemDiffSummaryInput struct {
+	Item itemRefInput `json:"item"`
+}
+
+// registerDiffSummaryTool leaves out emit_diff_file, which writes a file on
+// the daemon's host.
+func (s *Server) registerDiffSummaryTool(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
+		Name:        "kenn_forge_get_item_diff",
+		Description: "Cached PR diff file summary." + itemIdentityHint,
+	}, wrapTool(func(ctx context.Context, in getItemDiffSummaryInput) (getItemDiffOutput, error) {
+		return s.getItemDiff(ctx, getItemDiffInput{Item: in.Item})
+	}))
 }
 
 func (s *Server) getItemDiff(ctx context.Context, in getItemDiffInput) (getItemDiffOutput, error) {
@@ -250,13 +267,7 @@ func sanitizeDiffName(value string) string {
 }
 
 func truncateDiffNamePrefix(prefix string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return "diff"
-	}
-	if len(prefix) > maxBytes {
-		prefix = prefix[:maxBytes]
-	}
-	prefix = strings.Trim(prefix, "-_")
+	prefix = strings.Trim(textcut.PrefixBytes(prefix, maxBytes), "-_")
 	if prefix == "" {
 		return "diff"
 	}

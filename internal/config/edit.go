@@ -53,8 +53,8 @@ func editConfig(path string, data []byte, after configFile, overrides Overrides)
 	}
 	// Compare against the recipe on disk even when the requested model
 	// already matches the upgraded default.
-	if disk.upgradedNomic {
-		before.Embeddings = &stockNomicRecipe
+	if disk.originalEmbeddings != nil {
+		before.Embeddings, before.LocalEmbeddings = disk.originalEmbeddings, disk.originalLocalEmbeddings
 	}
 	old, err := configValues(before)
 	if err != nil {

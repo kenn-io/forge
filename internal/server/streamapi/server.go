@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +31,7 @@ import (
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/pathenv"
 )
 
 var crossOriginProtection http.CrossOriginProtection
@@ -486,7 +486,7 @@ func TmuxCommandAvailable(command []string) bool {
 	if len(command) == 0 || command[0] == "" {
 		return false
 	}
-	_, err := exec.LookPath(command[0])
+	_, err := pathenv.LookPath(command[0])
 	return err == nil
 }
 

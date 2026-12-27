@@ -466,9 +466,12 @@ describe("OnboardingFlow", () => {
     );
     renderFlow(storeFixture().stores);
     await screen.findByRole("checkbox", { name: /alpha/ });
-    await fireEvent.input(screen.getByRole("textbox", { name: "Other location" }), {
-      target: { value: "/home/user/proj" },
-    });
+    const other = screen.getByRole("textbox", { name: "Other location" }) as HTMLInputElement;
+    await fireEvent.input(other, { target: { value: "/home/user/proj" } });
+    await fireEvent.keyDown(other, { key: "Enter", isComposing: true });
+    await fireEvent.keyDown(other, { key: "Enter", keyCode: 229 });
+    expect(other.value).toBe("/home/user/proj");
+    expect(screen.queryByText("~/proj")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await screen.findByText("~/proj");
     expect(screen.getByText("Works without an account.")).toBeTruthy();

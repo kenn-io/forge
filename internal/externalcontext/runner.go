@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/procutil"
+	"go.kenn.io/kit/processtree"
 )
 
 const (
@@ -255,7 +256,8 @@ func (r *Runner) invoke(source config.ExternalContextSource, pull PullRequest, o
 	stdout := &limitedOutput{limit: stdoutLimit, cancel: cancel}
 	stderr := &limitedOutput{limit: stderrLimit, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err = procutil.Run(ctx, cmd, "external context")
+	// A background job the command leaves after it exits keeps running.
+	err = procutil.RunTree(ctx, cmd, "external context", processtree.Options{LeaveRunning: true})
 	var result ExternalContextResult
 	switch {
 	case stdout.exceeded || stderr.exceeded:

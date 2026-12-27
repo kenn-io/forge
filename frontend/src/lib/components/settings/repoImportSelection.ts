@@ -1,3 +1,4 @@
+import { foldText } from "@kenn-io/kit-ui";
 import type { RepoPreviewRow } from "../../stores/settings-workflow.js";
 
 export type SortField = "name" | "pushed_at";
@@ -46,16 +47,16 @@ export function filterRows(
   selected = new Set<string>(),
   visibilityFilters: RepoVisibilityFilters = {},
 ): RepoImportRow[] {
-  const needle = query.trim().toLowerCase();
+  const needle = foldText(query.trim());
   return rows.filter((row) => {
     if (visibilityFilters.hidePrivate && row.private) return false;
     if (visibilityFilters.hideForks && row.fork) return false;
     const key = rowKey(row);
     const matchesText =
       needle === "" ||
-      key.includes(needle) ||
-      row.name.toLowerCase().includes(needle) ||
-      (row.description ?? "").toLowerCase().includes(needle);
+      foldText(key).includes(needle) ||
+      foldText(row.name).includes(needle) ||
+      foldText(row.description ?? "").includes(needle);
     if (!matchesText) return false;
     if (status === "selected") return selected.has(key);
     if (status === "unselected") return !row.already_configured && !selected.has(key);

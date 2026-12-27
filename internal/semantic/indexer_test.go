@@ -394,7 +394,7 @@ func TestRefreshFillsDuringFailedModelRepair(t *testing.T) {
 	running = true
 	f.sources.set(pull(1, 10, 101, "cache", "cold"))
 	require.ErrorIs(t, x.Refresh(t.Context()), ErrModelUnavailable)
-	assert.ErrorIs(t, x.ModelError(), ErrModelUnavailable)
+	require.ErrorIs(t, x.ModelError(), ErrModelUnavailable)
 	assert.Len(t, f.endpoint.Inputs(), 1)
 }
 

@@ -171,7 +171,7 @@ func TestRefreshRepairsCustomNomicWithRunningServer(t *testing.T) {
 	item := func(row db.RepoItemNumber) db.RepoItemNumber { return row }
 	_, err = semantic.Rank(t.Context(), index, "cache", "pr", rows, item, 0, 0)
 	require.ErrorIs(t, err, semantic.ErrModelPending)
-	assert.ErrorIs(t, index.ModelError(), semantic.ErrModelPending)
+	require.ErrorIs(t, index.ModelError(), semantic.ErrModelPending)
 	require.ErrorIs(t, index.Refresh(t.Context()), missing)
 	_, err = semantic.Rank(t.Context(), index, "cache", "pr", rows, item, 0, 0)
 	require.ErrorIs(t, err, missing)

@@ -72,7 +72,7 @@ func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failure
 	for _, wt := range nested {
 		// Without this file, Git run in the folder answers for root.
 		if _, err := os.Lstat(filepath.Join(wt.Path, ".git")); errors.Is(err, os.ErrNotExist) {
-			blockers = append(blockers, fmt.Sprintf("(%s is a worktree without its .git file, so its changes cannot be checked)", wt.name))
+			failures = append(failures, fmt.Sprintf("(%s is a worktree without its .git file, so its changes cannot be checked)", wt.name))
 			continue
 		}
 		files, err := dirtyFiles(ctx, wt.Path, true)

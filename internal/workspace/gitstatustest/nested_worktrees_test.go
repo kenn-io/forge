@@ -35,9 +35,10 @@ func writeNote(t *testing.T, dir string) {
 
 func TestDeleteChecksWorktreesInsideTheWorkspace(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		arrange func(t *testing.T, f localCommitsFixture, inner string)
-		want    []string
+		name      string
+		arrange   func(t *testing.T, f localCommitsFixture, inner string)
+		want      []string
+		unchecked bool // The bulk count fails instead of leaving the workspace out.
 	}{
 		{name: "clean", arrange: func(*testing.T, localCommitsFixture, string) {}},
 		{
@@ -73,6 +74,7 @@ func TestDeleteChecksWorktreesInsideTheWorkspace(t *testing.T) {
 		{
 			// Git run there would answer for the workspace instead.
 			name: "no .git file", want: []string{"(" + agentWorktrees + "/inner is a worktree without its .git file, so its changes cannot be checked)"},
+			unchecked: true,
 			arrange: func(t *testing.T, _ localCommitsFixture, inner string) {
 				t.Helper()
 				writeNote(t, inner)
@@ -89,6 +91,8 @@ func TestDeleteChecksWorktreesInsideTheWorkspace(t *testing.T) {
 				ws := f.workspace(t, "agent")
 				inner := f.nestedWorktree(t, ws, "-b", "inner")
 				tt.arrange(t, f, inner)
+				_, err := f.manager.LocalOnlyCommits(t.Context(), []string{ws.ID}, true)
+				require.Equal(tt.unchecked, err != nil, "count error: %v", err)
 				stopped := false
 
 				blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, opts, func(context.Context) error {

@@ -482,6 +482,27 @@ func TestLocalEmbeddingsNamedServer(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsAfterDataDirChange(t *testing.T) {
+	fixture := newDaemonLifecycleFixture(t, forgeProgram(t, programSettings{}))
+	t.Setenv("KENN_FORGE_HOME", fixture.store.Dir)
+	first := fixture.dataDir("first")
+	fixture.writeConfig(first)
+	_, stderr, err := fixture.run("start")
+	require.NoError(t, err, stderr)
+	running := fixture.verifiedRuntime(first)
+	fixture.writeConfig(fixture.dataDir("second"))
+
+	cmd := newEmbeddingsCommand(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, localEmbeddingDeps{})
+	cmd.SetArgs([]string{"local", "--config", fixture.configPath, "--embedding-server", "http://127.0.0.1:4600/v1", "--embedding-model", "new-model", "--embedding-dimensions", "384", "--yes"})
+	err = cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "settings saved")
+	require.ErrorContains(t, err, "data_dir")
+	assert.Equal(t, running.PID, fixture.verifiedRuntime(first).PID)
+	cfg, err := config.Load(fixture.configPath)
+	require.NoError(t, err)
+	assert.Equal(t, "new-model", cfg.Embeddings.Model)
+}
+
 func TestLocalEmbeddingsRestartsRunningForge(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)

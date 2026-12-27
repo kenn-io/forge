@@ -194,8 +194,7 @@ func newEmbeddingsCommand(stdin io.Reader, stdout, stderr io.Writer, deps localE
 func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
 	daemon, err := daemonclient.Discover(path, 10*time.Second)
 	if errors.Is(err, daemonclient.ErrNotRunning) || (err == nil && !daemon.MatchesConfig(path)) {
-		_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge will use them when it starts.")
-		return err
+		return reportPendingEmbeddings(ctx, path, stdout)
 	}
 	if err != nil {
 		return err
@@ -219,5 +218,22 @@ func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
 		return fmt.Errorf("embedding settings saved, but Forge couldn't restart: %s", detail)
 	}
 	_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge is restarting.")
+	return err
+}
+
+func reportPendingEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
+	lifecycle := daemonLifecycle{deps: defaultDaemonLifecycleDeps()}
+	store, err := lifecycle.deps.store()
+	if err != nil {
+		return fmt.Errorf("embedding settings saved, but couldn't locate Forge: %w", err)
+	}
+	running, err := lifecycle.identifiedRuntimeForConfig(ctx, "embeddings local", store, path)
+	if err != nil {
+		return fmt.Errorf("embedding settings saved, but couldn't locate Forge: %w", err)
+	}
+	if running != nil {
+		return fmt.Errorf("embedding settings saved, but data_dir changed. Forge is still using %q. Restart Forge to apply the changes", running.DataDir)
+	}
+	_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge will use them when it starts.")
 	return err
 }

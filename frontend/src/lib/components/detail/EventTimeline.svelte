@@ -1769,6 +1769,7 @@
   {/if}
   {#if event.Body}
     <IconButton
+      class="copy-comment"
       size="sm"
       tone={copiedId === String(event.ID) ? "success" : "neutral"}
       onclick={() => copyText(String(event.ID), event.Body)}
@@ -2749,6 +2750,7 @@
   }
 
   .event-timeline :global(.kit-comment-card:not(.event-card--commit):hover .kit-card__actions),
+  [data-comment]:focus-visible :global(.kit-comment-card:not(.event-card--commit) .kit-card__actions),
   .event-timeline :global(.kit-comment-card:not(.event-card--commit):focus-within .kit-card__actions) {
     opacity: 1;
     pointer-events: auto;

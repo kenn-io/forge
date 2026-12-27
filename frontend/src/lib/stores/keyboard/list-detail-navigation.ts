@@ -33,8 +33,9 @@ interface ListDetailNavigation {
 }
 
 /**
- * Keys for a list beside a detail: h and l pick a side, and j and k move within
- * it. This covers everything but the list's own j and k, which each view names.
+ * Keys for a list beside a detail: h and l pick a side, j and k move within it,
+ * and c copies a comment. This covers everything but the list's own j and k,
+ * which each view names.
  */
 export function listDetailActions(nav: ListDetailNavigation): Action[] {
   // The comment the keyboard was last on, for coming back from the list.
@@ -100,6 +101,16 @@ export function listDetailActions(nav: ListDetailNavigation): Action[] {
     comment.scrollIntoView({ block: "start" });
   }
 
+  /** The copy button of a comment itself, not of a reply inside it. A comment without text has none. */
+  function copyButton(comment: HTMLElement | null | undefined): HTMLElement | undefined {
+    const button = comment?.querySelector<HTMLElement>(".copy-comment");
+    return button?.closest("[data-comment]") === comment ? (button ?? undefined) : undefined;
+  }
+
+  const focusedComment = () => document.activeElement?.closest<HTMLElement>("[data-comment]");
+  // The command palette and shortcut list hold focus, so they go by the last comment.
+  const cursorComment = () => focusedComment() ?? (commentCursor?.isConnected ? commentCursor : undefined);
+
   function arrowsStep(ctx: Context): boolean {
     const focused = document.activeElement;
     return nav.canStep(ctx) && (focused === null || focused === document.body || nav.listOwnsArrowKeys(focused));
@@ -132,6 +143,15 @@ export function listDetailActions(nav: ListDetailNavigation): Action[] {
       when: inConversation,
       visible: detailOpen,
       handler: () => stepComment(-1),
+    },
+    {
+      ...shared,
+      id: `${nav.id}.comment.copy`,
+      label: "Copy comment",
+      binding: { key: "c" },
+      when: (ctx) => inConversation(ctx) && copyButton(focusedComment()) !== undefined,
+      visible: (ctx) => detailOpen(ctx) && copyButton(cursorComment()) !== undefined,
+      handler: () => copyButton(cursorComment())?.click(),
     },
     {
       ...shared,

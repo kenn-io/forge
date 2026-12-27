@@ -7,12 +7,8 @@
  * itself does not know about the PR-detail action shape — it only sees
  * the wrapped Action entries this file produces.
  *
- * `pr.merge` is intentionally NOT registered in this pass. The existing
- * `runOpenMerge` closure flips a `setMergeModalOpen` flag that today is
- * owned by `PullDetail.svelte` as local component state. Promoting that
- * to a shared store would widen Task 26 beyond its stated scope, so the
- * palette command for merge is deferred — users can still trigger merge
- * via the existing button on the PR detail page.
+ * `pr.merge` is registered by `PullDetail.svelte`, which owns the merge dialog
+ * and the state that decides whether a merge is offered.
  */
 
 import {

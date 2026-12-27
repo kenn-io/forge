@@ -400,7 +400,7 @@
             </div>
           {:else if meta.id === "settings-keyboard"}
             <Toggle
-              label="Navigate with j, k, h, l, and arrow keys"
+              label="Browse, copy, and merge with j, k, h, l, c, m, and arrow keys"
               checked={navigationKeysEnabled()}
               onchange={setNavigationKeysEnabled}
             />

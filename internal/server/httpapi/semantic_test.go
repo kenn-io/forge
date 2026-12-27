@@ -29,11 +29,12 @@ func TestSemanticSearchOffCarriesReason(t *testing.T) {
 	require.NoError(t, SemanticSearchAvailable("search", true))
 }
 
-func TestSemanticSearchMissingModelOffersSetup(t *testing.T) {
+func TestSemanticSearchMissingModelReportsUnavailable(t *testing.T) {
 	cause := fmt.Errorf("semantic: embed query: encode batch at 0: local embeddings: %w: %w", semantic.ErrModelUnavailable, errors.New("files missing"))
 	err := SemanticSearchFailed(cause)
 	var problem *ProblemError
 	require.ErrorAs(t, err, &problem)
 	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
-	assert.Equal(t, SemanticSearchOffReason, problem.Details["reason"])
+	assert.Equal(t, SemanticSearchUnavailableReason, problem.Details["reason"])
+	assert.Equal(t, semantic.ModelReason(cause), problem.Detail)
 }

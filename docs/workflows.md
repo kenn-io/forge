@@ -53,7 +53,8 @@ To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning
 requires [semantic search](configuration.md#semantic-search); when it is off,
-the palette offers **Set up** to open **Settings → Search by meaning**.
+the palette offers **Set up** to open **Settings → Search by meaning**. If the
+local model can't start, the palette shows keyword results and says why.
 
 Press `?` to see keyboard shortcuts for the current view.
 

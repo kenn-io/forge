@@ -127,6 +127,31 @@ describe("palette command dispatch", () => {
     await vi.waitFor(() => expect(paletteDialogEl()).toBeNull());
   });
 
+  it("fits a meaning search on a phone", async () => {
+    await page.viewport(390, 800);
+    const noMeaning: MockRouteOverride = (req) =>
+      req.url.searchParams.has("semantic")
+        ? jsonResponse(
+            {
+              code: "serviceUnavailable",
+              detail: "Search by meaning needs Ollama running with the nomic-embed-text model.",
+              details: { reason: "semanticSearchUnavailable" },
+            },
+            503,
+          )
+        : null;
+    mounted = await mountBrowserApp("/pulls", { overrides: [noMeaning] });
+    pressKey("k", { meta: true });
+    await waitForPaletteOpenAndFocused();
+    await page.getByRole("radio", { name: "Meaning" }).click();
+    await page.getByRole("textbox", { name: "Search command palette" }).fill("browser regression");
+    const results = page.getByRole("listbox", { name: "Search results" });
+    await expect.element(results.getByText(/needs Ollama running/)).toBeVisible();
+
+    const palette = document.querySelector<HTMLElement>(".palette")!;
+    expect(palette.scrollWidth).toBeLessThanOrEqual(palette.clientWidth);
+  });
+
   it("'>' filters to commands; running Open settings navigates", async () => {
     mounted = await mountBrowserApp("/pulls");
     // Wait until the PR list has populated from the mock fixtures.

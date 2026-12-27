@@ -877,8 +877,16 @@
   const sections = $derived(sectionModel.sections);
   const flatResults = $derived(sectionModel.flat);
 
+  const semanticNotice = $derived(semanticResult?.ok ? semanticResult.notice : undefined);
+  const keywordOutcome = $derived.by(() => {
+    if (shownPulls.length > 0 || shownIssues.length > 0) return "Showing keyword results.";
+    const items = parsed.scope === "pr" ? "pull requests" : parsed.scope === "issue" ? "issues" : "pull requests or issues";
+    return `No ${items} match these keywords.`;
+  });
+
   const hasFeedback = $derived(
-    modeLoading ||
+    semanticNotice !== undefined ||
+      modeLoading ||
       docsResult?.ok === false ||
       semanticLoading ||
       semanticResult?.ok === false ||
@@ -1323,11 +1331,18 @@
           {/if}
         {/snippet}
       </TextInput>
+      <!-- Always mounted, so screen readers announce the text when it arrives. -->
+      <div class="kit-sr-only" role="status">{semanticNotice ? `${semanticNotice} ${keywordOutcome}` : ""}</div>
       <!-- kit-ui-check-ignore: command palette picker renders heterogeneous command/item/repo/workspace/doc sections with modal keyboard handling -->
       <div id={LISTBOX_ID} role="listbox" aria-label="Search results" class="palette-list" {@attach overlayScrollbars({ axis: "y" })}>
         {#if !hasResults}
           <div class="palette-row palette-row-disabled">No results</div>
         {:else}
+          {#if semanticNotice}
+            <div class="palette-group">
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {keywordOutcome}</div>
+            </div>
+          {/if}
           {#each sections as section (section.id)}
             <div class="palette-group" role="group" aria-labelledby={`palette-group-${section.id}`}>
               <div id={`palette-group-${section.id}`} class="palette-group-header"><span>{section.title}</span>{#if section.status}<span
@@ -1543,6 +1558,7 @@
   .palette {
     height: min(480px, calc(100vh - 64px));
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 

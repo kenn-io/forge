@@ -10,7 +10,7 @@ export interface SearchByMeaningStatus {
   download_bytes: number;
   /** Bytes downloaded so far while downloading. */
   downloaded: number;
-  /** What stopped the last Turn on. */
+  /** Why setup, restart, or search by meaning is unavailable. */
   error?: string;
   /** Model used for search by meaning when on. */
   model?: string;

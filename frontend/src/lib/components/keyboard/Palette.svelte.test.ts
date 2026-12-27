@@ -570,6 +570,60 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.getByText(detail)).toBeTruthy());
   });
 
+  it.each([
+    ["flaky ci", [{ ...mockPullFixture(42), Title: "Flaky CI on retries" }], "Showing keyword results."],
+    ["flaky ci", [], "No pull requests or issues match these keywords."],
+    ["pr:flaky ci", [], "No pull requests match these keywords."],
+    ["issue:flaky ci", [], "No issues match these keywords."],
+  ])("Meaning mode searches %s by keyword and says why while the model is missing", async (typed, pulls, outcome) => {
+    registerScopedActions("test", [action("test.flaky-ci", "Flaky CI command")]);
+    localStorage.setItem(SEARCH_MODE_KEY, "meaning");
+    const detail = "Search by meaning needs Ollama running with the nomic-embed-text model.";
+    const missing = new GeneratedProblemResponse(
+      {
+        status: 503,
+        code: "serviceUnavailable",
+        title: "Service Unavailable",
+        detail,
+        details: { reason: "semanticSearchUnavailable" },
+      },
+      new Response(null, { status: 503 }),
+    );
+    const listPulls = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw missing;
+      return pulls;
+    });
+    const listIssues = vi.fn(async (params?: { semantic?: boolean }) => {
+      if (params?.semantic) throw missing;
+      return [];
+    });
+    const client = makeGeneratedClient({ PullRequestsService: { listPulls }, IssuesService: { listIssues } });
+    const { rerender } = render(Palette, { props: { client } });
+    openPalette();
+    await rerender({ client });
+    // Screen readers only announce changes to a live region that already exists.
+    const announcer = screen.getByRole("status");
+    expect(announcer.textContent).toBe("");
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
+      target: { value: typed },
+    });
+
+    const list = screen.getByRole("listbox", { name: "Search results" });
+    const notice = await within(list).findByText(`${detail} ${outcome}`);
+    expect(announcer.textContent).toBe(`${detail} ${outcome}`);
+    expect(list.contains(announcer)).toBe(false);
+    expect(typed.startsWith("issue:") ? listIssues : listPulls).toHaveBeenLastCalledWith(
+      { q: "flaky ci", state: "all", limit: 10 },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(screen.queryByText("No results")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Set up" })).toBeNull();
+    for (const pull of pulls) {
+      const row = within(list).getByText(pull.Title);
+      expect(notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it("Meaning mode offers Set up when search by meaning is off", async () => {
     localStorage.setItem(SEARCH_MODE_KEY, "meaning");
     const off = new GeneratedProblemResponse(

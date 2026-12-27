@@ -2,7 +2,8 @@ package config
 
 import (
 	"fmt"
-	"runtime"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,22 +21,43 @@ func TestUpgradeStockNomic(t *testing.T) {
 		{"builtin", "builtin", stock, true},
 		{"auto", "auto", stock, true},
 		{"no local mode", "", stock, false},
-		{"endpoint", "auto", stock + "base_url = \"http://127.0.0.1:11434/v1\"\n", false},
+		{"Ollama without local mode", "", stock + "base_url = \"http://localhost:11434/v1\"\n", true},
+		{"endpoint", "auto", stock + "base_url = \"http://127.0.0.1:11434/v1\"\n", true},
+		{"localhost", "auto", stock + "base_url = \"http://localhost:11434/v1\"\n", true},
+		{"canonical localhost", "auto", stock + "base_url = \"http://LOCALHOST:11434/v1/\"\n", true},
+		{"custom port", "auto", stock + "base_url = \"http://localhost:11435/v1\"\n", false},
+		{"custom prefix", "auto", strings.Replace(stock, "search_query", "custom", 1) + "base_url = \"http://localhost:11434/v1\"\n", false},
 		{"prefix", "builtin", "model = \"nomic-embed-text\"\ndims = 768\ndocument_prefix = \"custom\"\nquery_prefix = \"search_query: \"\n", false},
 		{"width", "builtin", "model = \"nomic-embed-text\"\ndims = 512\nrequest_dimensions = true\n", false},
 		{"alias", "builtin", "model = \"nomic-embed-text:latest\"\ndims = 768\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := fmt.Sprintf("local_embeddings = %q\n[embeddings]\n%s", tc.mode, tc.recipe)
-			if tc.mode == "" {
+			if tc.mode == "" && !tc.upgrade {
 				cfg, err := decodeConfig("", []byte("[embeddings]\n"+tc.recipe), Overrides{})
 				require.NoError(t, err)
 				assert.Equal(t, stockNomicRecipe, cfg.Embeddings)
 				return
 			}
-			cfg, saved := roundTripConfigString(t, content)
-			if tc.upgrade && (runtime.GOOS != "darwin" || runtime.GOARCH != "amd64") {
+			if tc.mode == "" {
+				content = "# keep\n[embeddings]\n" + tc.recipe
+			}
+			path := writeConfig(t, content)
+			cfg, err := Load(path)
+			require.NoError(t, err)
+			require.NoError(t, cfg.Save(path))
+			saved, err := Load(path)
+			require.NoError(t, err)
+			if tc.upgrade && GraniteServed() {
 				assert.Equal(t, DefaultLocalEmbeddingRecipe(), cfg.Embeddings)
+				if tc.mode == "" {
+					assert.Equal(t, "builtin", cfg.LocalEmbeddings)
+					data, err := os.ReadFile(path)
+					require.NoError(t, err)
+					assert.NotContains(t, string(data), "11434")
+					assert.Contains(t, string(data), "# keep")
+					assert.Contains(t, string(data), "builtin")
+				}
 			} else {
 				assert.NotEqual(t, embedlocal.Granite30MModel, cfg.Embeddings.Model)
 			}

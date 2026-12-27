@@ -647,20 +647,27 @@ agents can find work by meaning instead of keywords, for example when building
 a worklist about "flaky CI" or looking for duplicates of a bug. Code and diffs
 are never embedded.
 
-To enable local search, open **Settings → Search by meaning**, click
-**Turn on**, then **Restart now**. You can also run
-`kenn-forge embeddings local` and restart Forge. The built-in model is Granite
-30M; Intel Macs use Nomic through Ollama. Forge downloads missing shared assets
-once you approve.
-If the local model later goes missing, the same panel offers **Turn on**
-again. Run the command again if you want to switch from automatic discovery
-or a configured endpoint to the built-in server; a configured endpoint takes
-precedence over `local_embeddings = "builtin"`.
-An existing stock local Nomic configuration moves to Granite on the next start
-and rebuilds its index. Set `[embeddings] base_url` to keep using another server.
+To enable local search, open **Settings → Search by meaning** and click
+**Turn on**, or run `kenn-forge embeddings local`. Forge downloads the model if
+needed, then restarts itself to apply the change. Workspaces stay active.
+The built-in model is Granite 30M; Intel Macs use Nomic through Ollama. Run the
+command again if you want to switch from automatic discovery or a configured
+endpoint to the built-in server, or to Ollama on an Intel Mac. A configured
+endpoint takes precedence over `local_embeddings = "builtin"`.
 
-To turn search by meaning off, click **Turn off** in the same panel, then
-**Restart now**. Forge saves `search_by_meaning_off = true` and stays off on
+If the local model can't start, Meaning searches in the palette and semantic
+searches by agents return keyword results and say why. On an Intel Mac, start Ollama
+and add the model with `ollama pull nomic-embed-text`.
+
+An existing stock Nomic configuration moves to Granite on the next start and
+rebuilds its index, except on Intel Macs. This includes one whose `base_url` is
+Ollama's default address, `http://127.0.0.1:11434/v1` or
+`http://localhost:11434/v1`. To keep Nomic on Ollama there, change the stock
+configuration, for example by adding `batch_size = 32`. Configurations with
+another address stay as they are.
+
+To turn search by meaning off, click **Turn off** in the same panel. Forge saves
+`search_by_meaning_off = true`, restarts itself, and stays off on
 every later start, even with an `[embeddings]` endpoint, a listed shared server,
 or the shared choice. Other apps' search by meaning, the shared choice, and the
 downloaded model are left as they are. **Turn on** or
@@ -679,7 +686,7 @@ configuration, the Forge that syncs providers embeds through that server at its
 next launch, ahead of the built-in server, and rebuilds its index when the
 model changes. Forge sends `input_type` (`document` or `query`) with each
 request, so the server must accept that field. `kenn-forge embeddings local`
-asks before replacing a listed shared server and rebuilding the index.
+replaces a listed shared server with the local model and rebuilds the index.
 If a new server uses different weights under the same model name and
 dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
 from its data directory, and restart Forge to rebuild it.
@@ -696,6 +703,7 @@ model = "nomic-embed-text"
 dims = 768
 document_prefix = "search_document: "
 query_prefix = "search_query: "
+batch_size = 32 # keeps this setup from moving to the built-in model
 ```
 
 You must set `base_url`, `model`, and `dims` together. When configured through
@@ -716,11 +724,11 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
-`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` requires a
-restart. If you switch a compatible Granite 30M recipe (or a compatible
-non-stock Nomic recipe, or Nomic on an Intel Mac) to the built-in server, Forge
-keeps the existing index; an unchanged stock Nomic recipe on other platforms
-upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
+`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` in `config.toml`
+requires a restart. If you switch a compatible Granite 30M recipe (or a
+compatible non-stock Nomic recipe) to the built-in server, or rerun setup with
+Nomic on an Intel Mac, Forge keeps the existing index; an unchanged stock Nomic
+recipe on other platforms upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
 salt, or prefix rebuilds the index, and searches return partial results while
 the backfill runs. After you first turn on search by meaning, results are also
 incomplete until Forge finishes indexing existing pull requests and issues. The

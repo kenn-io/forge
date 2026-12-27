@@ -583,3 +583,107 @@ func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {
 		})
 	}
 }
+
+// An agent can commit on a branch inside a submodule and reset the submodule
+// back to its recorded commit while sessions are stopping. The checkout looks
+// clean, but removing the worktree would discard the submodule's branch.
+func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		name := "unforced"
+		if force {
+			name = "forced"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			var commit string
+			commitLate := func(context.Context) error {
+				runWorkspaceTestGit(t, subDir, "checkout", "-b", "wip")
+				runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Save submodule on exit")
+				commit = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "HEAD")))
+				runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "update")
+				return nil
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, force, commitLate)
+
+			require.NoError(err)
+			if force {
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], "submodule lib:refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
+			stored, err := manager.Get(t.Context(), ws.ID)
+			require.NoError(err)
+			require.NotNil(stored)
+
+			// Once the commit predates the delete, a confirmed delete goes ahead.
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(ws.WorktreePath)
+		})
+	}
+
+	t.Run("late stash in submodule during shutdown", func(t *testing.T) {
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		var stashSHA string
+		stashLate := func(context.Context) error {
+			require.NoError(os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("late edit\n"), 0o600))
+			runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "stash")
+			stashSHA = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "refs/stash")))
+			return nil
+		}
+
+		dirty, err := manager.Delete(t.Context(), ws.ID, false, stashLate)
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "submodule lib:refs/stash moved to "+stashSHA[:7])
+		require.DirExists(ws.WorktreePath)
+	})
+}
+
+// A leftover per-worktree repository and a clone in the checkout can share a
+// label. With the same branch in both, one entry would hide the other's commit.
+func TestDeleteTellsSubmodulesWithTheSameLabelApart(t *testing.T) {
+	for _, moved := range []string{"leftover", "embedded"} {
+		t.Run(moved, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			leftover := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "--path-format=absolute", "--git-dir")))
+			origin := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "remote", "get-url", "origin")))
+			runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "deinit", "--force", "lib")
+			require.NoError(os.RemoveAll(subDir))
+			runWorkspaceTestGit(t, ws.WorktreePath, "clone", origin, subDir)
+			gitDirs := map[string]string{"leftover": leftover, "embedded": filepath.Join(subDir, ".git")}
+			git := func(gitDir string, args ...string) string {
+				args = append([]string{"--bare", "--git-dir=" + gitDir, "-c", "user.name=Test", "-c", "user.email=test@example.com"}, args...)
+				return strings.TrimSpace(string(runWorkspaceTestGit(t, gitDir, args...)))
+			}
+			for _, gitDir := range gitDirs {
+				git(gitDir, "branch", "wip", "HEAD")
+			}
+
+			var commit string
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+				gitDir := gitDirs[moved]
+				commit = git(gitDir, "commit-tree", "HEAD^{tree}", "-p", "wip", "-m", "late")
+				git(gitDir, "update-ref", "refs/heads/wip", commit)
+				return nil
+			})
+
+			require.NoError(err)
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], "refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
+		})
+	}
+}

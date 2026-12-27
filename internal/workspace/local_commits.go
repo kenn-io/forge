@@ -16,10 +16,10 @@ import (
 
 // LocalOnlyCommits counts the commits that deleting these workspaces would
 // leave unreachable: those held only by the branches and checkouts that delete
-// removes, including checkouts inside the workspaces. A commit shared by several
-// of the workspaces counts once. skipDirty leaves out the workspaces that a
-// delete without force keeps. It changes nothing on disk, and a Git failure is
-// an error, never a zero count.
+// removes, including checkouts inside the workspaces and the submodule
+// repositories they own. A commit shared by several of the workspaces counts
+// once. skipDirty leaves out the workspaces that a delete without force keeps.
+// It changes nothing on disk, and a Git failure is an error, never a zero count.
 func (m *Manager) LocalOnlyCommits(
 	ctx context.Context, ids []string, skipDirty bool,
 ) (int, error) {
@@ -53,6 +53,15 @@ func (m *Manager) LocalOnlyCommits(
 		}
 		for _, sha := range shas {
 			commits[sha] = struct{}{}
+		}
+		for _, ws := range workspaces {
+			subSHAs, err := m.localOnlySubmoduleCommits(ctx, repository, ws)
+			if err != nil {
+				return 0, err
+			}
+			for _, sha := range subSHAs {
+				commits[sha] = struct{}{}
+			}
 		}
 	}
 	return len(commits), nil
@@ -103,6 +112,9 @@ func (m *Manager) keepBranchOnDelete(
 	if err := m.requireNoPausedGitOperation(ctx, repository, ws); err != nil {
 		return false, err
 	}
+	if err := m.requireNoSubmoduleWorkAtRisk(ctx, repository, ws); err != nil {
+		return false, err
+	}
 	// A squash or rebase merge leaves the branch's own commits out of the base,
 	// but the pull request had them.
 	head := m.storedPullHead(ctx, repository, ws)
@@ -135,18 +147,29 @@ func (m *Manager) requireNoPausedGitOperation(ctx context.Context, repository st
 	if registration.GitDir == "" {
 		return nil
 	}
+	op, err := pausedGitOperation(registration.GitDir)
+	if err != nil {
+		return fmt.Errorf("inspect workspace Git directory: %w", err)
+	}
+	if op != "" {
+		return fmt.Errorf("a %s is in progress in this workspace; finish or abort it, then delete again", op)
+	}
+	return nil
+}
+
+func pausedGitOperation(gitDir string) (string, error) {
 	for _, state := range []struct{ file, operation string }{
 		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
 	} {
-		_, err := os.Lstat(filepath.Join(registration.GitDir, state.file))
+		_, err := os.Lstat(filepath.Join(gitDir, state.file))
 		if err == nil {
-			return fmt.Errorf("a %s is in progress in this workspace; finish or abort it, then delete again", state.operation)
+			return state.operation, nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect workspace Git directory: %w", err)
+			return "", err
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // storedPullHead returns the head Forge last stored for the workspace's pull

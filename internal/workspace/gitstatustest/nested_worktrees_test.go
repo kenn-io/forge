@@ -212,6 +212,35 @@ func TestLocalOnlyCommitsCountsCommitInNestedWorktreeBeingDeleted(t *testing.T) 
 	assert.Equal(t, 0, f.count(t, false, ws.ID), "the nested worktree's branch stays")
 }
 
+func TestDeleteProtectsSubmodulesOfNestedWorktrees(t *testing.T) {
+	require := require.New(t)
+	f := newLocalCommitsFixture(t)
+	f.addSubmodule(t, submoduleOrigin(t), "lib")
+	ws := f.workspace(t, "agent")
+	inner := f.nestedWorktree(t, ws, "--detach")
+	initWorkspaceSubmodules(t, inner)
+	sub := filepath.Join(inner, "lib")
+	gitfixture.Run(t, sub, "switch", "-c", "wip")
+	commitFiles(t, sub, "one")
+	gitfixture.Run(t, inner, "submodule", "update")
+	require.Equal(1, f.count(t, false, ws.ID))
+
+	_, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{KeepCommits: true}, nil)
+	require.ErrorContains(err, "submodule "+agentWorktrees+"/inner/lib has 1 unpushed commit")
+	require.DirExists(sub)
+
+	blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+		gitfixture.Run(t, sub, "switch", "wip")
+		commitFiles(t, sub, "late")
+		gitfixture.Run(t, inner, "submodule", "update")
+		return nil
+	})
+	require.NoError(err)
+	require.Len(blockers, 1)
+	require.Contains(blockers[0], "submodule "+agentWorktrees+"/inner/lib:refs/heads/wip moved to ")
+	require.DirExists(sub)
+}
+
 func TestDeleteKeepingCommitsChecksNestedWorktrees(t *testing.T) {
 	for name, tt := range map[string]struct {
 		arrange func(t *testing.T, inner string)

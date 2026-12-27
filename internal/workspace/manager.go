@@ -3836,20 +3836,28 @@ func (m *Manager) removedRefs(ctx context.Context, ws *Workspace, repository str
 // unforcedDeleteBlockers lists what makes a delete without force keep the
 // workspace. Empty means the delete goes ahead.
 func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
+	files, failures := m.uncommittedWork(ctx, ws)
+	return append(files, failures...)
+}
+
+// uncommittedWork lists the uncommitted files in the workspace's checkout and
+// in worktrees inside it, and the checks for them that failed.
+func (m *Manager) uncommittedWork(ctx context.Context, ws *Workspace) (files, failures []string) {
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if ws.ExternalWorktree {
-		return nil
+		return nil, nil
 	}
 	files, err := dirtyFiles(ctx, ws.WorktreePath, true)
 	if err != nil {
 		if m.rexCheckoutRolledBack(ctx, ws) {
-			return nil
+			return nil, nil
 		}
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
-		return []string{fmt.Sprintf("(dirty check failed: %v)", err)}
+		return nil, []string{fmt.Sprintf("(dirty check failed: %v)", err)}
 	}
-	return append(files, nestedWorktreeBlockers(ctx, ws.WorktreePath)...)
+	nested, failures := nestedWorktreeBlockers(ctx, ws.WorktreePath)
+	return append(files, nested...), failures
 }
 
 // RequestRetry prepares an errored workspace for another setup

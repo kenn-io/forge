@@ -33,8 +33,15 @@ func (m *Manager) LocalOnlyCommits(
 		if ws == nil || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
 			continue
 		}
-		if skipDirty && len(m.unforcedDeleteBlockers(ctx, ws)) > 0 {
-			continue
+		if skipDirty {
+			files, failures := m.uncommittedWork(ctx, ws)
+			if len(files) > 0 {
+				continue
+			}
+			// The check can work again by the time of the delete.
+			if len(failures) > 0 {
+				return 0, fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
+			}
 		}
 		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
 		if err != nil {

@@ -61,27 +61,27 @@ func nestedPath(root, path string) (string, bool) {
 	return filepath.ToSlash(name), true
 }
 
-// nestedWorktreeBlockers lists the uncommitted files in worktrees inside root.
+// nestedWorktreeBlockers lists the uncommitted files in worktrees inside root,
+// and the checks for them that failed.
 // The status of root leaves out those in a folder that Git ignores.
-func nestedWorktreeBlockers(ctx context.Context, root string) []string {
+func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failures []string) {
 	nested, err := nestedWorktrees(ctx, root, root)
 	if err != nil {
-		return []string{fmt.Sprintf("(check for worktrees inside the workspace failed: %v)", err)}
+		return nil, []string{fmt.Sprintf("(check for worktrees inside the workspace failed: %v)", err)}
 	}
-	var blockers []string
 	for _, wt := range nested {
 		// Without this file, Git run in the folder answers for root.
 		if _, err := os.Lstat(filepath.Join(wt.Path, ".git")); errors.Is(err, os.ErrNotExist) {
-			blockers = append(blockers, fmt.Sprintf("(%s is a worktree without its .git file, so its changes cannot be checked)", wt.name))
+			failures = append(failures, fmt.Sprintf("(%s is a worktree without its .git file, so its changes cannot be checked)", wt.name))
 			continue
 		}
 		files, err := dirtyFiles(ctx, wt.Path, true)
 		if err != nil {
-			blockers = append(blockers, fmt.Sprintf("(dirty check of %s failed: %v)", wt.name, err))
+			failures = append(failures, fmt.Sprintf("(dirty check of %s failed: %v)", wt.name, err))
 		}
 		for _, file := range files {
 			blockers = append(blockers, wt.name+"/"+file)
 		}
 	}
-	return blockers
+	return blockers, failures
 }

@@ -322,6 +322,20 @@ func TestLocalOnlyCommitsReportsGitFailure(t *testing.T) {
 	require.Error(t, err)
 }
 
+// The delete checks again and goes ahead if that works, so leaving the workspace
+// out here would discard its commits without a warning.
+func TestLocalOnlyCommitsReportsFailedDirtyCheck(t *testing.T) {
+	f := newLocalCommitsFixture(t)
+	ws := f.workspace(t, "agent")
+	commitFiles(t, ws.WorktreePath, "one")
+	index := strings.TrimSpace(string(gitfixture.Run(t, ws.WorktreePath, "rev-parse", "--path-format=absolute", "--git-path", "index")))
+	require.NoError(t, os.WriteFile(index, []byte("broken"), 0o600))
+
+	_, err := f.manager.LocalOnlyCommits(t.Context(), []string{ws.ID}, true)
+
+	require.ErrorContains(t, err, "check workspace agent for uncommitted changes")
+}
+
 // Nobody confirms a deletion that follows a merge against the workspace's
 // commits, so it must leave each of them on a ref or in the pull request head.
 func TestDeleteKeepingCommits(t *testing.T) {

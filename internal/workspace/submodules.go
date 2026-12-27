@@ -118,7 +118,7 @@ func (m *Manager) workspaceSubmodules(
 			return nil, fmt.Errorf("read worktrees of submodule %s: %w", sub.label, err)
 		}
 		if len(worktrees) > 0 {
-			return nil, fmt.Errorf("submodule %s has a worktree of its own, which may hold work that exists nowhere else; remove that worktree, then delete again", sub.label)
+			return nil, fmt.Errorf("submodule %s has a worktree of its own, which may hold work that exists nowhere else; push or save that work, remove the worktree, then delete again", sub.label)
 		}
 	}
 	return subs, nil
@@ -523,23 +523,17 @@ func parseFetchHeadLine(line string) (oid, source string, ok bool) {
 	return oid, source, true
 }
 
+// bareGitRemoteURLs returns the normalized addresses subGitDir's remotes fetch
+// from, after any url.<base>.insteadOf rewrite, as FETCH_HEAD records them.
 func bareGitRemoteURLs(ctx context.Context, subGitDir string) (map[string]struct{}, error) {
-	out, err := worktreegit.Output(
-		ctx, subGitDir, "--bare", "--git-dir="+subGitDir,
-		"config", "--null", "--get-regexp", `^remote\..*\.url$`,
-	)
+	out, err := worktreegit.Output(ctx, subGitDir, "--bare", "--git-dir="+subGitDir, "remote", "-v")
 	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
-			return nil, nil
-		}
 		return nil, err
 	}
 	remotes := map[string]struct{}{}
-	for record := range strings.SplitSeq(string(out), "\x00") {
-		if record == "" {
-			continue
-		}
-		_, rawURL, ok := strings.Cut(record, "\n")
+	for line := range strings.SplitSeq(string(out), "\n") {
+		_, rest, _ := strings.Cut(line, "\t")
+		rawURL, _, ok := strings.Cut(rest, " (fetch)")
 		if !ok {
 			continue
 		}

@@ -635,7 +635,8 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 		require.NoDirExists(ws.WorktreePath)
 	})
 
-	// Git writes the remote's address to FETCH_HEAD without its user or suffix.
+	// Git writes the remote's address to FETCH_HEAD after insteadOf rewrites, and
+	// without its user or suffix.
 	t.Run("commit fetched by ID", func(t *testing.T) {
 		for _, tt := range []struct {
 			remote, fetched string
@@ -644,6 +645,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 			{"https://user:secret@example.com/org/lib.git/", "https://example.com/org/lib", 0},
 			{"git@example.com:org/lib.git", "example.com:org/lib", 0},
 			{"git@example.com:org/lib.git", "example.com:org/other", 1},
+			{"short:org/lib.git", "https://mirror.example.com/org/lib", 0},
 		} {
 			f := newLocalCommitsFixture(t)
 			f.addSubmodule(t, submoduleOrigin(t), "lib")
@@ -652,6 +654,7 @@ func TestLocalOnlyCommitsSubmodules(t *testing.T) {
 			subDir := filepath.Join(ws.WorktreePath, "lib")
 			commitFiles(t, subDir, "pinned")
 			gitfixture.Run(t, subDir, "remote", "set-url", "origin", tt.remote)
+			gitfixture.Run(t, subDir, "config", "url.https://mirror.example.com/.insteadOf", "short:")
 			sha := gitfixture.SHA(t, subDir, "HEAD")
 			fetchHead := strings.TrimSpace(string(gitfixture.Run(t, subDir, "rev-parse", "--path-format=absolute", "--git-path", "FETCH_HEAD")))
 			require.NoError(t, os.WriteFile(fetchHead, []byte(sha+"\t\t'"+sha+"' of "+tt.fetched+"\n"), 0o600))

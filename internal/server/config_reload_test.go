@@ -802,53 +802,99 @@ func TestConfigReload_UpdatesDocFoldersAndRegistry(t *testing.T) {
 
 func TestConfigReloadSerializesDocsFolderMutation(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	initialRoot := t.TempDir()
-	reloadedRoot := t.TempDir()
-	createdRoot := t.TempDir()
-	srv, _, cfgPath, _ := setupTestServerWithConfigContent(
-		t,
-		validReloadConfigWithDocFolder("initial", "Initial", initialRoot),
-		&serverfake.MockGH{},
-	)
-	writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
+	for _, order := range []string{"mutation_first", "reload_first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			require := require.New(t)
+			// The registry resolves symlinks, so use physical paths in the file
+			// too when a refused save leaves its contents unchanged.
+			initialRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			reloadedRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			createdRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("initial", "Initial", initialRoot))
+			cfg, err := config.Load(cfgPath)
+			require.NoError(err)
+			// Start without a config path so the file watcher cannot race the
+			// explicit reloads below, then enable persistence for the requests.
+			srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, "", ServerOptions{HostCheckAllowLoopbackAnyPort: true})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			srv.cfgPath = cfgPath
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
 
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	var mutation *httptest.ResponseRecorder
-	mutationBody := strings.NewReader(fmt.Sprintf(
-		`{"id":"created","name":"Created","path":%q}`,
-		createdRoot,
-	))
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		srv.configreload.HandleConfigFileChanged()
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
-		setAcceptedHostForServerTest(req, srv)
-		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Content-Type", "application/json")
-		mutation = httptest.NewRecorder()
-		srv.ServeHTTP(mutation, req)
-	}()
-	close(start)
-	wg.Wait()
-	require.NotNil(mutation)
-	require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			mutate := func() *httptest.ResponseRecorder {
+				mutationBody := strings.NewReader(fmt.Sprintf(
+					`{"id":"created","name":"Created","path":%q}`,
+					createdRoot,
+				))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
+				setAcceptedHostForServerTest(req, srv)
+				req.RemoteAddr = "127.0.0.1:12345"
+				req.Header.Set("Content-Type", "application/json")
+				mutation := httptest.NewRecorder()
+				srv.ServeHTTP(mutation, req)
+				return mutation
+			}
+			reload := srv.configreload.HandleConfigFileChanged
+			var mutation *httptest.ResponseRecorder
+			switch order {
+			case "mutation_first":
+				mutation = mutate()
+				require.Equal(http.StatusConflict, mutation.Code, mutation.Body.String())
+				reload()
+			case "reload_first":
+				reload()
+				mutation = mutate()
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			case "concurrent":
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-start
+					reload()
+				}()
+				go func() {
+					defer wg.Done()
+					<-start
+					mutation = mutate()
+				}()
+				close(start)
+				wg.Wait()
+			}
+			require.NotNil(mutation)
+			// A save that wins the lock must refuse the unloaded file edits. A reload
+			// that wins the lock makes those edits available to the subsequent save.
+			switch mutation.Code {
+			case http.StatusCreated:
+			case http.StatusConflict:
+				require.Contains(mutation.Body.String(), `"reason":"config_edits_not_loaded"`)
+			default:
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			}
 
-	disk, err := config.Load(cfgPath)
-	require.NoError(err)
-	srv.cfgMu.Lock()
-	inMemory := slices.Clone(srv.cfg.DocFolders)
-	srv.cfgMu.Unlock()
-	registry := srv.docsAPI.Folders()
-	assert.Equal(t, disk.DocFolders, inMemory)
-	assert.Equal(t, disk.DocFolders, registry)
+			disk, err := config.Load(cfgPath)
+			require.NoError(err)
+			srv.cfgMu.Lock()
+			inMemory := slices.Clone(srv.cfg.DocFolders)
+			srv.cfgMu.Unlock()
+			registry := srv.docsAPI.Folders()
+			assert.Equal(t, disk.DocFolders, inMemory)
+			assert.Equal(t, disk.DocFolders, registry)
+			wantIDs := []string{"reloaded"}
+			if mutation.Code == http.StatusCreated {
+				wantIDs = append(wantIDs, "created")
+			}
+			gotIDs := make([]string, 0, len(disk.DocFolders))
+			for _, folder := range disk.DocFolders {
+				gotIDs = append(gotIDs, folder.ID)
+			}
+			assert.ElementsMatch(t, wantIDs, gotIDs)
+		})
+	}
 }
 
 func TestConfigReload_WatcherFiresOnAtomicRename(t *testing.T) {

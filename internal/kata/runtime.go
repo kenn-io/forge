@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/forge/internal/config"
 )
 
 const runtimeSource = "kata runtime dir"
@@ -148,26 +150,12 @@ func localDaemonURL(addr string, interfaceAddrs func() ([]net.Addr, error)) stri
 			return addr
 		}
 		if ip.IsUnspecified() {
-			port := u.Port()
-			u.Host = "[::1]"
-			if ip.To4() != nil {
-				u.Host = "127.0.0.1"
-			}
-			if port != "" {
-				u.Host += ":" + port
-			}
+			host := config.LoopbackHostForBind(u.Hostname())
+			u.Host = strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":")
 			return u.String()
 		}
-		// A private subnet can include other machines. Match only the
-		// exact address assigned to this host before using local auth.
-		addrs, err := interfaceAddrs()
-		if err != nil {
-			return ""
-		}
-		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-				return addr
-			}
+		if config.IsInterfaceIP(ip, interfaceAddrs) {
+			return addr
 		}
 	}
 	return ""

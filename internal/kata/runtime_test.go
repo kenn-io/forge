@@ -159,6 +159,7 @@ func TestDiscoverLocalDaemonURLWildcard(t *testing.T) {
 	for addr, want := range map[string]string{
 		"0.0.0.0:7777":      "http://127.0.0.1:7777",
 		"https://[::]:7777": "https://[::1]:7777",
+		"https://[::]":      "https://[::1]",
 	} {
 		writeRuntimeFile(t, home, RuntimeRecord{PID: os.Getpid(), Address: addr})
 		got := DiscoverLocalDaemonURL()

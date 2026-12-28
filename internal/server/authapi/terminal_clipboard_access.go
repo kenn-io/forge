@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"go.kenn.io/forge/internal/config"
 )
 
 func IsLocalTerminalClipboardRequest(
@@ -41,21 +43,5 @@ func IsLocalTerminalClipboardRequestWithAddrs(
 		return false
 	}
 
-	addrs, err := interfaceAddrs()
-	if err != nil {
-		return false
-	}
-	for _, addr := range addrs {
-		var interfaceIP net.IP
-		switch value := addr.(type) {
-		case *net.IPAddr:
-			interfaceIP = value.IP
-		case *net.IPNet:
-			interfaceIP = value.IP
-		}
-		if interfaceIP != nil && interfaceIP.Equal(clientIP) {
-			return true
-		}
-	}
-	return false
+	return config.IsInterfaceIP(clientIP, interfaceAddrs)
 }

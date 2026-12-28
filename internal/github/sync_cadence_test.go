@@ -36,7 +36,7 @@ func startCadenceSyncer(t *testing.T, listDurations ...time.Duration) (*Syncer, 
 
 func TestScheduledSyncFollowsManualSyncByOneInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		syncer, started := startCadenceSyncer(t, time.Second, time.Second)
+		syncer, started := startCadenceSyncer(t, 0, time.Second)
 		<-started
 		time.Sleep(80 * time.Second)
 		require.True(t, syncer.TriggerRun(t.Context()))

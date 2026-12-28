@@ -385,6 +385,42 @@ func TestArchiveServiceEnsureConfiguredSeedsFreshRepository(t *testing.T) {
 	assert.Equal(db.ArchiveOperatorStateActive, states[0].OperatorState)
 }
 
+// barrierRepositoryReader answers once as many reads wait as the barrier counts.
+type barrierRepositoryReader struct {
+	*archiveServiceProvider
+	barrier *sync.WaitGroup
+}
+
+var _ platform.RepositoryReader = barrierRepositoryReader{}
+
+func (r barrierRepositoryReader) GetRepository(
+	ctx context.Context, ref platform.RepoRef,
+) (platform.Repository, error) {
+	r.barrier.Done()
+	r.barrier.Wait()
+	return r.archiveServiceProvider.GetRepository(ctx, ref)
+}
+
+func TestArchiveServiceEnsureConfiguredOverlapsReadsOfNewRepositories(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	refs := []platform.RepoRef{
+		archiveServiceRef(platform.KindGitHub, "github.test", "first"),
+		archiveServiceRef(platform.KindGitHub, "github.test", "second"),
+	}
+	reader := barrierRepositoryReader{newArchiveServiceProvider(platform.KindGitHub, "github.test"), new(sync.WaitGroup)}
+	reader.barrier.Add(len(refs))
+	registry, err := platform.NewRegistry(reader)
+	require.NoError(t, err)
+	service := newArchiveTestService(t, database, registry, refs, nil, archiveTestTime())
+
+	seeded, err := service.EnsureConfigured(t.Context(), append(refs, refs[0]))
+
+	require.NoError(t, err)
+	assert.Equal(t, refs, seeded)
+	assert.Len(t, reader.lookups, len(refs), "a repeated repository is read once")
+}
+
 func TestArchiveServiceEnsureConfiguredUsesStoredRowForPinnedID(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

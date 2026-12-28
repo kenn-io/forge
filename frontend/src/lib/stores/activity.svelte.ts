@@ -1101,7 +1101,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       const owned = notificationStateOwnership.get(item.id);
       if (owned === undefined) return item;
       if (owned.tick > result.startedAt) return { ...item, item_state: owned.state };
-      notificationStateOwnership.delete(item.id);
       return item;
     });
   }

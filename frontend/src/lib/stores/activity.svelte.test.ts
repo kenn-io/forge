@@ -293,39 +293,56 @@ describe("activity subject paging", () => {
     },
     error: null,
   });
-  it("keeps a notification marked read when a parent refresh omits its thread during expansion", async () => {
-    const pending = Promise.withResolvers<unknown>();
-    const notification = { ...notificationItem("ntf:42", "unread"), item_number: 2, repo };
-    const post = vi.fn(async () => ({ data: { queued: [42], succeeded: [], failed: [] }, error: null }));
-    const get = vi.fn(async (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
-      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
-      const query = options?.params?.query;
-      if (query?.projection === "events") {
-        if (query.before === "page-2") return pending.promise;
-        return {
-          data: { items: [notification], capped: true, event_cursor: "snapshot", next_cursor: "page-2" },
-          error: null,
-        };
+  it.each(["a parent refresh omits its thread", "its thread reloads"])(
+    "keeps a notification marked read when %s during expansion",
+    async (scenario) => {
+      const reloadThread = scenario === "its thread reloads";
+      const pending = Promise.withResolvers<unknown>();
+      const notification = { ...notificationItem("ntf:42", "unread"), item_number: 2, repo };
+      const post = vi.fn(async () => ({ data: { queued: [42], succeeded: [], failed: [] }, error: null }));
+      const get = vi.fn(async (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
+        if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+        if (path === "/activity/thread-events") {
+          return {
+            data: { items: [{ ...notification, item_state: "read", body_preview: "reloaded" }], capped: false },
+            error: null,
+          };
+        }
+        const query = options?.params?.query;
+        if (query?.projection === "events") {
+          if (query.before === "page-2") return pending.promise;
+          return {
+            data: { items: [notification], capped: true, event_cursor: "snapshot", next_cursor: "page-2" },
+            error: null,
+          };
+        }
+        return subjectPage(reloadThread ? [2] : [1], "older", { event_cursor: "snapshot" });
+      });
+      const store = createActivityStore({ client: { GET: get, POST: post } as unknown as GeneratedClient });
+      store.hydrateDefaults(settings(true));
+      store.loadActivity();
+      await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+      store.expandAllThreads();
+      await vi.waitFor(() => expect(store.getActivityItems()[0]?.item_state).toBe("unread"));
+
+      store.markNotificationSeen(store.getActivityItems()[0]!);
+      await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+      if (reloadThread) {
+        const key = "github|github.com|id|1007:pr:2";
+        store.toggleThreadItem(key);
+        store.toggleThreadItem(key);
+        await vi.waitFor(() => expect(store.getActivityItems()[0]?.body_preview).toBe("reloaded"));
+      } else {
+        await reconcile(store, "refresh capped parents during expansion").exit;
       }
-      return subjectPage([1], "older", { event_cursor: "snapshot" });
-    });
-    const store = createActivityStore({ client: { GET: get, POST: post } as unknown as GeneratedClient });
-    store.hydrateDefaults(settings(true));
-    store.loadActivity();
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-    store.expandAllThreads();
-    await vi.waitFor(() => expect(store.getActivityItems()[0]?.item_state).toBe("unread"));
+      expect(store.getActivityItems()[0]?.item_state).toBe("read");
+      expect(store.isActivityLoading()).toBe(true);
 
-    store.markNotificationSeen(store.getActivityItems()[0]!);
-    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
-    await reconcile(store, "refresh capped parents during expansion").exit;
-    expect(store.getActivityItems()[0]?.item_state).toBe("read");
-    expect(store.isActivityLoading()).toBe(true);
-
-    pending.resolve({ data: { items: [], capped: false, event_cursor: "snapshot" }, error: null });
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-    expect(store.getActivityItems()[0]?.item_state).toBe("read");
-  });
+      pending.resolve({ data: { items: [], capped: false, event_cursor: "snapshot" }, error: null });
+      await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+      expect(store.getActivityItems()[0]?.item_state).toBe("read");
+    },
+  );
 
   it("clears off-page discussion when a filtered refresh has no events", async () => {
     const pending = Promise.withResolvers<unknown>();

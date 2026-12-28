@@ -300,6 +300,16 @@ func TestFederationSpokeRenewalAfterSleep(t *testing.T) {
 		assert.Equal(t, time.Minute, time.Since(start))
 
 		start = time.Now()
+		wallNow := func() time.Time {
+			if time.Since(start) >= time.Minute {
+				return time.Now().Add(-25 * time.Hour)
+			}
+			return time.Now()
+		}
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, wallNow))
+		assert.Equal(t, spokeActivationRenewalInterval, time.Since(start))
+
+		start = time.Now()
 		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, time.Now))
 		assert.Equal(t, spokeActivationRenewalInterval, time.Since(start))
 	})

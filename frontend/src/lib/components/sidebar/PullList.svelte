@@ -415,7 +415,7 @@
   // Menu actions change items on the provider; the open PR reloads too, in
   // case it was one of them.
   function reloadAfterItemAction(): void {
-    pulls.loadPulls();
+    pulls.loadPulls(undefined, { fresh: true });
     const sel = pulls.getSelectedPR();
     if (sel) {
       detail.refreshDetailOnly(sel.owner, sel.name, sel.number, {

@@ -1037,6 +1037,25 @@ for (const list of focusListKinds) {
   }) => {
     const recorded = await mockQuickActions(page);
     await mockFocusList(page, recorded);
+    let holdReturnListRead = false;
+    const returnReadStarted = Promise.withResolvers<void>();
+    const releaseReturnRead = Promise.withResolvers<void>();
+    await page.route(`**${list.api}**`, async (route) => {
+      const url = new URL(route.request().url());
+      if (
+        !holdReturnListRead ||
+        route.request().method() !== "GET" ||
+        url.pathname !== list.api ||
+        url.searchParams.has("repo")
+      ) {
+        await route.fallback();
+        return;
+      }
+      holdReturnListRead = false;
+      returnReadStarted.resolve();
+      await releaseReturnRead.promise;
+      await route.fallback().catch(() => {});
+    });
     const held = Promise.withResolvers<void>();
     await page.route(`**${list.mutationPath.replace("POST ", "")}`, async (route) => {
       await held.promise;
@@ -1048,29 +1067,39 @@ for (const list of focusListKinds) {
       if (request.method() === "GET" && url.pathname === list.api) listQueries.push(url.searchParams);
     });
 
-    await page.goto(list.listPage);
-    const rows = page.locator(list.row);
-    await expect(rows).toHaveCount(2);
-    // Open the focus list for one repository in-app, so Back returns to the list page.
-    await page.evaluate((path) => {
-      history.pushState(null, "", path);
-      dispatchEvent(new PopStateEvent("popstate"));
-    }, `${list.focusPage}?repo=acme/widgets`);
-    await expect.poll(() => listQueries.some((query) => query.get("repo") === "acme/widgets")).toBe(true);
+    try {
+      await page.goto(list.listPage);
+      const rows = page.locator(list.row);
+      await expect(rows).toHaveCount(2);
+      // Open the focus list for one repository in-app, so Back returns to the list page.
+      await page.evaluate((path) => {
+        history.pushState(null, "", path);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, `${list.focusPage}?repo=acme/widgets`);
+      await expect.poll(() => listQueries.some((query) => query.get("repo") === "acme/widgets")).toBe(true);
 
-    await rows.filter({ hasText: list.target.title }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: /^Close/ }).click();
-    await page.goBack();
-    await expect(page).toHaveURL(new RegExp(`${list.listPage}$`));
-    await expect(rows).toHaveCount(2);
+      await rows.filter({ hasText: list.target.title }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Close/ }).click();
+      holdReturnListRead = true;
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`${list.listPage}$`));
+      await expect(rows).toHaveCount(2);
+      // Hold the list page's initial read in flight while the mutation finishes
+      // so the post-action reload must replace an overlapping pre-mutation read.
+      await returnReadStarted.promise;
+      await expect.poll(() => listQueries.at(-1)?.get("repo")).toBeNull();
 
-    const before = listQueries.length;
-    held.resolve();
-    await expect(page.locator(".kit-flash-stack")).toContainText(list.closedFlash);
-    await expect.poll(() => listQueries.length).toBeGreaterThan(before);
-    // The reload keeps the list page's own query instead of the focus list's repository.
-    expect(listQueries.slice(before).map((query) => query.get("repo"))).not.toContain("acme/widgets");
-    await expect(rows).toHaveCount(1);
+      const before = listQueries.length;
+      held.resolve();
+      await expect(page.locator(".kit-flash-stack")).toContainText(list.closedFlash);
+      await expect.poll(() => listQueries.length).toBeGreaterThan(before);
+      // The reload keeps the list page's own query instead of the focus list's repository.
+      expect(listQueries.slice(before).map((query) => query.get("repo"))).not.toContain("acme/widgets");
+      await expect(rows).toHaveCount(1);
+    } finally {
+      releaseReturnRead.resolve();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
   });
 
   test(`a focus list action on ${list.kind} clears an earlier load error once the list reloads`, async ({ page }) => {

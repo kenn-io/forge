@@ -5,7 +5,7 @@ import { TransientTransportError, type ApiProblemError } from "../api/effect-err
 import { GeneratedApi } from "../api/generated-api.js";
 import type { Issue, IssueDetail } from "../api/types.js";
 import { makeLatestCommandByKey } from "../effect/latest-command-by-key.js";
-import { makeLatestSharedRead } from "../effect/latest-shared-read.js";
+import { makeLatestSharedRead, type LatestSharedReadOptions } from "../effect/latest-shared-read.js";
 import { MutationNeedsReview, type ProviderMutationFailure } from "./ordered-mutations.js";
 
 export type IssueDetailSyncMode = boolean | "background";
@@ -21,6 +21,7 @@ interface IssuesWorkflowShape {
   readonly list: (
     key: string,
     read: Effect.Effect<Issue[], ApiProblemError | TransientTransportError, GeneratedApi>,
+    options?: LatestSharedReadOptions,
   ) => Effect.Effect<Issue[], ApiProblemError | TransientTransportError>;
   readonly reconcile: <E, R, ProjectError, ProjectRequirements>(
     read: Effect.Effect<readonly Issue[], E, R>,
@@ -81,10 +82,15 @@ export const IssuesWorkflowLive = Layer.effect(IssuesWorkflow)(
       (failure) => failure instanceof MutationNeedsReview,
     );
 
-    function list(key: string, read: Effect.Effect<Issue[], ApiProblemError | TransientTransportError, GeneratedApi>) {
+    function list(
+      key: string,
+      read: Effect.Effect<Issue[], ApiProblemError | TransientTransportError, GeneratedApi>,
+      options?: LatestSharedReadOptions,
+    ) {
       return listReads.read(
         key,
         projection.withPermit(Ref.update(listGeneration, (generation) => generation + 1)).pipe(Effect.andThen(read)),
+        options,
       );
     }
 

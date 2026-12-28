@@ -303,7 +303,7 @@
   // Menu actions change items on the provider; the open issue reloads too,
   // in case it was one of them.
   function reloadAfterItemAction(): void {
-    issues.loadIssues();
+    issues.loadIssues(undefined, { fresh: true });
     runtime.runCommand(issues.refreshActiveIssueDetailEffect(), {
       operation: "refresh issue detail after list action",
       safeContext: {},

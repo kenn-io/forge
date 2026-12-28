@@ -955,6 +955,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     failedThreadKeys = new Set();
     threadLoadError = null;
     bulkRequestToken = undefined;
+    bulkError = null;
   }
 
   const authorLabel = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
@@ -1206,7 +1207,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     projectedChildInvalidationGeneration = childProjectionInvalidationGeneration;
     loading = false;
     loadError = null;
-    bulkError = null;
     if (params.projection === "collapsed" && activityPageLimit === undefined) {
       for (const subject of itemActivity) {
         const key = stableParentKey(subject);
@@ -1375,6 +1375,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     }
     if (noMatchingEvents) {
       bulkRequestToken = undefined;
+      bulkError = null;
       restartBulkActivity = false;
     }
     loading = bulkRequestToken !== undefined;
@@ -1725,6 +1726,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       bulkRequestToken === requestToken;
     loading = true;
     loadError = null;
+    bulkError = null;
     const program = Effect.gen(function* () {
       let before = "";
       const pageResults: OwnedActivityResponse[] = [];
@@ -1738,7 +1740,6 @@ export function createActivityStore(opts: ActivityStoreOptions) {
           ...replacement,
         ];
         reconcileItemsWithParentSubjects(itemActivity);
-        if (complete) bulkError = null;
       }
       while (true) {
         const params = { ...baseParams, ...(before !== "" ? { before } : {}) };

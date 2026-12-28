@@ -3749,9 +3749,53 @@ describe("activity store collapse state", () => {
 
     unavailable = false;
     store.loadActivity();
+    expect(store.getActivityError()).toBeNull();
     await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
     expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id, second.id]);
     expect(store.getActivityError()).toBeNull();
+  });
+
+  it("clears the expansion error when a refresh finds no matching events", async () => {
+    let empty = false;
+    const get = vi.fn(async (path: string, options?: { params?: { query?: { projection?: string } } }) => {
+      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+      if (options?.params?.query?.projection === "events") {
+        return {
+          error: {
+            code: "serviceUnavailable",
+            detail: "history unavailable",
+            title: "Unavailable",
+            type: "about:blank",
+          },
+          response: new Response(null, { status: 503 }),
+        };
+      }
+      return {
+        data: {
+          items: [],
+          item_activity: empty ? [] : [itemActivity(1)],
+          workspace_activity: [],
+          capped: false,
+          event_cursor: empty ? "" : "snapshot",
+        },
+        error: null,
+      };
+    });
+    const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    store.hydrateDefaults(settings(true));
+    store.loadActivity();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+    store.expandAllThreads();
+    await vi.waitFor(() => expect(store.getActivityError()).toBe("history unavailable"));
+
+    empty = true;
+    await runtime!.runCommand(store.reconcileActivityEffect(), {
+      operation: "refresh after last matching parent disappears",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(store.getItemActivity()).toEqual([]);
+    expect(store.getActivityLoadError()).toBeNull();
   });
 
   it("atomically replaces edited and deleted events after a failed bulk retry", async () => {
@@ -3811,6 +3855,7 @@ describe("activity store collapse state", () => {
     expect(store.getActivityItems().map((item) => item.id)).toEqual([staleEditedEvent.id, staleDeletedEvent.id]);
 
     store.expandAllThreads();
+    expect(store.getActivityError()).toBeNull();
     await vi.waitFor(() => expect(bulkReads).toBe(3));
     await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
     expect(store.getActivityItems().map((item) => [item.id, item.body_preview])).toEqual([

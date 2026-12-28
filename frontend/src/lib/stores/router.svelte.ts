@@ -8,7 +8,7 @@ import {
   type RoutedItemRef,
   type WorklistItemSelection,
 } from "../routes.js";
-import { canonicalProvider } from "../api/provider-routes.js";
+import { canonicalProvider, providerDefaultHost } from "../api/provider-routes.js";
 
 export type RepoRef = RepositoryRouteRef;
 export type NumberedItemRef = NumberedRouteItemRef;
@@ -115,17 +115,6 @@ function currentLocationPath(): string {
   return window.location.pathname + window.location.search + window.location.hash;
 }
 
-const defaultPlatformHosts: Record<string, string> = {
-  github: "github.com",
-  gitlab: "gitlab.com",
-  forgejo: "codeberg.org",
-  gitea: "gitea.com",
-};
-
-function defaultPlatformHost(provider: string): string | undefined {
-  return defaultPlatformHosts[canonicalProvider(provider)];
-}
-
 function decodeRouteSegment(segment: string): string | undefined {
   try {
     return decodeURIComponent(segment);
@@ -158,7 +147,7 @@ function parseProviderNumberedPath(
   const number = parseInt(numberText, 10);
   if (!Number.isFinite(number) || number <= 0) return undefined;
 
-  const resolvedPlatformHost = platformHost ?? defaultPlatformHost(provider);
+  const resolvedPlatformHost = platformHost ?? providerDefaultHost(provider);
   const ref: NumberedItemRef = {
     provider,
     owner,
@@ -339,7 +328,7 @@ function parseRoutePage(fullPath: string): RoutePage {
     const repoPath = emptyToNull(sp.get("repo_path"))?.replace(/^\/+|\/+$/g, "");
     const repo = repoPath ? splitRepoPath(repoPath) : undefined;
     if (!provider || !repoPath || !repo) return { page: "repos" };
-    const platformHost = emptyToNull(sp.get("platform_host")) ?? defaultPlatformHost(provider);
+    const platformHost = emptyToNull(sp.get("platform_host")) ?? providerDefaultHost(provider);
     const refType = parseRepoBrowserRefType(sp.get("ref_type"));
     const refName = emptyToNull(sp.get("ref_name"));
     const refSHA = emptyToNull(sp.get("ref_sha"));

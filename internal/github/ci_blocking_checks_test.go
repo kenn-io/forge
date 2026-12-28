@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -735,6 +737,33 @@ func TestUnreadChecksOnANewHeadStayDueUntilSettled(t *testing.T) {
 			assert.Equal(1, f.reads)
 		})
 	}
+}
+
+// The failed check read ends the refresh early, which must not hide that the diff
+// failed too: the page explains a missing diff from this error.
+func TestADiffFailureIsReportedWhenChecksCannotBeRead(t *testing.T) {
+	mock := &mockClient{
+		singlePR: buildOpenPRWithSHA(1, time.Date(2026, 4, 28, 13, 0, 0, 0, time.UTC), "new-head"),
+		listCheckRunsForRefFn: func(context.Context, string, string, string) ([]*gh.CheckRun, error) {
+			return nil, errors.New("synthetic failure")
+		},
+	}
+	d := openTestDB(t)
+	repo := RepoRef{
+		Owner: "owner", Name: "repo", PlatformHost: "github.com",
+		CloneURL: filepath.Join(t.TempDir(), "missing.git"),
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": mock}, d, gitclone.New(t.TempDir(), nil),
+		[]RepoRef{repo}, time.Minute, nil, nil)
+
+	err := syncer.SyncMR(t.Context(), "owner", "repo", 1)
+
+	_, diffFailed := errors.AsType[*DiffSyncError](err)
+	assert.True(t, diffFailed, "got %v", err)
+	mr, err := d.GetMergeRequest(t.Context(), "github", "github.com", "owner", "repo", 1)
+	require.NoError(t, err)
+	assert.Nil(t, mr.CIObservedAt)
+	assert.Nil(t, mr.DetailFetchedAt, "the checks stay due for another try")
 }
 
 // Rules say nothing about a pull request that closed before they were read, but

@@ -173,7 +173,7 @@ func TestStackMembersReportUnreadChecksAsPending(t *testing.T) {
 	unread := insertTestMRWithBranches(t, d, repoID, 1, "feature/a", "main", "open")
 	noChecks := insertTestMRWithBranches(t, d, repoID, 2, "feature/b", "feature/a", "open")
 	readAt := time.Now().UTC()
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 2, "", "", "[]", false, &readAt, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 2, "", nil, storeCI("", "[]", false, &readAt)))
 	stackID, err := d.UpsertStack(ctx, repoID, 1, "feature", false)
 	require.NoError(err)
 	require.NoError(d.ReplaceStackMembers(ctx, stackID, []StackMember{

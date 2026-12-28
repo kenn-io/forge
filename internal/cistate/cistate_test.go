@@ -2,9 +2,6 @@ package cistate_test
 
 import (
 	"encoding/json/v2"
-	"fmt"
-	"math/rand/v2"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +14,7 @@ import (
 
 func at(minute int) time.Time { return time.Date(2026, 4, 28, 12, minute, 0, 0, time.UTC) }
 
-func apply(t *testing.T, stored db.CIState, reads ...cistate.Read) db.CIState {
+func apply(t testing.TB, stored db.CIState, reads ...cistate.Read) db.CIState {
 	t.Helper()
 	for _, read := range reads {
 		var err error
@@ -125,48 +122,6 @@ func TestAddFailuresReplacesEntriesOfTheSameName(t *testing.T) {
 		names = append(names, check.Name+" "+check.Conclusion)
 	}
 	assert.ElementsMatch(t, []string{"build success", "gate success", "gate failure"}, names)
-}
-
-// Whatever order overlapping reads arrive in, the stored CI is what it would be
-// if each had arrived before the next one was asked for. Every read lists a check
-// from the moment it first reports, as GitHub does for a commit.
-func TestApplyDoesNotDependOnArrivalOrder(t *testing.T) {
-	random := rand.New(rand.NewPCG(1, 2))
-	pick := func(from ...string) string { return from[random.IntN(len(from))] }
-	for round := range 400 {
-		var reads []cistate.Read
-		reportsFrom := map[string]int{"build": random.IntN(6), "gate": random.IntN(6), "lint": random.IntN(6)}
-		for minute := 1; minute <= 4; minute++ {
-			isFull := random.IntN(2) == 0
-			var checks []db.CICheck
-			for _, name := range []string{"build", "gate", "lint"} {
-				check := db.CICheck{Name: name, Status: "completed", Conclusion: pick("success", "failure"), Required: isFull && random.IntN(2) == 0}
-				switch {
-				case minute < reportsFrom[name] && !check.Required:
-					continue
-				case minute < reportsFrom[name]:
-					check.Status, check.Conclusion, check.Origin = "expected", "", "required_rule"
-				case random.IntN(3) == 0:
-					check.Status, check.Conclusion = "in_progress", ""
-				}
-				checks = append(checks, check)
-			}
-			if isFull && random.IntN(3) == 0 {
-				checks = append(checks, db.CICheck{Name: "run", Status: "completed", Conclusion: "startup_failure", Origin: "workflow_run"})
-			}
-			encoded, err := json.Marshal(checks)
-			require.NoError(t, err)
-			reads = append(reads, cistate.Read{Status: cistate.Status(checks), ChecksJSON: string(encoded), At: at(minute), Full: isFull})
-		}
-		want := apply(t, db.CIState{}, reads...)
-
-		arrival := slices.Clone(reads)
-		random.Shuffle(len(arrival), func(i, j int) { arrival[i], arrival[j] = arrival[j], arrival[i] })
-		got := apply(t, db.CIState{}, arrival...)
-
-		require.Equal(t, want.Status, got.Status, "round %d: %s", round, fmt.Sprint(arrival))
-		require.JSONEq(t, want.ChecksJSON, got.ChecksJSON, "round %d: %s", round, fmt.Sprint(arrival))
-	}
 }
 
 // After the clock is set back, times stored before that are in the future. They

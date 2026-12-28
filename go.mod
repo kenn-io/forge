@@ -46,7 +46,7 @@ require (
 	gitlab.com/gitlab-org/api/client-go/v3 v3.40.2
 	go.kenn.io/kata v0.28.0
 	go.kenn.io/kit v0.74.0
-	go.kenn.io/kwt v0.11.1
+	go.kenn.io/kwt v0.12.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0

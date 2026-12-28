@@ -1,6 +1,10 @@
+[tools]
+# Run the real fj credential test on Linux x64. Install fj from conda-forge
+# so CI doesn't depend on Codeberg release downloads.
+"conda:forgejo-cli" = { version = "0.6.0", os = ["linux/x64"] }
+
 # The Codex integration tests run the real CLIs. Pin them here, never in
 # mise.toml: agents launched in a checkout resolve their binary through it,
 # so a checkout's pin would silently downgrade the user's Codex agent.
-[tools]
 "npm:@agentclientprotocol/codex-acp" = "2.5.0"
 "npm:@openai/codex" = "0.166.0"

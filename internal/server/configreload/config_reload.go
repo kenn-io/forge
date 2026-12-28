@@ -96,7 +96,7 @@ type StartupConfigSnapshot struct {
 	TailscaleServe  config.TailscaleServeAPI
 
 	// Embeddings builds the semantic index's encoder and resolves its API
-	// key once at startup, unless search by meaning is off.
+	// key each time the index opens.
 	Embeddings         embedconfig.Embedder
 	LocalEmbeddings    string
 	SearchByMeaningOff bool
@@ -434,6 +434,11 @@ func (s *StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, 
 		s.providerHostBinding(platformName, host),
 		candidate.providerHostBinding(platformName, host),
 	)
+}
+
+// AdoptEmbeddings records the settings applied to the running index.
+func (s *StartupConfigSnapshot) AdoptEmbeddings(cfg *config.Config) {
+	s.Embeddings, s.LocalEmbeddings, s.SearchByMeaningOff = cfg.Embeddings, cfg.LocalEmbeddings, cfg.SearchByMeaningOff
 }
 
 // AdoptProviderHost updates the startup binding for a host started at runtime.

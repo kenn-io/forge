@@ -726,7 +726,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	var profilerSrv *profiler.Server
 	var profilerAddr string
 	var backgroundLoops *backgroundLoopHandle
-	var semanticIndexer *semantic.Indexer
+	var semanticSearch *semantic.Live
 	defer func() {
 		// Decide before the shutdown below cancels ctx itself.
 		runErr = startupStopResult(ctx, runErr)
@@ -795,8 +795,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 				},
 				CloseDatabase: func() error {
 					var err error
-					if semanticIndexer != nil {
-						err = semanticIndexer.Close()
+					if semanticSearch != nil {
+						err = semanticSearch.Close()
 					}
 					if database == nil {
 						return err
@@ -1028,12 +1028,13 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	var searchByMeaning *server.SearchByMeaningOptions
 	if syncer != nil {
 		deps := defaultLocalEmbeddingDeps()
-		var selection server.SearchByMeaningSelection
-		semanticIndexer, selection, err = openSemanticSearch(ctx, cfg, database, deps)
+		searchByMeaning = searchByMeaningOptions(database, deps, embedlocal.Inspect)
+		index, selection, err := searchByMeaning.Open(ctx, cfg)
 		if err != nil {
 			slog.Warn("semantic search disabled", "err", err)
 		}
-		searchByMeaning = searchByMeaningOptions(selection, deps, embedlocal.Inspect)
+		searchByMeaning.Selection = selection
+		semanticSearch = semantic.NewLive(ctx, index, err != nil)
 	}
 
 	var devboxConnections *devbox.Connections
@@ -1070,7 +1071,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 			Telemetry:                       telemetryReporter,
 			TokenSources:                    tokenSources,
 			Archive:                         archiveService,
-			SemanticSearch:                  semanticIndexer,
+			SemanticSearch:                  semanticSearch,
 			SearchByMeaning:                 searchByMeaning,
 			DetachRuntimeSessionsForRestart: detachRuntimeSessionsForRestart(cfg.ExecutionWorker.Enabled),
 		},
@@ -1105,14 +1106,9 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 		syncer.SetOnSyncCompleted(func(results []ghclient.RepoSyncResult) {
 			syncCompleted(results)
 			lineKinds.Wake()
-			if semanticIndexer != nil {
-				semanticIndexer.Wake()
-			}
+			semanticSearch.Wake()
 		})
 		backgroundLoops.start(lineKinds.Run)
-		if semanticIndexer != nil {
-			backgroundLoops.start(semanticIndexer.Run)
-		}
 		if !opts.DisableSync && len(cfg.Relays) > 0 {
 			client := relayHTTPClient()
 			relayOptions := make([]ghclient.RelayOptions, len(cfg.Relays))

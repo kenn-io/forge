@@ -52,8 +52,6 @@ export interface BulkAddReposResult {
   /** Provider-resolved repositories, including those already configured. */
   resolved: AddedRepo[];
   roborev: RoborevSettingsResponse;
-  /** Whether a search by meaning change waits for a restart. */
-  search_by_meaning_restart_required?: boolean;
   sync: SyncSettingsResponse;
   terminal: Terminal;
   workspaces: WorkspaceSettingsResponse;

@@ -1808,9 +1808,6 @@ components:
           type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
-        search_by_meaning_restart_required:
-          description: Whether a search by meaning change waits for a restart.
-          type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
         terminal:
@@ -10723,7 +10720,7 @@ components:
           format: int64
           type: integer
         error:
-          description: Why setup, restart, or search by meaning is unavailable.
+          description: Why setup failed or search by meaning is unavailable.
           type: string
         model:
           description: Model used for search by meaning when on.
@@ -10735,11 +10732,10 @@ components:
           description: Whether Turn on can download the unavailable model again.
           type: boolean
         state:
-          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
+          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
           enum:
             - hub
             - downloading
-            - restart
             - failed
             - unavailable
             - "on"
@@ -11062,9 +11058,6 @@ components:
           type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
-        search_by_meaning_restart_required:
-          description: Whether a search by meaning change waits for a restart.
-          type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
         terminal:

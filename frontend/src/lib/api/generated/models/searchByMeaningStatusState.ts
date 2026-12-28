@@ -3,14 +3,13 @@
  */
 
 /**
- * Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+ * Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
  */
 export type SearchByMeaningStatusState = (typeof SearchByMeaningStatusState)[keyof typeof SearchByMeaningStatusState];
 
 export const SearchByMeaningStatusState = {
   hub: "hub",
   downloading: "downloading",
-  restart: "restart",
   failed: "failed",
   unavailable: "unavailable",
   on: "on",

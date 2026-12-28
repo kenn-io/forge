@@ -510,7 +510,8 @@ func (item ItemIdentity) routeInput() *repoNumberInput {
 func (s *Handler) listPullsByMeaning(
 	ctx context.Context, input *listPullsInput, items []db.RepoItemNumber,
 ) (*listPullsOutput, error) {
-	if err := httpapi.SemanticSearchAvailable(input.Q, s.semantic != nil); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input
@@ -519,7 +520,7 @@ func (s *Handler) listPullsByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	ranked, err := semantic.Rank(ctx, s.semantic, input.Q, "pr", output.Body,
+	ranked, err := semantic.Rank(ctx, index, input.Q, "pr", output.Body,
 		func(row MergeRequestResponse) db.RepoItemNumber {
 			return db.RepoItemNumber{RepoID: row.RepoID, Number: row.Number}
 		}, input.Offset, input.Limit)

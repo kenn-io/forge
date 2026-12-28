@@ -81,7 +81,6 @@
     SEARCH_BY_MEANING_SETTINGS,
     semanticFailureMessage,
     semanticQueryFor,
-    semanticSearchOff,
     writeSearchMode,
     type PaletteSearchMode,
     type SemanticMatches,
@@ -122,7 +121,7 @@
 
   type SemanticSearchResult =
     | ({ ok: true } & SemanticMatches)
-    | { ok: false; error: string; off: boolean };
+    | { ok: false; error: string };
 
   type ItemSearchResult =
     | ({ ok: true } & PaletteItemMatches)
@@ -563,7 +562,7 @@
         safeContext: { queryLength: semantic.query.length, scope: semantic.scope },
         onFailure: (failure) => {
           preserveHighlightAround(() => {
-            semanticResult = { ok: false, error: semanticFailureMessage(failure), off: semanticSearchOff(failure) };
+            semanticResult = { ok: false, error: semanticFailureMessage(failure) };
           });
         },
       },
@@ -878,6 +877,7 @@
   const flatResults = $derived(sectionModel.flat);
 
   const semanticNotice = $derived(semanticResult?.ok ? semanticResult.notice : undefined);
+  const searchByMeaningOff = $derived(semanticResult?.ok === true && semanticResult.off === true);
   const keywordOutcome = $derived.by(() => {
     if (shownPulls.length > 0 || shownIssues.length > 0) return "Showing keyword results.";
     const items = parsed.scope === "pr" ? "pull requests" : parsed.scope === "issue" ? "issues" : "pull requests or issues";
@@ -1340,7 +1340,14 @@
         {:else}
           {#if semanticNotice}
             <div class="palette-group">
-              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticNotice} {keywordOutcome}</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap" class:palette-row-stacked={searchByMeaningOff}>
+                {#if searchByMeaningOff}
+                  <SearchByMeaningHint labels={{ turnOn: "Set up" }} onturnon={openSearchByMeaningSettings} />
+                  <span>{keywordOutcome}</span>
+                {:else}
+                  {semanticNotice} {keywordOutcome}
+                {/if}
+              </div>
             </div>
           {/if}
           {#each sections as section (section.id)}
@@ -1471,13 +1478,7 @@
           {:else if semanticResult?.ok === false}
             <div class="palette-group">
               <div class="palette-group-header"><span>Pull requests and issues</span></div>
-              {#if semanticResult.off}
-                <div class="palette-row palette-row-disabled">
-                  <SearchByMeaningHint labels={{ turnOn: "Set up" }} onturnon={openSearchByMeaningSettings} />
-                </div>
-              {:else}
-                <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
-              {/if}
+              <div class="palette-row palette-row-disabled palette-row-wrap">{semanticResult.error}</div>
             </div>
           {/if}
 
@@ -1626,6 +1627,15 @@
     font-size: var(--font-size-md);
     text-align: left;
     cursor: pointer;
+  }
+
+  /* The Set up hint ends without punctuation, so the outcome starts its own line. */
+  .palette-row-stacked {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--space-1);
+    font-size: var(--font-size-sm);
   }
 
   .palette-row:hover,

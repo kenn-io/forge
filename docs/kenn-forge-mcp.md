@@ -279,7 +279,7 @@ activity, use `kenn_forge_search_items`. Candidate output defaults to 25 items
 and never exceeds 100. With `semantic: true`, it ranks items by how closely
 their titles, descriptions, and comments match the query instead of matching
 its text; this requires [semantic search](configuration.md#semantic-search)
-to be configured. If the local model can't start, the tool
+to be on. If it's off or can't start, the tool
 returns keyword results with a `keyword_results` hint that says why. `kenn_forge_search_items`,
 `kenn_forge_find_review_candidates`, `kenn_forge_list_pull_contexts`, and
 `kenn_forge_get_item_context` include each item's linked workspace and its

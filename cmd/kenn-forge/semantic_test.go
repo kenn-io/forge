@@ -98,14 +98,14 @@ func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
 		},
 	}
 	inspected := false
-	options := searchByMeaningOptions(selection, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+	options := searchByMeaningOptions(nil, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
 		inspected = true
 		assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
 		return embedlocal.Status{}, nil
 	})
-	_, err := options.Inspect(t.Context(), false)
+	_, err := options.Inspect(t.Context(), selection)
 	require.NoError(t, err)
-	_, err = options.Install(t.Context(), false, nil, nil)
+	_, err = options.Install(t.Context(), selection, nil, nil)
 	require.NoError(t, err)
 	assert.True(t, inspected)
 	assert.True(t, installed)

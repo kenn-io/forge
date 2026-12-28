@@ -328,6 +328,8 @@ describe("app store composition", () => {
     await vi.waitFor(() => expect(posts).toBe(2));
     saved = { ...initial, detail_fetched_at: "2026-03-30T14:01:00Z" };
     await vi.advanceTimersByTimeAsync(1_500);
+    expect(stores.detail.isDetailLoading()).toBe(false);
+    expect(stores.detail.isDetailSyncing()).toBe(true);
     saved = {
       ...initial,
       detail_fetched_at: "2026-03-30T14:02:00Z",
@@ -335,6 +337,8 @@ describe("app store composition", () => {
     };
     manual.resolve(Response.json(saved));
     await vi.advanceTimersByTimeAsync(11_000);
+    expect(stores.detail.isDetailSyncing()).toBe(false);
+    expect(stores.detail.isDetailLoading()).toBe(false);
     expect(stores.detail.getDetail()?.events?.[0]?.Body).toBe("New comment");
     stores.detail.stopDetailPolling();
   });

@@ -256,7 +256,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
   let detailEnvelopeTick = $state(0);
   const acknowledgedMembership = createAcknowledgedProjections();
   let loading = $state(false);
-  let syncing = $state(false);
+  // Each read creates its own ref, even for the same pull. Only its owner can clear the indicator.
+  let syncing = $state.raw<DetailRequestRef | null>(null);
   let storeError = $state<string | null>(null);
   // The read error naming an untracked repository; any later error replaces it.
   let notTracked: { error: string | null; key: string } | null = null;
@@ -338,7 +339,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   }
 
   function isDetailSyncing(): boolean {
-    return syncing;
+    return syncing !== null;
   }
 
   function getDetailError(): string | null {
@@ -1216,7 +1217,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     detail = null;
     detailCacheTick = 0;
     loading = false;
-    syncing = false;
+    syncing = null;
     storeError = null;
     detailLoaded = false;
     discussionLoaded = false;
@@ -1320,7 +1321,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     // still on screen so the page shows loading instead.
     if (isDetailNotTracked() && !isDetailShowingRef(requestRef)) detail = null;
     loading = true;
-    syncing = false;
+    syncing = null;
     storeError = null;
     if (!isDetailShowingRef(requestRef)) detailLoaded = false;
     const envelopeTick = nextWorkspaceLifecycleTick();
@@ -1429,7 +1430,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   ): Effect.Effect<void, ApiProblemError | TransientTransportError, GeneratedApi | ProviderMutations> {
     return Effect.suspend(() => {
       const ref = detailRequestRef(owner, name, number, identity);
-      if (gen === syncGeneration) syncing = true;
+      if (gen === syncGeneration) syncing = ref;
       return executeGeneratedApiRequest("POST asynchronous pull request synchronization", (client, signal) =>
         providerUsesHostRoute(ref)
           ? client.PullRequestsService.enqueuePrSyncOnHost(
@@ -1441,7 +1442,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
         Effect.andThen(refreshAfterBackgroundDetailSyncEffect(owner, name, number, gen, previousFetchedAt, ref)),
         Effect.ensuring(
           Effect.sync(() => {
-            if (gen === syncGeneration) syncing = false;
+            if (syncing === ref) syncing = null;
             syncDep?.refreshSyncStatus?.();
           }),
         ),
@@ -1654,7 +1655,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       const startedReadSequence = detailRequestSequence;
       const envelopeTick = nextWorkspaceLifecycleTick();
       const isCurrent = () => expectedGeneration === syncGeneration && activeSelectionKey === key;
-      if (isCurrent()) syncing = true;
+      if (isCurrent()) syncing = ref;
       return executeGeneratedApiRequest("POST synchronize pull request detail", (client, signal) =>
         providerUsesHostRoute(ref)
           ? client.PullRequestsService.syncPullOnHost(
@@ -1713,7 +1714,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
         ),
         Effect.ensuring(
           Effect.sync(() => {
-            if (expectedGeneration === syncGeneration) syncing = false;
+            if (syncing === ref) syncing = null;
             syncDep?.refreshSyncStatus?.();
           }),
         ),
@@ -1771,7 +1772,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     const key = prKey(ref);
     const gen = syncGeneration;
     const envelopeTick = nextWorkspaceLifecycleTick();
-    if (gen === syncGeneration) syncing = true;
+    if (gen === syncGeneration) syncing = ref;
     const request = executeGeneratedApiRequest("POST refresh pull request CI checks", (client, signal) =>
       providerUsesHostRoute(ref)
         ? client.PullRequestsService.refreshPullCiOnHost(
@@ -1806,7 +1807,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       Effect.ensuring(
         Effect.gen(function* () {
           yield* Effect.sync(() => {
-            if (gen === syncGeneration) syncing = false;
+            if (syncing === ref) syncing = null;
             syncDep?.refreshSyncStatus?.();
           });
           yield* invokeMutationCallback(callbacks.onSettled);
@@ -2628,7 +2629,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
       const gen = yield* Effect.sync(() => {
         mutationSettled = true;
         if (!isDetailShowingRef(ref)) return undefined;
-        syncing = false;
+        syncing = null;
         return ++syncGeneration;
       });
       yield* invokeMutationCallback(callbacks.onSuccess);

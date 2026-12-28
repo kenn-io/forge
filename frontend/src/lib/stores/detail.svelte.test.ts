@@ -1577,10 +1577,40 @@ describe("createDetailStore", () => {
     store.stopDetailPolling();
   });
 
+  it("finishes loading when sync completes during the opening pull read", async () => {
+    const opening = deferred<{ data: PullDetail }>();
+    const get = vi
+      .fn()
+      .mockReturnValueOnce(opening.promise)
+      .mockResolvedValue({ data: pullDetail("cached-head") });
+    const post = vi.fn().mockResolvedValue({ data: pullDetail("fresh-head") });
+    let notifySyncComplete: (() => void) | undefined;
+    const store = createDetailStore({
+      client: mockClient({ GET: get, POST: post }),
+      sync: {
+        subscribeSyncComplete: (callback) => {
+          notifySyncComplete = callback;
+          return vi.fn();
+        },
+      },
+    });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widget" };
+    store.loadDetail("acme", "widget", 7, { ...ref, sync: "background" });
+    store.startDetailPolling("acme", "widget", 7, ref);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+    notifySyncComplete?.();
+    await vi.waitFor(() => expect(store.getDetail()?.platform_head_sha).toBe("fresh-head"));
+    opening.resolve({ data: pullDetail("older-head") });
+    await vi.waitFor(() => expect(store.isDetailLoading()).toBe(false));
+    expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+    store.stopDetailPolling();
+  });
+
   it("refreshes without reading cached detail when sync finishes during an explicit detail sync", async () => {
     const syncResponse = Promise.withResolvers<{ data: PullDetail; error: undefined }>();
+    const later = Promise.withResolvers<{ data: PullDetail; error: undefined }>();
     const get = vi.fn().mockResolvedValue({ data: pullDetail("cached-head"), error: undefined });
-    const post = vi.fn(() => syncResponse.promise);
+    const post = vi.fn().mockReturnValueOnce(syncResponse.promise).mockReturnValueOnce(later.promise);
     let notifySyncComplete: (() => void) | undefined;
     const store = createDetailStore({
       client: mockClient({ GET: get, POST: post }),
@@ -1610,6 +1640,10 @@ describe("createDetailStore", () => {
     syncResponse.resolve({ data: pullDetail("fresh-head"), error: undefined });
     await expect(syncing).resolves.toBe(true);
     expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+    expect(store.isDetailSyncing()).toBe(true);
+    later.resolve({ data: pullDetail("later-head"), error: undefined });
+    await vi.waitFor(() => expect(store.isDetailSyncing()).toBe(false));
+    expect(store.getDetail()?.platform_head_sha).toBe("later-head");
     store.stopDetailPolling();
   });
 

@@ -407,3 +407,28 @@ func TestSyncAddedReposAfterDrains(t *testing.T) {
 	release()
 	workers.Wait()
 }
+
+func TestSyncListsBulkAdditionBeforeDownloads(t *testing.T) {
+	f := newFirstSyncFixture(t, 4, 1)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	hold, started, release := holdFirstSync(t)
+	f.provider.beforeList = func(name string) {
+		if name == repos[0].Name {
+			hold()
+		}
+	}
+	unblock := sync.OnceFunc(func() { close(f.routes.release) })
+	t.Cleanup(unblock)
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, started)
+	f.syncer.SetRepos(repos)
+	_, accepted := f.syncer.TriggerRunWithPriority(t.Context(), repos[1:])
+	require.True(t, accepted)
+	awaitFirstSync(t, f.routes.started)
+	assert.Equal(t, []string{"", "", ""}, f.mergeBases(t), "all added lists are visible before the first download finishes")
+	unblock()
+	release()
+	f.syncer.wg.Wait()
+	assert.Equal(t, []string{f.base, f.base, f.base, f.base}, f.mergeBases(t))
+}

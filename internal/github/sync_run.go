@@ -437,62 +437,86 @@ func knownToPass(repo RepoRef, known []RepoRef) bool {
 	})
 }
 
+// Queue the list phase before the full reads, as in the main pass. A zero
+// total keeps the batch out of the main pass's progress.
+func addedRepoWork(repos []RepoRef, limit int, hooks *sync.WaitGroup) (<-chan repoWork, *runState) {
+	state := &runState{
+		results: make([]RepoSyncResult, len(repos)), repoHooks: hooks, skipBackoff: true,
+		completed: new(atomic.Int32), canceled: new(atomic.Bool), errMu: new(sync.Mutex),
+		lastErr: new(string), lastErrorCode: new(SyncErrorCode),
+		lastErrorCeilingKey: new(string), lastErrorCeilingResetAt: new(string),
+	}
+	work := make(chan repoWork, 2*len(repos))
+	items := make([]repoWork, len(repos))
+	for i, repo := range repos {
+		state.results[i] = repoResult(repo)
+		items[i] = repoWork{index: i, repo: repo}
+		if len(repos) > limit {
+			items[i].first = newFirstSync()
+			start := items[i]
+			start.start = true
+			work <- start
+		}
+	}
+	for _, item := range items {
+		work <- item
+	}
+	close(work)
+	return work, state
+}
+
 // Keep accepting additions while earlier reads hold up the follow-up, even
 // after the main workers and drains finish.
 func (s *Syncer) syncAddedRepos(ctx context.Context, known []RepoRef, hooks *sync.WaitGroup, drained <-chan struct{}) {
+	limit := max(int(s.parallelism.Load()), 1)
 	var reads errgroup.Group
-	reads.SetLimit(max(int(s.parallelism.Load()), 1))
-	defer func() { _ = reads.Wait() }()
-	var active atomic.Int32
-	idle := make(chan struct{}, 1)
+	reads.SetLimit(limit)
+	var batches sync.WaitGroup
+	defer batches.Wait()
+	done := make(chan struct{})
+	active := 0
 scan:
 	for {
+		var added []RepoRef
 		for _, repo := range excludeArchivedRepos(s.TrackedRepos()) {
 			if knownToPass(repo, known) {
 				continue
 			}
 			known = append(known, repo)
-			if ctx.Err() != nil {
-				return
+			bucket, err := s.bucketKeyForRepo(repo, false)
+			if err == nil && s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+				added = append(added, repo)
 			}
-			active.Add(1)
-			reads.Go(func() error {
-				defer func() {
-					if active.Add(-1) == 0 {
-						select {
-						case idle <- struct{}{}:
-						default:
-						}
-					}
-				}()
-				// Go may have waited for a free slot.
-				if ctx.Err() != nil {
+		}
+		if len(added) > 0 {
+			work, state := addedRepoWork(added, limit, hooks)
+			var workers sync.WaitGroup
+			for range min(limit, len(added)) {
+				workers.Add(1)
+				reads.Go(func() error {
+					defer workers.Done()
+					s.runWorker(ctx, work, state)
 					return nil
+				})
+			}
+			active++
+			batches.Go(func() {
+				workers.Wait()
+				state.firstSyncs.Wait()
+				select {
+				case done <- struct{}{}:
+				case <-ctx.Done():
 				}
-				bucket, err := s.bucketKeyForRepo(repo, false)
-				if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
-					return nil
-				}
-				// A zero total keeps this read out of the pass's progress.
-				state := &runState{
-					results: []RepoSyncResult{repoResult(repo)}, repoHooks: hooks, skipBackoff: true,
-					completed: new(atomic.Int32), canceled: new(atomic.Bool), errMu: new(sync.Mutex),
-					lastErr: new(string), lastErrorCode: new(SyncErrorCode),
-					lastErrorCeilingKey: new(string), lastErrorCeilingResetAt: new(string),
-				}
-				if s.admitRepo(ctx, repo, 0, state) {
-					s.syncAdmittedRepo(ctx, repoWork{repo: repo}, state)
-				}
-				return nil
 			})
 		}
-		for drained != nil || active.Load() != 0 {
+		for drained != nil || active > 0 {
 			select {
 			case <-ctx.Done():
 				return
 			case <-drained:
 				drained = nil
-			case <-idle:
+			case <-done:
+				active--
 			case <-s.reposAddedCh:
 				continue scan
 			}
@@ -690,10 +714,9 @@ func repoResult(r RepoRef) RepoSyncResult {
 // RunOnce performs a single sync pass across all configured repos.
 // If a sync is already in progress it returns immediately (single-flight).
 //
-// Repos are synced in parallel using a bounded worker pool sized by
-// SetParallelism (default defaultParallelism). The bound keeps the
-// per-host GitHub rate limit and abuse-detection thresholds happy
-// while still capturing most of the wall-clock win on network I/O.
+// SetParallelism limits the main workers and the added repository workers
+// separately. Together they can read up to twice that many repositories
+// at once (eight by default).
 func (s *Syncer) RunOnce(ctx context.Context) {
 	if !s.AutomaticSyncEnabled() {
 		return

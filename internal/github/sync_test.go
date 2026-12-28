@@ -6520,48 +6520,39 @@ func TestIndexUpsertMergeRequestRetriesMissingDiffWithoutSavingParent(t *testing
 	assert.Equal(base, got.MergeBaseSHA)
 }
 
-func TestIndexUpsertMergeRequestUpdatesKnownMergeableState(t *testing.T) {
-	assert := assert.New(t)
+func indexGitHubListUpdate(t *testing.T, prepare func(*db.MergeRequest, *platform.MergeRequest)) *db.MergeRequest {
+	t.Helper()
 	require := require.New(t)
 	ctx := t.Context()
 	d := openTestDB(t)
-
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
 	require.NoError(err)
-
-	baseMR := platform.MergeRequest{
-		PlatformID:     1001,
-		Number:         1,
-		URL:            "https://github.com/owner/repo/pull/1",
-		Title:          "Conflicted PR",
-		State:          "open",
-		HeadBranch:     "feature",
-		BaseBranch:     "main",
-		HeadSHA:        "abc123",
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		LastActivityAt: now,
+	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	listed := platform.MergeRequest{
+		PlatformID: 1001, Number: 1, URL: "https://github.com/owner/repo/pull/1",
+		Title: "Feature", State: "open", HeadBranch: "feature", BaseBranch: "main",
+		HeadSHA: "same-head", CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 	}
-	_, err = d.UpsertMergeRequest(ctx, platformdb.DBMergeRequest(repoID, baseMR))
+	prior := platformdb.DBMergeRequest(repoID, listed)
+	prepare(prior, &listed)
+	_, err = d.UpsertMergeRequest(ctx, prior)
 	require.NoError(err)
 
 	syncer := NewSyncer(nil, d, nil, nil, time.Minute, nil, testBudget(500))
-	incoming := baseMR
-	incoming.MergeableState = "dirty"
-	err = syncer.indexUpsertMergeRequest(
-		ctx,
-		RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"},
-		repoID,
-		incoming,
-		time.Time{}, false,
-	)
-	require.NoError(err)
-
-	stored, err := d.GetMergeRequest(ctx, "github", "github.com", "owner", "repo", 1)
+	t.Cleanup(syncer.Stop)
+	require.NoError(syncer.indexUpsertMergeRequest(ctx, repo, repoID, listed, time.Time{}, false))
+	stored, err := d.GetMergeRequest(ctx, "github", repo.PlatformHost, repo.Owner, repo.Name, listed.Number)
 	require.NoError(err)
 	require.NotNil(stored)
-	assert.Equal("dirty", stored.MergeableState)
+	return stored
+}
+
+func TestIndexUpsertMergeRequestUpdatesKnownMergeableState(t *testing.T) {
+	stored := indexGitHubListUpdate(t, func(_ *db.MergeRequest, listed *platform.MergeRequest) {
+		listed.MergeableState = "dirty"
+	})
+	assert.Equal(t, "dirty", stored.MergeableState)
 }
 
 func TestIndexUpsertMergeRequestUpdatesKnownDiffMetricsAcrossSyncs(t *testing.T) {
@@ -6635,115 +6626,23 @@ func TestIndexUpsertMergeRequestUpdatesKnownDiffMetricsAcrossSyncs(t *testing.T)
 }
 
 func TestIndexUpsertMergeRequestPreservesCachedCIForSameHead(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-
-	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
-	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
-	require.NoError(err)
-
-	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
-		RepoID:          repoID,
-		PlatformID:      1001,
-		Number:          1,
-		URL:             "https://github.com/owner/repo/pull/1",
-		Title:           "Cached CI PR",
-		State:           "open",
-		HeadBranch:      "feature",
-		BaseBranch:      "main",
-		PlatformHeadSHA: "same-head",
-		CIStatus:        "failure",
-		CIChecksJSON:    `[{"name":"build","status":"completed","conclusion":"failure"}]`,
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		LastActivityAt:  now,
+	stored := indexGitHubListUpdate(t, func(prior *db.MergeRequest, listed *platform.MergeRequest) {
+		prior.CIStatus = "failure"
+		prior.CIChecksJSON = `[{"name":"build","status":"completed","conclusion":"failure"}]`
+		listed.UpdatedAt = prior.UpdatedAt.Add(time.Minute)
+		listed.LastActivityAt = listed.UpdatedAt
 	})
-	require.NoError(err)
-
-	syncer := NewSyncer(nil, d, nil, nil, time.Minute, nil, testBudget(500))
-	err = syncer.indexUpsertMergeRequest(
-		ctx,
-		RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"},
-		repoID,
-		platform.MergeRequest{
-			PlatformID:     1001,
-			Number:         1,
-			URL:            "https://github.com/owner/repo/pull/1",
-			Title:          "Cached CI PR",
-			State:          "open",
-			HeadBranch:     "feature",
-			BaseBranch:     "main",
-			HeadSHA:        "same-head",
-			CreatedAt:      now,
-			UpdatedAt:      now.Add(time.Minute),
-			LastActivityAt: now.Add(time.Minute),
-		},
-		time.Time{}, false,
-	)
-	require.NoError(err)
-
-	stored, err := d.GetMergeRequest(ctx, "github", "github.com", "owner", "repo", 1)
-	require.NoError(err)
-	require.NotNil(stored)
-	assert.Equal("failure", stored.CIStatus)
-	assert.Contains(stored.CIChecksJSON, "build")
+	assert.Equal(t, "failure", stored.CIStatus)
+	assert.Contains(t, stored.CIChecksJSON, "build")
 }
 
 func TestIndexUpsertMergeRequestPreservesReviewDecisionWhenOmitted(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-
-	now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
-	repoID, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "repo"))
-	require.NoError(err)
-
-	_, err = d.UpsertMergeRequest(ctx, &db.MergeRequest{
-		RepoID:          repoID,
-		PlatformID:      1001,
-		Number:          1,
-		URL:             "https://github.com/owner/repo/pull/1",
-		Title:           "Approved PR",
-		State:           "open",
-		HeadBranch:      "feature",
-		BaseBranch:      "main",
-		PlatformHeadSHA: "same-head",
-		ReviewDecision:  "APPROVED",
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		LastActivityAt:  now,
+	stored := indexGitHubListUpdate(t, func(prior *db.MergeRequest, listed *platform.MergeRequest) {
+		prior.ReviewDecision = "APPROVED"
+		listed.UpdatedAt = prior.UpdatedAt.Add(time.Minute)
+		listed.LastActivityAt = listed.UpdatedAt
 	})
-	require.NoError(err)
-
-	syncer := NewSyncer(nil, d, nil, nil, time.Minute, nil, testBudget(500))
-	err = syncer.indexUpsertMergeRequest(
-		ctx,
-		RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"},
-		repoID,
-		platform.MergeRequest{
-			PlatformID:     1001,
-			Number:         1,
-			URL:            "https://github.com/owner/repo/pull/1",
-			Title:          "Approved PR",
-			State:          "open",
-			HeadBranch:     "feature",
-			BaseBranch:     "main",
-			HeadSHA:        "same-head",
-			CreatedAt:      now,
-			UpdatedAt:      now.Add(time.Minute),
-			LastActivityAt: now.Add(time.Minute),
-		},
-		time.Time{}, false,
-	)
-	require.NoError(err)
-
-	stored, err := d.GetMergeRequest(ctx, "github", "github.com", "owner", "repo", 1)
-	require.NoError(err)
-	require.NotNil(stored)
-	assert.Equal("APPROVED", stored.ReviewDecision)
+	assert.Equal(t, "APPROVED", stored.ReviewDecision)
 }
 
 func TestIndexUpsertMergeRequestReclassifiesWorkspaceHeadRepoOnForkRetarget(t *testing.T) {

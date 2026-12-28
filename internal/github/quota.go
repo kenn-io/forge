@@ -271,7 +271,6 @@ func (r *QuotaRegistry) observeHeadersLocked(
 	pool.Resource = key.resource
 	pool.Requests++
 	if rate, ok := rateFromQuotaHeaders(header); ok {
-		delete(r.unobservedSinceObs, key)
 		now := r.now().UTC()
 		reset := rate.Reset.UTC()
 		// Responses complete out of order, so a header issued earlier can
@@ -282,6 +281,9 @@ func (r *QuotaRegistry) observeHeadersLocked(
 		// reconcile the count in both directions.
 		switch placeQuotaReading(pool, rate, now) {
 		case quotaReadingSameWindow:
+			if rate.Remaining <= pool.Remaining {
+				delete(r.unobservedSinceObs, key)
+			}
 			if rate.Remaining < pool.Remaining {
 				delta := pool.Remaining - rate.Remaining
 				// Only an isolated request's Remaining drop reflects a single
@@ -299,13 +301,16 @@ func (r *QuotaRegistry) observeHeadersLocked(
 			pool.AttemptCost = 1
 			fallthrough
 		case quotaReadingTighterWindow:
+			delete(r.unobservedSinceObs, key)
 			pool.Limit = rate.Limit
 			pool.Remaining = rate.Remaining
 			pool.ResetAt = reset
 			pool.UpdatedAt = now
 			pool.Known = true
 		case quotaReadingIgnored:
-			// Drop the observation, but the request itself still happened.
+			// Drop the observation without clearing unobservedSinceObs: a
+			// roomier window's reading does not account for prior headerless
+			// spend against the followed window.
 		}
 	} else {
 		r.unobservedSinceObs[key]++
@@ -346,7 +351,7 @@ func (r *QuotaRegistry) UpdateSnapshot(
 	}
 	switch placement {
 	case quotaReadingSameWindow:
-		delete(r.unconfirmed, quotaReservationKey{quotaKey: key, resetAt: pool.ResetAt.UTC()})
+		r.clearUnconfirmedWindowLocked(key, pool.ResetAt)
 		delete(r.unobservedSinceObs, key)
 	case quotaReadingFreshWindow:
 		r.clearEndedReservationsLocked(key, now)
@@ -354,9 +359,13 @@ func (r *QuotaRegistry) UpdateSnapshot(
 		pool.AttemptCost = 1
 		pool.ResetAt = reset
 	case quotaReadingTighterWindow:
+		r.clearUnconfirmedWindowLocked(key, reset)
 		delete(r.unobservedSinceObs, key)
 		pool.ResetAt = reset
 	case quotaReadingIgnored:
+		if known && reset.After(now) {
+			r.clearUnconfirmedWindowLocked(key, reset)
+		}
 		r.mu.Unlock()
 		return
 	}
@@ -693,6 +702,17 @@ func (r *QuotaRegistry) moveArchiveReservationToUnconfirmed(reservation quotaRes
 	defer r.mu.Unlock()
 	r.releaseArchiveReservationLocked(reservation)
 	r.unconfirmed[reservation.key] += reservation.cost
+}
+
+func (r *QuotaRegistry) clearUnconfirmedWindowLocked(key quotaKey, reset time.Time) {
+	if reset.IsZero() {
+		return
+	}
+	for resKey := range r.unconfirmed {
+		if resKey.quotaKey == key && compareQuotaWindow(reset, resKey.resetAt) == 0 {
+			delete(r.unconfirmed, resKey)
+		}
+	}
 }
 
 func (r *QuotaRegistry) consumeUnconfirmedLocked(key quotaKey, resetAt time.Time, delta int) {

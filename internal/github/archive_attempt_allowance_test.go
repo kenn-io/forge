@@ -944,3 +944,219 @@ func TestConcurrentTrafficDoesNotInflateAttemptCostOrArchiveAllowance(t *testing
 	}
 	require.ErrorIs(err, platform.ErrArchiveAttemptBudget)
 }
+
+// An ignored reading from a roomier rate-limit window must release its own
+// reservation, while keeping unobservedSinceObs intact so the next isolated
+// request on the followed window does not attribute the earlier headerless
+// spend to AttemptCost or the request's allowance.
+func TestIgnoredRoomierHeaderDoesNotClearUnobservedSpendHistory(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 7, 28, 18, 30, 0, 0, time.UTC)
+	followedReset := now.Add(20 * time.Minute)
+	roomierReset := now.Add(45 * time.Minute)
+	registry := ghclient.NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	identity := ghclient.IdentityKey{Host: "github.com", Principal: "installation:7"}
+	resources := []ghclient.QuotaResource{ghclient.QuotaResourceREST, ghclient.QuotaResourceGraphQL}
+	for _, resource := range resources {
+		registry.UpdateSnapshot(identity, resource, ghclient.Rate{
+			Limit: 5000, Remaining: 4000, Reset: followedReset,
+		})
+	}
+
+	var step atomic.Int32
+	base := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch step.Add(1) {
+		case 1:
+			// Headerless response spends 1 unseen unit on followedReset.
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     http.Header{},
+				Request:    req,
+			}, nil
+		case 2:
+			// Ignored roomier window response: must release its own reservation
+			// without clearing pending unobserved spend on followedReset.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("{}")),
+				Header:     quotaTestHeaders(5000, 4500, roomierReset),
+				Request:    req,
+			}, nil
+		case 3:
+			// Followed window drops by 2 (step 1 + step 3).
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("{}")),
+				Header:     quotaTestHeaders(5000, 3998, followedReset),
+				Request:    req,
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("{}")),
+				Header:     quotaTestHeaders(5000, 3997, followedReset),
+				Request:    req,
+			}, nil
+		}
+	})
+	transport := ghclient.WrapQuotaTransportForTest(
+		ghclient.WrapSyncBudgetTransport(base, ghclient.NewSyncBudget(100000)), registry, identity, ghclient.QuotaResourceREST,
+	)
+	doReq := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := transport.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+
+	// Step 1: headerless failure records 1 unconfirmed reservation.
+	ctx1 := ghclient.WithArchiveProviderAttemptAllowance(
+		ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+	)
+	require.NoError(doReq(ctx1))
+	pool, ok := registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(1, pool.Reserved)
+
+	// Step 2: ignored roomier-window header releases its own reservation while
+	// keeping step 1's unconfirmed reservation and unobserved spend history.
+	ctx2 := ghclient.WithArchiveProviderAttemptAllowance(
+		ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+	)
+	require.NoError(doReq(ctx2))
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(4000, pool.Remaining)
+	assert.Equal(1, pool.Reserved)
+
+	// Step 3: isolated request with allowance=2 sees a 2-point drop (step 1 +
+	// step 3), must not inflate AttemptCost, and must leave 1 unit of allowance
+	// for step 4.
+	ctx3 := ghclient.WithArchiveProviderAttemptAllowance(
+		ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+	)
+	require.NoError(doReq(ctx3))
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3998, pool.Remaining)
+	assert.Equal(0, pool.Reserved)
+	assert.Equal(1, pool.AttemptCost)
+
+	// Step 4 succeeds on the remaining 1 unit of ctx3's allowance.
+	require.NoError(doReq(ctx3))
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3997, pool.Remaining)
+	assert.Equal(1, pool.AttemptCost)
+}
+
+// When a pool switches to a tighter window after headerless attempts on the
+// original window, a subsequent /rate_limit snapshot for the original roomier
+// window is ignored for pool.Remaining, but must still reconcile completed
+// unconfirmed reservations for that window while preserving in-flight ones.
+func TestIgnoredSnapshotReconcilesUnconfirmedReservationsForItsWindow(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 7, 28, 18, 30, 0, 0, time.UTC)
+	windowA := now.Add(20 * time.Minute)
+	windowB := now.Add(45 * time.Minute)
+	registry := ghclient.NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	identity := ghclient.IdentityKey{Host: "github.com", Principal: "installation:7"}
+	resources := []ghclient.QuotaResource{ghclient.QuotaResourceREST, ghclient.QuotaResourceGraphQL}
+	for _, resource := range resources {
+		registry.UpdateSnapshot(identity, resource, ghclient.Rate{
+			Limit: 5000, Remaining: 4000, Reset: windowA,
+		})
+	}
+
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	var step atomic.Int32
+	base := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch step.Add(1) {
+		case 1:
+			// Completed headerless request on windowA -> unconfirmed = 1.
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     http.Header{},
+				Request:    req,
+			}, nil
+		default:
+			// In-flight request reserved against windowA.
+			close(inFlightStarted)
+			<-releaseInFlight
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("{}")),
+				Header:     quotaTestHeaders(5000, 3998, windowA),
+				Request:    req,
+			}, nil
+		}
+	})
+	transport := ghclient.WrapQuotaTransportForTest(
+		ghclient.WrapSyncBudgetTransport(base, ghclient.NewSyncBudget(100000)), registry, identity, ghclient.QuotaResourceREST,
+	)
+	doArchive := func() error {
+		ctx := ghclient.WithArchiveProviderAttemptAllowance(
+			ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := transport.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+
+	// Step 1: unconfirmed reservation on windowA.
+	require.NoError(doArchive())
+	// Step 2: hold a second archive attempt in flight on windowA.
+	errCh := make(chan error, 1)
+	go func() { errCh <- doArchive() }()
+	<-inFlightStarted
+
+	// Step 3: pool switches to tighter windowB (3500 < 4000). Both windowA
+	// reservations (1 unconfirmed + 1 in-flight) still count.
+	registry.ObserveHeaders(identity, ghclient.QuotaResourceREST, quotaTestHeaders(5000, 3500, windowB))
+	pool, ok := registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3500, pool.Remaining)
+	assert.True(pool.ResetAt.Equal(windowB))
+	assert.Equal(2, pool.Reserved)
+
+	// Step 4: roomier snapshot for windowA is ignored for pool.Remaining,
+	// yet clears completed unconfirmed spend for windowA while keeping the
+	// in-flight reservation intact.
+	registry.UpdateSnapshot(identity, ghclient.QuotaResourceREST, ghclient.Rate{
+		Limit: 5000, Remaining: 3999, Reset: windowA,
+	})
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3500, pool.Remaining, "roomier snapshot must not raise tracked Remaining")
+	assert.True(pool.ResetAt.Equal(windowB))
+	assert.Equal(1, pool.Reserved, "completed unconfirmed spend for windowA must clear while in-flight stays")
+
+	close(releaseInFlight)
+	require.NoError(<-errCh)
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3500, pool.Remaining)
+	assert.Equal(0, pool.Reserved)
+}

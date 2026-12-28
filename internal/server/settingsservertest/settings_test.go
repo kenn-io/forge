@@ -1296,8 +1296,26 @@ name = "*"
 		"archived repos stay tracked as archive-only")
 }
 
-func TestRefreshGlobDuringSyncReadsOnlyNewRepositories(t *testing.T) {
+func TestAddDuringSyncReadsOnlyNewRepositories(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
+	repo := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "added"}
+	for _, tc := range []struct {
+		name, configured, path string
+		body                   any
+		status                 int
+	}{
+		{"refresh glob", "*", "/api/v1/repo/gh/acme/*/refresh", nil, http.StatusOK},
+		{"single add", "existing", "/api/v1/repos", repo, http.StatusCreated},
+		{"bulk add", "existing", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{repo}}, http.StatusCreated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAddDuringSync(t, tc.configured, tc.path, tc.body, tc.status)
+		})
+	}
+}
+
+func checkAddDuringSync(t *testing.T, configured, path string, body any, status int) {
+	t.Helper()
 	require := require.New(t)
 	var expanded atomic.Bool
 	mock := &serverfake.MockGH{}
@@ -1326,23 +1344,23 @@ func TestRefreshGlobDuringSyncReadsOnlyNewRepositories(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		} else {
+		} else if name == "added" {
 			added.Add(1)
 		}
 		return nil, nil
 	}
-	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, fmt.Sprintf(`
 [[repos]]
 owner = "acme"
-name = "*"
-`, mock)
+name = %q
+`, configured), mock)
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
 	require.True(syncer.TriggerRun(t.Context()))
 	require.Eventually(func() bool { return existing.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
 	expanded.Store(true)
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repo/gh/acme/*/refresh", nil)
-	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	rr := testutil.DoJSON(t, srv, http.MethodPost, path, body)
+	require.Equal(status, rr.Code, rr.Body.String())
 	require.Eventually(func() bool { return added.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
 	unblock()
 	require.Eventually(func() bool { return !syncer.Status().Running }, 10*time.Second, 10*time.Millisecond)

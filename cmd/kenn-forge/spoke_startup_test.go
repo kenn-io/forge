@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -283,6 +284,25 @@ func TestFederationSpokeStartupDoesNotUseLeaseAfterHubRejectsEnrollment(t *testi
 	assert.True(principal.Has(federationauth.ScopeEnrollmentActivate))
 	assert.False(principal.Has(federationauth.ScopeWorkspaceWrite))
 	assert.False(principal.Has(federationauth.ScopeTerminalAttach))
+}
+
+func TestFederationSpokeRenewalAfterSleep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		now := func() time.Time {
+			if time.Since(start) >= time.Minute {
+				return time.Now().UTC().Add(25 * time.Hour)
+			}
+			return time.Now()
+		}
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, now))
+		assert.Equal(t, time.Minute, time.Since(start))
+
+		start = time.Now()
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, time.Now))
+		assert.Equal(t, spokeActivationRenewalInterval, time.Since(start))
+	})
 }
 
 func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {

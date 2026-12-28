@@ -40,7 +40,7 @@
     }
   });
   const labels = $derived({
-    name: status?.state === "on" && status.model ? `Model: ${status.model}` : "Status",
+    name: "Status",
     download: "Downloads {size} once, shared with other apps that search by meaning",
     meanwhile: "",
     // A model Forge already has can be another server's, so don't say where it is.
@@ -176,7 +176,6 @@
 
   .status-row {
     display: grid;
-    overflow-wrap: anywhere;
     grid-template-columns: minmax(0, 1fr) max-content;
     gap: var(--space-3) var(--space-5);
     align-items: center;

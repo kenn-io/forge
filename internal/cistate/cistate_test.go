@@ -14,12 +14,12 @@ import (
 
 func at(minute int) time.Time { return time.Date(2026, 4, 28, 12, minute, 0, 0, time.UTC) }
 
-func apply(t testing.TB, stored db.CIState, reads ...cistate.Read) db.CIState {
-	t.Helper()
+func apply(tb testing.TB, stored db.CIState, reads ...cistate.Read) db.CIState {
+	tb.Helper()
 	for _, read := range reads {
 		var err error
 		stored, err = cistate.Apply(stored, read, at(59))
-		require.NoError(t, err)
+		require.NoError(tb, err)
 	}
 	return stored
 }

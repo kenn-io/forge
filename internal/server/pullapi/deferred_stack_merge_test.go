@@ -549,6 +549,7 @@ func TestDeferMergeWithoutQueueRefusesATargetWithNoCI(t *testing.T) {
 
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(resp.Body))
 	assert.Contains(t, string(resp.Body), `"reason":"no_pending_checks"`)
+	assert.Contains(t, string(resp.Body), "checks are still running below it", "not that nothing is pending")
 	assert.False(t, f.workerQueued(t))
 }
 

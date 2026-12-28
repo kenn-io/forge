@@ -262,9 +262,13 @@ func (s *Handler) enqueueDeferredMerge(
 	targetNoCI := queueChecksNoCI && aggregateState == "unknown" && len(pendingKeys) == 0
 	targetSettled := aggregateState == "passed" || targetNoCI
 	if len(pendingKeys) == 0 && aggregateState != "pending" && (!belowPending || !targetSettled) {
+		message := "no checks are pending; check the CI status, then merge again"
+		if belowPending {
+			message = "this pull request has no CI to wait for, but checks are still running below it in the stack; merge once they pass"
+		}
 		return deferMergePRBody{}, httpapi.Conflict(
 			httpapi.CodeConflict,
-			"no checks are pending; check the CI status, then merge again",
+			message,
 			map[string]any{"reason": "no_pending_checks"},
 		)
 	}

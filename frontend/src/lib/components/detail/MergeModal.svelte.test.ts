@@ -299,7 +299,7 @@ describe("MergeModal native stack target", () => {
 
     expect(normalized(screen.getByText(/are pending or not read yet/).textContent)).toBe(
       "Checks on #11 are pending or not read yet. Forge merges the stack once every included pull request passes CI, and " +
-        "stops waiting if it restarts. If none are pending, nothing merges and you can merge again.",
+        "stops waiting if it restarts. If none are pending, nothing happens and you can try again.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Merge after CI" }));
 
@@ -321,7 +321,7 @@ describe("MergeModal native stack target", () => {
 
     expect(normalized(screen.getByText(/are pending or not read yet/).textContent)).toBe(
       "Checks on #11 and #12 are pending or not read yet. Forge adds the stack to the merge queue once every included pull " +
-        "request passes CI, and stops waiting if it restarts. If none are pending, nothing merges and you can merge again.",
+        "request passes CI, and stops waiting if it restarts. If none are pending, nothing happens and you can try again.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Add to queue after CI" }));
 
@@ -615,7 +615,7 @@ describe("MergeModal acknowledged merge commands", () => {
     const other = renderModal({ deferUntilChecksPass: true, provider: "gitlab", platformHost: "gitlab.com" });
     expect(normalized(other.container.querySelector(".ci-defer-note")?.textContent ?? null)).toBe(
       "Checks are pending or not read yet. This will merge only if the checks that are pending now pass. " +
-        "If none are pending, nothing merges and you can merge again.",
+        "If none are pending, nothing happens and you can try again.",
     );
   });
 
@@ -686,7 +686,7 @@ describe("MergeModal acknowledged merge commands", () => {
 
     expect(note()).toBe(
       "Checks are pending or not read yet. This will merge only if the checks that are pending now pass. " +
-        "If none are pending, nothing merges and you can merge again.",
+        "If none are pending, nothing happens and you can try again.",
     );
   });
 

@@ -60,8 +60,8 @@
           ? "Loading merge methods..."
           : "",
       methods?.length === 0 ? "These repositories share no merge method. Merge them separately." : "",
-      deferredCount === 1 ? "1 has checks that are pending or not read yet, and will merge once they pass." : "",
-      deferredCount > 1 ? `${deferredCount} have checks that are pending or not read yet, and will merge once they pass.` : "",
+      deferredCount === 1 ? "1 has checks that are pending or not read yet, and merges once pending checks pass. If none are pending, it does not merge and you can merge it again." : "",
+      deferredCount > 1 ? `${deferredCount} have checks that are pending or not read yet, and merge once pending checks pass. Any with none pending do not merge, and you can merge them again.` : "",
     ]
       .filter(Boolean)
       .join(" "),

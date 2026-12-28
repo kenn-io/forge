@@ -101,7 +101,7 @@ test("a refused merge after CI shows the checks the server found", async ({ page
         title: "Conflict",
         status: 409,
         code: "conflict",
-        detail: "no pending CI checks to wait for",
+        detail: "no checks are pending; check the CI status, then merge again",
         details: { reason: "no_pending_checks" },
       },
     });
@@ -115,7 +115,7 @@ test("a refused merge after CI shows the checks the server found", async ({ page
   const mergeAfterCI = dialog.getByRole("button", { name: "Merge after CI", exact: true });
   await expect(dialog).toContainText("Checks are pending or not read yet.");
   await mergeAfterCI.click();
-  await expect(page.getByText("no pending CI checks to wait for")).toBeVisible();
+  await expect(page.getByText("no checks are pending; check the CI status, then merge again")).toBeVisible();
 
   await button.click();
   await expect(dialog).toBeVisible();

@@ -264,7 +264,7 @@ func (s *Handler) enqueueDeferredMerge(
 	if len(pendingKeys) == 0 && aggregateState != "pending" && (!belowPending || !targetSettled) {
 		return deferMergePRBody{}, httpapi.Conflict(
 			httpapi.CodeConflict,
-			"no pending CI checks to wait for",
+			"no checks are pending; check the CI status, then merge again",
 			map[string]any{"reason": "no_pending_checks"},
 		)
 	}

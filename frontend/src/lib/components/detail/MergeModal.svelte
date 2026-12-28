@@ -528,6 +528,7 @@
         {:else}
           Checks are pending or not read yet. This will merge only if the checks that are pending now pass.
         {/if}
+        If none are pending, nothing merges and you can merge again.
       </div>
     {/if}
 

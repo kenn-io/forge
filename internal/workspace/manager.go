@@ -4080,16 +4080,19 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 				return &dirtyWorktreeError{files: files}
 			}
 		}
-		// kwt 0.12 refuses to remove a worktree that still contains another
-		// registered worktree, even with Force. Delete those inner checkouts
-		// first, and keep their branches.
-		if err := m.removeNestedWorktrees(ctx, scope, ws); err != nil {
+		// The checks above, or the user who forced the delete, accepted losing these.
+		nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+		if err != nil {
 			return err
+		}
+		inside := make([]string, len(nested))
+		for i, wt := range nested {
+			inside[i] = wt.Path
 		}
 		// An unforced Git removal would refuse clean initialized submodules.
 		result, err := scope.Remove(ctx, worktree.RemovalRequest{
 			Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
-			Branches: branches,
+			Branches: branches, Nested: inside,
 		})
 		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok && condition.Reason == worktree.ReasonLocked {
 			unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)

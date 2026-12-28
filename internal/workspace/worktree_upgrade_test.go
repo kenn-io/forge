@@ -283,13 +283,17 @@ func TestDeleteMissingCheckoutPrunesRelativeRegistration(t *testing.T) {
 }
 
 // Git refuses to remove a worktree it has locked. The delete fails, keeps the
-// checkout, and tells the user how to release the lock.
+// checkout and a worktree inside it, and tells the user how to release the lock.
 func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	path := filepath.Join(t.TempDir(), "Work Trees", "issue-7")
 	runWorkspaceTestGit(t, root, "worktree", "add", path, "-b", "kenn-forge/issue-7", "HEAD")
+	inner := filepath.Join(path, ".agent", "side-task")
+	runWorkspaceTestGit(t, root, "worktree", "add", inner, "-b", "side-task", "HEAD")
+	unsaved := filepath.Join(inner, "unsaved.txt")
+	require.NoError(os.WriteFile(unsaved, []byte("only copy"), 0o600))
 	runWorkspaceTestGit(t, root, "worktree", "lock", "--reason", "removable media", path)
 	database := openTestDB(t)
 	ws := &Workspace{
@@ -306,7 +310,13 @@ func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 
 	// The suggested command must work when pasted into a shell.
 	require.ErrorContains(err, "git worktree unlock '"+path+"'")
-	require.DirExists(path)
+	require.FileExists(unsaved)
+
+	runWorkspaceTestGit(t, root, "worktree", "unlock", path)
+	_, err = manager.Delete(t.Context(), ws.ID, true, nil)
+
+	require.NoError(err)
+	require.NoDirExists(path)
 }
 
 // An editor or agent can finish saving a file while a delete stops sessions.

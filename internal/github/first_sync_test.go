@@ -288,10 +288,10 @@ func TestSelectedSyncReadsAddedRepositoryBeforeFollowUp(t *testing.T) {
 	f.syncer.wg.Wait()
 }
 
-func TestSyncReadsAnotherAddedRepositoryWhileOneListIsSlow(t *testing.T) {
+func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	f := newFirstSyncFixture(t, 3, 2)
+	f := newFirstSyncFixture(t, 3, 1)
 	close(f.routes.release)
 	repos := f.syncer.TrackedRepos()
 	f.syncer.SetRepos(repos[:1])

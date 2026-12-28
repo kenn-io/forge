@@ -97,12 +97,8 @@ func (s *Syncer) SetWatchedMRs(mrs []WatchedMR) {
 // SetOnMRSynced registers a callback invoked after each MR
 // is upserted during a sync pass.
 //
-// Concurrency: RunOnce processes repos in parallel (see
-// SetParallelism), so the callback may run concurrently on up to
-// twice the configured number of workers. Implementations must
-// be safe for concurrent use. The callback also runs on the
-// goroutine that is mid-sync for a repo, so it must not block
-// indefinitely or it will stall sync progress.
+// Workers in the main pass and each added batch can call this concurrently.
+// The callback runs on the worker, so blocking it stalls that repository.
 //
 // Call SetOnMRSynced before Start/RunOnce. Mutating the hook
 // while a sync is in flight is not safe.
@@ -137,8 +133,8 @@ func (s *Syncer) SetOnInitialMRList(fn func()) {
 }
 
 // SetOnRepoSynced registers a callback invoked as soon as each repository
-// in a RunOnce pass finishes syncing, with a one-element slice holding that
-// repository's result. It runs on its own goroutine under the stack projection
+// finishes syncing, including those added during a RunOnce pass. It receives
+// one result and runs on its own goroutine under the stack projection
 // lock, so invocations are serialized with each other and with preference
 // reconciliation, and it does not wait for the pass's detail and comment
 // drains. The pass joins every invocation before it publishes its terminal
@@ -192,8 +188,8 @@ func (s *Syncer) SetOnMergeRequestTerminal(
 	s.onMergeRequestTerminal = fn
 }
 
-// SetParallelism limits each RunOnce worker pool separately: one for
-// the original repositories and one for additions. Values <= 0 become 1.
+// SetParallelism limits workers separately for the original repositories
+// and each batch added during RunOnce. Values <= 0 become 1.
 func (s *Syncer) SetParallelism(n int) {
 	if n < 1 {
 		n = 1

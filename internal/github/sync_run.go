@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
-	"golang.org/x/sync/errgroup"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -469,8 +468,6 @@ func addedRepoWork(repos []RepoRef, limit int, hooks *sync.WaitGroup) (<-chan re
 // after the main workers and drains finish.
 func (s *Syncer) syncAddedRepos(ctx context.Context, known []RepoRef, hooks *sync.WaitGroup, drained <-chan struct{}) {
 	limit := max(int(s.parallelism.Load()), 1)
-	var reads errgroup.Group
-	reads.SetLimit(limit)
 	var batches sync.WaitGroup
 	defer batches.Wait()
 	done := make(chan struct{})
@@ -492,12 +489,7 @@ scan:
 			work, state := addedRepoWork(added, limit, hooks)
 			var workers sync.WaitGroup
 			for range min(limit, len(added)) {
-				workers.Add(1)
-				reads.Go(func() error {
-					defer workers.Done()
-					s.runWorker(ctx, work, state)
-					return nil
-				})
+				workers.Go(func() { s.runWorker(ctx, work, state) })
 			}
 			active++
 			batches.Go(func() {
@@ -714,9 +706,8 @@ func repoResult(r RepoRef) RepoSyncResult {
 // RunOnce performs a single sync pass across all configured repos.
 // If a sync is already in progress it returns immediately (single-flight).
 //
-// SetParallelism limits the main workers and the added repository workers
-// separately. Together they can read up to twice that many repositories
-// at once (eight by default).
+// SetParallelism applies separately to the original repositories and each
+// batch added during the pass so earlier downloads can't delay a new batch.
 func (s *Syncer) RunOnce(ctx context.Context) {
 	if !s.AutomaticSyncEnabled() {
 		return

@@ -113,9 +113,9 @@ GitLab 429 responses pause background requests and repository discovery, never u
   accepted work nor build an unbounded queue, and nil-versus-empty scope is preserved
   (`internal/github/sync_run.go::triggerRunWithCadence`).
 - At worker startup and on each accepted trigger, the running sync reads repositories
-  tracked since it claimed its slot. Added reads have their own parallelism limit, so the
-  sync can read up to twice the configured number of repositories at once (eight by default).
-  The follow-up waits for those reads.
+  tracked since it claimed its slot. Each new batch starts its own workers (up to four
+  by default), so total concurrency grows with overlapping batches. The follow-up waits
+  for all batches to finish.
 - Coalesced scoped user bypasses stay bound to stable repository identity; ad-hoc
   triggers return after admission while provider execution stays asynchronous.
 - Public sync status stays running across follow-up handoffs, and a stale idle

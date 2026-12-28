@@ -22,7 +22,7 @@
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "~5.11.1",
-    "react-native-webview": "14.0.1"
+    "react-native-webview": "17.1.0"
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
@@ -31,7 +31,7 @@
     "@types/react-test-renderer": "19.3.0",
     "jsdom": "31.0.0",
     "react-test-renderer": "19.3.0",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   },
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {

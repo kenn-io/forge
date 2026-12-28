@@ -933,7 +933,7 @@ func (s *Syncer) runOnceWithSlot(
 		lastErrorCeilingKey     string
 		lastErrorCeilingResetAt string
 		canceled                atomic.Bool
-		wg                      sync.WaitGroup
+		wg, added               sync.WaitGroup
 		repoHooks               sync.WaitGroup
 	)
 	// Registered after the terminal-status defer so it runs first: the pass
@@ -957,7 +957,6 @@ func (s *Syncer) runOnceWithSlot(
 		longWait:                &sync.Map{},
 	}
 	drained := make(chan struct{})
-	var added sync.WaitGroup
 	added.Go(func() { s.syncAddedRepos(ctx, known, &repoHooks, drained) })
 	for range workers {
 		wg.Go(func() {
@@ -1102,14 +1101,15 @@ dispatch:
 			}
 		}
 	}
-	close(drained)
-	added.Wait()
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {
 			s.finishArchivedRepo(ctx, repo, state)
 		}
-		results = state.results
+	}
+	close(drained)
+	added.Wait()
+	if !canceled.Load() && ctx.Err() == nil {
 		s.finishSyncPass(pass)
 	}
 
@@ -1162,8 +1162,8 @@ dispatch:
 		// early projections first so none of them lands after it.
 		repoHooks.Wait()
 		s.RunUnderStackProjection(func() {
-			s.dropStaleNativeStackResults(results)
-			s.onSyncCompleted(results)
+			s.dropStaleNativeStackResults(state.results)
+			s.onSyncCompleted(state.results)
 		})
 	}
 

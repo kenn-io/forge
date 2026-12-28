@@ -414,3 +414,43 @@ func TestSyncListsBulkAdditionBeforeDownloads(t *testing.T) {
 	f.syncer.wg.Wait()
 	assert.Equal(t, []string{f.base, f.base, f.base, f.base}, f.mergeBases(t))
 }
+
+func TestSyncReadsAdditionDuringArchivedIssueRefresh(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	id, err := reposeed.Seed(ctx, d, verifiedGitHubRepoIdentity("github.com", "owner", "frozen"))
+	require.NoError(err)
+	open := buildOpenIssue(2, time.Now().UTC())
+	issue, err := NormalizeIssue(id, open)
+	require.NoError(err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(err)
+
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(name == "frozen")}, nil
+		},
+	}
+	repos := []RepoRef{
+		{Owner: "owner", Name: "frozen", PlatformHost: "github.com", Archived: true},
+		{Owner: "owner", Name: "added", PlatformHost: "github.com"},
+	}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos[:1], time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	hold, started, release := holdFirstSync(t)
+	client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {
+		hold()
+		return open, nil
+	}
+	synced := make(chan string, 2)
+	syncer.SetOnRepoSynced(func(results []RepoSyncResult) { synced <- results[0].Name })
+	require.True(syncer.TriggerRun(ctx))
+	awaitFirstSync(t, started)
+	syncer.SetRepos(repos)
+	_, accepted := syncer.TriggerRunWithPriority(ctx, repos[1:])
+	require.True(accepted)
+	assert.Equal(t, "added", awaitFirstSync(t, synced))
+	release()
+	syncer.wg.Wait()
+}

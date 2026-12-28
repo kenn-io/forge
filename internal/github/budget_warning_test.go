@@ -151,7 +151,7 @@ func TestSyncerBulkBudgetRefusalKeepsStackDetection(t *testing.T) {
 				return
 			}
 			prOK.Add(1)
-			_ = json.NewEncoder(w).Encode([]*gh.PullRequest{base, child})
+			assert.NoError(json.NewEncoder(w).Encode([]*gh.PullRequest{base, child}))
 		case "/api/graphql":
 			gqlRequests.Add(1)
 		case "/api/v3/repos/owner/repo", "/api/v3/repositories/100":

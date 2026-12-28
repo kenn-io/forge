@@ -82,6 +82,36 @@ func TestOwnerAttachInputAndReplay(t *testing.T) {
 	}
 }
 
+func TestOwnerReportsStatusWhenTitleIsNotUTF8(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process PTY owner test requires a host PTY")
+	}
+	const session = "latin1-title"
+	root := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunOwner(t.Context(), Options{
+			Root: root, Session: session, Cwd: root,
+			Command: []string{"sh", "-c", `IFS= read -r line; printf '\033]0;caf\351\007titled'; read -r line`},
+		})
+	}()
+	client := &Client{Root: root}
+	waitOwnerReady(t, done, client, session)
+	attach, err := client.Attach(t.Context(), session, ptysize.Geometry{Cols: 80, Rows: 24})
+	require.NoError(t, err)
+	defer attach.Close()
+	require.NoError(t, attach.Write([]byte("go\n")))
+	readUntil(t, attach.Output, "titled")
+
+	require.NoError(t, client.Ping(t.Context(), session))
+	status, err := client.Snapshot(t.Context(), session)
+	require.NoError(t, err)
+	assert.Equal(t, "caf\uFFFD", status.Title)
+
+	require.NoError(t, client.Stop(t.Context(), session))
+	require.NoError(t, <-done)
+}
+
 func TestResizeOwnerPTYAppliesBrowserPixels(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ConPTY accepts character geometry only")
@@ -251,7 +281,7 @@ func TestClientLogsWhyOwnerDroppedAttachment(t *testing.T) { //nolint:parallelte
 				_, _ = bufio.NewReader(conn).ReadString('\n')
 				enc := json.NewEncoder(conn)
 				for _, frame := range append([]Response{{Type: ResponseOK, OK: true}}, tc.frames...) {
-					_ = enc.Encode(frame)
+					assert.NoError(t, enc.Encode(frame))
 				}
 			}()
 

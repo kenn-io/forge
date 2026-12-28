@@ -68,6 +68,7 @@ const fakeCookie = "t3_session=secret-cookie"
 // fakeT3 is a T3 Code server that speaks the HTTP and WebSocket RPC calls
 // Forge makes, records them, and counts every HTTP request.
 type fakeT3 struct {
+	t             *testing.T
 	srv           *httptest.Server
 	projects      []map[string]any
 	settings      map[string]any
@@ -97,7 +98,7 @@ type fakeRPC struct {
 
 func newFakeT3(t *testing.T) *fakeT3 {
 	t.Helper()
-	f := &fakeT3{settings: map[string]any{"defaultRuntimeMode": "full-access"}}
+	f := &fakeT3{t: t, settings: map[string]any{"defaultRuntimeMode": "full-access"}}
 	f.sessionStatus.Store(http.StatusOK)
 	f.firstLaunch.Store("")
 	f.echoThread.Store("")
@@ -147,8 +148,9 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		resp, _ := json.Marshal(map[string]any{"projects": f.projects})
+		resp, err := json.Marshal(map[string]any{"projects": f.projects})
 		f.mu.Unlock()
+		assert.NoError(f.t, err)
 		_, _ = w.Write(resp)
 	case "/api/projects/mutate":
 		var body map[string]any
@@ -156,7 +158,8 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.createdProject = body
 		f.mu.Unlock()
-		resp, _ := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
+		resp, err := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
+		assert.NoError(f.t, err)
 		_, _ = w.Write(resp)
 	case "/api/orchestration/shell":
 		if !authed || r.Header.Get("X-T3-Orchestration-Protocol") != "2" {
@@ -209,10 +212,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 			case "drop":
 				return
 			case "fail":
-				failure, _ := json.Marshal(map[string]any{
+				failure, err := json.Marshal(map[string]any{
 					"_tag": "Exit", "requestId": req.ID,
 					"exit": map[string]any{"_tag": "Failure", "cause": "projection read failed"},
 				})
+				assert.NoError(f.t, err)
 				_ = conn.Write(r.Context(), websocket.MessageText, failure)
 				return
 			}
@@ -233,10 +237,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case "orchestration.forceStopThread":
 		value = map[string]any{"outcome": f.forceStopOutcome.Load(), "sharedWithThreadIds": []string{}}
 	}
-	reply, _ := json.Marshal(map[string]any{
+	reply, err := json.Marshal(map[string]any{
 		"_tag": "Exit", "requestId": req.ID,
 		"exit": map[string]any{"_tag": "Success", "value": value},
 	})
+	assert.NoError(f.t, err)
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
 }
 

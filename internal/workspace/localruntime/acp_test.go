@@ -244,7 +244,10 @@ func TestACPStdioHelper(t *testing.T) {
 				os.Exit(4)
 			}
 			if fixtureDir != "" {
-				data, _ := json.Marshal(params.MCPServers)
+				data, err := json.Marshal(params.MCPServers)
+				if err != nil {
+					os.Exit(4)
+				}
 				_ = os.WriteFile(filepath.Join(fixtureDir, "mcp.json"), data, 0o600)
 			}
 			// The session that replaces a missed load announces its commands

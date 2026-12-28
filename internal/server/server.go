@@ -1352,8 +1352,11 @@ func preferPtyOwnerForWorkspaces(
 			options.PtyOwnerInProcess)
 }
 
-func (s *Server) bootstrapScript() string {
-	safeBase, _ := json.Marshal(s.basePath)
+func (s *Server) bootstrapScript() (string, error) {
+	safeBase, err := json.Marshal(s.basePath)
+	if err != nil {
+		return "", fmt.Errorf("encode base path: %w", err)
+	}
 	var builder strings.Builder
 	builder.WriteString(`window.__BASE_PATH__=`)
 	builder.WriteString(streamapi.ScriptSafe(string(safeBase)))
@@ -1363,12 +1366,15 @@ func (s *Server) bootstrapScript() string {
 	}
 	// Preserve daemon-side worktree focus set by thin clients through the API.
 	if awKey, set := s.ActiveWorktreeKey(); set {
-		keyJSON, _ := json.Marshal(awKey)
+		keyJSON, err := json.Marshal(awKey)
+		if err != nil {
+			return "", fmt.Errorf("encode active worktree key: %w", err)
+		}
 		builder.WriteString(`window.__kenn_forge_active_worktree_key=`)
 		builder.WriteString(streamapi.ScriptSafe(string(keyJSON)))
 		builder.WriteString(`;`)
 	}
-	return builder.String()
+	return builder.String(), nil
 }
 
 // ProviderHostRestartRequired reports whether cfg changed a setting that wires

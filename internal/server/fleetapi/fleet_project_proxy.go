@@ -5,6 +5,7 @@ import (
 
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -33,7 +34,7 @@ func (s *Handler) registerFleetProjectRoutes(api huma.API) {
 		}
 		request, err := generated.NewRegisterProjectRequest(r.Context(), "/api/v1", &generated.RegisterProjectRequestOptions{})
 		if err != nil {
-			writeProblemResponse(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "build project request: "+err.Error(), nil))
+			routepolicy.WriteProblemResponse(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "build project request: "+err.Error(), nil))
 			return
 		}
 		s.serveFleetProjectWrite(w, r, request.URL.EscapedPath())
@@ -58,7 +59,7 @@ func (s *Handler) registerFleetProjectRoutes(api huma.API) {
 		projectID := r.PathValue("project_id")
 		request, err := generated.NewDeleteProjectRequest(r.Context(), "/api/v1", &generated.DeleteProjectRequestOptions{PathParams: &generated.DeleteProjectPath{ProjectID: projectID}})
 		if err != nil {
-			writeProblemResponse(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "build project request: "+err.Error(), nil))
+			routepolicy.WriteProblemResponse(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "build project request: "+err.Error(), nil))
 			return
 		}
 		s.serveFleetProjectWrite(w, r, request.URL.EscapedPath())
@@ -76,7 +77,7 @@ func (s *Handler) serveFleetProjectWrite(
 	hostKey := r.PathValue("host_key")
 	target, localPath, ok := s.resolveFleetRouteTarget(r, localPath)
 	if !ok {
-		writeProblemResponse(w, fleetHostNotFoundProblem(hostKey))
+		routepolicy.WriteProblemResponse(w, fleetHostNotFoundProblem(hostKey))
 		return
 	}
 	if target.self {

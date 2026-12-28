@@ -1,7 +1,6 @@
 package authapi
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/server/routepolicy"
 )
 
 func DeriveHostCheckOptionsFromConfig(cfg *config.Config) (HostCheckOptions, error) {
@@ -61,14 +61,7 @@ type SseController interface {
 	Flush() error
 }
 
-// writeJSON encodes v as JSON and writes it with the given HTTP status code.
-func WriteJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.MarshalWrite(w, v)
-}
-
-// writeError writes a JSON error response.
+// WriteError writes a JSON error response.
 func WriteError(w http.ResponseWriter, status int, msg string) {
-	WriteJSON(w, status, map[string]string{"error": msg})
+	routepolicy.WriteJSON(w, status, map[string]string{"error": msg})
 }

@@ -217,7 +217,8 @@ func (s *Syncer) repoEligibility(
 	nextAfter map[string]time.Time,
 	bypassPause bool,
 ) map[string]bool {
-	now := time.Now().UTC()
+	// UTC would discard the monotonic clock reading used by the ticker.
+	now := time.Now()
 	eligible := make(map[string]bool, len(repos))
 	for _, repo := range repos {
 		key, err := s.bucketKeyForRepo(repo, false)

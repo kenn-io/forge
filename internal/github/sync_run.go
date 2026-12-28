@@ -662,8 +662,12 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}
 	s.startupRepoSyncTimes = nil
-	s.runMu.Unlock()
 	startedAt := time.Now()
+	if onlyRepos == nil && s.syncTicker != nil {
+		// The next tick must not precede the deadlines based on startedAt.
+		s.syncTicker.Reset(s.interval)
+	}
+	s.runMu.Unlock()
 	var terminalStatus *SyncStatus
 	defer func() {
 		// Serialize the terminal snapshot with slot release. A new run may

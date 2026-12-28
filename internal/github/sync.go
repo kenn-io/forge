@@ -94,6 +94,7 @@ type Syncer struct {
 	airplaneMode             atomic.Bool
 	parallelism              atomic.Int32
 	runMu                    sync.Mutex
+	syncTicker               *time.Ticker // guarded by runMu
 	running                  atomic.Bool
 	exclusiveRun             bool // guarded by runMu
 	fullGeneration           uint64
@@ -480,7 +481,10 @@ func (s *Syncer) Start(ctx context.Context) {
 			close(archiveReady)
 			s.WakeArchive()
 		}
+		s.runMu.Lock()
 		ticker := time.NewTicker(s.interval)
+		s.syncTicker = ticker
+		s.runMu.Unlock()
 		defer ticker.Stop()
 		for {
 			select {

@@ -53,6 +53,13 @@ linters:
           disable: [sqlcheck]
   exclusions:
     rules:
+      # Like errcheck, accept an error that the code drops on purpose, and tests.
+      - linters:
+          - errchkjson
+        source: '(^|[\s(;])_ = |, _ :?= '
+      - linters:
+          - errchkjson
+        path: _test\.go
       # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
       - linters:
           - errcheck

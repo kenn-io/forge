@@ -241,6 +241,8 @@
   .kata-link-dialog,
   .field {
     display: grid;
+    /* Content may not widen the dialog past a narrow screen. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 
@@ -281,11 +283,10 @@
     background: var(--surface-selected);
   }
 
+  /* The whole title wraps: similar issues often differ only at the end. */
   .reference-row span {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .reference-row small {
@@ -308,5 +309,10 @@
     color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
+  }
+
+  /* The message wraps; the button keeps its whole label. */
+  .error :global(.kit-button) {
+    flex-shrink: 0;
   }
 </style>

@@ -692,6 +692,7 @@ func (s *Syncer) indexUpsertMergeRequest(
 	cloneFetchOK bool,
 ) error {
 	normalized := platformdb.DBMergeRequest(repoID, mr)
+	normalized.SkipUnchanged = repoPlatform(repo) == platform.KindGitHub
 	normalized.MergeableStateObservedAt = &requestedAt
 
 	if err := s.db.RecordLiveMergeRequestPresence(ctx, normalized); err != nil {

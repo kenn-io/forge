@@ -1650,6 +1650,8 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 // round can shift and its results land atomically with the snapshot.
 type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
 
+var errUnchangedMergeRequest = errors.New("unchanged merge request")
+
 // UpsertMergeRequestSnapshotWithLabelsAndEventMetadata applies a parent
 // snapshot. terminalEventMetadata, when non-nil, runs inside the snapshot transaction on
 // the accepted round that takes the merge request out of the open state (the
@@ -1659,7 +1661,7 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // concurrent writer can change underneath it. Non-transition rounds and
 // rejected snapshots never invoke it. beforeWrite, when non-nil, runs before the
 // write and may change mr. It receives the stored row, of which only the state,
-// base, head, and CI are set, as no concurrent writer can change it. A new row
+// revision, base, head, and CI are set, as no concurrent writer can change it. A new row
 // skips it.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
@@ -1680,19 +1682,27 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	var accepted bool
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
 		terminalTransition := false
+		var before string
 		var stored MergeRequest
 		err := tx.QueryRowContext(ctx, `
-			SELECT state, base_branch, platform_head_sha, ci_status, ci_checks_json, ci_observed_at
+			SELECT snapshot_revision, state, base_branch, platform_head_sha, ci_status, ci_checks_json, ci_observed_at
 			FROM forge_merge_requests
 			WHERE repo_id = ? AND number = ?`,
 			mr.RepoID, mr.Number,
-		).Scan(&stored.State, &stored.BaseBranch, &stored.PlatformHeadSHA,
+		).Scan(&stored.SnapshotRevision, &stored.State, &stored.BaseBranch, &stored.PlatformHeadSHA,
 			&stored.CIStatus, &stored.CIChecksJSON, &stored.CIObservedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return fmt.Errorf("read prior mr: %w", err)
 		default:
+			// Keep the first revision bump: it marks discovery rows as indexed.
+			if mr.SkipUnchanged && stored.SnapshotRevision > 1 {
+				before, err = mergeRequestChangeSnapshotTx(ctx, tx, mr)
+				if err != nil {
+					return err
+				}
+			}
 			terminalTransition = terminalEventMetadata != nil &&
 				mr.State != MergeRequestStateOpen && stored.State == MergeRequestStateOpen
 			if beforeWrite != nil {
@@ -1700,8 +1710,21 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 			}
 		}
 		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
-		if err != nil || !accepted || !terminalTransition {
+		if err != nil || !accepted {
 			return err
+		}
+		if before != "" {
+			after, err := mergeRequestChangeSnapshotTx(ctx, tx, mr)
+			if err != nil {
+				return err
+			}
+			if before == after {
+				revision = stored.SnapshotRevision
+				return errUnchangedMergeRequest
+			}
+		}
+		if !terminalTransition {
+			return nil
 		}
 		events, err := listMREvents(ctx, tx, id, "commit")
 		if err != nil {
@@ -1709,6 +1732,9 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 		}
 		return updateMREventMetadataTx(ctx, tx, id, terminalEventMetadata(id, events))
 	})
+	if errors.Is(err, errUnchangedMergeRequest) {
+		return id, revision, true, nil
+	}
 	return id, revision, accepted, err
 }
 

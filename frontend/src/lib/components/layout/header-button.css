@@ -17,6 +17,8 @@
   justify-content: center;
   gap: var(--space-3);
   line-height: 0;
+  /* Some themes move a pressed kit-ui control; header buttons stay put. */
+  --press-transform: none;
   transition:
     background 0.15s,
     color 0.15s,
@@ -28,11 +30,6 @@
   background: var(--bg-surface-hover);
   color: var(--text-primary);
   border-color: var(--border-muted);
-}
-
-/* Some themes move a pressed kit-ui control; header buttons stay put. */
-:root button.header-button:active:not(:disabled) {
-  transform: none;
 }
 
 :root button.header-button:disabled {

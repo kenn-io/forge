@@ -162,7 +162,7 @@ func (s *Syncer) lockRunCompletion() {
 // follow-up sync reads a repository the rate limits don't admit here.
 func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef, lists, downloads chan struct{}) {
 	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDetail)
-	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
+	ctx = withRepositoryFeatureCooldownBypass(withDrainTimeouts(ctx), s.featureCooldowns.currentGeneration())
 	acquire := func(slots chan struct{}) bool {
 		select {
 		case slots <- struct{}{}:

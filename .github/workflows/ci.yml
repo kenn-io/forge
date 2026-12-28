@@ -106,6 +106,7 @@ jobs:
               - Makefile
               - mise.toml
               - mise.ci.toml
+              - mise.fj.toml
               - .golangci.yml
               - .golangci.overlay.yml
               - .custom-gcl.yml
@@ -420,14 +421,14 @@ jobs:
         run: ./node_modules/.bin/vp run -w check
 
       # MISE_ENV matches the Go test jobs so both restore the same tool cache.
-      # Only the race shard testing internal/config needs the Codeberg download.
+      # Export active tool paths only. Old mise caches can contain an inactive fj shim.
       - uses: jdx/mise-action@v5.2.7
         if: matrix.lane != 'frontend'
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
+          add_shims_to_path: false
         env:
           MISE_ENV: ci
-          MISE_DISABLE_TOOLS: http:fj
 
       # Only main saves these caches, once a day per key. The module cache is the
       # one the race jobs save.
@@ -591,12 +592,13 @@ jobs:
           mkdir -p internal/web/dist
           echo ok > internal/web/dist/stub.html
 
+      # The GitLab credential test skips without glab.
       - uses: jdx/mise-action@v5.2.7
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
+          add_shims_to_path: false
         env:
           MISE_ENV: ci
-          MISE_DISABLE_TOOLS: http:fj
 
       # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
       # the daemon PID-namespace tests need; they skip without them. The
@@ -1080,12 +1082,13 @@ jobs:
           mkdir -p internal/web/dist
           echo ok > internal/web/dist/stub.html
 
+      # The GitLab credential test skips without glab.
       - uses: jdx/mise-action@v5.2.7
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
+          add_shims_to_path: false
         env:
           MISE_ENV: ci
-          MISE_DISABLE_TOOLS: http:fj
 
       # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
       # the daemon PID-namespace tests need; they skip without them. The
@@ -1096,8 +1099,17 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      - name: Restore fj
+        if: matrix.shard == 'rest'
+        id: fj-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.local/share/mise/installs/http-fj
+          key: fj-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.fj.toml') }}
+
       # The integration tag adds the tests that run real Git commands.
       - name: Run tests (race detector)
+        id: race-tests
         env:
           # Each race-instrumented helper otherwise sleeps a second at exit.
           GORACE: atexit_sleep_ms=50
@@ -1124,14 +1136,28 @@ jobs:
 
           # Only the real fj credential test needs Codeberg, and it skips without fj.
           if [[ " ${packages[*]} " == *" go.kenn.io/forge/internal/config "* ]]; then
-            if timeout 60s mise -E ci install http:fj; then
-              fj_dir=$(mise -E ci where http:fj)
+            if timeout 180s mise -E fj install http:fj 2>tmp/fj-install.log; then
+              fj_dir=$(mise -E fj where http:fj)
               export PATH="$fj_dir:$PATH"
+              echo "fj=true" >> "$GITHUB_OUTPUT"
             else
+              status=$?
+              cat tmp/fj-install.log >&2
+              # Ignore transport failures, but fail on bad URLs and checksums.
+              if [[ $status != 124 ]] && ! grep -Eiq 'ERROR.*(timed out|timeout|connection (reset|refused)|dns error|error decoding response body|HTTP status server error|429 Too Many Requests)' tmp/fj-install.log; then
+                exit "$status"
+              fi
               echo "::warning::Could not install fj from Codeberg; skipping the real fj credential test"
             fi
           fi
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/race-${RACE_SHARD}-${RACE_PART}.json" --jsonfile-timing-events=tmp/test-race-timing-events.json --rerun-fails=2 --rerun-fails-report "gotestsum/race-${RACE_SHARD}-${RACE_PART}-reruns.txt" --packages "${packages[*]}" -- -race -tags integration -shuffle=on -parallel=4 -timeout 20m
+
+      - name: Save fj
+        if: github.ref == 'refs/heads/main' && steps.race-tests.outputs.fj == 'true' && steps.fj-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.local/share/mise/installs/http-fj
+          key: ${{ steps.fj-cache.outputs.cache-primary-key }}
 
       - name: Upload gotestsum results
         if: failure() || github.run_attempt > 1 || hashFiles(format('gotestsum/race-{0}-{1}-reruns.txt', matrix.shard, matrix.part)) != ''

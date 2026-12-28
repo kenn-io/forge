@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,7 @@ func repoRef(t *testing.T) platform.RepoRef {
 type fakeAPI struct {
 	replies map[string]string
 	status  int
+	mu      sync.Mutex
 	calls   []string
 	// failing names methods that answer 503.
 	failing map[string]bool
@@ -67,7 +69,9 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	if ticket != "" && f.failing[name+" "+ticket] {
 		name += " " + ticket
 	}
+	f.mu.Lock()
 	f.calls = append(f.calls, name)
+	f.mu.Unlock()
 	reply, ok := f.replies[name]
 	status := http.StatusOK
 	switch {
@@ -309,10 +313,11 @@ func TestTimelineThreadsRepliesAndKeepsTicketHistory(t *testing.T) {
 func TestRepositoryKeepsItsDIDAndCurrentRoute(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	record := `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","defaultBranch":"main","value":{
+	record := `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","git":{"defaultBranch":"main","isEmpty":false},"value":{
 		"declaration":{"owner":"` + ownerDID + `","name":"Gadgets"},"visibility":"private","createdAt":"2026-01-01T00:00:00Z"}}`
 	api := &fakeAPI{replies: map[string]string{
 		"org.tangled.repo.getRepoByRepoDid":      record,
+		"org.tangled.temp.repo.getRepoByName":    record,
 		"org.tangled.temp.identity.resolveActor": `{"actor":{"did":"` + ownerDID + `","handle":"new-owner.example"}}`,
 	}}
 
@@ -398,17 +403,78 @@ func TestListsSurviveALabelFailure(t *testing.T) {
 	assert.Equal("area:web", issues[0].Labels[0].Name)
 }
 
-func TestMalformedCommitIDsNeverLeaveTheProvider(t *testing.T) {
-	for _, head := range []string{"--all", "HEAD", "refs/heads/main", headOne[:12]} {
+func TestAPullRequestWithAMalformedPatchIsNotRead(t *testing.T) {
+	good := patchList("1", headOne, "2026-01-02T04:00:00Z")
+	malformed := map[string]string{
+		"no source branch": strings.Replace(good, `"branch":"gears"`, `"branch":""`, 1),
+		"no source repo":   strings.Replace(good, `"repo":"`+forkDID+`"`, `"repo":""`, 1),
+		"no base":          strings.Replace(good, baseSHA, "", 1),
+	}
+	for _, head := range []string{"", "--all", "HEAD", "refs/heads/main", headOne[:12]} {
+		malformed["head "+head] = patchList("1", head, "2026-01-02T04:00:00Z")
+	}
+	for name, patches := range malformed {
 		client := newClient(t, &fakeAPI{replies: map[string]string{
-			"org.tangled.repo.listPulls":          pullList("1"),
-			"org.tangled.temp.review.listPatches": patchList("1", head, "2026-01-02T04:00:00Z"),
+			"org.tangled.repo.listPulls":              pullList("1"),
+			"org.tangled.track.getTicketView":         ticketView("open", "main"),
+			"org.tangled.feed.listComments":           `{"items":[]}`,
+			"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
+			"org.tangled.temp.review.listPatches":     patches,
 		}})
 		pulls, err := client.ListOpenMergeRequests(t.Context(), repoRef(t))
+		require.NoError(t, err, "one malformed patch must not cost the rest of the list")
+		assert.Empty(t, pulls, name)
+		_, err = client.GetMergeRequest(t.Context(), repoRef(t), 7)
+		require.ErrorContains(t, err, "could not load the latest patch", name)
+	}
+}
+
+func TestAPatchWithoutASourceKeepsItsCommits(t *testing.T) {
+	patches := strings.Replace(patchList("1", headOne, "2026-01-02T04:00:00Z"), `"source":{"repo":"`+forkDID+`","branch":"gears"},`, "", 1)
+	pulls, err := newClient(t, &fakeAPI{replies: map[string]string{
+		"org.tangled.repo.listPulls":          pullList("1"),
+		"org.tangled.temp.review.listPatches": patches,
+	}}).ListOpenMergeRequests(t.Context(), repoRef(t))
+	require.NoError(t, err)
+	require.Len(t, pulls, 1)
+	assert.Equal(t, headOne, pulls[0].HeadSHA)
+	assert.Empty(t, pulls[0].HeadBranch)
+	assert.True(t, pulls[0].HeadRepoCloneURLUnknown)
+}
+
+func TestRepositoriesAreNeverReadWithoutTheirDefaultBranch(t *testing.T) {
+	const record = `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + ownerDID + `","name":"Widgets"}}`
+	api := &fakeAPI{replies: map[string]string{
+		"org.tangled.temp.identity.resolveActor": `{"actor":{"did":"` + ownerDID + `","handle":"owner.example"}}`,
+		"org.tangled.repo.getRepoByRepoDid":      record + `}`,
+		// Lists carry no Git information.
+		"org.tangled.repo.listRepos":          `{"output":{"total":1,"items":[` + record + `}]},"data":{}}`,
+		"org.tangled.temp.repo.getRepoByName": record + `,"git":{"defaultBranch":"trunk","isEmpty":true}}`,
+	}}
+	client := newClient(t, api)
+	byName := repoRef(t)
+	byName.Key = platform.RepositoryKey{}
+
+	listed, err := client.ListRepositories(t.Context(), "owner.example", platform.RepositoryListOptions{})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, "trunk", listed[0].DefaultBranch)
+	for _, ref := range []platform.RepoRef{repoRef(t), byName} {
+		repo, err := client.GetRepository(t.Context(), ref)
 		require.NoError(t, err)
-		require.Len(t, pulls, 1)
-		assert.Empty(t, pulls[0].HeadSHA, head)
-		assert.Empty(t, pulls[0].BaseSHA, head)
+		assert.Equal(t, listed[0], repo)
+	}
+
+	for reply, message := range map[string]string{
+		record + `}`:                            "default branch",
+		record + `,"git":{"defaultBranch":""}}`: "default branch",
+		strings.Replace(record, repoDID, forkDID, 1) + `,"git":{"defaultBranch":"trunk"}}`: "not " + repoDID,
+	} {
+		api.replies["org.tangled.temp.repo.getRepoByName"] = reply
+		_, err = client.GetRepository(t.Context(), repoRef(t))
+		require.ErrorContains(t, err, message)
+		_, err = client.ListRepositories(t.Context(), "owner.example", platform.RepositoryListOptions{})
+		require.ErrorContains(t, err, message)
 	}
 }
 
@@ -457,9 +523,11 @@ func TestOnlyTangledSourcesAreForks(t *testing.T) {
 		`{"$type":"org.tangled.repo.defs#sourceExternal","uri":"https://forge.example/acme/widgets"}`: false,
 		`null`: false,
 	} {
+		record := `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","git":{"defaultBranch":"main"},"value":{
+			"declaration":{"owner":"` + ownerDID + `","name":"widgets"},"source":` + source + `,"createdAt":"2026-01-01T00:00:00Z"}}`
 		repo, err := newClient(t, &fakeAPI{replies: map[string]string{
-			"org.tangled.repo.getRepoByRepoDid": `{"uri":"at://` + repoDID + `/org.tangled.repo.manifest/self","value":{
-				"declaration":{"owner":"` + ownerDID + `","name":"widgets"},"source":` + source + `,"createdAt":"2026-01-01T00:00:00Z"}}`,
+			"org.tangled.repo.getRepoByRepoDid":      record,
+			"org.tangled.temp.repo.getRepoByName":    record,
 			"org.tangled.temp.identity.resolveActor": `{"actor":{"did":"` + ownerDID + `","handle":"owner.example"}}`,
 		}}).GetRepository(t.Context(), repoRef(t))
 		require.NoError(t, err)

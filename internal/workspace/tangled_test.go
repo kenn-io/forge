@@ -19,7 +19,7 @@ import (
 
 func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"same_repo", "fork", "unknown"} {
+	for _, kind := range []string{"same_repo", "fork", "unknown", "no source"} {
 		for _, branchGone := range []bool{false, true} {
 			name := kind + " branch moved"
 			if branchGone {
@@ -60,6 +60,9 @@ func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 				if kind != "same_repo" {
 					ws.MRHeadRepo = &headRepo
 				}
+				if kind == "no source" {
+					ws.GitHeadRef = PullWorkspaceBranch(7, "")
+				}
 				spec := &WorkspaceLaunchSpec{Pull: &WorkspaceLaunchPull{
 					HeadBranch: branch, HeadRepoKind: kind, HeadRepoCloneURL: headRepo, HeadOID: submitted,
 				}}
@@ -73,6 +76,9 @@ func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 				}
 				assert.Equal(t, submitted, worktreeGit("rev-parse", "HEAD"))
 				checkedOut := worktreeGit("branch", "--show-current")
+				if kind == "no source" {
+					require.Equal("kenn-forge/pr-7", checkedOut)
+				}
 				require.Empty(worktreeGit("config", "--default", "", "--get", "branch."+checkedOut+".remote"),
 					"the source branch can hold commits that were never submitted, so it must not be the upstream")
 			})
@@ -92,7 +98,7 @@ func TestTangledHeadRefreshFetchesTheCurrentRound(t *testing.T) {
 	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 	_, err = d.UpsertMergeRequest(t.Context(), &db.MergeRequest{
 		RepoID: repoID, PlatformID: 7, Number: 7, Title: "Add gears", Author: "contributor.example", State: "open",
-		HeadBranch: branch, BaseBranch: "main", HeadRepoCloneURL: "https://tangled.org/contributor.example/widgets",
+		HeadBranch: branch, PlatformHeadSHA: strings.Repeat("a", 40), BaseBranch: "main", HeadRepoCloneURL: "https://tangled.org/contributor.example/widgets",
 		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 	})
 	require.NoError(err)

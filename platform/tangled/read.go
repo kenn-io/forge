@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/errgroup"
 )
 
 // resolveActor resolves a handle or a DID to its account.
@@ -41,28 +42,35 @@ func (c *Client) GetRepository(ctx context.Context, ref platform.RepoRef) (platf
 	if err := validateRef(ref); err != nil {
 		return platform.Repository{}, err
 	}
-	if did, ok := ref.Key.DID(); ok {
+	ownerID, name := ref.Owner, ref.Name
+	did, known := ref.Key.DID()
+	if known {
 		record, err := query[repoRecord](ctx, c, "org.tangled.repo.getRepoByRepoDid", map[string]string{"repoDid": did})
 		if err != nil {
 			return platform.Repository{}, err
 		}
-		owner, err := c.resolveActor(ctx, record.Value.Declaration.Owner)
-		if err != nil {
-			return platform.Repository{}, err
-		}
-		return record.normalize(handleOr(owner.Handle, owner.DID))
+		ownerID, name = record.Value.Declaration.Owner, record.Value.Declaration.Name
 	}
-	owner, err := c.resolveActor(ctx, ref.Owner)
+	owner, err := c.resolveActor(ctx, ownerID)
 	if err != nil {
 		return platform.Repository{}, err
 	}
-	record, err := query[repoRecord](ctx, c, "org.tangled.repo.getRepoByName", map[string]string{
-		"owner": owner.DID, "name": strings.ToLower(ref.Name),
+	return c.readRepository(ctx, owner, name, did)
+}
+
+// readRepository reads a repository from the one method that documents its
+// default branch. A non-empty did rejects another repository under that name.
+func (c *Client) readRepository(ctx context.Context, owner account, name, did string) (platform.Repository, error) {
+	detail, err := query[repoDetail](ctx, c, "org.tangled.temp.repo.getRepoByName", map[string]string{
+		"owner": owner.DID, "name": strings.ToLower(name),
 	})
 	if err != nil {
 		return platform.Repository{}, err
 	}
-	return record.normalize(handleOr(owner.Handle, owner.DID))
+	if did != "" && detail.did() != did {
+		return platform.Repository{}, contract("repository identity", fmt.Errorf("%s/%s is %s, not %s", owner.DID, name, detail.did(), did))
+	}
+	return detail.normalize(handleOr(owner.Handle, owner.DID))
 }
 
 func (c *Client) ListRepositories(ctx context.Context, owner string, opts platform.RepositoryListOptions) ([]platform.Repository, error) {
@@ -78,13 +86,17 @@ func (c *Client) ListRepositories(ctx context.Context, owner string, opts platfo
 	if opts.Limit > 0 {
 		records = records[:min(opts.Limit, len(records))]
 	}
-	repos := make([]platform.Repository, 0, len(records))
-	for _, record := range records {
-		repo, err := record.normalize(handleOr(actor.Handle, actor.DID))
-		if err != nil {
-			return nil, err
-		}
-		repos = append(repos, repo)
+	repos := make([]platform.Repository, len(records))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for i, record := range records {
+		group.Go(func() (err error) {
+			repos[i], err = c.readRepository(groupCtx, actor, record.Value.Declaration.Name, record.did())
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 	return repos, nil
 }
@@ -193,9 +205,11 @@ func (c *Client) ListLabels(ctx context.Context, ref platform.RepoRef) (platform
 }
 
 // errPatchUnavailable reports a patch that exists but that Tangled could not
-// load. Read as no patch, it would erase the pull request's stored head.
+// load whole. Read as no patch, it would erase the pull request's stored head.
 var errPatchUnavailable = errors.New("tangled could not load the latest patch")
 
+// latestPatch returns the zero patchState for a pull request without patches,
+// which some old ones are, open ones included.
 func (c *Client) latestPatch(ctx context.Context, uri string) (patchState, error) {
 	patches, data, err := enrich[page[patch]](ctx, c, "org.tangled.temp.review.listPatches",
 		map[string]any{"ticket": uri, "order": "desc", "limit": 1},
@@ -212,12 +226,16 @@ func (c *Client) latestPatch(ctx context.Context, uri string) (patchState, error
 	}
 	value := patches.Items[0].Value
 	latest := patchState{count: patches.Total, createdAt: value.CreatedAt.UTC()}
-	// These reach Git as arguments. Without them the pull request has no diff,
-	// which one malformed patch should not cost the rest of the list.
-	if isCommitID(value.Base.OID) && isCommitID(value.Head.OID) {
-		latest.baseSHA, latest.headSHA = value.Base.OID, value.Head.OID
+	// These reach Git as arguments.
+	if !platform.IsFullCommitID(value.Base.OID) || !platform.IsFullCommitID(value.Head.OID) {
+		return patchState{}, fmt.Errorf("%w: base %q or head %q is no commit ID", errPatchUnavailable, value.Base.OID, value.Head.OID)
 	}
+	latest.baseSHA, latest.headSHA = value.Base.OID, value.Head.OID
+	// A patch can name no source, but a source always names both parts.
 	if value.Source != nil {
+		if value.Source.Repo == "" || value.Source.Branch == "" {
+			return patchState{}, fmt.Errorf("%w: its source lacks a repository or a branch", errPatchUnavailable)
+		}
 		latest.sourceBranch, latest.sourceRepo = value.Source.Branch, value.Source.Repo
 		if view, ok := data.repository(value.Source.Repo); ok {
 			latest.sourceCloneURL = webURL(handleOr(view.Owner.Handle, view.Owner.DID), view.Slug)

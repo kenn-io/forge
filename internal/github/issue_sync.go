@@ -192,10 +192,7 @@ func (s *Syncer) syncOpenPlatformIssue(
 		return nil
 	}
 
-	if repoPlatform(repo) == platform.KindTangled {
-		// A Tangled timeline takes two requests, so reading every one here can
-		// exceed the hourly budget, and the retry would start over. The detail
-		// queue reads them instead and keeps its progress.
+	if onlyDetailReadsTimelines(repoPlatform(repo)) {
 		return nil
 	}
 
@@ -213,13 +210,6 @@ func (s *Syncer) syncOpenPlatformIssue(
 		}
 		return fmt.Errorf("list issue events for #%d: %w", issue.Number, err)
 	}
-	_, err = s.commitPlatformIssueEvents(ctx, repo, issueID, issue.Number, revision, events)
-	return err
-}
-
-func (s *Syncer) commitPlatformIssueEvents(
-	ctx context.Context, repo RepoRef, issueID int64, number int, revision int64, events []platform.IssueEvent,
-) (applied bool, err error) {
 	comments := make([]db.IssueEvent, 0, len(events))
 	dbEvents := make([]db.IssueEvent, 0, len(events))
 	for _, event := range events {
@@ -230,11 +220,14 @@ func (s *Syncer) commitPlatformIssueEvents(
 			dbEvents = append(dbEvents, dbEvent)
 		}
 	}
-	applied, err = s.commitIssueCommentsSnapshot(ctx, repo, issueID, number, revision, comments, dbEvents, nil)
+	applied, err := s.commitIssueCommentsSnapshot(ctx, repo, issueID, issue.Number, revision, comments, dbEvents, nil)
 	if err != nil {
-		return false, fmt.Errorf("replace issue comments for #%d: %w", number, err)
+		return fmt.Errorf("replace issue comments for #%d: %w", issue.Number, err)
 	}
-	return applied, nil
+	if !applied {
+		return nil
+	}
+	return nil
 }
 
 func (s *Syncer) syncOpenIssue(
@@ -545,31 +538,12 @@ func (s *Syncer) fetchAndUpdateClosedPlatformIssue(
 		// GitHub's classified lookup can distinguish a true removal.
 		return fmt.Errorf("get closed issue #%d: %w", number, err)
 	}
-	var events []platform.IssueEvent
-	readsEvents := repoPlatform(repo) == platform.KindTangled
-	if readsEvents {
-		// The detail queue may not have read this issue yet, and it only takes
-		// open ones. Reading before the close is stored keeps a failure retryable.
-		if events, err = issueReader.ListIssueEvents(ctx, platformRepoRef(repo), number); err != nil {
-			return fmt.Errorf("list events of closed issue #%d: %w", number, err)
-		}
-	}
 	normalized := platformdb.DBIssue(repoID, issue)
-	issueID, revision, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
+	issueID, _, accepted, err := s.commitIssueParentSnapshot(ctx, normalized)
 	if err != nil {
 		return fmt.Errorf("upsert closed issue #%d: %w", number, err)
 	}
 	if !accepted {
-		return nil
-	}
-	if readsEvents {
-		applied, err := s.commitPlatformIssueEvents(ctx, repo, issueID, number, revision, withCurrentIssueCloser(issue, events))
-		if err != nil || !applied {
-			return err
-		}
-		if _, err := s.db.MarkIssueDetailFetchedSnapshot(ctx, issueID, revision); err != nil {
-			return fmt.Errorf("mark detail fetched for closed issue #%d: %w", number, err)
-		}
 		return nil
 	}
 	return s.RecordIssueCloser(ctx, issueID, issue)

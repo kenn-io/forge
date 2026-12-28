@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,10 +66,18 @@ type manifest struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// repoRecord is a repository as lists and DID lookups return it. It lacks the
+// default branch, so only a repoDetail converts to a platform.Repository.
 type repoRecord struct {
-	URI           string   `json:"uri"`
-	DefaultBranch string   `json:"defaultBranch"`
-	Value         manifest `json:"value"`
+	URI   string   `json:"uri"`
+	Value manifest `json:"value"`
+}
+
+type repoDetail struct {
+	repoRecord
+	Git struct {
+		DefaultBranch string `json:"defaultBranch"`
+	} `json:"git"`
 }
 
 type repoView struct {
@@ -144,16 +151,10 @@ type ticketEvent struct {
 // imported repository names an external source instead.
 const forkSource = "org.tangled.repo.defs#sourceTangled"
 
-var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-
 const (
 	eventStateChanged = "org.tangled.temp.track.listTicketEvents#eventStateChanged"
 	eventTitleChanged = "org.tangled.temp.track.listTicketEvents#eventTitleChanged"
 )
-
-func isCommitID(value string) bool {
-	return commitID.MatchString(value)
-}
 
 func handleOr(handle, did string) string {
 	if handle == "" || handle == "handle.invalid" {
@@ -183,9 +184,13 @@ func itemURL(ref platform.RepoRef, kind string, number int) string {
 	return webURL(ref.Owner, ref.Name) + "/" + kind + "/" + strconv.Itoa(number)
 }
 
-func (r repoRecord) normalize(ownerHandle string) (platform.Repository, error) {
+func (r repoRecord) did() string {
 	did, _, _ := strings.Cut(strings.TrimPrefix(r.URI, "at://"), "/")
-	key, err := platform.ParseRepositoryDID(did)
+	return did
+}
+
+func (r repoDetail) normalize(ownerHandle string) (platform.Repository, error) {
+	key, err := platform.ParseRepositoryDID(r.did())
 	if err != nil || key.IsZero() {
 		return platform.Repository{}, contract("repository identity", fmt.Errorf("repository %q has no DID", r.URI))
 	}
@@ -194,15 +199,19 @@ func (r repoRecord) normalize(ownerHandle string) (platform.Repository, error) {
 	if name == "" || ownerHandle == "" {
 		return platform.Repository{}, contract("repository name", errors.New("repository names no owner or name"))
 	}
+	// Tangled names a default branch even for an empty repository.
+	if r.Git.DefaultBranch == "" {
+		return platform.Repository{}, contract("default branch", fmt.Errorf("repository %q names no default branch", r.URI))
+	}
 	address := webURL(ownerHandle, name)
 	return platform.Repository{
 		Ref: platform.RepoRef{
 			Platform: platform.KindTangled, Host: platform.DefaultTangledHost,
 			Owner: ownerHandle, Name: name, RepoPath: ownerHandle + "/" + name, Key: key,
-			WebURL: address, CloneURL: address, DefaultBranch: r.DefaultBranch,
+			WebURL: address, CloneURL: address, DefaultBranch: r.Git.DefaultBranch,
 		},
 		Description: r.Value.Description, Private: new(r.Value.Visibility == "private"),
-		Fork: r.Value.Source.Type == forkSource, DefaultBranch: r.DefaultBranch,
+		Fork: r.Value.Source.Type == forkSource, DefaultBranch: r.Git.DefaultBranch,
 		WebURL: address, CloneURL: address,
 		CreatedAt: r.Value.CreatedAt.UTC(), UpdatedAt: r.Value.CreatedAt.UTC(),
 		Features: platform.RepositoryFeatures{IssuesEnabled: new(true), MergeRequestsEnabled: new(true)},

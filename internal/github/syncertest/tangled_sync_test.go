@@ -36,6 +36,10 @@ type tangledTicketAPI struct {
 	calls  map[string]int
 	// commentsLost makes Tangled leave comments out of the full list.
 	commentsLost bool
+	// comments is how many comments each ticket has, one when zero.
+	comments int
+	// closedAt is when tickets closed, a fixed past time when zero.
+	closedAt time.Time
 }
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -86,8 +90,8 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 			reply = `{"total":1,"items":[{"value":{"base":{"oid":"` + base + `"},"head":{"oid":"` + a.head + `"},"createdAt":"` + patchedAt + `"}}]}`
 		}
-	case "org.tangled.repo.getRepoByRepoDid", "org.tangled.repo.getRepoByName":
-		reply = `{"uri":"at://` + repo + `/org.tangled.repo.manifest/self","value":{"declaration":{"owner":"` + owner + `","name":"widgets"},"createdAt":"2026-01-01T00:00:00Z"}}`
+	case "org.tangled.repo.getRepoByRepoDid", "org.tangled.temp.repo.getRepoByName":
+		reply = `{"uri":"at://` + repo + `/org.tangled.repo.manifest/self","git":{"defaultBranch":"main","isEmpty":false},"value":{"declaration":{"owner":"` + owner + `","name":"widgets"},"createdAt":"2026-01-01T00:00:00Z"}}`
 	case "org.tangled.temp.identity.resolveActor":
 		reply = `{"actor":{"did":"` + owner + `","handle":"owner.example"}}`
 	case "org.tangled.repo.listPulls":
@@ -100,18 +104,30 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "org.tangled.track.getTicketView":
 		if target != uri {
 			// Issues are closed once they leave the open list.
-			reply = `{"state":"closed","author":{"did":"` + owner + `","handle":"owner.example"},"title":{"text":"Fix gears"},"createdAt":"2026-01-02T03:04:05Z"}`
+			state := "closed"
+			if a.issues > 0 {
+				state = "open"
+			}
+			reply = `{"state":"` + state + `","author":{"did":"` + owner + `","handle":"owner.example"},"title":{"text":"Fix gears"},"createdAt":"2026-01-02T03:04:05Z"}`
 			break
 		}
 		reply = `{"state":` + strconv.Quote(a.state) + `,"author":{"did":"` + owner + `","handle":"owner.example"},` + value + `}`
 	case "org.tangled.temp.track.listTicketEvents":
-		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"2026-01-05T00:00:00Z","state":"closed"}]}`
+		closedAt := a.closedAt
+		if closedAt.IsZero() {
+			closedAt = time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+		}
+		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"` + closedAt.UTC().Format(time.RFC3339) + `","state":"closed"}]}`
 	case "org.tangled.feed.listComments":
 		if enriched && a.commentsLost {
 			reply = `{"total":1,"items":[]}`
 			break
 		}
-		reply = `{"total":1,"items":[{"uri":"at://c/1","editor":"` + owner + `","body":{"text":"hello"},"createdAt":"2026-01-04T00:00:00Z"}]}`
+		comments := make([]string, 0, max(a.comments, 1))
+		for i := range cap(comments) {
+			comments = append(comments, `{"uri":"at://c/`+strconv.Itoa(1+i)+`","editor":"`+owner+`","body":{"text":"hello"},"createdAt":"2026-01-04T00:00:00Z"}`)
+		}
+		reply = `{"total":` + strconv.Itoa(len(comments)) + `,"items":[` + strings.Join(comments, ",") + `]}`
 	}
 	if enriched {
 		reply = `{"output":` + reply + `,"data":` + data + `}`
@@ -311,42 +327,86 @@ func TestTangledListSyncLeavesIssueTimelinesToTheDetailQueue(t *testing.T) {
 	require.Equal(5, syncer.Status().DetailRefreshOverdue, "the detail queue must still have every issue to read")
 }
 
-func TestTangledIssueThatClosesBeforeItsDetailReadKeepsItsComments(t *testing.T) {
-	require := require.New(t)
-	d := openTestDB(t)
-	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
-	require.NoError(err)
-	repo := ghclient.RepoRef{
-		Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
-		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
-	}
-	api := &tangledTicketAPI{state: "closed", issues: 1}
-	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
-	require.NoError(err)
-	registry, err := platform.NewRegistry(provider)
-	require.NoError(err)
-	syncer := ghclient.NewSyncerWithRegistry(registry, d, nil, []ghclient.RepoRef{repo}, time.Minute, nil, nil)
-	require.Empty(syncOnce(t, syncer))
+func TestTangledItemsAreReadOnceMoreAfterTheyClose(t *testing.T) {
+	for name, readWhileOpen := range map[string]bool{"never read while open": false, "read while open": true} {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+			require.NoError(err)
+			repo := ghclient.RepoRef{
+				Platform: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
+				Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
+			}
+			api := &tangledTicketAPI{
+				state: "open", head: strings.Repeat("a", 40), issues: 1, commentsLost: !readWhileOpen,
+				closedAt: time.Now().Add(-time.Hour),
+			}
+			provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+			require.NoError(err)
+			registry, err := platform.NewRegistry(provider)
+			require.NoError(err)
+			syncer := ghclient.NewSyncerWithRegistry(registry, d, nil, []ghclient.RepoRef{repo}, time.Minute, nil,
+				map[string]*ghclient.SyncBudget{
+					ghclient.RateBucketKey("tangled", "tangled.org", "host"): ghclient.NewSyncBudget(1000),
+				})
+			type stored struct {
+				state    string
+				read     bool
+				comments int
+			}
+			items := func() [2]stored {
+				issue, err := d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
+				require.NoError(err)
+				require.NotNil(issue)
+				issueEvents, err := d.ListIssueEvents(t.Context(), issue.ID)
+				require.NoError(err)
+				pull, err := d.GetMergeRequest(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 7)
+				require.NoError(err)
+				require.NotNil(pull)
+				pullEvents, err := d.ListMREvents(t.Context(), pull.ID)
+				require.NoError(err)
+				out := [2]stored{
+					{state: issue.State, read: issue.DetailFetchedAt != nil},
+					{state: string(pull.State), read: pull.DetailFetchedAt != nil},
+				}
+				for _, event := range issueEvents {
+					if event.EventType == "issue_comment" {
+						out[0].comments++
+					}
+				}
+				for _, event := range pullEvents {
+					if event.EventType == "issue_comment" {
+						out[1].comments++
+					}
+				}
+				return out
+			}
+			both := func(item stored) [2]stored { return [2]stored{item, item} }
+			opened := stored{state: "open"}
+			if readWhileOpen {
+				opened = stored{state: "open", read: true, comments: 1}
+			}
+			syncer.RunOnce(t.Context())
+			require.Equal(both(opened), items())
 
-	api.issues, api.commentsLost = 0, true
-	require.NotEmpty(syncOnce(t, syncer))
-	issue, err := d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
-	require.NoError(err)
-	require.NotNil(issue)
-	require.Equal("open", issue.State, "a failed read must leave the issue open so that the next sync tries again")
+			// The close happens after the read above. Its comments fail to load
+			// at first, which must neither hide the close nor end the retries.
+			api.state, api.issues, api.commentsLost, api.closedAt = "closed", 0, true, time.Now().Add(time.Second)
+			api.comments = 2
+			closed := opened
+			closed.state = "closed"
+			for range 2 {
+				syncer.RunOnce(t.Context())
+				require.Equal(both(closed), items())
+			}
 
-	api.commentsLost = false
-	require.Empty(syncOnce(t, syncer))
-	issue, err = d.GetIssue(t.Context(), "tangled", "tangled.org", "owner.example", "widgets", 101)
-	require.NoError(err)
-	require.NotNil(issue)
-	require.Equal("closed", issue.State)
-	require.NotNil(issue.DetailFetchedAt, "the page hides comments until the detail counts as read")
-	events, err := d.ListIssueEvents(t.Context(), issue.ID)
-	require.NoError(err)
-	var kinds []string
-	for _, event := range events {
-		kinds = append(kinds, event.EventType)
+			api.commentsLost, api.closedAt = false, time.Now().Add(-2*time.Second)
+			syncer.RunOnce(t.Context())
+			require.Equal(both(stored{state: "closed", read: true, comments: 2}), items())
+			reads := api.calls["org.tangled.feed.listComments"]
+			syncer.RunOnce(t.Context())
+			require.Equal(reads, api.calls["org.tangled.feed.listComments"], "a closed item needs no read after its final one")
+		})
 	}
-	require.ElementsMatch([]string{"issue_comment", "closed"}, kinds)
 }

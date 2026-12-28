@@ -112,6 +112,21 @@ func LowercaseRepoNames(kind Kind) bool {
 	return ok && meta.LowercaseRepoNames
 }
 
+var fullCommitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// IsFullCommitID reports whether value is a whole lowercase commit ID.
+func IsFullCommitID(value string) bool {
+	return fullCommitID.MatchString(value)
+}
+
+// FetchesHeadByCommit reports whether Git fetches a pull request's head from
+// its base repository by commit ID. Such a head needs no source branch, which
+// may have moved, be gone, or never have been named.
+func FetchesHeadByCommit(kind Kind) bool {
+	normalized, err := NormalizeKind(string(kind))
+	return err == nil && normalized == KindTangled
+}
+
 // MergeRequestHeadRef returns the ref used to store a merge request's
 // head commit on the given platform: GitLab serves
 // refs/merge-requests/<n>/head, while GitHub, Forgejo, and Gitea serve

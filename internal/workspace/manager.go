@@ -3588,7 +3588,7 @@ func workspaceFollowsPullHeadRef(ws *Workspace) bool {
 // StartsAtSubmittedHead reports whether the pull request holds
 // submitted commits that its source branch can move past.
 func StartsAtSubmittedHead(ws *Workspace) bool {
-	return ws.ItemType == db.WorkspaceItemTypePullRequest && ws.Platform == string(platform.KindTangled)
+	return ws.ItemType == db.WorkspaceItemTypePullRequest && platform.FetchesHeadByCommit(platform.Kind(ws.Platform))
 }
 
 // launchSpecAtHead returns a copy of spec with a newer head. The stored one
@@ -3634,6 +3634,15 @@ func RecordedBranch(branch string) string {
 
 func syntheticPRWorktreeBranch(mrNumber int) string {
 	return fmt.Sprintf("kenn-forge/pr-%d", mrNumber)
+}
+
+// PullWorkspaceBranch names the branch of a new pull request workspace: the
+// source branch, or Forge's own name when the pull request has none.
+func PullWorkspaceBranch(number int, headBranch string) string {
+	if headBranch == "" {
+		return syntheticPRWorktreeBranch(number)
+	}
+	return headBranch
 }
 
 // IsSyntheticPRWorktreeBranch reports whether branch is the synthetic PR branch
@@ -6059,7 +6068,7 @@ func fetchWorkspaceMergeRequestHeadRefWithGit(
 		return errors.New("pull-request launch specification is required for head fetch")
 	}
 	targetRef := workspaceMergeRequestHeadRef(ws)
-	if ws.Platform == string(platform.KindTangled) {
+	if platform.FetchesHeadByCommit(platform.Kind(ws.Platform)) {
 		// The base repository serves every submitted head by commit ID. The
 		// source branch may hold commits that were never submitted, or be gone.
 		head := launchSpec.Pull.HeadOID

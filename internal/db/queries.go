@@ -2166,6 +2166,13 @@ func mergeQueuedCondition(alias string, held []RepoItemNumber, args *[]any) stri
 	return "(" + alias + ".state = 'open' AND (" + cond + "))"
 }
 
+// finalReadDueCondition matches a closed item whose detail was never read, or
+// was last read before it closed. Both times are stored in UTC and compared by
+// the second.
+func finalReadDueCondition(alias string) string {
+	return "(" + alias + ".detail_fetched_at IS NULL OR substr(" + alias + ".detail_fetched_at, 1, 19) <= substr(" + alias + ".closed_at, 1, 19))"
+}
+
 func filterSectionsCondition(sections ...[]string) string {
 	var selected []string
 	for _, options := range sections {
@@ -2316,6 +2323,9 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 				conds = append(conds, "NOT p.is_locked")
 			}
 		}
+	}
+	if opts.FinalReadDue {
+		conds = append(conds, finalReadDueCondition("p"))
 	}
 	var narrowing []string
 	var narrowingArgs []any
@@ -3942,6 +3952,9 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 	conds = append(conds, labelFilterConditions(ItemTypeIssue, "i.id", opts.Labels, opts.ExcludeLabels, &args)...)
 	if opts.HideBots {
 		conds = append(conds, "NOT "+botAuthorCondition("i.author", "r.platform"))
+	}
+	if opts.FinalReadDue {
+		conds = append(conds, finalReadDueCondition("i"))
 	}
 
 	pageAll = pageAll && d.activityPageWalks(ctx, "forge_issues", "+last_activity_at", opts.AllowedRepoIDs, opts.Limit, opts.Offset)

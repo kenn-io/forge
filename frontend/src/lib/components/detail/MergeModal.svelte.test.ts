@@ -297,8 +297,8 @@ describe("MergeModal native stack target", () => {
       },
     });
 
-    expect(normalized(screen.getByText(/CI is still running on/).textContent)).toBe(
-      "CI is still running on #11. Forge merges the stack once every included pull request passes CI, and " +
+    expect(normalized(screen.getByText(/are pending or not read yet/).textContent)).toBe(
+      "Checks on #11 are pending or not read yet. Forge merges the stack once every included pull request passes CI, and " +
         "stops waiting if it restarts.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Merge after CI" }));
@@ -319,8 +319,8 @@ describe("MergeModal native stack target", () => {
       },
     });
 
-    expect(normalized(screen.getByText(/CI is still running on/).textContent)).toBe(
-      "CI is still running on #11 and #12. Forge adds the stack to the merge queue once every included pull " +
+    expect(normalized(screen.getByText(/are pending or not read yet/).textContent)).toBe(
+      "Checks on #11 and #12 are pending or not read yet. Forge adds the stack to the merge queue once every included pull " +
         "request passes CI, and stops waiting if it restarts.",
     );
     await fireEvent.click(screen.getByRole("button", { name: "Add to queue after CI" }));
@@ -614,7 +614,7 @@ describe("MergeModal acknowledged merge commands", () => {
 
     const other = renderModal({ deferUntilChecksPass: true, provider: "gitlab", platformHost: "gitlab.com" });
     expect(normalized(other.container.querySelector(".ci-defer-note")?.textContent ?? null)).toBe(
-      "CI is still running. This will merge only if the checks that are pending now pass.",
+      "Checks are pending or not read yet. This will merge only if the checks that are pending now pass.",
     );
   });
 
@@ -683,7 +683,9 @@ describe("MergeModal acknowledged merge commands", () => {
 
     await fireEvent.click(screen.getByRole("checkbox", { name: "Bypass branch protection and repository rules" }));
 
-    expect(note()).toBe("CI is still running. This will merge only if the checks that are pending now pass.");
+    expect(note()).toBe(
+      "Checks are pending or not read yet. This will merge only if the checks that are pending now pass.",
+    );
   });
 
   it("queues a merge after CI without bypass consent by default", async () => {

@@ -1051,6 +1051,15 @@ export function createDetailStore(opts: DetailStoreOptions) {
       commit,
       {
         ...callbacks,
+        onProblem: (problem) => {
+          callbacks.onProblem?.(problem);
+          // The server read the checks before it refused to wait for them. Show
+          // what it found, or the button keeps offering the refused merge.
+          if (deferred && problemConflictReason(problem) === "conflict") {
+            refreshPullsIfActive();
+            refreshDetailOnly(ref.owner, ref.name, shownNumber, ref);
+          }
+        },
         onSettled: () => {
           finishPullMerge(key);
           callbacks.onSettled?.();

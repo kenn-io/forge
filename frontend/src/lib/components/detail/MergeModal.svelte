@@ -278,7 +278,7 @@
 
   function ciIndicator(status: string): SelectDropdownOption["indicator"] {
     if (ciStatusHasFailed(status)) return { tone: "danger", title: "CI failed" };
-    if (ciStatusIsPending(status)) return { tone: "warning", title: "CI running" };
+    if (ciStatusIsPending(status)) return { tone: "warning", title: "CI pending" };
     if (status.toLowerCase() === "success") return { tone: "success", title: "CI passed" };
     return undefined;
   }
@@ -512,21 +512,21 @@
              native stack merge waits in Forge's worker. -->
       <div class="ci-defer-note">
         {#if nativeStackMerge}
-          CI is still running on {numberList(pendingNumbers)}. Forge {mergeQueue ? "adds" : "merges"}
+          Checks on {numberList(pendingNumbers)} are pending or not read yet. Forge {mergeQueue ? "adds" : "merges"}
           {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""} once
           {stackLandingCount ? "every included pull request passes CI" : "CI passes"}, and stops waiting if it restarts.
         {:else if provider === "github" && !sendsBypass && mergeQueue}
-          CI is still running. If GitHub accepts auto-merge for this pull request, GitHub adds it to the merge queue
+          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub adds it to the merge queue
           once the branch's required checks and reviews pass; otherwise Forge adds it only if the checks that are
           pending now pass.
         {:else if provider === "github" && !sendsBypass}
-          CI is still running. If GitHub accepts auto-merge for this pull request, GitHub merges it once the branch's
+          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub merges it once the branch's
           required checks and reviews pass; otherwise Forge merges it only if the checks that are pending now pass.
         {:else if mergeQueue}
-          CI is still running. This adds the pull request to the merge queue only if the checks that are pending now
+          Checks are pending or not read yet. This adds the pull request to the merge queue only if the checks that are pending now
           pass.
         {:else}
-          CI is still running. This will merge only if the checks that are pending now pass.
+          Checks are pending or not read yet. This will merge only if the checks that are pending now pass.
         {/if}
       </div>
     {/if}

@@ -734,7 +734,7 @@ test("merges a selection of pull requests in the background, waiting for pending
   await page.getByRole("menuitem", { name: "Merge 2 of 3 PRs..." }).click();
 
   const dialog = page.getByRole("dialog", { name: "Merge 2 PRs?" });
-  await expect(dialog).toContainText("1 has pending CI and will merge once the checks pass.");
+  await expect(dialog).toContainText("1 has checks that are pending or not read yet, and will merge once they pass.");
   await dialog.getByRole("radio", { name: "Rebase and merge" }).click();
   await dialog.getByRole("button", { name: "Merge 2 PRs" }).click();
 

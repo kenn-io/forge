@@ -420,12 +420,14 @@ jobs:
         run: ./node_modules/.bin/vp run -w check
 
       # MISE_ENV matches the Go test jobs so both restore the same tool cache.
+      # Only the race shard testing internal/config needs the Codeberg download.
       - uses: jdx/mise-action@v5.2.7
         if: matrix.lane != 'frontend'
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
         env:
           MISE_ENV: ci
+          MISE_DISABLE_TOOLS: http:fj
 
       # Only main saves these caches, once a day per key. The module cache is the
       # one the race jobs save.
@@ -589,13 +591,12 @@ jobs:
           mkdir -p internal/web/dist
           echo ok > internal/web/dist/stub.html
 
-      # glab and fj back the provider CLI credential tests, which skip when
-      # the binary is absent and would otherwise never run in CI.
       - uses: jdx/mise-action@v5.2.7
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
         env:
           MISE_ENV: ci
+          MISE_DISABLE_TOOLS: http:fj
 
       # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
       # the daemon PID-namespace tests need; they skip without them. The
@@ -1079,13 +1080,12 @@ jobs:
           mkdir -p internal/web/dist
           echo ok > internal/web/dist/stub.html
 
-      # glab and fj back the provider CLI credential tests, which skip when
-      # the binary is absent and would otherwise never run in CI.
       - uses: jdx/mise-action@v5.2.7
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
         env:
           MISE_ENV: ci
+          MISE_DISABLE_TOOLS: http:fj
 
       # Ubuntu's AppArmor default blocks unprivileged user namespaces, which
       # the daemon PID-namespace tests need; they skip without them. The
@@ -1121,6 +1121,16 @@ jobs:
               package_index=$((package_index + 1))
             fi
           done <<< "$package_list"
+
+          # Only the real fj credential test needs Codeberg, and it skips without fj.
+          if [[ " ${packages[*]} " == *" go.kenn.io/forge/internal/config "* ]]; then
+            if timeout 60s mise -E ci install http:fj; then
+              fj_dir=$(mise -E ci where http:fj)
+              export PATH="$fj_dir:$PATH"
+            else
+              echo "::warning::Could not install fj from Codeberg; skipping the real fj credential test"
+            fi
+          fi
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile "gotestsum/race-${RACE_SHARD}-${RACE_PART}.json" --jsonfile-timing-events=tmp/test-race-timing-events.json --rerun-fails=2 --rerun-fails-report "gotestsum/race-${RACE_SHARD}-${RACE_PART}-reruns.txt" --packages "${packages[*]}" -- -race -tags integration -shuffle=on -parallel=4 -timeout 20m
 
       - name: Upload gotestsum results

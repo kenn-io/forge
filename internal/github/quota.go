@@ -62,11 +62,23 @@ type quotaReservation struct {
 }
 
 type QuotaRegistry struct {
-	mu           sync.RWMutex
-	pools        map[quotaKey]QuotaPool
-	waits        map[quotaKey]time.Time
-	reservations map[quotaReservationKey]int
-	now          func() time.Time
+	mu                 sync.RWMutex
+	pools              map[quotaKey]QuotaPool
+	waits              map[quotaKey]time.Time
+	reservations       map[quotaReservationKey]int
+	unconfirmed        map[quotaReservationKey]int
+	inFlight           map[quotaKey]int
+	requestSeq         map[quotaKey]uint64
+	unobservedSinceObs map[quotaKey]int
+	now                func() time.Time
+}
+
+type quotaRequestToken struct {
+	key           quotaKey
+	startSeq      uint64
+	startInFlight int
+	hadUnobserved bool
+	active        bool
 }
 
 // quotaWindowLength is how long a GitHub primary rate-limit window lasts.
@@ -118,11 +130,80 @@ func compareQuotaWindow(observed, current time.Time) int {
 
 func NewQuotaRegistry() *QuotaRegistry {
 	return &QuotaRegistry{
-		pools:        make(map[quotaKey]QuotaPool),
-		waits:        make(map[quotaKey]time.Time),
-		reservations: make(map[quotaReservationKey]int),
-		now:          time.Now,
+		pools:              make(map[quotaKey]QuotaPool),
+		waits:              make(map[quotaKey]time.Time),
+		reservations:       make(map[quotaReservationKey]int),
+		unconfirmed:        make(map[quotaReservationKey]int),
+		inFlight:           make(map[quotaKey]int),
+		requestSeq:         make(map[quotaKey]uint64),
+		unobservedSinceObs: make(map[quotaKey]int),
+		now:                time.Now,
 	}
+}
+
+func (r *QuotaRegistry) beginRequest(
+	identity IdentityKey,
+	resource QuotaResource,
+) quotaRequestToken {
+	if r == nil || identity.Principal == "" {
+		return quotaRequestToken{}
+	}
+	key := newQuotaKey(identity, resource)
+	r.mu.Lock()
+	r.inFlight[key]++
+	r.requestSeq[key]++
+	token := quotaRequestToken{
+		key:           key,
+		startSeq:      r.requestSeq[key],
+		startInFlight: r.inFlight[key],
+		hadUnobserved: r.unobservedSinceObs[key] > 0,
+		active:        true,
+	}
+	r.mu.Unlock()
+	return token
+}
+
+func (r *QuotaRegistry) cancelRequest(token quotaRequestToken) {
+	if r == nil || !token.active {
+		return
+	}
+	r.mu.Lock()
+	if r.inFlight[token.key] > 1 {
+		r.inFlight[token.key]--
+	} else {
+		delete(r.inFlight, token.key)
+	}
+	r.mu.Unlock()
+}
+
+// finishRequest closes a tracked wire attempt, updates the pool when a
+// response arrived, and reports whether this attempt ran in isolation (no
+// concurrent requests or preceding headerless attempts overlapped it).
+func (r *QuotaRegistry) finishRequest(
+	token quotaRequestToken,
+	header http.Header,
+	responded bool,
+) bool {
+	if r == nil || !token.active {
+		return false
+	}
+	r.mu.Lock()
+	if r.inFlight[token.key] > 1 {
+		r.inFlight[token.key]--
+	} else {
+		delete(r.inFlight, token.key)
+	}
+	isolated := token.startInFlight == 1 &&
+		!token.hadUnobserved &&
+		r.requestSeq[token.key] == token.startSeq &&
+		r.inFlight[token.key] == 0
+	if responded {
+		r.observeHeadersLocked(token.key, header, isolated)
+	} else {
+		r.unobservedSinceObs[token.key]++
+	}
+	r.mu.Unlock()
+	return isolated
 }
 
 func (r *QuotaRegistry) graphQLWait(identity IdentityKey) time.Time {
@@ -175,11 +256,22 @@ func (r *QuotaRegistry) ObserveHeaders(
 	}
 	key := newQuotaKey(identity, resource)
 	r.mu.Lock()
+	isolated := r.inFlight[key] == 0 && r.unobservedSinceObs[key] == 0
+	r.observeHeadersLocked(key, header, isolated)
+	r.mu.Unlock()
+}
+
+func (r *QuotaRegistry) observeHeadersLocked(
+	key quotaKey,
+	header http.Header,
+	isolated bool,
+) {
 	pool := r.pools[key]
 	pool.Identity = key.identity
 	pool.Resource = key.resource
 	pool.Requests++
 	if rate, ok := rateFromQuotaHeaders(header); ok {
+		delete(r.unobservedSinceObs, key)
 		now := r.now().UTC()
 		reset := rate.Reset.UTC()
 		// Responses complete out of order, so a header issued earlier can
@@ -191,7 +283,13 @@ func (r *QuotaRegistry) ObserveHeaders(
 		switch placeQuotaReading(pool, rate, now) {
 		case quotaReadingSameWindow:
 			if rate.Remaining < pool.Remaining {
-				pool.AttemptCost = max(pool.AttemptCost, pool.Remaining-rate.Remaining)
+				delta := pool.Remaining - rate.Remaining
+				// Only an isolated request's Remaining drop reflects a single
+				// request's cost; concurrent requests combine their drops.
+				if isolated {
+					pool.AttemptCost = max(pool.AttemptCost, delta)
+				}
+				r.consumeUnconfirmedLocked(key, pool.ResetAt, delta)
 				pool.Remaining = rate.Remaining
 			}
 			pool.Limit = rate.Limit
@@ -209,9 +307,10 @@ func (r *QuotaRegistry) ObserveHeaders(
 		case quotaReadingIgnored:
 			// Drop the observation, but the request itself still happened.
 		}
+	} else {
+		r.unobservedSinceObs[key]++
 	}
 	r.pools[key] = pool
-	r.mu.Unlock()
 }
 
 func (r *QuotaRegistry) UpdateSnapshot(
@@ -247,16 +346,21 @@ func (r *QuotaRegistry) UpdateSnapshot(
 	}
 	switch placement {
 	case quotaReadingSameWindow:
+		delete(r.unconfirmed, quotaReservationKey{quotaKey: key, resetAt: pool.ResetAt.UTC()})
+		delete(r.unobservedSinceObs, key)
 	case quotaReadingFreshWindow:
 		r.clearEndedReservationsLocked(key, now)
+		delete(r.unobservedSinceObs, key)
 		pool.AttemptCost = 1
 		pool.ResetAt = reset
 	case quotaReadingTighterWindow:
+		delete(r.unobservedSinceObs, key)
 		pool.ResetAt = reset
 	case quotaReadingIgnored:
 		r.mu.Unlock()
 		return
 	}
+	r.requestSeq[key]++
 	pool.Limit = rate.Limit
 	pool.Remaining = rate.Remaining
 	pool.UpdatedAt = now
@@ -581,18 +685,47 @@ func (r *QuotaRegistry) releaseArchiveReservationLocked(reservation quotaReserva
 	}
 }
 
+func (r *QuotaRegistry) moveArchiveReservationToUnconfirmed(reservation quotaReservation) {
+	if r == nil || reservation.cost <= 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.releaseArchiveReservationLocked(reservation)
+	r.unconfirmed[reservation.key] += reservation.cost
+}
+
+func (r *QuotaRegistry) consumeUnconfirmedLocked(key quotaKey, resetAt time.Time, delta int) {
+	if delta <= 0 || resetAt.IsZero() {
+		return
+	}
+	resKey := quotaReservationKey{quotaKey: key, resetAt: resetAt.UTC()}
+	remaining := r.unconfirmed[resKey] - delta
+	if remaining > 0 {
+		r.unconfirmed[resKey] = remaining
+	} else {
+		delete(r.unconfirmed, resKey)
+	}
+}
+
 func (r *QuotaRegistry) effectiveRemainingLocked(key quotaKey, pool QuotaPool) int {
 	return max(pool.Remaining-r.reservedLocked(key), 0)
 }
 
-// reservedLocked is the archive spend no response has accounted for yet. A
-// reservation is recorded under the window the pool followed when it was
-// made and lasts until that window ends, so it still counts after the pool
-// moves to another live window.
+// reservedLocked is the archive spend no response has accounted for yet:
+// currently in-flight attempts plus completed attempts whose responses lacked
+// quota headers. Each entry is recorded under the window the pool followed
+// when it was made and lasts until that window ends (or until a later header
+// drop or snapshot accounts for unconfirmed spend).
 func (r *QuotaRegistry) reservedLocked(key quotaKey) int {
 	now := r.now().UTC()
 	reserved := 0
 	for reservation, cost := range r.reservations {
+		if reservation.quotaKey == key && reservation.resetAt.After(now) {
+			reserved += cost
+		}
+	}
+	for reservation, cost := range r.unconfirmed {
 		if reservation.quotaKey == key && reservation.resetAt.After(now) {
 			reserved += cost
 		}
@@ -604,6 +737,11 @@ func (r *QuotaRegistry) clearEndedReservationsLocked(key quotaKey, now time.Time
 	for reservation := range r.reservations {
 		if reservation.quotaKey == key && !reservation.resetAt.After(now) {
 			delete(r.reservations, reservation)
+		}
+	}
+	for reservation := range r.unconfirmed {
+		if reservation.quotaKey == key && !reservation.resetAt.After(now) {
+			delete(r.unconfirmed, reservation)
 		}
 	}
 }
@@ -689,32 +827,38 @@ func (t *quotaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, &platform.Error{Code: platform.ErrCodeRateLimited, Provider: platform.KindGitHub, PlatformHost: t.identity.Host, ResetAt: &until}
 		}
 	}
+	token := t.registry.beginRequest(t.identity, resource)
+	closed := false
+	defer func() {
+		if !closed {
+			t.registry.cancelRequest(token)
+		}
+	}()
 	guardedReq, reservation, allowed := reserveArchiveProviderAttempt(
 		req, t.registry, t.identity, resource,
 	)
 	if !allowed {
+		closed = true
+		t.registry.cancelRequest(token)
 		return nil, platform.ErrArchiveAttemptBudget
 	}
 	resp, err := t.base.RoundTrip(guardedReq)
 	if errors.Is(err, platform.ErrSyncBudgetExhausted) ||
 		errors.Is(err, platform.ErrArchiveAttemptBudget) {
+		closed = true
+		t.registry.cancelRequest(token)
 		t.registry.releaseArchiveReservation(reservation.quota)
 		return resp, err
 	}
 	var header http.Header
-	if resp == nil || t.registry == nil || t.identity.Principal == "" {
-		reconcileArchiveProviderAttempt(reservation, t.registry, header)
-		return resp, err
+	if resp != nil {
+		header = resp.Header
+		if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
+			t.registry.observeGraphQLWait(t.identity, header, resp.StatusCode)
+		}
 	}
-	header = resp.Header
-	if resource == QuotaResourceGraphQL && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) {
-		t.registry.observeGraphQLWait(t.identity, header, resp.StatusCode)
-	}
-	t.registry.ObserveHeaders(
-		t.identity,
-		resource,
-		header,
-	)
-	reconcileArchiveProviderAttempt(reservation, t.registry, header)
+	closed = true
+	isolated := t.registry.finishRequest(token, header, resp != nil)
+	reconcileArchiveProviderAttempt(reservation, t.registry, header, isolated)
 	return resp, err
 }

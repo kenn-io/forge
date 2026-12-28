@@ -1,10 +1,12 @@
 package tangled_test
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +39,8 @@ func repoRef(t *testing.T) platform.RepoRef {
 }
 
 // fakeAPI answers XRPC calls by method name. Enriched calls are answered
-// under the inner method's name, and calls records every name in order. A
+// under the inner method's name, with only the payloads they ask for, and
+// calls records every name in order. A
 // request that sends a cursor is answered under "name@cursor".
 type fakeAPI struct {
 	replies map[string]string
@@ -50,17 +53,21 @@ type fakeAPI struct {
 
 func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	name, ticket := strings.TrimPrefix(r.URL.Path, "/xrpc/"), ""
-	if name == "org.tangled.query.enrichResponse" {
+	enriched := name == "org.tangled.query.enrichResponse"
+	var links []payloadLink
+	if enriched {
 		var body struct {
 			XRPC   string `json:"xrpc"`
 			Params struct {
 				Cursor string `json:"cursor"`
 				Ticket string `json:"ticket"`
 			} `json:"params"`
+			Enrich []payloadLink `json:"enrich"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			return nil, err
 		}
+		links = body.Enrich
 		name, ticket = body.XRPC, body.Params.Ticket[strings.LastIndex(body.Params.Ticket, "/")+1:]
 		if body.Params.Cursor != "" {
 			name += "@" + body.Params.Cursor
@@ -81,11 +88,41 @@ func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		status, reply = http.StatusServiceUnavailable, `{}`
 	case !ok:
 		status, reply = http.StatusNotFound, `{"error":"RecordNotFound","message":"record not found"}`
+	case enriched:
+		var err error
+		if reply, err = keepRequested(reply, links); err != nil {
+			return nil, err
+		}
 	}
 	return &http.Response{
 		StatusCode: status, Header: make(http.Header),
 		Body: io.NopCloser(strings.NewReader(reply)), Request: r,
 	}, nil
+}
+
+type payloadLink struct {
+	Source string `json:"source"`
+	Type   string `json:"type"`
+}
+
+// keepRequested drops the payloads that no link asks for, as Tangled does.
+func keepRequested(reply string, links []payloadLink) (string, error) {
+	var response struct {
+		Output jsontext.Value                                  `json:"output"`
+		Data   map[string]map[string]map[string]jsontext.Value `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(reply), &response); err != nil {
+		return "", err
+	}
+	for _, sources := range response.Data {
+		for source, payloads := range sources {
+			maps.DeleteFunc(payloads, func(kind string, _ jsontext.Value) bool {
+				return !slices.Contains(links, payloadLink{Source: source, Type: kind})
+			})
+		}
+	}
+	kept, err := json.Marshal(response)
+	return string(kept), err
 }
 
 func newClient(t *testing.T, api *fakeAPI) *tangled.Client {

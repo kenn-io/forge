@@ -49,17 +49,27 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	)
 	name := strings.TrimPrefix(r.URL.Path, "/xrpc/")
 	enriched, target := name == "org.tangled.query.enrichResponse", ""
+	countsPatches := false
 	if enriched {
 		var body struct {
 			XRPC   string `json:"xrpc"`
 			Params struct {
 				URI string `json:"uri"`
 			} `json:"params"`
+			Enrich []struct {
+				Source string `json:"source"`
+				Type   string `json:"type"`
+			} `json:"enrich"`
 		}
 		if err := json.UnmarshalRead(r.Body, &body); err != nil {
 			return nil, err
 		}
 		name, target = body.XRPC, body.Params.URI
+		for _, link := range body.Enrich {
+			if link.Source == "org.tangled.review.patch:subject" && link.Type == "org.tangled.query.enrichResponse#count" {
+				countsPatches = true
+			}
+		}
 	}
 	if a.calls == nil {
 		a.calls = make(map[string]int)
@@ -95,7 +105,7 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "org.tangled.repo.listPulls":
 		if a.state == "open" {
 			reply = `{"items":[{"uri":"` + uri + `","author":"` + owner + `","state":"open","commentCount":1,"value":{` + value + `}}]}`
-			if a.head != "" {
+			if a.head != "" && countsPatches {
 				data = `{"` + uri + `":{"org.tangled.review.patch:subject":{"org.tangled.query.enrichResponse#count":1}}}`
 			}
 		}

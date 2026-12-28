@@ -118,7 +118,7 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   `UpdatedAtCanRegress`: sync applies the older snapshot but keeps the latest
   time it has seen. List sync leaves issue timelines to the detail queue, which
   keeps its progress when the budget runs out and owes every closed item one
-  read made after it closed. Never let the provider return a partial record:
+  read of its closed revision (`detail_revision`, never a time comparison). Never let the provider return a partial record:
   only `temp.repo.getRepoByName` documents the default branch, and a patch with
   a malformed commit is an error. A patch may name no source, so launch specs
   require the head commit, which Git fetches from the base repository, and not

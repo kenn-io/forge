@@ -937,8 +937,8 @@ type ListMergeRequestsOpts struct {
 	Limit             int
 	Offset            int
 	WorkspaceActivity []ItemActivityOverride
-	// FinalReadDue keeps pull requests whose detail was not read since they closed.
-	FinalReadDue bool
+	// DetailStale keeps pull requests that changed since their last complete detail read.
+	DetailStale bool
 	// HeadBranch matches the exact head branch; empty matches any branch.
 	HeadBranch string
 	// BaseBranch matches the exact base branch; empty matches any branch.
@@ -1098,8 +1098,8 @@ type ListIssuesOpts struct {
 	ExcludeLabels []string
 	// HideBots drops issues a bot account opened.
 	HideBots bool
-	// FinalReadDue keeps issues whose detail was not read since they closed.
-	FinalReadDue bool
+	// DetailStale keeps issues that changed since their last complete detail read.
+	DetailStale bool
 	// HasWorkspace and NoWorkspace keep issues with or without their own workspace on this
 	// server, which WorkspaceItems names.
 	HasWorkspace   bool

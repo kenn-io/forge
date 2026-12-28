@@ -481,12 +481,12 @@ func (s *Syncer) finalReadQueueItems(ctx context.Context, reposByID map[int64]db
 	if len(repoIDs) == 0 {
 		return nil
 	}
-	prs, err := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{State: "closed", FinalReadDue: true, AllowedRepoIDs: repoIDs})
+	prs, err := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{State: "closed", DetailStale: true, AllowedRepoIDs: repoIDs})
 	if err != nil {
 		slog.Warn("detail drain: list closed PRs failed", "err", err)
 		return nil
 	}
-	issues, err := s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", FinalReadDue: true, AllowedRepoIDs: repoIDs})
+	issues, err := s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", DetailStale: true, AllowedRepoIDs: repoIDs})
 	if err != nil {
 		slog.Warn("detail drain: list closed issues failed", "err", err)
 		return nil

@@ -38,8 +38,6 @@ type tangledTicketAPI struct {
 	commentsLost bool
 	// comments is how many comments each ticket has, one when zero.
 	comments int
-	// closedAt is when tickets closed, a fixed past time when zero.
-	closedAt time.Time
 }
 
 func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -113,11 +111,7 @@ func (a *tangledTicketAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		reply = `{"state":` + strconv.Quote(a.state) + `,"author":{"did":"` + owner + `","handle":"owner.example"},` + value + `}`
 	case "org.tangled.temp.track.listTicketEvents":
-		closedAt := a.closedAt
-		if closedAt.IsZero() {
-			closedAt = time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-		}
-		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"` + closedAt.UTC().Format(time.RFC3339) + `","state":"closed"}]}`
+		reply = `{"events":[{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + owner + `","createdAt":"2026-01-05T00:00:00Z","state":"closed"}]}`
 	case "org.tangled.feed.listComments":
 		if enriched && a.commentsLost {
 			reply = `{"total":1,"items":[]}`
@@ -340,7 +334,6 @@ func TestTangledItemsAreReadOnceMoreAfterTheyClose(t *testing.T) {
 			}
 			api := &tangledTicketAPI{
 				state: "open", head: strings.Repeat("a", 40), issues: 1, commentsLost: !readWhileOpen,
-				closedAt: time.Now().Add(-time.Hour),
 			}
 			provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
 			require.NoError(err)
@@ -390,10 +383,10 @@ func TestTangledItemsAreReadOnceMoreAfterTheyClose(t *testing.T) {
 			syncer.RunOnce(t.Context())
 			require.Equal(both(opened), items())
 
-			// The close happens after the read above. Its comments fail to load
-			// at first, which must neither hide the close nor end the retries.
-			api.state, api.issues, api.commentsLost, api.closedAt = "closed", 0, true, time.Now().Add(time.Second)
-			api.comments = 2
+			// The close follows the read above, though Tangled dates it earlier:
+			// its clock says nothing about what Forge has read. The comments fail
+			// to load at first, which must neither hide the close nor end the retries.
+			api.state, api.issues, api.commentsLost, api.comments = "closed", 0, true, 2
 			closed := opened
 			closed.state = "closed"
 			for range 2 {
@@ -401,7 +394,7 @@ func TestTangledItemsAreReadOnceMoreAfterTheyClose(t *testing.T) {
 				require.Equal(both(closed), items())
 			}
 
-			api.commentsLost, api.closedAt = false, time.Now().Add(-2*time.Second)
+			api.commentsLost = false
 			syncer.RunOnce(t.Context())
 			require.Equal(both(stored{state: "closed", read: true, comments: 2}), items())
 			reads := api.calls["org.tangled.feed.listComments"]

@@ -3,26 +3,37 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/kit/stacktest"
 )
 
 // firstSyncProvider lists the same open pull request in every repository.
 type firstSyncProvider struct {
 	*syncTestRepositoryReadProvider
 	beforeList func(name string)
+	afterList  func(name string)
 }
 
 var _ platform.MergeRequestReader = (*firstSyncProvider)(nil)
 
 func (p *firstSyncProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if p.afterList != nil {
+		defer p.afterList(ref.Name)
+	}
 	if p.beforeList != nil {
 		p.beforeList(ref.Name)
 	}
@@ -218,4 +229,145 @@ func TestVisibleRefreshLeavesNewRowsToTheFirstSync(t *testing.T) {
 	assert.Empty(t, h.stale(t))
 	h.syncer.firstReads.Delete(repos[0].ID)
 	assert.Len(t, h.stale(t), 1)
+}
+
+func awaitFirstSync[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(10 * time.Second):
+		stacktest.Dump(t)
+		require.FailNow(t, "timed out waiting for repository sync")
+		var zero T
+		return zero
+	}
+}
+
+func holdFirstSync(t *testing.T) (func(), <-chan struct{}, func()) {
+	t.Helper()
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	return sync.OnceFunc(func() { close(started); <-release }), started, unblock
+}
+
+func TestSyncReadsAddedRepositoryBeforeFollowUp(t *testing.T) {
+	for _, scope := range []string{"full", "selected"} {
+		t.Run(scope, func(t *testing.T) {
+			require := require.New(t)
+			f := newFirstSyncFixture(t, 2, 1)
+			close(f.routes.release)
+			repos := f.syncer.TrackedRepos()
+			f.syncer.SetRepos(repos[:1])
+			hold, listing, release := holdFirstSync(t)
+			f.provider.beforeList = func(name string) {
+				if name == repos[0].Name {
+					hold()
+				}
+			}
+			synced := make(chan string, 4)
+			f.syncer.SetOnRepoSynced(func(results []RepoSyncResult) { synced <- results[0].Name })
+
+			if scope == "selected" {
+				// Hold the pass between claiming the slot and selecting repositories.
+				id, err := reposeed.Seed(t.Context(), f.DB, db.GitHubRepoIdentity("github.com", "acme", "pending"))
+				require.NoError(err)
+				markGitHubRepositoryPending(t, f.DB, id, "R_pending")
+				converting, started, resume := holdFirstSync(t)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					converting()
+					_, _ = w.Write([]byte(`{"data":{"node":{"databaseId":1001}}}`))
+				}))
+				t.Cleanup(server.Close)
+				t.Cleanup(resume)
+				f.syncer.SetFetchers(map[string]*GraphQLFetcher{
+					"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil),
+				})
+				require.True(f.syncer.TriggerRunForRepos(t.Context(), repos[:1]))
+				awaitFirstSync(t, started)
+				f.syncer.SetRepos(repos)
+				require.True(f.syncer.TriggerRun(t.Context()))
+				resume()
+			} else {
+				require.True(f.syncer.TriggerRun(t.Context()))
+				awaitFirstSync(t, listing)
+				f.syncer.SetRepos(repos)
+				require.True(f.syncer.TriggerRun(t.Context()))
+			}
+			assert.Equal(t, repos[1].Name, awaitFirstSync(t, synced))
+			assert.Equal(t, []string{f.base}, f.mergeBases(t))
+			release()
+			f.syncer.wg.Wait()
+		})
+	}
+}
+
+func TestSyncReadsAnotherAddedRepositoryWhileOneListIsSlow(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	f := newFirstSyncFixture(t, 3, 2)
+	close(f.routes.release)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	first, started, release := holdFirstSync(t)
+	second, added, resume := holdFirstSync(t)
+	var active sync.Map
+	var lists sync.Map
+	f.provider.beforeList = func(name string) {
+		_, busy := active.LoadOrStore(name, true)
+		assert.False(busy, name)
+		count, _ := lists.LoadOrStore(name, new(atomic.Int32))
+		count.(*atomic.Int32).Add(1)
+		switch name {
+		case repos[0].Name:
+			first()
+		case repos[1].Name:
+			second()
+		}
+	}
+	f.provider.afterList = func(name string) { active.Delete(name) }
+	synced := make(chan string, 6)
+	f.syncer.SetOnRepoSynced(func(results []RepoSyncResult) { synced <- results[0].Name })
+	require.True(f.syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, started)
+	f.syncer.SetRepos(repos[:2])
+	require.True(f.syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, added)
+	f.syncer.SetRepos(repos)
+	require.True(f.syncer.TriggerRun(t.Context()))
+	assert.Equal(repos[2].Name, awaitFirstSync(t, synced))
+	for _, repo := range repos[1:] {
+		count, ok := lists.Load(repo.Name)
+		require.True(ok)
+		assert.EqualValues(1, count.(*atomic.Int32).Load())
+	}
+	release()
+	resume()
+	f.syncer.wg.Wait()
+	assert.EqualValues(6, f.Provider.listMRCalls.Load())
+}
+
+func TestRunOnceLeavesPausedAdditionToUserRefresh(t *testing.T) {
+	f := newFirstSyncFixture(t, 2, 1)
+	close(f.routes.release)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	var completed atomic.Int32
+	f.syncer.SetOnSyncCompleted(func([]RepoSyncResult) { completed.Add(1) })
+	add := sync.OnceFunc(func() {
+		f.tracker.Pause(time.Now().Add(time.Hour))
+		f.syncer.SetRepos(repos)
+		assert.True(t, f.syncer.TriggerRun(t.Context()))
+	})
+	f.provider.beforeList = func(name string) {
+		if name == repos[0].Name {
+			add()
+		} else {
+			assert.EqualValues(t, 1, completed.Load(), "only the user refresh may read the paused repository")
+		}
+	}
+	f.syncer.RunOnce(t.Context())
+	f.syncer.wg.Wait()
+	assert.EqualValues(t, 3, f.Provider.listMRCalls.Load())
 }

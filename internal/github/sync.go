@@ -100,11 +100,13 @@ type Syncer struct {
 	fullGeneration           uint64
 	fullSync                 FullSyncStatus       // guarded by statusMu
 	relaySeq                 int64                // guarded by statusMu
+	claimedRepos             []RepoRef            // guarded by runMu
 	pendingRun               *pendingSyncRun      // guarded by runMu
 	startupRepoSyncTimes     map[string]time.Time // one-shot credential completions, guarded by runMu
 	status                   atomic.Value         // stores *SyncStatus
 	stopCh                   chan struct{}
 	relayReposCh             chan struct{}
+	reposAddedCh             chan struct{}
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
 	// notificationValidators holds the Last-Modified validator of the last
@@ -397,6 +399,7 @@ func NewSyncerWithRegistry(
 		nextWatchSyncAfter:       make(map[string]time.Time),
 		stopCh:                   make(chan struct{}),
 		relayReposCh:             make(chan struct{}, 1),
+		reposAddedCh:             make(chan struct{}, 1),
 		archiveWake:              make(chan struct{}, 1),
 		archivePollInterval:      time.Second,
 		now:                      time.Now,

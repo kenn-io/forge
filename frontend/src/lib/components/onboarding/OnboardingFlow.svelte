@@ -49,7 +49,7 @@
     stores: StoreInstances;
     iconSrc: string;
     onStart: () => void;
-    onDismiss: () => void;
+    onDismiss: (reason: "dismissed" | "handoff") => void;
     onComplete: () => void;
   }
 
@@ -451,12 +451,12 @@
   }
 
   function openPullView(pull: PullRequest): void {
-    onDismiss();
+    onDismiss("handoff");
     navigate(pullRoute(pull));
   }
 
   function finishWithoutPull(): void {
-    onDismiss();
+    onDismiss("handoff");
     navigate("/pulls");
   }
 
@@ -634,7 +634,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" disabled={local.busy} onclick={onDismiss}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={() => onDismiss("dismissed")}>
       I’ll do this later
     </button>
   </header>

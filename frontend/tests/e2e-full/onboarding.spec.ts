@@ -357,6 +357,24 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
   }
 });
 
+test("keeps setup closed in a new session after choosing later with a repository", async ({ page, context }) => {
+  const server = await startIsolatedE2EServerWithOptions();
+  try {
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await prepareGitHubOnboarding(page, defaultPlatformHost);
+    await configureWidgetRepository(page, server.info.base_url);
+    await page.getByRole("button", { name: "I’ll do this later" }).click();
+    await expect(page.locator(".activity-feed")).toBeVisible();
+    await page.close();
+
+    const next = await context.newPage();
+    await next.goto(server.info.base_url);
+    await expect(next.locator(".activity-feed")).toBeVisible();
+  } finally {
+    await server.stop();
+  }
+});
+
 test("first run reaches a ready PR workspace", async ({ page }) => {
   test.skip(!hasCommand("git") || !hasCommand("tmux", ["-V"]), "git and tmux are required for workspace setup");
   test.setTimeout(120_000);

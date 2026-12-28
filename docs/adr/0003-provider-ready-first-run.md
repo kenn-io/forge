@@ -52,4 +52,6 @@ onboarding does not become a second settings implementation.
 
 ## Superseding decision
 
-Setup starts with local repositories and can finish without a code host. A person can connect a host and choose its repositories to continue through sync. A completed setup stays complete while a local project or configured host repository exists; if both are empty, setup starts again. Dismissal and active setup retain their existing behavior.
+Setup starts with local repositories and can finish without a code host. A person can connect a host and choose its repositories to continue through sync. A completed setup stays complete while a local project or configured host repository exists; if both are empty, setup starts again.
+
+Choosing “I’ll do this later” clears the saved setup step. In the next browser session, setup stays closed if a host repository is configured and starts again otherwise. Interrupting setup or leaving it to view pull requests keeps the saved step so setup can resume.

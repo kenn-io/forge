@@ -36,10 +36,11 @@ export function readOnboardingState(): OnboardingState | null {
   }
 }
 
-export function writeOnboardingState(state: OnboardingState): void {
+export function writeOnboardingState(state: OnboardingState | "handoff"): void {
   try {
-    if (state === "dismissed") {
-      sessionStorage.setItem(ONBOARDING_STORAGE_KEY, state);
+    if (state === "dismissed" || state === "handoff") {
+      sessionStorage.setItem(ONBOARDING_STORAGE_KEY, "dismissed");
+      if (state === "dismissed") localStorage.removeItem(ONBOARDING_STORAGE_KEY);
     } else {
       sessionStorage.removeItem(ONBOARDING_STORAGE_KEY);
       localStorage.setItem(ONBOARDING_STORAGE_KEY, state);

@@ -141,7 +141,7 @@ sync pull requests and start a workspace from one.
 4. **Run the first sync.** Forge loads pull requests, issues, and activity.
 5. **Open a pull request and start a workspace.** Create a local worktree and open its working session.
 
-You can leave setup at any time and come back later. Forge resumes unfinished setup when you return to a provider view.
+If you leave setup unfinished, Forge resumes it when you return to a provider view. Choose **I’ll do this later** to close setup. It stays closed in later browser sessions as long as you have a repository configured on a code host.
 
 If GitHub discovery misses a repository, open **Settings → Repositories**.
 

@@ -27,9 +27,18 @@ describe("first-run onboarding state", () => {
     expect(shouldStartOnboarding("activity", false, "complete", false)).toBe(true);
   });
 
-  it("keeps dismissal session-scoped while persisting active and complete states", () => {
+  it("returns to the repository check in the next session after dismissal", () => {
     writeOnboardingState("active");
     writeOnboardingState("dismissed");
+    expect(readOnboardingState()).toBe("dismissed");
+    sessionStorage.clear();
+    expect(shouldStartOnboarding("activity", true, readOnboardingState())).toBe(false);
+    expect(shouldStartOnboarding("activity", false, readOnboardingState())).toBe(true);
+  });
+
+  it("resumes after a pull request handoff but remembers completion", () => {
+    writeOnboardingState("active");
+    writeOnboardingState("handoff");
     expect(readOnboardingState()).toBe("dismissed");
     sessionStorage.clear();
     expect(readOnboardingState()).toBe("active");

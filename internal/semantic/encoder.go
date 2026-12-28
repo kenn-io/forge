@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"go.kenn.io/forge/internal/tracing"
@@ -28,8 +31,33 @@ const recipe = "forge.semantic/v1"
 var splitOptions = vector.SplitOptions{MaxRunes: 2000, Overlap: 200}
 
 // ErrModelUnavailable marks a request that failed because the local embedding
-// model is missing or can't start; Settings can download it again.
+// model is missing or can't start.
 var ErrModelUnavailable = errors.New("local embedding model unavailable")
+
+var ErrOllamaModelMissing = fmt.Errorf("%w: Ollama lacks nomic-embed-text", ErrModelUnavailable)
+
+func ModelReason(err error) string {
+	if errors.Is(err, ErrOllamaModelMissing) {
+		return "Search by meaning needs Ollama running with the nomic-embed-text model."
+	}
+	return ModelFailure(err)
+}
+
+// ModelFailure describes a setup or repair failure without exposing paths or URLs.
+func ModelFailure(err error) string {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return "Your disk is full."
+	case errors.Is(err, fs.ErrPermission):
+		return "Forge doesn't have permission to install the search by meaning model."
+	}
+	_, urlErr := errors.AsType[*url.Error](err)
+	_, networkErr := errors.AsType[*net.OpError](err)
+	if urlErr || networkErr {
+		return "Forge couldn't download the search by meaning model. Check your internet connection."
+	}
+	return "Forge couldn't download or start the search by meaning model. Check your internet connection, free disk space, and Forge's log."
+}
 
 // Encoder embeds documents and queries through one configured endpoint.
 type Encoder struct {
@@ -41,9 +69,8 @@ type Encoder struct {
 	options                      embedclient.Options
 	defaultBatch, defaultTimeout bool
 	localSlot                    chan struct{}
-	// missing is set when the last endpoint lookup found the local model
-	// missing, and cleared by one that found it.
-	missing atomic.Bool
+	mu                           sync.Mutex
+	missing                      error
 }
 
 // NewEncoder builds an encoder from the [embeddings] configuration. It
@@ -133,8 +160,18 @@ func (e *Encoder) optionsForRequest(ctx context.Context) (embedclient.Options, b
 // is missing; a canceled or failed lookup leaves the record as it was.
 func (e *Encoder) resolveEndpoint(ctx context.Context) (string, bool, error) {
 	endpoint, builtin, err := e.resolve(ctx)
-	e.missing.Store(errors.Is(err, ErrModelUnavailable) || err != nil && e.missing.Load())
+	if err == nil || errors.Is(err, ErrModelUnavailable) {
+		e.mu.Lock()
+		e.missing = err
+		e.mu.Unlock()
+	}
 	return endpoint, builtin, err
+}
+
+func (e *Encoder) modelError() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.missing
 }
 
 func (e *Encoder) clientForRequest(ctx context.Context) (*embedclient.Client, error) {

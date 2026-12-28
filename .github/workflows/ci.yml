@@ -122,6 +122,8 @@ jobs:
       packages: write
     outputs:
       image: ${{ steps.resolve.outputs.image }}
+      # Job containers mount directories this runner profile's user owns.
+      user: ${{ steps.resolve.outputs.user }}
     env:
       PLAYWRIGHT_CI_IMAGE: ghcr.io/kenn-io/kenn-forge-playwright
     steps:
@@ -189,6 +191,7 @@ jobs:
           fi
 
           echo "image=${PLAYWRIGHT_CI_IMAGE}@${manifest_digest}" >> "$GITHUB_OUTPUT"
+          echo "user=$(id -u):$(id -g)" >> "$GITHUB_OUTPUT"
 
   docs:
     name: Documentation build
@@ -201,6 +204,7 @@ jobs:
       packages: read
     container:
       image: ${{ needs.ensure_playwright_image.outputs.image }}
+      options: --user ${{ needs.ensure_playwright_image.outputs.user }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -218,10 +222,10 @@ jobs:
         id: bun-cache
         uses: actions/cache/restore@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -230,7 +234,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
 
       - name: Build documentation from published assets
@@ -270,7 +274,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -386,7 +390,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -693,7 +697,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -865,7 +869,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install the pinned Rust toolchain
         shell: bash
@@ -897,7 +901,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install the pinned Rust toolchain
         run: kit-retry 3 5 rustup toolchain install
@@ -964,7 +968,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       # The removed-shell test skips without tmux, and the macOS images do not
       # all ship it. Fail here so a green test step proves the test ran.
@@ -1247,7 +1251,7 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
         id: cache-retry-setup
         continue-on-error: true
         timeout-minutes: 1
@@ -1340,7 +1344,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -1498,6 +1502,7 @@ jobs:
       packages: read
     container:
       image: ${{ needs.ensure_playwright_image.outputs.image }}
+      options: --user ${{ needs.ensure_playwright_image.outputs.user }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -1515,10 +1520,10 @@ jobs:
         id: bun-cache
         uses: actions/cache/restore@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -1527,12 +1532,8 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
-
-      - name: Make $HOME owned by the current user for Firefox
-        if: matrix.browser == 'firefox'
-        run: chown "$(id -u):$(id -g)" "$HOME"
 
       - name: Run mock E2E tests
         env:
@@ -1569,6 +1570,7 @@ jobs:
     # toolchain bootstrap downloads and never depend on Ubuntu mirrors.
     container:
       image: ${{ needs.ensure_playwright_image.outputs.image }}
+      options: --user ${{ needs.ensure_playwright_image.outputs.user }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -1604,10 +1606,10 @@ jobs:
         id: bun-cache
         uses: actions/cache/restore@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frontend dependencies
         # Restore only Bun's package cache; materialize node_modules from the
@@ -1618,17 +1620,8 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
-
-      - name: Make $HOME owned by the current user for Firefox
-        # GitHub mounts the container $HOME (/github/home) owned by the runner
-        # UID while steps run as root. Firefox refuses to launch when $HOME is
-        # not owned by the current user (Chromium does not check), so the
-        # firefox leg fails every test at browser launch. Re-own the directory
-        # itself (not its contents) so the launch check passes; HOME stays
-        # /github/home.
-        run: chown "$(id -u):$(id -g)" "$HOME"
 
       - name: Run E2E tests
         env:
@@ -1732,7 +1725,7 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json', 'frontend/package.json', 'packages/*/package.json') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1.22.0
@@ -1840,6 +1833,7 @@ jobs:
     # depending on apt during the workflow.
     container:
       image: ${{ needs.ensure_playwright_image.outputs.image }}
+      options: --user ${{ needs.ensure_playwright_image.outputs.user }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -1852,10 +1846,10 @@ jobs:
         id: bun-cache
         uses: actions/cache/restore@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: browser-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/docker/playwright/Dockerfile', 'bun.lock') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.72.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 bun install --frozen-lockfile
@@ -1864,7 +1858,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.bun-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: /usr/local/install/cache
+          path: ~/.bun/install/cache
           key: ${{ steps.bun-cache.outputs.cache-primary-key }}
 
       - name: Run frontend browser tests

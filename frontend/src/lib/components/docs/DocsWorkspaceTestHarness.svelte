@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Effect } from "effect";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, untrack, type ComponentProps } from "svelte";
   import type { DocsAPI } from "../../api/docs/api.js";
   import type { DocsRoute } from "../../api/docs/route.js";
   import type { KataReferenceSearch } from "../../api/kata/integration.js";
@@ -13,9 +13,10 @@
     onRouteChange: (route: DocsRoute, options?: { replace?: boolean }) => void;
     api: DocsAPI;
     runtime?: AppRuntime;
+    onOpenKataReference?: ComponentProps<typeof DocsWorkspace>["onOpenKataReference"];
   }
 
-  const { route, onRouteChange, api, runtime: suppliedRuntime }: Props = $props();
+  const { route, onRouteChange, api, runtime: suppliedRuntime, onOpenKataReference }: Props = $props();
   const runtimeOwner = untrack(() => {
     if (suppliedRuntime !== undefined) return { runtime: suppliedRuntime };
     const runtime = makeAppRuntime();
@@ -29,4 +30,4 @@
   });
 </script>
 
-<DocsWorkspace {route} {onRouteChange} {api} {searchReferences} />
+<DocsWorkspace {route} {onRouteChange} {api} {searchReferences} {onOpenKataReference} />

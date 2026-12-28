@@ -16,7 +16,10 @@
     isDefaultBranchCommitActivity,
     isDefaultBranchForcePushActivity,
     notificationReasonLabel,
+    isKeyboardActivityItem,
+    opensInDetailPane,
     shortSha,
+    type ActivityKeyboardRow,
     type ActivityRow,
   } from "./activityRows.js";
   import {
@@ -735,8 +738,27 @@
     onSelectItem?.(event);
   }
 
-  function opensInDetailPane(event: ActivityItem): boolean {
-    return (event.item_type === "pr" || event.item_type === "issue") && event.item_number > 0;
+  const keyboardRows = $derived.by(() => {
+    const rows: ActivityKeyboardRow[] = [];
+    for (const entry of grouped.flatMap((group) => group.items)) {
+      if (entry.kind === "branch") {
+        if (!isKeyboardActivityItem(branchRowRepresentative(entry.row))) continue;
+        rows.push({
+          key: entryKeyOf(entry),
+          selected: isSelectedBranchRow(entry.row),
+          open: () => handleBranchRowClick(entry.row),
+        });
+        continue;
+      }
+      const { group } = entry;
+      if (!opensInDetailPane({ item_type: group.itemType, item_number: group.itemNumber })) continue;
+      rows.push({ key: entryKeyOf(entry), selected: isSelectedItemGroup(group), open: () => handleItemClick(group) });
+    }
+    return rows;
+  });
+
+  export function getKeyboardRows(): ActivityKeyboardRow[] {
+    return keyboardRows;
   }
 
   function isSelectedItemGroup(group: ItemGroup): boolean {
@@ -919,6 +941,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="item-row branch-activity-row"
+            data-activity-key={entryKeyOf(entry)}
             class:selected={isSelectedBranchRow(row)}
             onclick={() => handleBranchRowClick(row)}
           >
@@ -948,6 +971,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="item-row"
+          data-activity-key={key}
           class:selected={isSelectedItemGroup(itemGroup)}
           onclick={() => handleItemClick(itemGroup)}
         >
@@ -1129,6 +1153,8 @@
     cursor: pointer;
     border-bottom: 1px solid var(--border-muted);
     transition: background 0.1s;
+    /* Clears the sticky column and repository headers when stepped to from below. */
+    scroll-margin-top: 60px;
   }
 
   .item-row:hover {

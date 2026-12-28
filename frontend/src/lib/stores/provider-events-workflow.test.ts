@@ -788,6 +788,126 @@ it.layer(ProviderEventsTest)("provider data_changed hints during the wait", (it)
   );
 });
 
+it.layer(ProviderEventsTest)("provider immediate data_changed", (it) => {
+  it.effect("refreshes at once for a changed item and keeps later plain hints waiting", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const refreshes = yield* Queue.unbounded<ProviderEvent>();
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          onEvent: (event) => Queue.offer(refreshes, event).pipe(Effect.asVoid),
+        }),
+      );
+      const source = yield* probe.awaitSource;
+      emitOpen(source);
+      // Nothing is waiting yet, so this hint must not shorten a later wait.
+      emitFrame(source, "data_changed", { immediate: true }, "1");
+      yield* Queue.take(refreshes);
+
+      emitFrame(source, "data_changed", {}, "2");
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* Queue.size(refreshes), 0);
+
+      emitFrame(source, "data_changed", { immediate: true }, "3");
+      yield* TestClock.adjust(0);
+      assert.strictEqual(yield* Queue.size(refreshes), 1);
+      yield* Queue.take(refreshes);
+
+      emitFrame(source, "data_changed", {}, "4");
+      yield* TestClock.adjust("4900 millis");
+      assert.strictEqual(yield* Queue.size(refreshes), 0);
+      yield* TestClock.adjust("100 millis");
+      assert.strictEqual(yield* Queue.size(refreshes), 1);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+});
+
+it.layer(ProviderEventsTest)("provider immediate data_changed bursts", (it) => {
+  it.effect("limits how many changed items skip the wait and recovers once they stop", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      let refreshes = 0;
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          onEvent: () =>
+            Effect.sync(() => {
+              refreshes += 1;
+            }),
+        }),
+      );
+      const source = yield* probe.awaitSource;
+      emitOpen(source);
+      let id = 0;
+      const changeItem = Effect.suspend(() => {
+        emitFrame(source, "data_changed", { immediate: true }, String(++id));
+        return TestClock.adjust("100 millis");
+      });
+
+      for (let change = 0; change < 5; change++) yield* changeItem;
+      assert.strictEqual(refreshes, 5);
+
+      // Ten changes a second for a minute, against twelve ordinary refreshes.
+      for (let change = 0; change < 600; change++) yield* changeItem;
+      assert.isAtMost(refreshes, 5 + 24);
+
+      yield* TestClock.adjust("1 minute");
+      const settled = refreshes;
+      yield* changeItem;
+      yield* changeItem;
+      assert.strictEqual(refreshes, settled + 2);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+});
+
+it.layer(ProviderEventsTest)("provider immediate data_changed after a failed refresh", (it) => {
+  it.effect("waits out the interval when the lost hint is replayed", () =>
+    Effect.gen(function* () {
+      const probe = yield* ProviderEventsProbe;
+      const attempts = yield* Ref.make(0);
+      const fiber = yield* Effect.forkChild(
+        providerEventsProgram({
+          url: "/api/v1/events",
+          onEvent: () =>
+            Ref.update(attempts, (count) => count + 1).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ApiProblemError({
+                    operation: "refresh pull requests after provider event",
+                    problem: {
+                      code: "hubUnavailable",
+                      detail: "the federation hub is temporarily unavailable",
+                      title: "Hub unavailable",
+                      type: "about:blank",
+                    },
+                  }),
+                ),
+              ),
+            ),
+        }),
+      );
+      const first = yield* probe.awaitSource;
+      emitOpen(first);
+      emitFrame(first, "data_changed", { immediate: true }, "7");
+      while (!first.closed) yield* TestClock.adjust("100 millis");
+      yield* TestClock.adjust("500 millis");
+      const failedAttempts = yield* Ref.get(attempts);
+
+      const replay = yield* probe.awaitSource;
+      emitOpen(replay);
+      emitFrame(replay, "data_changed", { immediate: true }, "7");
+      yield* TestClock.adjust("100 millis");
+      assert.strictEqual(yield* Ref.get(attempts), failedAttempts);
+      yield* TestClock.adjust("5 seconds");
+      assert.isAbove(yield* Ref.get(attempts), failedAttempts);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+});
+
 it.layer(ProviderEventsTest)("provider data_changed checkpoint hold", (it) => {
   it.effect("keeps the resume position before a data_changed whose refresh has not finished", () =>
     Effect.gen(function* () {

@@ -117,6 +117,19 @@ describe("RepoBrowserFeature", () => {
     });
   });
 
+  it("shows an image embed found elsewhere in the repository", async () => {
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ readme: "![[logo.png]]", sourceFile: { path: "assets/logo.png", content: "" } }),
+        route,
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    const image = await screen.findByRole("img", { name: "logo.png" });
+    expect(new URL(image.getAttribute("src") ?? "").searchParams.get("path")).toBe("assets/logo.png");
+  });
+
   // An HTML parser replaces NUL in an attribute, so such a path in a rendered
   // link could name another file.
   it("keeps names that are not UTF-8 out of rendered note links", async () => {
@@ -253,6 +266,20 @@ describe("RepoBrowserFeature", () => {
     expect(issueLink.getAttribute("data-provider")).toBe("github");
     expect(issueLink.getAttribute("data-repo-path")).toBe("acme/widgets");
     expect(issueLink.getAttribute("data-external-url")).toBe("https://github.com/acme/widgets/issues/12");
+  });
+
+  it("opens links that leave the repository on the provider", async () => {
+    render(RepoBrowserFeature, {
+      props: {
+        client: testClient({ readme: "[Releases](../../releases)" }),
+        route,
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    const releases = await screen.findByRole("link", { name: "Releases" });
+    expect(releases.getAttribute("href")).toBe("https://github.com/acme/widgets/releases");
+    expect(releases.getAttribute("target")).toBe("_blank");
   });
 
   it("hides zero-count file category filters", async () => {
@@ -499,7 +526,7 @@ describe("RepoBrowserFeature", () => {
     });
     await fireEvent.click(screen.getByRole("tab", { name: "Tags 1" }));
     await fireEvent.mouseDown(screen.getByRole("option", { name: "v1.0.0 tag-sha" }));
-    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(9));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(10));
     await waitFor(() => {
       expect(onRouteChange).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -524,7 +551,7 @@ describe("RepoBrowserFeature", () => {
     });
 
     await tick();
-    expect(client.GET).toHaveBeenCalledTimes(9);
+    expect(client.GET).toHaveBeenCalledTimes(10);
   });
 
   it("keeps the ref picker open and the route unchanged when the selected ref tree fails", async () => {
@@ -607,7 +634,7 @@ describe("RepoBrowserFeature", () => {
     });
     await fireEvent.click(screen.getByRole("tab", { name: "Tags 1" }));
     await fireEvent.mouseDown(screen.getByRole("option", { name: "v1.0.0 tag-sha" }));
-    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(9));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(10));
 
     await rerender({
       client,
@@ -634,7 +661,7 @@ describe("RepoBrowserFeature", () => {
       onRouteChange,
     });
 
-    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(14));
+    await waitFor(() => expect(client.GET).toHaveBeenCalledTimes(15));
     expect(await screen.findByRole("button", { name: "Select repository ref: branch: main main-sha" })).toBeTruthy();
   });
 
@@ -671,6 +698,37 @@ describe("RepoBrowserFeature", () => {
     expect(screen.getByRole("option", { name: "v1.0.0 tag-sha" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "feature-preview preview-" })).toBeNull();
     expect(screen.queryByRole("option", { name: "branch: release/v1 release-" })).toBeNull();
+  });
+
+  it("shows a branch fetched since the page loaded when the ref picker opens again", async () => {
+    const refs: NonNullable<TestClientOptions["refs"]> = [
+      { type: "branch", name: "main", sha: "main-sha", stale: false },
+    ];
+    const base = testClient({ refs });
+    let refsFail = false;
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) =>
+        refsFail && path.endsWith("/browser/refs")
+          ? Promise.resolve({ error: { detail: "clone is busy" }, response: new Response(null, { status: 409 }) })
+          : base.GET(path, options),
+      ),
+    };
+    render(RepoBrowserFeature, { props: { client, route, onRouteChange: vi.fn() } });
+    const trigger = { name: "Select repository ref: branch: main main-sha" };
+
+    await fireEvent.click(await screen.findByRole("button", trigger));
+    await fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    refs.push({ type: "branch", name: "feature/new", sha: "new-sha", stale: false });
+    await fireEvent.click(await screen.findByRole("button", trigger));
+
+    expect(await screen.findByRole("option", { name: "feature/new new-sha" })).toBeTruthy();
+
+    refsFail = true;
+    await fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await fireEvent.click(await screen.findByRole("button", trigger));
+
+    expect(await screen.findByText("clone is busy. Refresh to retry.")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "feature/new new-sha" })).toBeTruthy();
   });
 
   it("matches repository refs by the complete SHA", async () => {
@@ -752,8 +810,40 @@ describe("RepoBrowserFeature", () => {
     await fireEvent.mouseDown(screen.getByRole("option", { name: "main main-sha" }));
     await tick();
 
-    expect(client.GET).toHaveBeenCalledTimes(5);
+    // Opening the picker reads only the refs again.
+    expect(client.GET).toHaveBeenCalledTimes(6);
+    expect(requestedURLs(client).at(-1)).toContain("/browser/refs?");
     expect(onRouteChange).not.toHaveBeenCalled();
+  });
+
+  it("opens files at the web address the server reports for the repository", async () => {
+    const host = "gitea.example.test:3000";
+    const base = testClient();
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        if (path.endsWith("/browser/tree")) {
+          return Promise.resolve({
+            data: {
+              repo,
+              web_url: `http://${host}/git/acme/widgets`,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              entries: [{ path: "README.md", type: "blob", size: 31 }],
+              truncated: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        return base.GET(path.replace("/host/{platform_host}", ""), {
+          params: { ...options?.params, path: { provider: "github", owner: "acme", name: "widgets" } },
+        });
+      }),
+    };
+    render(RepoBrowserFeature, {
+      props: { client, route: { ...route, provider: "gitea", platformHost: host }, onRouteChange: vi.fn() },
+    });
+
+    const link = await screen.findByTitle("Open on forge");
+    expect(link.getAttribute("href")).toBe(`http://${host}/git/acme/widgets/src/branch/main/README.md`);
   });
 
   it("renders source files through Pierre file contents", async () => {
@@ -1120,6 +1210,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
         return {
           data: {
             repo,
+            web_url: "https://github.com/acme/widgets",
             ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
             entries: treeEntries,
             truncated: false,

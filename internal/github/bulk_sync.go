@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/telemetry"
 
 	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -392,7 +393,8 @@ func (s *Syncer) syncOpenMRFromBulk(
 		// CI is tied to the head SHA. If the head moved we must clear
 		// the previous values; otherwise an incomplete bulk CI fetch
 		// (CIComplete=false skips the UpdateMRCIStatus write below)
-		// would leave stale checks attached to the new commit.
+		// would leave stale checks attached to the new commit. The parent
+		// write replaces these values with what is stored by then.
 		if !headChanged {
 			normalized.CIStatus = existing.CIStatus
 			normalized.CIChecksJSON = existing.CIChecksJSON
@@ -489,21 +491,12 @@ func (s *Syncer) syncOpenMRFromBulk(
 		}
 	}
 
-	// UpsertMergeRequest preserves ci_had_pending across upserts, so
-	// the head-changed reset above doesn't actually persist that field
-	// without an explicit clear. Drop the stale CI state here so it
-	// doesn't outlive the old commit. CI that waits for the base branch's
-	// rules stays pending.
-	if headChanged && !ciRulesUnread(normalized) {
-		ciCleared, err := s.db.ClearMRCISnapshot(
-			ctx, mrID, revision, normalized.PlatformHeadSHA,
-		)
+	if headChanged {
+		applied, err := s.refreshCIHadPending(ctx, mrID, revision)
 		if err != nil {
-			return fmt.Errorf(
-				"clear stale CI for MR #%d: %w", number, err,
-			)
+			return fmt.Errorf("drop pending CI of the old head for MR #%d: %w", number, err)
 		}
-		if !ciCleared {
+		if !applied {
 			return nil
 		}
 	}
@@ -615,51 +608,42 @@ func (s *Syncer) syncOpenMRFromBulk(
 
 	// CI status — only write if complete (don't write
 	// truncated CI data that could hide failures).
-	var ciJSON []byte
+	var ci db.CIState
 	if bulk.CIComplete {
+		rollup, err := json.Marshal(normalizeBulkCI(bulk))
+		if err != nil {
+			return fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+		}
+		settle := s.applyCI(cistate.Read{ChecksJSON: string(rollup), At: requestedAt.Add(bulk.RequestedAfter)})
 		// The rollup does not say what the base branch requires, so only a direct
 		// read settles outstanding rules.
-		var direct ciStatusFetchResult
-		if ciRulesUnread(normalized) {
-			direct, err = s.fetchGitHubCIStatus(
+		rulesUnread, settled := false, false
+		if cistate.RulesUnread(normalized) {
+			direct, err := s.fetchGitHubCIStatus(
 				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
 			)
 			if err != nil {
 				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
 			}
-			if !direct.Updated && !direct.Refused {
-				return s.storeFailuresWhileRulesUnread(ctx, mrID, revision, normalized, normalizeBulkCI(bulk))
+			settled = direct.Updated
+			if rulesUnread = !direct.Updated && !direct.Refused; rulesUnread {
+				settle = func(stored db.CIState) (db.CIState, error) { return cistate.AddFailures(stored, string(rollup)) }
+			} else if settled {
+				settle = s.applyCI(direct.read())
 			}
 		}
-		ciStatus, ciObservedAt := direct.Status, direct.RequestedAt
-		if direct.Updated {
-			ciJSON = []byte(direct.ChecksJSON)
-		} else {
+		if !rulesUnread && !settled {
 			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-			ciChecks := normalizeBulkCI(bulk)
-			if existing != nil && !headChanged {
-				ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
-				if err != nil {
-					return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
-				}
-			}
-			if ciChecks == nil {
-				ciChecks = []db.CICheck{}
-			}
-			ciJSON, _ = json.Marshal(ciChecks)
-			ciStatus, ciObservedAt = deriveCIStatusFromChecks(ciChecks), requestedAt
 		}
-		ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
-			ctx, mrID, revision, ciStatus, string(ciJSON),
-			&ciObservedAt,
-		)
+		var ciApplied bool
+		ci, ciApplied, err = s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, settle)
 		if err != nil {
 			slog.Warn("update CI status failed",
 				"repo", repo.Owner+"/"+repo.Name,
 				"number", number, "err", err,
 			)
 		}
-		if !ciApplied {
+		if !ciApplied || rulesUnread {
 			return nil
 		}
 	}
@@ -670,7 +654,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// full REST fetch. Derived fields are committed atomically with
 	// their complete mirrored datasets above.
 	if allComplete {
-		pending := ciHasPending(string(ciJSON))
+		pending := cistate.HasPending(ci.ChecksJSON)
 		detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(ctx, mrID, revision, pending, nil)
 		if err != nil {
 			slog.Warn("mark GraphQL detail fetched failed",
@@ -718,38 +702,6 @@ func (s *Syncer) syncOpenMRFromBulk(
 	}
 
 	return nil
-}
-
-// deriveCIStatusFromChecks computes the overall CI status from
-// a []db.CICheck. Mirrors DeriveOverallCIStatus but works on the
-// normalized CICheck format produced by normalizeBulkCI.
-func deriveCIStatusFromChecks(checks []db.CICheck) string {
-	if len(checks) == 0 {
-		return ""
-	}
-	hasPending := false
-	hasFailed := false
-	for _, c := range checks {
-		if c.Status != "completed" {
-			hasPending = true
-			continue
-		}
-		switch c.Conclusion {
-		case "success", "neutral", "skipped":
-			// OK
-		default:
-			if c.Conclusion != "" {
-				hasFailed = true
-			}
-		}
-	}
-	if hasFailed {
-		return "failure"
-	}
-	if hasPending {
-		return "pending"
-	}
-	return "success"
 }
 
 // normalizeBulkCI converts GraphQL check runs and statuses to

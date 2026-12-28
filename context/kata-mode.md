@@ -68,8 +68,9 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
   (`internal/kata/catalog.go::localFallbackCatalog`). It finds a running Kata through its runtime
   directory, which follows `KATA_HOME` and `KATA_DB` when set and ignores
   `KATA_DSN` and `[storage].dsn`.
-- Local runtime records may resolve only to loopback HTTP or local Unix
-  sockets; process discovery does not make a non-local address trusted.
+- Resolve local runtime records only to Unix sockets, loopback, or an exact
+  IP assigned to this machine. Dial wildcard listeners over loopback and
+  bypass HTTP proxies for local entries.
 - Roster responses and errors redact URL credentials and token material.
 - Reads resolve the daemon from the route's daemon ID. Browser input never
   supplies daemon credentials or an ambient active-daemon fallback.

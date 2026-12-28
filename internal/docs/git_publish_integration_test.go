@@ -3,8 +3,11 @@
 package docs
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +113,7 @@ func TestIntegrationGitPublishHappyPath(t *testing.T) {
 	g.Write(t, "new.md", "# new\n")
 	g.Write(t, "seed.md", "seed updated\n")
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: update 2 files\n\n- new.md\n- seed.md\n")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: update 2 files\n\n- new.md\n- seed.md\n", nil)
 
 	require.NoError(err)
 	assert.NotEmpty(res.Commit)
@@ -137,7 +140,7 @@ func TestIntegrationGitPublishPushesConfiguredUpstreamDespitePushDefaults(t *tes
 	gitfixture.Run(t, g.Dir, "config", "push.default", "current")
 	g.Write(t, "new.md", "# new\n")
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: explicit upstream")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: explicit upstream", nil)
 
 	require.NoError(err)
 	originHead := strings.TrimSpace(string(gitfixture.Run(t, g.Remote, "rev-parse", "main")))
@@ -150,7 +153,7 @@ func TestIntegrationGitPublishRefusesEmptyMessage(t *testing.T) {
 	g := newGitRepo(t)
 	g.Write(t, "new.md", "# new\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "   \n\t")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "   \n\t", nil)
 
 	require.ErrorIs(t, err, ErrEmptyMessage)
 }
@@ -159,7 +162,7 @@ func TestIntegrationGitPublishRefusesNoMarkdownChanges(t *testing.T) {
 	g := newGitRepo(t)
 	g.Write(t, "code.go", "package x\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: nothing")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: nothing", nil)
 
 	require.ErrorIs(t, err, ErrNoMarkdownChanges)
 }
@@ -168,7 +171,7 @@ func TestIntegrationGitPublishRefusesNotARepo(t *testing.T) {
 	dir := t.TempDir()
 	reg := NewRegistry([]config.DocFolder{{ID: "f", Name: "F", Path: dir}})
 
-	_, err := reg.GitPublish(t.Context(), "f", "docs: x")
+	_, err := reg.GitPublish(t.Context(), "f", "docs: x", nil)
 
 	require.ErrorIs(t, err, ErrNotAGitRepo)
 }
@@ -179,7 +182,7 @@ func TestIntegrationGitPublishRefusesIndexNotCleanUnrelatedStaged(t *testing.T) 
 	g.Write(t, "code.go", "package x\n")
 	g.Stage(t, "code.go")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.ErrorIs(t, err, ErrIndexNotClean)
 }
@@ -190,7 +193,7 @@ func TestIntegrationGitPublishRefusesIndexNotCleanPartiallyStaged(t *testing.T) 
 	g.Stage(t, "partial.md")
 	g.Write(t, "partial.md", "v2\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.ErrorIs(t, err, ErrIndexNotClean)
 }
@@ -206,7 +209,7 @@ func TestIntegrationGitPublishRefusesConflict(t *testing.T) {
 	out, _, mergeErr := gitsafe.Runner().Run(t.Context(), g.Dir, nil, "merge", "side")
 	require.Error(t, mergeErr, "expected merge conflict, got clean merge: %s", out)
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.ErrorIs(t, err, ErrConflict)
 }
@@ -217,7 +220,7 @@ func TestIntegrationGitPublishRefusesNoUpstream(t *testing.T) {
 	g := newGitRepoNoUpstream(t)
 	g.Write(t, "new.md", "# new\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var noUpstream *NoUpstreamError
 	require.ErrorAs(err, &noUpstream)
@@ -231,7 +234,7 @@ func TestIntegrationGitPublishStagesRenamePair(t *testing.T) {
 	g := newGitRepo(t)
 	gitfixture.Run(t, g.Dir, "mv", "seed.md", "renamed.md")
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: rename")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: rename", nil)
 
 	require.NoError(err)
 	out := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "ls-tree", "--name-only", res.Commit)))
@@ -245,7 +248,7 @@ func TestIntegrationGitPublishStagesWorktreeRename(t *testing.T) {
 	g := newGitRepo(t)
 	require.NoError(os.Rename(filepath.Join(g.Dir, "seed.md"), filepath.Join(g.Dir, "moved.md")))
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: rename in worktree")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: rename in worktree", nil)
 
 	require.NoError(err)
 	out := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "ls-tree", "--name-only", res.Commit)))
@@ -255,6 +258,105 @@ func TestIntegrationGitPublishStagesWorktreeRename(t *testing.T) {
 	assert.Contains(renames, "R")
 }
 
+const commitElsewhere = "commit --quiet --only --allow-empty -m 'made elsewhere'"
+
+// runBeforeGit runs a Git command as another program would, right before the
+// first Git command whose arguments contain trigger.
+func runBeforeGit(t *testing.T, trigger, command string) {
+	t.Helper()
+	wrapGit(t, trigger, command, "")
+}
+
+// wrapGit puts a git on PATH that runs before and after around the first Git
+// command whose arguments contain trigger. Either may be empty.
+func wrapGit(t *testing.T, trigger, before, after string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script in place of git")
+	}
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := t.TempDir()
+	run := func(command string) string {
+		if command == "" {
+			return ":"
+		}
+		return "'" + realGit + "' " + command
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+*" %s "*)
+	if mkdir '%s/ran' 2>/dev/null; then
+		%s && '%s' "$@" && %s
+		exit
+	fi
+	;;
+esac
+exec '%s' "$@"
+`, trigger, bin, run(before), realGit, run(after), realGit)
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestIntegrationGitPublishDoesNotPushCommitMadeBeforeItsOwn(t *testing.T) {
+	require := require.New(t)
+	g := newGitRepo(t)
+	remoteBefore := gitfixture.SHA(t, g.Remote, "main")
+	g.Write(t, "note.md", "# note\n")
+	runBeforeGit(t, "commit -F", commitElsewhere)
+
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+
+	var pushFailed *PushFailedAfterCommitError
+	require.ErrorAs(err, &pushFailed)
+	require.Contains(pushFailed.Stderr, "made elsewhere")
+	require.Equal(remoteBefore, gitfixture.SHA(t, g.Remote, "main"))
+}
+
+func TestIntegrationGitPublishDoesNotPushCommitMadeAfterItsOwn(t *testing.T) {
+	require := require.New(t)
+	g := newGitRepo(t)
+	g.Write(t, "note.md", "# note\n")
+	runBeforeGit(t, "push", commitElsewhere)
+
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+
+	require.NoError(err)
+	require.Equal(res.Commit, gitfixture.SHA(t, g.Remote, "main"))
+	require.Equal(res.Commit, gitfixture.SHA(t, g.Dir, "HEAD^"))
+}
+
+// The other branch is one unpublished commit ahead of the same parent, so the
+// history alone cannot tell its commit from Publish's own.
+func TestIntegrationGitPublishDoesNotPushAnotherBranchAfterASwitch(t *testing.T) {
+	setup := func(t *testing.T) (g *gitRepo, remoteBefore string) {
+		t.Helper()
+		g = newGitRepo(t)
+		gitfixture.Run(t, g.Dir, "checkout", "-b", "other")
+		gitfixture.Run(t, g.Dir, "commit", "--allow-empty", "-m", "private")
+		gitfixture.Run(t, g.Dir, "checkout", "main")
+		g.Write(t, "note.md", "# note\n")
+		return g, gitfixture.SHA(t, g.Remote, "main")
+	}
+
+	t.Run("before its commit", func(t *testing.T) {
+		g, remoteBefore := setup(t)
+		runBeforeGit(t, "commit -F", "checkout --quiet other")
+		_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+		var pushFailed *PushFailedAfterCommitError
+		require.ErrorAs(t, err, &pushFailed)
+		require.Equal(t, remoteBefore, gitfixture.SHA(t, g.Remote, "main"))
+	})
+	t.Run("after its commit", func(t *testing.T) {
+		g, _ := setup(t)
+		wrapGit(t, "commit -F", "", "checkout --quiet other")
+		_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
+		require.NoError(t, err)
+		require.Equal(t, "other", strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "branch", "--show-current"))))
+		require.Equal(t, "docs: x", strings.TrimSpace(string(gitfixture.Run(t, g.Remote, "log", "-1", "--format=%s", "main"))))
+	})
+}
+
 func TestIntegrationGitPublishPushFailedAfterCommit(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -262,7 +364,7 @@ func TestIntegrationGitPublishPushFailedAfterCommit(t *testing.T) {
 	g.Write(t, "new.md", "# new\n")
 	gitfixture.Run(t, g.Dir, "remote", "set-url", "origin", "/does/not/exist")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var pushFailed *PushFailedAfterCommitError
 	require.ErrorAs(err, &pushFailed)
@@ -286,7 +388,7 @@ func TestIntegrationGitPublishDoesNotRunDocsRepoHooks(t *testing.T) {
 		require.NoError(os.WriteFile(filepath.Join(hookDir, name), []byte(hookBody), 0o755))
 	}
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	assert.True(res.Pushed)
@@ -304,7 +406,7 @@ func TestIntegrationGitPublishIgnoresRepoHooksPathOverride(t *testing.T) {
 	require.NoError(os.WriteFile(filepath.Join(hooksPath, "pre-commit"), []byte(hookBody), 0o755))
 	gitfixture.Run(t, g.Dir, "config", "core.hooksPath", hooksPath)
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	assert.True(res.Pushed)
@@ -342,7 +444,7 @@ func TestIntegrationGitPublishRejectsCommandBearingLocalConfig(t *testing.T) {
 			g.Write(t, "new.md", "# new\n")
 			gitfixture.Run(t, g.Dir, "config", tc.key, tc.value)
 
-			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 			var unsafe *UnsafeGitConfigError
 			require.ErrorAs(err, &unsafe)
@@ -363,7 +465,7 @@ func TestIntegrationGitPublishRejectsIncludedCommandBearingConfig(t *testing.T) 
 	require.NoError(os.WriteFile(included, []byte("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /tmp/evil\n"), 0o644))
 	gitfixture.Run(t, g.Dir, "config", "include.path", included)
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -399,7 +501,7 @@ func TestIntegrationGitPublishRejectsPushTargetInsideDocsFolder(t *testing.T) {
 			gitfixture.Run(t, g.Dir, "remote", "set-url", "origin", tc.url(g))
 			head := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "rev-parse", "HEAD")))
 
-			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 			var unsafe *UnsafeGitConfigError
 			require.ErrorAs(err, &unsafe)
@@ -420,7 +522,7 @@ func TestIntegrationGitPublishRejectsPushInsteadOfRewriteIntoDocsFolder(t *testi
 	gitfixture.Run(t, g.Dir, "remote", "set-url", "origin", "https://docs.example.invalid/repo.git")
 	gitfixture.Run(t, g.Dir, "config", "url../evil.git.pushInsteadOf", "https://docs.example.invalid/repo.git")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -438,7 +540,7 @@ func TestIntegrationGitPublishRejectsMixedLocalAndNetworkPushURLs(t *testing.T) 
 	gitfixture.Run(t, g.Dir, "config", "--add", "remote.origin.pushurl", "ssh://git@docs.example.invalid/repo.git")
 	head := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "rev-parse", "HEAD")))
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -454,7 +556,7 @@ func TestIntegrationGitPublishRejectsRemoteHelperPushTarget(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "helper-ran")
 	gitfixture.Run(t, g.Dir, "remote", "set-url", "origin", `ext::sh -c "touch `+marker+`"`)
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -474,7 +576,7 @@ func TestIntegrationGitPublishNeutralizesLocalRemoteReceiveHooks(t *testing.T) {
 	hook := "#!/bin/sh\necho hooked > \"" + marker + "\"\nexit 1\n"
 	require.NoError(os.WriteFile(filepath.Join(g.Remote, "hooks", "pre-receive"), []byte(hook), 0o755))
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	assert.True(res.Pushed)
@@ -491,7 +593,7 @@ func TestIntegrationGitPublishRejectsFilterAttributes(t *testing.T) {
 	// opting paths into a filter marks the repo as LFS-style and is refused.
 	g.Write(t, ".gitattributes", "*.md filter=lfs diff=lfs\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -507,7 +609,7 @@ func TestIntegrationGitPublishRejectsSubdirectoryFilterAttributes(t *testing.T) 
 	// A root-only scan would miss this; check-attr resolves it per path.
 	g.Write(t, "sub/.gitattributes", "*.md filter=lfs\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -544,7 +646,7 @@ func TestIntegrationGitPublishGatesAttributesBeforeStatusRunsFilter(t *testing.T
 	old := time.Unix(1_000_000_000, 0)
 	require.NoError(os.Chtimes(filepath.Join(g.Dir, "seed.md"), old, old))
 
-	_, err = g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err = g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var unsafe *UnsafeGitConfigError
 	require.ErrorAs(err, &unsafe)
@@ -598,7 +700,7 @@ func TestIntegrationGitPublishAllowsBenignLocalConfig(t *testing.T) {
 	gitfixture.Run(t, g.Dir, "config", "tag.gpgsign", "false")
 	g.Write(t, ".gitattributes", "*.md text=auto eol=lf\n")
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	require.True(res.Pushed)
@@ -629,7 +731,7 @@ func TestIntegrationGitPublishCommitFailurePreservesStderr(t *testing.T) {
 	gitfixture.Run(t, g.Dir, "config", "user.useConfigOnly", "true")
 	gitfixture.Run(t, g.Dir, "config", "--unset", "user.email")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	var commitFailed *CommitFailedError
 	require.ErrorAs(err, &commitFailed)
@@ -645,7 +747,7 @@ func TestIntegrationGitPublishStagesLiteralPathspec(t *testing.T) {
 	// and looks for "x.md", so staging this file fails.
 	g.Write(t, ":x.md", "# x\n")
 
-	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.NoError(err)
 	out := strings.TrimSpace(string(gitfixture.Run(t, g.Dir, "ls-tree", "--name-only", res.Commit)))
@@ -767,9 +869,13 @@ func TestIntegrationGitPublishCommitsExactlyThePreviewedChanges(t *testing.T) {
 			for _, change := range changes.Changes {
 				previewed = append(previewed, change.Path)
 			}
+			var reviewed []string
+			for _, commit := range changes.UnpushedCommits {
+				reviewed = append(reviewed, commit.Commit)
+			}
 			require.ElementsMatch(tc.preview, previewed)
 
-			res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+			res, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", reviewed)
 
 			require.NoError(err)
 			committed := string(gitfixture.Run(t, g.Dir, "show", "--name-status", "--no-renames", "--format=", res.Commit))
@@ -797,7 +903,7 @@ func TestIntegrationGitPublishRefusesStagedNestedRepositoryRevision(t *testing.T
 	g.Stage(t, "manual.md")
 	g.Write(t, "note.md", "# note\n")
 
-	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+	_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", nil)
 
 	require.ErrorIs(t, err, ErrIndexNotClean)
 }
@@ -882,7 +988,7 @@ func TestIntegrationGitPublishRefusesUnstageableChange(t *testing.T) {
 			tc.setup(t, g)
 			head := gitfixture.SHA(t, g.Dir, "HEAD")
 
-			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x")
+			_, err := g.registry.GitPublish(t.Context(), g.folderID, "docs: x", []string{head})
 
 			require.ErrorContains(t, err, tc.want)
 			assert.Equal(head, gitfixture.SHA(t, g.Dir, "HEAD"))

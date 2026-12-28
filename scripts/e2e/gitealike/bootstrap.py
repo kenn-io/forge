@@ -115,9 +115,8 @@ class Fixture:
         cmd = [
             "docker",
             "exec",
-            # Gitea and Forgejo refuse to run CLI commands as root, and
-            # docker exec defaults to root; 1000:1000 matches USER_UID /
-            # USER_GID in the compose fixtures.
+            # Gitea and Forgejo refuse to run CLI commands as root, the
+            # default user when an image override is not rootless.
             "--user",
             "1000:1000",
             self.container_id,

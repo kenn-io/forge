@@ -73114,6 +73114,9 @@ type DocsGitPublishInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string `json:"$schema,omitempty"`
 	Message *string `json:"message,omitempty"`
+
+	// ReviewedCommits Unpushed commits from the preview that may be pushed too
+	ReviewedCommits []string `json:"reviewed_commits,omitempty"`
 }
 
 type DocsReadFileOutputBody struct {
@@ -73573,13 +73576,14 @@ type GitAccessProblem struct {
 
 type GitChangesResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema                  *string         `json:"$schema,omitempty"`
-	Branch                  *string         `json:"branch,omitempty"`
-	Changes                 []PublishChange `json:"changes"`
-	IgnoredNonMarkdownCount int64           `json:"ignored_non_markdown_count"`
-	IsRepo                  bool            `json:"is_repo"`
-	SuggestedMessage        *string         `json:"suggested_message,omitempty"`
-	Upstream                *string         `json:"upstream,omitempty"`
+	Schema                  *string          `json:"$schema,omitempty"`
+	Branch                  *string          `json:"branch,omitempty"`
+	Changes                 []PublishChange  `json:"changes"`
+	IgnoredNonMarkdownCount int64            `json:"ignored_non_markdown_count"`
+	IsRepo                  bool             `json:"is_repo"`
+	SuggestedMessage        *string          `json:"suggested_message,omitempty"`
+	UnpushedCommits         []UnpushedCommit `json:"unpushed_commits"`
+	Upstream                *string          `json:"upstream,omitempty"`
 }
 
 type GitHubRepositoryIDRequest struct {
@@ -73672,6 +73676,7 @@ type HookEvent struct {
 	Source               *string         `json:"source,omitempty"`
 	ToolInput            *jsontext.Value `json:"tool_input,omitempty"`
 	ToolName             *string         `json:"tool_name,omitempty"`
+	ToolResponse         *jsontext.Value `json:"tool_response,omitempty"`
 	TranscriptPath       *string         `json:"transcript_path,omitempty"`
 	AdditionalProperties map[string]any  `json:"-"`
 }
@@ -73778,6 +73783,12 @@ func (h *HookEvent) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "tool_name")
 	}
+	if raw, found := object["tool_response"]; found {
+		if err := json.Unmarshal(raw, &h.ToolResponse); err != nil {
+			return fmt.Errorf("error reading 'tool_response': %w", err)
+		}
+		delete(object, "tool_response")
+	}
 	if raw, found := object["transcript_path"]; found {
 		if err := json.Unmarshal(raw, &h.TranscriptPath); err != nil {
 			return fmt.Errorf("error reading 'transcript_path': %w", err)
@@ -73877,6 +73888,12 @@ func (h HookEvent) MarshalJSON() ([]byte, error) {
 		object["tool_name"], err = json.Marshal(h.ToolName)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'tool_name': %w", err)
+		}
+	}
+	if h.ToolResponse != nil {
+		object["tool_response"], err = json.Marshal(h.ToolResponse)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'tool_response': %w", err)
 		}
 	}
 	if h.TranscriptPath != nil {
@@ -74840,12 +74857,13 @@ type NeutralSnapshot struct {
 
 type Node struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema   *string `json:"$schema,omitempty"`
-	Children []Node  `json:"children,omitempty"`
-	IsDir    bool    `json:"is_dir"`
-	Name     string  `json:"name"`
-	RelPath  string  `json:"rel_path"`
-	Size     *int64  `json:"size,omitempty"`
+	Schema   *string  `json:"$schema,omitempty"`
+	Children []Node   `json:"children,omitempty"`
+	Images   []string `json:"images,omitempty"`
+	IsDir    bool     `json:"is_dir"`
+	Name     string   `json:"name"`
+	RelPath  string   `json:"rel_path"`
+	Size     *int64   `json:"size,omitempty"`
 }
 
 type NotificationBulkFailure struct {
@@ -75697,6 +75715,9 @@ type RepoBrowserTreeResponse struct {
 	Ref       RepoBrowserRef         `json:"ref"`
 	Repo      RepoRefResponse        `json:"repo"`
 	Truncated bool                   `json:"truncated"`
+
+	// WebURL Repository page on the provider, which links to its files extend.
+	WebURL string `json:"web_url"`
 }
 
 type RepoLabelsResponse struct {
@@ -76185,7 +76206,7 @@ type SearchByMeaningStatus struct {
 	// Downloaded Bytes downloaded so far while downloading.
 	Downloaded int64 `json:"downloaded"`
 
-	// ErrorData What stopped the last Turn on.
+	// ErrorData Why setup, restart, or search by meaning is unavailable.
 	ErrorData *string `json:"error,omitempty"`
 
 	// Model Model used for search by meaning when on.
@@ -76785,13 +76806,18 @@ type TurnOnSearchByMeaningInputBody struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
-	// ShownBytes The download size Settings showed; a clearly larger download stops before it starts.
+	// ShownBytes The download size Settings showed.
 	ShownBytes int64 `json:"shown_bytes"`
 }
 
 type UnpreparedWorkspace struct {
 	Reason    string    `json:"reason"`
 	Workspace Workspace `json:"workspace"`
+}
+
+type UnpushedCommit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
 }
 
 type UntrackedOpenInputBody struct {

@@ -160,7 +160,7 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	failed, err := search()
 	require.Error(t, err)
 	require.Equal(t, http.StatusServiceUnavailable, failed.StatusCode)
-	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchOffReason)
+	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchUnavailableReason)
 	status, err := client.GetSearchByMeaningWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, generated.SearchByMeaningStatusStateUnavailable, status.JSON200.State)

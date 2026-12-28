@@ -110,16 +110,16 @@ type searchItemsOutput struct {
 	Capped  bool           `json:"capped"`
 }
 
-func (s *Server) registerReadTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerReadTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_repos",
 		Description: "List tracked repositories and their sync freshness.",
 	}, wrapTool(s.listRepos))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_list_activity",
 		Description: "List recent cached activity.",
 	}, wrapTool(s.listActivity))
-	addTool(s.mcp, &mcp.Tool{
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_search_items",
 		Description: "Search cached PRs and issues by text, including quiet ones. Set semantic to rank by meaning instead, best match first.",
 	}, wrapTool(s.searchItems))
@@ -272,15 +272,22 @@ func (s *Server) searchItems(ctx context.Context, in searchItemsInput) (searchIt
 	var pulls, issues []searchResult
 	if includePR {
 		pulls, err = s.searchPulls(ctx, in.Query, in.Semantic, state, repo, limit)
-		if err != nil {
-			return searchItemsOutput{}, err
-		}
 	}
-	if includeIssue && state != "merged" {
+	if err == nil && includeIssue && state != "merged" {
 		issues, err = s.searchIssues(ctx, in.Query, in.Semantic, state, repo, limit)
+	}
+	if err != nil {
+		problem, ok := errors.AsType[*Error](err)
+		if !in.Semantic || !ok || problem.Details["reason"] != "semanticSearchUnavailable" {
+			return searchItemsOutput{}, err
+		}
+		in.Semantic = false
+		out, err := s.searchItems(ctx, in)
 		if err != nil {
 			return searchItemsOutput{}, err
 		}
+		out.Hints = append(out.Hints, resultHint{Code: "keyword_results", Message: problem.Message})
+		return out, nil
 	}
 	results := mergeSearchResults(pulls, issues, in.Semantic)
 	capped := len(results) > limit

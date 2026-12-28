@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/kwt/rex"
 
@@ -20,7 +21,7 @@ func TestRexShellChoiceAppliesOnlyToNewWorkspaces(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t, openTestDB(t), t.TempDir())
 	require.Equal(t, TerminalBackendTmux, m.PreferredTerminalBackend())
-	seedRepo(t, m.db, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, m.db, "github.com", "acme", "widget")
 	existing, err := m.CreateAdHoc(t.Context(), "github", "github.com", "acme", "widget", CreateAdHocOptions{})
 	require.NoError(t, err)
 	m.SetRexConfig(TerminalBackendRex, "/run/rex.sock")
@@ -77,7 +78,7 @@ func TestLiveRexRecoversUnrecordedCreate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	d := openTestDB(t)
-	seedRepo(t, d, "github.com", "acme", "widget")
+	reposeed.GitHubRepo(t, d, "github.com", "acme", "widget")
 	// This test initializes a Git repository under the root.
 	root := gitfixture.ScratchDir(t)
 	m := newTestManager(t, d, root)
@@ -192,8 +193,8 @@ func newRexSetupWorkspace(t *testing.T, socket string) (*Manager, *Workspace) {
 	require := require.New(t)
 	d := openTestDB(t)
 	repo, _, host := setupHTTPWorktreeBaseForWorkspaceGitTest(t, "feature/thing")
-	repoID := seedRepo(t, d, host, "acme", "widget")
-	seedMR(t, d, repoID, 42, "feature/thing")
+	repoID := reposeed.GitHubRepo(t, d, host, "acme", "widget")
+	reposeed.PullRequest(t, d, repoID, 42, "feature/thing")
 	m := newTestManager(t, d, t.TempDir())
 	m.SetWorktreeBasePathResolver(staticBaseResolver(repo))
 	m.SetRexConfig(TerminalBackendRex, socket)

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kwt/worktree"
 
 	"go.kenn.io/forge/internal/apiclient/roborev"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/forge/internal/procutil"
@@ -134,7 +135,7 @@ func runRepositoryHookTool(
 	defer cancel()
 	command := procutil.CommandContext(commandCtx, resolved, args...)
 	command.Dir = workspacePath
-	command.Env = workspaceGitCommand(commandCtx, workspacePath).Env
+	command.Env = worktreegit.Command(commandCtx, workspacePath).Env
 	var stdout, stderr cappedOutputBuffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -152,7 +153,7 @@ func runRepositoryHookTool(
 }
 
 func trackedWorkspaceStatus(ctx context.Context, workspacePath string) (string, error) {
-	out, err := gitCombinedOutput(ctx, workspacePath, "status", "--porcelain=v1", "--untracked-files=no")
+	out, err := worktreegit.CombinedOutput(ctx, workspacePath, "status", "--porcelain=v1", "--untracked-files=no")
 	if err != nil {
 		return "", fmt.Errorf("inspect tracked workspace status: %w", err)
 	}
@@ -162,7 +163,7 @@ func trackedWorkspaceStatus(ctx context.Context, workspacePath string) (string, 
 func trustedRootFile(
 	ctx context.Context, commonDir, commitSHA, name string,
 ) ([]byte, bool, error) {
-	out, err := gitCombinedOutput(ctx, commonDir, "ls-tree", commitSHA, "--", name)
+	out, err := worktreegit.CombinedOutput(ctx, commonDir, "ls-tree", commitSHA, "--", name)
 	if err != nil {
 		return nil, false, fmt.Errorf("inspect trusted %s: %w", name, err)
 	}
@@ -174,7 +175,7 @@ func trustedRootFile(
 	if len(fields) < 3 || (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" {
 		return nil, false, fmt.Errorf("trusted %s must be a regular root file", name)
 	}
-	content, err := gitCombinedOutput(ctx, commonDir, "show", commitSHA+":"+name)
+	content, err := worktreegit.CombinedOutput(ctx, commonDir, "show", commitSHA+":"+name)
 	if err != nil {
 		return nil, false, fmt.Errorf("read trusted %s: %w", name, err)
 	}
@@ -203,7 +204,7 @@ func workspaceRoborevConfig(workspacePath string) ([]byte, error) {
 func rejectTrackedOrSymlinkedSnapshotDir(
 	ctx context.Context, workspacePath, relativeDir string,
 ) error {
-	out, err := gitCombinedOutput(ctx, workspacePath, "ls-files", "--cached", "--", relativeDir)
+	out, err := worktreegit.CombinedOutput(ctx, workspacePath, "ls-files", "--cached", "--", relativeDir)
 	if err != nil {
 		return fmt.Errorf("inspect tracked Roborev snapshot directory: %w", err)
 	}
@@ -232,7 +233,7 @@ func rejectTrackedOrSymlinkedSnapshotDir(
 // worktrees, so each of them records core.bare=false first. Once on, this does
 // nothing: kwt records the override for each worktree it adds later.
 func enableWorktreeConfig(ctx context.Context, commonDir string) error {
-	enabled, err := gitCombinedOutput(
+	enabled, err := worktreegit.CombinedOutput(
 		ctx, commonDir, "config", "--local", "--bool", "--get", "extensions.worktreeConfig",
 	)
 	if err != nil {
@@ -243,7 +244,7 @@ func enableWorktreeConfig(ctx context.Context, commonDir string) error {
 	if strings.TrimSpace(enabled) == "true" {
 		return nil
 	}
-	sharedBare, err := gitCombinedOutput(
+	sharedBare, err := worktreegit.CombinedOutput(
 		ctx, commonDir, "config", "--local", "--bool", "--get", "core.bare",
 	)
 	if err != nil {
@@ -252,7 +253,7 @@ func enableWorktreeConfig(ctx context.Context, commonDir string) error {
 		}
 	}
 	if strings.TrimSpace(sharedBare) == "true" {
-		worktreeList, err := gitCombinedOutput(ctx, commonDir, "worktree", "list", "--porcelain")
+		worktreeList, err := worktreegit.CombinedOutput(ctx, commonDir, "worktree", "list", "--porcelain")
 		if err != nil {
 			return fmt.Errorf("list managed linked worktrees: %w", err)
 		}
@@ -260,14 +261,14 @@ func enableWorktreeConfig(ctx context.Context, commonDir string) error {
 			if worktree.Bare || worktree.Prunable {
 				continue
 			}
-			worktreeGitDir, err := gitCombinedOutput(
+			worktreeGitDir, err := worktreegit.CombinedOutput(
 				ctx, worktree.Path, "-c", "core.bare=false",
 				"rev-parse", "--path-format=absolute", "--git-dir",
 			)
 			if err != nil {
 				return fmt.Errorf("resolve managed linked worktree Git directory: %w", err)
 			}
-			if _, err := gitCombinedOutput(
+			if _, err := worktreegit.CombinedOutput(
 				ctx, commonDir, "config", "--file",
 				filepath.Join(strings.TrimSpace(worktreeGitDir), "config.worktree"),
 				"core.bare", "false",
@@ -276,7 +277,7 @@ func enableWorktreeConfig(ctx context.Context, commonDir string) error {
 			}
 		}
 	}
-	if _, err := gitCombinedOutput(
+	if _, err := worktreegit.CombinedOutput(
 		ctx, commonDir, "config", "--local", "extensions.worktreeConfig", "true",
 	); err != nil {
 		return fmt.Errorf("enable managed clone worktree configuration: %w", err)
@@ -287,7 +288,7 @@ func enableWorktreeConfig(ctx context.Context, commonDir string) error {
 func ensureManagedCloneExclude(
 	ctx context.Context, commonDir, workspacePath, relativeDir string,
 ) error {
-	gitDir, err := gitCombinedOutput(
+	gitDir, err := worktreegit.CombinedOutput(
 		ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-dir",
 	)
 	if err != nil {
@@ -325,13 +326,13 @@ func ensureManagedCloneExclude(
 	); err != nil {
 		return err
 	}
-	if _, err := gitCombinedOutput(
+	if _, err := worktreegit.CombinedOutput(
 		ctx, workspacePath, "config", "--worktree", "core.excludesFile", excludePath,
 	); err != nil {
 		return fmt.Errorf("configure worktree Roborev exclude file: %w", err)
 	}
 	probePath := filepath.ToSlash(filepath.Join(relativeDir, ".forge-ignore-probe"))
-	if _, err := gitCombinedOutput(ctx, workspacePath, "check-ignore", "--quiet", "--no-index", "--", probePath); err != nil {
+	if _, err := worktreegit.CombinedOutput(ctx, workspacePath, "check-ignore", "--quiet", "--no-index", "--", probePath); err != nil {
 		return fmt.Errorf("verify worktree Roborev exclude for %q: %w", relativeDir, err)
 	}
 	return nil
@@ -343,7 +344,7 @@ func ensureManagedCloneExclude(
 // file. Without a refresh, a rule the user adds later never reaches the
 // worktree. A worktree that does not use the generated file is left alone.
 func refreshManagedCloneExclude(ctx context.Context, workspacePath string) error {
-	gitDir, err := gitCombinedOutput(
+	gitDir, err := worktreegit.CombinedOutput(
 		ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-dir",
 	)
 	if err != nil {
@@ -357,7 +358,7 @@ func refreshManagedCloneExclude(ctx context.Context, workspacePath string) error
 	// Read the worktree config file directly: `git config --worktree` fails
 	// in a repository with linked worktrees unless extensions.worktreeConfig
 	// is on, which only setup of the generated file enables.
-	configured, err := gitCombinedOutput(
+	configured, err := worktreegit.CombinedOutput(
 		ctx, workspacePath, "config", "--file",
 		filepath.Join(canonicalGitDir, "config.worktree"),
 		"--path", "--get", "core.excludesFile",
@@ -432,7 +433,7 @@ func userExcludeEntries(
 func worktreeRoborevBaseExclude(
 	ctx context.Context, workspacePath string,
 ) (string, error) {
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, workspacePath, "config", "--worktree", "--path", "--get",
 		"forge.roborevBaseExcludesFile",
 	)
@@ -482,14 +483,14 @@ func effectiveBaseExclude(
 			basePath = current.path
 			worktreeConfig := filepath.Join(gitDir, "config.worktree")
 			if gitConfigOriginPath(current.origin) == filepath.Clean(worktreeConfig) {
-				if _, err := gitCombinedOutput(
+				if _, err := worktreegit.CombinedOutput(
 					ctx, workspacePath, "config", "--worktree",
 					"forge.roborevBaseExcludesFile", basePath,
 				); err != nil {
 					return nil, fmt.Errorf("save user Git excludes file: %w", err)
 				}
 			} else if storedPath != "" {
-				if _, err := gitCombinedOutput(
+				if _, err := worktreegit.CombinedOutput(
 					ctx, workspacePath, "config", "--worktree", "--unset-all",
 					"forge.roborevBaseExcludesFile",
 				); err != nil {
@@ -565,7 +566,7 @@ func gitIgnoreLiteralDirPattern(relativeDir string) string {
 }
 
 func effectiveHooksDir(ctx context.Context, workspacePath string) (string, error) {
-	out, err := gitCombinedOutput(ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	out, err := worktreegit.CombinedOutput(ctx, workspacePath, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
 	if err != nil {
 		return "", fmt.Errorf("resolve effective hooks directory: %w", err)
 	}

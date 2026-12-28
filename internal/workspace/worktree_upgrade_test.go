@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	managed "go.kenn.io/kit/git/managed"
 	"go.kenn.io/kwt/worktree"
 )
@@ -152,7 +153,7 @@ func TestRollbackReadsPreKwtOwnershipMarker(t *testing.T) {
 
 			mgr.rollbackWorktree(t.Context(), cloneDir, ws, branch)
 
-			_, exists, err := gitRefSHA(t.Context(), cloneDir, "refs/heads/"+branch)
+			_, exists, err := worktreegit.RefSHA(t.Context(), cloneDir, "refs/heads/"+branch)
 			require.NoError(err)
 			if tt.removed {
 				require.NoDirExists(ws.WorktreePath)
@@ -218,7 +219,7 @@ func gitDirTracksWorktreePath(
 	if err != nil {
 		return false, fmt.Errorf("resolve workspace path: %w", err)
 	}
-	out, err := gitCombinedOutput(
+	out, err := worktreegit.CombinedOutput(
 		ctx, gitDir, "worktree", "list", "--porcelain",
 	)
 	if err != nil {
@@ -241,7 +242,7 @@ func gitDirTracksWorktreePath(
 }
 
 func worktreeGitDir(ctx context.Context, path string) (string, error) {
-	out, err := gitCombinedOutput(ctx, path, "rev-parse", "--path-format=absolute", "--git-dir")
+	out, err := worktreegit.CombinedOutput(ctx, path, "rev-parse", "--path-format=absolute", "--git-dir")
 	return strings.TrimSpace(out), err
 }
 
@@ -282,13 +283,17 @@ func TestDeleteMissingCheckoutPrunesRelativeRegistration(t *testing.T) {
 }
 
 // Git refuses to remove a worktree it has locked. The delete fails, keeps the
-// checkout, and tells the user how to release the lock.
+// checkout and a worktree inside it, and tells the user how to release the lock.
 func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	path := filepath.Join(t.TempDir(), "Work Trees", "issue-7")
 	runWorkspaceTestGit(t, root, "worktree", "add", path, "-b", "kenn-forge/issue-7", "HEAD")
+	inner := filepath.Join(path, ".agent", "side-task")
+	runWorkspaceTestGit(t, root, "worktree", "add", inner, "-b", "side-task", "HEAD")
+	unsaved := filepath.Join(inner, "unsaved.txt")
+	require.NoError(os.WriteFile(unsaved, []byte("only copy"), 0o600))
 	runWorkspaceTestGit(t, root, "worktree", "lock", "--reason", "removable media", path)
 	database := openTestDB(t)
 	ws := &Workspace{
@@ -305,7 +310,13 @@ func TestDeleteLockedWorkspaceExplainsTheLock(t *testing.T) {
 
 	// The suggested command must work when pasted into a shell.
 	require.ErrorContains(err, "git worktree unlock '"+path+"'")
-	require.DirExists(path)
+	require.FileExists(unsaved)
+
+	runWorkspaceTestGit(t, root, "worktree", "unlock", path)
+	_, err = manager.Delete(t.Context(), ws.ID, true, nil)
+
+	require.NoError(err)
+	require.NoDirExists(path)
 }
 
 // An editor or agent can finish saving a file while a delete stops sessions.
@@ -344,7 +355,7 @@ func TestDeleteChecksForEditsSavedDuringShutdown(t *testing.T) {
 			if tt.duringKill {
 				stopRuntimes = nil
 				script := filepath.Join(t.TempDir(), "fake-tmux")
-				require.NoError(writeExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
+				require.NoError(gitfixture.WriteExecutable(script, []byte("#!/bin/sh\necho 'saved late' > "+shellquote.Join(edited)+"\n")))
 				manager.SetTmuxCommand([]string{script})
 			}
 
@@ -386,7 +397,7 @@ func TestDeleteRefusesSubmoduleEditsHiddenByIgnoreSetting(t *testing.T) {
 			require := require.New(t)
 			root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 			lib := gitfixture.ScratchDir(t)
-			initFingerprintRepo(t, lib)
+			gitfixture.InitRepository(t, lib)
 			runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
 			runWorkspaceTestGit(t, root, "config", "-f", ".gitmodules", "submodule.lib.ignore", ignore)
 			runWorkspaceTestGit(t, root, "add", ".gitmodules")
@@ -431,7 +442,7 @@ func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
 	t.Helper()
 	root := setupLocalWorktreeBaseForWorkspaceGitTest(t, "feature/topic")
 	lib := gitfixture.ScratchDir(t)
-	initFingerprintRepo(t, lib)
+	gitfixture.InitRepository(t, lib)
 	runWorkspaceTestGit(t, root, "-c", "protocol.file.allow=always", "submodule", "add", lib, "lib")
 	runWorkspaceTestGit(t, root, "commit", "-m", "Add lib")
 	path := filepath.Join(t.TempDir(), "issue-7")
@@ -579,6 +590,110 @@ func TestDeleteRefusesUntrackedFilesHiddenByConfig(t *testing.T) {
 			require.FileExists(notes)
 			// Branch sync cannot discard the file, so it keeps honoring the setting.
 			require.NoError(ensureBranchSyncClean(t.Context(), ws.WorktreePath))
+		})
+	}
+}
+
+// An agent can commit on a branch inside a submodule and reset the submodule
+// back to its recorded commit while sessions are stopping. The checkout looks
+// clean, but removing the worktree would discard the submodule's branch.
+func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		name := "unforced"
+		if force {
+			name = "forced"
+		}
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			var commit string
+			commitLate := func(context.Context) error {
+				runWorkspaceTestGit(t, subDir, "checkout", "-b", "wip")
+				runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Save submodule on exit")
+				commit = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "HEAD")))
+				runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "update")
+				return nil
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, force, commitLate)
+
+			require.NoError(err)
+			if force {
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], "submodule lib:refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
+			stored, err := manager.Get(t.Context(), ws.ID)
+			require.NoError(err)
+			require.NotNil(stored)
+
+			// Once the commit predates the delete, a confirmed delete goes ahead.
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			require.NoError(err)
+			require.Empty(dirty)
+			require.NoDirExists(ws.WorktreePath)
+		})
+	}
+
+	t.Run("late stash in submodule during shutdown", func(t *testing.T) {
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		var stashSHA string
+		stashLate := func(context.Context) error {
+			require.NoError(os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("late edit\n"), 0o600))
+			runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "stash")
+			stashSHA = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "refs/stash")))
+			return nil
+		}
+
+		dirty, err := manager.Delete(t.Context(), ws.ID, false, stashLate)
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "submodule lib:refs/stash moved to "+stashSHA[:7])
+		require.DirExists(ws.WorktreePath)
+	})
+}
+
+// A leftover per-worktree repository and a clone in the checkout can share a
+// label. With the same branch in both, one entry would hide the other's commit.
+func TestDeleteTellsSubmodulesWithTheSameLabelApart(t *testing.T) {
+	for _, moved := range []string{"leftover", "embedded"} {
+		t.Run(moved, func(t *testing.T) {
+			require := require.New(t)
+			manager, ws, _ := lateDeleteFixture(t)
+			subDir := filepath.Join(ws.WorktreePath, "lib")
+			leftover := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "--path-format=absolute", "--git-dir")))
+			origin := strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "remote", "get-url", "origin")))
+			runWorkspaceTestGit(t, ws.WorktreePath, "submodule", "deinit", "--force", "lib")
+			require.NoError(os.RemoveAll(subDir))
+			runWorkspaceTestGit(t, ws.WorktreePath, "clone", origin, subDir)
+			gitDirs := map[string]string{"leftover": leftover, "embedded": filepath.Join(subDir, ".git")}
+			git := func(gitDir string, args ...string) string {
+				args = append([]string{"--bare", "--git-dir=" + gitDir, "-c", "user.name=Test", "-c", "user.email=test@example.com"}, args...)
+				return strings.TrimSpace(string(runWorkspaceTestGit(t, gitDir, args...)))
+			}
+			for _, gitDir := range gitDirs {
+				git(gitDir, "branch", "wip", "HEAD")
+			}
+
+			var commit string
+			dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+				gitDir := gitDirs[moved]
+				commit = git(gitDir, "commit-tree", "HEAD^{tree}", "-p", "wip", "-m", "late")
+				git(gitDir, "update-ref", "refs/heads/wip", commit)
+				return nil
+			})
+
+			require.NoError(err)
+			require.Len(dirty, 1)
+			require.Contains(dirty[0], "refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
 		})
 	}
 }

@@ -23,6 +23,10 @@ import (
 // authorization boundary — only the daemon's user can read it.
 const authTokenFileName = "auth_token"
 
+// mcpReadTokenFileName names the token that opens only the read-only MCP
+// tools. Whoever runs Forge hands its contents to agents that must not act.
+const mcpReadTokenFileName = "mcp_read_token"
+
 // AuthTokenEnv names the variable MCP client configuration expands to
 // the API auth token. Forge sets it for the terminal agents it launches.
 const AuthTokenEnv = "KENN_FORGE_API_TOKEN"
@@ -41,7 +45,16 @@ func AuthTokenPath(dataDir string) string {
 // EnsureAuthToken returns the API auth token under dataDir, minting a
 // new random token (0600) when none exists. An existing token is
 // reused so restarts do not invalidate connected clients.
-func EnsureAuthToken(dataDir string) (token string, returnErr error) {
+func EnsureAuthToken(dataDir string) (string, error) {
+	return ensureToken(dataDir, AuthTokenPath(dataDir))
+}
+
+// EnsureMCPReadToken is EnsureAuthToken for the read-only MCP token.
+func EnsureMCPReadToken(dataDir string) (string, error) {
+	return ensureToken(dataDir, filepath.Join(dataDir, mcpReadTokenFileName))
+}
+
+func ensureToken(dataDir, path string) (token string, returnErr error) {
 	creationLock := flock.New(authTokenLockPath(dataDir))
 	if err := creationLock.Lock(); err != nil {
 		return "", fmt.Errorf("lock auth token creation: %w", withoutPath(err))
@@ -52,11 +65,10 @@ func EnsureAuthToken(dataDir string) (token string, returnErr error) {
 		}
 	}()
 
-	return ensureAuthTokenLocked(dataDir)
+	return ensureTokenLocked(path)
 }
 
-func ensureAuthTokenLocked(dataDir string) (string, error) {
-	path := AuthTokenPath(dataDir)
+func ensureTokenLocked(path string) (string, error) {
 	token, private, err := readTokenFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read auth token: %w", err)

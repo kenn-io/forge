@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -226,6 +227,26 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 	require.NoError(err)
 	defer bearerResponse.Body.Close()
 	assert.Equal(http.StatusOK, bearerResponse.StatusCode)
+
+	readToken, err := os.ReadFile(filepath.Join(dataDir, "mcp_read_token"))
+	require.NoError(err)
+	for _, host := range []string{appAddr, publicHost} {
+		readRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+appAddr+"/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		))
+		require.NoError(err)
+		readRequest.Host = host
+		readRequest.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(readToken)))
+		readRequest.Header.Set("Content-Type", "application/json")
+		readRequest.Header.Set("Accept", "application/json, text/event-stream")
+		readResponse, err := http.DefaultClient.Do(readRequest)
+		require.NoError(err)
+		tools, err := io.ReadAll(readResponse.Body)
+		require.NoError(err)
+		require.NoError(readResponse.Body.Close())
+		assert.Contains(string(tools), "kenn_forge_list_repos", host)
+		assert.NotContains(string(tools), "kenn_forge_put_worklist", host)
+	}
 
 	quickstart := procutil.Command(
 		bin, "mcp", "quickstart", "--config", cfgPath, "--json",

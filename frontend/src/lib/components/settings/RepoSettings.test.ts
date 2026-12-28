@@ -811,6 +811,29 @@ describe("RepoSettings", () => {
     expect((screen.getByRole("button", { name: "Add acme/tools" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("names the host of tracked and suggested repositories that share a name", async () => {
+    const east = { ...exactRepo("acme", "widgets"), platform_host: "east.example.com" };
+    const west = { ...exactRepo("acme", "widgets"), platform_host: "west.example.com" };
+    mockListUntrackedOpens.mockResolvedValueOnce([
+      { ...untrackedOpen("acme", "widgets", 2), host: west.platform_host },
+    ]);
+    const view = renderRepoSettings({ repos: [east, exactRepo("acme", "api")], onUpdate: vi.fn() });
+
+    await screen.findByRole("button", { name: "Add west.example.com/acme/widgets" });
+    expect(screen.getByText("east.example.com/acme/widgets")).toBeTruthy();
+    expect(screen.getByText("acme/api")).toBeTruthy();
+
+    mockListUntrackedOpens.mockResolvedValueOnce([]);
+    await view.rerender({ component: RepoSettings, componentProps: { repos: [east, west], onUpdate: vi.fn() } });
+
+    await waitFor(() => expect(screen.queryByText("Suggested from links you opened")).toBeNull());
+    for (const host of ["east.example.com", "west.example.com"]) {
+      expect(screen.getByText(`${host}/acme/widgets`)).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Configure ${host}/acme/widgets` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Remove ${host}/acme/widgets` })).toBeTruthy();
+    }
+  });
+
   it("refetches suggestions when another control changes the tracked list", async () => {
     mockListUntrackedOpens.mockResolvedValueOnce([
       untrackedOpen("acme", "widgets", 4),

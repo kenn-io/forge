@@ -151,7 +151,7 @@ func runCreate(ctx context.Context, opts createOptions, env *appEnv) error {
 		OwnerType:      creds.Owner.Type,
 		PrivateKeyPath: keyPath,
 	}
-	if err := updateAppInConfig(cfg, env.configPath, app); err != nil {
+	if err := env.updateAppInConfig(cfg, app); err != nil {
 		return fmt.Errorf("saving app credentials to config: %w", err)
 	}
 	fmt.Fprintf(env.stdout,
@@ -547,7 +547,7 @@ func (env *appEnv) runInstallFlow(
 		}
 		app.SelectedRepos = reachable
 	}
-	if err := updateAppInConfig(cfg, env.configPath, app); err != nil {
+	if err := env.updateAppInConfig(cfg, app); err != nil {
 		return fmt.Errorf("saving installation to config: %w", err)
 	}
 	fmt.Fprintf(env.stdout,

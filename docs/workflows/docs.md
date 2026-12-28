@@ -43,7 +43,9 @@ document fills the width, and **Files** returns to the list.
 
 Use the tree filter to narrow files by name. Docs reads Markdown files and
 supported local images while ignoring content outside the registered folder.
-Links between Markdown files and wiki-style links open inside Docs.
+Links between Markdown files and wiki-style links open inside Docs. An image
+embed such as `![[chart.png]]` shows the image next to the note, or else one
+with that name elsewhere in the folder.
 
 Docs hides files that a `.gitignore` in the registered folder or its subfolders
 ignores. As in Git, a `.gitignore` that is a link is not read. Unlike Git, Docs
@@ -68,6 +70,9 @@ Select **Edit** to change the current Markdown file, or use the file controls
 to create, rename, and delete Markdown files. Saving writes the file back to
 disk.
 
+Unsaved text stays in the editor while you use another mode. Reloading or
+closing the browser tab discards it after a warning.
+
 Docs never overwrites an existing destination during create or rename. If a
 file changed or disappeared on disk after you opened it, **Save** writes nothing
 and keeps your text in the editor. Copy your text, then select **Cancel**. If
@@ -84,11 +89,16 @@ only a fast-forward update and refuses to overwrite tracked changes. Ignored,
 untracked files follow Git's usual pull behavior, meaning Git may replace one
 if the incoming commit starts tracking the same path.
 
-**Publish** shows your Markdown changes before it commits and pushes them. It
-stages Markdown changes only and includes Markdown files that are already fully
-staged. Staged non-Markdown files, partially staged Markdown files, conflicts,
-or a branch without an upstream block publication until you resolve them with
-Git.
+**Publish** first shows your Markdown changes and any earlier commits you have
+not pushed. It then commits the changes and pushes everything on the list. If
+the branch gains another commit in the meantime, **Publish** stops, so you can
+review the new list before you publish again. The list compares your branch with
+its upstream as of your last fetch, pull, or push.
+
+**Publish** stages Markdown changes only and includes Markdown files that are
+already fully staged. Staged non-Markdown files, partially staged Markdown
+files, conflicts, or a branch without an upstream block publication until you
+resolve them with Git.
 
 If a push fails after the commit succeeds, the local commit stays in the
 folder. Fix the remote or upstream problem, then run `git push` in that folder.

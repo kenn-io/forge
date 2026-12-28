@@ -137,8 +137,8 @@ func (g *GraphQLFetcher) FetchOpenPullRequestMergeRules(
 	}
 	rules := make(map[int]string, len(prs))
 	for _, pr := range prs {
-		if r := mergeRulesFor(pr.MergeStateStatus, pr.ViewerCanMergeAsAdmin); r != "" {
-			rules[pr.Number] = r
+		if r := mergeRulesFor(pr.node.MergeStateStatus, pr.node.ViewerCanMergeAsAdmin); r != "" {
+			rules[pr.node.Number] = r
 		}
 	}
 	if err != nil {

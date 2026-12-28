@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -107,6 +107,29 @@ test.describe("docs workspace", () => {
       );
       await dialog.getByRole("button", { name: "Close expanded view" }).click();
       await expect(dialog).toBeHidden();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows image embeds from beside the note and from another folder", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(path.join(docsRoot, "Projects", "plan.md"), "# Plan\n\n![[chart.png]]\n\n![[logo.png]]\n");
+    await copyFile(path.join(docsRoot, "assets", "logo.png"), path.join(docsRoot, "Projects", "chart.png"));
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/plan.md`);
+
+      for (const name of ["chart.png", "logo.png"]) {
+        const image = page.locator(".doc-markdown").getByRole("img", { name });
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+      }
+      await expect(page.getByRole("treeitem", { name: "roadmap.md" })).toBeVisible();
+      await expect(page.getByRole("treeitem", { name: "chart.png" })).toHaveCount(0);
     } finally {
       await server.stop();
     }
@@ -514,6 +537,10 @@ test.describe("docs workspace", () => {
   test("publishes markdown changes from the docs UI", async ({ page }) => {
     const fixture = await startDocsPublishServer(page);
     try {
+      execFileSync("git", ["commit", "--quiet", "--allow-empty", "-m", "made outside Docs"], {
+        cwd: fixture.workDir,
+        env: fixture.gitEnv,
+      });
       await page.goto(`${fixture.server.info.base_url}/docs?folder=publish&doc=README.md`);
       await expect(page.getByRole("heading", { name: "Publish Fixture", level: 1 })).toBeVisible();
 
@@ -526,6 +553,7 @@ test.describe("docs workspace", () => {
       const changeRow = dialog.locator(".file-row").filter({ hasText: "new.md" });
       await expect(changeRow).toBeVisible();
       await expect(changeRow).toContainText("untracked");
+      await expect(dialog.getByText("made outside Docs")).toBeVisible();
       await expect(dialog.getByRole("textbox", { name: "Commit message" })).toHaveValue(
         /docs: update new\.md[\s\S]*- new\.md/,
       );
@@ -551,6 +579,7 @@ test.describe("docs workspace", () => {
         }),
       ).toBeVisible();
       expect(docsPublishRemoteHead(fixture)).toBe(body.commit);
+      expect(docsPublishCommitMessage(fixture, "origin/main^")).toBe("made outside Docs");
 
       await publishButton.click();
       const cleanDialog = page.getByRole("dialog", { name: "Commit & Push Docs" });
@@ -834,6 +863,110 @@ test.describe("docs workspace", () => {
         "src",
         /\/api\/v1\/docs\/folders\/notes\/blob\?path=assets%2Flogo\.png/,
       );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("follows links, anchors, and images written in HTML", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
+    await writeFile(
+      path.join(docsRoot, "html.md"),
+      [
+        '<h1 align="center">HTML Fixture</h1>',
+        "",
+        '<p align="center"><img src="assets/logo.png" alt="HTML logo" width="40"></p>',
+        '<img src="https://images.example/raw.png" alt="remote">',
+        "",
+        '<a href="Projects/roadmap.md">Roadmap link</a> [Usage link](#usage) [Setup link](#setup-on-linux)',
+        "",
+        ...filler,
+        '<h2 align="center">Usage</h2>',
+        "",
+        ...filler,
+        '<a name="setup-on-linux"></a>Setup section',
+        "",
+        ...filler,
+      ].join("\n"),
+    );
+    const remoteRequests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).host === "images.example") remoteRequests.push(request.url());
+    });
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=html.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const logo = rendered.getByRole("img", { name: "HTML logo" });
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+      expect((await logo.boundingBox())?.width).toBe(40);
+      await expect(rendered.locator("img")).toHaveCount(1);
+      expect(remoteRequests).toEqual([]);
+
+      await rendered.getByRole("link", { name: "Usage link" }).click();
+      await expect(rendered.getByRole("heading", { name: "Usage" })).toBeInViewport();
+      await rendered.getByRole("link", { name: "Setup link" }).click();
+      await expect(rendered.getByText("Setup section")).toBeInViewport();
+
+      await rendered.getByRole("link", { name: "Roadmap link" }).click();
+      await expect(page).toHaveURL(/folder=notes&doc=Projects(%2F|\/)roadmap\.md/);
+      await expect(page.getByRole("heading", { name: "Roadmap", level: 1 })).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows task list state in the preview", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(
+      path.join(docsRoot, "tasks.md"),
+      [
+        "# Tasks",
+        "",
+        "- [x] ship release",
+        "- [ ] write notes",
+        "  - [x] draft",
+        "- plain item",
+        "",
+        "1. [x] tag build",
+        "2. [ ] announce",
+        "",
+      ].join("\n"),
+    );
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=tasks.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const done = rendered.getByRole("listitem").filter({ hasText: "ship release" }).getByRole("checkbox");
+      const open = rendered.getByRole("listitem").filter({ hasText: "write notes" }).getByRole("checkbox").first();
+      await expect(done).toBeVisible();
+      await expect(done).toBeChecked();
+      await expect(done).toBeDisabled();
+      await expect(open).not.toBeChecked();
+      await expect(rendered.getByRole("checkbox")).toHaveCount(5);
+      await expect(rendered.getByRole("listitem").filter({ hasText: "ship release" })).toHaveCSS(
+        "list-style-type",
+        "none",
+      );
+
+      const numbered = rendered.getByRole("listitem").filter({ hasText: "tag build" });
+      await expect(numbered).toHaveCSS("list-style-type", "decimal");
+      // The number sits left of the item, so a checkbox pulled left would cover it.
+      const item = await numbered.boundingBox();
+      const box = await numbered.getByRole("checkbox").boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(item!.x);
     } finally {
       await server.stop();
     }

@@ -213,7 +213,7 @@ frontend-effect-diagnostics: check-vite-plus-bin
 # Check the header of every Markdown page. Forge serves the embedded MCP guidance
 # as it is, so it has none.
 docs-frontmatter:
-	$(KENNLINT) frontmatter -exclude internal/mcpserver/guidance.md
+	$(KENNLINT) frontmatter -exclude internal/mcpserver/guidance.md -exclude CONTRIBUTING.md
 
 # Build the public documentation from the published screenshot assets.
 docs-build:

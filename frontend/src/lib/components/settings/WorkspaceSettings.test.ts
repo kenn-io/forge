@@ -120,6 +120,7 @@ describe("WorkspaceSettings", () => {
 
     await waitFor(() => expect(onRoborevUpdate).toHaveBeenCalledTimes(2));
     expect(onRoborevUpdate).toHaveBeenLastCalledWith({ init_managed_clones: false });
+    expect(flash.getFlash()).toMatchObject({ tone: "danger" });
     expect(workspaceStore.current.getWorkspaceSettings()).toEqual(initial);
     expect(onUpdate).not.toHaveBeenCalled();
   });

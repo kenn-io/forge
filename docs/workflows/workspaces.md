@@ -260,20 +260,42 @@ T3 Code thread, which Forge stops and settles.
 
 ## Attach outside the browser
 
-Workspace and session controls expose tmux attach commands for a full local
-terminal or a remote workspace reached through Fleet. Your browser and terminal
-attach to the same durable session.
+You can open a workspace's tmux sessions in your own terminal. On the machine
+that runs the workspace, list the sessions as the account that runs Forge:
+
+```sh
+tmux -L kenn-forge ls
+```
+
+Each session name starts with `forge-` and the workspace ID, which is the last
+part of the workspace page's address. Attach to a session by its name:
+
+```sh
+tmux -L kenn-forge attach-session -E -t <session>
+```
+
+Your browser and terminal attach to the same durable session. See
+[Workspace terminals and tmux](../configuration.md#workspace-terminals-and-tmux)
+for the `-E` flag and custom tmux commands.
+
+For a workspace that runs in [Rex](../configuration.md#rex-workspaces), open
+**Workspace info** to copy its Rex session name, then open that session in a
+Rex app.
 
 ## Delete or recover a workspace
 
 Deleting a workspace removes the Forge-managed worktree and its workspace
-record. Before deleting a local workspace, Forge checks for commits on its
-branch that exist nowhere else, shows how many commits would be lost, and asks
-a second time (**Delete N commits?**) before discarding them (asking once when
-nothing is at risk, and asking twice if the check fails). Only workspaces on
-this computer are checked. A dirty worktree blocks normal deletion so
+record. Before deleting a local workspace, Forge checks for commits in its
+checkout and submodules that exist nowhere else, shows how many commits would be
+lost, and asks a second time (**Delete N commits?**) before discarding them
+(asking once when nothing is at risk, and asking twice if the check fails). Only
+workspaces on this computer are checked. A dirty worktree blocks normal deletion so
 uncommitted work is not discarded. Review the files first; force deletion
 becomes available only after that warning.
+
+These checks also cover Git worktrees of the same repository inside the
+workspace folder, such as those a coding agent makes in `.claude/worktrees/`.
+They do not look for other repositories in folders that Git ignores.
 
 To delete several workspaces at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Delete N workspaces...**. Bulk delete totals
@@ -283,6 +305,10 @@ second confirmation when commits are at risk. The dialog closes when you
 confirm, and each row shows **Deleting workspace** until its delete finishes.
 Bulk deletion never forces, so workspaces with uncommitted changes stay. When
 it finishes, Forge names each workspace it could not delete and why.
+
+Forge deletes the branch it made for a workspace only while the workspace has
+that branch checked out. If you switched to another branch or renamed the one
+Forge made, all of them stay, including a new branch that reuses the old name.
 
 If issue workspace creation finds the expected directory already present, Forge
 can recover it after verifying that it belongs to the managed repository. A

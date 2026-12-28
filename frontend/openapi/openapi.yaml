@@ -3185,6 +3185,11 @@ components:
           type: string
         message:
           type: string
+        reviewed_commits:
+          description: Unpushed commits from the preview that may be pushed too
+          items:
+            type: string
+          type: array
       type: object
     DocsReadFileOutputBody:
       additionalProperties: false
@@ -4382,11 +4387,16 @@ components:
           type: boolean
         suggested_message:
           type: string
+        unpushed_commits:
+          items:
+            $ref: "#/components/schemas/UnpushedCommit"
+          type: array
         upstream:
           type: string
       required:
         - is_repo
         - changes
+        - unpushed_commits
         - ignored_non_markdown_count
       type: object
     GitHubRepositoryIDRequest:
@@ -4613,6 +4623,7 @@ components:
         tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:
@@ -7201,6 +7212,10 @@ components:
           items:
             $ref: "#/components/schemas/Node"
           type: array
+        images:
+          items:
+            type: string
+          type: array
         is_dir:
           type: boolean
         name:
@@ -9439,8 +9454,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated
@@ -10753,7 +10772,7 @@ components:
           format: int64
           type: integer
         error:
-          description: What stopped the last Turn on.
+          description: Why setup, restart, or search by meaning is unavailable.
           type: string
         model:
           description: Model used for search by meaning when on.
@@ -12394,7 +12413,7 @@ components:
           readOnly: true
           type: string
         shown_bytes:
-          description: The download size Settings showed; a clearly larger download stops before it starts.
+          description: The download size Settings showed.
           format: int64
           minimum: 0
           type: integer
@@ -12411,6 +12430,17 @@ components:
       required:
         - workspace
         - reason
+      type: object
+    UnpushedCommit:
+      additionalProperties: false
+      properties:
+        commit:
+          type: string
+        subject:
+          type: string
+      required:
+        - commit
+        - subject
       type: object
     UntrackedOpenInputBody:
       additionalProperties: false

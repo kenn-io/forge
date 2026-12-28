@@ -17,6 +17,7 @@ export interface HookEvent {
   source?: string;
   tool_input?: unknown;
   tool_name?: string;
+  tool_response?: unknown;
   transcript_path?: string;
   [key: string]: unknown;
 }

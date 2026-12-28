@@ -3,6 +3,7 @@
 package localruntime
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -29,6 +30,24 @@ func killSessionProcess(process *os.Process) error {
 		return process.Kill()
 	}
 	return nil
+}
+
+// reapACPProcess waits for an agent whose connection ended and stops what is
+// left of its process group. An agent or its launcher can close stdout before
+// it exits, as ssh does while it waits for the remote command's status, so the
+// kill holds off until the process exits by itself or ctx ends. Killing it
+// first would replace its exit status with SIGKILL.
+func reapACPProcess(ctx context.Context, cmd *exec.Cmd) error {
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		_ = killSessionProcess(cmd.Process)
+		return err
+	case <-ctx.Done():
+		_ = killSessionProcess(cmd.Process)
+		return <-exited
+	}
 }
 
 func configureACPProcess(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }

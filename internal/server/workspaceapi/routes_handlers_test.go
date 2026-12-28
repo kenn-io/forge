@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/worktreediff"
 )
 
 func TestGetWorkspaceFilesPropagatesCanceledRequest(t *testing.T) {
@@ -33,13 +33,13 @@ func TestGetWorkspaceFilesPropagatesCanceledRequest(t *testing.T) {
 	releasePreparation := make(chan struct{})
 	cacheCtx, cancelCache := context.WithCancel(t.Context())
 	cache := newWorkspaceDiffCache(cacheCtx, workspaceDiffCacheDeps{
-		resolve: func(context.Context, workspace.DiffSnapshotSpec) (workspace.ResolvedDiffSnapshotSpec, bool, error) {
+		resolve: func(context.Context, worktreediff.SnapshotSpec) (worktreediff.ResolvedSnapshotSpec, bool, error) {
 			return workspaceDiffTestResolved(), true, nil
 		},
-		fingerprint: func(context.Context, workspace.ResolvedDiffSnapshotSpec) (workspace.DiffFingerprint, error) {
+		fingerprint: func(context.Context, worktreediff.ResolvedSnapshotSpec) (worktreediff.Fingerprint, error) {
 			return "v1", nil
 		},
-		prepare: func(ctx context.Context, _ workspace.ResolvedDiffSnapshotSpec) (*gitclone.DiffResult, error) {
+		prepare: func(ctx context.Context, _ worktreediff.ResolvedSnapshotSpec) (*gitclone.DiffResult, error) {
 			select {
 			case <-releasePreparation:
 				return workspaceDiffTestResult("one.txt"), nil

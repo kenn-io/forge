@@ -67,6 +67,25 @@ describe("recents", () => {
     expect(items.map((item) => (item.ref as { number: number }).number)).toEqual([1, 2]);
   });
 
+  it("reads only the newest path for a renamed repository before refresh", () => {
+    const original = { ...ref(1), repositoryKey: { kind: "id", id: 12 } };
+    const renamed = { ...original, name: "new", repoPath: "a/new" };
+    const items = [renamed, original].map((ref) => ({ kind: "pr", ref, lastSelectedAt: new Date().toISOString() }));
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items }));
+    expect(readRecents().items).toEqual([items[0]]);
+  });
+
+  it("writes only the new path when selecting the same pull after a rename", () => {
+    const original: RoutedItemRef = { ...ref(1), repositoryKey: { kind: "id", id: 12 } };
+    const renamed = { ...original, name: "new", repoPath: "a/new" };
+    writeRecent("pr", original, { title: "Keep this title" });
+    writeRecent("pr", renamed);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!)).toEqual({
+      version: 1,
+      items: [expect.objectContaining({ ref: renamed, title: "Keep this title" })],
+    });
+  });
+
   it("treats different kinds with the same ref as distinct", () => {
     writeRecent("pr", ref(1));
     writeRecent("issue", issueRef(1));

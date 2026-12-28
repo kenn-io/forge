@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,19 +60,21 @@ func TestTangledWorkspaceStartsAtSubmittedCommit(t *testing.T) {
 				if kind != "same_repo" {
 					ws.MRHeadRepo = &headRepo
 				}
-				spec := pullLaunchSpecForWorkspace(ws, kind, headRepo)
-				spec.Pull.HeadOID = submitted
+				spec := &WorkspaceLaunchSpec{Pull: &WorkspaceLaunchPull{
+					HeadBranch: branch, HeadRepoKind: kind, HeadRepoCloneURL: headRepo, HeadOID: submitted,
+				}}
 
 				_, err := addTestWorktree(newTestManager(t, openTestDB(t), t.TempDir()), t.Context(),
 					workspaceGitDir{path: cloneDir, remote: originRemoteName}, ws, workspaceGitFetchOptions{launchSpec: spec})
 				require.NoError(err)
 
-				head, err := gitHeadSHA(t.Context(), ws.WorktreePath)
-				require.NoError(err)
-				assert.Equal(t, submitted, head)
-				checkedOut := strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "branch", "--show-current")))
-				_, err = gitConfigValue(t.Context(), ws.WorktreePath, "branch."+checkedOut+".remote")
-				require.Error(err, "the source branch can hold commits that were never submitted, so it must not be the upstream")
+				worktreeGit := func(args ...string) string {
+					return strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, args...)))
+				}
+				assert.Equal(t, submitted, worktreeGit("rev-parse", "HEAD"))
+				checkedOut := worktreeGit("branch", "--show-current")
+				require.Empty(worktreeGit("config", "--default", "", "--get", "branch."+checkedOut+".remote"),
+					"the source branch can hold commits that were never submitted, so it must not be the upstream")
 			})
 		}
 	}
@@ -86,7 +89,13 @@ func TestTangledHeadRefreshFetchesTheCurrentRound(t *testing.T) {
 	require.NoError(err)
 	repoID, err := reposeed.Seed(t.Context(), d, db.RepoIdentity{Platform: "tangled", PlatformHost: host, Key: key, Owner: owner, Name: name})
 	require.NoError(err)
-	seedMRWithHeadRepo(t, d, repoID, 7, branch, "https://tangled.org/contributor.example/widgets")
+	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
+	_, err = d.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repoID, PlatformID: 7, Number: 7, Title: "Add gears", Author: "contributor.example", State: "open",
+		HeadBranch: branch, BaseBranch: "main", HeadRepoCloneURL: "https://tangled.org/contributor.example/widgets",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(err)
 
 	seedClone := setupBareCloneForWorkspaceGitTest(t)
 	git := func(dir string, args ...string) string {
@@ -129,15 +138,4 @@ func TestTangledHeadRefreshFetchesTheCurrentRound(t *testing.T) {
 
 	require.Equal(second, git(ws.WorktreePath, "rev-parse", workspaceMergeRequestHeadRef(ws)))
 	require.Equal(first, git(ws.WorktreePath, "rev-parse", "HEAD"), "a refresh must not move the checkout")
-
-	// A same-repository head has a tracking ref that forks lack. It must not
-	// become the upstream either, or later rounds would stop being fetched.
-	git(ws.WorktreePath, "update-ref", "refs/remotes/origin/"+branch, second)
-	ws.MRHeadRepo = nil
-	observer := NewPushedHeadObserver(d, mgr)
-	configured, err := observer.configureMissingUpstream(t.Context(), ws, db.MergeRequest{
-		HeadBranch: branch, HeadRepoCloneURL: spec.Repository.CloneURL,
-	}, git(ws.WorktreePath, "branch", "--show-current"), map[string]trackingLookup{})
-	require.NoError(err)
-	require.False(configured)
 }

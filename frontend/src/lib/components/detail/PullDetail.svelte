@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -94,8 +94,9 @@
   import ApproveWorkflowsButton from "./ApproveWorkflowsButton.svelte";
   import MergeModal from "./MergeModal.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
-  import PhoneModal, { pressedInPhoneModal } from "../shared/PhoneModal.svelte";
+  import PhoneModal, { mountInAppLayout, pressedInPhoneModal } from "../shared/PhoneModal.svelte";
   import { inPhoneShell } from "../mobile/mobile-nav-menu.js";
+  import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
   import { nativeStackMergeScope } from "./stack-merge.js";
   import ReadyForReviewButton from "./ReadyForReviewButton.svelte";
   import ReviewDecisionChip from "./ReviewDecisionChip.svelte";
@@ -326,6 +327,8 @@
     repoPath: string;
     hideTabs?: boolean;
     hideWorkspaceAction?: boolean;
+    /** Registers the merge key and command. Only the page's main detail may own them. */
+    mergeShortcut?: boolean;
     /**
      * Phone-like PR routes render the primary actions as one kit
      * AdaptiveActionGrid instead of the desktop fit stages and actions menu.
@@ -352,6 +355,7 @@
     repoPath,
     hideTabs = false,
     hideWorkspaceAction = false,
+    mergeShortcut = false,
     phonePresentation = false,
     hideStaleWhileLoading = false,
     autoSync = "background",
@@ -1035,6 +1039,7 @@
   }
 
   function onTitleKeydown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "Enter") {
       e.preventDefault();
       saveTitle();
@@ -1144,6 +1149,7 @@
   }
 
   function onBodyKeydown(e: KeyboardEvent): void {
+    if (isComposingKey(e)) return;
     if (e.key === "Escape") {
       cancelEditBody();
     }
@@ -1193,6 +1199,8 @@
   let repoSettingsFailed = $state(false);
   let repoSettingsAttempt = $state(0);
   let showMergeModal = $state(false);
+  let mergeModalFromKeyboard = $state(false);
+  let mergeModalPlaced = $state(false);
   let confirmDequeue = $state(false);
   // Snapshot taken when the merge dialog opens. The workspace is fixed here so a
   // refresh cannot move the user's deletion choice to a replacement workspace.
@@ -1657,6 +1665,7 @@
     const requestGeneration = mutationRouteGeneration;
     const headSha = detailHeadSha.trim();
     const commit = defaultMergeCommit({
+      provider: ref.provider,
       number: requestNumber,
       title: p.Title,
       body: p.Body,
@@ -1697,6 +1706,7 @@
   function buildOpenMergeInput(
     pr: Pick<PullRequest, "State" | "IsDraft" | "MergeableState" | "platform_head_sha">,
     capabilities: ProviderCapabilities,
+    fromKeyboard = false,
   ): PRDetailActionInput {
     return {
       pr: {
@@ -1727,7 +1737,9 @@
       setMergeModalOpen: (open: boolean) => {
         if (open) {
           if (repoSettings === null) return;
-          if (enqueueWithoutDialog()) return;
+          // A stray key must not enqueue, so the key always asks first.
+          if (!fromKeyboard && enqueueWithoutDialog()) return;
+          mergeModalFromKeyboard = fromKeyboard;
           mergeModalSettings = {
             ...repoSettings,
             countHeadSha: detailHeadSha || latestPlatformHeadSha,
@@ -1739,6 +1751,65 @@
       onAfterOpenMerge: closeActionMenu,
     };
   }
+
+  function placeMergeModal(host: HTMLElement): () => void {
+    // The key can open it while its pane is hidden. Elsewhere it stays with its panel.
+    const removeHost = mergeShortcut ? mountInAppLayout(host) : undefined;
+    mergeModalPlaced = true;
+    return () => {
+      mergeModalPlaced = false;
+      removeHost?.();
+    };
+  }
+
+  function offersMerge(pr: Pick<PullRequest, "State">, capabilities: ProviderCapabilities): boolean {
+    return pr.State === "open"
+      && repoSettings !== null
+      && hasEnabledMergeMethod(repoSettings)
+      && (repoOperations?.merge_pr !== undefined
+        || (capabilities.merge_mutation && repoSettings.viewerCanMerge));
+  }
+
+  /** Whether something stops a new merge or enqueue. Cancelling and leaving the queue have their own rules. */
+  function newMergeBlocked(pr: Pick<PullRequest, "State" | "MergeableState">): boolean {
+    return stalePR
+      || !repoSettingsValidated
+      || operationGate(repoOperations?.merge_pr).unavailable
+      || midStackMergeBlocked
+      || hasMergeConflicts(pr)
+      || mergeDisabledByProvider
+      || headActionsBlocked
+      || headPinMissing;
+  }
+
+  function canMergeFromKeyboard(): boolean {
+    const pr = currentPR();
+    return pr !== undefined
+      && offersMerge(pr, currentCapabilities())
+      && !mergePending
+      && !mergeQueueEntry
+      && !deferredMergePending
+      && !newMergeBlocked(pr);
+  }
+
+  $effect(() => {
+    if (!mergeShortcut || repoSettings === null) return;
+    return registerScopedActions("pull-merge", [
+      {
+        id: "pr.merge",
+        label: mergeButtonPresentation(repoSettings).label,
+        scope: "detail-pr",
+        binding: { key: "m" },
+        priority: 0,
+        navigation: true,
+        when: canMergeFromKeyboard,
+        handler: () => {
+          const pr = currentPR();
+          if (pr) runOpenMerge(buildOpenMergeInput(pr, currentCapabilities(), true));
+        },
+      },
+    ]);
+  });
 
   const worktreeLinks = $derived(
     detailStore.getDetail()?.worktree_links ?? [],
@@ -2829,11 +2900,7 @@
       && capabilities.workflow_approval
       && workflowApproval?.checked === true
       && workflowApproval.required === true}
-    {@const canMergeAction = pr.State === "open"
-      && repoSettings !== null
-      && hasEnabledMergeMethod(repoSettings)
-      && (repoOperations?.merge_pr !== undefined
-        || (capabilities.merge_mutation && repoSettings.viewerCanMerge))}
+    {@const canMergeAction = offersMerge(pr, capabilities)}
     {@const canCloseAction = pr.State === "open" && capabilities.state_mutation}
     {@const canReopenAction = pr.State === "closed" && capabilities.state_mutation}
     {@const lockedSupported = supportsLocked(
@@ -3364,8 +3431,6 @@
 
       {#snippet mergeAction(compactLabels = false)}
         {@const mergeOp = repoOperations?.merge_pr}
-        {@const mergeGate = operationGate(mergeOp)}
-        {@const mergeOpUnavailable = mergeGate.unavailable}
         {#if mergePending}
           {@const pendingLabel = mergeQueueEntry ? "Removing from merge queue" : autoMergeWaitingBeyondCI ? "Cancelling auto-merge" : deferredMergePending ? "Cancelling queued merge" : mergeQueueTarget ? "Adding to merge queue" : "Merging"}
           <Button class="btn--merge" disabled tone="success" surface="soft" size="sm" label={mergeQueueEntry ? "Removing" : deferredMergePending ? "Cancelling" : mergeQueueTarget ? "Adding" : "Merging"} ariaLabel={pendingLabel}>
@@ -3375,7 +3440,6 @@
             || (capabilities.merge_mutation && repoSettings.viewerCanMerge))}
           {@const mergeSettings = repoSettings}
           {@const mergeButton = mergeButtonPresentation(mergeSettings)}
-          {@const mergeDisabledByConflicts = !deferredMergePending && hasMergeConflicts(pr)}
           {@const mergeTitle = mergeQueueEntry
             ? mergeQueueEntryDescription(mergeQueueEntry)
             : stateConflict && !deferredMergePending
@@ -3390,7 +3454,7 @@
               : deferredMergePending
                 ? "btn--merge btn--merge-queued"
                 : "btn--merge"}
-            disabled={stalePR || !repoSettingsValidated || (mergeQueueEntry !== undefined && !capabilities.merge_queue_mutation) || (!mergeQueueEntry && !deferredMergePending && (mergeOpUnavailable || midStackMergeBlocked || mergeDisabledByConflicts || mergeDisabledByProvider || headActionsBlocked || headPinMissing))}
+            disabled={stalePR || !repoSettingsValidated || (mergeQueueEntry !== undefined && !capabilities.merge_queue_mutation) || (!mergeQueueEntry && !deferredMergePending && newMergeBlocked(pr))}
             title={mergeTitle}
             onclick={() => {
               if (stalePR || !repoSettingsValidated) return;
@@ -3402,7 +3466,7 @@
                 detailStore.cancelDeferredMerge(mutationRef, number);
                 return;
               }
-              if (mergeOpUnavailable || midStackMergeBlocked || mergeDisabledByConflicts || mergeDisabledByProvider || headActionsBlocked || headPinMissing) return;
+              if (newMergeBlocked(pr)) return;
               runOpenMerge(buildOpenMergeInput(pr, capabilities));
             }}
             tone="success"
@@ -4173,31 +4237,38 @@
         {@const d = detailStore.getDetail()!}
         {@const p = d.merge_request}
         {@const settings = mergeModalSettings}
-        <MergeModal
-          {owner}
-          {name}
-          {number}
-          {provider}
-          {platformHost}
-          repositoryKey={repositoryKeyFromWire(d.repo)}
-          {repoPath}
-          prTitle={p.Title}
-          prBody={p.Body}
-          prAuthor={p.Author}
-          prAuthorDisplayName={p.AuthorDisplayName}
-          allowSquash={settings.allowSquash}
-          allowMerge={settings.allowMerge}
-          allowRebase={settings.allowRebase}
-          expectedHeadSha={detailHeadSha}
-          commitsNotInPR={mergeCommitsNotInPR}
-          requireHeadPin={capabilities.mutation_head_binding}
-          routeGeneration={mutationRouteGeneration}
-          {...mergeDialogContent(d)}
-          workspaceId={settings.workspaceId}
-          mergeQueue={d.merge_queue_target !== undefined}
-          onstateconflict={handleStateConflict}
-          onclose={() => { showMergeModal = false; }}
-        />
+        <!-- The dialog renders once its host is out of the pane, which the Files
+             tab hides, or it could not take focus. -->
+        <div style:display="contents" {@attach placeMergeModal}>
+          {#if mergeModalPlaced}
+            <MergeModal
+              {owner}
+              {name}
+              {number}
+              {provider}
+              {platformHost}
+              repositoryKey={repositoryKeyFromWire(d.repo)}
+              {repoPath}
+              prTitle={p.Title}
+              prBody={p.Body}
+              prAuthor={p.Author}
+              prAuthorDisplayName={p.AuthorDisplayName}
+              allowSquash={settings.allowSquash}
+              allowMerge={settings.allowMerge}
+              allowRebase={settings.allowRebase}
+              expectedHeadSha={detailHeadSha}
+              commitsNotInPR={mergeCommitsNotInPR}
+              requireHeadPin={capabilities.mutation_head_binding}
+              routeGeneration={mutationRouteGeneration}
+              {...mergeDialogContent(d)}
+              workspaceId={settings.workspaceId}
+              mergeQueue={d.merge_queue_target !== undefined}
+              onstateconflict={handleStateConflict}
+              focusPrimary={mergeModalFromKeyboard}
+              onclose={() => { showMergeModal = false; }}
+            />
+          {/if}
+        </div>
       {/if}
 
       <!-- A detail still showing the previous pull request would load its cards
@@ -4386,7 +4457,7 @@
             {provider}
             {platformHost}
             itemURL={pr.URL}
-            {repositoryKey}
+            repositoryKey={mutationRepositoryKey}
             repoOwner={owner}
             repoName={name}
             {repoPath}

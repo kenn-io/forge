@@ -53,9 +53,38 @@ To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning
 requires [semantic search](configuration.md#semantic-search); when it is off,
-the palette offers **Set up** to open **Settings → Search by meaning**.
+the palette offers **Set up** to open **Settings → Search by meaning**. If the
+local model can't start, the palette shows keyword results and says why.
 
 Press `?` to see keyboard shortcuts for the current view.
+
+### Browse without the mouse
+
+The same keys work in **Activity**, **PRs**, and **Issues**:
+
+| Key | In the list | In the detail |
+| --- | --- | --- |
+| `j` / `k` | Open the next or previous item | Move between comments and their replies, or between files in a diff |
+| `↓` / `↑` | Same as `j` / `k` | Scroll |
+| `l` | Move to the detail, or back to the comment you left | |
+| `h` | | Move to the list |
+| `c` | | Copy the comment you are on |
+| `m` | Merge the open pull request | Merge the open pull request |
+| `Escape` | Close the detail | Close the detail |
+
+A border shows whether the list, the detail, or a single comment has the
+keyboard. `Enter` in the list does the same as `l`, and `k` on the first comment
+returns to the description. After `Escape`, the next `j` or `k` continues from
+the item you closed.
+
+`m` opens the merge dialog with the action the merge button would take: merge,
+**Merge after CI**, or **Add to merge queue**. `Enter` confirms it and `Escape`
+cancels. When CI has failed, `Enter` does nothing until you move to the button
+with `Tab`. `m` does nothing while a pull request can't merge or is already
+waiting to.
+
+To turn these keys off in this browser, open **Settings → Keyboard**. The
+commands stay in the command palette.
 
 ## Review and merge
 
@@ -74,7 +103,7 @@ or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
 GitLab, Forgejo, Gitea, Bitbucket, and Tangled. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
-the same browser, while free-text search stays session-only.
+the same browser. So does the text you type in a list's search box.
 
 You can comment, react to GitHub comments with emoji, approve, mark ready,
 convert to draft, close, reopen, or merge when the provider and your credential

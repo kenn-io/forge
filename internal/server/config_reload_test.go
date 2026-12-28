@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -801,53 +802,99 @@ func TestConfigReload_UpdatesDocFoldersAndRegistry(t *testing.T) {
 
 func TestConfigReloadSerializesDocsFolderMutation(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	initialRoot := t.TempDir()
-	reloadedRoot := t.TempDir()
-	createdRoot := t.TempDir()
-	srv, _, cfgPath, _ := setupTestServerWithConfigContent(
-		t,
-		validReloadConfigWithDocFolder("initial", "Initial", initialRoot),
-		&serverfake.MockGH{},
-	)
-	writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
+	for _, order := range []string{"mutation_first", "reload_first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			require := require.New(t)
+			// The registry resolves symlinks, so use physical paths in the file
+			// too when a refused save leaves its contents unchanged.
+			initialRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			reloadedRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			createdRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("initial", "Initial", initialRoot))
+			cfg, err := config.Load(cfgPath)
+			require.NoError(err)
+			// Start without a config path so the file watcher cannot race the
+			// explicit reloads below, then enable persistence for the requests.
+			srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, "", ServerOptions{HostCheckAllowLoopbackAnyPort: true})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			srv.cfgPath = cfgPath
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
 
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	var mutation *httptest.ResponseRecorder
-	mutationBody := strings.NewReader(fmt.Sprintf(
-		`{"id":"created","name":"Created","path":%q}`,
-		createdRoot,
-	))
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		srv.configreload.HandleConfigFileChanged()
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
-		setAcceptedHostForServerTest(req, srv)
-		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Content-Type", "application/json")
-		mutation = httptest.NewRecorder()
-		srv.ServeHTTP(mutation, req)
-	}()
-	close(start)
-	wg.Wait()
-	require.NotNil(mutation)
-	require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			mutate := func() *httptest.ResponseRecorder {
+				mutationBody := strings.NewReader(fmt.Sprintf(
+					`{"id":"created","name":"Created","path":%q}`,
+					createdRoot,
+				))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
+				setAcceptedHostForServerTest(req, srv)
+				req.RemoteAddr = "127.0.0.1:12345"
+				req.Header.Set("Content-Type", "application/json")
+				mutation := httptest.NewRecorder()
+				srv.ServeHTTP(mutation, req)
+				return mutation
+			}
+			reload := srv.configreload.HandleConfigFileChanged
+			var mutation *httptest.ResponseRecorder
+			switch order {
+			case "mutation_first":
+				mutation = mutate()
+				require.Equal(http.StatusConflict, mutation.Code, mutation.Body.String())
+				reload()
+			case "reload_first":
+				reload()
+				mutation = mutate()
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			case "concurrent":
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-start
+					reload()
+				}()
+				go func() {
+					defer wg.Done()
+					<-start
+					mutation = mutate()
+				}()
+				close(start)
+				wg.Wait()
+			}
+			require.NotNil(mutation)
+			// A save that wins the lock must refuse the unloaded file edits. A reload
+			// that wins the lock makes those edits available to the subsequent save.
+			switch mutation.Code {
+			case http.StatusCreated:
+			case http.StatusConflict:
+				require.Contains(mutation.Body.String(), `"reason":"config_edits_not_loaded"`)
+			default:
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			}
 
-	disk, err := config.Load(cfgPath)
-	require.NoError(err)
-	srv.cfgMu.Lock()
-	inMemory := slices.Clone(srv.cfg.DocFolders)
-	srv.cfgMu.Unlock()
-	registry := srv.docsAPI.Folders()
-	assert.Equal(t, disk.DocFolders, inMemory)
-	assert.Equal(t, disk.DocFolders, registry)
+			disk, err := config.Load(cfgPath)
+			require.NoError(err)
+			srv.cfgMu.Lock()
+			inMemory := slices.Clone(srv.cfg.DocFolders)
+			srv.cfgMu.Unlock()
+			registry := srv.docsAPI.Folders()
+			assert.Equal(t, disk.DocFolders, inMemory)
+			assert.Equal(t, disk.DocFolders, registry)
+			wantIDs := []string{"reloaded"}
+			if mutation.Code == http.StatusCreated {
+				wantIDs = append(wantIDs, "created")
+			}
+			gotIDs := make([]string, 0, len(disk.DocFolders))
+			for _, folder := range disk.DocFolders {
+				gotIDs = append(gotIDs, folder.ID)
+			}
+			assert.ElementsMatch(t, wantIDs, gotIDs)
+		})
+	}
 }
 
 func TestConfigReload_WatcherFiresOnAtomicRename(t *testing.T) {
@@ -1922,6 +1969,114 @@ func TestConfigReload_InvalidConfigKeepsLastKnownGood(t *testing.T) {
 	assert.Equal(prevHost, srv.cfg.Host)
 	assert.Equal(prevPort, srv.cfg.Port)
 	assert.Equal(prevSyncInterval, srv.cfg.SyncInterval)
+}
+
+func TestSettingsSaveKeepsConfigEditsForgeCouldNotLoad(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	srv, _, cfgPath, _ := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(srv.cfg.ResolveRepoTokenSource(srv.cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	const newRepo = "\n[[repos]]\nowner = \"acme\"\nname = \"added\"\n"
+	const pastedToken = "ghp_syntheticsyntheticsynthetic00"
+
+	for _, tokenEnv := range []string{pastedToken, "KENN_FORGE_NEW_GITHUB_TOKEN"} {
+		edited := strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", tokenEnv) + newRepo
+		writeConfigToml(t, cfgPath, edited)
+		require.Equal(http.StatusConflict, save().Code, "before the reload")
+		srv.configreload.HandleConfigFileChanged()
+
+		refused := save()
+
+		require.Equal(http.StatusConflict, refused.Code, refused.Body.String())
+		require.Contains(refused.Body.String(), `"reason":"config_edits_not_loaded"`)
+		require.Contains(refused.Body.String(), "no token for github host github.com")
+		require.NotContains(refused.Body.String(), pastedToken)
+		onDisk, err := os.ReadFile(cfgPath)
+		require.NoError(err)
+		require.Equal(edited, string(onDisk))
+		srv.cfgMu.Lock()
+		airplane := srv.cfg.AirplaneMode
+		srv.cfgMu.Unlock()
+		require.False(airplane, "a refused save changes nothing")
+	}
+
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "new")
+	srv.configreload.HandleConfigFileChanged()
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(reloaded.AirplaneMode)
+	require.Equal("KENN_FORGE_NEW_GITHUB_TOKEN", reloaded.GitHubTokenEnv)
+	require.Len(reloaded.Repos, 2)
+}
+
+// The watcher does not see edits to the target of a symlinked config, so only
+// the refused save can get them loaded.
+func TestRefusedSettingsSaveLoadsTheEdits(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink permissions require elevated privileges on Windows")
+	}
+	target := filepath.Join(t.TempDir(), "forge.toml")
+	writeConfigToml(t, target, validReloadConfig)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(os.Symlink(target, cfgPath))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, cfgPath, ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(cfg.ResolveRepoTokenSource(cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	events, _ := srv.hub.Subscribe(t.Context(), false)
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	reloaded := func() configreload.ConfigChangedEvent {
+		for recorded := range events {
+			if event, ok := recorded.Event.Data.(configreload.ConfigChangedEvent); ok {
+				return event
+			}
+		}
+		require.FailNow("the event hub closed before a reload")
+		return configreload.ConfigChangedEvent{}
+	}
+
+	writeConfigToml(t, target, strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", "KENN_FORGE_NEW_GITHUB_TOKEN"))
+	first := save()
+	require.Equal(http.StatusConflict, first.Code)
+	require.NotContains(first.Body.String(), "no token for")
+	require.False(reloaded().Valid)
+	second := save()
+	require.Equal(http.StatusConflict, second.Code)
+	require.Contains(second.Body.String(), "no token for github host github.com")
+	require.False(reloaded().Valid)
+
+	// Search by meaning saves through a config it loads itself, like this.
+	writeConfigToml(t, target, validReloadConfig)
+	separate, err := config.Load(cfgPath)
+	require.NoError(err)
+	separate.SearchByMeaningOff = true
+	require.NoError(separate.Save(cfgPath))
+	third := save()
+	require.Equal(http.StatusConflict, third.Code)
+	require.NotContains(third.Body.String(), "no token for", "that reason was about an older edit")
+	require.True(reloaded().Valid)
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	onDisk, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(onDisk.AirplaneMode)
+	require.True(onDisk.SearchByMeaningOff)
 }
 
 func TestConfigReload_MalformedTomlDoesNotCrash(t *testing.T) {

@@ -123,7 +123,7 @@ func insertTestRepo(t *testing.T, d *DB, owner, name string) int64 {
 	return id
 }
 
-// insertTestRepoBeforeTangledDID seeds a schema older than migration 121,
+// insertTestRepoBeforeTangledDID seeds a schema older than migration 122,
 // which ObserveRepository can no longer write.
 func insertTestRepoBeforeTangledDID(t *testing.T, d *DB, owner, name string) int64 {
 	t.Helper()
@@ -1941,6 +1941,48 @@ func TestUpsertMergeRequestCloneURLUnknownPreservesStoredValue(t *testing.T) {
 		"an authoritative empty clone URL must still clear the stored value")
 }
 
+func TestUpsertMergeRequestSnapshotSkipsOnlyUnchangedRows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit testMROpt
+	}{
+		{"updated time", func(m *MergeRequest) { m.UpdatedAt = m.UpdatedAt.Add(time.Minute) }},
+		{"title", withMRTitle("Renamed")},
+		{"page URL", func(m *MergeRequest) { m.URL = "https://github.com/owner/new/pull/1" }},
+		{"fork URL", func(m *MergeRequest) { m.HeadRepoCloneURL = "https://github.com/alice/new.git" }},
+		{"author", withMRAuthor("bob")},
+		{"author role", func(m *MergeRequest) { m.AuthorAssociation = new("MEMBER") }},
+		{"label removed", func(m *MergeRequest) { m.Labels = nil }},
+		{"label recolored", func(m *MergeRequest) { m.Labels[0].Color = "eeeeee" }},
+		{"label recreated", func(m *MergeRequest) { m.Labels[0].PlatformID, m.Labels[0].PlatformExternalID = 2, "new" }},
+		{"draft", withMRDraft()},
+		{"reviewers", func(m *MergeRequest) { m.ReviewersJSON = `["bob"]` }},
+		{"auto-merge", func(m *MergeRequest) { m.AutoMergeEnabled = true }},
+		{"base branch", func(m *MergeRequest) { m.BaseBranch = "release" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			mr := testMR(insertTestRepo(t, d, "owner", "repo"), 1)
+			mr.SkipUnchanged = true
+			mr.HeadRepoCloneURL = "https://github.com/alice/repo.git"
+			mr.Labels = []Label{{PlatformID: 1, PlatformExternalID: "old", Name: "bug", Color: "ffffff", UpdatedAt: mr.UpdatedAt}}
+			save := func(want int64) {
+				t.Helper()
+				_, revision, accepted, err := d.UpsertMergeRequestSnapshotWithLabels(t.Context(), mr)
+				require.NoError(err)
+				require.True(accepted)
+				require.Equal(want, revision)
+			}
+			save(1)
+			save(2)
+			tc.edit(mr)
+			save(3)
+			save(3)
+		})
+	}
+}
+
 func TestUpsertMergeRequestSnapshotReportsTimestampRejection(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -2373,6 +2415,63 @@ func TestListPullRequestsFilterBySearchNumber(t *testing.T) {
 	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "2"})
 	require.NoError(err)
 	require.Len(prs, 3)
+}
+
+func TestListPullRequestsFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestMR(t, d, widgetRepoID, 12, "widget fix", base)
+	insertTestMR(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestMR(t, d, gadgetRepoID, 12, "gadget fix", base.Add(2*time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(prs, 1, search)
+		assert.Equal(widgetRepoID, prs[0].RepoID, search)
+		assert.Equal(12, prs[0].Number, search)
+	}
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(prs, 2)
+	for _, pr := range prs {
+		assert.False(pr.RepoID == widgetRepoID && pr.Number == 12)
+	}
+}
+
+func TestListPullRequestsFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestMR(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestMR(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(12, prs[0].Number)
+
+	prs, err = d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(prs, 1)
+	assert.Equal(13, prs[0].Number)
 }
 
 func TestListPullRequestsSearchZeroPaddedNumber(t *testing.T) { //nolint:tparallel // subtests share the seeded pull-request database and filter fixture.
@@ -3255,20 +3354,20 @@ func TestUpdateMRCIStatusForHeadSkipsStaleHead(t *testing.T) {
 	})
 	require.NoError(err)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "old-head", "success", `[]`, false, nil, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "old-head", nil, storeCI("success", `[]`, false, nil)))
 	stale, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(stale)
 	assert.Equal("pending", stale.CIStatus)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "pending", `[{"name":"build","status":"in_progress"}]`, true, nil, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", nil, storeCI("pending", `[{"name":"build","status":"in_progress"}]`, true, nil)))
 	fresh, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(fresh)
 	assert.Equal("pending", fresh.CIStatus)
 	assert.True(fresh.CIHadPending)
 
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", "success", `[]`, false, nil, nil))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 7, "new-head", nil, storeCI("success", `[]`, false, nil)))
 	done, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(done)
@@ -3750,6 +3849,63 @@ func TestListIssuesFilterBySearchRepoFragment(t *testing.T) {
 	require.NoError(err)
 	require.Len(issues, 1)
 	assert.Equal(2, issues[0].Number)
+}
+
+func TestListIssuesFilterBySearchRepoNumber(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	widgetRepoID := insertTestRepo(t, d, "acme", "widget")
+	gadgetRepoID := insertTestRepo(t, d, "other", "gadget")
+	base := baseTime()
+
+	insertTestIssue(t, d, widgetRepoID, 12, "widget bug", base)
+	insertTestIssue(t, d, widgetRepoID, 99, "widget other", base.Add(time.Hour))
+	insertTestIssue(t, d, gadgetRepoID, 12, "gadget bug", base.Add(2*time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+
+	for _, search := range []string{"acme/widget#12", "widget#12", "ACME/WIDGET#12"} {
+		issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: search})
+		require.NoError(err, search)
+		require.Len(issues, 1, search)
+		assert.Equal(widgetRepoID, issues[0].RepoID, search)
+		assert.Equal(12, issues[0].Number, search)
+	}
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!acme/widget#12"})
+	require.NoError(err)
+	require.Len(issues, 2)
+	for _, issue := range issues {
+		assert.False(issue.RepoID == widgetRepoID && issue.Number == 12)
+	}
+}
+
+func TestListIssuesFilterBySearchTrailingHash(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	d := openTestDB(t)
+
+	grpcRepoID := insertTestRepo(t, d, "acme", "grpc")
+	base := baseTime()
+
+	insertTestIssue(t, d, grpcRepoID, 12, "add C# bindings", base)
+	insertTestIssue(t, d, grpcRepoID, 13, "unrelated", base.Add(time.Hour))
+
+	issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: "c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(12, issues[0].Number)
+
+	issues, err = d.ListIssues(t.Context(), ListIssuesOpts{Search: "!c#"})
+	require.NoError(err)
+	require.Len(issues, 1)
+	assert.Equal(13, issues[0].Number)
 }
 
 func TestListIssuesFilterBySearchLabel(t *testing.T) {

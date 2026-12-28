@@ -777,3 +777,15 @@ a.item-ref {
 a.item-ref:hover {
   text-decoration: underline;
 }
+
+/* Shows whether a list or its detail has the keyboard. Drawn over the content
+   because a scroll box clips an outline and sticky headers would cover an inset one. */
+:is(.activity-shell, .pull-list, .issue-list, .detail-host)
+  .kit-scrollbox:has(> .kit-scrollbox__viewport:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: var(--focus-ring);
+  pointer-events: none;
+}

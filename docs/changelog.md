@@ -21,6 +21,11 @@ and release notes are published on
   links, and `~` is your home folder. Both used to start at the folder Forge was
   started in. Before you upgrade, set `data_dir` to the full path of your current
   data folder. Don't move the folder: workspaces store full paths and can break.
+- **Stock Nomic setups on Ollama's default address move to the built-in model.**
+  On the next start, an unchanged `nomic-embed-text` configuration at
+  `127.0.0.1:11434` or `localhost:11434` switches to Granite 30M and rebuilds its
+  index, except on Intel Macs. See
+  [Semantic search](configuration.md#semantic-search) to keep Nomic.
 
 ### New features
 
@@ -29,6 +34,11 @@ and release notes are published on
   workspaces from its pull requests. No token is needed. Commenting, merging,
   and private repositories are not supported yet. See
   [Tangled](configuration.md#tangled).
+- **Turn on search by meaning in one step.** **Turn on** in Settings and
+  `kenn-forge embeddings local` download the model and restart Forge for you,
+  without interrupting workspaces. The command no longer asks before
+  setting up a local model, so agents can run it without a terminal. See
+  [Set up local embeddings](commands.md#set-up-local-embeddings).
 - **Pinned query filters across list views.** Save reusable search queries
   (`[[pinned_filters]]` in `config.toml`, synced from hub to spokes) as
   clickable chips below the search box in Pulls, Issues, Activity, Workspaces,
@@ -48,6 +58,10 @@ and release notes are published on
   `config.toml` by hand; changes apply after a restart, while GitHub Enterprise
   still uses `[[github_owner_tokens]]` in TOML. See
   [GitHub credentials by owner](configuration.md#github-credentials-by-owner).
+- **Give an agent read-only MCP access.** A second token, `mcp_read_token` in the
+  data directory, lets an MCP client read pull requests, issues, and activity
+  without the tools that launch agents, message them, or edit worklists. See
+  [Give an agent read-only access](kenn-forge-mcp.md#give-an-agent-read-only-access).
 - **Systemd credentials for GitHub App keys and fleet enrollment secrets.** Use
   `private_key_credential` in `[[github_apps]]` and
   `enrollment_secret_credential` in `[fleet.hub]` and
@@ -90,6 +104,10 @@ and release notes are published on
 
 ### Bug fixes
 
+- **Search by keyword when the local model can't start.** Meaning searches in
+  the palette and semantic searches by agents return keyword results and say why.
+  On Intel Macs, they say that Ollama must be running with `nomic-embed-text`. See
+  [Semantic search](configuration.md#semantic-search).
 - **GitLab merge request CI status now uses the merge request's own head
   pipeline.** A passing tag pipeline on the same commit no longer masks a
   failing merge request pipeline or lets **Merge after CI** merge on a wrong

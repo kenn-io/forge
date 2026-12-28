@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
@@ -394,16 +395,16 @@ func (s *Syncer) buildDetailQueueItems(
 		) + fmt.Sprintf("#%d", pr.Number)
 		// A stored failed run clears only on a CI read, and a same-head rerun
 		// changes neither the parent nor the pending state.
-		ciHadPending := pr.CIHadPending || ciHasPending(pr.CIChecksJSON) ||
-			ciHasWorkflowRunEntry(pr.CIChecksJSON)
+		ciHadPending := pr.CIHadPending || cistate.HasPending(pr.CIChecksJSON) ||
+			cistate.HasWorkflowRun(pr.CIChecksJSON)
 		if repo.Platform == "github" && pr.MergeableState == "dirty" {
 			// GitHub runs no pull request workflows while a pull request has
 			// merge conflicts, so a required check that never reported stays
 			// expected until the author pushes, which changes updated_at.
 			// Counting it re-read every conflicted pull request on every pass.
-			ciHadPending = ciHasReportedPending(pr.CIChecksJSON)
+			ciHadPending = cistate.HasReportedPending(pr.CIChecksJSON)
 		}
-		if repo.Platform == "github" && ciRulesUnread(&pr) {
+		if repo.Platform == "github" && cistate.RulesUnread(&pr) {
 			ciHadPending = true
 		}
 		mergeabilityPending := repo.Platform == "github" &&

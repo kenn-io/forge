@@ -61,7 +61,9 @@ func titleContainsCondition(column, raw string) (string, []any) {
 // ParseSearchQuery) must match none of the searched fields. Within each term,
 // the title is searched as "#{number} {title}" so substring queries can match
 // the number, the title, or both at once (e.g. "278" hits "#278 fix bug").
-// Author and repository path/name are matched separately. Labels are matched
+// Author, repository owner/name, and repository path (plus
+// "{repo_path}#{number}" for terms containing "#" followed by a digit) are
+// matched separately. Labels are matched
 // by name for list aliases with item-label join tables. The alias is the table
 // alias used in the surrounding query (e.g. "p" for merge requests, "i" for
 // issues), and the repository table must be joined as alias "r".
@@ -77,17 +79,12 @@ func listSearchCondition(alias, search string) (string, []any) {
 	case "i":
 		itemLabels = "forge_issue_labels il JOIN forge_labels l ON l.id = il.label_id WHERE il.issue_id"
 	}
-	argsPerTerm := 7
 	events, parent := "forge_mr_events", "merge_request_id"
 	if alias == "i" {
 		events, parent = "forge_issue_events", "issue_id"
-		argsPerTerm++
 	}
-	if itemLabels != "" {
-		argsPerTerm++
-	}
-	termCondition := func(contains textContains) string {
-		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", alias+".author", "r.repo_path", "r.owner", "r.name")
+	termCondition := func(term string, contains textContains) string {
+		cond := contains("'#' || "+alias+".number || ' ' || "+alias+".title", listSearchRepoExpr(term, alias), alias+".author", "r.owner", "r.name")
 		if alias == "i" {
 			cond += " OR " + issueAssigneeMatch(contains)
 		}
@@ -100,7 +97,7 @@ func listSearchCondition(alias, search string) (string, []any) {
 	var conds []string
 	var args []any
 	textQuery := SearchQuery{Include: query.Include, Exclude: query.Exclude}
-	if textCond, textArgs := textQuery.sqlCondition(termCondition, argsPerTerm); textCond != "" {
+	if textCond, textArgs := textQuery.sqlCondition(termCondition); textCond != "" {
 		conds = append(conds, textCond)
 		args = append(args, textArgs...)
 	}
@@ -112,6 +109,13 @@ func listSearchCondition(alias, search string) (string, []any) {
 		return "", nil
 	}
 	return "(" + strings.Join(conds, " AND ") + ")", args
+}
+
+func listSearchRepoExpr(term, alias string) string {
+	if HasHashDigit(term) {
+		return "r.repo_path || '#' || " + alias + ".number"
+	}
+	return "r.repo_path"
 }
 
 func appendLimitOffset(query string, args *[]any, limit, offset int) string {
@@ -1129,9 +1133,10 @@ func (d *DB) ListWorkspaceSubjectsMatchingFilters(
 		return nil, fmt.Errorf("encode workspace subjects: %w", err)
 	}
 	args := []any{string(keysJSON)}
-	clauses := opts.clauses(&args)
+	parents := activityParents{subjects: true}
+	clauses := opts.clauses(parents, &args)
 	if cond := activityPullAttributeClause(
-		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, &args,
+		opts.PullAttributes, false, false, false, opts.DeferredMergeItems, opts.WorkspaceItems, parents, &args,
 	); cond != "" {
 		clauses = append(clauses, cond)
 	}
@@ -1635,7 +1640,7 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 	ctx context.Context,
 	mr *MergeRequest,
 ) (int64, int64, bool, error) {
-	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil)
+	return d.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(ctx, mr, nil, nil)
 }
 
 // MREventMetadataComputer derives metadata_json replacements (keyed by event
@@ -1645,6 +1650,8 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabels(
 // round can shift and its results land atomically with the snapshot.
 type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[string]string
 
+var errUnchangedMergeRequest = errors.New("unchanged merge request")
+
 // UpsertMergeRequestSnapshotWithLabelsAndEventMetadata applies a parent
 // snapshot. terminalEventMetadata, when non-nil, runs inside the snapshot transaction on
 // the accepted round that takes the merge request out of the open state (the
@@ -1652,10 +1659,14 @@ type MREventMetadataComputer func(mergeRequestID int64, events []MREvent) map[st
 // transaction's view of the stored commit events and its returned metadata lands with
 // the terminal state — together or not at all, computed from data no
 // concurrent writer can change underneath it. Non-transition rounds and
-// rejected snapshots never invoke it.
+// rejected snapshots never invoke it. beforeWrite, when non-nil, runs before the
+// write and may change mr. It receives the stored row, of which only the state,
+// revision, base, head, and CI are set, as no concurrent writer can change it. A new row
+// skips it.
 func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	ctx context.Context,
 	mr *MergeRequest,
+	beforeWrite func(stored *MergeRequest),
 	terminalEventMetadata MREventMetadataComputer,
 ) (int64, int64, bool, error) {
 	release, err := d.lockMergeRequestSnapshot(
@@ -1671,25 +1682,49 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 	var accepted bool
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
 		terminalTransition := false
-		if terminalEventMetadata != nil && mr.State != MergeRequestStateOpen {
-			var priorState string
-			err := tx.QueryRowContext(ctx,
-				`SELECT state FROM forge_merge_requests
-				 WHERE repo_id = ? AND number = ?`,
-				mr.RepoID, mr.Number,
-			).Scan(&priorState)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-			case err != nil:
-				return fmt.Errorf("read prior mr state: %w", err)
-			default:
-				terminalTransition = priorState == string(MergeRequestStateOpen)
+		var before string
+		var stored MergeRequest
+		err := tx.QueryRowContext(ctx, `
+			SELECT snapshot_revision, state, base_branch, platform_head_sha, ci_status, ci_checks_json, ci_observed_at
+			FROM forge_merge_requests
+			WHERE repo_id = ? AND number = ?`,
+			mr.RepoID, mr.Number,
+		).Scan(&stored.SnapshotRevision, &stored.State, &stored.BaseBranch, &stored.PlatformHeadSHA,
+			&stored.CIStatus, &stored.CIChecksJSON, &stored.CIObservedAt)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("read prior mr: %w", err)
+		default:
+			// Keep the first revision bump: it marks discovery rows as indexed.
+			if mr.SkipUnchanged && stored.SnapshotRevision > 1 {
+				before, err = mergeRequestChangeSnapshotTx(ctx, tx, mr)
+				if err != nil {
+					return err
+				}
+			}
+			terminalTransition = terminalEventMetadata != nil &&
+				mr.State != MergeRequestStateOpen && stored.State == MergeRequestStateOpen
+			if beforeWrite != nil {
+				beforeWrite(&stored)
 			}
 		}
-		var err error
 		id, revision, accepted, err = commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
-		if err != nil || !accepted || !terminalTransition {
+		if err != nil || !accepted {
 			return err
+		}
+		if before != "" {
+			after, err := mergeRequestChangeSnapshotTx(ctx, tx, mr)
+			if err != nil {
+				return err
+			}
+			if before == after {
+				revision = stored.SnapshotRevision
+				return errUnchangedMergeRequest
+			}
+		}
+		if !terminalTransition {
+			return nil
 		}
 		events, err := listMREvents(ctx, tx, id, "commit")
 		if err != nil {
@@ -1697,6 +1732,9 @@ func (d *DB) UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
 		}
 		return updateMREventMetadataTx(ctx, tx, id, terminalEventMetadata(id, events))
 	})
+	if errors.Is(err, errUnchangedMergeRequest) {
+		return id, revision, true, nil
+	}
 	return id, revision, accepted, err
 }
 
@@ -1799,6 +1837,11 @@ func upsertMergeRequestSnapshot(
 		    ci_checks_json       = excluded.ci_checks_json,
 		    ci_observed_at       = excluded.ci_observed_at,
 		    detail_fetched_at    = COALESCE(forge_merge_requests.detail_fetched_at, excluded.detail_fetched_at),
+		    ci_rules_observed_at = CASE
+		                               WHEN excluded.ci_observed_at IS NOT NULL
+		                                    AND excluded.platform_head_sha = forge_merge_requests.platform_head_sha
+		                               THEN forge_merge_requests.ci_rules_observed_at
+		                           END,
 		    ci_had_pending       = forge_merge_requests.ci_had_pending,
 		    updated_at           = CASE WHEN ?
 		                                THEN MAX(forge_merge_requests.updated_at, excluded.updated_at)
@@ -3116,11 +3159,45 @@ func (d *DB) GetMergedMRNumbersMissingMergedActor(
 	return missing, rows.Err()
 }
 
-func (d *DB) CountOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
+// InsertNewMergeRequests stores the merge requests that have no row yet, in one
+// transaction, and returns their number. It leaves existing rows alone.
+func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (int, error) {
+	inserted := 0
+	err := d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, mr := range mrs {
+			var exists bool
+			if err := tx.QueryRowContext(ctx,
+				`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
+				mr.RepoID, mr.Number,
+			).Scan(&exists); err != nil {
+				return fmt.Errorf("find merge request #%d: %w", mr.Number, err)
+			}
+			if exists {
+				continue
+			}
+			if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
+				return err
+			}
+			inserted++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// CountIndexedOpenMergeRequestsForRepo counts a repository's open merge requests
+// that a sync read beyond its first list. That list stores each new one once,
+// without details, so a repository whose first sync was cut short does not look
+// indexed.
+func (d *DB) CountIndexedOpenMergeRequestsForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_merge_requests
-		WHERE repo_id = ? AND state = 'open'`,
+		WHERE repo_id = ? AND state = 'open'
+		  AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`,
 		repoID,
 	).Scan(&count)
 	if err != nil {
@@ -3298,39 +3375,28 @@ func (d *DB) UpdateMRCIStatus(
 	return nil
 }
 
-// UpdateMRCIStatusForHead writes CI status and check runs JSON only when the
-// merge request still points at the head SHA that was refreshed. observedAt
-// is the time Forge captured ciStatus/ciChecksJSON from the provider; it is
-// stored alongside the values, not derived from ci_had_pending. When the result
-// depends on the branch rules that applied to readAs, the merge request as the
-// read began, the write also needs its base and whether it is open unchanged.
+// UpdateMRCIStatusForHead stores what settle makes of the stored CI, but only when
+// the merge request still points at the head SHA that was refreshed. When the
+// result depends on the branch rules that applied to readAs, the merge request as
+// the read began, the write also needs its base and whether it is open unchanged.
 func (d *DB) UpdateMRCIStatusForHead(
 	ctx context.Context,
 	repoID int64,
 	number int,
 	headSHA string,
-	ciStatus string,
-	ciChecksJSON string,
-	ciHadPending bool,
-	observedAt *time.Time,
 	readAs *MergeRequest,
+	settle SettleCI,
 ) error {
 	anyRules, open, baseBranch := readAs == nil, false, ""
 	if readAs != nil {
 		open, baseBranch = readAs.State == MergeRequestStateOpen, readAs.BaseBranch
 	}
-	_, err := d.execContext(ctx, `
-		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ci_had_pending OR ?, ci_observed_at = ?
-		WHERE repo_id = ? AND number = ? AND platform_head_sha = ?
+	_, _, err := d.settleCI(ctx, settle, `
+		repo_id = ? AND number = ? AND platform_head_sha = ?
 		  AND (? OR ((state = 'open') = ? AND base_branch = ?))`,
-		ciStatus, ciChecksJSON, ciHadPending, canonicalUTCTimePtr(observedAt),
 		repoID, number, headSHA, anyRules, open, baseBranch,
 	)
-	if err != nil {
-		return fmt.Errorf("update mr ci status for head: %w", err)
-	}
-	return nil
+	return err
 }
 
 // UpdateClosedMRState atomically updates the state, timestamps, and final

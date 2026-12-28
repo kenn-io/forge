@@ -155,6 +155,7 @@
     {autoSync}
     {workflowApprovalSync}
     hideTabs={true}
+    mergeShortcut={true}
     {hideStaleWhileLoading}
     onStackMemberNavigate={onStackMemberNavigate ?? (() => undefined)}
     {onDetailTabChange}

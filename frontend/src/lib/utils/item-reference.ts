@@ -84,6 +84,23 @@ export function buildCanonicalProviderItemURL(ref: ResolvableItemReference): str
   return `https://${host}/${repoPath}${itemPath}`;
 }
 
+// Only previews ask for these tabs. Recognizing them elsewhere would send a
+// click to the pull request in Forge instead of the linked tab.
+function pullRequestTabs(provider: string, host: string): readonly string[] {
+  switch (provider) {
+    case "github":
+      return ["files", "changes", "commits", "checks"];
+    case "gitlab":
+      return ["diffs", "commits", "pipelines"];
+    case "bitbucket":
+      return host.toLowerCase() === "bitbucket.org" ? ["diff", "commits", "activity"] : ["diff", "commits", "builds"];
+    default:
+      return ["files", "commits"];
+  }
+}
+
+export type ItemURLOptions = { pullRequestTabs?: boolean };
+
 // Recognizes a pasted provider URL that points at a pull request or issue on
 // the same host as the repository being rendered, so it can become an
 // in-app item reference instead of an external link. Returns null for any
@@ -91,6 +108,7 @@ export function buildCanonicalProviderItemURL(ref: ResolvableItemReference): str
 export function parseProviderItemURL(
   raw: string,
   repo: { provider: string; platformHost?: string | undefined },
+  options: ItemURLOptions = {},
 ): ResolvableItemReference | null {
   const host = providerHost(repo.provider, repo.platformHost);
   if (!host) return null;
@@ -113,6 +131,9 @@ export function parseProviderItemURL(
         return part;
       }
     });
+  const isTab =
+    options.pullRequestTabs === true && pullRequestTabs(provider, host).includes(segments[segments.length - 1] ?? "");
+  if (isTab) segments.pop();
   let itemType: ItemReferenceType;
   let repoSegments: string[];
   let numberText: string;
@@ -137,10 +158,17 @@ export function parseProviderItemURL(
     repoSegments = segments.slice(0, marker);
     numberText = segments[marker + 2]!;
   } else {
-    // Tangled redirects a pull request to its latest round, /pulls/7/latest.
-    const round = provider === "tangled" && segments.length === 5 && segments[2] === "pulls";
-    if (segments.length !== 4 && !round) return null;
     const kind = segments[2];
+    // Bitbucket Cloud puts the title after the number, as in 12/fix-login. A
+    // title can have the name of a tab, which only a tab after it shows.
+    const hasTitle =
+      provider === "bitbucket" &&
+      kind === "pull-requests" &&
+      segments.length === 5 &&
+      (isTab || !pullRequestTabs(provider, host).includes(segments[4]!));
+    // Tangled redirects a pull request to its latest round, /pulls/7/latest.
+    const round = provider === "tangled" && segments.length === 5 && kind === "pulls";
+    if (segments.length !== 4 && !hasTitle && !round) return null;
     if (kind === "issues") itemType = "issue";
     else if (kind === (provider === "github" ? "pull" : provider === "bitbucket" ? "pull-requests" : "pulls"))
       itemType = "pr";
@@ -148,6 +176,7 @@ export function parseProviderItemURL(
     repoSegments = segments.slice(0, 2);
     numberText = segments[3]!;
   }
+  if (isTab && itemType !== "pr") return null;
   if (!/^\d+$/.test(numberText) || repoSegments.length < 2) return null;
   const name = repoSegments[repoSegments.length - 1]!;
   const owner = repoSegments.slice(0, -1).join("/");
@@ -170,6 +199,7 @@ export type ProviderContext = { provider: string; platformHost?: string | undefi
 export function parseKnownProviderItemURL(
   raw: string,
   contexts: ReadonlyArray<ProviderContext>,
+  options: ItemURLOptions = {},
 ): ResolvableItemReference | null {
   for (const context of [
     ...contexts,
@@ -178,7 +208,7 @@ export function parseKnownProviderItemURL(
     { provider: "bitbucket" },
     { provider: "tangled" },
   ]) {
-    const ref = parseProviderItemURL(raw, context);
+    const ref = parseProviderItemURL(raw, context, options);
     if (ref) return ref;
   }
   return null;

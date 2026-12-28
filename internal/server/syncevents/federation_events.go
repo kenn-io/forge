@@ -113,6 +113,10 @@ func (s *Handlers) ReceiveHubEvent(
 		if json.Unmarshal(event.Data, &changes) == nil && len(changes.Repositories) > 0 {
 			data = changes
 		}
+		var item ItemChange
+		if json.Unmarshal(event.Data, &item) == nil && item.Immediate {
+			data = item
+		}
 	}
 	(*s.Hub).Broadcast(Event{Type: event.Type, Data: data})
 	return nil

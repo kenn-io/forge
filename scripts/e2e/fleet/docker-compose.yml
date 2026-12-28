@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile.dev
     command: ["./scripts/e2e/fleet/run-daemon.sh", "hub"]
     environment:
+      GOCACHE: /go/cache
       KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_FLEET_E2E: ""
       KENN_FORGE_FLEET_HOST_PORT: "${KENN_FORGE_FLEET_HUB_PORT:-18091}"
       SSL_CERT_FILE: /pki/cert.pem
@@ -17,16 +18,8 @@ services:
       - ../../..:/app
       - hub-data:/data/hub
       - fleet-pki:/pki
-      - type: volume
-        source: go-mod-cache
-        target: /go/pkg/mod
-        volume:
-          nocopy: true
-      - type: volume
-        source: go-build-cache
-        target: /root/.cache/go-build
-        volume:
-          nocopy: true
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/go/cache
 
   member:
     build:
@@ -34,6 +27,7 @@ services:
       dockerfile: Dockerfile.dev
     command: ["./scripts/e2e/fleet/run-daemon.sh", "member"]
     environment:
+      GOCACHE: /go/cache
       KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_FLEET_E2E: ""
       KENN_FORGE_FLEET_E2E_GIT_TOKEN: "fleet-e2e-token"
       SSL_CERT_FILE: /pki/cert.pem
@@ -43,16 +37,8 @@ services:
       - ../../..:/app
       - member-data:/data/member
       - fleet-pki:/pki
-      - type: volume
-        source: go-mod-cache
-        target: /go/pkg/mod
-        volume:
-          nocopy: true
-      - type: volume
-        source: go-build-cache
-        target: /root/.cache/go-build
-        volume:
-          nocopy: true
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/go/cache
 
 volumes:
   hub-data:

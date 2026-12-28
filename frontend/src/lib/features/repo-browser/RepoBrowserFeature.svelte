@@ -24,7 +24,7 @@
   import PierreFileContents from "./PierreFileContents.svelte";
   import { apiBaseURL } from "../../api/runtime.js";
   import { getGetRepoBrowserAssetOnHostUrl, getGetRepoBrowserAssetUrl } from "../../api/generated/repositories/repositories.js";
-  import type { FolderIndex } from "../../api/docs/folderLinks";
+  import { buildImageIndex, isAssetRef, type FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
   import { chooseRepoBrowserInitialPath } from "../../utils/repo-browser-path.js";
@@ -116,7 +116,7 @@
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
   );
   const markdownIndex = $derived(buildMarkdownIndex(store.getFileEntries()));
-  const forgeHref = $derived(buildForgeHref(route, selectedRef, selectedPath));
+  const forgeHref = $derived(buildForgeHref(route, store.getWebURL(), selectedRef, selectedPath));
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {
@@ -395,6 +395,16 @@
     return true;
   }
 
+  // Opening the picker moves focus into its search field.
+  function reloadRefsOnOpen(event: FocusEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    runtime.runCommand(mounted.reloadRefs(), {
+      operation: "reload repository browser refs",
+      safeContext: {},
+      onFailure: () => {},
+    });
+  }
+
   function setRefPickerType(type: RefPickerType): void {
     refPickerType = type;
     refPickerError = "";
@@ -571,7 +581,8 @@
       const base = lowerPath.split("/").at(-1)?.replace(/\.(md|mdx)$/i, "") ?? lowerPath;
       byBasename.set(base, [...(byBasename.get(base) ?? []), file.path]);
     }
-    return { byPath, byBasename };
+    const images = files.map((file) => file.path).filter((path) => !path.includes("\0") && isAssetRef(path));
+    return { byPath, byBasename, images: buildImageIndex(images) };
   }
 
   function markdownOptions(path: string) {
@@ -594,6 +605,7 @@
       buildBlobURL: (_folderID: string, relPath: string) => assetURL(relPath),
       allowExternalImages: false,
       repoContext: repoRef(route),
+      documentURL: buildForgeHref(route, store.getWebURL(), selectedRef, path),
     };
   }
 
@@ -691,7 +703,7 @@
       <span class="repo-browser__ref">{refLabel(selectedRef)}</span>
     </div>
     <div class="repo-browser__actions">
-      <div class="repo-browser__ref-picker">
+      <div class="repo-browser__ref-picker" onfocusin={reloadRefsOnOpen}>
         <Typeahead
           options={refPickerOptions}
           value={selectedRef && refPickerRefType(selectedRef) ? refKey(selectedRef) : ""}

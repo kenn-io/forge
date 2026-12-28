@@ -1,11 +1,9 @@
 services:
   forgejo:
-    image: ${KENN_FORGE_FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:12}
+    image: ${KENN_FORGE_FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:12-rootless}
     ports:
       - "127.0.0.1:${FORGEJO_HTTP_PORT:-13000}:3000"
     environment:
-      USER_UID: "1000"
-      USER_GID: "1000"
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__server__DOMAIN: 127.0.0.1
@@ -13,7 +11,7 @@ services:
       FORGEJO__service__DISABLE_REGISTRATION: "false"
       FORGEJO__repository__DEFAULT_BRANCH: main
     volumes:
-      - forgejo-data:/data
+      - forgejo-rootless-data:/var/lib/gitea
 
 volumes:
-  forgejo-data:
+  forgejo-rootless-data:

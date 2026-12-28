@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,51 +135,64 @@ func installURL(webBase string, app config.GitHubAppConfig) string {
 
 // updateAppInConfig replaces the matching app credential and saves. Same-host
 // entries are distinct apps, usually one private app per GitHub account.
-func updateAppInConfig(
-	cfg *config.Config, configPath string, app config.GitHubAppConfig,
+func (env *appEnv) updateAppInConfig(cfg *config.Config, app config.GitHubAppConfig) error {
+	return env.saveConfig(cfg, func(cfg *config.Config) { putApp(cfg, app) })
+}
+
+func (env *appEnv) updateAppSlotInConfig(
+	cfg *config.Config, oldApp config.GitHubAppConfig, newApp config.GitHubAppConfig,
 ) error {
-	for i := range cfg.GitHubApps {
-		existing := cfg.GitHubApps[i]
-		if existing.Host != app.Host {
-			continue
+	return env.saveConfig(cfg, func(cfg *config.Config) {
+		for i := range cfg.GitHubApps {
+			existing := cfg.GitHubApps[i]
+			if existing.Host == oldApp.Host &&
+				existing.AppID == oldApp.AppID &&
+				strings.EqualFold(existing.InstallationAccount, oldApp.InstallationAccount) {
+				cfg.GitHubApps[i] = newApp
+				return
+			}
 		}
-		if existing.AppID == app.AppID {
+		putApp(cfg, newApp)
+	})
+}
+
+func (env *appEnv) removeAppFromConfig(cfg *config.Config, app config.GitHubAppConfig) error {
+	return env.saveConfig(cfg, func(cfg *config.Config) {
+		cfg.GitHubApps = slices.DeleteFunc(cfg.GitHubApps, func(existing config.GitHubAppConfig) bool {
+			return existing.Host == app.Host && existing.AppID == app.AppID
+		})
+	})
+}
+
+func putApp(cfg *config.Config, app config.GitHubAppConfig) {
+	for i := range cfg.GitHubApps {
+		if cfg.GitHubApps[i].Host == app.Host && cfg.GitHubApps[i].AppID == app.AppID {
 			cfg.GitHubApps[i] = app
-			return cfg.Save(configPath)
+			return
 		}
 	}
 	cfg.GitHubApps = append(cfg.GitHubApps, app)
-	return cfg.Save(configPath)
 }
 
-func updateAppSlotInConfig(
-	cfg *config.Config,
-	configPath string,
-	oldApp config.GitHubAppConfig,
-	newApp config.GitHubAppConfig,
-) error {
-	for i := range cfg.GitHubApps {
-		existing := cfg.GitHubApps[i]
-		if existing.Host == oldApp.Host &&
-			existing.AppID == oldApp.AppID &&
-			strings.EqualFold(existing.InstallationAccount, oldApp.InstallationAccount) {
-			cfg.GitHubApps[i] = newApp
-			return cfg.Save(configPath)
-		}
+// saveConfig applies edit and saves. GitHub already has the change by now, so
+// when the file changed since cfg was loaded, such as during a browser step,
+// it repeats edit on the current file instead of failing.
+func (env *appEnv) saveConfig(cfg *config.Config, edit func(*config.Config)) error {
+	edit(cfg)
+	err := cfg.Save(env.configPath)
+	if _, ok := errors.AsType[*config.UnloadedEditsError](err); !ok {
+		return err
 	}
-	return updateAppInConfig(cfg, configPath, newApp)
-}
-
-func removeAppFromConfig(cfg *config.Config, configPath string, app config.GitHubAppConfig) error {
-	kept := cfg.GitHubApps[:0]
-	for _, existing := range cfg.GitHubApps {
-		if existing.Host == app.Host && existing.AppID == app.AppID {
-			continue
-		}
-		kept = append(kept, existing)
+	current, err := env.loadConfig()
+	if err != nil {
+		return err
 	}
-	cfg.GitHubApps = kept
-	return cfg.Save(configPath)
+	edit(current)
+	if err := current.Save(env.configPath); err != nil {
+		return err
+	}
+	*cfg = *current
+	return nil
 }
 
 // missingSelectedRepos lists configured github repos on host owned by

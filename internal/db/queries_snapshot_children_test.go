@@ -105,14 +105,14 @@ func TestSnapshotBoundUpdatesRejectAdvancedRevision(t *testing.T) {
 	require.True(accepted)
 	require.Greater(currentRevision, staleRevision)
 
-	applied, err := database.UpdateMergeRequestCISnapshot(ctx, mrID, currentRevision, "success", `[{"name":"current"}]`, nil)
+	_, applied, err := database.UpdateMergeRequestCISnapshot(ctx, mrID, currentRevision, storeCI("success", `[{"name":"current"}]`, false, nil))
 	require.NoError(err)
 	require.True(applied)
 	applied, err = database.MarkMergeRequestDetailFetchedSnapshot(ctx, mrID, currentRevision, true, nil)
 	require.NoError(err)
 	require.True(applied)
 
-	applied, err = database.UpdateMergeRequestCISnapshot(ctx, mrID, staleRevision, "failure", `[{"name":"stale"}]`, nil)
+	_, applied, err = database.UpdateMergeRequestCISnapshot(ctx, mrID, staleRevision, storeCI("failure", `[{"name":"stale"}]`, false, nil))
 	require.NoError(err)
 	assert.False(applied)
 	applied, err = database.UpdateDiffSHAsSnapshot(

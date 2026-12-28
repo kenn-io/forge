@@ -123,9 +123,9 @@
   function setActivityOpen(messages: readonly ChatMessage[], open: boolean) {
     for (const message of messages) activityOpen[message.id] = open;
   }
-  // Set from a reader opening or closing something until the chat next
-  // changes or they ask for the end. What grows in between is theirs, so the
-  // view does not follow it.
+  // Set from a reader opening or closing something, or interacting inside a
+  // widget, until the chat next changes or they ask for the end. What grows in
+  // between is theirs, so the view does not follow it.
   let readerToggled = false;
   function followAgain() {
     readerToggled = false;
@@ -321,7 +321,12 @@
   function followGrowth(messages: HTMLElement) {
     const observer = new ResizeObserver(followEnd);
     observer.observe(messages);
-    return () => observer.disconnect();
+    const noteWidget = () => { readerToggled = true; };
+    messages.addEventListener("widget-interaction", noteWidget);
+    return () => {
+      observer.disconnect();
+      messages.removeEventListener("widget-interaction", noteWidget);
+    };
   }
   const atEnd = (element: HTMLDivElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 80;
   const answerDrafts = new SvelteSet<string>();

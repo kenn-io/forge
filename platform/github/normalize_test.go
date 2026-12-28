@@ -226,6 +226,17 @@ func TestNormalizePullRequestPreservesOptionalMergeMetrics(t *testing.T) {
 	assert.Empty(unknown.MergeCommitSHA)
 }
 
+func TestNativeStackFingerprintReportsEncodingError(t *testing.T) {
+	t.Parallel()
+
+	fingerprint, err := NativeStackFingerprint(NativeStack{
+		ID: 1, Number: 7, Members: []NativeStackMember{{Position: 1, PullRequestNumber: 3, HeadRef: "caf\xe9"}},
+	})
+
+	require.ErrorContains(t, err, "encode stack 7")
+	assert.Empty(t, fingerprint)
+}
+
 func TestNormalizeTimelineEventKeepsMetadataWithInvalidUTF8(t *testing.T) {
 	t.Parallel()
 

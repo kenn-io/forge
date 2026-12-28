@@ -291,20 +291,25 @@ describe("app store composition", () => {
     },
   );
 
-  it("fetches new comments on the open pull after Sync finishes in airplane mode without live updates", async () => {
+  it("shows the new comment without live updates when the opening refresh finishes before Sync's pull read", async () => {
+    vi.useFakeTimers();
     const path = "/api/v1/pulls/github/acme/widgets/42";
     const initial: PullDetail = await (await createMockApiFetch().fetch(path)).json();
-    const enqueue = vi.fn(() => new Response(null, { status: 202 }));
+    const manual = Promise.withResolvers<Response>();
+    let posts = 0;
+    let saved: unknown = initial;
     const api = createMockApiFetch([
       ({ method, url }) => {
         if (url.pathname === "/api/v1/sync/status") return Response.json({ running: true, progress: "Syncing" });
-        if (method === "POST" && url.pathname === path + "/sync/async") return enqueue();
-        if (method !== "GET" || url.pathname !== path || !enqueue.mock.calls.length) return undefined;
-        return Response.json({
-          ...initial,
-          detail_fetched_at: "2026-03-30T14:02:00Z",
-          events: [{ ID: 1, EventType: "issue_comment", Body: "New comment" }],
-        });
+        if (method === "POST" && url.pathname === path + "/sync/async") {
+          posts++;
+          return new Response(null, { status: 202 });
+        }
+        if (method === "POST" && url.pathname === path + "/sync") {
+          posts++;
+          return manual.promise;
+        }
+        return method === "GET" && url.pathname === path ? Response.json(saved) : undefined;
       },
     ]);
     vi.stubGlobal("fetch", api.fetch);
@@ -312,16 +317,25 @@ describe("app store composition", () => {
     stores.settings.setAirplaneMode(true);
     stores.sync.setSyncStatus({ running: false, last_run_at: "", last_error: "" });
     const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
-    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
-    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: "background" });
+    await vi.waitFor(() => expect(posts).toBe(1));
     stores.detail.startDetailPolling("acme", "widgets", 42, ref);
 
     stores.sync.triggerSync();
     await vi.waitFor(() => expect(stores.sync.getSyncState()?.progress).toBe("Syncing"));
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(posts).toBe(1);
     stores.sync.setSyncStatus({ running: false, last_run_at: "2026-03-30T14:01:00Z", last_error: "" });
-    await vi.waitFor(() => expect(stores.detail.getDetail()?.events?.[0]?.Body).toBe("New comment"));
-    expect(enqueue).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(posts).toBe(2));
+    saved = { ...initial, detail_fetched_at: "2026-03-30T14:01:00Z" };
+    await vi.advanceTimersByTimeAsync(1_500);
+    saved = {
+      ...initial,
+      detail_fetched_at: "2026-03-30T14:02:00Z",
+      events: [{ ID: 1, EventType: "issue_comment", Body: "New comment" }],
+    };
+    manual.resolve(Response.json(saved));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(stores.detail.getDetail()?.events?.[0]?.Body).toBe("New comment");
     stores.detail.stopDetailPolling();
   });
 

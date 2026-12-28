@@ -1,4 +1,4 @@
-package github
+package syncertest
 
 import (
 	"context"
@@ -9,25 +9,27 @@ import (
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	ghclient "go.kenn.io/forge/internal/github"
 )
 
-func startCadenceSyncer(t *testing.T, listDurations ...time.Duration) (*Syncer, <-chan time.Time) {
+func startCadenceSyncer(t *testing.T, onSecondList func()) (*ghclient.Syncer, <-chan time.Time) {
 	t.Helper()
 	d := openTestDB(t)
 	started := make(chan time.Time, 4)
+	calls := 0
 	client := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
 		started <- time.Now()
-		if len(listDurations) > 0 {
-			time.Sleep(listDurations[0])
-			listDurations = listDurations[1:]
+		calls++
+		if calls == 2 && onSecondList != nil {
+			onSecondList()
 		}
 		return nil, nil
 	}}
-	syncer := NewSyncer(
-		map[string]Client{"github.com": client}, d, nil,
-		[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
+	syncer := ghclient.NewSyncer(
+		map[string]ghclient.Client{"github.com": client}, d, nil,
+		[]ghclient.RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
 		5*time.Minute,
-		map[string]*RateTracker{"github.com": NewRateTracker(d, "github.com", "host", "rest")}, nil,
+		map[string]*ghclient.RateTracker{"github.com": ghclient.NewRateTracker(d, "github.com", "host", "rest")}, nil,
 	)
 	syncer.Start(t.Context())
 	t.Cleanup(syncer.Stop)
@@ -36,7 +38,7 @@ func startCadenceSyncer(t *testing.T, listDurations ...time.Duration) (*Syncer, 
 
 func TestScheduledSyncFollowsManualSyncByOneInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		syncer, started := startCadenceSyncer(t, 0, time.Second)
+		syncer, started := startCadenceSyncer(t, func() { time.Sleep(time.Second) })
 		<-started
 		time.Sleep(80 * time.Second)
 		require.True(t, syncer.TriggerRun(t.Context()))
@@ -47,7 +49,7 @@ func TestScheduledSyncFollowsManualSyncByOneInterval(t *testing.T) {
 
 func TestScheduledSyncKeepsCadenceAfterScopedRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		syncer, started := startCadenceSyncer(t)
+		syncer, started := startCadenceSyncer(t, nil)
 		first := <-started
 		time.Sleep(80 * time.Second)
 		require.True(t, syncer.TriggerRunForRepos(t.Context(), syncer.TrackedRepos()))
@@ -58,7 +60,7 @@ func TestScheduledSyncKeepsCadenceAfterScopedRefresh(t *testing.T) {
 
 func TestAutomaticSyncResumesAfterLongPass(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, started := startCadenceSyncer(t, 0, 11*time.Minute)
+		_, started := startCadenceSyncer(t, func() { time.Sleep(11 * time.Minute) })
 		first := <-started
 		second := <-started
 		require.Equal(t, first.Add(5*time.Minute), second)
@@ -74,8 +76,8 @@ func TestLongSyncStillHonorsProviderThrottle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		assert := assert.New(t)
 		d := openTestDB(t)
-		tracker := NewRateTracker(d, "github.com", "host", "rest")
-		tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: 2000, Reset: time.Now().Add(time.Hour)})
+		tracker := ghclient.NewRateTracker(d, "github.com", "host", "rest")
+		tracker.UpdateFromRate(ghclient.Rate{Limit: 5000, Remaining: 2000, Reset: time.Now().Add(time.Hour)})
 		calls := 0
 		client := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) {
 			calls++
@@ -84,10 +86,10 @@ func TestLongSyncStillHonorsProviderThrottle(t *testing.T) {
 			}
 			return nil, nil
 		}}
-		syncer := NewSyncer(
-			map[string]Client{"github.com": client}, d, nil,
-			[]RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
-			5*time.Minute, map[string]*RateTracker{"github.com": tracker}, nil,
+		syncer := ghclient.NewSyncer(
+			map[string]ghclient.Client{"github.com": client}, d, nil,
+			[]ghclient.RepoRef{{Owner: "acme", Name: "widget", PlatformHost: "github.com"}},
+			5*time.Minute, map[string]*ghclient.RateTracker{"github.com": tracker}, nil,
 		)
 
 		syncer.RunOnce(t.Context())

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 	gitworktree "go.kenn.io/kit/git/worktree"
+	"go.kenn.io/kwt/worktree"
 )
 
 // nestedWorktree is another checkout of a workspace's repository whose folder
@@ -84,4 +86,43 @@ func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failure
 		}
 	}
 	return blockers, failures
+}
+
+// removeNestedWorktrees removes registered worktrees inside ws before the
+// workspace itself is removed. Their branches stay. A locked inner worktree is
+// unlocked first, because kwt will not remove a locked worktree even with Force.
+func (m *Manager) removeNestedWorktrees(ctx context.Context, scope *worktree.Scope, ws *Workspace) error {
+	nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(nested, func(a, b nestedWorktree) int {
+		return len(b.Path) - len(a.Path)
+	})
+	for _, wt := range nested {
+		if wt.Locked {
+			if _, err := worktreegit.Output(ctx, ws.WorktreePath, "worktree", "unlock", wt.Path); err != nil {
+				return fmt.Errorf("unlock worktree %s inside workspace %s: %w", wt.name, ws.ID, err)
+			}
+		}
+		// Without its .git file, Git run in the folder answers for the workspace,
+		// so kwt refuses the removal as a changed backlink. The folder still goes
+		// away with the workspace, and pruning drops the stale registration.
+		if _, err := os.Lstat(filepath.Join(wt.Path, ".git")); errors.Is(err, os.ErrNotExist) {
+			if err := os.RemoveAll(wt.Path); err != nil {
+				return fmt.Errorf("remove worktree %s inside workspace %s: %w", wt.name, ws.ID, err)
+			}
+			if _, err := worktreegit.Output(ctx, ws.WorktreePath, "worktree", "prune"); err != nil {
+				return fmt.Errorf("prune worktree %s inside workspace %s: %w", wt.name, ws.ID, err)
+			}
+			continue
+		}
+		result, err := scope.Remove(ctx, worktree.RemovalRequest{
+			Path: wt.Path, Force: true, Authority: worktree.ExactRegisteredPath,
+		})
+		if err != nil && (!result.CheckoutRemoved || !result.RegistrationRemoved) {
+			return fmt.Errorf("remove worktree %s inside workspace %s: %w", wt.name, ws.ID, err)
+		}
+	}
+	return nil
 }

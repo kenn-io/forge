@@ -1096,28 +1096,21 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     });
   }
 
-  function projectOwnedNotificationStates(result: OwnedActivityResponse, completeSnapshot = true): ActivityItem[] {
-    const projected = (result.response.items ?? []).map((item) => {
+  function projectOwnedNotificationStates(result: OwnedActivityResponse): ActivityItem[] {
+    return (result.response.items ?? []).map((item) => {
       const owned = notificationStateOwnership.get(item.id);
       if (owned === undefined) return item;
       if (owned.tick > result.startedAt) return { ...item, item_state: owned.state };
       notificationStateOwnership.delete(item.id);
       return item;
     });
-    if (completeSnapshot) {
-      const present = new Set(projected.map((item) => item.id));
-      for (const [id, owned] of notificationStateOwnership) {
-        if (owned.tick <= result.startedAt && !present.has(id)) notificationStateOwnership.delete(id);
-      }
-    }
-    return projected;
   }
 
   function projectOwnedActivityPages(results: readonly OwnedActivityResponse[]): ActivityItem[] {
     const seen = new Set<string>();
     const projected: ActivityItem[] = [];
     for (const result of results) {
-      for (const item of projectOwnedNotificationStates(result, false)) {
+      for (const item of projectOwnedNotificationStates(result)) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
         projected.push(item);
@@ -1932,7 +1925,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
             return projectReadSnapshot(result, authoritativeParams, true);
           }
           const existingIds = new Set(items.map((item) => item.id));
-          const newItems = projectOwnedNotificationStates(result, false).filter((item) => !existingIds.has(item.id));
+          const newItems = projectOwnedNotificationStates(result).filter((item) => !existingIds.has(item.id));
           activityEventCursor = result.response.event_cursor ?? activityEventCursor;
           const nextItems = liveActivityPage(newItems.length > 0 ? [...newItems, ...items] : items);
           if (newItems.length > 0 || nextItems.length !== items.length) items = nextItems;

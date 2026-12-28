@@ -371,3 +371,39 @@ func TestRunOnceLeavesPausedAdditionToUserRefresh(t *testing.T) {
 	f.syncer.wg.Wait()
 	assert.EqualValues(t, 3, f.Provider.listMRCalls.Load())
 }
+
+func TestSyncAddedReposAfterDrains(t *testing.T) {
+	f := newFirstSyncFixture(t, 3, 2)
+	close(f.routes.release)
+	repos := f.syncer.TrackedRepos()
+	known := []RepoRef{repos[0]}
+	// The original worker has already resolved a replacement on this route.
+	repos[0].Key = platform.RepositoryIDKey(3000)
+	f.syncer.SetRepos(repos[:2])
+	var hooks, workers sync.WaitGroup
+	drained := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		workers.Wait()
+		hooks.Wait()
+	})
+	hold, started, release := holdFirstSync(t)
+	f.provider.beforeList = func(name string) {
+		assert.NotEqual(t, repos[0].Name, name, "the original worker owns the replacement")
+		if name == repos[1].Name {
+			hold()
+		}
+	}
+	synced := make(chan string, 3)
+	f.syncer.SetOnRepoSynced(func(results []RepoSyncResult) { synced <- results[0].Name })
+	workers.Go(func() { f.syncer.syncAddedRepos(ctx, known, &hooks, drained) })
+	awaitFirstSync(t, started)
+	// Wait for the loop to observe the end of the drains before adding another repository.
+	drained <- struct{}{}
+	f.syncer.SetRepos(repos)
+	f.syncer.reposAddedCh <- struct{}{}
+	assert.Equal(t, repos[2].Name, awaitFirstSync(t, synced))
+	release()
+	workers.Wait()
+}

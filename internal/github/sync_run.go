@@ -425,33 +425,48 @@ func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *
 	return true
 }
 
-// syncAddedRepos reads newly tracked repositories beside the pass workers.
-// Stop admitting work when the drains end, but finish any reads in flight
-// before the queued follow-up can start.
-func (s *Syncer) syncAddedRepos(ctx context.Context, known []RepoRef, hooks *sync.WaitGroup, stop <-chan struct{}) {
+// A worker may publish a replacement ID on the same route while reading it.
+// Don't start another read for that route or for a renamed repository.
+func knownToPass(repo RepoRef, known []RepoRef) bool {
+	if repoMatchesAnyIntent(repo, known) {
+		return true
+	}
+	route := repoPriorityKey(repo)
+	return route != "" && slices.ContainsFunc(known, func(previous RepoRef) bool {
+		return route == repoPriorityKey(previous)
+	})
+}
+
+// Keep accepting additions while earlier reads hold up the follow-up, even
+// after the main workers and drains finish.
+func (s *Syncer) syncAddedRepos(ctx context.Context, known []RepoRef, hooks *sync.WaitGroup, drained <-chan struct{}) {
 	var reads errgroup.Group
 	reads.SetLimit(max(int(s.parallelism.Load()), 1))
 	defer func() { _ = reads.Wait() }()
-	stopped := func() bool {
-		select {
-		case <-stop:
-			return true
-		default:
-			return ctx.Err() != nil
-		}
-	}
+	var active atomic.Int32
+	idle := make(chan struct{}, 1)
+scan:
 	for {
 		for _, repo := range excludeArchivedRepos(s.TrackedRepos()) {
-			if repoMatchesAnyIntent(repo, known) {
+			if knownToPass(repo, known) {
 				continue
 			}
 			known = append(known, repo)
-			if stopped() {
+			if ctx.Err() != nil {
 				return
 			}
+			active.Add(1)
 			reads.Go(func() error {
+				defer func() {
+					if active.Add(-1) == 0 {
+						select {
+						case idle <- struct{}{}:
+						default:
+						}
+					}
+				}()
 				// Go may have waited for a free slot.
-				if stopped() {
+				if ctx.Err() != nil {
 					return nil
 				}
 				bucket, err := s.bucketKeyForRepo(repo, false)
@@ -471,13 +486,18 @@ func (s *Syncer) syncAddedRepos(ctx context.Context, known []RepoRef, hooks *syn
 				return nil
 			})
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-stop:
-			return
-		case <-s.reposAddedCh:
+		for drained != nil || active.Load() != 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-drained:
+				drained = nil
+			case <-idle:
+			case <-s.reposAddedCh:
+				continue scan
+			}
 		}
+		return
 	}
 }
 
@@ -837,7 +857,7 @@ func (s *Syncer) runOnceWithSlot(
 	// Repositories added since the claim belong to syncAddedRepos, even
 	// when the pass is restricted to a selection.
 	repos := slices.DeleteFunc(s.TrackedRepos(), func(repo RepoRef) bool {
-		return !repo.Archived && !repoMatchesAnyIntent(repo, known)
+		return !repo.Archived && !knownToPass(repo, known)
 	})
 	if onlyRepos != nil {
 		repos = selectRepos(repos, onlyRepos)
@@ -922,9 +942,9 @@ func (s *Syncer) runOnceWithSlot(
 		exhausted:               &sync.Map{},
 		longWait:                &sync.Map{},
 	}
-	stopAdded := make(chan struct{})
+	drained := make(chan struct{})
 	var added sync.WaitGroup
-	added.Go(func() { s.syncAddedRepos(ctx, known, &repoHooks, stopAdded) })
+	added.Go(func() { s.syncAddedRepos(ctx, known, &repoHooks, drained) })
 	for range workers {
 		wg.Go(func() {
 			s.runWorker(ctx, work, state)
@@ -1068,7 +1088,7 @@ dispatch:
 			}
 		}
 	}
-	close(stopAdded)
+	close(drained)
 	added.Wait()
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)

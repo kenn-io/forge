@@ -217,7 +217,8 @@ func (s *Syncer) repoEligibility(
 	nextAfter map[string]time.Time,
 	bypassPause bool,
 ) map[string]bool {
-	// UTC would discard the monotonic clock reading used by the ticker.
+	// Use the ticker's monotonic clock to avoid drift. Also check wall time
+	// with Round(0) because the monotonic clock can pause during sleep.
 	now := time.Now()
 	eligible := make(map[string]bool, len(repos))
 	for _, repo := range repos {
@@ -228,7 +229,7 @@ func (s *Syncer) repoEligibility(
 		if _, checked := eligible[key]; checked {
 			continue
 		}
-		if after, ok := nextAfter[key]; ok && now.Before(after) {
+		if after, ok := nextAfter[key]; ok && now.Before(after) && now.Round(0).Before(after) {
 			eligible[key] = false
 			continue
 		}

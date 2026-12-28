@@ -2467,8 +2467,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
     });
     if (syncDep) {
       unsubSyncComplete = syncDep.subscribeSyncComplete(() => {
-        if (syncing) return;
-        refreshDetailOnly(owner, name, number, ref);
+        if (!syncing) refreshDetailOnly(owner, name, number, ref);
+        launchBackgroundDetailSync(owner, name, number, syncGeneration, observedFetchedAtBaseline(), ref);
       });
     }
   }

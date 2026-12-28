@@ -1577,7 +1577,7 @@ describe("createDetailStore", () => {
     store.stopDetailPolling();
   });
 
-  it("skips sync-completion refreshes while an explicit detail sync is pending", async () => {
+  it("queues a refresh without reading cached detail when sync finishes during an explicit detail sync", async () => {
     const syncResponse = Promise.withResolvers<{ data: PullDetail; error: undefined }>();
     const get = vi.fn().mockResolvedValue({ data: pullDetail("cached-head"), error: undefined });
     const post = vi.fn(() => syncResponse.promise);
@@ -1604,7 +1604,7 @@ describe("createDetailStore", () => {
     });
     await vi.waitFor(() => expect(store.isDetailSyncing()).toBe(true));
     notifySyncComplete?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 
     expect(get).not.toHaveBeenCalled();
     syncResponse.resolve({ data: pullDetail("fresh-head"), error: undefined });

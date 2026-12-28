@@ -30,6 +30,11 @@
   border-color: var(--border-muted);
 }
 
+/* Some themes move a pressed kit-ui control; header buttons stay put. */
+:root button.header-button:active:not(:disabled) {
+  transform: none;
+}
+
 :root button.header-button:disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;

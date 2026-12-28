@@ -2,8 +2,8 @@
 // dark -> system cycle, leaving an e-reader theme, and the real :root.dark
 // design-token override, none of which jsdom resolves.
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
 
 // app.css carries the design tokens and the :root.dark overrides the real theme
@@ -62,11 +62,14 @@ describe("ThemeToggle (browser)", () => {
     expect(root.classList.contains("dark")).toBe(false);
   });
 
-  it.each(["e-reader", "e-reader-color"] as const)("leaves the %s theme for dark when clicked", async (theme) => {
+  it.each([
+    ["e-reader", "E-reader"],
+    ["e-reader-color", "Color e-reader"],
+  ] as const)("names the %s theme and leaves it for dark when clicked", async (theme, label) => {
     setAppearanceMode(theme);
     await render(ThemeToggle);
 
-    await page.getByTitle("Change theme (current: Light)").click();
+    await page.getByTitle(`Change theme (current: ${label})`).click();
 
     await expect.poll(getAppearanceMode).toBe("dark");
     expect(document.documentElement.dataset["kitTheme"]).toBe("quiet");
@@ -83,9 +86,33 @@ describe("ThemeToggle (browser)", () => {
     otherTab.contentWindow!.localStorage.setItem("kenn-forge-theme-name", "e-reader");
     otherTab.contentWindow!.localStorage.setItem("kenn-forge-theme", "light");
 
-    await expect.element(page.getByTitle("Change theme (current: Light)")).toBeVisible();
+    await expect.element(page.getByTitle("Change theme (current: E-reader)")).toBeVisible();
     expect(getAppearanceMode()).toBe("e-reader");
     otherTab.remove();
+  });
+
+  it("saves the mode once when a click leaves an e-reader theme", async () => {
+    setAppearanceMode("e-reader");
+    await render(ThemeToggle);
+    const save = vi.spyOn(Storage.prototype, "setItem");
+
+    await page.getByTitle(/^Change theme/).click();
+
+    await expect.poll(getAppearanceMode).toBe("dark");
+    expect(save.mock.calls.filter(([key]) => key === "kenn-forge-theme")).toEqual([["kenn-forge-theme", "dark"]]);
+    save.mockRestore();
+  });
+
+  it("stays in place while held down, like the buttons beside it", async () => {
+    await render(ThemeToggle);
+    const button = page.getByTitle(/^Change theme/).element() as HTMLButtonElement;
+    button.focus();
+
+    await userEvent.keyboard("[Space>]");
+
+    expect(button.matches(":active")).toBe(true);
+    expect(getComputedStyle(button).transform).toBe("none");
+    await userEvent.keyboard("[/Space]");
   });
 
   it("applies a real dark token override to html when toggled on", async () => {

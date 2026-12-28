@@ -111,6 +111,11 @@ export function setAppearanceMode(mode: AppearanceMode): void {
   setThemeMode(isEReaderMode(mode) ? "light" : mode);
 }
 
+/** Drop an e-reader theme and keep the current mode. */
+export function leaveEReader(): void {
+  if (isEReader()) setThemeName(ordinaryThemeName());
+}
+
 export function initTheme(): void {
   if (typeof document !== "undefined") {
     document.documentElement.toggleAttribute("data-host-theme", hasHostTheme());

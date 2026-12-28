@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"go.kenn.io/forge/internal/config"
 )
 
 const runtimeSource = "kata runtime dir"
@@ -116,32 +118,45 @@ func runtimePIDFromName(name string) (int, bool) {
 }
 
 // DiscoverLocalDaemonURL returns the address of a running machine-local Kata
-// daemon for a local catalog entry: a unix socket or a loopback http(s)
-// address.
+// daemon for a local catalog entry, dialing wildcard listeners over loopback.
 func DiscoverLocalDaemonURL() string {
 	for _, r := range AliveRuntimeRecords() {
-		if u := runtimeRecordAddressURL(r); isLocalDaemonAddress(u) {
+		if u := localDaemonURL(runtimeRecordAddressURL(r), net.InterfaceAddrs); u != "" {
 			return u
 		}
 	}
 	return ""
 }
 
-func isLocalDaemonAddress(addr string) bool {
+func localDaemonURL(addr string, interfaceAddrs func() ([]net.Addr, error)) string {
 	u, err := url.Parse(addr)
 	if err != nil {
-		return false
+		return ""
 	}
 	switch u.Scheme {
 	case "unix":
-		return strings.TrimSpace(u.Path) != ""
+		if strings.TrimSpace(u.Path) != "" {
+			return addr
+		}
 	case "http", "https":
 		if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost") {
-			return true
+			return addr
 		}
 		ip := net.ParseIP(u.Hostname())
-		return ip != nil && ip.IsLoopback()
-	default:
-		return false
+		if ip == nil {
+			return ""
+		}
+		if ip.IsLoopback() {
+			return addr
+		}
+		if ip.IsUnspecified() {
+			host := config.LoopbackHostForBind(u.Hostname())
+			u.Host = strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":")
+			return u.String()
+		}
+		if config.IsInterfaceIP(ip, interfaceAddrs) {
+			return addr
+		}
 	}
+	return ""
 }

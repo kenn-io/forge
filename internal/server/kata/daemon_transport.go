@@ -24,8 +24,8 @@ type kataDaemonReadResult struct {
 }
 
 // kataDaemonHTTPClient returns the handler's shared client for d so daemon
-// reads reuse pooled connections. TCP daemons share one transport, which pools
-// per host; each Unix socket gets its own because its dialer fixes the path.
+// reads reuse pooled connections. Local and remote TCP daemons use separate
+// proxy policies; each Unix socket gets its own dialer.
 func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, string, error) {
 	target, transport, err := kataDaemonProxyTarget(d.URL)
 	if err != nil {
@@ -35,6 +35,8 @@ func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, stri
 	key := ""
 	if transport != nil {
 		key = d.URL
+	} else if d.Local {
+		key = "local"
 	}
 	h.daemonClientsMu.Lock()
 	defer h.daemonClientsMu.Unlock()
@@ -43,6 +45,10 @@ func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, stri
 	}
 	if transport == nil {
 		transport = h.newHTTPTransport()
+		if tcp, ok := transport.(*http.Transport); ok && d.Local {
+			// Never send local credentials through an environment proxy.
+			tcp.Proxy = nil
+		}
 	}
 	client := &http.Client{
 		Transport: tracing.HTTPTransport(transport),

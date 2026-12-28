@@ -276,6 +276,61 @@ func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
 	assert.EqualValues(t, 6, f.Provider.listMRCalls.Load())
 }
 
+func TestSyncSkipsAdditionRemovedWhileWaitingForListSlot(t *testing.T) {
+	f := newFirstSyncFixture(t, 3, 1)
+	close(f.routes.release)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	hold, started, release := holdFirstSync(t)
+	holdAdded, listing, resume := holdFirstSync(t)
+	f.provider.beforeList = func(name string) {
+		switch name {
+		case repos[0].Name:
+			hold()
+		case repos[1].Name:
+			holdAdded()
+		default:
+			assert.NotEqual(t, repos[2].Name, name, "listed a repository removed while queued")
+		}
+	}
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, started)
+	f.syncer.SetRepos(repos[:2])
+	f.syncer.TriggerRunForAdded(t.Context(), repos[1:2])
+	awaitFirstSync(t, listing)
+	f.syncer.SetRepos(repos)
+	f.syncer.TriggerRunForAdded(t.Context(), repos[2:])
+	f.syncer.SetRepos(repos[:2])
+	resume()
+	release()
+	f.syncer.wg.Wait()
+}
+
+func TestRunOnceReadsUserAdditionAfterBriefBackoff(t *testing.T) {
+	f := newFirstSyncFixture(t, 2, 1)
+	close(f.routes.release)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	hold, started, release := holdFirstSync(t)
+	listed := make(chan bool, 2)
+	f.provider.beforeList = func(name string) {
+		if name == repos[0].Name {
+			hold()
+			return
+		}
+		backoff, _, _ := f.tracker.BackoffWithProviderReset()
+		listed <- backoff
+	}
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, started)
+	f.syncer.SetRepos(repos)
+	f.tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 0, Reset: time.Now().Add(time.Second)})
+	f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+	assert.False(t, awaitFirstSync(t, listed), "the list must wait for the provider reset")
+	release()
+	f.syncer.wg.Wait()
+}
+
 func TestRunOnceReadsUserAdditionDuringPause(t *testing.T) {
 	f := newFirstSyncFixture(t, 2, 1)
 	close(f.routes.release)

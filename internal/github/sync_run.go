@@ -157,6 +157,25 @@ func (s *Syncer) lockRunCompletion() {
 	}
 }
 
+// Added reads wait out brief limits without changing the running pass's status.
+// Recheck tracking after each wait: the user may have removed the repository.
+func (s *Syncer) admitAddedRepo(ctx context.Context, repo RepoRef) bool {
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) || s.backgroundPaused(ctx, repo, bucket) {
+		return false
+	}
+	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
+		backoff, wait, providerReset := tracker.BackoffWithProviderReset()
+		if providerReset && wait > maxWorkerRateWait {
+			return false
+		}
+		if backoff && !waitForRateLimit(ctx, wait) {
+			return false
+		}
+	}
+	return ctx.Err() == nil && s.IsTrackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repo.PlatformHost)
+}
+
 // readAddedRepo lists repo in one slot and reads the rest in another, so
 // neither the running sync nor another download holds back the list. The
 // follow-up sync reads a repository the rate limits don't admit here.
@@ -171,21 +190,10 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef, lists, downloa
 			return false
 		}
 	}
-	admitted := func() bool {
-		bucket, err := s.bucketKeyForRepo(repo, false)
-		if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
-			return false
-		}
-		if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
-			backoff, _, _ := tracker.BackoffWithProviderReset()
-			return !backoff
-		}
-		return true
-	}
 	if !acquire(lists) {
 		return
 	}
-	if !admitted() {
+	if !s.admitAddedRepo(ctx, repo) {
 		<-lists
 		return
 	}
@@ -207,7 +215,7 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef, lists, downloa
 	case <-first.paused:
 		<-lists
 		if acquire(downloads) {
-			first.proceed <- admitted()
+			first.proceed <- s.admitAddedRepo(ctx, repo)
 			defer func() { <-downloads }()
 		}
 	}
@@ -508,14 +516,21 @@ func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *
 			Running:  true,
 			Progress: "rate limited, waiting " + formatRateLimitWait(wait),
 		})
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
+		if !waitForRateLimit(ctx, wait) {
 			state.canceled.Store(true)
 			return false
 		}
 	}
 	return true
+}
+
+func waitForRateLimit(ctx context.Context, wait time.Duration) bool {
+	select {
+	case <-time.After(wait):
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // syncAdmittedRepo syncs one repository of the pass and records its result.

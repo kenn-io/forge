@@ -41,7 +41,7 @@ for (const [label, host, saved, expected, dark, background, lightBackground] of 
   test(`selects ${label} before the app loads`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
-    await expect(page.getByTitle("Toggle theme")).toBeVisible();
+    await expect(page.getByTitle(/^Change theme/)).toBeVisible();
     await page.addInitScript(
       ({ host, saved }) => {
         const key = Object.keys(localStorage).find((item) => item.endsWith("-theme-name"));
@@ -68,12 +68,12 @@ for (const [label, host, saved, expected, dark, background, lightBackground] of 
   });
 }
 
-test("header theme toggle flips dark mode in the live shell", async ({ page }) => {
+test("header theme button changes the theme in the live shell", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
 
   const root = page.locator("html");
-  const button = page.getByTitle("Toggle theme");
+  const button = page.getByTitle(/^Change theme/);
 
   // Detailed computed-style / icon-fill / icon-swap assertions live in the
   // browser-tier ThemeToggle test. Here we only verify the integration it
@@ -82,10 +82,15 @@ test("header theme toggle flips dark mode in the live shell", async ({ page }) =
   await expect(button).toBeVisible();
   await expect(root).not.toHaveClass(/dark/);
 
+  // A fresh load follows the system, so the cycle goes system, light, dark.
+  await button.click();
+  await expect(button).toHaveAccessibleName("Change theme (current: Light)");
+
   await button.click();
   await expect(root).toHaveClass(/dark/);
 
   await button.click();
+  await expect(button).toHaveAccessibleName("Change theme (current: System)");
   await expect(root).not.toHaveClass(/dark/);
 });
 
@@ -277,7 +282,7 @@ test("root canvas matches the body background in every theme", async ({ page }) 
       for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
     }, theme.stored);
     await page.reload();
-    await expect(page.getByTitle("Toggle theme")).toBeVisible();
+    await expect(page.getByTitle(/^Change theme/)).toBeVisible();
 
     const { root, body } = await backgrounds();
     expect(body, theme.label).not.toBe("rgba(0, 0, 0, 0)");
@@ -287,7 +292,8 @@ test("root canvas matches the body background in every theme", async ({ page }) 
   await page.emulateMedia({ colorScheme: "light" });
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByTitle("Toggle theme").click();
+  await page.getByTitle("Change theme (current: System)").click();
+  await page.getByTitle("Change theme (current: Light)").click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   const toggled = await backgrounds();
   expect(toggled.root).toBe(toggled.body);

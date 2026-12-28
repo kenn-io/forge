@@ -1,30 +1,46 @@
 <!--
-  The header theme toggle. Extracted from AppHeader so it is a real, reusable
-  component that can be mounted in isolation by a browser-tier test instead of
-  only through the full app shell. Renders a filled moon in light mode (the
-  scoped fill rule below overrides lucide's stroke-only glyph) and a sun in dark
-  mode, toggling the shared theme store on click.
+  The header theme button: kit-ui's light -> dark -> system cycle, drawn like
+  the header buttons beside it.
 -->
 <script lang="ts">
-  import MoonIcon from "@lucide/svelte/icons/moon";
-  import SunIcon from "@lucide/svelte/icons/sun";
-  import { isDark, toggleTheme } from "../../stores/theme.svelte.js";
-  import HeaderIconButton from "./HeaderIconButton.svelte";
+  import { getThemeMode, ThemeToggle } from "@kenn-io/kit-ui";
+  import { isEReader, setAppearanceMode } from "../../stores/theme.svelte.js";
+
+  // kit-ui only changes the mode, and e-reader themes hold it at light, so any
+  // other mode means the button was pressed and the e-reader theme must go.
+  $effect(() => {
+    const mode = getThemeMode();
+    if (isEReader() && mode !== "light") setAppearanceMode(mode);
+  });
 </script>
 
-<HeaderIconButton onclick={toggleTheme} title="Toggle theme">
-  {#if isDark()}
-    <SunIcon size="14" aria-hidden="true" />
-  {:else}
-    <span data-filled-icon="moon">
-      <MoonIcon size="14" aria-hidden="true" />
-    </span>
-  {/if}
-</HeaderIconButton>
+<span class="header-theme-toggle">
+  <ThemeToggle />
+</span>
 
 <style>
-  [data-filled-icon="moon"] :global(svg path) {
-    fill: currentColor;
-    stroke: none;
+  .header-theme-toggle {
+    display: contents;
+  }
+
+  .header-theme-toggle :global(button) {
+    box-sizing: border-box;
+    width: auto;
+    min-width: 34px;
+    height: auto;
+    min-height: 28px;
+    padding: 5px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    box-shadow: none;
+    line-height: 0;
+  }
+
+  .header-theme-toggle :global(button:hover) {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+    border-color: var(--border-muted);
   }
 </style>

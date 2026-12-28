@@ -119,6 +119,17 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
+async function dismissAndReopen(page: Page, baseURL: string) {
+  const context = page.context();
+  await page.getByRole("button", { name: "I’ll do this later" }).click();
+  await expect(page.locator(".activity-feed")).toBeVisible();
+  await page.close();
+
+  const next = await context.newPage();
+  await next.goto(baseURL);
+  await expect(next.locator(".activity-feed")).toBeVisible();
+}
+
 for (const recovery of [false, true])
   test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
     const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
@@ -173,6 +184,7 @@ for (const recovery of [false, true])
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
       expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
+      if (recovery) await dismissAndReopen(page, server.info.base_url);
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;
@@ -365,53 +377,13 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
   }
 });
 
-test("keeps setup closed after choosing later with only a local repository", async ({ page, context }) => {
-  const previousHome = process.env.HOME;
-  let server: IsolatedE2EServer | null = null;
-  const cleanups: Array<() => void> = [];
-  try {
-    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
-    repo.git("commit", "--allow-empty", "-m", "Initial commit");
-    mkdirSync(path.join(repo.scratch, "code"));
-    renameSync(repo.root, path.join(repo.scratch, "code", "alpha"));
-    process.env.HOME = repo.scratch;
-    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
-    await removeConfiguredRepositories(page, server.info.base_url);
-    await prepareGitHubOnboarding(page, defaultPlatformHost);
-    await page.goto(server.info.base_url);
-    await page.getByRole("checkbox", { name: /alpha/ }).check();
-    await page.getByRole("button", { name: "Continue with GitHub" }).click();
-    await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
-    const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
-    expect((await response.json()).projects).toHaveLength(1);
-    await page.getByRole("button", { name: "I’ll do this later" }).click();
-    await expect(page.locator(".activity-feed")).toBeVisible();
-    await page.close();
-
-    const next = await context.newPage();
-    await next.goto(server.info.base_url);
-    await expect(next.locator(".activity-feed")).toBeVisible();
-  } finally {
-    await server?.stop();
-    if (previousHome === undefined) delete process.env.HOME;
-    else process.env.HOME = previousHome;
-    for (const cleanup of cleanups) cleanup();
-  }
-});
-
-test("keeps setup closed in a new session after choosing later with a code host repository", async ({ page, context }) => {
+test("keeps setup closed in a new session after choosing later with a code host repository", async ({ page }) => {
   const server = await startIsolatedE2EServerWithOptions();
   try {
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
     await configureWidgetRepository(page, server.info.base_url);
-    await page.getByRole("button", { name: "I’ll do this later" }).click();
-    await expect(page.locator(".activity-feed")).toBeVisible();
-    await page.close();
-
-    const next = await context.newPage();
-    await next.goto(server.info.base_url);
-    await expect(next.locator(".activity-feed")).toBeVisible();
+    await dismissAndReopen(page, server.info.base_url);
   } finally {
     await server.stop();
   }

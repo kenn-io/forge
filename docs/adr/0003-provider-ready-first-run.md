@@ -54,4 +54,4 @@ onboarding does not become a second settings implementation.
 
 Setup starts with local repositories and can finish without a code host. A person can connect a host and choose its repositories to continue through sync. A completed setup stays complete while a local project or configured host repository exists; if both are empty, setup starts again.
 
-Choosing “I’ll do this later” marks setup complete and closes it for the current browser session. In later sessions, setup stays closed if a local or code host repository is configured. Interrupting setup or leaving it to view pull requests keeps the saved step so setup can resume.
+Choosing “I’ll do this later” marks setup complete and closes it for the current browser session. In later sessions, setup stays closed if a local or code host repository is configured. If you interrupt setup or leave to view pull requests, setup stays unfinished and resumes based on your current configuration.

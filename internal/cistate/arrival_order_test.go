@@ -25,7 +25,8 @@ func TestApplyDoesNotDependOnArrivalOrder(t *testing.T) {
 			reportsFrom[name] = hegel.Draw(ht, hegel.Integers(0, 5))
 		}
 		var reads []cistate.Read
-		for minute := 1; minute <= 4; minute++ {
+		last := hegel.Draw(ht, hegel.Integers(2, 4))
+		for minute := 1; minute <= last; minute++ {
 			isFull := hegel.Draw(ht, hegel.Booleans())
 			var checks []db.CICheck
 			for _, name := range names {

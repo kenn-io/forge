@@ -45,6 +45,35 @@ test("phone Kata link dialog keeps the whole Check again label when Kata is down
   expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
+test("phone Kata link dialog keeps Check again on screen under an unbroken error path", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockApi(page);
+  await page.route("**/api/v1/kata/daemons", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Bad Request",
+        status: 400,
+        code: "badRequest",
+        detail:
+          "read /home/maintainer/.config/kata/workstation_configuration_directory/daemons.toml: permission denied",
+      },
+    }),
+  );
+  await page.route("**/kata-links", (route) => route.fulfill({ json: { state: "ready", links: [], diagnostics: [] } }));
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.getByRole("tab", { name: "Kata" }).click();
+  await page.getByRole("button", { name: "Link Kata issue" }).click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("daemons.toml");
+  const buttonBox = (await dialog.getByRole("button", { name: "Check again" }).boundingBox())!;
+  const dialogBox = (await dialog.boundingBox())!;
+  expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width);
+});
+
 test("phone Kata link dialog shows a long issue title whole", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await openLinkDialog(page, { health: "connected" });

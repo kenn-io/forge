@@ -304,6 +304,7 @@
     color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
   }
 
   /* The message wraps; the button keeps its whole label. */

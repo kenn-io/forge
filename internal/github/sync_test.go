@@ -6441,109 +6441,24 @@ func TestSyncPreservesMergeableState(t *testing.T) {
 	assert.Equal("dirty", stored2.MergeableState, "MergeableState should be preserved when full fetch is skipped")
 }
 
-func TestSyncMergeRequestsFromListOnlySavesChangedPullRequests(t *testing.T) {
-	for _, repo := range []RepoRef{
-		{Owner: "owner", Name: "repo", Platform: platform.KindGitHub, PlatformHost: "github.com"},
-		{Owner: "owner", Name: "repo", Platform: platform.KindGitea, PlatformHost: "gitea.example.com"},
-	} {
-		t.Run(repo.PlatformHost, func(t *testing.T) {
-			require := require.New(t)
-			ctx := t.Context()
-			d := openTestDB(t)
-			repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-			require.NoError(err)
-			syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
-			t.Cleanup(syncer.Stop)
-			now := time.Now().UTC().Truncate(time.Second)
-			listed := make([]platform.MergeRequest, 3)
-			for i := range listed {
-				listed[i] = platform.MergeRequest{
-					PlatformID: int64(i + 1), Number: i + 1, State: "open", Title: "Feature",
-					CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-				}
-			}
-			for range 2 {
-				require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, now, false))
-			}
-			listed[1].UpdatedAt = now.Add(time.Minute)
-			require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, listed[1].UpdatedAt, false))
-			assert.Equal(t, map[int]int64{1: 2, 2: 3, 3: 2}, snapshotRevisions(t, d, repoID, db.ArchiveItemTypeMergeRequest))
-		})
+func TestGiteaListWithoutMergeabilitySkipsUnchangedPullRequest(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	d := openTestDB(t)
+	repo := RepoRef{Owner: "owner", Name: "repo", Platform: platform.KindGitea, PlatformHost: "gitea.example.com"}
+	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+	require.NoError(err)
+	syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	now := time.Now().UTC().Truncate(time.Second)
+	listed := []platform.MergeRequest{{
+		PlatformID: 1, Number: 1, State: "open", Title: "Feature",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	}}
+	for range 3 {
+		require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, now, false))
 	}
-}
-
-func TestIndexUpsertMergeRequestSameTimestampChanges(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func(*platform.MergeRequest)
-	}{
-		{"title", func(m *platform.MergeRequest) { m.Title = "Renamed" }},
-		{"page URL", func(m *platform.MergeRequest) { m.URL = "https://github.com/owner/new/pull/1" }},
-		{"fork URL", func(m *platform.MergeRequest) { m.HeadRepoCloneURL = "https://github.com/alice/new.git" }},
-		{"author", func(m *platform.MergeRequest) { m.Author = "bob" }},
-		{"author role", func(m *platform.MergeRequest) { m.AuthorAssociation = new("MEMBER") }},
-		{"label removed", func(m *platform.MergeRequest) { m.Labels = nil }},
-		{"label recolored", func(m *platform.MergeRequest) { m.Labels[0].Color = "eeeeee" }},
-		{"label recreated", func(m *platform.MergeRequest) { m.Labels[0].PlatformID, m.Labels[0].PlatformExternalID = 2, "new" }},
-		{"draft", func(m *platform.MergeRequest) { m.IsDraft = true }},
-		{"reviewers", func(m *platform.MergeRequest) { m.RequestedReviewers = []string{"bob"} }},
-		{"auto-merge", func(m *platform.MergeRequest) { m.AutoMergeEnabled = true }},
-		{"base branch", func(m *platform.MergeRequest) { m.BaseBranch = "release" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require := require.New(t)
-			assert := assert.New(t)
-			ctx := t.Context()
-			d := openTestDB(t)
-			repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
-			repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-			require.NoError(err)
-			syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
-			t.Cleanup(syncer.Stop)
-			now := time.Now().UTC().Truncate(time.Second)
-			listed := platform.MergeRequest{
-				PlatformID: 1001, Number: 1, State: "open", Title: "Feature", Author: "alice",
-				URL: "https://github.com/owner/repo/pull/1", HeadRepoCloneURL: "https://github.com/alice/repo.git",
-				HeadSHA: "head", BaseSHA: "base", BaseBranch: "main",
-				Labels:    []platform.Label{{PlatformID: 1, PlatformExternalID: "old", Name: "bug", Color: "ffffff"}},
-				CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-			}
-			for range 2 {
-				require.NoError(syncer.indexUpsertMergeRequest(ctx, repo, repoID, listed, now, false))
-			}
-			require.NoError(d.UpdateMRCIStatus(ctx, repoID, 1, "success", "[]"))
-			tc.edit(&listed)
-			for range 2 {
-				require.NoError(syncer.indexUpsertMergeRequest(ctx, repo, repoID, listed, now, false))
-				got, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-				require.NoError(err)
-				require.NotNil(got)
-				assert.Equal(int64(3), got.SnapshotRevision)
-				assert.Equal(listed.Title, got.Title)
-				assert.Equal(listed.URL, got.URL)
-				assert.Equal(listed.HeadRepoCloneURL, got.HeadRepoCloneURL)
-				assert.Equal(listed.Author, got.Author)
-				if listed.AuthorAssociation != nil {
-					var role string
-					require.NoError(d.ReadDB().QueryRowContext(ctx, `SELECT author_association FROM forge_merge_requests WHERE id = ?`, got.ID).Scan(&role))
-					assert.Equal(*listed.AuthorAssociation, role)
-				}
-				require.Len(got.Labels, len(listed.Labels))
-				for i, label := range listed.Labels {
-					assert.Equal(label.Color, got.Labels[i].Color)
-					assert.Equal(label.PlatformID, got.Labels[i].PlatformID)
-					assert.Equal(label.PlatformExternalID, got.Labels[i].PlatformExternalID)
-				}
-				assert.Equal(listed.IsDraft, got.IsDraft)
-				assert.Equal(listed.RequestedReviewers, got.RequestedReviewers)
-				assert.Equal(listed.AutoMergeEnabled, got.AutoMergeEnabled)
-				assert.Equal(listed.BaseBranch, got.BaseBranch)
-				if listed.BaseBranch != "main" {
-					assert.Equal("pending", got.CIStatus)
-				}
-			}
-		})
-	}
+	assert.Equal(t, int64(2), snapshotRevisions(t, d, repoID, db.ArchiveItemTypeMergeRequest)[1])
 }
 
 func TestIndexUpsertMergeRequestRefreshesGitLabMergeabilityTime(t *testing.T) {

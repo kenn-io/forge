@@ -6,7 +6,7 @@ name: kenn-forge-observability
 services:
   # Runs as root because new and older volumes belong to root.
   volume-owner:
-    image: grafana/otel-lgtm:0.39.0
+    image: grafana/otel-lgtm:0.44.0
     user: root
     network_mode: none
     command: chown -R 10001:0 /data /var/tempo
@@ -14,7 +14,7 @@ services:
       - lgtm-data:/data
       - tempo-data:/var/tempo
   lgtm:
-    image: grafana/otel-lgtm:0.39.0
+    image: grafana/otel-lgtm:0.44.0
     # The image supports any UID, but its files need group 0.
     user: "10001:0"
     depends_on:

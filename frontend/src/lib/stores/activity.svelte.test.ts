@@ -3696,52 +3696,11 @@ describe("activity store collapse state", () => {
     ]);
   });
 
-  it("shows the first page of an expansion while later pages load", async () => {
-    const existing = notificationItem("ntf:existing", "read");
-    const first = notificationItem("ntf:first", "unread");
-    const second = notificationItem("ntf:second", "unread");
-    const pending = Promise.withResolvers<unknown>();
-    const secondPage = vi.fn(() => pending.promise);
-    const get = vi.fn(async (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
-      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
-      const query = options?.params?.query;
-      if (query?.projection === "events") {
-        if (query.before === "page-2") return secondPage();
-        return {
-          data: { items: [first], capped: true, event_cursor: "snapshot", next_cursor: "page-2" },
-          error: null,
-        };
-      }
-      return {
-        data: {
-          items: [existing],
-          item_activity: [itemActivity(1)],
-          workspace_activity: [],
-          capped: false,
-          event_cursor: "snapshot",
-        },
-        error: null,
-      };
-    });
-    const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
-    store.hydrateDefaults(settings(true));
-    store.loadActivity();
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-
-    store.expandAllThreads();
-    await vi.waitFor(() => expect(secondPage).toHaveBeenCalledOnce());
-    expect(store.isActivityLoading()).toBe(true);
-    expect(store.getActivityItems().map((item) => item.id)).toEqual([existing.id, first.id]);
-
-    pending.resolve({ data: { items: [second], capped: false, event_cursor: "snapshot" }, error: null });
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-    expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id, second.id]);
-  });
-
   it("keeps the first page of an expansion when a later page fails", async () => {
     const parent = itemActivity(1);
     const repo = { ...parent.repo!, platform_repo_id: 1007 };
     const subject = { ...parent, repo };
+    const existing = { ...notificationItem("ntf:existing", "read"), repo };
     const first = { ...notificationItem("ntf:first", "unread"), repo };
     const second = { ...notificationItem("ntf:second", "read"), repo };
     let unavailable = true;
@@ -3771,7 +3730,7 @@ describe("activity store collapse state", () => {
       const full = query?.projection === "full";
       return {
         data: {
-          items: full ? [first] : [],
+          items: full ? [first] : [existing],
           item_activity: [subject],
           workspace_activity: [],
           capped: full,
@@ -3788,14 +3747,14 @@ describe("activity store collapse state", () => {
     store.expandAllThreads();
     await vi.waitFor(() => expect(store.getActivityError()).toBe("bulk history unavailable"));
     expect(store.isActivityLoading()).toBe(false);
-    expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id]);
+    expect(store.getActivityItems().map((item) => item.id)).toEqual([existing.id, first.id]);
 
     await runtime!.runCommand(store.reconcileActivityEffect(), {
       operation: "refresh after incomplete expansion",
       safeContext: {},
       onFailure: () => {},
     }).exit;
-    expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id]);
+    expect(store.getActivityItems().map((item) => item.id)).toEqual([existing.id, first.id]);
     expect(store.getActivityError()).toBe("bulk history unavailable");
 
     unavailable = false;
@@ -3804,49 +3763,6 @@ describe("activity store collapse state", () => {
     await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
     expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id, second.id]);
     expect(store.getActivityError()).toBeNull();
-  });
-
-  it("clears the expansion error when a refresh finds no matching events", async () => {
-    let empty = false;
-    const get = vi.fn(async (path: string, options?: { params?: { query?: { projection?: string } } }) => {
-      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
-      if (options?.params?.query?.projection === "events") {
-        return {
-          error: {
-            code: "serviceUnavailable",
-            detail: "history unavailable",
-            title: "Unavailable",
-            type: "about:blank",
-          },
-          response: new Response(null, { status: 503 }),
-        };
-      }
-      return {
-        data: {
-          items: [],
-          item_activity: empty ? [] : [itemActivity(1)],
-          workspace_activity: [],
-          capped: false,
-          event_cursor: empty ? "" : "snapshot",
-        },
-        error: null,
-      };
-    });
-    const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
-    store.hydrateDefaults(settings(true));
-    store.loadActivity();
-    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
-    store.expandAllThreads();
-    await vi.waitFor(() => expect(store.getActivityError()).toBe("history unavailable"));
-
-    empty = true;
-    await runtime!.runCommand(store.reconcileActivityEffect(), {
-      operation: "refresh after last matching parent disappears",
-      safeContext: {},
-      onFailure: () => {},
-    }).exit;
-    expect(store.getItemActivity()).toEqual([]);
-    expect(store.getActivityLoadError()).toBeNull();
   });
 
   it("atomically replaces edited and deleted events after a failed bulk retry", async () => {
@@ -3982,6 +3898,7 @@ describe("activity store collapse state", () => {
   });
 
   it("reports a failure from the current bulk expansion", async () => {
+    let empty = false;
     const get = vi.fn(async (path: string, options?: { params?: { query?: { projection?: string } } }) => {
       if (path === "/activity/authors") return { data: { authors: [] }, error: null };
       if (options?.params?.query?.projection === "events") {
@@ -3996,7 +3913,13 @@ describe("activity store collapse state", () => {
         };
       }
       return {
-        data: { items: [], item_activity: [], workspace_activity: [], capped: false, event_cursor: "snapshot" },
+        data: {
+          items: [],
+          item_activity: empty ? [] : [itemActivity(1)],
+          workspace_activity: [],
+          capped: false,
+          event_cursor: empty ? "" : "snapshot",
+        },
         error: null,
       };
     });
@@ -4009,6 +3932,15 @@ describe("activity store collapse state", () => {
 
     await vi.waitFor(() => expect(store.getActivityError()).toBe("bulk activity unavailable"));
     expect(store.isActivityLoading()).toBe(false);
+
+    empty = true;
+    await runtime!.runCommand(store.reconcileActivityEffect(), {
+      operation: "refresh after last matching parent disappears",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(store.getItemActivity()).toEqual([]);
+    expect(store.getActivityLoadError()).toBeNull();
   });
 
   it("treats threads as expanded when the collapse default is false", () => {

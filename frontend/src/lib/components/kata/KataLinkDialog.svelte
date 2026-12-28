@@ -241,6 +241,8 @@
   .kata-link-dialog,
   .field {
     display: grid;
+    /* Content may not widen the dialog past a narrow screen. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
 
@@ -264,8 +266,9 @@
 
   .reference-row {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
+    /* Stacked, so a long identifier cannot squeeze the title. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
     width: 100%;
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border-muted);
@@ -273,6 +276,7 @@
     background: var(--surface-interactive);
     color: var(--text-primary);
     text-align: left;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
@@ -281,15 +285,7 @@
     background: var(--surface-selected);
   }
 
-  .reference-row span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .reference-row small {
-    grid-column: 1 / -1;
     color: var(--text-muted);
   }
 
@@ -308,5 +304,11 @@
     color: var(--accent-red);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
+
+  /* The message wraps; the button keeps its whole label. */
+  .error :global(.kit-button) {
+    flex-shrink: 0;
   }
 </style>

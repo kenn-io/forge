@@ -1920,6 +1920,48 @@ func TestUpsertMergeRequestCloneURLUnknownPreservesStoredValue(t *testing.T) {
 		"an authoritative empty clone URL must still clear the stored value")
 }
 
+func TestUpsertMergeRequestSnapshotSkipsOnlyUnchangedRows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit testMROpt
+	}{
+		{"updated time", func(m *MergeRequest) { m.UpdatedAt = m.UpdatedAt.Add(time.Minute) }},
+		{"title", withMRTitle("Renamed")},
+		{"page URL", func(m *MergeRequest) { m.URL = "https://github.com/owner/new/pull/1" }},
+		{"fork URL", func(m *MergeRequest) { m.HeadRepoCloneURL = "https://github.com/alice/new.git" }},
+		{"author", withMRAuthor("bob")},
+		{"author role", func(m *MergeRequest) { m.AuthorAssociation = new("MEMBER") }},
+		{"label removed", func(m *MergeRequest) { m.Labels = nil }},
+		{"label recolored", func(m *MergeRequest) { m.Labels[0].Color = "eeeeee" }},
+		{"label recreated", func(m *MergeRequest) { m.Labels[0].PlatformID, m.Labels[0].PlatformExternalID = 2, "new" }},
+		{"draft", withMRDraft()},
+		{"reviewers", func(m *MergeRequest) { m.ReviewersJSON = `["bob"]` }},
+		{"auto-merge", func(m *MergeRequest) { m.AutoMergeEnabled = true }},
+		{"base branch", func(m *MergeRequest) { m.BaseBranch = "release" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			d := openTestDB(t)
+			mr := testMR(insertTestRepo(t, d, "owner", "repo"), 1)
+			mr.SkipUnchanged = true
+			mr.HeadRepoCloneURL = "https://github.com/alice/repo.git"
+			mr.Labels = []Label{{PlatformID: 1, PlatformExternalID: "old", Name: "bug", Color: "ffffff", UpdatedAt: mr.UpdatedAt}}
+			save := func(want int64) {
+				t.Helper()
+				_, revision, accepted, err := d.UpsertMergeRequestSnapshotWithLabels(t.Context(), mr)
+				require.NoError(err)
+				require.True(accepted)
+				require.Equal(want, revision)
+			}
+			save(1)
+			save(2)
+			tc.edit(mr)
+			save(3)
+			save(3)
+		})
+	}
+}
+
 func TestUpsertMergeRequestSnapshotReportsTimestampRejection(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

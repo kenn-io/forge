@@ -715,6 +715,9 @@ type MergeRequest struct {
 	// the upsert preserves the previously stored value instead of clearing
 	// it. An authoritative empty HeadRepoCloneURL leaves it false.
 	HeadRepoCloneURLUnknown bool `json:"-"`
+	// SkipUnchanged isn't a column. Lists that omit mergeability may keep
+	// the current revision when the indexed row and its labels are unchanged.
+	SkipUnchanged bool `json:"-"`
 	// HeadRepoIdentityStale marks a persisted clone URL observed before its
 	// repository row moved to a new provider identity. Best-effort snapshots
 	// that cannot observe the head repository leave it set.

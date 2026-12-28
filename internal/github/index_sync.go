@@ -692,6 +692,7 @@ func (s *Syncer) indexUpsertMergeRequest(
 	cloneFetchOK bool,
 ) error {
 	normalized := platformdb.DBMergeRequest(repoID, mr)
+	normalized.SkipUnchanged = mr.MergeableState == ""
 	normalized.MergeableStateObservedAt = &requestedAt
 
 	if err := s.db.RecordLiveMergeRequestPresence(ctx, normalized); err != nil {
@@ -917,7 +918,7 @@ func (s *Syncer) indexUpsertMR(
 	if err != nil {
 		return fmt.Errorf("normalize MR #%d: %w", ghPR.GetNumber(), err)
 	}
-	normalized.MergeableStateObservedAt = &requestedAt
+	normalized.MergeableStateObservedAt, normalized.SkipUnchanged = &requestedAt, true
 
 	existing, err := s.db.GetMergeRequestByRepoIDAndNumber(
 		ctx, repoID, ghPR.GetNumber(),

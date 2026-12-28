@@ -116,32 +116,59 @@ func runtimePIDFromName(name string) (int, bool) {
 }
 
 // DiscoverLocalDaemonURL returns the address of a running machine-local Kata
-// daemon for a local catalog entry: a unix socket or a loopback http(s)
-// address.
+// daemon for a local catalog entry, dialing wildcard listeners over loopback.
 func DiscoverLocalDaemonURL() string {
 	for _, r := range AliveRuntimeRecords() {
-		if u := runtimeRecordAddressURL(r); isLocalDaemonAddress(u) {
+		if u := localDaemonURL(runtimeRecordAddressURL(r), net.InterfaceAddrs); u != "" {
 			return u
 		}
 	}
 	return ""
 }
 
-func isLocalDaemonAddress(addr string) bool {
+func localDaemonURL(addr string, interfaceAddrs func() ([]net.Addr, error)) string {
 	u, err := url.Parse(addr)
 	if err != nil {
-		return false
+		return ""
 	}
 	switch u.Scheme {
 	case "unix":
-		return strings.TrimSpace(u.Path) != ""
+		if strings.TrimSpace(u.Path) != "" {
+			return addr
+		}
 	case "http", "https":
 		if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost") {
-			return true
+			return addr
 		}
 		ip := net.ParseIP(u.Hostname())
-		return ip != nil && ip.IsLoopback()
-	default:
-		return false
+		if ip == nil {
+			return ""
+		}
+		if ip.IsLoopback() {
+			return addr
+		}
+		if ip.IsUnspecified() {
+			port := u.Port()
+			u.Host = "[::1]"
+			if ip.To4() != nil {
+				u.Host = "127.0.0.1"
+			}
+			if port != "" {
+				u.Host += ":" + port
+			}
+			return u.String()
+		}
+		// A private subnet can include other machines. Match only the
+		// exact address assigned to this host before using local auth.
+		addrs, err := interfaceAddrs()
+		if err != nil {
+			return ""
+		}
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+				return addr
+			}
+		}
 	}
+	return ""
 }

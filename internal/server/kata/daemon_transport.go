@@ -24,8 +24,8 @@ type kataDaemonReadResult struct {
 }
 
 // kataDaemonHTTPClient returns the handler's shared client for d so daemon
-// reads reuse pooled connections. TCP daemons share one transport, which pools
-// per host; each Unix socket gets its own because its dialer fixes the path.
+// reads reuse pooled connections. Local and remote TCP daemons use separate
+// proxy policies; each Unix socket gets its own dialer.
 func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, string, error) {
 	target, transport, err := kataDaemonProxyTarget(d.URL)
 	if err != nil {
@@ -35,6 +35,8 @@ func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, stri
 	key := ""
 	if transport != nil {
 		key = d.URL
+	} else if d.Local {
+		key = "local"
 	}
 	h.daemonClientsMu.Lock()
 	defer h.daemonClientsMu.Unlock()
@@ -42,7 +44,7 @@ func (h *Handler) kataDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, stri
 		return client, base, nil
 	}
 	if transport == nil {
-		transport = h.newHTTPTransport()
+		transport = kataTCPTransport(d, h.newHTTPTransport)
 	}
 	client := &http.Client{
 		Transport: tracing.HTTPTransport(transport),
@@ -63,7 +65,7 @@ func DefaultDaemonHTTPClient(d katacatalog.Daemon) (*http.Client, string, error)
 		return nil, "", err
 	}
 	if transport == nil {
-		transport = newDefaultKataDaemonTransport()
+		transport = kataTCPTransport(d, newDefaultKataDaemonTransport)
 	}
 	transport = disposableKataDaemonTransport(transport)
 	return &http.Client{
@@ -105,6 +107,18 @@ func kataDaemonProxyTarget(target string) (*url.URL, http.RoundTripper, error) {
 	default:
 		return nil, nil, errors.New("daemon url scheme must be http, https, or unix")
 	}
+}
+
+func kataTCPTransport(d katacatalog.Daemon, factory func() http.RoundTripper) http.RoundTripper {
+	transport := factory()
+	if tcp, ok := transport.(*http.Transport); ok && d.Local {
+		// Never send local credentials through an environment proxy.
+		// An interface address can disappear after discovery.
+		tcp.Proxy = func(req *http.Request) (*url.URL, error) {
+			return nil, katacatalog.ValidateLocalTarget(katacatalog.Daemon{URL: req.URL.String()})
+		}
+	}
+	return transport
 }
 
 func newDefaultKataDaemonTransport() http.RoundTripper {

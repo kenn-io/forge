@@ -3,9 +3,11 @@ package kata
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -470,6 +472,32 @@ func TestKataDaemonHealthCachesUntilFresh(t *testing.T) {
 
 	h.kataDaemonHealth("home", d, true)
 	assert.Equal(t, int32(2), probes.Load())
+}
+
+func TestKataLocalDaemonBypassesRemoteProxy(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer daemon.Close()
+	h := New(Deps{NewHTTPTransport: func() http.RoundTripper {
+		return &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+			return nil, errors.New("remote proxy")
+		}}
+	}})
+	for _, local := range []bool{false, true} {
+		client, base, err := h.kataDaemonHTTPClient(katacatalog.Daemon{URL: daemon.URL, Local: local})
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		if !local {
+			require.ErrorContains(t, err, "remote proxy")
+			continue
+		}
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	}
 }
 
 func TestKataDaemonsEndpointHealthCacheSeparatesLocalAndRemoteMode(t *testing.T) {

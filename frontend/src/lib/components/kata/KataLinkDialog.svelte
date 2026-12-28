@@ -266,8 +266,9 @@
 
   .reference-row {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
+    /* Stacked, so a long identifier cannot squeeze the title. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
     width: 100%;
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border-muted);
@@ -275,6 +276,7 @@
     background: var(--surface-interactive);
     color: var(--text-primary);
     text-align: left;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
@@ -283,14 +285,7 @@
     background: var(--surface-selected);
   }
 
-  /* The whole title wraps: similar issues often differ only at the end. */
-  .reference-row span {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
   .reference-row small {
-    grid-column: 1 / -1;
     color: var(--text-muted);
   }
 

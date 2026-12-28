@@ -20,10 +20,10 @@ async function openLinkDialog(page: Page, daemon: { health: string; hint?: strin
         issues: [
           {
             uid: "issue-1",
-            short_id: "a1b2",
-            qualified_id: "widgets#a1b2",
+            short_id: "b456",
+            qualified_id: "webhook-delivery-service#b456",
             project_uid: "project-1",
-            project_name: "widgets",
+            project_name: "webhook-delivery-service",
             status: "open",
             title,
           },
@@ -57,4 +57,7 @@ test("phone Kata link dialog shows a long issue title whole", async ({ page }) =
   const titleBox = (await shown.boundingBox())!;
   const dialogBox = (await dialog.boundingBox())!;
   expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(dialogBox.x + dialogBox.width);
+  // A long identifier sits above the title, not beside it.
+  const idBox = (await dialog.getByText("webhook-delivery-service#b456").boundingBox())!;
+  expect(titleBox.x).toBeCloseTo(idBox.x, 0);
 });

@@ -5,42 +5,23 @@
 <script lang="ts">
   import { getThemeMode, ThemeToggle } from "@kenn-io/kit-ui";
   import { isEReader, setAppearanceMode } from "../../stores/theme.svelte.js";
+  import "./header-button.css";
 
-  // kit-ui only changes the mode, and e-reader themes hold it at light, so any
-  // other mode means the button was pressed and the e-reader theme must go.
-  $effect(() => {
-    const mode = getThemeMode();
-    if (isEReader() && mode !== "light") setAppearanceMode(mode);
-  });
+  // kit-ui only changes the mode, so a click must also leave an e-reader theme.
+  // Only a click: a theme picked in another tab reaches this one in two steps,
+  // name before mode, and must not be undone in between.
+  function leaveEReader(): void {
+    if (isEReader()) setAppearanceMode(getThemeMode());
+  }
 </script>
 
-<span class="header-theme-toggle">
-  <ThemeToggle />
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<span class="header-theme-toggle" onclick={leaveEReader}>
+  <ThemeToggle class="header-button" />
 </span>
 
 <style>
   .header-theme-toggle {
     display: contents;
-  }
-
-  .header-theme-toggle :global(button) {
-    box-sizing: border-box;
-    width: auto;
-    min-width: 34px;
-    height: auto;
-    min-height: 28px;
-    padding: 5px 10px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    box-shadow: none;
-    line-height: 0;
-  }
-
-  .header-theme-toggle :global(button:hover) {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-    border-color: var(--border-muted);
   }
 </style>

@@ -1,0 +1,40 @@
+/* The look of a header button, shared by HeaderIconButton and the theme button.
+   `:root button` outranks the size and padding of kit-ui's IconButton. */
+:root button.header-button {
+  box-sizing: border-box;
+  width: auto;
+  min-width: 34px;
+  height: auto;
+  min-height: 28px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  line-height: 0;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+
+:root button.header-button:hover:not(:disabled),
+:root button.header-button[data-active="true"] {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border-muted);
+}
+
+:root button.header-button:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+:root button.header-button svg {
+  flex-shrink: 0;
+}

@@ -73,6 +73,21 @@ describe("ThemeToggle (browser)", () => {
     expect(isDark()).toBe(true);
   });
 
+  it("keeps an e-reader theme picked in another tab", async () => {
+    setAppearanceMode("dark");
+    await render(ThemeToggle);
+
+    // A same-origin frame raises real storage events here, as another tab does.
+    // The writes follow setAppearanceMode("e-reader"): name, then mode.
+    const otherTab = document.body.appendChild(document.createElement("iframe"));
+    otherTab.contentWindow!.localStorage.setItem("kenn-forge-theme-name", "e-reader");
+    otherTab.contentWindow!.localStorage.setItem("kenn-forge-theme", "light");
+
+    await expect.element(page.getByTitle("Change theme (current: Light)")).toBeVisible();
+    expect(getAppearanceMode()).toBe("e-reader");
+    otherTab.remove();
+  });
+
   it("applies a real dark token override to html when toggled on", async () => {
     await render(ThemeToggle);
 

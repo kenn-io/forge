@@ -75,7 +75,7 @@ test("header theme button changes the theme in the live shell", async ({ page })
   const root = page.locator("html");
   const button = page.getByTitle(/^Change theme/);
 
-  // Detailed computed-style / icon-fill / icon-swap assertions live in the
+  // The full cycle, e-reader themes, and dark tokens are covered in the
   // browser-tier ThemeToggle test. Here we only verify the integration it
   // cannot: AppHeader mounts the real toggle, and clicking it flips html.dark
   // through the shipped shell.

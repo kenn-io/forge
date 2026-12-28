@@ -75,7 +75,7 @@ func (s *Server) applyBulkExactRepos(
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
-	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), newlyTracked)
+	s.syncer.TriggerRunForAdded(context.WithoutCancel(ctx), newlyTracked)
 	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
 }
 

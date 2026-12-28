@@ -97,8 +97,10 @@ func (s *Syncer) SetWatchedMRs(mrs []WatchedMR) {
 // SetOnMRSynced registers a callback invoked after each MR
 // is upserted during a sync pass.
 //
-// Workers in the main pass and each added batch can call this concurrently.
-// The callback runs on the worker, so blocking it stalls that repository.
+// Both RunOnce and added repository reads invoke the callback concurrently.
+// Implementations must be safe for concurrent use. The callback also runs on the
+// goroutine that is mid-sync for a repo, so it must not block
+// indefinitely or it will stall sync progress.
 //
 // Call SetOnMRSynced before Start/RunOnce. Mutating the hook
 // while a sync is in flight is not safe.
@@ -133,8 +135,8 @@ func (s *Syncer) SetOnInitialMRList(fn func()) {
 }
 
 // SetOnRepoSynced registers a callback invoked as soon as each repository
-// finishes syncing, including those added during a RunOnce pass. It receives
-// one result and runs on its own goroutine under the stack projection
+// in a RunOnce pass finishes syncing, with a one-element slice holding that
+// repository's result. It runs on its own goroutine under the stack projection
 // lock, so invocations are serialized with each other and with preference
 // reconciliation, and it does not wait for the pass's detail and comment
 // drains. The pass joins every invocation before it publishes its terminal
@@ -188,13 +190,17 @@ func (s *Syncer) SetOnMergeRequestTerminal(
 	s.onMergeRequestTerminal = fn
 }
 
-// SetParallelism limits workers separately for the original repositories
-// and each batch added during RunOnce. Values <= 0 become 1.
+// SetParallelism limits the main workers, added lists, and added downloads
+// separately. Values <= 0 are clamped to 1.
 func (s *Syncer) SetParallelism(n int) {
 	if n < 1 {
 		n = 1
 	}
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
 	s.parallelism.Store(int32(n))
+	s.addedLists = make(chan struct{}, n)
+	s.addedDownloads = make(chan struct{}, n)
 }
 
 // SetBranchActivityLimits configures how much default-branch commit

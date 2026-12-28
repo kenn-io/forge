@@ -1296,6 +1296,60 @@ name = "*"
 		"archived repos stay tracked as archive-only")
 }
 
+func TestRefreshGlobDuringSyncReadsOnlyNewRepositories(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	var expanded atomic.Bool
+	mock := &serverfake.MockGH{}
+	mock.ListReposByOwnerFn = func(ctx context.Context, owner string) ([]*gh.Repository, error) {
+		names := []string{"existing"}
+		if expanded.Load() {
+			names = append(names, "added")
+		}
+		var repos []*gh.Repository
+		for _, name := range names {
+			repo, err := mock.GetRepository(ctx, owner, name)
+			if err != nil {
+				return nil, err
+			}
+			repos = append(repos, repo)
+		}
+		return repos, nil
+	}
+	release := make(chan struct{})
+	var existing, added atomic.Int32
+	mock.ListOpenPullRequestsFn = func(ctx context.Context, _, name string) ([]*gh.PullRequest, error) {
+		if name == "existing" {
+			existing.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		} else {
+			added.Add(1)
+		}
+		return nil, nil
+	}
+	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+[[repos]]
+owner = "acme"
+name = "*"
+`, mock)
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	require.True(syncer.TriggerRun(t.Context()))
+	require.Eventually(func() bool { return existing.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+	expanded.Store(true)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repo/gh/acme/*/refresh", nil)
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	require.Eventually(func() bool { return added.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+	unblock()
+	require.Eventually(func() bool { return !syncer.Status().Running }, 10*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 2, existing.Load(), "only the original sync and the follow-up list the existing repository")
+	assert.EqualValues(t, 2, added.Load())
+}
+
 func TestHandleRefreshRepoPersistsExpandedReposBeforeAsyncSync(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

@@ -6442,28 +6442,34 @@ func TestSyncPreservesMergeableState(t *testing.T) {
 }
 
 func TestSyncMergeRequestsFromListOnlySavesChangedPullRequests(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
-	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
-	require.NoError(err)
-	syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	now := time.Now().UTC().Truncate(time.Second)
-	listed := make([]platform.MergeRequest, 3)
-	for i := range listed {
-		listed[i] = platform.MergeRequest{
-			PlatformID: int64(i + 1), Number: i + 1, State: "open", Title: "Feature",
-			CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
-		}
+	for _, repo := range []RepoRef{
+		{Owner: "owner", Name: "repo", Platform: platform.KindGitHub, PlatformHost: "github.com"},
+		{Owner: "owner", Name: "repo", Platform: platform.KindGitea, PlatformHost: "gitea.example.com"},
+	} {
+		t.Run(repo.PlatformHost, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+			require.NoError(err)
+			syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			now := time.Now().UTC().Truncate(time.Second)
+			listed := make([]platform.MergeRequest, 3)
+			for i := range listed {
+				listed[i] = platform.MergeRequest{
+					PlatformID: int64(i + 1), Number: i + 1, State: "open", Title: "Feature",
+					CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+				}
+			}
+			for range 2 {
+				require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, now, false))
+			}
+			listed[1].UpdatedAt = now.Add(time.Minute)
+			require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, listed[1].UpdatedAt, false))
+			assert.Equal(t, map[int]int64{1: 2, 2: 3, 3: 2}, snapshotRevisions(t, d, repoID, db.ArchiveItemTypeMergeRequest))
+		})
 	}
-	for range 2 {
-		require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, now, false))
-	}
-	listed[1].UpdatedAt = now.Add(time.Minute)
-	require.NoError(syncer.syncMergeRequestsFromList(ctx, nil, repo, repoID, listed, listed[1].UpdatedAt, false))
-	assert.Equal(t, map[int]int64{1: 2, 2: 3, 3: 2}, snapshotRevisions(t, d, repoID, db.ArchiveItemTypeMergeRequest))
 }
 
 func TestIndexUpsertMergeRequestSameTimestampChanges(t *testing.T) {

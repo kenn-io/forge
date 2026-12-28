@@ -49,7 +49,7 @@
     stores: StoreInstances;
     iconSrc: string;
     onStart: () => void;
-    onDismiss: (reason: "dismissed" | "handoff") => void;
+    onDismiss: () => void;
     onComplete: () => void;
   }
 
@@ -450,13 +450,19 @@
     });
   }
 
+  function doThisLater(): void {
+    // Remember completion, but keep setup closed this session even without a repository.
+    onComplete();
+    onDismiss();
+  }
+
   function openPullView(pull: PullRequest): void {
-    onDismiss("handoff");
+    onDismiss();
     navigate(pullRoute(pull));
   }
 
   function finishWithoutPull(): void {
-    onDismiss("handoff");
+    onDismiss();
     navigate("/pulls");
   }
 
@@ -634,7 +640,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" disabled={local.busy} onclick={() => onDismiss("dismissed")}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={doThisLater}>
       I’ll do this later
     </button>
   </header>

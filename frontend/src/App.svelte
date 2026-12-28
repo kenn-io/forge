@@ -298,9 +298,9 @@
     writeOnboardingState("active");
   }
 
-  function dismissOnboarding(reason: "dismissed" | "handoff"): void {
+  function dismissOnboarding(): void {
     onboardingState = "dismissed";
-    writeOnboardingState(reason);
+    writeOnboardingState("dismissed");
   }
 
   function completeOnboarding(): void {

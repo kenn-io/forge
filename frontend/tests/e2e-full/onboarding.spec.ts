@@ -265,7 +265,7 @@ test("shows the Enterprise sign-in command on its own row", async ({ page }) => 
   }
 });
 
-test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
+test("resumes setup after opening the empty pull list when sync is deferred", async ({ page, context }) => {
   let server: IsolatedE2EServer | null = null;
   try {
     server = await startIsolatedE2EServerWithOptions();
@@ -295,6 +295,14 @@ test("shows the empty pull list when repository sync is deferred", async ({ page
     await page.route("**/api/v1/pulls?**", (route) => route.fulfill({ json: [] }));
     await configureWidgetRepository(page, server.info.base_url);
     await expect(page.getByText("No open pull requests yet")).toBeVisible();
+    await page.getByRole("button", { name: "Open pull request view" }).click();
+    await expect(page).toHaveURL(/\/pulls$/);
+    await expect(page.getByRole("button", { name: "I’ll do this later" })).toBeHidden();
+    await page.close();
+
+    const next = await context.newPage();
+    await next.goto(server.info.base_url);
+    await expect(next.getByRole("heading", { name: "Open a pull request" })).toBeVisible();
   } finally {
     await server?.stop();
   }
@@ -357,7 +365,41 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
   }
 });
 
-test("keeps setup closed in a new session after choosing later with a repository", async ({ page, context }) => {
+test("keeps setup closed after choosing later with only a local repository", async ({ page, context }) => {
+  const previousHome = process.env.HOME;
+  let server: IsolatedE2EServer | null = null;
+  const cleanups: Array<() => void> = [];
+  try {
+    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+    repo.git("commit", "--allow-empty", "-m", "Initial commit");
+    mkdirSync(path.join(repo.scratch, "code"));
+    renameSync(repo.root, path.join(repo.scratch, "code", "alpha"));
+    process.env.HOME = repo.scratch;
+    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await prepareGitHubOnboarding(page, defaultPlatformHost);
+    await page.goto(server.info.base_url);
+    await page.getByRole("checkbox", { name: /alpha/ }).check();
+    await page.getByRole("button", { name: "Continue with GitHub" }).click();
+    await expect(page.getByRole("heading", { name: "Choose the repositories you maintain" })).toBeVisible();
+    const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
+    expect((await response.json()).projects).toHaveLength(1);
+    await page.getByRole("button", { name: "I’ll do this later" }).click();
+    await expect(page.locator(".activity-feed")).toBeVisible();
+    await page.close();
+
+    const next = await context.newPage();
+    await next.goto(server.info.base_url);
+    await expect(next.locator(".activity-feed")).toBeVisible();
+  } finally {
+    await server?.stop();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    for (const cleanup of cleanups) cleanup();
+  }
+});
+
+test("keeps setup closed in a new session after choosing later with a code host repository", async ({ page, context }) => {
   const server = await startIsolatedE2EServerWithOptions();
   try {
     await removeConfiguredRepositories(page, server.info.base_url);

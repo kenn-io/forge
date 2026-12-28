@@ -826,7 +826,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       yield* workflow.invalidate(
         providerItemKey({ provider: ref.provider, platformHost, owner: ref.owner, name: ref.name, number }),
       );
-      yield* loadPullsEffect();
+      yield* loadPullsEffect(undefined, { fresh: true });
     });
     runtime.runCommand(program, {
       operation: currentlyStarred ? "unstar pull request from list" : "star pull request from list",
@@ -963,7 +963,10 @@ export function createPullsStore(opts: PullsStoreOptions) {
     return paging.isLoadingMore();
   }
 
-  function loadPullsEffect(params: PullsParams | undefined = activeListParams, options?: { submitted?: boolean }) {
+  function loadPullsEffect(
+    params: PullsParams | undefined = activeListParams,
+    options?: { submitted?: boolean; fresh?: boolean },
+  ) {
     const query = listQuery(params);
     const reportEmpty = options?.submitted ? emptySearch.submission(query.q) : undefined;
     const read = executeGeneratedApiRequest("GET /pulls", (client, signal) =>
@@ -978,7 +981,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
       Effect.andThen(
         Effect.gen(function* () {
           const workflow = yield* PullsWorkflow;
-          return yield* workflow.list(JSON.stringify(query), read);
+          return yield* workflow.list(JSON.stringify(query), read, options?.fresh ? { fresh: true } : undefined);
         }),
       ),
       Effect.tap((result) =>
@@ -1024,7 +1027,7 @@ export function createPullsStore(opts: PullsStoreOptions) {
     });
   }
 
-  function loadPulls(params?: PullsParams, options?: { submitted?: boolean }): void {
+  function loadPulls(params?: PullsParams, options?: { submitted?: boolean; fresh?: boolean }): void {
     activeListParams = params;
     runtime.runCommand(loadPullsEffect(params, options), {
       operation: "load pull requests",

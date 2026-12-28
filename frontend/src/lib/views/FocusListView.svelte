@@ -289,11 +289,12 @@
   }
 
   // A menu action can finish after this view unmounts, so reload the store's
-  // current query rather than this view's parameters.
+  // current query rather than this view's parameters. Request a fresh read so
+  // an in-flight pre-mutation fetch for the same query cannot hide the change.
   function reloadAfterItemAction(): void {
     const options = { operation: "reload focus list after item action", safeContext: { listType }, onFailure: () => {} };
-    if (listType === "mrs") runtime.runCommand(pulls.loadPullsEffect(), options);
-    else runtime.runCommand(issues.loadIssuesEffect(), options);
+    if (listType === "mrs") runtime.runCommand(pulls.loadPullsEffect(undefined, { fresh: true }), options);
+    else runtime.runCommand(issues.loadIssuesEffect(undefined, { fresh: true }), options);
   }
 
   const activeSelection = $derived(listType === "mrs" ? pullSelection : issueSelection);

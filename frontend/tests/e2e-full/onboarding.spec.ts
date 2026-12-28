@@ -119,14 +119,20 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
-async function dismissAndReopen(page: Page, baseURL: string) {
+async function dismissAndReopen(page: Page, baseURL: string, { waitForProjects = false } = {}) {
   const context = page.context();
   await page.getByRole("button", { name: "I’ll do this later" }).click();
   await expect(page.locator(".activity-feed")).toBeVisible();
   await page.close();
 
   const next = await context.newPage();
+  const projects = waitForProjects ? next.waitForResponse("**/api/v1/projects") : null;
   await next.goto(baseURL);
+  if (projects) {
+    const response = await projects;
+    expect(response.ok()).toBe(true);
+    await response.finished();
+  }
   await expect(next.locator(".activity-feed")).toBeVisible();
 }
 
@@ -184,7 +190,7 @@ for (const recovery of [false, true])
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
       expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
-      if (recovery) await dismissAndReopen(page, server.info.base_url);
+      if (recovery) await dismissAndReopen(page, server.info.base_url, { waitForProjects: true });
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;

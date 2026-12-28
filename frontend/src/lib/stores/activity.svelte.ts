@@ -257,6 +257,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let workspaceActivity = $state.raw<WorkspaceActivitySubject[]>([]);
   let loading = $state(false);
   let loadError = $state.raw<ActivityLoadError | null>(null);
+  // A background refresh of the parent rows doesn't fill gaps in expanded history.
+  let bulkError = $state.raw<ActivityLoadError | null>(null);
   let capped = $state(false);
   let itemActivityCapped = $state(false);
   let subjectCursor = $state("");
@@ -378,10 +380,10 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     return loading;
   }
   function getActivityError(): string | null {
-    return loadError?.message ?? null;
+    return getActivityLoadError()?.message ?? null;
   }
   function getActivityLoadError(): ActivityLoadError | null {
-    return loadError;
+    return loadError ?? bulkError;
   }
   function getThreadLoadError(): string | null {
     return threadLoadError;
@@ -1204,6 +1206,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     projectedChildInvalidationGeneration = childProjectionInvalidationGeneration;
     loading = false;
     loadError = null;
+    bulkError = null;
     if (params.projection === "collapsed" && activityPageLimit === undefined) {
       for (const subject of itemActivity) {
         const key = stableParentKey(subject);
@@ -1725,30 +1728,42 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const program = Effect.gen(function* () {
       let before = "";
       const pageResults: OwnedActivityResponse[] = [];
+      const firstPageAddsEvents = () => pageResults[0]?.response.items?.some((item) => !initialItemIDs.has(item.id));
+      function projectPages(complete: boolean): void {
+        if (!isCurrentRequest()) return;
+        const replacement = projectOwnedActivityPages(pageResults);
+        const replacementIDs = new Set(replacement.map((item) => item.id));
+        items = [
+          ...items.filter((item) => !replacementIDs.has(item.id) && !(complete && initialItemIDs.has(item.id))),
+          ...replacement,
+        ];
+        reconcileItemsWithParentSubjects(itemActivity);
+        if (complete) bulkError = null;
+      }
       while (true) {
         const params = { ...baseParams, ...(before !== "" ? { before } : {}) };
-        const result = yield* activityRead(params);
+        // Start the next read before drawing. An already expanded view can have the entire first page.
+        const [result] = yield* Effect.all(
+          [
+            activityRead(params),
+            Effect.sync(() => {
+              if (pageResults.length === 1 && firstPageAddsEvents()) projectPages(false);
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
         if (!(yield* Effect.sync(isCurrentRequest))) return;
         pageResults.push(result);
         const next = result.response.next_cursor ?? "";
         if (next === "") break;
         before = next;
       }
-      yield* Effect.sync(() => {
-        if (!isCurrentRequest()) return;
-        const replacement = projectOwnedActivityPages(pageResults);
-        const replacementIDs = new Set(replacement.map((item) => item.id));
-        items = [
-          ...items.filter((item) => !initialItemIDs.has(item.id) && !replacementIDs.has(item.id)),
-          ...replacement,
-        ];
-        reconcileItemsWithParentSubjects(itemActivity);
-      });
+      yield* Effect.sync(() => projectPages(true));
     }).pipe(
       Effect.tapError((failure) =>
         Effect.sync(() => {
           if (!isCurrentRequest()) return;
-          loadError = activityLoadError(failure, "could not load full activity");
+          bulkError = activityLoadError(failure, "could not load full activity");
         }),
       ),
       Effect.ensuring(

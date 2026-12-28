@@ -181,7 +181,7 @@ func (s *Server) turnOnSearchByMeaning(
 		return nil, httpapi.Internal("check search by meaning: " + err.Error())
 	}
 	if selection.Selected && !selection.Local {
-		if err := s.applySearchByMeaning(ctx, false, selection, ""); err != nil {
+		if err := s.applySearchByMeaning(ctx, false, ""); err != nil {
 			return nil, err
 		}
 		return s.getSearchByMeaning(ctx, nil)
@@ -216,7 +216,7 @@ func (s *Server) turnOffSearchByMeaning(
 	if index, failed := s.options.SemanticSearch.Current(); index == nil && !failed {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned off from its current state.", nil)
 	}
-	if err := s.applySearchByMeaning(ctx, true, SearchByMeaningSelection{}, ""); err != nil {
+	if err := s.applySearchByMeaning(ctx, true, ""); err != nil {
 		return nil, err
 	}
 	return s.getSearchByMeaning(ctx, nil)
@@ -224,14 +224,9 @@ func (s *Server) turnOffSearchByMeaning(
 
 // The caller holds configReloadMu. Save before touching the live index, then
 // close it before Open can replace the sidecar for a different model.
-func (s *Server) applySearchByMeaning(ctx context.Context, off bool, choice SearchByMeaningSelection, endpoint string) error {
-	if err := s.saveSearchByMeaning(off, choice); err != nil {
+func (s *Server) applySearchByMeaning(ctx context.Context, off bool, endpoint string) error {
+	if err := s.saveSearchByMeaning(off, endpoint); err != nil {
 		return httpapi.Internal("save search by meaning: " + err.Error())
-	}
-	if endpoint != "" {
-		if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
-			slog.Warn("record search by meaning choice", "err", err)
-		}
 	}
 	m := s.searchByMeaning
 	var selection SearchByMeaningSelection
@@ -264,7 +259,7 @@ func (s *Server) applySearchByMeaning(ctx context.Context, off bool, choice Sear
 }
 
 // Preserve edits on disk but only apply the three search settings to the running config.
-func (s *Server) saveSearchByMeaning(off bool, choice SearchByMeaningSelection) error {
+func (s *Server) saveSearchByMeaning(off bool, endpoint string) error {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	candidate, err := config.LoadWithOverrides(s.cfgPath, s.cfg.RuntimeOverrides())
@@ -272,17 +267,31 @@ func (s *Server) saveSearchByMeaning(off bool, choice SearchByMeaningSelection) 
 		return err
 	}
 	candidate.SearchByMeaningOff = off
-	if !off && (!choice.Selected || choice.Local) && !candidate.Embeddings.Enabled() {
-		candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
-		if candidate.LocalEmbeddings == "" {
-			candidate.LocalEmbeddings = "auto"
-			if choice.Builtin {
-				candidate.LocalEmbeddings = "builtin"
+	// A shared server may have been picked while the local model downloaded.
+	if endpoint != "" {
+		choice, err := s.searchByMeaning.options.Select(candidate)
+		if err != nil {
+			return err
+		}
+		if choice.Selected && !choice.Local {
+			endpoint = ""
+		} else if !candidate.Embeddings.Enabled() {
+			candidate.Embeddings = config.DefaultLocalEmbeddingRecipe()
+			if candidate.LocalEmbeddings == "" {
+				candidate.LocalEmbeddings = "auto"
+				if choice.Builtin {
+					candidate.LocalEmbeddings = "builtin"
+				}
 			}
 		}
 	}
 	if err := candidate.Save(s.cfgPath); err != nil {
 		return err
+	}
+	if endpoint != "" {
+		if err := config.RecordLocalEmbeddingChoice(endpoint); err != nil {
+			slog.Warn("record search by meaning choice", "err", err)
+		}
 	}
 	s.cfg.Embeddings, s.cfg.LocalEmbeddings, s.cfg.SearchByMeaningOff = candidate.Embeddings, candidate.LocalEmbeddings, off
 	return nil
@@ -311,7 +320,7 @@ func (s *Server) installSearchByMeaning(ctx context.Context, selection SearchByM
 	var message string
 	if err != nil {
 		message = searchByMeaningFailure(err)
-	} else if err = s.applySearchByMeaning(ctx, false, selection, endpoint); err != nil {
+	} else if err = s.applySearchByMeaning(ctx, false, endpoint); err != nil {
 		message = "Couldn't save the search by meaning settings. Check Forge's log, then try again."
 	} else {
 		return

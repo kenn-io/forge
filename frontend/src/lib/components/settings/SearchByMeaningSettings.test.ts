@@ -58,7 +58,7 @@ describe("SearchByMeaningSettings", () => {
       [
         status({ download_bytes: 295_000_000 }),
         status({ state: "downloading", downloaded: 120_000_000, total: 295_000_000 }),
-        status({ state: "on" }),
+        status({ state: "on", model: "team-embed" }),
       ],
       status({ state: "downloading", downloaded: 0, total: 295_000_000 }),
     );
@@ -74,6 +74,7 @@ describe("SearchByMeaningSettings", () => {
     expect(screen.getByText("Downloading 120 MB of 295 MB")).toBeTruthy();
     await tick(1000);
     expect(screen.getByText("On")).toBeTruthy();
+    expect(screen.getByText("Model: team-embed")).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([
       { method: "POST", body: { shown_bytes: 295_000_000 } },
     ]);

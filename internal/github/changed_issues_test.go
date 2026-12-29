@@ -306,3 +306,59 @@ func TestIssueFullReadAfterBudgetReset(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, saved)
 }
+
+func TestChangedIssuesResumeAfterFullReadExceedsBudget(t *testing.T) {
+	t.Parallel()
+	ctx := WithSyncBudget(t.Context())
+	d := openTestDB(t)
+	start := time.Now().UTC().Truncate(time.Second)
+	now := start
+	var large atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues"):
+			q := r.URL.Query()
+			issue := buildOpenIssue(1, start)
+			if large.Load() {
+				issue = buildOpenIssue(10, start.Add(time.Hour))
+				if q.Get("state") == "open" {
+					page, _ := strconv.Atoi(q.Get("page"))
+					page = max(page, 1)
+					if page < 10 {
+						w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.Path, page+1))
+					}
+					issue = buildOpenIssue(11-page, start.Add(time.Hour))
+				} else if q.Has("since") {
+					assert.Equal(t, start.Add(-time.Second).Format(time.RFC3339), q.Get("since"))
+				}
+			}
+			assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{issue}))
+		case strings.HasSuffix(r.URL.Path, "/graphql"):
+			fmt.Fprint(w, `{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
+		default:
+			fmt.Fprint(w, "[]")
+		}
+	}))
+	t.Cleanup(server.Close)
+	budget := NewSyncBudget(6)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	s, repo := issueIndex(t, d, client)
+	s.SetClock(func() time.Time { return now })
+	run := func() error {
+		budget.Reset()
+		return s.indexSyncRepo(ctx, repo, repo.RepoID, false)
+	}
+	require.NoError(t, run())
+	large.Store(true)
+	now = start.Add(6 * time.Hour)
+	require.ErrorIs(t, run(), platform.ErrSyncBudgetExhausted)
+	now = now.Add(5 * time.Minute)
+	require.NoError(t, run())
+	saved, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 10)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	now = start.Add(12 * time.Hour)
+	require.ErrorIs(t, run(), platform.ErrSyncBudgetExhausted)
+}

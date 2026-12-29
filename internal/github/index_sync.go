@@ -81,6 +81,13 @@ func (s *Syncer) readGitHubIssues(ctx context.Context, reader githubIssueReader,
 	list := githubIssueList{since: since}
 	now := s.nowUTC()
 	if since.IsZero() || lastFull.IsZero() || now.Sub(lastFull) >= issueFullReadInterval {
+		// A full list may never fit the budget. Space out attempts without
+		// advancing the cursor so the next cycle can still pick up edits.
+		if !since.IsZero() {
+			if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, since, &now); err != nil {
+				return list, err
+			}
+		}
 		// Sample GitHub's clock first so edits during pagination replay next time.
 		list.newest, err = reader.LatestGitHubIssueUpdate(ctx, ref)
 		if err != nil {

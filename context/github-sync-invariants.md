@@ -41,7 +41,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **ETags and 304s:**
   - `304 Not Modified` does not spend sync budget, but child reads still do.
   - Read issues changed since the last successful sync, including its final second.
-    Reconcile the full open list every six hours for deletions and transfers.
+    Attempt a full read every six hours for deletions and transfers. If it fails,
+    resume from the last successful update until the next attempt.
   - Multi-page open pull request lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only
     after an error-free repo sync (dropped on any later-page failure, never

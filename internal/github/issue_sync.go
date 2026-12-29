@@ -30,9 +30,11 @@ func (s *Syncer) syncIssuesFromList(
 	repo RepoRef,
 	repoID int64,
 	ghIssues []*gh.Issue,
+	listedOpen map[int]bool,
 	forceRefresh bool,
 ) error {
 	stillOpen := make(map[int]bool, len(ghIssues))
+	maps.Copy(stillOpen, listedOpen)
 	for _, issue := range ghIssues {
 		stillOpen[issue.GetNumber()] = true
 	}

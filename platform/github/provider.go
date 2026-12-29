@@ -76,7 +76,7 @@ type API interface {
 	EditIssue(ctx context.Context, owner, repo string, number int, state string) (*gh.Issue, error)
 	EditIssueContent(ctx context.Context, owner, repo string, number int, title *string, body *string) (*gh.Issue, error)
 	ListPullRequestsPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.PullRequest, bool, error)
-	ListIssuesPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.Issue, bool, error)
+	ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error)
 	ListNotifications(ctx context.Context, opts platform.NotificationListOptions) ([]platform.NotificationThread, bool, error)
 	MarkNotificationThreadRead(ctx context.Context, threadID string) error
 	// InvalidateListETagsForRepo drops cached conditional-GET
@@ -779,6 +779,56 @@ func (p *Provider) lookupNotPresentError(
 	}
 }
 
+func (p *Provider) issueListError(err error) error {
+	if disabled := RepositoryFeatureDisabled(p.host, platform.RepositoryFeatureIssues, err); disabled != nil {
+		return disabled
+	}
+	return err
+}
+
+// LatestGitHubIssueUpdate includes pull requests because they share the issues endpoint.
+func (p *Provider) LatestGitHubIssueUpdate(ctx context.Context, ref platform.RepoRef) (time.Time, error) {
+	rows, _, err := p.client.ListIssuesPage(ctx, ref.Owner, ref.Name, "all", 1, time.Time{})
+	if err != nil {
+		return time.Time{}, p.issueListError(err)
+	}
+	if err := p.validateOpenIssuesContract(ref, rows); err != nil {
+		return time.Time{}, err
+	}
+	if len(rows) == 0 {
+		return time.Time{}, nil
+	}
+	return rows[0].GetUpdatedAt().Time, nil
+}
+
+func (p *Provider) ListGitHubIssuesSince(ctx context.Context, ref platform.RepoRef, since time.Time) ([]*gh.Issue, time.Time, error) {
+	var issues []*gh.Issue
+	var newest time.Time
+	// GitHub excludes the boundary second, which may contain another edit.
+	since = since.Add(-time.Second)
+	for page := 1; ; page++ {
+		rows, more, err := p.client.ListIssuesPage(ctx, ref.Owner, ref.Name, "all", page, since)
+		if err != nil {
+			return nil, time.Time{}, p.issueListError(err)
+		}
+		for _, row := range rows {
+			if updated := row.GetUpdatedAt().Time; updated.After(newest) {
+				newest = updated
+			}
+			if row == nil || row.PullRequestLinks == nil {
+				issues = append(issues, row)
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if err := p.validateOpenIssuesContract(ref, issues); err != nil {
+		return nil, time.Time{}, err
+	}
+	return issues, newest, nil
+}
+
 // ListOpenGitHubIssues is the raw ETag-gated open-issue bulk read backing both
 // the canonical listOpenIssuesPage normalization and the optimized GitHub
 // index sync consumer. Because the raw slice is consumed without passing
@@ -791,12 +841,7 @@ func (p *Provider) ListOpenGitHubIssues(
 ) ([]*gh.Issue, error) {
 	issues, err := p.client.ListOpenIssues(ctx, ref.Owner, ref.Name)
 	if err != nil {
-		if disabledErr := RepositoryFeatureDisabled(
-			p.host, platform.RepositoryFeatureIssues, err,
-		); disabledErr != nil {
-			return nil, disabledErr
-		}
-		return nil, err
+		return nil, p.issueListError(err)
 	}
 	if err := p.validateOpenIssuesContract(ref, issues); err != nil {
 		return nil, err

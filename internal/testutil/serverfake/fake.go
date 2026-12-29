@@ -1375,10 +1375,10 @@ func (m *MockGH) ListIssueCommentsIfChanged(
 }
 
 func (m *MockGH) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	if m.ListIssuesPageFn != nil {
-		return m.ListIssuesPageFn(ctx, owner, repo, state, page)
+		return m.ListIssuesPageFn(ctx, owner, repo, state, page, since)
 	}
 	return nil, false, nil
 }
@@ -1583,7 +1583,7 @@ type MockGH struct {
 	ListOpenPullRequestsFn       func(context.Context, string, string) ([]*gh.PullRequest, error)
 	NativeStackAPI               *MockGHNativeStackAPI
 	ListPullRequestsPageFn       func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error)
-	ListIssuesPageFn             func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
+	ListIssuesPageFn             func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error)
 	ListCheckRunsForRefFn        func(context.Context, string, string, string) ([]*gh.CheckRun, error)
 	GetCombinedStatusFn          func(context.Context, string, string, string) (*gh.CombinedStatus, error)
 	ListPRTimelineEventsFn       func(context.Context, string, string, int) ([]platformgithub.PullRequestTimelineEvent, error)

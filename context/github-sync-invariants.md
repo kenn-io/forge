@@ -40,7 +40,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   polling. On conflicted (`dirty`) PRs, only queued/running checks keep CI due.
 - **ETags and 304s:**
   - `304 Not Modified` does not spend sync budget, but child reads still do.
-  - Multi-page open lists use a single-item detector
+  - Read issues changed since the last successful sync, including its final second.
+    Reconcile the full open list every six hours for deletions and transfers.
+  - Multi-page open pull request lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only
     after an error-free repo sync (dropped on any later-page failure, never
     seeded when native stacks are preferred).

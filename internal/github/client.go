@@ -88,7 +88,7 @@ type Client interface {
 	EditIssue(ctx context.Context, owner, repo string, number int, state string) (*gh.Issue, error)
 	EditIssueContent(ctx context.Context, owner, repo string, number int, title *string, body *string) (*gh.Issue, error)
 	ListPullRequestsPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.PullRequest, bool, error)
-	ListIssuesPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.Issue, bool, error)
+	ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error)
 	ListNotifications(ctx context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error)
 	MarkNotificationThreadRead(ctx context.Context, threadID string) error
 	// InvalidateListETagsForRepo drops cached conditional-GET

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v93/github"
 )
@@ -246,10 +247,11 @@ func (c *Client) ListPullRequestsPage(
 }
 
 func (c *Client) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	opts := &gh.IssueListByRepoOptions{
 		State:     state,
+		Since:     since,
 		Sort:      "updated",
 		Direction: "desc",
 		ListOptions: gh.ListOptions{
@@ -267,15 +269,6 @@ func (c *Client) ListIssuesPage(
 			state, page, owner, repo, err,
 		)
 	}
-	// Filter out PRs (GitHub Issues API returns them). Nil entries pass
-	// through so the canonical normalization rejects them typed instead of
-	// the filter panicking on the dereference.
-	var filtered []*gh.Issue
-	for _, issue := range issues {
-		if issue == nil || issue.PullRequestLinks == nil {
-			filtered = append(filtered, issue)
-		}
-	}
 	hasMore := resp != nil && resp.NextPage > 0
-	return filtered, hasMore, nil
+	return issues, hasMore, nil
 }

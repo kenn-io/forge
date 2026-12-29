@@ -207,10 +207,10 @@ func listResource(u *urlpkg.URL) (owner, name, resource string, ok bool) {
 }
 
 // detectorEligible reports whether a paginated list uses the newest-item detector.
-// A deleted or transferred non-top issue may remain until the detector expires.
+// A deleted or transferred non-top pull request may remain until the detector expires.
 func detectorEligible(u *urlpkg.URL) bool {
 	_, _, resource, ok := listResource(u)
-	return ok && (strings.HasPrefix(resource, "pulls?") || strings.HasPrefix(resource, "issues?"))
+	return ok && strings.HasPrefix(resource, "pulls?")
 }
 
 // claimSeed moves a saved validator for this list into the cache.

@@ -1,0 +1,268 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v93/github"
+	"github.com/shurcooL/githubv4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/testutil/reposeed"
+)
+
+func issueIndex(t *testing.T, d *db.DB, client Client) (*Syncer, RepoRef) {
+	t.Helper()
+	identity := verifiedGitHubRepoIdentity("github.com", "owner", "repo")
+	id, err := reposeed.Seed(t.Context(), d, identity)
+	require.NoError(t, err)
+	repo := RepoRef{Owner: identity.Owner, Name: identity.Name, PlatformHost: identity.PlatformHost, Key: identity.Key, RepoID: id}
+	s := NewSyncer(map[string]Client{"github.com": client}, d, nil, []RepoRef{repo}, time.Minute, nil, testBudget(10000))
+	t.Cleanup(s.Stop)
+	return s, repo
+}
+
+func TestChangedIssuesAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	var calls, unchanged atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/graphql"):
+			fmt.Fprint(w, `{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
+		case strings.HasSuffix(r.URL.Path, "/comments"), strings.HasSuffix(r.URL.Path, "/pulls"):
+			fmt.Fprint(w, "[]")
+		case strings.HasSuffix(r.URL.Path, "/issues"):
+			q := r.URL.Query()
+			calls.Add(1)
+			if q.Get("state") == "open" {
+				assert.Empty(t, q.Get("since"))
+				page, _ := strconv.Atoi(q.Get("page"))
+				page = max(page, 1)
+				if page < 3 {
+					w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.Path, page+1))
+				}
+				var rows []*gh.Issue
+				for n := (page-1)*100 + 1; n <= page*100; n++ {
+					rows = append(rows, buildOpenIssue(n, now))
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(rows))
+				return
+			}
+			assert.Equal(t, "all", q.Get("state"))
+			assert.Equal(t, "updated", q.Get("sort"))
+			row := buildOpenIssue(1, now)
+			switch q.Get("since") {
+			case "":
+			case now.Add(-time.Second).Format(time.RFC3339):
+				row.Title = new("edited")
+				row.UpdatedAt = makeTimestamp(now.Add(time.Minute))
+			case now.Add(time.Minute - time.Second).Format(time.RFC3339), now.Add(2*time.Minute - time.Second).Format(time.RFC3339):
+				row = buildOpenIssue(301, now.Add(2*time.Minute))
+				row.PullRequestLinks = &gh.PullRequestLinks{URL: new("https://api.github.com/repos/owner/repo/pulls/301")}
+				w.Header().Set("ETag", `"pr"`)
+				if r.Header.Get("If-None-Match") == `"pr"` {
+					unchanged.Add(1)
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			default:
+				t.Errorf("unexpected since: %s", q.Get("since"))
+			}
+			assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{row}))
+		default:
+			t.Errorf("unexpected lookup: %s", r.URL)
+		}
+	}))
+	t.Cleanup(server.Close)
+	start := func() (*Syncer, RepoRef) {
+		c, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+		require.NoError(t, err)
+		return issueIndex(t, d, c)
+	}
+	s, repo := start()
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	require.Equal(t, int32(4), calls.Swap(0))
+	s, repo = start()
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	require.Equal(t, int32(1), calls.Load())
+	row, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 1)
+	require.NoError(t, err)
+	require.Equal(t, "edited", row.Title)
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	through, _, err := d.RepoIssueSyncTimes(ctx, repo.RepoID)
+	require.NoError(t, err)
+	assert.True(t, through.Equal(now.Add(2*time.Minute)))
+	// The first read at the new URL seeds its validator.
+	for range 2 {
+		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	}
+	assert.Equal(t, int32(1), unchanged.Load())
+	count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 300, count)
+}
+
+func TestChangedIssues(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"new", "comment", "close", "reopen", "retry", "empty"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := openTestDB(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			mc := &mockClient{listOpenPRsErr: notModifiedErr()}
+			if mode != "empty" {
+				mc.openIssues = []*gh.Issue{buildOpenIssue(1, now)}
+			}
+			if mode != "new" && mode != "empty" {
+				mc.openIssues = append(mc.openIssues, buildOpenIssue(2, now))
+			}
+			changed := buildOpenIssue(2, now.Add(time.Minute))
+			if mode == "close" || mode == "reopen" {
+				changed.State = new("closed")
+				changed.ClosedAt = changed.UpdatedAt
+			}
+			mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
+				require.Equal(t, 2, n)
+				require.Equal(t, "closed", changed.GetState())
+				return changed, nil
+			}
+			var seen []time.Time
+			mc.listIssuesPageFn = func(ctx context.Context, _, _, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
+				require.True(t, IsEssentialSyncBudgetContext(ctx))
+				if since.IsZero() {
+					return mc.openIssues, false, nil
+				}
+				seen = append(seen, since)
+				if mode == "empty" && len(seen) == 1 {
+					return nil, false, nil
+				}
+				return []*gh.Issue{changed}, false, nil
+			}
+			s, repo := issueIndex(t, d, mc)
+			run := func() error { return s.indexSyncRepo(ctx, repo, repo.RepoID, false) }
+			require.NoError(t, run())
+			if mode == "empty" {
+				require.NoError(t, run())
+			}
+			if mode == "retry" || mode == "comment" {
+				mc.comments = []*gh.IssueComment{{ID: new(int64(7)), Body: new("new comment"), User: &gh.User{Login: new("alice")}, CreatedAt: changed.UpdatedAt, UpdatedAt: changed.UpdatedAt}}
+			}
+			if mode == "retry" {
+				mc.listIssueCommentsErr = errors.New("unavailable")
+				require.Error(t, run())
+				mc.listIssueCommentsErr = nil
+			}
+			require.NoError(t, run())
+			if mode == "retry" || mode == "empty" {
+				require.Len(t, seen, 2)
+				assert.Equal(t, seen[0], seen[1])
+			}
+			if mode == "reopen" {
+				changed = buildOpenIssue(2, now.Add(2*time.Minute))
+				require.NoError(t, run())
+			}
+			row, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 2)
+			require.NoError(t, err)
+			require.NotNil(t, row)
+			assert.Equal(t, changed.GetState(), row.State)
+			if len(mc.comments) > 0 {
+				events, err := d.ListIssueEvents(ctx, row.ID)
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				assert.Equal(t, "new comment", events[0].Body)
+			}
+			if mode != "empty" {
+				other, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 1)
+				require.NoError(t, err)
+				assert.Equal(t, "open", other.State)
+			}
+		})
+	}
+}
+
+func TestChangedIssuesReconcileRemovals(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	d := openTestDB(t)
+	mc := &mockClient{openIssues: []*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}}
+	mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
+		if n == 1 {
+			return nil, mockNotFound()
+		}
+		moved := buildOpenIssue(3, now)
+		moved.RepositoryURL = new("https://api.github.com/repos/owner/other")
+		return moved, nil
+	}
+	s, repo := issueIndex(t, d, mc)
+	s.SetClock(func() time.Time { return now })
+	check := func(want int) {
+		t.Helper()
+		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+		count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
+		require.NoError(t, err)
+		assert.EqualValues(t, want, count)
+		for _, search := range []string{"", "test issue"} {
+			rows, err := d.ListIssues(ctx, db.ListIssuesOpts{State: "open", Search: search})
+			require.NoError(t, err)
+			assert.Len(t, rows, want)
+		}
+	}
+	check(2)
+	mc.openIssues = nil
+	now = now.Add(6*time.Hour - time.Minute)
+	check(2)
+	now = now.Add(time.Minute)
+	check(0)
+}
+
+func TestChangedIssuesGraphQL(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	changed := buildOpenIssue(1, now)
+	changed.NodeID = new("NODE_1")
+	mc := &mockClient{listOpenPRsErr: notModifiedErr(), openIssues: []*gh.Issue{changed, buildOpenIssue(2, now)}}
+	mc.listIssuesPageFn = func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
+		return []*gh.Issue{changed}, false, nil
+	}
+	s, repo := issueIndex(t, d, mc)
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Variables struct{ IDs []string } }
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		assert.Equal(t, []string{"NODE_1"}, request.Variables.IDs)
+		node := bulkRefreshTestNode(1, now, true)
+		node["repository"] = map[string]any{"databaseId": testRepoID("owner", "repo")}
+		node["title"] = fmt.Sprintf("edit %d", calls.Add(1))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": []any{node}}}))
+	}))
+	t.Cleanup(srv.Close)
+	s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(srv.URL, srv.Client()), nil)})
+	for i := 1; i <= 2; i++ {
+		if i == 2 {
+			s.markRepoFailed(repo, failIssues)
+		}
+		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+		row, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 1)
+		require.NoError(t, err)
+		assert.Equal(t, fmt.Sprintf("edit %d", i), row.Title)
+	}
+}

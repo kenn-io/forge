@@ -1067,7 +1067,7 @@ type mockClient struct {
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
 	listOpenPRsFn                   func(context.Context, string, string) ([]*gh.PullRequest, error)
 	listPullRequestsPageFn          func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error)
-	listIssuesPageFn                func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
+	listIssuesPageFn                func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error)
 	listNotificationsFn             func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error)
 	bypassNotificationReadReserve   bool
 	getNotificationThreadFn         func(context.Context, string) (NotificationThread, error)
@@ -2226,11 +2226,11 @@ func (m *mockClient) ListPullRequestsPage(
 }
 
 func (m *mockClient) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	m.trackCall()
 	if m.listIssuesPageFn != nil {
-		return m.listIssuesPageFn(ctx, owner, repo, state, page)
+		return m.listIssuesPageFn(ctx, owner, repo, state, page, since)
 	}
 	return nil, false, nil
 }
@@ -17459,6 +17459,14 @@ func (m *partialFailureMock) ListOpenPullRequests(ctx context.Context, owner, re
 	return m.openPRs, nil
 }
 
+func (m *partialFailureMock) ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
+	if since.IsZero() || m.listIssuesPageFn != nil {
+		return m.mockClient.ListIssuesPage(ctx, owner, repo, state, page, since)
+	}
+	issues, err := m.ListOpenIssues(ctx, owner, repo)
+	return issues, false, err
+}
+
 func (m *partialFailureMock) ListOpenIssues(ctx context.Context, owner, repo string) ([]*gh.Issue, error) {
 	if m.listOpenIssuesFn != nil {
 		return m.listOpenIssuesFn(ctx, owner, repo)
@@ -17699,6 +17707,7 @@ func TestSyncerClosedIssueFailureMarksRepoFailed(t *testing.T) {
 		d, nil, repos, time.Minute, nil, nil,
 	)
 
+	syncer.SetClock(func() time.Time { return time.Now().Add(issueFullReadInterval) })
 	// Cycle 1: list succeeds (empty), closure detection finds #7,
 	// fetchAndUpdateClosedIssue fails → hadItemFailure → markFailure.
 	syncer.RunOnce(ctx)
@@ -17800,6 +17809,7 @@ func TestDisabledIssuesStopClosureDetectionAfterFirstLookup(t *testing.T) {
 		map[string]Client{"github.com": client}, database, nil,
 		[]RepoRef{repo}, time.Minute, nil, nil,
 	)
+	syncer.SetClock(func() time.Time { return time.Now().Add(issueFullReadInterval) })
 	syncer.RunOnce(ctx)
 
 	assert.Equal(int32(1), getIssueCalls.Load())
@@ -17839,7 +17849,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledResponse(t *testing.T) {
 		[]RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
 	assert.Equal(int32(1), commentCalls.Load())
 }
@@ -17870,7 +17880,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledTimelineResponse(t *testi
 
 	err = syncer.syncIssuesFromList(
 		ctx, client, repo, repoID,
-		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, false,
+		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, nil, false,
 	)
 
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
@@ -17909,7 +17919,7 @@ func TestIssueSyncTimelineFailureStaysPending(t *testing.T) {
 			t.Cleanup(syncer.Stop)
 			issue := buildOpenIssue(1, now)
 			if source == "list" {
-				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 			} else {
 				err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: issue, CommentsComplete: true})
 			}
@@ -17951,12 +17961,12 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 	client.notModified = true
 	client.beforeReturn = func() {
-		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 		require.NoError(err)
 		require.Nil(stored.DetailFetchedAt)
-		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		require.Equal(int32(1), client.timelineCalls.Load())
 	}
@@ -18259,6 +18269,7 @@ func TestSyncerRemovedIssueTombstonedInsteadOfFailing(t *testing.T) {
 	require.NotNil(issue)
 	require.Equal("open", issue.State)
 
+	syncer.SetClock(func() time.Time { return time.Now().Add(issueFullReadInterval) })
 	// Cycle 2: issue vanished from the open list; direct lookup 404s.
 	mc.openIssues = []*gh.Issue{}
 	mc.issuesCached = false
@@ -20509,7 +20520,7 @@ func TestSyncIssuesFromListLogsProgressForLargeIssueSets(t *testing.T) {
 		d, nil, []RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.NoError(err)
 
 	output := logs.String()

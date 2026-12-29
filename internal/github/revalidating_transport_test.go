@@ -282,10 +282,9 @@ func fullLabelPage() string {
 // ciServer serves two pages of check runs and one combined status. Each
 // response's ETag is its generation, so bumping the generation changes CI.
 type ciServer struct {
-	generation   atomic.Int64
-	notModified  atomic.Int64
-	conditionals atomic.Int64
-	requests     atomic.Int64
+	generation  atomic.Int64
+	notModified atomic.Int64
+	requests    atomic.Int64
 }
 
 func (s *ciServer) handler(t *testing.T) http.Handler {
@@ -298,13 +297,10 @@ func (s *ciServer) handler(t *testing.T) http.Handler {
 		w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(5000-s.requests.Add(1), 10))
 		w.Header().Set("X-RateLimit-Limit", "5000")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
-		if match := r.Header.Get("If-None-Match"); match != "" {
-			s.conditionals.Add(1)
-			if match == etag {
-				s.notModified.Add(1)
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
+		if r.Header.Get("If-None-Match") == etag {
+			s.notModified.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", "application/json")

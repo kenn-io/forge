@@ -86,9 +86,6 @@ func (s *Syncer) readGitHubIssues(ctx context.Context, reader githubIssueReader,
 		if err != nil {
 			return list, err
 		}
-		if list.newest.IsZero() {
-			list.newest = time.Unix(0, 0).UTC()
-		}
 		list.fullRead = &now
 		list.open, err = reader.ListOpenGitHubIssues(ctx, ref)
 		return list, err
@@ -433,6 +430,10 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 				pollIssueComments = true
 			} else if errors.Is(issueListErr, platform.ErrSyncBudgetExhausted) {
 				failedScope |= failIssues
+				if list.fullRead != nil {
+					// The newest-page validator cannot vouch for an open list we never read.
+					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
+				}
 				budgetRefusedScope |= failIssues
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			} else if s.recordRepositoryFeatureDisabled(

@@ -11557,7 +11557,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 		{"open_issue", SyncSpendDetail, 2},
 		{"watched", SyncSpendWatchedPRRefresh, 9},
 		{"archived", SyncSpendDiscovery, 1},
-		{"regular", SyncSpendDiscovery, 7}, // Includes Dependabot security alert discovery.
+		{"regular", SyncSpendDiscovery, 8}, // Includes the newest issue update and Dependabot alert discovery.
 		{"bulk", SyncSpendDetail, 1},       // The empty issue list needs no GraphQL read.
 		{"closed", SyncSpendDetail, 1},
 		{"closed_issue", SyncSpendDetail, 1},
@@ -18520,12 +18520,12 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	listsStarted.Store(false)
 	syncer.RunOnce(ctx)
 	if withIssues {
-		assert.Equal(int64(2), issueOK.Load())
+		assert.Equal(int64(4), issueOK.Load())
 		assert.Zero(issueConditional.Load())
 	} else {
 		assert.Equal(int64(1), prOK.Load())
 		assert.Equal(int64(1), prNotModified.Load())
-		assert.Equal(int64(1), issueOK.Load())
+		assert.Equal(int64(2), issueOK.Load())
 		assert.Equal(int64(1), issueConditional.Load())
 	}
 	assert.Zero(closureCalls.Load())
@@ -18554,7 +18554,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	refill.Store(true)
 	budget.Reset()
 	syncer.RunOnce(ctx)
-	assert.Equal(int64(3), issueOK.Load())
+	assert.Equal(int64(6), issueOK.Load())
 	assert.Zero(issueConditional.Load())
 	assert.Equal(int64(1), closureCalls.Load())
 	missing, err := database.GetIssue(ctx, "github", "github.com", "owner", "repo", 3)

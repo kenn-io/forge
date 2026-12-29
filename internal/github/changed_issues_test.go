@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 )
 
 func issueIndex(t *testing.T, d *db.DB, client Client) (*Syncer, RepoRef) {
@@ -148,16 +149,16 @@ func TestChangedIssues(t *testing.T) {
 					return mc.openIssues, false, nil
 				}
 				seen = append(seen, since)
-				if mode == "empty" && len(seen) == 1 {
-					return nil, false, nil
-				}
 				return []*gh.Issue{changed}, false, nil
 			}
 			s, repo := issueIndex(t, d, mc)
 			run := func() error { return s.indexSyncRepo(ctx, repo, repo.RepoID, false) }
 			require.NoError(t, run())
 			if mode == "empty" {
-				require.NoError(t, run())
+				through, _, err := d.RepoIssueSyncTimes(ctx, repo.RepoID)
+				require.NoError(t, err)
+				require.True(t, through.IsZero())
+				mc.openIssues = []*gh.Issue{changed}
 			}
 			if mode == "retry" || mode == "comment" {
 				mc.comments = []*gh.IssueComment{{ID: new(int64(7)), Body: new("new comment"), User: &gh.User{Login: new("alice")}, CreatedAt: changed.UpdatedAt, UpdatedAt: changed.UpdatedAt}}
@@ -168,7 +169,7 @@ func TestChangedIssues(t *testing.T) {
 				mc.listIssueCommentsErr = nil
 			}
 			require.NoError(t, run())
-			if mode == "retry" || mode == "empty" {
+			if mode == "retry" {
 				require.Len(t, seen, 2)
 				assert.Equal(t, seen[0], seen[1])
 			}
@@ -201,6 +202,9 @@ func TestChangedIssuesReconcileRemovals(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	d := openTestDB(t)
 	mc := &mockClient{openIssues: []*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}}
+	mc.listIssuesPageFn = func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
+		return mc.openIssues, false, nil
+	}
 	mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
 		if n == 1 {
 			return nil, mockNotFound()
@@ -265,4 +269,40 @@ func TestChangedIssuesGraphQL(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, fmt.Sprintf("edit %d", i), row.Title)
 	}
+}
+
+func TestIssueFullReadAfterBudgetReset(t *testing.T) {
+	t.Parallel()
+	ctx := WithSyncBudget(t.Context())
+	d := openTestDB(t)
+	issue := buildOpenIssue(1, time.Now().UTC().Truncate(time.Second))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues"):
+			w.Header().Set("ETag", `"issues"`)
+			if r.Header.Get("If-None-Match") == `"issues"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{issue}))
+		case strings.HasSuffix(r.URL.Path, "/graphql"):
+			fmt.Fprint(w, `{"data":{"repository":{"issue":{"timelineItems":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`)
+		default:
+			fmt.Fprint(w, "[]")
+		}
+	}))
+	t.Cleanup(server.Close)
+	budget := NewSyncBudget(100)
+	_, ok := budget.TrySpend(98) // Only the pull list and newest issue page fit.
+	require.True(t, ok)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	s, repo := issueIndex(t, d, client)
+	require.ErrorIs(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false), platform.ErrSyncBudgetExhausted)
+	budget.Reset()
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	saved, err := d.GetIssueByRepoIDAndNumber(ctx, repo.RepoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
 }

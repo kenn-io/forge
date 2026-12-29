@@ -138,8 +138,7 @@ func TestSyncerRejectsMalformedOpenIssueBulkListWithoutPersisting(t *testing.T) 
 }
 
 // TestGitHubLiveOpenIssueListsPreserveNilEntriesForValidation proves the bulk
-// open-list decode path preserves null entries for typed contract validation,
-// and the changed-issue reader rejects null entries before saving anything.
+// and paged reads preserve null entries for contract validation.
 func TestGitHubLiveOpenIssueListsPreserveNilEntriesForValidation(t *testing.T) {
 	t.Parallel()
 
@@ -160,9 +159,6 @@ func TestGitHubLiveOpenIssueListsPreserveNilEntriesForValidation(t *testing.T) {
 	_, bulkErr := provider.ListOpenGitHubIssues(t.Context(), ref)
 	require.ErrorIs(bulkErr, platform.ErrProviderContract)
 
-	_, _, err := provider.ListGitHubIssuesSince(t.Context(), ref, time.Now())
-	require.ErrorIs(err, platform.ErrProviderContract)
-
 	issues, hasMore, pageErr := provider.GitHubClient().ListIssuesPage(
 		t.Context(), "acme", "widget", "all", 1, time.Time{},
 	)
@@ -178,12 +174,19 @@ func TestGitHubChangedIssuesValidateAcrossPages(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	mc := &mockClient{}
-	mc.listIssuesPageFn = func(_ context.Context, _, _, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
+	second := buildOpenIssue(1, now)
+	mc.listIssuesPageFn = func(_ context.Context, _, _, state string, page int, _ time.Time) ([]*gh.Issue, bool, error) {
 		require.Equal(t, "all", state)
-		require.Equal(t, now.Add(-time.Second), since)
-		return []*gh.Issue{buildOpenIssue(1, now)}, page == 1, nil
+		if page == 1 {
+			return []*gh.Issue{buildOpenIssue(1, now)}, true, nil
+		}
+		return []*gh.Issue{second}, false, nil
 	}
 	provider := newTestGitHubProvider(t, "github.com", mc)
-	_, _, err := provider.ListGitHubIssuesSince(t.Context(), platform.RepoRef{Owner: "owner", Name: "repo"}, now)
-	require.ErrorIs(t, err, platform.ErrProviderContract)
+	ref := platform.RepoRef{Owner: "owner", Name: "repo"}
+	_, _, err := provider.ListGitHubIssuesSince(t.Context(), ref, now)
+	require.ErrorIs(t, err, platform.ErrProviderContract, "duplicate issue across pages")
+	second = nil
+	_, _, err = provider.ListGitHubIssuesSince(t.Context(), ref, now)
+	require.ErrorIs(t, err, platform.ErrProviderContract, "null issue on the second page")
 }

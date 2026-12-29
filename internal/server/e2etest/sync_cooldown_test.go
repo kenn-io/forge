@@ -638,18 +638,24 @@ func TestAddRepoE2EPrioritizesNewRepos(t *testing.T) {
 			var mu sync.Mutex
 			var calls []string
 			mock := &mockGH{
-				listReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
-					return []*gh.Repository{
-						{Name: new("existing"), Owner: &gh.User{Login: &owner}},
-						{Name: new("worker"), Owner: &gh.User{Login: &owner}},
-					}, nil
-				},
 				listOpenPullRequestsFn: func(_ context.Context, _, repo string) ([]*gh.PullRequest, error) {
 					mu.Lock()
 					calls = append(calls, repo)
 					mu.Unlock()
 					return nil, nil
 				},
+			}
+			mock.listReposByOwnerFn = func(ctx context.Context, owner string) ([]*gh.Repository, error) {
+				// Direct lookups give the listing stable IDs and register routes for later by-ID reads.
+				var repos []*gh.Repository
+				for _, name := range []string{"existing", "worker"} {
+					repo, err := mock.GetRepository(ctx, owner, name)
+					if err != nil {
+						return nil, err
+					}
+					repos = append(repos, repo)
+				}
+				return repos, nil
 			}
 			baseURL, client, _, syncer := startSyncCooldownE2EServerWithSyncer(t, `
 [[repos]]

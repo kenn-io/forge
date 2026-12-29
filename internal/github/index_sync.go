@@ -437,7 +437,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 				pollIssueComments = true
 			} else if errors.Is(issueListErr, platform.ErrSyncBudgetExhausted) {
 				failedScope |= failIssues
-				if list.fullRead != nil {
+				if list.fullRead != nil && gitHubClient != nil {
 					// The newest-page validator cannot vouch for an open list we never read.
 					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
 				}
@@ -584,7 +584,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
 					failedScope |= failIssues
 					partialCause = retainSyncFailureCause(partialCause, err)
-				} else if !list.since.IsZero() {
+				} else if !list.since.IsZero() && gitHubClient != nil {
 					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
 				}
 			}

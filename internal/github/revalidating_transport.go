@@ -18,7 +18,7 @@ var revalidatedPathPattern = regexp.MustCompile(
 
 const (
 	// Allow about four pages per PR (details, comments, reviews, and commits)
-	// plus CI and repository metadata. Additional pages share the same limit.
+	// plus CI and repository metadata.
 	revalidatedEntryLimit = 8192
 	// revalidatedBodyLimit skips caching an unusually large page.
 	revalidatedBodyLimit = 1 << 20

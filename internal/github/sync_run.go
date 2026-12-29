@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/errgroup"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -37,6 +38,35 @@ func (s *Syncer) TriggerRunWithPriority(
 	priorityRepos []RepoRef,
 ) (FullSyncReceipt, bool) {
 	return s.triggerRun(ctx, slices.Clone(priorityRepos), nil)
+}
+
+// TriggerRunForAdded is TriggerRunWithPriority for repositories that were just
+// added. A running sync can take minutes, so they are also synced beside it.
+func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
+	busy := s.running.Load()
+	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {
+		return
+	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.stopped {
+		return
+	}
+	ctx, cancel := s.mergeWithRunCtx(WithUserRefresh(ctx))
+	s.wg.Go(func() {
+		defer cancel()
+		var reads errgroup.Group
+		reads.SetLimit(max(int(s.parallelism.Load()), 1))
+		for _, repo := range added {
+			reads.Go(func() error {
+				if err := s.readAddedRepo(ctx, repo); err != nil {
+					slog.Warn("read added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+				}
+				return nil
+			})
+		}
+		_ = reads.Wait()
+	})
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -420,8 +450,6 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 	repo := item.repo
 	repoName := repo.Owner + "/" + repo.Name
 	slog.Info("syncing repo", "repo", repoName)
-	nativeResultKey := repoFailKey(repo)
-	s.nativeStackResults.Delete(nativeResultKey)
 	observation := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 	var afterFirstList func(context.Context) error
@@ -434,9 +462,7 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 		return
 	}
 	resolved := observation.resolved
-	if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
-		state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
-	}
+	state.results[item.index].GitHubNativeStacks = observation.nativeStacks
 	if err != nil {
 		// Bail without counting this repo only when the
 		// *run* context itself is canceled and the error
@@ -493,12 +519,15 @@ func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 	if s.onRepoSynced == nil || state.repoHooks == nil {
 		return
 	}
-	result := []RepoSyncResult{state.results[index]}
-	state.repoHooks.Go(func() {
-		s.RunUnderStackProjection(func() {
-			s.dropStaleNativeStackResults(result)
-			s.onRepoSynced(result)
-		})
+	result := state.results[index]
+	state.repoHooks.Go(func() { s.runRepoSyncedHook(result) })
+}
+
+func (s *Syncer) runRepoSyncedHook(result RepoSyncResult) {
+	results := []RepoSyncResult{result}
+	s.RunUnderStackProjection(func() {
+		s.dropStaleNativeStackResults(results)
+		s.onRepoSynced(results)
 	})
 }
 

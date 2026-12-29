@@ -260,20 +260,23 @@ func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) []ghclient.RepoRef 
 	return current[previousCount:]
 }
 
-// replaceGlobRepos removes repos that only match the refreshed
+// ReplaceGlobRepos removes repos that only match the refreshed
 // glob entry, preserves repos still matched by other config
-// entries, then adds the newly resolved matches.
+// entries, then returns only newly tracked matches.
 func (s *Handlers) ReplaceGlobRepos(
 	raw config.Repo,
 	expanded []ghclient.RepoRef,
 	configured []config.Repo,
-) {
+) []ghclient.RepoRef {
 	current := (*s.Syncer).TrackedRepos()
 	provenance := trackedRepoProvenance(current)
 	kept := make([]ghclient.RepoRef, 0, len(current))
 	byRoute := make(map[string]int, len(current)+len(expanded))
 	byIdentity := make(map[string]int, len(current)+len(expanded))
-	for _, repo := range current {
+	oldRoutes, oldIDs := make(map[string]int), make(map[string]int)
+	var added []ghclient.RepoRef
+	for i, repo := range current {
+		indexTrackedRepo(oldRoutes, oldIDs, repo, i)
 		if repoMatchesConfig(repo, raw) &&
 			!repoMatchesOtherConfig(repo, raw, configured) {
 			continue
@@ -294,10 +297,14 @@ func (s *Handlers) ReplaceGlobRepos(
 			indexTrackedRepo(byRoute, byIdentity, repo, i)
 			continue
 		}
+		if _, tracked := trackedRepoIndex(oldRoutes, oldIDs, repo); !tracked {
+			added = append(added, repo)
+		}
 		indexTrackedRepo(byRoute, byIdentity, repo, len(kept))
 		kept = append(kept, repo)
 	}
 	(*s.Syncer).SetRepos(kept)
+	return added
 }
 
 // removeConfigRepos keeps only tracked repos that match at

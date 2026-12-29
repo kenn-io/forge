@@ -44,6 +44,11 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 // stale closures. Manual and relay refreshes record the outcome like a pass
 // does, so a direct success clears a failure warning while sync is paused.
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
+	_, err := s.syncRepoWithObservation(ctx, repo)
+	return err
+}
+
+func (s *Syncer) syncRepoWithObservation(ctx context.Context, repo RepoRef) (repoObservation, error) {
 	observedRepo := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(ctx)
 	err := s.syncRepoResolving(repoCtx, repo, &observedRepo, nil)
@@ -53,7 +58,7 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 			s.saveListETags(ctx, observedRepo.resolved, observed)
 		}
 	}
-	return err
+	return observedRepo, err
 }
 
 // needsInitialClone reports whether the next sync of repo downloads it first.
@@ -64,6 +69,8 @@ func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
 // A new repository calls afterFirstList, if set, once its open pull requests are
 // stored. An error from it ends the sync, and the next one reads the list again.
+// Only the first reader clears firstReads: an overlapping pass may finish
+// earlier on a 304 while the first reader is still loading details.
 func (s *Syncer) syncRepoResolving(
 	ctx context.Context, repo RepoRef, observation *repoObservation, afterFirstList func(context.Context) error,
 ) error {
@@ -123,13 +130,13 @@ func (s *Syncer) syncRepoResolving(
 		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
-	var syncErr error
+	var syncErr, pauseErr error
 	if initialClone {
-		s.firstReads.Store(repoID, struct{}{})
-		defer s.firstReads.Delete(repoID)
+		if _, held := s.firstReads.LoadOrStore(repoID, struct{}{}); !held {
+			defer s.firstReads.Delete(repoID)
+		}
 		listed := false
-		var pauseErr error
-		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
+		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
 			listed = true
 			s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
 			if afterFirstList != nil {
@@ -160,7 +167,7 @@ func (s *Syncer) syncRepoResolving(
 	s.syncRepoSecurity(ctx, repo, repoID)
 
 	if !initialClone {
-		syncErr = s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, cloneFetchOK, nil)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if timeout := first.Load(); timeout != nil && !errors.Is(syncErr, *timeout) {
@@ -401,6 +408,47 @@ func (s *Syncer) SyncRepoOnProvider(
 	return s.syncRepo(withRepositoryFeatureCooldownBypass(
 		ctx, s.featureCooldowns.currentGeneration(),
 	), repo)
+}
+
+func (s *Syncer) canReadAddedRepo(repo RepoRef) (bool, error) {
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+		return false, err
+	}
+	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
+		backoff, _ := tracker.ShouldBackoff()
+		return !backoff, nil
+	}
+	return true, nil
+}
+
+// readAddedRepo syncs a repository added during a sync, beside it. The follow-up
+// sync reads one the rate limits refuse here.
+func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
+	repo, tracked := s.currentTrackedRepo(repo)
+	if !tracked {
+		return nil
+	}
+	if ok, err := s.canReadAddedRepo(repo); !ok {
+		return err
+	}
+	ctx = WithSyncBudget(withBackgroundResponseTimeout(ctx))
+	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
+	observation, err := s.syncRepoWithObservation(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
+	if ctx.Err() != nil {
+		return err
+	}
+	result := repoResult(repo)
+	result.GitHubNativeStacks = observation.nativeStacks
+	if err != nil {
+		result.setError(err)
+	}
+	if s.onRepoSynced != nil {
+		s.runRepoSyncedHook(result)
+	} else if s.onInitialMRList != nil {
+		s.onInitialMRList()
+	}
+	return err
 }
 
 type archivedItems struct {

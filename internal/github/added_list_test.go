@@ -116,6 +116,12 @@ func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
+	t.Run("early read finished", func(t *testing.T) { checkAddedMergeBases(t, false) })
+	t.Run("still listing issues", func(t *testing.T) { checkAddedMergeBases(t, true) })
+}
+
+func checkAddedMergeBases(t *testing.T, slowIssues bool) {
+	t.Helper()
 	require := require.New(t)
 	f := setupSyncBranchActivityFixture(t, "main")
 	t.Cleanup(f.Syncer.Stop)
@@ -144,27 +150,37 @@ func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repository}}))
 	}))
 	t.Cleanup(server.Close)
-	client := &mockClient{
+	existing := &mockClient{
 		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
 			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote}, nil
 		},
-		listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
-			if name == "added" {
-				return prs, nil
-			}
-			return nil, notModifiedErr()
-		},
+		listOpenPRsErr:    notModifiedErr(),
 		listOpenIssuesErr: notModifiedErr(),
 	}
+	client := &partialFailureMock{}
+	client.getRepositoryFn = existing.getRepositoryFn
+	client.openPRs = prs
+	issues := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(issues) })
+	var readingIssues atomic.Bool
+	client.listOpenIssuesFn = func(context.Context, string, string) ([]*gh.Issue, error) {
+		if slowIssues && readingIssues.CompareAndSwap(false, true) {
+			<-issues
+		}
+		return nil, notModifiedErr()
+	}
 	repos := []RepoRef{
-		{Owner: "owner", Name: "existing", PlatformHost: "github.com", CloneURL: f.Remote},
+		{Owner: "owner", Name: "existing", PlatformHost: "github.example.com", CloneURL: f.Remote},
 		{Owner: "owner", Name: "added", PlatformHost: "github.com", CloneURL: f.Remote},
 	}
 	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
 	clones := gitclone.New(t.TempDir(), routes)
 	t.Cleanup(clones.Wait)
-	syncer := NewSyncer(map[string]Client{"github.com": client}, f.DB, clones, repos[:1], time.Minute, nil, testBudget(1000))
+	syncer := NewSyncer(map[string]Client{"github.com": client, "github.example.com": existing}, f.DB, clones, repos[:1], time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
+	t.Cleanup(resume)
+	var completed atomic.Int32
+	syncer.SetOnSyncCompleted(func([]RepoSyncResult) { completed.Add(1) })
 	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
 	release := sync.OnceFunc(func() { close(routes.release) })
 	t.Cleanup(release)
@@ -174,7 +190,7 @@ func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
 	<-routes.started
 	syncer.SetRepos(repos)
 	syncer.TriggerRunForAdded(t.Context(), repos[1:])
-	require.Eventually(func() bool { return published.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+	require.Eventually(func() bool { return readingIssues.Load() || published.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
 	rows, err := f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
 	require.NoError(err)
 	require.Len(rows, 2)
@@ -182,6 +198,8 @@ func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
 		require.Empty(row.MergeBaseSHA)
 	}
 	release()
+	require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+	resume()
 	syncer.wg.Wait()
 	rows, err = f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
 	require.NoError(err)

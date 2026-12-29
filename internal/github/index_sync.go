@@ -59,6 +59,8 @@ func (s *Syncer) indexSyncRepo(
 }
 
 // readAddedRepo indexes a repository added during a sync without downloading it.
+// Mark pulls for a retry before an overlapping follow-up can reuse the list ETag,
+// and again on return because a successful index clears the mark. Diffs need the clone.
 func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	bucket, err := s.bucketKeyForRepo(repo, false)
 	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
@@ -77,7 +79,7 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	if err := s.refreshRepoSettings(ctx, repo, repoID, resolved); err != nil {
 		return err
 	}
-	// Diffs need the download, so the follow-up must not skip unchanged pull requests.
+	s.markRepoFailed(repo, failMR)
 	defer s.markRepoFailed(repo, failMR)
 	err = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
 		s.publishInitialMRList(ctx, repoID, mrs, requestedAt)

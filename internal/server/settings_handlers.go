@@ -763,7 +763,7 @@ func (s *Server) addConfiguredRepo(
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
 
-	s.syncer.TriggerRunWithPriority(context.WithoutCancel(ctx), added)
+	s.syncer.TriggerRunForAdded(context.WithoutCancel(ctx), added)
 	return s.settingsOutputResponse(ctx)
 }
 
@@ -844,11 +844,11 @@ func (s *Server) refreshConfiguredRepo(
 		s.configReloadMu.Unlock()
 		return nil, httpapi.Internal("persist resolved repos: " + err.Error())
 	}
-	s.settingsapi.ReplaceGlobRepos(*target, expanded, currentRepos)
+	added := s.settingsapi.ReplaceGlobRepos(*target, expanded, currentRepos)
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
 
-	s.syncer.TriggerRun(context.WithoutCancel(ctx))
+	s.syncer.TriggerRunForAdded(context.WithoutCancel(ctx), added)
 	return s.settingsOutputResponse(ctx)
 }
 

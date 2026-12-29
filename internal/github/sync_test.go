@@ -85,6 +85,15 @@ func mergeRequestSnapshotRevision(t *testing.T, database *db.DB, repoID int64, n
 	return mr.SnapshotRevision
 }
 
+func (s *Syncer) indexSyncRepo(
+	ctx context.Context,
+	repo RepoRef,
+	repoID int64,
+	cloneFetchOK bool,
+) error {
+	return s.indexSyncRepoWithInitialList(ctx, &repoObservation{resolved: repo, id: repoID}, cloneFetchOK, nil)
+}
+
 func TestCommitIssueParentSnapshotRejectsStaleLabels(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

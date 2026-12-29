@@ -348,38 +348,35 @@ func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
 	}
 }
 
-// A repair that didn't finish leaves the model missing, so Turn off stays
-// available. A first Turn on that failed has nothing to turn off.
-func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
+func TestSearchByMeaningTurnOffWithoutIndex(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		selection SearchByMeaningSelection
-		shown     int64
-		state     string
-		code      int
+		name       string
+		selection  SearchByMeaningSelection
+		turnOn     bool
+		repairable bool
 	}{
-		{name: "repair failed", selection: selectedLocal, shown: searchByMeaningTestSize, state: "failed", code: http.StatusOK},
-		{name: "first Turn on failed", shown: searchByMeaningTestSize, state: "failed", code: http.StatusConflict},
+		{name: "never set up"},
+		{name: "first Turn on failed", turnOn: true},
+		{name: "repair failed", selection: selectedLocal, turnOn: true, repairable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
-			fake.err = errors.New("install failed")
-			close(fake.release)
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 
-			// A Forge that was never turned on has nothing to turn off.
-			if tt.code == http.StatusConflict {
-				deleteSearchByMeaning(t, srv, tt.code)
+			if tt.turnOn {
+				fake.err = errors.New("install failed")
+				close(fake.release)
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+				status := waitSearchByMeaningState(t, srv, "failed")
+				assert.Equal(t, tt.repairable, status.Repairable)
 			}
-			postSearchByMeaning(t, srv, tt.shown)
-			status := waitSearchByMeaningState(t, srv, tt.state)
-			assert.Equal(t, tt.code == http.StatusOK, status.Repairable)
 
-			deleteSearchByMeaning(t, srv, tt.code)
+			deleteSearchByMeaning(t, srv, http.StatusOK)
+			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
 
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
-			assert.Equal(t, tt.code == http.StatusOK, saved.SearchByMeaningOff)
+			assert.True(t, saved.SearchByMeaningOff)
 		})
 	}
 }

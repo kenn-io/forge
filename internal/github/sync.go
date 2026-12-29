@@ -32,6 +32,7 @@ const (
 )
 
 type pendingSyncRun struct {
+	addedLists          sync.WaitGroup
 	fullGeneration      uint64
 	bypassNextSyncAfter bool
 	full                bool

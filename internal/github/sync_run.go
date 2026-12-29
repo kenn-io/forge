@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/semaphore"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -105,7 +106,7 @@ func (s *Syncer) triggerRunWithCadence(
 				s.pendingRun.fullGeneration = receipt.Generation
 			}
 			if added {
-				s.startAddedLists(ctx, priorityRepos)
+				s.startAddedLists(ctx, priorityRepos, &s.pendingRun.addedLists)
 			}
 		}
 		s.runMu.Unlock()
@@ -124,22 +125,19 @@ func (s *Syncer) triggerRunWithCadence(
 }
 
 // startAddedLists lists each added repository beside the running sync. The
-// caller must hold lifecycleMu and must have checked stopped.
-func (s *Syncer) startAddedLists(ctx context.Context, repos []RepoRef) {
-	slots := make(chan struct{}, max(int(s.parallelism.Load()), 1))
+// caller holds lifecycleMu and runMu until every list joins the pending run.
+func (s *Syncer) startAddedLists(ctx context.Context, repos []RepoRef, lists *sync.WaitGroup) {
+	slots := semaphore.NewWeighted(max(int64(s.parallelism.Load()), 1))
 	for _, repo := range excludeArchivedRepos(repos) {
 		listCtx, cancel := s.mergeWithRunCtx(ctx)
+		lists.Add(1)
 		s.wg.Go(func() {
+			defer lists.Done()
 			defer cancel()
-			if !s.waitForAddedList(listCtx, repo) {
+			if !s.waitForAddedList(listCtx, repo) || slots.Acquire(listCtx, 1) != nil {
 				return
 			}
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-listCtx.Done():
-				return
-			}
+			defer slots.Release(1)
 			if err := s.listAddedRepo(listCtx, repo); err != nil {
 				slog.Warn("list added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
@@ -775,6 +773,8 @@ func (s *Syncer) runOnceWithSlot(
 			return
 		}
 		s.statusMu.Unlock()
+		// Reconcile closures after all earlier lists have published their rows.
+		pending.addedLists.Wait()
 		only := pending.onlyRepos
 		if pending.full {
 			only = nil
@@ -788,10 +788,7 @@ func (s *Syncer) runOnceWithSlot(
 			pendingCtx = context.WithValue(pendingCtx, userRefreshReposKey{}, pending.bypassRepos)
 		}
 		launched := s.launchClaimedRun(
-			pendingCtx,
-			pending.bypassNextSyncAfter,
-			pending.priorityRepos,
-			only,
+			pendingCtx, pending.bypassNextSyncAfter, pending.priorityRepos, only,
 			appendUniqueRepoRefs(pending.bypassRepos, pending.startupRetryRepos),
 			pending.fullGeneration,
 		)

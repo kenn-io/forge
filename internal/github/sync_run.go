@@ -41,8 +41,7 @@ func (s *Syncer) TriggerRunWithPriority(
 }
 
 // TriggerRunForAdded is TriggerRunWithPriority for repositories that were just
-// added. A running sync can take minutes, so their pull requests and issues are
-// read beside it. The follow-up sync downloads them.
+// added. A running sync can take minutes, so they are also synced beside it.
 func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
 	busy := s.running.Load()
 	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {

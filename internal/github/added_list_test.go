@@ -21,18 +21,13 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// No download finishes before the assertions, and project-1 is already cloned.
+// No download finishes before the assertions.
 func TestAddedReposAreAllListedWhileNothingDownloads(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	f := newFirstSyncFixture(t, 7, 1)
 	f.syncer.SetActiveMRWindow(time.Hour)
 	repos := f.syncer.TrackedRepos()
-	root := t.TempDir()
-	f.syncer.clones = gitclone.New(root, nil)
-	repos[1].CloneURL = f.Remote
-	require.NoError(f.syncer.ensureClone(withCloneRepositoryIdentity(t.Context(), repos[1]), repos[1]))
-	f.syncer.clones = gitclone.New(root, f.routes)
 	f.syncer.SetRepos(repos[:1])
 	release := sync.OnceFunc(func() { close(f.routes.release) })
 	t.Cleanup(release)
@@ -44,9 +39,7 @@ func TestAddedReposAreAllListedWhileNothingDownloads(t *testing.T) {
 	}
 	require.Eventually(func() bool { return len(f.mergeBases(t)) == 7 }, 10*time.Second, 5*time.Millisecond)
 	assert.Equal(make([]string, 7), f.mergeBases(t))
-	watched := f.syncer.watchedMRsForFastSync(t.Context(), time.Now())
-	require.Len(watched, 1, "only the repository with an existing clone can refresh individually")
-	assert.Equal(repos[1].Name, watched[0].Name)
+	assert.Empty(f.syncer.watchedMRsForFastSync(t.Context(), time.Now()))
 	release()
 	f.syncer.wg.Wait()
 	for _, base := range f.mergeBases(t) {
@@ -134,7 +127,7 @@ func checkAddedIssues(t *testing.T, readded bool) {
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
-	for _, mode := range []string{"early read finished", "still listing issues", "overlapping pull lists", "restart before download"} {
+	for _, mode := range []string{"downloading", "overlapping pull lists", "restart before download"} {
 		t.Run(mode, func(t *testing.T) { checkAddedMergeBases(t, mode) })
 	}
 }
@@ -179,13 +172,7 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	client := &partialFailureMock{}
 	client.getRepositoryFn = existing.getRepositoryFn
 	client.openPRs = prs
-	issues := make(chan struct{})
-	resume := sync.OnceFunc(func() { close(issues) })
-	var readingIssues atomic.Bool
 	client.listOpenIssuesFn = func(context.Context, string, string) ([]*gh.Issue, error) {
-		if mode == "still listing issues" && readingIssues.CompareAndSwap(false, true) {
-			<-issues
-		}
 		return nil, notModifiedErr()
 	}
 	repos := []RepoRef{
@@ -197,7 +184,6 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	t.Cleanup(clones.Wait)
 	syncer := NewSyncer(map[string]Client{"github.com": client, "github.example.com": existing}, f.DB, clones, repos[:1], time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
-	t.Cleanup(resume)
 	var completed atomic.Int32
 	syncer.SetOnSyncCompleted(func([]RepoSyncResult) { completed.Add(1) })
 	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
@@ -217,7 +203,7 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	<-routes.started
 	syncer.SetRepos(repos)
 	syncer.TriggerRunForAdded(t.Context(), repos[1:])
-	require.Eventually(func() bool { return readingIssues.Load() || published.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+	require.Eventually(func() bool { return published.Load() >= 1 }, 10*time.Second, 5*time.Millisecond)
 	rows, err := f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
 	require.NoError(err)
 	require.Len(rows, 2)
@@ -241,7 +227,6 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	} else {
 		release()
 		require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
-		resume()
 		syncer.wg.Wait()
 	}
 	rows, err = f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})

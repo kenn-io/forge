@@ -58,50 +58,6 @@ func (s *Syncer) indexSyncRepo(
 	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
 }
 
-func (s *Syncer) canReadAddedRepo(repo RepoRef) (bool, error) {
-	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
-		return false, err
-	}
-	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
-		backoff, _ := tracker.ShouldBackoff()
-		return !backoff, nil
-	}
-	return true, nil
-}
-
-// readAddedRepo indexes a repository added during a sync without downloading it.
-// Mark pulls for a retry before an overlapping follow-up can reuse the list ETag,
-// and again on return because a successful index clears the mark. Diffs need the clone.
-func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
-	if ok, err := s.canReadAddedRepo(repo); !ok {
-		return err
-	}
-	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
-	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDiscovery)
-	repo, repoID, resolved, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
-	if err != nil || repo.Archived {
-		return err
-	}
-	if err := s.refreshRepoSettings(ctx, repo, repoID, resolved); err != nil {
-		return err
-	}
-	if s.needsInitialClone(ctx, repo) {
-		// The follow-up clears this after downloading the repository.
-		s.firstReads.Store(repoID, struct{}{})
-	}
-	s.markRepoFailed(repo, failMR)
-	defer s.markRepoFailed(repo, failMR)
-	err = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
-		s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
-		return false, nil
-	})
-	if s.onInitialMRList != nil {
-		s.onInitialMRList()
-	}
-	return err
-}
-
 func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
@@ -112,7 +68,12 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 	gitHubClient, hasGitHubClient := s.optionalGitHubClientFor(repo)
 	platformRef := platformRepoRef(repo)
 
-	// Evict failed lists so a 304 cannot hide unfinished item updates.
+	// If the previous sync of this repo partially failed after the
+	// ETag cache was populated by a 200 list response, a naive next
+	// cycle would see 304 and skip the per-item upserts that failed
+	// last time, leaving the DB stale until the TTL expired. Evict
+	// the repo's list ETags so the following calls are
+	// unconditional, forcing a fresh 200 that we can re-apply.
 	priorFail := s.consumeRepoFailed(repo)
 	forceMR := priorFail&failMR != 0
 	forceIssues := priorFail&failIssues != 0
@@ -174,10 +135,6 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		// Discovery of new and closed PRs rides the essential budget
 		// reserve so optional background spend cannot starve it.
 		listCtx := WithEssentialSyncBudget(ctx)
-		if forceMR {
-			// An overlapping read can repopulate the ETag after eviction.
-			listCtx = platformgithub.WithUnconditionalRead(listCtx)
-		}
 		listRequestedAt := s.nowUTC()
 		if nativeReader, ok := mrReader.(interface {
 			ListOpenMergeRequestsWithNativeStackHints(
@@ -256,7 +213,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 							"err", storedErr,
 						)
 					}
-					ids, unread, full := bulkPRRefreshTargets(openMRs, stored, forceMR || onList != nil || storedErr != nil, s.nowUTC())
+					ids, unread, full := bulkPRRefreshTargets(openMRs, stored, forceMR || storedErr != nil, s.nowUTC())
 					var listedOpen map[int]bool
 					if !full {
 						listedOpen = make(map[int]bool, len(openMRs))

@@ -804,7 +804,18 @@ func TestSetPreferGitHubNativeStacksRefreshesHintsOnEnable(t *testing.T) {
 
 func TestRunOncePublishesConfirmedNativeStackNumbers(t *testing.T) {
 	t.Parallel()
+	t.Run("regular pass", func(t *testing.T) {
+		t.Parallel()
+		checkConfirmedNativeStackNumbers(t, false)
+	})
+	t.Run("added during sync", func(t *testing.T) {
+		t.Parallel()
+		checkConfirmedNativeStackNumbers(t, true)
+	})
+}
 
+func checkConfirmedNativeStackNumbers(t *testing.T, added bool) {
+	t.Helper()
 	assert := assert.New(t)
 	require := require.New(t)
 	database := openTestDB(t)
@@ -837,13 +848,20 @@ func TestRunOncePublishesConfirmedNativeStackNumbers(t *testing.T) {
 		map[string]Client{"github.com": client}, database, nil,
 		[]RepoRef{repo}, time.Minute, nil, nil,
 	)
+	t.Cleanup(syncer.Stop)
 	syncer.SetPreferGitHubNativeStacks(true)
 	var results []RepoSyncResult
 	syncer.SetOnRepoSynced(func(got []RepoSyncResult) { results = got })
 
-	syncer.RunOnce(t.Context())
+	if added {
+		require.NoError(syncer.readAddedRepo(WithUserRefresh(t.Context()), repo))
+	} else {
+		syncer.RunOnce(t.Context())
+	}
 
 	require.Len(results, 1)
+	assert.Equal(repo.Name, results[0].Name)
+	assert.Empty(results[0].Error)
 	require.NotNil(results[0].GitHubNativeStacks)
 	assert.Equal([]int{42}, results[0].GitHubNativeStacks.ConfirmedNumbers)
 }

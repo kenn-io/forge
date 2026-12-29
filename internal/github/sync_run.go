@@ -464,9 +464,7 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 		return
 	}
 	resolved := observation.resolved
-	if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
-		state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
-	}
+	state.results[item.index].GitHubNativeStacks = s.takeNativeStackResult(nativeResultKey)
 	if err != nil {
 		// Bail without counting this repo only when the
 		// *run* context itself is canceled and the error
@@ -523,12 +521,22 @@ func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 	if s.onRepoSynced == nil || state.repoHooks == nil {
 		return
 	}
-	result := []RepoSyncResult{state.results[index]}
-	state.repoHooks.Go(func() {
-		s.RunUnderStackProjection(func() {
-			s.dropStaleNativeStackResults(result)
-			s.onRepoSynced(result)
-		})
+	result := state.results[index]
+	state.repoHooks.Go(func() { s.runRepoSyncedHook(result) })
+}
+
+func (s *Syncer) takeNativeStackResult(key string) *GitHubNativeStackSyncResult {
+	if native, ok := s.nativeStackResults.LoadAndDelete(key); ok {
+		return native.(*GitHubNativeStackSyncResult)
+	}
+	return nil
+}
+
+func (s *Syncer) runRepoSyncedHook(result RepoSyncResult) {
+	results := []RepoSyncResult{result}
+	s.RunUnderStackProjection(func() {
+		s.dropStaleNativeStackResults(results)
+		s.onRepoSynced(results)
 	})
 }
 

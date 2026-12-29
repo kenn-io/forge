@@ -416,11 +416,26 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 		}
 	}
 	ctx = withRepositoryFeatureCooldownBypass(WithSyncBudget(ctx), s.featureCooldowns.currentGeneration())
+	s.nativeStackResults.Delete(repoFailKey(repo))
 	err = s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
-	if s.onInitialMRList != nil {
+	s.finishAddedRepo(ctx, repo, err)
+	return err
+}
+
+func (s *Syncer) finishAddedRepo(ctx context.Context, repo RepoRef, err error) {
+	result := repoResult(repo)
+	result.GitHubNativeStacks = s.takeNativeStackResult(repoFailKey(repo))
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		result.setError(err)
+	}
+	if s.onRepoSynced != nil {
+		s.runRepoSyncedHook(result)
+	} else if s.onInitialMRList != nil {
 		s.onInitialMRList()
 	}
-	return err
 }
 
 type archivedItems struct {

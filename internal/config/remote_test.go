@@ -68,3 +68,24 @@ func TestRemoteRejectsMixedPEM(t *testing.T) {
 		assert.ErrorContains(t, (Remote{URL: server.URL, Certificate: bad}).Validate(), "PEM")
 	}
 }
+
+func TestRemoteLocalClientValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, setting := range []string{
+		"token = 'test'\ntoken_env = 'FORGE_BEARER'",
+		"credential_provider = 'helper'",
+		"certifcate = 'typo'",
+	} {
+		data := []byte("base_path = '/local'\n[remote]\nurl = 'https://forge.example.test'\n" + setting + "\n")
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		cfg, err := LoadForLocalClient(path)
+		require.NoError(t, err, setting)
+		assert.Equal(t, "/local/", cfg.BasePath)
+		_, err = LoadRemote(path)
+		require.Error(t, err, setting)
+	}
+
+	require.NoError(t, os.WriteFile(path, []byte("base_path = 'invalid path'\n[remote]\ncertificate = 'broken'\n"), 0o600))
+	_, err := LoadForLocalClient(path)
+	require.ErrorContains(t, err, "base_path")
+}

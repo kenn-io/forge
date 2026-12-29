@@ -39,7 +39,7 @@ func (c Client) MatchesConfig(path string) bool {
 // returns a client for it. The runtime record's base path wins; the config's
 // base_path applies only when the record does not carry one.
 func Discover(configPath string, timeout time.Duration) (Client, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadForLocalClient(configPath)
 	if err != nil {
 		return Client{}, fmt.Errorf("load config: %w", err)
 	}

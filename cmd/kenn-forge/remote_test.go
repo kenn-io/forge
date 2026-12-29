@@ -155,6 +155,50 @@ func TestRemoteExplicitServerRejectsBrokenPin(t *testing.T) {
 	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "PEM")
 }
 
+func TestRemoteLocalIgnoresInvalidRemote(t *testing.T) {
+	t.Setenv("KENN_FORGE_SERVER", "")
+	t.Setenv("KENN_FORGE_TOKEN", "")
+	companion, _ := startGuardedStatelessMCPServer(t, "", false, "local")
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer local-token", r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/api/v1/repos":
+			_, _ = io.WriteString(w, `["local"]`)
+		case "/api/v1/settings":
+			_, _ = fmt.Fprintf(w, `{"mcp":{"enabled":true,"active_url":"%s/mcp"}}`, companion.URL)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(local.Close)
+	path := archiveCLITestConfig(t, local.URL, "", "local-token")
+	t.Setenv("KENN_FORGE_HOME", filepath.Dir(path))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	const broken = "[remote]\nurl = 'https://forge.example.test'\ncertificate = 'broken'\n"
+	require.NoError(t, os.WriteFile(path, append(data, broken...), 0o600))
+
+	cmd := newRootCommand(cliOptions{Stdout: io.Discard, Stderr: io.Discard})
+	cmd.SetArgs([]string{"repos"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "PEM")
+	assert.JSONEq(t, `["local"]`, runRemoteCLI(t, "", "--local", "repos"))
+	assert.JSONEq(t, `["local"]`, runRemoteCLI(t, "", "--local", "api", "GET", "repos"))
+	session := remoteMCPSession(t, "--local")
+	tools, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, tools.Tools)
+	assert.Equal(t, "kenn_forge_echo", tools.Tools[0].Name)
+}
+
+func TestRemoteLocalMCPReportsStoppedDaemon(t *testing.T) {
+	t.Setenv("KENN_FORGE_HOME", t.TempDir())
+	const saved = "[remote]\nurl = 'https://forge.example.test'\ncredential_provider = 'helper'\n"
+	require.NoError(t, os.WriteFile(config.DefaultConfigPath(), []byte(saved), 0o600))
+	const initRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n"
+	out := runRemoteCLI(t, initRequest, "--local", "mcp", "serve")
+	assert.Contains(t, out, "Forge daemon is not running")
+}
+
 func TestRemoteTokenFile(t *testing.T) {
 	t.Setenv("KENN_FORGE_TOKEN", "")
 	t.Setenv("KENN_FORGE_SERVER", "")

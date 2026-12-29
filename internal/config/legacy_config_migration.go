@@ -132,11 +132,11 @@ func decideLegacyDestination(
 	}
 }
 
-// LoadPending loads path as the first daemon start would leave it, without
-// writing anything beside it: a missing or untouched generated default config
-// reads as the pending legacy config, or the generated default.
+// LoadPending reads local daemon settings as the first start would leave
+// them. A missing or untouched default config reads as the pending legacy
+// config or the generated default, without writing either one.
 func LoadPending(path string) (*Config, error) {
-	cfg, loadErr := Load(path)
+	cfg, loadErr := LoadForLocalClient(path)
 	if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
 		return cfg, loadErr
 	}
@@ -147,7 +147,7 @@ func LoadPending(path string) (*Config, error) {
 	if err != nil || body == nil {
 		return reloadPublished(path, cfg, err)
 	}
-	cfg, err = decodeConfig(path, body, Overrides{})
+	cfg, err = decodeConfig(path, body, Overrides{localClient: true})
 	if err != nil {
 		return cfg, err
 	}
@@ -158,7 +158,7 @@ func LoadPending(path string) (*Config, error) {
 // another process published it before the pending body was computed.
 func reloadPublished(path string, cfg *Config, err error) (*Config, error) {
 	if cfg == nil && err == nil {
-		return Load(path)
+		return LoadForLocalClient(path)
 	}
 	return cfg, err
 }

@@ -267,7 +267,7 @@ func readConfig(flags *pflag.FlagSet, cfg *viper.Viper) (cliConfig, error) {
 	if err := configpkg.EnsureDefault(path); err != nil {
 		return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
 	}
-	forgeCfg, err := configpkg.Load(path)
+	forgeCfg, err := configpkg.LoadForLocalClient(path)
 	if err != nil {
 		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
 	}

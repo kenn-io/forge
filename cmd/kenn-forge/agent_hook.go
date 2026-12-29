@@ -440,7 +440,7 @@ type agentHookTarget struct {
 }
 
 func loadAgentConfig(configPath string) (*config.Config, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadForLocalClient(configPath)
 	if err == nil {
 		_, statErr := os.Stat(runtimelock.LockPath(cfg.DataDir))
 		if statErr == nil {

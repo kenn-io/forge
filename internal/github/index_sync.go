@@ -553,7 +553,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			}
 			pollIssueComments = list.listedOpen != nil
 			advanced := !list.newest.IsZero() && !list.newest.Equal(list.since)
-			if advanced && disabledScope&failIssues == 0 && issueSyncErr == nil {
+			if advanced && disabledScope&failIssues == 0 && (issueSyncErr == nil || list.fullRead != nil && onlyCommentsFailed(issueSyncErr)) {
 				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
 					failedScope |= failIssues
 					partialCause = retainSyncFailureCause(partialCause, err)

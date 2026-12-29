@@ -22,6 +22,8 @@ import (
 
 var errIssueTimelineUnavailable = errors.New("issue timeline unavailable")
 
+var errIssueComments = errors.New("list comments")
+
 // syncIssuesFromList processes a pre-fetched list of open issues
 // via the REST path. Handles per-issue upsert and closure detection.
 func (s *Syncer) syncIssuesFromList(
@@ -40,6 +42,7 @@ func (s *Syncer) syncIssuesFromList(
 	}
 
 	var hadItemFailure bool
+	commentsOnly := true
 	var failureCause error
 	progress := newIssueSyncProgressLogger(repo, "rest", len(ghIssues))
 	for i, ghIssue := range ghIssues {
@@ -57,6 +60,7 @@ func (s *Syncer) syncIssuesFromList(
 				"number", ghIssue.GetNumber(),
 			)
 			hadItemFailure = true
+			commentsOnly = commentsOnly && errors.Is(err, errIssueComments)
 		}
 		progress.record(i + 1)
 	}
@@ -86,11 +90,12 @@ func (s *Syncer) syncIssuesFromList(
 				"number", number,
 			)
 			hadItemFailure = true
+			commentsOnly = false
 		}
 	}
 
 	if hadItemFailure {
-		return &PartialSyncError{Issues: true, Cause: failureCause}
+		return &PartialSyncError{Issues: true, Cause: failureCause, commentsOnly: commentsOnly}
 	}
 	progress.done()
 	return nil
@@ -300,7 +305,7 @@ func (s *Syncer) refreshIssueTimeline(
 		ctx, repo.Owner, repo.Name, number,
 	)
 	if err != nil {
-		return fmt.Errorf("list comments for issue #%d: %w", number, err)
+		return fmt.Errorf("%w for issue #%d: %w", errIssueComments, number, err)
 	}
 	if visibility == nil {
 		visibility, err = s.storedIssueCommentVisibility(ctx, issueID)

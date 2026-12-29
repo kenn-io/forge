@@ -43,6 +43,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   - Read issues changed since the last successful sync, including its final second.
     Attempt a full read every six hours for deletions and transfers. If it fails,
     resume from the last successful update until the next attempt.
+    A full read whose only failures are comment lookups still saves progress;
+    the detail queue retries those issues.
   - Multi-page open pull request lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only
     after an error-free repo sync (dropped on any later-page failure, never

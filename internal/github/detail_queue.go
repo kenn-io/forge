@@ -375,9 +375,6 @@ func (s *Syncer) readDailyIssueBatch(
 			break
 		}
 	}
-	if len(ids) == 0 {
-		return
-	}
 
 	started := time.Now()
 	result, err := fetcher.fetchRepoIssues(ctx, repo.Owner, repo.Name, repo.Key, ids, dailyIssuesByID)
@@ -387,10 +384,10 @@ func (s *Syncer) readDailyIssueBatch(
 	}
 	for i := range result.Issues {
 		bulk := &result.Issues[i]
-		target, ok := targets[bulk.Issue.GetNumber()]
-		if !ok || !bulk.CommentsComplete || !bulk.TimelineComplete {
+		if !bulk.CommentsComplete || !bulk.TimelineComplete {
 			continue
 		}
+		target := targets[bulk.Issue.GetNumber()]
 		if err := s.syncOpenIssueFromBulk(ctx, repo, repoID, revisions, bulk); err != nil {
 			logSyncFailure(ctx, slog.LevelWarn, "detail drain: save daily issue failed", err,
 				"repo", repo.Owner+"/"+repo.Name, "number", target.ref.Number)

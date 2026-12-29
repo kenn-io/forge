@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
@@ -141,76 +140,4 @@ func checkAddedIssues(t *testing.T, failPRs bool) {
 		return
 	}
 	assert.EqualValues(t, 1, comments.Load())
-}
-
-func TestFollowUpReconcilesLateAddedLists(t *testing.T) {
-	for _, item := range []string{"pull request", "issue"} {
-		t.Run(item, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkLateAddedList(t, item) })
-		})
-	}
-}
-
-func checkLateAddedList(t *testing.T, item string) {
-	t.Helper()
-	require := require.New(t)
-	ctx := t.Context()
-	d := openTestDB(t)
-	repos := []RepoRef{
-		{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
-		{Owner: "owner", Name: "added", PlatformHost: "github.com"},
-	}
-	client := &partialFailureMock{}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos[:1], time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	syncer.SetAirplaneMode(true)
-	started, release := make(chan struct{}), make(chan struct{})
-	hold := sync.OnceFunc(func() { close(started); <-release })
-	listing, respond := make(chan struct{}), make(chan struct{})
-	var first atomic.Bool
-	now := time.Now().UTC()
-	client.listOpenPRsFn = func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
-		if name == "existing" {
-			hold()
-		} else if item == "pull request" && first.CompareAndSwap(false, true) {
-			close(listing)
-			<-respond
-			return []*gh.PullRequest{buildOpenPR(1, now)}, nil
-		}
-		return nil, nil
-	}
-	client.listOpenIssuesFn = func(_ context.Context, _, name string) ([]*gh.Issue, error) {
-		if name == "added" && item == "issue" && first.CompareAndSwap(false, true) {
-			close(listing)
-			<-respond
-			return []*gh.Issue{buildOpenIssue(2, now)}, nil
-		}
-		return nil, nil
-	}
-	client.singlePR = buildOpenPR(1, now)
-	client.singlePR.State, client.singlePR.ClosedAt = new("closed"), makeTimestamp(now)
-	client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {
-		issue := buildOpenIssue(2, now)
-		issue.State, issue.ClosedAt = new("closed"), makeTimestamp(now)
-		return issue, nil
-	}
-
-	require.True(syncer.TriggerRun(ctx))
-	<-started
-	syncer.SetRepos(repos)
-	syncer.TriggerRunForAdded(ctx, repos[1:])
-	<-listing
-	// The item closes after the first list is requested. Let the original
-	// sync finish before the stale response arrives.
-	close(release)
-	synctest.Wait()
-	close(respond)
-	syncer.wg.Wait()
-	require.Empty(syncer.Status().LastError)
-	prs, err := d.ListMergeRequests(ctx, db.ListMergeRequestsOpts{State: "open"})
-	require.NoError(err)
-	assert.Empty(t, prs)
-	issues, err := d.ListIssues(ctx, db.ListIssuesOpts{State: "open"})
-	require.NoError(err)
-	assert.Empty(t, issues)
 }

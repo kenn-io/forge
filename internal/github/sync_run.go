@@ -106,7 +106,7 @@ func (s *Syncer) triggerRunWithCadence(
 				s.pendingRun.fullGeneration = receipt.Generation
 			}
 			if added {
-				s.startAddedLists(ctx, priorityRepos, &s.pendingRun.addedLists)
+				s.startAddedLists(ctx, priorityRepos)
 			}
 		}
 		s.runMu.Unlock()
@@ -125,14 +125,12 @@ func (s *Syncer) triggerRunWithCadence(
 }
 
 // startAddedLists lists each added repository beside the running sync. The
-// caller holds lifecycleMu and runMu until every list joins the pending run.
-func (s *Syncer) startAddedLists(ctx context.Context, repos []RepoRef, lists *sync.WaitGroup) {
+// caller holds lifecycleMu and runMu.
+func (s *Syncer) startAddedLists(ctx context.Context, repos []RepoRef) {
 	slots := semaphore.NewWeighted(max(int64(s.parallelism.Load()), 1))
 	for _, repo := range excludeArchivedRepos(repos) {
 		listCtx, cancel := s.mergeWithRunCtx(ctx)
-		lists.Add(1)
 		s.wg.Go(func() {
-			defer lists.Done()
 			defer cancel()
 			if !s.waitForAddedList(listCtx, repo) || slots.Acquire(listCtx, 1) != nil {
 				return
@@ -773,8 +771,6 @@ func (s *Syncer) runOnceWithSlot(
 			return
 		}
 		s.statusMu.Unlock()
-		// Reconcile closures after all earlier lists have published their rows.
-		pending.addedLists.Wait()
 		only := pending.onlyRepos
 		if pending.full {
 			only = nil

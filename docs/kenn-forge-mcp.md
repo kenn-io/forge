@@ -101,11 +101,17 @@ kenn-forge mcp serve
 ```
 
 `kenn-forge mcp serve` relays newline-delimited JSON-RPC over stdin and stdout
-to the running Forge daemon's `/mcp` endpoint. It discovers the active listener
-and reads `auth_token` from disk automatically (without starting a daemon,
-opening SQLite, or binding a port), and re-discovers after daemon restarts or
-token rotation. Pass `--config` to target another Forge config file or
-`--timeout` to adjust the per-request timeout:
+to the selected Forge daemon's `/mcp` endpoint. It uses the
+[saved remote](configuration.md#remote-client), including its certificate and
+credential provider, or you can pass `--server https://forge.example.test`
+and set `KENN_FORGE_TOKEN`. All tool calls run on the selected daemon with
+the permissions of that credential. File paths refer to the remote host.
+
+Without a remote, or with `--local`, the relay discovers the active local
+listener and reads `auth_token` from disk. It repeats discovery after a
+daemon restart or token rotation. Neither mode starts a daemon, opens
+SQLite, or binds a port. Pass `--config` to select another Forge config
+file or `--timeout` to adjust the per-request timeout.
 
 ```json
 {

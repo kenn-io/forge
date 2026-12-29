@@ -103,16 +103,21 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
-	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to the running local daemon, then the configured host, port, and base path)")
+	root.PersistentFlags().String("server", "", "Forge server URL (defaults to the saved remote, then the local daemon)")
+	root.PersistentFlags().Bool("local", false, "use the local daemon, ignoring the saved remote and environment")
 	root.PersistentFlags().StringP("output", "o", "json", "response format: json, yaml, or jsonl")
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "HTTP request timeout")
-	mustBind(cfg, root.PersistentFlags().Lookup("server"), "server")
 	mustBind(cfg, root.PersistentFlags().Lookup("output"), "output")
 	mustBind(cfg, root.PersistentFlags().Lookup("timeout"), "timeout")
 	installControlFlagValidation(root)
 
+	// Keep --token off the root command. Fleet enrollment, for example,
+	// rejects a literal token on the command line.
+	requestFlags := pflag.NewFlagSet("request", pflag.ContinueOnError)
+	requestFlags.AddFlagSet(root.PersistentFlags())
+	requestFlags.String("token", "", "bearer token for the selected remote server")
 	fetch := func(ctx context.Context, method, path string, query url.Values, bodyArgs []string) (cliConfig, []byte, error) {
-		current, err := readConfig(cfg)
+		current, err := readConfig(requestFlags, cfg)
 		if err != nil {
 			return cliConfig{}, nil, err
 		}
@@ -197,6 +202,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 			command.Annotations = make(map[string]string)
 		}
 		command.Annotations[controlCommandMarker] = "true"
+		command.PersistentFlags().AddFlag(requestFlags.Lookup("token"))
 		root.AddCommand(command)
 	}
 }
@@ -207,7 +213,10 @@ func installControlFlagValidation(root *cobra.Command) {
 	root.PersistentPreRun = nil
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if !isControlCommand(cmd) {
-			for _, name := range []string{"server", "output", "timeout"} {
+			for _, name := range []string{"server", "local", "output", "timeout"} {
+				if cmd.Annotations[RemoteCommandMarker] == "true" && name != "output" && name != "timeout" {
+					continue
+				}
 				if root.PersistentFlags().Changed(name) {
 					return fmt.Errorf("--%s can only be used with API control commands", name)
 				}
@@ -241,49 +250,41 @@ func mustBind(cfg *viper.Viper, flag *pflag.Flag, key string) {
 	}
 }
 
-func readConfig(cfg *viper.Viper) (cliConfig, error) {
+func readConfig(flags *pflag.FlagSet, cfg *viper.Viper) (cliConfig, error) {
 	out := strings.ToLower(strings.TrimSpace(cfg.GetString("output")))
 	if out != "json" && out != "yaml" && out != "jsonl" {
 		return cliConfig{}, fmt.Errorf("unsupported output format %q", out)
 	}
-	server := strings.TrimSpace(cfg.GetString("server"))
 	timeout := cfg.GetDuration("timeout")
-	current := cliConfig{server: server, output: out, client: &http.Client{Timeout: timeout}}
 	path := configpkg.DefaultConfigPath()
-	if server == "" {
-		if err := configpkg.EnsureDefault(path); err != nil {
-			return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
-		}
+	remote, err := RemoteClient(flags, path, timeout)
+	if err != nil {
+		return cliConfig{}, err
+	}
+	if remote != nil {
+		return cliConfig{server: remote.BaseURL, output: out, client: remote.Client}, nil
+	}
+	if err := configpkg.EnsureDefault(path); err != nil {
+		return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
 	}
 	forgeCfg, err := configpkg.Load(path)
 	if err != nil {
-		if server != "" {
-			return current, nil
-		}
 		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
 	}
 	daemon, err := daemonclient.DiscoverConfig(forgeCfg, timeout)
 	if err == nil {
-		if server == "" || matchesDaemon(server, daemon.BaseURL) {
-			current.client = daemon.Client
-			current.server = daemon.BaseURL
-		}
-		return current, nil
-	}
-	// An explicit server works independently of the local configuration.
-	if server != "" {
-		return current, nil
+		return cliConfig{server: daemon.BaseURL, output: out, client: daemon.Client}, nil
 	}
 	if !errors.Is(err, daemonclient.ErrNotRunning) {
 		return cliConfig{}, err
 	}
-	current.server = "http://" + forgeCfg.ListenAddr() + strings.TrimSuffix(forgeCfg.BasePath, "/")
-	return current, nil
+	server := "http://" + forgeCfg.ListenAddr() + strings.TrimSuffix(forgeCfg.BasePath, "/")
+	return cliConfig{server: server, output: out, client: &http.Client{Timeout: timeout}}, nil
 }
 
 func matchesDaemon(server, baseURL string) bool {
 	u, err := url.Parse(strings.TrimRight(server, "/"))
-	if err != nil || u.Scheme != "http" {
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
 	base, err := url.Parse(baseURL)
@@ -373,7 +374,7 @@ func newQuickstartCommand(cfg *viper.Viper, stdout io.Writer) *cobra.Command {
 
 Use "kenn-forge mcp quickstart" for MCP connectivity and client configuration.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			current, err := readConfig(cfg)
+			current, err := readConfig(cmd.Flags(), cfg)
 			if err != nil {
 				return err
 			}
@@ -838,7 +839,7 @@ func makeAPIRequest(ctx context.Context, cfg cliConfig, method, requestURL strin
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return responseBody, apiStatusError{Status: resp.Status, Body: responseBody}
 	}
 	return responseBody, nil

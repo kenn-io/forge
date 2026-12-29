@@ -25,6 +25,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/forge/internal/cli/ctl"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/runtimelock"
 	"go.kenn.io/forge/internal/tracing"
@@ -54,18 +55,23 @@ func newMCPServeCommand(load mcpQuickstartLoader) *cobra.Command {
 	var configPath string
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "serve",
-		Short: "Relay MCP over stdio to the running Forge daemon",
+		Use:         "serve",
+		Annotations: map[string]string{ctl.RemoteCommandMarker: "true"},
+		Short:       "Relay MCP over stdio to the running Forge daemon",
 		Long: `Relay newline-delimited JSON-RPC MCP traffic over stdin and stdout to the
 running kenn-forge daemon's HTTP /mcp endpoint.
 
 This command does not start a daemon, open the database, spawn watchers, or
-bind a listener. It discovers the active MCP endpoint and bearer token from
-the local runtime state on demand.`,
+bind a listener. It uses --server or the saved remote when configured.
+Use --local to discover the local MCP endpoint and token on demand.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
+			}
+			remote, err := ctl.RemoteClient(cmd.Flags(), configPath, timeout)
+			if err != nil {
+				return err
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -78,9 +84,17 @@ the local runtime state on demand.`,
 					return discoverMCPTarget(callCtx, load, configPath, timeout)
 				},
 			)
+			if remote != nil {
+				// A remote stays fixed. Only local discovery may retry a
+				// rejected request after finding a restarted daemon.
+				relay.client = remote.Client
+				relay.target = &mcpRelayTarget{endpoint: remote.BaseURL + "/mcp"}
+				relay.discover = nil
+			}
 			return relay.run(ctx)
 		},
 	}
+	cmd.Flags().String("token", "", "bearer token for the selected remote server")
 	cmd.Flags().StringVar(
 		&configPath, "config", config.DefaultConfigPath(), "path to config file",
 	)
@@ -269,7 +283,7 @@ func (r *mcpStdioRelay) forward(
 		return err
 	}
 	resp, connected, err := r.doPost(ctx, target, payload, protocolVersion, req)
-	if cached && ctx.Err() == nil {
+	if cached && r.discover != nil && ctx.Err() == nil {
 		switch {
 		case err != nil && !connected && isDialError(err):
 			// TCP dial failed before any request bytes were sent (e.g. daemon
@@ -301,7 +315,9 @@ func (r *mcpStdioRelay) forward(
 		}
 	}
 	if err != nil {
-		r.invalidateTarget(target)
+		if r.discover != nil {
+			r.invalidateTarget(target)
+		}
 		if connected {
 			return fmt.Errorf("kenn-forge MCP connection failed after sending request (outcome uncertain): %w", err)
 		}

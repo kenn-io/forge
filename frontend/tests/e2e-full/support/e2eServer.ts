@@ -61,8 +61,6 @@ export type IsolatedE2EServerOptions = {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../../..");
-const serverInfoDir = mkdtempSync(path.join(os.tmpdir(), "kenn-forge-e2e-"));
-const serverInfoFile = path.join(serverInfoDir, "server-info.json");
 const startupTimeoutMs = 180_000;
 const pollIntervalMs = 100;
 const reachabilityTimeoutMs = 1_000;
@@ -98,6 +96,9 @@ let signalCleanupStarted = false;
 let serverShutdownPromise: Promise<void> | null = null;
 let serverBinaryPromise: Promise<string> | null = null;
 let generatedServerBinaryDir: string | null = null;
+// Created only by the process that starts the shared server, so importing
+// this module (as the Playwright config and every worker do) creates nothing.
+let serverInfoDir: string | null = null;
 const standaloneServers = new Set<OwnedServerProcess>();
 const startingServers = new Set<ChildProcess>();
 const serverOwnerFiles = new WeakMap<ChildProcess, string>();
@@ -956,9 +957,12 @@ function installCleanup(): void {
         }
       }
     }
-    if (generatedServerBinaryDir) {
+    for (const dir of [generatedServerBinaryDir, serverInfoDir]) {
+      if (!dir) {
+        continue;
+      }
       try {
-        rmSync(generatedServerBinaryDir, { force: true, recursive: true });
+        rmSync(dir, { force: true, recursive: true });
       } catch {
         // Best-effort synchronous cleanup during process exit.
       }
@@ -990,6 +994,8 @@ async function cleanupAfterSignal(exitCode: number): Promise<void> {
 }
 
 async function startManagedServer(): Promise<E2EServerInfo> {
+  serverInfoDir ??= mkdtempSync(path.join(os.tmpdir(), "kenn-forge-e2e-"));
+  const serverInfoFile = path.join(serverInfoDir, "server-info.json");
   const started = await spawnServer(serverInfoFile, { visibleImportedModes: true });
   managedChild = started.child;
   startingServers.delete(started.child);
@@ -1225,10 +1231,19 @@ async function dropPooledServer(server: PooledServer): Promise<void> {
   await releaseOwnedChild(server.child);
 }
 
-async function spawnPooledServer(options: PooledServerOptions): Promise<PooledServer> {
+// The server info is in memory once the server starts, so the directory is
+// removed at once; a signal-killed owner would otherwise never remove it.
+async function spawnServerWithTempInfo(options: Parameters<typeof spawnServer>[1]): Promise<OwnedServerProcess> {
   const infoDir = mkdtempSync(path.join(os.tmpdir(), "kenn-forge-e2e-"));
-  const infoFile = path.join(infoDir, "server-info.json");
-  const started = await spawnServer(infoFile, {
+  try {
+    return await spawnServer(path.join(infoDir, "server-info.json"), options);
+  } finally {
+    await rm(infoDir, { force: true, recursive: true });
+  }
+}
+
+async function spawnPooledServer(options: PooledServerOptions): Promise<PooledServer> {
+  const started = await spawnServerWithTempInfo({
     ...(options.host === defaultPlatformHost ? {} : { defaultPlatformHost: options.host }),
     ...(options.visibleImportedModes ? { visibleImportedModes: true } : {}),
     ...(options.providerCollision ? { providerCollision: true } : {}),
@@ -1236,8 +1251,6 @@ async function spawnPooledServer(options: PooledServerOptions): Promise<PooledSe
   if (options.preferPtyOwner) {
     started.info = await postReset(started.info.base_url, options);
   }
-  // The info is in memory now; the temp dir is no longer needed.
-  await rm(infoDir, { force: true, recursive: true });
 
   const server: PooledServer = {
     child: started.child,
@@ -1260,9 +1273,7 @@ export async function startIsolatedE2EServerWithOptions(
   options: IsolatedE2EServerOptions = {},
 ): Promise<IsolatedE2EServer> {
   if (options.freshProcess || options.federatedForges || options.markdownVideo) {
-    const infoDir = mkdtempSync(path.join(os.tmpdir(), "kenn-forge-e2e-"));
-    const infoFile = path.join(infoDir, "server-info.json");
-    const started = await spawnServer(infoFile, options);
+    const started = await spawnServerWithTempInfo(options);
     if (options.preferPtyOwner) {
       started.info = await postReset(started.info.base_url, normalizedPooledOptions(options));
     }
@@ -1277,8 +1288,6 @@ export async function startIsolatedE2EServerWithOptions(
             throw new Error(`e2e server ${started.info.pid} did not exit after forced termination`);
           }
           await releaseOwnedChild(started.child);
-          await removeServerInfo(infoFile);
-          await rm(infoDir, { force: true, recursive: true });
           await cleanupOwnedTmuxDirIfIdle();
         })();
         return stopPromise;

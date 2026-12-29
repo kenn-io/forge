@@ -1,7 +1,8 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { brotliCompressSync, constants } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { svelteTesting } from "@testing-library/svelte/vite";
 import { defaultClientConditions, searchForWorkspaceRoot, type Plugin, type ProxyOptions, type UserConfig } from "vite";
@@ -56,18 +57,37 @@ function precompressAssets(): Plugin {
     name: "kenn-forge-precompress-assets",
     apply: "build",
     enforce: "post",
-    writeBundle(options, bundle) {
-      if (!options.dir) this.error("Asset precompression requires an output directory");
-      for (const fileName of Object.keys(bundle)) {
-        if (!/^assets\/.*\.(?:css|html|js|json|mjs|svg|txt|xml)$/.test(fileName)) continue;
-        // Vite's generateBundle hooks still rewrite preload URLs. Compress the final files.
-        const assetPath = path.join(options.dir, fileName);
-        const body = readFileSync(assetPath);
-        writeFileSync(
-          `${assetPath}.br`,
-          brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }),
-        );
-      }
+    async writeBundle(options, bundle) {
+      const dir = options.dir ?? this.error("Asset precompression requires an output directory");
+      const compress = promisify(brotliCompress);
+      const compressible = Object.keys(bundle).filter((fileName) =>
+        /^assets\/.*\.(?:css|html|js|json|mjs|svg|txt|xml)$/.test(fileName),
+      );
+      // zlib's thread pool compresses these in parallel; it is most of the build's time.
+      await Promise.all(
+        compressible.map(async (fileName) => {
+          // Vite's generateBundle hooks still rewrite preload URLs. Compress the final files.
+          const assetPath = path.join(dir, fileName);
+          const body = readFileSync(assetPath);
+          writeFileSync(`${assetPath}.br`, await compress(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+        }),
+      );
+    },
+  };
+}
+
+// The mocked browser suite loads the whole app for every test. Vite's preview
+// server would gzip it again each time and never serves the .br files.
+const uncompressedPreview = process.env.KENN_FORGE_UNCOMPRESSED_PREVIEW === "1";
+
+function servePreviewUncompressed(): Plugin {
+  return {
+    name: "kenn-forge-serve-preview-uncompressed",
+    configurePreviewServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        delete request.headers["accept-encoding"];
+        next();
+      });
     },
   };
 }
@@ -173,7 +193,7 @@ export function webSocketDebugEnabled(env: Record<string, string | undefined> = 
 }
 
 export function resolveBrowserTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {
-  return env.CI ? 2 : undefined;
+  return env.CI ? 4 : undefined;
 }
 
 export function resolveUnitTestWorkers(env: Record<string, string | undefined> = process.env): number | undefined {
@@ -272,7 +292,11 @@ const browserTestProject = defineProject(async () => {
           // (T3CodeFrameHost.browser.svelte.ts). A thread named "held-..."
           // loads only once the page requests the release path.
           const heldT3CodePages: (() => void)[] = [];
+          // Wrapper focus does not mean the browser has sent the iframe request.
+          // Keep an early release until that request reaches this server.
+          let releaseNextT3CodePage = false;
           server.middlewares.use("/__browser-test/t3code-release", (_req, res) => {
+            if (heldT3CodePages.length === 0) releaseNextT3CodePage = true;
             for (const send of heldT3CodePages.splice(0)) send();
             res.end();
           });
@@ -285,8 +309,12 @@ const browserTestProject = defineProject(async () => {
                   "</script>",
               );
             };
-            if (req.url?.includes("/held-")) heldT3CodePages.push(send);
-            else send();
+            if (req.url?.includes("/held-")) {
+              if (releaseNextT3CodePage) {
+                releaseNextT3CodePage = false;
+                send();
+              } else heldT3CodePages.push(send);
+            } else send();
           });
         },
       },
@@ -330,10 +358,13 @@ const config = {
       return hostType === "js" || hostType === "css" ? { relative: true } : undefined;
     },
   },
+  // A single-file worker holds the grammar of every language, 11 MB for the diff
+  // worker, although the page loads the grammars it needs and hands them over.
+  worker: { format: "es" },
   plugins: [
     frontendApiClient(),
     holdFirstPaint(),
-    precompressAssets(),
+    uncompressedPreview ? servePreviewUncompressed() : precompressAssets(),
     healthcheckPlugin(),
     devApiUrlPlugin(apiUrl),
     svelte(),
@@ -370,6 +401,11 @@ const config = {
     // optimizer's plain-JS parse.
     exclude: ["@kenn-io/kit-ui", "@kenn-io/kata-ui"],
     include: [
+      "@codemirror/autocomplete",
+      "@codemirror/commands",
+      "@codemirror/lang-markdown",
+      "@codemirror/state",
+      "@codemirror/view",
       "@pierre/diffs",
       "@pierre/diffs/worker",
       "@tiptap/core",
@@ -381,6 +417,10 @@ const config = {
       "@tiptap/suggestion",
       "prosemirror-state",
       "shiki",
+      "@kenn-io/kit-ui > shiki/core",
+      "@kenn-io/kit-ui > shiki/engine/javascript",
+      "@kenn-io/kit-ui > shiki/langs",
+      "@kenn-io/kit-ui > shiki/themes",
       "svelte-tiptap",
       "uqr",
       // kit-ui-owned transitive deps, reached through its excluded barrel

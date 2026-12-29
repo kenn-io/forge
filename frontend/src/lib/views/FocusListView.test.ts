@@ -46,6 +46,7 @@ const listStatus = vi.hoisted(() => ({
   issueError: null as string | null,
   hasPulls: false,
   hasIssues: false,
+  issueRows: [] as object[],
 }));
 const navigate = vi.hoisted(() => vi.fn());
 const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
@@ -53,6 +54,7 @@ vi.mock("../context.js", () => ({
   getActions: () => ({ importItem: vi.fn() }),
   getNavigate: () => navigate,
   getStores: () => ({
+    activity: { getUseWorkspaceActivityForRecency: () => false },
     collapsedRepos: { isCollapsed: () => false, toggle: vi.fn() },
     grouping: {
       getGroupingMode: () => "flat",
@@ -71,8 +73,8 @@ vi.mock("../context.js", () => ({
       getIssueSearchQuery: getIssueSearch,
       getHideBots: () => false,
       getIssueFilterState: () => "open",
-      getIssues: () => (listStatus.hasIssues ? [{ ID: 1 }] : []),
-      getFilteredIssues: () => [],
+      getIssues: () => (listStatus.hasIssues ? [{ ID: 1 }] : listStatus.issueRows),
+      getFilteredIssues: () => listStatus.issueRows,
       issuesByRepo: () => new Map(),
       getLabelFilters: () => new Map(),
       clearLabelFilters: vi.fn(),
@@ -149,6 +151,7 @@ vi.mock("../context.js", () => ({
       },
     },
     settings: {
+      getWorkspaceSettings: () => ({ show_agent_status_in_lists: false }),
       getConfiguredRepos: () => [
         {
           provider: "github",
@@ -211,6 +214,7 @@ describe("FocusListView search", () => {
     listStatus.issueError = null;
     listStatus.hasPulls = false;
     listStatus.hasIssues = false;
+    listStatus.issueRows = [];
     setGlobalRepo(undefined);
   });
 
@@ -237,30 +241,39 @@ describe("FocusListView search", () => {
     },
   );
 
-  it("cancels a pending search when the retained view changes identity", async () => {
+  it("commits a pending search to the previous list without leaking or double-loading when identity changes", async () => {
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });
+    loadPulls.mockClear();
+    loadIssues.mockClear();
     await fireEvent.input(screen.getByLabelText("Search PRs"), { target: { value: "stale" } });
 
     await view.rerender({ listType: "issues", repo: "acme/two" });
     await vi.advanceTimersByTimeAsync(300);
 
     expect(screen.getByLabelText<HTMLInputElement>("Search issues").value).toBe("");
-    expect(pullSearch).not.toHaveBeenCalled();
+    expect(pullSearch).toHaveBeenCalledWith("stale");
     expect(issueSearch).not.toHaveBeenCalled();
+    expect(loadPulls).not.toHaveBeenCalled();
+    expect(loadIssues).toHaveBeenCalledTimes(1);
     expect(unsubscribeSync).toHaveBeenCalledTimes(1);
 
     view.unmount();
     expect(unsubscribeSync).toHaveBeenCalledTimes(2);
   });
 
-  it("retains each list type's stored query when repository identity changes", async () => {
+  it("retains each list type's stored query and commits pending search when repository identity changes", async () => {
     setPullSearch("owned by me");
     const view = render(FocusListView, { props: { listType: "mrs", repo: "acme/one" } });
 
     expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("owned by me");
+    loadPulls.mockClear();
+    await fireEvent.input(screen.getByLabelText("Search PRs"), { target: { value: "@acme" } });
     await view.rerender({ listType: "mrs", repo: "acme/two" });
 
-    expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("owned by me");
+    expect(pullSearch).toHaveBeenCalledWith("@acme");
+    expect(pullSearch.mock.invocationCallOrder[0]).toBeLessThan(loadPulls.mock.invocationCallOrder[0]!);
+    expect(loadPulls).toHaveBeenCalledWith({ repo: "acme/two" });
+    expect(screen.getByLabelText<HTMLInputElement>("Search PRs").value).toBe("@acme");
   });
 
   it("stops polling while the document is hidden and refreshes at once when it is shown", async () => {
@@ -550,4 +563,36 @@ describe("FocusListView search", () => {
       expect(alert.textContent).toContain("The items below may be out of date or not match your search.");
     },
   );
+
+  it("keeps the multi-selection on a composing Escape from the phone repository picker", async () => {
+    listStatus.issueRows = [
+      {
+        ID: 1,
+        Number: 7,
+        Title: "Fix the widget",
+        Author: "alice",
+        State: "open",
+        LastActivityAt: "2026-08-04T00:00:00Z",
+        repo: {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "one",
+          repo_path: "acme/one",
+        },
+      },
+    ];
+    render(FocusListView, { props: { listType: "issues", showRepoSelector: true, phonePresentation: true } });
+    const row = screen.getByRole("button", { name: /Fix the widget/ });
+    await fireEvent.click(row, { ctrlKey: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Select repository: Global" }));
+    const filter = screen.getByRole("textbox", { name: "Filter repos" });
+
+    await fireEvent.keyDown(filter, { key: "Escape", keyCode: 229 });
+    expect(row.classList.contains("multi-selected")).toBe(true);
+
+    await fireEvent.keyDown(filter, { key: "Escape" });
+    expect(row.classList.contains("multi-selected")).toBe(false);
+  });
 });

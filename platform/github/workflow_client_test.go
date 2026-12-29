@@ -29,33 +29,33 @@ func TestWorkflowTransportShape(t *testing.T) {
 		w.Header().Set("X-RateLimit-Remaining", "4900")
 		switch {
 		case strings.Contains(r.URL.Path, "/contents/"):
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"type": "file", "sha": "blob-sha",
 				"content":  base64.StdEncoding.EncodeToString([]byte("on: workflow_dispatch")),
 				"encoding": "base64",
-			})
+			}))
 		case strings.HasSuffix(r.URL.Path, "/environments"):
 			if r.URL.Query().Get("page") == "" {
 				w.Header().Set("Link", `<`+serverURL(r)+`?page=2>; rel="next"`)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"environments": []any{map[string]any{"name": "env-" + max(r.URL.Query().Get("page"), "1")}}})
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"environments": []any{map[string]any{"name": "env-" + max(r.URL.Query().Get("page"), "1")}}}))
 		case strings.HasSuffix(r.URL.Path, "/jobs"):
 			if r.URL.Query().Get("page") == "" {
 				w.Header().Set("Link", `<`+serverURL(r)+`?page=2>; rel="next"`)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": []any{map[string]any{"id": 99}}})
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"jobs": []any{map[string]any{"id": 99}}}))
 		case r.URL.Path == "/api/v3/repos/acme/widgets/actions/runs/123":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": 123, "status": "completed", "conclusion": "success"})
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"id": 123, "status": "completed", "conclusion": "success"}))
 		case strings.HasSuffix(r.URL.Path, "/runs"):
 			if r.URL.Query().Get("page") == "2" {
 				w.Header().Set("Link", `<`+serverURL(r)+`?page=3>; rel="next"`)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []any{map[string]any{"id": 7}}})
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []any{map[string]any{"id": 7}}}))
 		default:
 			if r.URL.Query().Get("page") == "" {
 				w.Header().Set("Link", `<`+serverURL(r)+`?page=2>; rel="next"`)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"workflows": []any{map[string]any{"id": 42}}})
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"workflows": []any{map[string]any{"id": 42}}}))
 		}
 	}))
 	defer readServer.Close()
@@ -164,10 +164,10 @@ func TestListManualWorkflowRunsRejectsInvalidCursor(t *testing.T) {
 func TestGetWorkflowDefinitionRejectsOversizedDecodedContent(t *testing.T) {
 	oversized := bytes.Repeat([]byte("x"), MaxWorkflowDefinitionBytes+1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"type": "file", "sha": "too-large", "encoding": "base64",
 			"content": base64.StdEncoding.EncodeToString(oversized),
-		})
+		}))
 	}))
 	defer server.Close()
 	ghClient, err := newEnterpriseGHClient(server.Client(), server.URL+"/", server.URL+"/")

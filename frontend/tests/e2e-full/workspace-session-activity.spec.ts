@@ -97,7 +97,7 @@ async function activityStatusCount(page: Page, label: "PRs" | "issues"): Promise
   const item = page
     .getByRole("contentinfo")
     .locator(".status-item")
-    .filter({ hasText: new RegExp(`^\\d+ ${label}$`) });
+    .filter({ hasText: new RegExp(`^\\d+ ${label}?$`) });
   await expect(item).toBeVisible();
   const text = await item.textContent();
   const count = Number.parseInt(text ?? "", 10);
@@ -434,15 +434,15 @@ test.describe("workspace session activity across item surfaces", () => {
       await selectActivityViewItem(page, /^Bots/);
       await expect(botPullRow).toHaveCount(0);
       await expect(botIssueRow).toHaveCount(0);
-      await expect(page.getByRole("contentinfo").locator(".status-item").filter({ hasText: /PRs$/ })).toHaveText(
-        `${pullCountBefore - 1} PRs`,
+      await expect(page.getByRole("contentinfo").locator(".status-item").filter({ hasText: /PRs?$/ })).toHaveText(
+        `${pullCountBefore - 1} ${pullCountBefore === 2 ? "PR" : "PRs"}`,
       );
       await expect(
         page
           .getByRole("contentinfo")
           .locator(".status-item")
-          .filter({ hasText: /issues$/ }),
-      ).toHaveText(`${issueCountBefore - 1} issues`);
+          .filter({ hasText: /issues?$/ }),
+      ).toHaveText(`${issueCountBefore - 1} ${issueCountBefore === 2 ? "issue" : "issues"}`);
 
       const botPhoneContext = await browser.newContext({ ...devices["iPhone 13"] });
       try {

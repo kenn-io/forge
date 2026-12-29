@@ -5,6 +5,34 @@ import { mockApi } from "./support/mockApi";
 test.skip(({ browserName }) => browserName === "firefox", "Firefox does not support Playwright mobile emulation");
 test.use({ ...devices["Pixel 5"] });
 
+async function expectTitleActionsOnScreen(page: Page): Promise<void> {
+  await mockApi(page);
+  await page.goto("/pulls/github/acme/widgets/42");
+  await page.locator(".edit-title-btn").click();
+
+  await expect(page.locator(".title-edit-save")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".title-edit-cancel")).toBeInViewport({ ratio: 1 });
+}
+
+test("phone PR title editor keeps both actions on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expectTitleActionsOnScreen(page);
+});
+
+test.describe("narrow desktop window", () => {
+  test.use({
+    viewport: { width: 700, height: 800 },
+    userAgent: devices["Desktop Chrome"].userAgent,
+    deviceScaleFactor: 1,
+    isMobile: false,
+    hasTouch: false,
+  });
+
+  test("PR title editor keeps both actions on screen", async ({ page }) => {
+    await expectTitleActionsOnScreen(page);
+  });
+});
+
 test("phone PR detail renders the primary actions as one kit action grid", async ({ page }, testInfo) => {
   await mockApi(page);
 
@@ -106,8 +134,9 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   await expect(rows.nth(1)).toBeVisible();
 
   // Tab from the search field reaches the Filters toggle, the shell menu, the
-  // labelled scroll region, the first row, then the second row: the row's
-  // hover-only star control must not take a tab stop of its own.
+  // Pin filter control, the labelled scroll region, the first row, then the
+  // second row: the row's hover-only star control must not take a tab stop of
+  // its own.
   const wrapper = page.locator(".mobile-triage-search-bar__search .kit-text-input");
   const restingBorder = await wrapper.evaluate((el) => getComputedStyle(el).borderTopColor);
 
@@ -125,6 +154,8 @@ test("phone PR list keyboard focus moves row to row and the search field shows o
   await expect(page.getByRole("button", { name: "Filter", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Menu" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Pin filter" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("region", { name: "Focus list" })).toBeFocused();
   await page.keyboard.press("Tab");

@@ -205,7 +205,7 @@ func TestNormalizeCIChecksMatchesPersistedDBBehavior(t *testing.T) {
 				UpdatedAt: ghTimestamp(newer),
 			},
 		},
-	})
+	}, nil)
 
 	require.Len(t, checks, 3)
 	assert.Equal("build", checks[0].Name)
@@ -239,7 +239,7 @@ func TestPullRequestAuthorAccountType(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, fromGraphQL.AuthorAccountType)
 			if tc.input == "Bot" {
-				assert.Equal(t, "automation", fromGraphQL.Author)
+				assert.Equal(t, "automation[bot]", fromGraphQL.Author)
 			}
 		})
 	}

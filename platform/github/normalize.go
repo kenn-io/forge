@@ -3,7 +3,6 @@ package github
 import (
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"slices"
@@ -34,7 +33,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		Number:             ghPR.GetNumber(),
 		URL:                ghPR.GetHTMLURL(),
 		Title:              ghPR.GetTitle(),
-		Author:             loginOrEmpty(ghPR.GetUser()),
+		Author:             ActorLogin(ghPR.GetUser()),
 		AuthorAccountType:  pullAuthorAccountType(ghPR.GetUser().GetType()),
 		AuthorAssociation:  ghPR.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		AuthorDisplayName:  nameOrEmpty(ghPR.GetUser()),
@@ -51,7 +50,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		CommentCount:       ghPR.GetComments(),
 		MergeableState:     ghPR.GetMergeableState(),
 		AutoMergeEnabled:   ghPR.AutoMerge != nil,
-		AutoMergeEnabledBy: loginOrEmpty(ghPR.AutoMerge.GetEnabledBy()),
+		AutoMergeEnabledBy: ActorLogin(ghPR.AutoMerge.GetEnabledBy()),
 	}
 	if ghPR.GetMerged() {
 		mr.State = "merged"
@@ -67,7 +66,7 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 		t := ghPR.MergedAt.Time
 		mr.MergedAt = &t
 	}
-	mr.MergedBy = loginOrEmpty(ghPR.GetMergedBy())
+	mr.MergedBy = ActorLogin(ghPR.GetMergedBy())
 	if ghPR.ClosedAt != nil {
 		t := ghPR.ClosedAt.Time
 		mr.ClosedAt = &t
@@ -86,13 +85,17 @@ func NormalizePullRequest(repo platform.RepoRef, ghPR *gh.PullRequest) (platform
 	mr.Labels = normalizeLabels(repo, ghPR.Labels)
 	mr.Assignees = normalizeUserLogins(ghPR.Assignees)
 	mr.RequestedReviewers = normalizeUserLogins(ghPR.RequestedReviewers)
+	if ghPR.RequestedTeams != nil {
+		mr.RequestedTeams = make([]string, 0, len(ghPR.RequestedTeams))
+		for _, team := range ghPR.RequestedTeams {
+			mr.RequestedTeams = append(mr.RequestedTeams, team.GetSlug())
+		}
+	}
 	return mr, nil
 }
 
 // normalizeUserLogins preserves the distinction between a provider
 // response without the field (nil, unknown) and an explicit empty list.
-// GitHub team review requests are intentionally not represented here;
-// only user logins are tracked.
 func normalizeUserLogins(users []*gh.User) []string {
 	if users == nil {
 		return nil
@@ -126,7 +129,7 @@ func NormalizeIssue(repo platform.RepoRef, ghIssue *gh.Issue) (platform.Issue, e
 		Number:             ghIssue.GetNumber(),
 		URL:                ghIssue.GetHTMLURL(),
 		Title:              ghIssue.GetTitle(),
-		Author:             loginOrEmpty(ghIssue.GetUser()),
+		Author:             ActorLogin(ghIssue.GetUser()),
 		AuthorAssociation:  ghIssue.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		State:              ghIssue.GetState(),
 		Body:               ghIssue.GetBody(),
@@ -167,14 +170,20 @@ func NormalizeReviewEvent(
 	mrNumber int,
 	r *gh.PullRequestReview,
 ) platform.MergeRequestEvent {
+	// GraphQL can report a review without its numeric ID. The node ID keeps
+	// such reviews apart until a read that has the number renames the key.
+	dedupeKey := fmt.Sprintf("review-%d", r.GetID())
+	if r.GetID() == 0 && r.GetNodeID() != "" {
+		dedupeKey = "review-" + r.GetNodeID()
+	}
 	event := platform.MergeRequestEvent{
 		Repo:               repo,
 		PlatformID:         r.GetID(),
 		PlatformExternalID: r.GetNodeID(),
 		MergeRequestNumber: mrNumber,
 		EventType:          "review",
-		DedupeKey:          fmt.Sprintf("review-%d", r.GetID()),
-		Author:             loginOrEmpty(r.GetUser()),
+		DedupeKey:          dedupeKey,
+		Author:             ActorLogin(r.GetUser()),
 		AuthorAssociation:  r.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               r.GetBody(),
 		Summary:            r.GetState(),
@@ -199,7 +208,7 @@ func NormalizeReviewCommentEvent(
 		MergeRequestNumber: mrNumber,
 		EventType:          "review_comment",
 		DedupeKey:          fmt.Sprintf("review_comment:%d", c.GetID()),
-		Author:             loginOrEmpty(c.GetUser()),
+		Author:             ActorLogin(c.GetUser()),
 		AuthorAssociation:  c.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               c.GetBody(),
 		DirectURL:          c.GetHTMLURL(),
@@ -216,7 +225,9 @@ type commitEventMetadata struct {
 }
 
 func commitIdentity(user *gh.User, signature *gh.CommitAuthor) string {
-	if login := loginOrEmpty(user); login != "" {
+	// GraphQL reports only the Git signature of a bot's commit. Copilot commits
+	// under the name "Copilot", so the login stays as REST wrote it.
+	if login := user.GetLogin(); login != "" {
 		return login
 	}
 	if signature != nil {
@@ -246,11 +257,11 @@ func NormalizeCommitEvent(
 	author := commitIdentity(c.GetAuthor(), authorSignature)
 	actor := commitIdentity(c.GetCommitter(), committerSignature)
 	actorType := ""
-	if loginOrEmpty(c.GetCommitter()) != "" {
+	if c.GetCommitter().GetLogin() != "" {
 		actorType = c.GetCommitter().GetType()
 	} else if actor == "" {
 		actor = author
-		if loginOrEmpty(c.GetAuthor()) != "" {
+		if c.GetAuthor().GetLogin() != "" {
 			actorType = c.GetAuthor().GetType()
 		}
 	}
@@ -264,8 +275,7 @@ func NormalizeCommitEvent(
 		Summary:            sha,
 	}
 	if author != "" {
-		metadata, _ := json.Marshal(commitEventMetadata{CommitAuthor: author})
-		event.MetadataJSON = string(metadata)
+		event.MetadataJSON = platform.EventMetadataJSON(commitEventMetadata{CommitAuthor: author})
 	}
 	event.MetadataJSON = WithActorAccountType(event.MetadataJSON, actorType)
 	if commit != nil {
@@ -284,7 +294,7 @@ func NormalizeForcePushEvent(
 	mrNumber int,
 	fp ForcePushEvent,
 ) platform.MergeRequestEvent {
-	metadata, _ := json.Marshal(forcePushMetadata{
+	metadata := platform.EventMetadataJSON(forcePushMetadata{
 		BeforeSHA: fp.BeforeSHA,
 		AfterSHA:  fp.AfterSHA,
 		Ref:       fp.Ref,
@@ -296,7 +306,7 @@ func NormalizeForcePushEvent(
 		EventType:          "force_push",
 		Author:             fp.Actor,
 		Summary:            shortSHA(fp.BeforeSHA) + " -> " + shortSHA(fp.AfterSHA),
-		MetadataJSON:       string(metadata),
+		MetadataJSON:       metadata,
 		CreatedAt:          fp.CreatedAt,
 		DedupeKey:          fmt.Sprintf("force-push-%s-%s", fp.BeforeSHA, fp.AfterSHA),
 	}
@@ -309,7 +319,7 @@ func NormalizeTimelineEvent(
 ) *platform.MergeRequestEvent {
 	switch event.EventType {
 	case "comment_deleted":
-		metadata, _ := json.Marshal(commentDeletedMetadata{
+		metadata := platform.EventMetadataJSON(commentDeletedMetadata{
 			DeletedCommentAuthor: event.DeletedCommentAuthor,
 		})
 		return &platform.MergeRequestEvent{
@@ -318,7 +328,7 @@ func NormalizeTimelineEvent(
 			EventType:          "comment_deleted",
 			Author:             event.Actor,
 			Summary:            deletedCommentSummary(event.DeletedCommentAuthor),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
@@ -336,29 +346,18 @@ func NormalizeTimelineEvent(
 		}
 		return &normalized
 	case "cross_referenced":
-		metadata, _ := json.Marshal(crossReferenceMetadata{
-			SourceType:        event.SourceType,
-			SourceOwner:       event.SourceOwner,
-			SourceRepo:        event.SourceRepo,
-			SourceRepoID:      event.SourceRepoID,
-			SourceNumber:      event.SourceNumber,
-			SourceTitle:       event.SourceTitle,
-			SourceURL:         event.SourceURL,
-			IsCrossRepository: event.IsCrossRepository,
-			WillCloseTarget:   event.WillCloseTarget,
-		})
 		return &platform.MergeRequestEvent{
 			Repo:               repo,
 			MergeRequestNumber: mrNumber,
 			EventType:          "cross_referenced",
 			Author:             event.Actor,
 			Summary:            fmt.Sprintf("Referenced from %s/%s#%d", event.SourceOwner, event.SourceRepo, event.SourceNumber),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       CrossReferenceMetadataJSON(event),
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "renamed_title":
-		metadata, _ := json.Marshal(renamedTitleMetadata{
+		metadata := platform.EventMetadataJSON(renamedTitleMetadata{
 			PreviousTitle: event.PreviousTitle,
 			CurrentTitle:  event.CurrentTitle,
 		})
@@ -368,12 +367,12 @@ func NormalizeTimelineEvent(
 			EventType:          "renamed_title",
 			Author:             event.Actor,
 			Summary:            fmt.Sprintf("%q -> %q", event.PreviousTitle, event.CurrentTitle),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "base_ref_changed":
-		metadata, _ := json.Marshal(baseRefChangedMetadata{
+		metadata := platform.EventMetadataJSON(baseRefChangedMetadata{
 			PreviousRefName: event.PreviousRefName,
 			CurrentRefName:  event.CurrentRefName,
 		})
@@ -383,12 +382,12 @@ func NormalizeTimelineEvent(
 			EventType:          "base_ref_changed",
 			Author:             event.Actor,
 			Summary:            event.PreviousRefName + " -> " + event.CurrentRefName,
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "assigned", "unassigned":
-		metadata, _ := json.Marshal(assignmentMetadata{
+		metadata := platform.EventMetadataJSON(assignmentMetadata{
 			Assignee: event.Assignee,
 		})
 		return &platform.MergeRequestEvent{
@@ -397,7 +396,7 @@ func NormalizeTimelineEvent(
 			EventType:          event.EventType,
 			Author:             event.Actor,
 			Summary:            assignmentSummary(event.EventType, event.Actor, event.Assignee),
-			MetadataJSON:       WithActorAccountType(string(metadata), event.ActorAccountType),
+			MetadataJSON:       WithActorAccountType(metadata, event.ActorAccountType),
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
@@ -439,7 +438,7 @@ func NormalizeIssueTimelineEvent(
 ) *platform.IssueEvent {
 	switch event.EventType {
 	case "assigned", "unassigned":
-		metadata, _ := json.Marshal(assignmentMetadata{
+		metadata := platform.EventMetadataJSON(assignmentMetadata{
 			Assignee: event.Assignee,
 		})
 		return &platform.IssueEvent{
@@ -448,29 +447,18 @@ func NormalizeIssueTimelineEvent(
 			EventType:    event.EventType,
 			Author:       event.Actor,
 			Summary:      assignmentSummary(event.EventType, event.Actor, event.Assignee),
-			MetadataJSON: string(metadata),
+			MetadataJSON: metadata,
 			CreatedAt:    event.CreatedAt,
 			DedupeKey:    timelineDedupeKey(event),
 		}
 	case "cross_referenced":
-		metadata, _ := json.Marshal(crossReferenceMetadata{
-			SourceType:        event.SourceType,
-			SourceOwner:       event.SourceOwner,
-			SourceRepo:        event.SourceRepo,
-			SourceRepoID:      event.SourceRepoID,
-			SourceNumber:      event.SourceNumber,
-			SourceTitle:       event.SourceTitle,
-			SourceURL:         event.SourceURL,
-			IsCrossRepository: event.IsCrossRepository,
-			WillCloseTarget:   event.WillCloseTarget,
-		})
 		return &platform.IssueEvent{
 			Repo:         repo,
 			IssueNumber:  issueNumber,
 			EventType:    "cross_referenced",
 			Author:       event.Actor,
 			Summary:      fmt.Sprintf("Referenced from %s/%s#%d", event.SourceOwner, event.SourceRepo, event.SourceNumber),
-			MetadataJSON: string(metadata),
+			MetadataJSON: CrossReferenceMetadataJSON(event),
 			CreatedAt:    event.CreatedAt,
 			DedupeKey:    timelineDedupeKey(event),
 		}
@@ -510,12 +498,16 @@ func NormalizeIssueCommentEvent(
 	}
 }
 
+// NormalizeCIChecks lists the current result of each check. Workflows can share
+// a job name, so workflowRuns tells their jobs apart. A check whose workflow run
+// is not listed counts as the same check as others of its app and name.
 func NormalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	combined *gh.CombinedStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
-	return normalizeCIChecks(repo, runs, combinedStatuses(combined))
+	return normalizeCIChecks(repo, runs, combinedStatuses(combined), workflowRuns)
 }
 
 func DeriveOverallCIStatus(checks []platform.CICheck, combined *gh.CombinedStatus) string {
@@ -546,6 +538,20 @@ type forcePushMetadata struct {
 
 type commentDeletedMetadata struct {
 	DeletedCommentAuthor string `json:"deleted_comment_author"`
+}
+
+func CrossReferenceMetadataJSON(event PullRequestTimelineEvent) string {
+	return platform.EventMetadataJSON(crossReferenceMetadata{
+		SourceType:        event.SourceType,
+		SourceOwner:       event.SourceOwner,
+		SourceRepo:        event.SourceRepo,
+		SourceRepoID:      event.SourceRepoID,
+		SourceNumber:      event.SourceNumber,
+		SourceTitle:       event.SourceTitle,
+		SourceURL:         event.SourceURL,
+		IsCrossRepository: event.IsCrossRepository,
+		WillCloseTarget:   event.WillCloseTarget,
+	})
 }
 
 type crossReferenceMetadata struct {
@@ -610,7 +616,12 @@ func normalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
 	statuses []*gh.RepoStatus,
+	workflowRuns []*gh.WorkflowRun,
 ) []platform.CICheck {
+	triggers := make(map[int64]workflowTrigger, len(workflowRuns))
+	for _, run := range workflowRuns {
+		triggers[run.GetCheckSuiteID()] = triggerOf(run)
+	}
 	candidates := make([]ciCheckCandidate, 0, len(runs)+len(statuses))
 	for _, r := range runs {
 		candidates = append(candidates, ciCheckCandidate{
@@ -618,7 +629,7 @@ func normalizeCIChecks(
 				Repo:       repo,
 				PlatformID: r.GetID(),
 				Name:       r.GetName(),
-				Status:     r.GetStatus(),
+				Status:     statusWithVerdict(r.GetStatus(), r.GetConclusion()),
 				Conclusion: r.GetConclusion(),
 				URL:        r.GetHTMLURL(),
 				App:        appName(r),
@@ -627,7 +638,7 @@ func normalizeCIChecks(
 					timestampTime(r.CompletedAt),
 				),
 			},
-			key:   checkRunDedupeKey(r),
+			key:   checkRunDedupeKey(r, triggers[r.GetCheckSuite().GetID()]),
 			suite: r.GetCheckSuite().GetID(),
 			at:    checkRunRecency(r),
 			id:    r.GetID(),
@@ -719,7 +730,7 @@ func normalizeIssueCommentBase(repo platform.RepoRef, c *gh.IssueComment) platfo
 		PlatformID:         c.GetID(),
 		PlatformExternalID: c.GetNodeID(),
 		EventType:          "issue_comment",
-		Author:             loginOrEmpty(c.GetUser()),
+		Author:             ActorLogin(c.GetUser()),
 		AuthorAssociation:  c.AuthorAssociation, //nolint:staticcheck // Removed from Events payloads only; this data comes from REST detail or GraphQL.
 		Body:               c.GetBody(),
 		DirectURL:          c.GetHTMLURL(),
@@ -842,12 +853,12 @@ func checkRunRecency(r *gh.CheckRun) time.Time {
 	return timestampTime(r.CompletedAt)
 }
 
-func checkRunDedupeKey(r *gh.CheckRun) string {
+func checkRunDedupeKey(r *gh.CheckRun, trigger workflowTrigger) string {
 	name := r.GetName()
 	if name == "" {
 		return ""
 	}
-	return "check-run\x00" + appName(r) + "\x00" + name
+	return fmt.Sprintf("check-run\x00%s\x00%s\x00%d\x00%s", appName(r), name, trigger.workflowID, trigger.event)
 }
 
 func repoStatusDedupeKey(s *gh.RepoStatus) string {
@@ -878,6 +889,15 @@ func timePtr(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// statusWithVerdict reports a completed check or run that has no conclusion as
+// still running, because nothing says yet whether it passed.
+func statusWithVerdict(status, conclusion string) string {
+	if status == "completed" && conclusion == "" {
+		return "in_progress"
+	}
+	return status
 }
 
 func repoStatusCheckState(s *gh.RepoStatus) string {
@@ -945,9 +965,18 @@ func appName(r *gh.CheckRun) string {
 	return ""
 }
 
-func loginOrEmpty(u *gh.User) string {
-	if u == nil {
-		return ""
+// ActorLogin returns the login Forge stores for a REST author or actor. REST
+// names both Copilot apps "Copilot" on some records and gives their "[bot]"
+// login on others, so the user ID decides which app it is. Do not use it for
+// assignees or requested reviewers, which Forge sends back to GitHub.
+func ActorLogin(u *gh.User) string {
+	if u.GetLogin() == "Copilot" && u.GetType() == "Bot" {
+		switch u.GetID() {
+		case 198982749:
+			return "copilot-swe-agent[bot]"
+		case 175728472:
+			return "copilot-pull-request-reviewer[bot]"
+		}
 	}
 	return u.GetLogin()
 }
@@ -957,7 +986,7 @@ func nameOrEmpty(u *gh.User) string {
 		return ""
 	}
 	if u.GetType() == "Bot" {
-		return u.GetLogin()
+		return ActorLogin(u)
 	}
 	return sanitizeDisplayName(u.GetName())
 }

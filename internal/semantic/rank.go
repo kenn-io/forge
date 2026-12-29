@@ -53,15 +53,12 @@ func Rank[T any](
 	return out, nil
 }
 
-// ModelMissing reports whether the last request found the local model
-// missing. A nil index reports false.
-func (x *Indexer) ModelMissing() bool {
-	return x != nil && x.encoder.missing.Load()
-}
-
-// ClearModelMissing records that the local model was put back in place.
-func (x *Indexer) ClearModelMissing() {
-	x.encoder.missing.Store(false)
+// ModelError reports the last local model failure, or nil if none is known.
+func (x *Indexer) ModelError() error {
+	if x == nil {
+		return nil
+	}
+	return x.encoder.modelError()
 }
 
 type itemScore struct {
@@ -79,6 +76,9 @@ func (x *Indexer) rank(ctx context.Context, text string, keys []string) ([]itemS
 	if err != nil {
 		return nil, fmt.Errorf("semantic: encode items: %w", err)
 	}
+	// Only readers of the sidecar delay a model switch, not network requests.
+	x.rowsMu.RLock()
+	defer x.rowsMu.RUnlock()
 	built, err := x.store.BuildFilteredQuery(ctx, x.db, x.encoder.key, vec, sqlitevec.FilteredQuery{
 		ResultLimit: len(keys), GroupColumn: "item_key",
 		SourcePredicate: sqlquery.Predicate{

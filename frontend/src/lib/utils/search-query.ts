@@ -1,6 +1,7 @@
 // Free-text list search, mirroring internal/db/search_query.go so client-side
 // filters (workspaces, worklists) and server-side filters (pulls, issues,
 // activity) read a query the same way.
+import { foldText } from "@kenn-io/kit-ui";
 import { canonicalProvider, providerDefaultHost } from "../api/provider-routes.js";
 
 export interface SearchTeam {
@@ -90,7 +91,7 @@ function parseSearchTeam(text: string): SearchTeam | null {
 
 // Splits on unquoted whitespace. A quote opens a phrase only at the start of a
 // token (after an optional "!"), so apostrophes inside words stay literal.
-function searchTokens(search: string): SearchToken[] {
+export function tokenizeSearchQuery(search: string): { tokens: SearchToken[]; unclosedQuote: boolean } {
   const tokens: SearchToken[] = [];
   let text = "";
   let quoted = false;
@@ -124,8 +125,9 @@ function searchTokens(search: string): SearchToken[] {
     }
     offset += ch.length;
   }
+  const unclosedQuote = quote !== "";
   flush(offset);
-  return tokens;
+  return { tokens, unclosedQuote };
 }
 
 interface AnalyzedSearchQuery {
@@ -142,7 +144,7 @@ function analyzeSearchQuery(search: string): AnalyzedSearchQuery {
   const query: SearchQuery = { include: [], exclude: [], includeTeams: [], excludeTeams: [] };
   const highlights: SearchQueryHighlight[] = [];
   let negateNext = false;
-  for (const tok of searchTokens(search)) {
+  for (const tok of tokenizeSearchQuery(search).tokens) {
     if (!tok.quoted && tok.text === "NOT" && !tok.bang) {
       highlights.push({ start: tok.start, end: tok.end, kind: "operator" });
       negateNext = true;
@@ -221,8 +223,11 @@ export function matchesSearchQuery(
   fields: ReadonlyArray<string | null | undefined>,
   teamMatch?: SearchTeamMatchContext,
 ): boolean {
-  const lowered = fields.map((field) => field?.toLowerCase() ?? "");
-  const contains = (term: string) => lowered.some((field) => field.includes(term));
+  const folded = fields.map((field) => foldText(field ?? ""));
+  const contains = (term: string) => {
+    const needle = foldText(term);
+    return folded.some((field) => field.includes(needle));
+  };
   if (!query.include.every(contains) || query.exclude.some(contains)) return false;
   if (!teamMatch) return query.includeTeams.length === 0;
   return (

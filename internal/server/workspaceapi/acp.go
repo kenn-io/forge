@@ -165,7 +165,10 @@ func serveACP(w http.ResponseWriter, r *http.Request, agent workspaceChat) {
 				// Older transcript pages go only to the client that asked.
 				data, err := agent.History(command.BeforeID, command.Limit)
 				if err != nil {
-					data, _ = json.Marshal(acpCommandError{Message: err.Error(), Command: command.Type})
+					data, err = json.Marshal(acpCommandError{Message: err.Error(), Command: command.Type})
+					if err != nil {
+						return
+					}
 				}
 				if conn.Write(ctx, websocket.MessageText, acpToolSummaries(acpMediaPreviews(data))) != nil {
 					return
@@ -173,7 +176,10 @@ func serveACP(w http.ResponseWriter, r *http.Request, agent workspaceChat) {
 			case "toolDetails":
 				data, err := acpToolDetails(agent, command)
 				if err != nil {
-					data, _ = json.Marshal(acpCommandError{Message: err.Error(), Command: command.Type, ID: command.ID})
+					data, err = json.Marshal(acpCommandError{Message: err.Error(), Command: command.Type, ID: command.ID})
+					if err != nil {
+						return
+					}
 				}
 				if conn.Write(ctx, websocket.MessageText, data) != nil {
 					return

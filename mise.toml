@@ -3,10 +3,9 @@ air = "1.67.4"
 bun = "latest"
 "github:F1bonacc1/process-compose" = "latest"
 glab = "1.128.0"
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 node = "26.13.0"
 "npm:vite-plus" = "1.8.0"
-prek = "0.5.9"
 
 [tasks.dev-stack]
 description = "Run backend and frontend dev servers with process-compose"
@@ -14,7 +13,12 @@ run = "process-compose -f process-compose.yml up"
 
 [tasks.dev-compose]
 description = "Run docker compose with host gh auth token injection"
-run = 'KENN_FORGE_GITHUB_TOKEN="$(gh auth token)" docker compose up'
+run = '''
+dev_user="$(id -u):$(id -g)"
+# Rootless Docker maps root in the container to this account.
+if docker info 2>/dev/null | grep -qx ' *rootless'; then dev_user=0:0; fi
+KENN_FORGE_DEV_USER="$dev_user" KENN_FORGE_GITHUB_TOKEN="$(gh auth token)" docker compose up
+'''
 
 [tasks.dev-compose-logs]
 description = "Show docker compose logs"

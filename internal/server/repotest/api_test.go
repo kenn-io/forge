@@ -557,11 +557,11 @@ func TestAPIListRepoSummariesIncludesSyncedReleaseTimeline(t *testing.T) {
 	mock := &serverfake.MockGH{
 		ListReleasesFn: func(
 			_ context.Context, owner, repo string, perPage int,
-		) ([]*gh.RepositoryRelease, error) {
+		) ([]*gh.RepositoryRelease, bool, error) {
 			assert.Equal("acme", owner)
 			assert.Equal("widgets", repo)
 			assert.Equal(10, perPage)
-			return releases, nil
+			return releases, false, nil
 		},
 	}
 	repos := []ghclient.RepoRef{{
@@ -634,11 +634,11 @@ func TestAPIListRepoSummariesUsesTagsWhenNoReleases(t *testing.T) {
 	mock := &serverfake.MockGH{
 		ListReleasesFn: func(
 			_ context.Context, owner, repo string, perPage int,
-		) ([]*gh.RepositoryRelease, error) {
+		) ([]*gh.RepositoryRelease, bool, error) {
 			assert.Equal("acme", owner)
 			assert.Equal("tagged", repo)
 			assert.Equal(10, perPage)
-			return nil, nil
+			return nil, false, nil
 		},
 		ListTagsFn: func(
 			_ context.Context, owner, repo string, perPage int,
@@ -691,7 +691,7 @@ func TestAPIListRepoSummariesUsesTagsWhenNoReleases(t *testing.T) {
 	assert.Empty(tagged.CommitTimeline)
 }
 
-func TestAPIListRepoSummariesClearsStaleOverviewWhenTagFallbackFails(t *testing.T) {
+func TestAPIListRepoSummariesKeepsOverviewWhenTagReadFails(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
 	assert := assert.New(t)
@@ -731,11 +731,11 @@ func TestAPIListRepoSummariesClearsStaleOverviewWhenTagFallbackFails(t *testing.
 	mock := &serverfake.MockGH{
 		ListReleasesFn: func(
 			_ context.Context, owner, repo string, perPage int,
-		) ([]*gh.RepositoryRelease, error) {
+		) ([]*gh.RepositoryRelease, bool, error) {
 			assert.Equal("acme", owner)
 			assert.Equal("tagless", repo)
 			assert.Equal(10, perPage)
-			return []*gh.RepositoryRelease{}, nil
+			return []*gh.RepositoryRelease{}, false, nil
 		},
 		ListTagsFn: func(
 			_ context.Context, owner, repo string, perPage int,
@@ -773,11 +773,13 @@ func TestAPIListRepoSummariesClearsStaleOverviewWhenTagFallbackFails(t *testing.
 
 	assert.Equal("acme", tagless.Owner)
 	assert.Equal("tagless", tagless.Name)
-	assert.Nil(tagless.LatestRelease)
-	assert.Empty(tagless.Releases)
-	assert.Nil(tagless.CommitsSinceRelease)
-	assert.Empty(tagless.CommitTimeline)
-	assert.Nil(tagless.TimelineUpdatedAt)
+	require.NotNil(tagless.LatestRelease)
+	require.NotNil(tagless.CommitsSinceRelease)
+	assert.Equal("v1.0.0", tagless.LatestRelease.TagName)
+	assert.Len(tagless.Releases, 1)
+	assert.Equal(int64(commitsSince), *tagless.CommitsSinceRelease)
+	assert.Len(tagless.CommitTimeline, 1)
+	assert.Equal("2026-03-02T12:00:00Z", *tagless.TimelineUpdatedAt)
 }
 
 func TestAPITriggerSyncIgnoresRequestCancellation(t *testing.T) {
@@ -2587,6 +2589,7 @@ func TestAPIGitealikeMutationsPersistThroughServer(t *testing.T) {
 	require.NoError(err)
 	require.Equal(http.StatusCreated, issueCommentResp.StatusCode)
 	issueEight := requireIssue(t, database, repo.ID, 8)
+	assert.Equal(1, issueEight.CommentCount)
 	issueEvents, err := database.ListIssueEvents(ctx, issueEight.ID)
 	require.NoError(err)
 	require.Len(issueEvents, 1)

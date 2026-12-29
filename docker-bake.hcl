@@ -35,3 +35,59 @@ target "gitlab-fixture" {
   }
   tags = ["${GITLAB_FIXTURE_IMAGE}"]
 }
+
+# Bake validates variables for every target, including unrelated GitLab
+# fixtures. The release pipeline must validate its inputs before building.
+variable "VERSION" {
+  default = "dev"
+}
+
+variable "OCI_VERSION" {
+  default = trimprefix(VERSION, "v")
+}
+
+variable "COMMIT" {
+  default = "unknown"
+}
+
+variable "REVISION" {
+  default = COMMIT
+}
+
+variable "BUILD_DATE" {
+  default = ""
+}
+
+variable "OCI_OUTPUT_DIR" {
+  default = "./dist"
+}
+
+target "image" {
+  # COMMIT may be abbreviated. Use the full revision for both the binary and image.
+  args = {
+    VERSION    = VERSION
+    REVISION   = REVISION
+    BUILD_DATE = BUILD_DATE
+  }
+  # The release check needs these labels in Bake's plan, before Dockerfile LABELs apply.
+  labels = {
+    "org.opencontainers.image.created"  = BUILD_DATE
+    "org.opencontainers.image.licenses" = "MIT"
+    "org.opencontainers.image.revision" = REVISION
+    "org.opencontainers.image.source"   = "https://github.com/kenn-io/forge"
+    "org.opencontainers.image.version"  = OCI_VERSION
+  }
+}
+
+target "oci" {
+  name     = "oci-${arch}"
+  inherits = ["image"]
+  matrix = {
+    arch = ["amd64", "arm64"]
+  }
+  platforms = ["linux/${arch}"]
+  output = [{
+    type = "oci"
+    dest = "${OCI_OUTPUT_DIR}/${arch}.oci.tar"
+  }]
+}

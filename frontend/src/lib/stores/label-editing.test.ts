@@ -99,15 +99,15 @@ function membershipFixture(kind: "pull" | "issue") {
     events: [],
   });
   const get = vi.fn<() => Promise<unknown>>(async () => ({ data: data() }));
-  const put = vi.fn<() => Promise<unknown>>();
+  const patch = vi.fn<() => Promise<unknown>>();
   const post = vi.fn<() => Promise<unknown>>();
-  const client = { GET: get, PUT: put, POST: post, DELETE: vi.fn() };
+  const client = { GET: get, PATCH: patch, POST: post, DELETE: vi.fn() };
   const pull = kind === "pull" ? createDetailStore({ client }) : undefined;
   const issue = kind === "issue" ? createIssuesStore({ client }) : undefined;
   return {
     data,
     get,
-    put,
+    patch,
     post,
     load: (number = 1) =>
       pull
@@ -150,7 +150,7 @@ describe("label editing stores", () => {
       events: [],
     };
     const staleRead = Promise.withResolvers<{ data: typeof initial }>();
-    const put = Promise.withResolvers<
+    const patch = Promise.withResolvers<
       | { data: Record<string, unknown> }
       | { error: { code: string; detail: string; title: string; type: string }; response: Response }
     >();
@@ -162,7 +162,7 @@ describe("label editing stores", () => {
     const saved = field === "labels" ? [label("triage")] : ["bob"];
     const client = {
       GET: get,
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       POST: vi.fn(),
       DELETE: vi.fn(),
     };
@@ -192,14 +192,19 @@ describe("label editing stores", () => {
       if (field === "labels") issue.setIssueLabels("octo", "repo", 1, [label("triage")], callbacks);
       else issue.setIssueAssignees("octo", "repo", 1, ["bob"], callbacks);
     }
-    await vi.waitFor(() => expect(client.PUT).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(client.PATCH).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ body: { add: [field === "labels" ? "triage" : "bob"], remove: [] } }),
+      ),
+    );
     const providerValue = field === "labels" ? [label("provider")] : ["provider"];
     if (outcome === "rejected") {
       const refreshedItem = { ...initialItem, [field]: providerValue };
       staleRead.resolve({ data: { ...initial, merge_request: refreshedItem, issue: refreshedItem } });
       await refreshing;
       expect(values()).toEqual(saved);
-      put.resolve({
+      patch.resolve({
         error: {
           code: "validationError",
           detail: "membership rejected",
@@ -209,7 +214,7 @@ describe("label editing stores", () => {
         response: new Response(null, { status: 400 }),
       });
     } else {
-      put.resolve({ data: { [field === "requested_reviewers" ? "reviewers" : field]: saved } });
+      patch.resolve({ data: { [field === "requested_reviewers" ? "reviewers" : field]: saved } });
     }
     await settled.promise;
     expect(values()).toEqual(outcome === "rejected" ? providerValue : saved);
@@ -231,16 +236,16 @@ describe("label editing stores", () => {
     async (kind) => {
       const fixture = membershipFixture(kind);
       await fixture.load();
-      const put = Promise.withResolvers<unknown>();
-      fixture.put.mockReturnValueOnce(put.promise);
+      const patch = Promise.withResolvers<unknown>();
+      fixture.patch.mockReturnValueOnce(patch.promise);
       const saved = Promise.withResolvers<void>();
       fixture.labels({ onSettled: saved.resolve });
-      await vi.waitFor(() => expect(fixture.put).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(fixture.patch).toHaveBeenCalledOnce());
       const read = Promise.withResolvers<unknown>();
       fixture.get.mockReturnValueOnce(read.promise);
       const navigating = fixture.load(2);
       await vi.waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(2));
-      put.resolve({ data: { labels: [label("triage")] } });
+      patch.resolve({ data: { labels: [label("triage")] } });
       await saved.promise;
       read.resolve({ data: fixture.data({ Number: 2 }) });
       await navigating;
@@ -255,12 +260,12 @@ describe("label editing stores", () => {
       await fixture.load();
       const labels = Promise.withResolvers<unknown>();
       const assignees = Promise.withResolvers<unknown>();
-      fixture.put.mockReturnValueOnce(labels.promise).mockReturnValueOnce(assignees.promise);
+      fixture.patch.mockReturnValueOnce(labels.promise).mockReturnValueOnce(assignees.promise);
       const labelsSaved = Promise.withResolvers<void>();
       const assigneesSettled = Promise.withResolvers<void>();
       fixture.labels({ onSettled: labelsSaved.resolve });
       fixture.assignees({ onSettled: assigneesSettled.resolve });
-      await vi.waitFor(() => expect(fixture.put).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(fixture.patch).toHaveBeenCalledTimes(2));
       const read = Promise.withResolvers<unknown>();
       fixture.get.mockReturnValueOnce(read.promise);
       const refreshing = fixture.load();
@@ -285,7 +290,7 @@ describe("label editing stores", () => {
     async (kind) => {
       const fixture = membershipFixture(kind);
       await fixture.load();
-      fixture.put.mockResolvedValueOnce({ data: { labels: [label("triage")] } });
+      fixture.patch.mockResolvedValueOnce({ data: { labels: [label("triage")] } });
       const saved = Promise.withResolvers<void>();
       fixture.labels({ onSettled: saved.resolve });
       await saved.promise;
@@ -293,7 +298,7 @@ describe("label editing stores", () => {
       fixture.get.mockReturnValueOnce(read.promise);
       const refreshing = fixture.load();
       await vi.waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(2));
-      fixture.put.mockResolvedValueOnce({
+      fixture.patch.mockResolvedValueOnce({
         error: {
           code: "conflict",
           detail: "stale membership",
@@ -315,7 +320,7 @@ describe("label editing stores", () => {
   );
 
   it("optimistically projects pull labels and rolls back a failed acknowledged command", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -336,7 +341,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -347,7 +352,7 @@ describe("label editing stores", () => {
     await vi.waitFor(() =>
       expect(store.getDetail()?.merge_request.labels?.map((item) => item.name)).toEqual(["triage"]),
     );
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "labels rejected",
@@ -362,7 +367,7 @@ describe("label editing stores", () => {
   });
 
   it("optimistically projects issue labels and rolls back a failed acknowledged command", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -383,7 +388,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createIssuesStore({ client });
@@ -392,7 +397,7 @@ describe("label editing stores", () => {
 
     store.setIssueLabels("octo", "repo", 2, [label("triage")], { onSettled: settled.resolve });
     await vi.waitFor(() => expect(store.getIssueDetail()?.issue.labels?.map((item) => item.name)).toEqual(["triage"]));
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "labels rejected",
@@ -424,7 +429,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
+      PATCH: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -434,15 +439,15 @@ describe("label editing stores", () => {
     store.setPullLabels("octo", "repo", 1, [label("triage")], { onSettled: settled.resolve });
     await settled.promise;
 
-    expect(client.PUT).toHaveBeenCalledWith(
+    expect(client.PATCH).toHaveBeenCalledWith(
       "/pulls/{provider}/{owner}/{name}/{number}/labels",
-      expect.objectContaining({ body: { labels: ["triage"] } }),
+      expect.objectContaining({ body: { add: ["triage"], remove: ["bug"] } }),
     );
     expect(store.getDetail()?.merge_request.labels?.map((item) => item.name)).toEqual(["triage"]);
   });
 
   it("does not apply stale pull label responses after provider navigation", async () => {
-    const put = deferred<{ data: { labels: Label[] } }>();
+    const patch = deferred<{ data: { labels: Label[] } }>();
     const client = {
       GET: vi.fn(async (_path: string, options?: RouteRequest) => ({
         data: {
@@ -463,7 +468,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(async () => put.promise),
+      PATCH: vi.fn(async () => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -472,7 +477,7 @@ describe("label editing stores", () => {
     const settled = Promise.withResolvers<void>();
     store.setPullLabels("octo", "repo", 1, [label("triage")], { onSettled: settled.resolve });
     await loadDetail(store, "octo", "repo", 1, otherRouteRef);
-    put.resolve({ data: { labels: [label("triage")] } });
+    patch.resolve({ data: { labels: [label("triage")] } });
     await settled.promise;
 
     expect(store.getDetail()?.repo.provider).toBe("gitlab");
@@ -480,7 +485,7 @@ describe("label editing stores", () => {
   });
 
   it("rebases a failed pull label change onto a newer detail read", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -505,7 +510,7 @@ describe("label editing stores", () => {
         };
       }),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -517,7 +522,7 @@ describe("label editing stores", () => {
     await loadDetail(store, "octo", "repo", 1, { ...routeRef, sync: false });
     expect(store.getDetail()?.merge_request.labels?.[0]?.name).toBe("triage");
 
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "labels rejected",
@@ -532,7 +537,7 @@ describe("label editing stores", () => {
   });
 
   it("rebases a pending pull label projection through the public sync launcher", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -552,7 +557,7 @@ describe("label editing stores", () => {
     const client = {
       GET: vi.fn(async () => ({ data: { ...synced, merge_request: { Number: 1, labels: [label("bug")] } } })),
       POST: vi.fn(async () => ({ data: synced })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -570,7 +575,7 @@ describe("label editing stores", () => {
     await expect(syncSettled.promise).resolves.toBe(true);
     expect(store.getDetail()?.merge_request.labels?.[0]?.name).toBe("triage");
 
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "labels rejected",
@@ -608,11 +613,11 @@ describe("label editing stores", () => {
       merge_request: { Number: 1, labels: [label("upstream")] },
       events: [],
     };
-    const put = vi.fn(() => first.promise);
+    const patch = vi.fn(() => first.promise);
     const client = {
       GET: vi.fn(async () => ({ data: { ...synced, merge_request: { Number: 1, labels: [label("bug")] } } })),
       POST: vi.fn(async () => ({ data: synced })),
-      PUT: put,
+      PATCH: patch,
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -634,7 +639,7 @@ describe("label editing stores", () => {
     });
     await Promise.all([firstSettled.promise, secondSettled.promise]);
 
-    expect(put).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledOnce();
     expect(client.POST).toHaveBeenCalledWith(
       "/pulls/{provider}/{owner}/{name}/{number}/sync",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -664,7 +669,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
+      PATCH: vi.fn(async () => ({ data: { labels: [label("triage")] } })),
       DELETE: vi.fn(),
     };
     const store = createIssuesStore({ client });
@@ -674,15 +679,15 @@ describe("label editing stores", () => {
     store.setIssueLabels("octo", "repo", 2, [label("triage")], { onSettled: settled.resolve });
     await settled.promise;
 
-    expect(client.PUT).toHaveBeenCalledWith(
+    expect(client.PATCH).toHaveBeenCalledWith(
       "/issues/{provider}/{owner}/{name}/{number}/labels",
-      expect.objectContaining({ body: { labels: ["triage"] } }),
+      expect.objectContaining({ body: { add: ["triage"], remove: ["bug"] } }),
     );
     expect(store.getIssueDetail()?.issue.labels?.map((item) => item.name)).toEqual(["triage"]);
   });
 
   it("does not apply stale issue label responses after provider navigation", async () => {
-    const put = deferred<{ data: { labels: Label[] } }>();
+    const patch = deferred<{ data: { labels: Label[] } }>();
     const client = {
       GET: vi.fn(async (_path: string, options?: RouteRequest) => ({
         data: {
@@ -704,7 +709,7 @@ describe("label editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(async () => put.promise),
+      PATCH: vi.fn(async () => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createIssuesStore({ client });
@@ -713,7 +718,7 @@ describe("label editing stores", () => {
     const settled = Promise.withResolvers<void>();
     store.setIssueLabels("octo", "repo", 2, [label("triage")], { onSettled: settled.resolve });
     await loadIssueDetail(store, "octo", "repo", 2, otherRouteRef);
-    put.resolve({ data: { labels: [label("triage")] } });
+    patch.resolve({ data: { labels: [label("triage")] } });
     await settled.promise;
 
     expect(store.getIssueDetail()?.repo.provider).toBe("gitlab");
@@ -728,7 +733,7 @@ describe("user assignment editing stores", () => {
       response: Response;
     }>();
     const second = Promise.withResolvers<{ data: { assignees: string[] } }>();
-    const put = vi
+    const patch = vi
       .fn()
       .mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => second.promise);
@@ -749,7 +754,7 @@ describe("user assignment editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: put,
+      PATCH: patch,
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -761,7 +766,7 @@ describe("user assignment editing stores", () => {
     store.setPullAssignees("octo", "repo", 1, ["carol"], { onSettled: secondSettled.resolve });
 
     await vi.waitFor(() => expect(store.getDetail()?.merge_request.assignees).toEqual(["carol"]));
-    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     first.resolve({
       error: {
         code: "validationError",
@@ -772,7 +777,7 @@ describe("user assignment editing stores", () => {
       response: new Response(null, { status: 400 }),
     });
     await firstSettled.promise;
-    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     expect(store.getDetail()?.merge_request.assignees).toEqual(["carol"]);
 
     second.resolve({ data: { assignees: ["carol"] } });
@@ -781,7 +786,7 @@ describe("user assignment editing stores", () => {
   });
 
   it("rolls back pull reviewers when the acknowledged command fails", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -802,7 +807,7 @@ describe("user assignment editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createDetailStore({ client });
@@ -811,7 +816,7 @@ describe("user assignment editing stores", () => {
 
     store.setPullReviewers("octo", "repo", 1, ["bob"], { onSettled: settled.resolve });
     await vi.waitFor(() => expect(store.getDetail()?.merge_request.requested_reviewers).toEqual(["bob"]));
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "reviewers rejected",
@@ -826,7 +831,7 @@ describe("user assignment editing stores", () => {
   });
 
   it("optimistically projects and rolls back issue assignees", async () => {
-    const put = Promise.withResolvers<{
+    const patch = Promise.withResolvers<{
       error: { code: string; detail: string; title: string; type: string };
       response: Response;
     }>();
@@ -852,7 +857,7 @@ describe("user assignment editing stores", () => {
         },
       })),
       POST: vi.fn(async () => ({ data: undefined })),
-      PUT: vi.fn(() => put.promise),
+      PATCH: vi.fn(() => patch.promise),
       DELETE: vi.fn(),
     };
     const store = createIssuesStore({ client });
@@ -861,7 +866,7 @@ describe("user assignment editing stores", () => {
 
     store.setIssueAssignees("octo", "repo", 2, ["bob"], { onSettled: settled.resolve });
     await vi.waitFor(() => expect(store.getIssueDetail()?.issue.assignees).toEqual(["bob"]));
-    put.resolve({
+    patch.resolve({
       error: {
         code: "validationError",
         detail: "assignees rejected",

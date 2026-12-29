@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -363,6 +364,41 @@ repos = [{ provider = "github", platform_host = "github.com", platform_repo_id =
 	require.Equal([]config.RepoPreset{{Name: "Existing", Repos: []config.RepoPresetRepository{{
 		Provider: "github", PlatformHost: "github.com", PlatformRepoID: 1004, RepoPath: "acme/widget",
 	}}}}, srv.cfg.RepoPresets)
+}
+
+func TestHandleUpdateSettingsPersistsAndClearsPinnedFilters(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, cfgPath, _ := setupTestServerWithConfig(t)
+
+	initial := []config.PinnedFilter{{Query: " @acme "}, {Query: "!@dependabot[bot]", Label: " No bots "}}
+	want := []config.PinnedFilter{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}}
+	rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &initial})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var resp spokeapi.SettingsResponse
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, want, resp.PinnedFilters)
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, want, reloaded.PinnedFilters)
+
+	// Invalid update must fail and keep previous pinned filters intact.
+	duplicate := []config.PinnedFilter{{Query: "@acme"}, {Query: "@ACME"}}
+	badRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &duplicate})
+	require.Equal(t, http.StatusBadRequest, badRR.Code, badRR.Body.String())
+	srv.cfgMu.Lock()
+	gotAfterBad := slices.Clone(srv.cfg.PinnedFilters)
+	srv.cfgMu.Unlock()
+	assert.Equal(t, want, gotAfterBad)
+
+	// Clearing pinned filters persists empty list and serializes as [] rather than null.
+	empty := []config.PinnedFilter{}
+	clearRR := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{PinnedFilters: &empty})
+	require.Equal(t, http.StatusOK, clearRR.Code, clearRR.Body.String())
+	assert.Contains(t, clearRR.Body.String(), `"pinned_filters":[]`)
+	reloadedAfterClear, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.Empty(t, reloadedAfterClear.PinnedFilters)
 }
 
 func TestHandleUpdateSettingsPersistsModes(t *testing.T) {
@@ -810,6 +846,69 @@ func TestReplaceGlobReposPreservesExactEntryProvenance(t *testing.T) {
 	assert.Equal("acme/tools", tracked[0].ConfiguredRepoPath)
 }
 
+func TestSettingsMatchGitLabSubgroupsForWildcardEntries(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, _, syncer := setupTestServerWithConfig(t)
+	track := func(kind platform.Kind, routes ...[2]string) []ghclient.RepoRef {
+		var refs []ghclient.RepoRef
+		for i, route := range routes {
+			refs = append(refs, ghclient.RepoRef{
+				Platform: kind, PlatformHost: "code.example.com", Owner: route[0], Name: route[1],
+				RepoPath: route[0] + "/" + route[1], Key: platform.RepositoryIDKey(int64(i + 1)),
+			})
+		}
+		return refs
+	}
+	entry := func(kind platform.Kind, owner, name string) config.Repo {
+		return config.Repo{Platform: string(kind), PlatformHost: "code.example.com", Owner: owner, Name: name}
+	}
+	routes := [][2]string{{"demo", "lib-a"}, {"Demo/Sub", "lib-b"}, {"demo/sub", "app"}, {"demo-other", "lib-c"}}
+	for _, tc := range []struct {
+		name  string
+		kind  platform.Kind
+		entry [2]string
+		other *[2]string
+		count int
+		// kept lists what stays tracked after a refresh that finds nothing.
+		kept []string
+	}{
+		{
+			name: "group", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-*"},
+			count: 2, kept: []string{"demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "subgroup held by another entry", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-*"},
+			other: &[2]string{"demo/sub", "*"},
+			count: 2, kept: []string{"Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "provider without subgroups", kind: platform.KindGitea, entry: [2]string{"demo", "lib-*"},
+			count: 1, kept: []string{"Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+		{
+			name: "named repository stays exact", kind: platform.KindGitLab, entry: [2]string{"demo", "lib-b"},
+			count: 0, kept: []string{"demo/lib-a", "Demo/Sub/lib-b", "demo/sub/app", "demo-other/lib-c"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := entry(tc.kind, tc.entry[0], tc.entry[1])
+			configured := []config.Repo{target}
+			if tc.other != nil {
+				configured = append(configured, entry(tc.kind, tc.other[0], tc.other[1]))
+			}
+			syncer.SetRepos(track(tc.kind, routes...))
+			assert.Equal(t, tc.count, settingsapi.MatchedRepoCount(target, syncer.TrackedRepos()))
+
+			srv.settingsapi.ReplaceGlobRepos(target, nil, configured)
+			var kept []string
+			for _, repo := range syncer.TrackedRepos() {
+				kept = append(kept, repo.RepoPath)
+			}
+			assert.ElementsMatch(t, tc.kept, kept)
+		})
+	}
+}
+
 func trackedRepoArchived(syncer *ghclient.Syncer, owner, name string) bool {
 	for _, repo := range syncer.TrackedRepos() {
 		if strings.EqualFold(repo.Owner, owner) && strings.EqualFold(repo.Name, name) {
@@ -1046,6 +1145,28 @@ base_url = %q
 		assert.Equal(activity.HideNotifications, persisted.Activity.HideNotifications)
 		assert.Equal(activity.HideDefaultBranch, persisted.Activity.HideDefaultBranch)
 		assert.Equal(activity.RollUpCommits, persisted.Activity.RollUpCommits)
+	}
+
+	for _, filters := range [][]config.PinnedFilter{
+		{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}},
+		{},
+	} {
+		pinnedUpdate := filters
+		response := testutil.DoJSON(t, spoke, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{
+			PinnedFilters: &pinnedUpdate,
+		})
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		var settings spokeapi.SettingsResponse
+		require.NoError(json.NewDecoder(response.Body).Decode(&settings))
+		assert.Equal(filters, settings.PinnedFilters)
+
+		persisted, err := config.Load(hubConfigPath)
+		require.NoError(err)
+		if len(filters) == 0 {
+			assert.Empty(persisted.PinnedFilters)
+		} else {
+			assert.Equal(filters, persisted.PinnedFilters)
+		}
 	}
 
 	autoAssign := true
@@ -1465,14 +1586,21 @@ prefer_github_native_stacks = true
 func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	srv, _, path, syncer := setupTestServerWithConfig(t)
+	// Each save rewrites the config file, so the config watcher may be
+	// replacing srv.cfg concurrently.
+	currentActivity := func() config.Activity {
+		srv.cfgMu.Lock()
+		defer srv.cfgMu.Unlock()
+		return srv.cfg.Activity
+	}
 	response := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":180}}`))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	activity := srv.cfg.Activity
+	activity := currentActivity()
 	activity.DefaultBranchRetentionDays = 30
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Activity: &activity})
 	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "branch_retention_days")
-	activity = srv.cfg.Activity
+	activity = currentActivity()
 	activity.HideBots = true
 	activityJSON, err := json.Marshal(activity)
 	require.NoError(t, err)
@@ -1481,20 +1609,24 @@ func TestActivitySavePreservesAndRejectsConflictingRetention(t *testing.T) {
 	delete(activityRequest, "default_branch_retention_days")
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{"activity": activityRequest})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
-	require.True(t, srv.cfg.Activity.HideBots)
+	require.Equal(t, 180, currentActivity().DefaultBranchRetentionDays)
+	require.True(t, currentActivity().HideBots)
 	reloaded, err := config.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, 180, reloaded.Activity.DefaultBranchRetentionDays)
 	retention, _ := syncer.BranchActivityLimits()
 	require.Equal(t, 180*24*time.Hour, retention)
-	srv.cfgPath = filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.Mkdir(srv.cfgPath, 0o755))
+	unwritablePath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.Mkdir(unwritablePath, 0o755))
+	// The config watcher reads cfgPath under configReloadMu.
+	srv.configReloadMu.Lock()
+	srv.cfgPath = unwritablePath
+	srv.configReloadMu.Unlock()
 	response = testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", json.RawMessage(`{"sync":{"branch_retention_days":30}}`))
 	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
 	retention, _ = syncer.BranchActivityLimits()
 	require.Equal(t, 180*24*time.Hour, retention)
-	require.Equal(t, 180, srv.cfg.Activity.DefaultBranchRetentionDays)
+	require.Equal(t, 180, currentActivity().DefaultBranchRetentionDays)
 }
 
 func TestSettingsCadenceAndNotifications(t *testing.T) {

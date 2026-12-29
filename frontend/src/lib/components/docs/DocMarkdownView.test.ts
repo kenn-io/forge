@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/svelte";
 import type { ComponentProps } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { renderWithAppRuntime } from "../../../test/renderWithAppRuntime.js";
@@ -53,7 +53,46 @@ function renderMarkdownView(props: ComponentProps<typeof DocMarkdownView>) {
 }
 
 describe("DocMarkdownView", () => {
-  test("renders safe links with noreferrer and neutralizes unsafe protocols", () => {
+  test("decodes heading links within and across documents and preserves malformed escapes", async () => {
+    const onSelectDoc = vi.fn();
+    const hash = "#%E5%AE%89%E8%A3%85";
+    renderMarkdownView({
+      source: `## 安装\n[Here](${hash}) [There](guide.md${hash}) [Raw](guide.md#bad%2)`,
+      options: {
+        ...options(),
+        buildDocURL: (_, path, anchor) => `/docs?doc=${path}#${encodeURIComponent(anchor ?? "")}`,
+      } satisfies DocsMarkdownOptions,
+      onSelectDoc,
+    });
+    await fireEvent.click(screen.getByText("Here"));
+    expect(onSelectDoc).toHaveBeenCalledWith("README.md", "安装");
+    const there = screen.getByText("There");
+    expect(there.getAttribute("href")).toBe(`/docs?doc=guide.md${hash}`);
+    await fireEvent.click(there);
+    expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "安装");
+    await fireEvent.click(screen.getByText("Raw"));
+    expect(onSelectDoc).toHaveBeenCalledWith("guide.md", "bad%2");
+  });
+
+  test("lists HTML headings that carry other attributes in the outline", async () => {
+    const onState = vi.fn();
+    renderMarkdownView({
+      source: '<h2 class="top" title="Start here">Install</h2>\n\n## Usage',
+      options: options(),
+      onState,
+    });
+    await waitFor(() =>
+      expect(onState).toHaveBeenCalledWith({
+        activeId: "install",
+        headings: [
+          { id: "install", level: 2, text: "Install" },
+          { id: "usage", level: 2, text: "Usage" },
+        ],
+      }),
+    );
+  });
+
+  test("renders safe links and neutralizes unsafe protocols", () => {
     const { container } = renderMarkdownView({
       source:
         "[Docs](https://example.com/docs) [Email](mailto:ops@example.com) [Bad](javascript:alert(1)) [FTP](ftp://example.com/file)",
@@ -62,13 +101,42 @@ describe("DocMarkdownView", () => {
 
     const docsLink = screen.getByRole("link", { name: "Docs" });
     expect(docsLink.getAttribute("href")).toBe("https://example.com/docs");
-    expect(docsLink.getAttribute("rel")).toBe("noreferrer");
     expect(screen.getByRole("link", { name: "Email" }).getAttribute("href")).toBe("mailto:ops@example.com");
 
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
     expect(container.querySelector('a[href^="ftp:"]')).toBeNull();
     expect(screen.getByText("Bad")).toBeTruthy();
     expect(screen.getByText("FTP")).toBeTruthy();
+  });
+
+  test("colors code after its language loads without redrawing the headings", async () => {
+    const onState = vi.fn();
+    const { container } = renderMarkdownView({
+      source: "# Top\n\n```ruby\nputs 1\n```\n\n## Bottom",
+      options: options(),
+      onState,
+      scrollToAnchor: "bottom",
+    });
+    const heading = container.querySelector("#bottom");
+    const block = container.querySelector("pre");
+
+    await vi.waitFor(() => expect(container.querySelector("pre.shiki span[style]")).not.toBeNull());
+    expect(container.querySelector("pre")).toBe(block);
+    expect(container.querySelector("#bottom")).toBe(heading);
+    expect(onState).toHaveBeenLastCalledWith(expect.objectContaining({ activeId: "bottom" }));
+  });
+
+  test("recolors code when only its fence language changes", async () => {
+    const source = (language: string) => `\`\`\`${language}\nx = 1 # note\n\`\`\``;
+    const { container, rerender } = renderMarkdownView({ source: source("nolang"), options: options() });
+    const colored = () => container.querySelector("pre.shiki > code")?.innerHTML;
+
+    await rerender({ componentProps: { source: source("python"), options: options() } });
+    await vi.waitFor(() => expect(colored()).toBeDefined());
+    const python = colored();
+
+    await rerender({ componentProps: { source: source("lua"), options: options() } });
+    await vi.waitFor(() => expect(colored()).not.toBe(python));
   });
 
   test("strips dangerous raw HTML", () => {

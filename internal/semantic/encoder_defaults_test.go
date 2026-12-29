@@ -3,10 +3,16 @@ package semantic
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -236,4 +242,19 @@ func TestBuiltinQueryRunsBeforeTimedOutBatchSplits(t *testing.T) {
 	assert.Equal(t, "doc4", <-started)
 	require.NoError(t, <-queryDone)
 	require.NoError(t, <-docsDone)
+}
+
+func TestModelReason(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{&url.Error{Op: "download", Err: syscall.ENOSPC}, "disk is full"},
+		{&os.PathError{Op: "write", Err: os.ErrPermission}, "permission"},
+		{&net.OpError{Op: "dial", Err: errors.New("unreachable")}, "internet connection"},
+		{&os.PathError{Op: "open", Err: os.ErrNotExist}, "Forge's log"},
+	} {
+		cause := fmt.Errorf("%w: %w", ErrModelUnavailable, tc.cause)
+		assert.Contains(t, ModelReason(cause), tc.want)
+	}
 }

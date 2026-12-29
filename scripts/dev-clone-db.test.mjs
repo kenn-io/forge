@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -20,8 +20,9 @@ async function sqlite(dbPath, sql) {
   await execFileAsync("python3", ["-c", script, dbPath, sql]);
 }
 
-test("dev-clone-db copies source database and rewrites cloned config", async () => {
+test("dev-clone-db copies source database and rewrites cloned config", async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-dev-clone-test-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
   const home = path.join(tmp, "home");
   const sourceHome = path.join(home, ".kenn", "forge");
   const cloneDir = await realpath(path.join(tmp, "clone", ".."));

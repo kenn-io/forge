@@ -933,6 +933,178 @@ func TestAPIListActivityAcceptsProviderAndHostQualifiedRepoFilter(t *testing.T) 
 	}
 }
 
+func TestAPIListStacksFiltersRepository(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database := setupTestServer(t)
+	client := setupTestClient(t, srv)
+	stackIDs := map[string]int64{}
+	for name, identity := range map[string]db.RepoIdentity{
+		"one":      {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "demo", Name: "widget"},
+		"two":      {Platform: "gitlab", PlatformHost: "two.example.test", Owner: "demo", Name: "widget"},
+		"subgroup": {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "demo/tools", Name: "widget", RepoPath: "demo/tools/widget"},
+	} {
+		repoID, err := reposeed.Seed(t.Context(), database, identity)
+		require.NoError(t, err)
+		prID := serverfake.SeedPRForRepo(t, database, repoID, identity.PlatformHost, identity.Owner, identity.Name, 7)
+		stackID, err := database.UpsertStack(t.Context(), repoID, 7, "topic", false)
+		require.NoError(t, err)
+		require.NoError(t, database.ReplaceStackMembers(t.Context(), stackID, []db.StackMember{{MergeRequestID: prID, Position: 1}}))
+		stackIDs[name] = stackID
+	}
+
+	for _, tc := range []struct {
+		name, filter string
+		want         []string
+		status       int
+	}{
+		{name: "one host", filter: "gitlab|one.example.test/demo/widget", want: []string{"one"}},
+		{name: "same path on another host", filter: "gitlab|two.example.test/demo/widget", want: []string{"two"}},
+		{name: "subgroup on a host", filter: "gitlab|one.example.test/demo/tools/widget", want: []string{"subgroup"}},
+		{name: "several repositories", filter: "gitlab|two.example.test/demo/widget,gitlab|one.example.test/demo/tools/widget", want: []string{"two", "subgroup"}},
+		{name: "path not on that host", filter: "gitlab|two.example.test/demo/tools/widget"},
+		{name: "another provider", filter: "github|one.example.test/demo/widget"},
+		{name: "owner and name", filter: "demo/widget", want: []string{"one", "two"}},
+		{name: "owner and name in other casing", filter: "Demo/Widget", want: []string{"one", "two"}},
+		{name: "unknown owner and name", filter: "demo/gadget"},
+		{name: "registered subgroup path", filter: "demo/tools/widget", want: []string{"subgroup"}},
+		{name: "unregistered subgroup path", filter: "demo/other/widget", status: http.StatusBadRequest},
+		{name: "host without a provider", filter: "one.example.test/demo/widget", status: http.StatusBadRequest},
+		{name: "unknown provider", filter: "example|one.example.test/demo/widget", status: http.StatusBadRequest},
+		{name: "provider without a path", filter: "gitlab|one.example.test", status: http.StatusBadRequest},
+		{name: "one invalid entry", filter: "gitlab|one.example.test/demo/widget,demo/widget", status: http.StatusBadRequest},
+		{name: "no owner", filter: "/widget", status: http.StatusBadRequest},
+		{name: "blank owner", filter: " /widget", status: http.StatusBadRequest},
+		{name: "no name", filter: "demo/", status: http.StatusBadRequest},
+		{name: "empty path segment", filter: "demo//widget", status: http.StatusBadRequest},
+		{name: "name only", filter: "widget", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := client.HTTP.ListStacksWithResponse(t.Context(), &generated.ListStacksRequestOptions{Query: &generated.ListStacksQuery{Repo: &tc.filter}})
+			if tc.status != 0 {
+				require.Error(t, err)
+				assert.Equal(t, tc.status, resp.StatusCode)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, resp.JSON200)
+			var want, got []int64
+			for _, name := range tc.want {
+				want = append(want, stackIDs[name])
+			}
+			for _, stack := range *resp.JSON200 {
+				got = append(got, stack.ID)
+			}
+			assert.ElementsMatch(t, want, got)
+		})
+	}
+}
+
+func TestAPIListRepositoryFilterAcceptsProviderShortForms(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	database := dbtest.Open(t)
+	var tracked []ghclient.RepoRef
+	for _, identity := range []db.RepoIdentity{
+		{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(201), Owner: "acme", Name: "widget"},
+		{Platform: "gitlab", PlatformHost: "one.example.test", Key: platform.RepositoryIDKey(202), Owner: "demo", Name: "widget"},
+	} {
+		repoID, err := reposeed.Seed(t.Context(), database, identity)
+		require.NoError(t, err)
+		prID := serverfake.SeedPRForRepo(t, database, repoID, identity.PlatformHost, identity.Owner, identity.Name, 7)
+		serverfake.SeedIssueForRepo(t, database, repoID, identity.PlatformHost, identity.Owner, identity.Name, 8, "open", "Example issue")
+		stackID, err := database.UpsertStack(t.Context(), repoID, 7, "topic", false)
+		require.NoError(t, err)
+		require.NoError(t, database.ReplaceStackMembers(t.Context(), stackID, []db.StackMember{{MergeRequestID: prID, Position: 1}}))
+		tracked = append(tracked, ghclient.RepoRef{
+			Platform: platform.Kind(identity.Platform), PlatformHost: identity.PlatformHost, Key: identity.Key, Owner: identity.Owner, Name: identity.Name,
+		})
+	}
+	syncer := ghclient.NewSyncer(nil, database, nil, tracked, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := servertest.New(t, database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	client := setupTestClient(t, srv)
+
+	for _, tc := range []struct {
+		name, filter string
+		want         []string
+	}{
+		{name: "GitLab", filter: "gl|one.example.test/demo/widget", want: []string{"gitlab"}},
+		{name: "GitHub", filter: "gh|github.com/acme/widget", want: []string{"github"}},
+		{name: "uppercase", filter: "GL|one.example.test/demo/widget", want: []string{"gitlab"}},
+		{name: "with a full name", filter: "gl|one.example.test/demo/widget,github|github.com/acme/widget", want: []string{"github", "gitlab"}},
+		{name: "another provider", filter: "gh|one.example.test/demo/widget"},
+		{name: "no provider", filter: "|one.example.test/demo/widget", want: []string{"gitlab"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stacks, err := client.HTTP.ListStacksWithResponse(t.Context(), &generated.ListStacksRequestOptions{Query: &generated.ListStacksQuery{Repo: &tc.filter}})
+			require.NoError(t, err)
+			require.NotNil(t, stacks.JSON200)
+			pulls, err := client.HTTP.ListPullsWithResponse(t.Context(), &generated.ListPullsRequestOptions{Query: &generated.ListPullsQuery{Repo: &tc.filter}})
+			require.NoError(t, err)
+			require.NotNil(t, pulls.JSON200)
+			issues, err := client.HTTP.ListIssuesWithResponse(t.Context(), &generated.ListIssuesRequestOptions{Query: &generated.ListIssuesQuery{Repo: &tc.filter}})
+			require.NoError(t, err)
+			require.NotNil(t, issues.JSON200)
+			got := map[string][]string{}
+			for _, stack := range *stacks.JSON200 {
+				got["stacks"] = append(got["stacks"], stack.Repo.Provider)
+			}
+			for _, pull := range *pulls.JSON200 {
+				got["pulls"] = append(got["pulls"], pull.Repo.Provider)
+			}
+			for _, issue := range *issues.JSON200 {
+				got["issues"] = append(got["issues"], issue.Repo.Provider)
+			}
+			for _, list := range []string{"stacks", "pulls", "issues"} {
+				assert.ElementsMatch(t, tc.want, got[list], list)
+			}
+		})
+	}
+}
+
+func TestAPIListStacksIdentifiesRepository(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database := setupTestServer(t)
+	client := setupTestClient(t, srv)
+	want := map[string]int64{}
+	for filter, identity := range map[string]db.RepoIdentity{
+		"gitlab|one.example.test/demo/widget":       {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "demo", Name: "widget"},
+		"gitlab|two.example.test:8443/demo/widget":  {Platform: "gitlab", PlatformHost: "two.example.test:8443", Owner: "demo", Name: "widget"},
+		"gitlab|one.example.test/Demo/Tools/Widget": {Platform: "gitlab", PlatformHost: "one.example.test", Owner: "Demo/Tools", Name: "Widget", RepoPath: "Demo/Tools/Widget"},
+	} {
+		repoID, err := reposeed.Seed(t.Context(), database, identity)
+		require.NoError(t, err)
+		require.NoError(t, database.UpdateRepoProviderObservation(t.Context(), repoID,
+			db.RepoProviderMetadata{DefaultBranch: "trunk", Private: new(true)}, nil, nil))
+		prID := serverfake.SeedPRForRepo(t, database, repoID, identity.PlatformHost, identity.Owner, identity.Name, 7)
+		stackID, err := database.UpsertStack(t.Context(), repoID, 7, "topic", false)
+		require.NoError(t, err)
+		require.NoError(t, database.ReplaceStackMembers(t.Context(), stackID, []db.StackMember{{MergeRequestID: prID, Position: 1}}))
+		want[filter] = stackID
+	}
+
+	list := func(filter *string) []generated.StackResponse {
+		resp, err := client.HTTP.ListStacksWithResponse(t.Context(), &generated.ListStacksRequestOptions{Query: &generated.ListStacksQuery{Repo: filter}})
+		require.NoError(t, err)
+		require.NotNil(t, resp.JSON200)
+		return *resp.JSON200
+	}
+	got := map[string]int64{}
+	for _, stack := range list(nil) {
+		filter := stack.Repo.Provider + "|" + stack.Repo.PlatformHost + "/" + stack.Repo.RepoPath
+		got[filter] = stack.ID
+		assert.Equal(t, stack.RepoOwner, stack.Repo.Owner)
+		assert.Equal(t, stack.RepoName, stack.Repo.Name)
+		assert.Equal(t, new("trunk"), stack.Repo.DefaultBranch)
+		assert.Equal(t, new(true), stack.Repo.Private)
+
+		found := list(&filter)
+		require.Len(t, found, 1, filter)
+		assert.Equal(t, stack, found[0])
+	}
+	assert.Equal(t, want, got)
+}
+
 func TestAPIListStacks_Empty(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)

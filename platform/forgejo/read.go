@@ -218,7 +218,7 @@ func (t *transport) ListPullRequestReviews(
 	if err != nil {
 		return nil, gitealike.Page{}, forgejoHTTPError(resp, err)
 	}
-	return convertReviews(reviews), forgejoPage(resp), nil
+	return convertReviews(reviews), forgejoReviewPage(resp, opts.Page, len(reviews)), nil
 }
 
 func (t *transport) ListPullRequestCommits(
@@ -401,19 +401,13 @@ func (t *transport) ListStatuses(
 	sha string,
 	opts gitealike.PageOptions,
 ) ([]gitealike.StatusDTO, gitealike.Page, error) {
-	var statuses []*forgejosdk.Status
-	var resp *forgejosdk.Response
-	err := t.withRequestContext(ctx, func() error {
-		var err error
-		statuses, resp, err = t.api.ListStatuses(ref.Owner, ref.Name, sha, forgejosdk.ListStatusesOption{
-			ListOptions: forgejoListOptions(opts),
-		})
-		return err
-	})
+	statuses, page, err := gitealike.ReadCurrentStatusPage[*forgejosdk.Status](
+		ctx, t.httpClient, t.baseURL, ref, sha, opts,
+	)
 	if err != nil {
-		return nil, gitealike.Page{}, forgejoHTTPError(resp, err)
+		return nil, gitealike.Page{}, err
 	}
-	return convertStatuses(statuses), forgejoPage(resp), nil
+	return convertStatuses(statuses), page, nil
 }
 
 func (t *transport) ListActionRuns(
@@ -467,6 +461,14 @@ func forgejoPage(resp *forgejosdk.Response) gitealike.Page {
 		return gitealike.Page{}
 	}
 	return gitealike.Page{Next: resp.NextPage, Last: resp.LastPage}
+}
+
+func forgejoReviewPage(resp *forgejosdk.Response, page, count int) gitealike.Page {
+	result := forgejoPage(resp)
+	if result.Next == 0 && resp != nil && resp.Response != nil {
+		result.Next = gitealike.NextReviewPage(resp.Header, page, count)
+	}
+	return result
 }
 
 func forgejoHTTPError(resp *forgejosdk.Response, err error) error {

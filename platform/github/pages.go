@@ -52,7 +52,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
           node {
             id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
             comments(first: 100) {
-              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason createdAt updatedAt }
+              nodes { id databaseId fullDatabaseId pullRequestReview { databaseId fullDatabaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason state publishedAt createdAt updatedAt }
               pageInfo { hasNextPage endCursor }
             }
           }
@@ -92,7 +92,8 @@ type githubArchiveIssueNode struct {
 	UpdatedAt         time.Time  `json:"updatedAt"`
 	ClosedAt          *time.Time `json:"closedAt"`
 	Author            *struct {
-		Login string `json:"login"`
+		TypeName string `json:"__typename"`
+		Login    string `json:"login"`
 	} `json:"author"`
 	Comments struct {
 		TotalCount int `json:"totalCount"`
@@ -192,7 +193,7 @@ func githubArchiveIssueFromGraphQL(node *githubArchiveIssueNode) *gh.Issue {
 		CreatedAt:         &gh.Timestamp{Time: node.CreatedAt}, UpdatedAt: &gh.Timestamp{Time: node.UpdatedAt},
 	}
 	if node.Author != nil {
-		issue.User = &gh.User{Login: new(node.Author.Login)}
+		issue.User = &gh.User{Login: new(BotLogin(node.Author.Login, node.Author.TypeName))}
 	}
 	if node.ClosedAt != nil {
 		issue.ClosedAt = &gh.Timestamp{Time: *node.ClosedAt}
@@ -223,7 +224,7 @@ func (c *Client) ListIssueCommentsPage(
 	if err != nil {
 		return nil, false, fmt.Errorf("list archive comments for %s/%s#%d: %w", owner, repo, number, err)
 	}
-	return items, resp != nil && resp.NextPage > 0, nil
+	return items, len(items) == githubPageSize || resp != nil && resp.NextPage > 0, nil
 }
 
 func (c *Client) ListReviewsPage(
@@ -241,7 +242,7 @@ func (c *Client) ListReviewsPage(
 	if err != nil {
 		return nil, false, fmt.Errorf("list archive reviews for %s/%s#%d: %w", owner, repo, number, err)
 	}
-	return items, resp != nil && resp.NextPage > 0, nil
+	return items, len(items) == githubPageSize || resp != nil && resp.NextPage > 0, nil
 }
 
 func (c *Client) ListInventoryReviewThreadsPage(
@@ -423,7 +424,7 @@ func (c *Client) doArchiveGraphQL(
 }
 
 func githubArchiveGraphQLErrors(host string, resp *http.Response, graphQLErrors []graphQLError) error {
-	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors))
+	cause := fmt.Errorf("graphql errors: %s", joinGraphQLErrorMessages(graphQLErrors).Error())
 	for _, graphQLError := range graphQLErrors {
 		switch strings.ToUpper(graphQLError.Type) {
 		case "RATE_LIMITED":

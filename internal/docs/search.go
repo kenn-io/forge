@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // Hit is a single search result. Score is unstable across releases but
@@ -27,7 +28,7 @@ func (r *Registry) Search(folderID, query string, limit int) ([]Hit, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := textmatch.Fold(strings.TrimSpace(query))
 	if q == "" {
 		return nil, nil
 	}
@@ -40,8 +41,8 @@ func (r *Registry) Search(folderID, query string, limit int) ([]Hit, error) {
 				visit(child)
 				continue
 			}
-			name := strings.ToLower(child.Name)
-			rel := strings.ToLower(child.RelPath)
+			name := textmatch.Fold(child.Name)
+			rel := textmatch.Fold(child.RelPath)
 			score := scoreMatch(name, rel, q)
 			if score == 0 {
 				continue
@@ -128,8 +129,8 @@ const searchAllWorkerLimit = 8
 // are surfaced via Warnings, not as an error. SearchAll returns an
 // error only when ALL folders failed.
 func (r *Registry) SearchAll(ctx context.Context, query string, limit int) (SearchAllResult, error) {
-	lowerQuery := strings.ToLower(strings.TrimSpace(query))
-	if lowerQuery == "" || limit <= 0 {
+	foldedQuery := textmatch.Fold(strings.TrimSpace(query))
+	if foldedQuery == "" || limit <= 0 {
 		return SearchAllResult{}, nil
 	}
 
@@ -158,7 +159,7 @@ func (r *Registry) SearchAll(ctx context.Context, query string, limit int) (Sear
 				results[i] = folderResult{warnings: []string{folder.Name + ": " + err.Error()}, failed: true}
 				return
 			}
-			hits, folderWarns := scanFolder(ctx, r, folder, tree, lowerQuery, sem)
+			hits, folderWarns := scanFolder(ctx, r, folder, tree, foldedQuery, sem)
 			results[i] = folderResult{hits: hits, warnings: folderWarns}
 		})
 	}
@@ -202,7 +203,7 @@ func (r *Registry) SearchAll(ctx context.Context, query string, limit int) (Sear
 // scan so an in-folder .md symlink can't expose snippets from outside
 // the folder root - the same containment ReadFile enforces.
 func scanFolder(
-	ctx context.Context, r *Registry, folder config.DocFolder, tree Node, lowerQuery string, sem chan struct{},
+	ctx context.Context, r *Registry, folder config.DocFolder, tree Node, foldedQuery string, sem chan struct{},
 ) ([]CrossFolderHit, []string) {
 	files := flattenMarkdown(folder.Path, tree)
 
@@ -224,9 +225,9 @@ func scanFolder(
 			if ctx.Err() != nil {
 				return
 			}
-			lowerName := strings.ToLower(filepath.Base(f.relPath))
-			lowerRel := strings.ToLower(f.relPath)
-			filenameScore := scoreMatch(lowerName, lowerRel, lowerQuery)
+			foldedName := textmatch.Fold(filepath.Base(f.relPath))
+			foldedRel := textmatch.Fold(f.relPath)
+			filenameScore := scoreMatch(foldedName, foldedRel, foldedQuery)
 			// Containment check: drop entries whose symlink target leaves
 			// the folder root. Without this an in-folder .md symlink
 			// could expose body snippets from outside the registered root.
@@ -245,7 +246,7 @@ func scanFolder(
 			if err := ensureRegularFile(scanPath); err != nil {
 				return
 			}
-			body, warn, err := scanBody(scanPath, lowerQuery)
+			body, warn, err := scanBody(scanPath, foldedQuery)
 			if err != nil {
 				// Body scan IO failure - still emit the filename hit
 				// when the filename matched, so a readable tree entry

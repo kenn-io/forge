@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Error Handling"
+description: "Guidance for changes that touch HTTP API failure responses, platform error translation, generated API clients, or frontend behavior that branches on server errors."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T13:53:32Z" }
+---
+
 # Error Handling
 
 Use this document for changes that touch HTTP API failure responses, platform
@@ -32,6 +39,8 @@ server errors. Retry and scheduling policy lives in
   tracker or platform error exposes one.
 - `branchConflict` puts branch names in top-level `details`; when the occupied
   deterministic path discriminator is true, clients must not offer an alternate branch.
+  When `details.remote` is true, the branch is already pushed; offer to retry with
+  `reuse_existing_branch` to continue on it.
 - `resyncRequired` means a provider item lacks stable external identity for a safe
   mutation; clients must get a successful resync before retrying.
 - `unsupportedMediaType` is the only media rejection that proves an asset is not a
@@ -46,6 +55,8 @@ server errors. Retry and scheduling policy lives in
 - Mid-stack merges fail closed on immediate and deferred paths unless explicitly
   enabled: `conflict` with reason `mid_stack_merge_disallowed`
   (`internal/server/pullapi/routes.go::Handler.requireMidStackMergeAllowed`).
+
+When a provider action fails, build the response with `ProviderActionProblem`. Show one sentence naming the action and provider, followed by the provider's reason if it gave one. Keep internal wording, request method, URL, and status code out of it.
 
 ### Non-idempotent provider writes
 
@@ -64,6 +75,9 @@ server errors. Retry and scheduling policy lives in
 - Head-bound mutations return `conflict` with a stable `details.reason`:
   `stale_state`, `conflict`, or `head_unknown`; suggestion apply adds `not_open` and
   `head_repo_unknown`, both failing closed with no branch mutation.
+- Issue and pull request description edits that send `expected_body` return `stale_state`
+  when the provider's description no longer matches it. Forge stores the description
+  it read and writes nothing to the provider.
 - A workspace branch pull with nothing to pull is reason `in_sync`; bulk pulls count
   it as up to date, not a failure.
 - On hard-head-binding providers only `stale_state` triggers a server-side resync;

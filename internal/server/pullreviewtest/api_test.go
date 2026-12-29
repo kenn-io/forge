@@ -267,7 +267,7 @@ func TestAPIMergePRNetworkErrorReturns502(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "connection refused")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePR422ForwardsGitHubMessage(t *testing.T) {
@@ -357,7 +357,7 @@ func TestAPIMergePR5xxReturns502WithGitHubMessage(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
-	require.Contains(string(resp.Body), "Service unavailable")
+	require.Contains(string(resp.Body), "GitHub didn't confirm the merge.")
 }
 
 func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
@@ -404,8 +404,7 @@ func TestAPIMergePRForwardsGitHubErrorDetailsAndLogsError(t *testing.T) {
 	var body generated.ProblemError
 	require.NoError(json.Unmarshal(resp.Body, &body))
 	require.NotNil(body.Detail)
-	assert.Contains(*body.Detail, "Required status check \"build\" is failing")
-	assert.NotEqual("GitHub Server Error", *body.Detail)
+	assert.Equal("GitHub didn't confirm the merge.", *body.Detail)
 
 	logText := logBuf.String()
 	assert.Contains(logText, "level=ERROR")
@@ -744,6 +743,27 @@ func TestAPISyncPRPreservesMergeableStateWhenRefreshHasNoAnswer(t *testing.T) {
 	}
 }
 
+func TestAPIApproveWorkflowsReportsPullReadFailure(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	mock := &serverfake.MockGH{
+		GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			return nil, errors.New("GET /pulls/1: permission denied")
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	client := servertest.SetupTestClient(t, srv)
+
+	resp, err := client.HTTP.ApprovePullWorkflowsWithResponse(t.Context(), &generated.ApprovePullWorkflowsRequestOptions{PathParams: &generated.ApprovePullWorkflowsPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
+	require.Error(err)
+	require.NotNil(resp)
+	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.NotNil(resp.Error)
+	require.NotNil(resp.Error.Detail)
+	require.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
+}
+
 func TestAPIApproveWorkflows(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -951,7 +971,7 @@ func TestAPIApproveWorkflowsReturnsUnderlyingApprovalErrorAfterPartialFailure(t 
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
-	assert.Contains(*resp.Error.Detail, "permission denied")
+	assert.Equal("The workflow approval failed on GitHub.", *resp.Error.Detail)
 	assert.Equal([]int64{91, 92}, approvedRunIDs)
 
 	// Runs approved before the failure still change the pull request, so it
@@ -1720,12 +1740,16 @@ func TestAPIPostPrCommentAllowsMixedCaseTrackedRepo(t *testing.T) {
 	)
 	client := servertest.SetupTestClient(t, srv)
 
-	serverfake.SeedPR(t, database, "acme", "widget", 7)
+	mrID := serverfake.SeedPR(t, database, "acme", "widget", 7)
 
 	resp, err := client.HTTP.PostPrCommentWithResponse(t.Context(), &generated.PostPrCommentRequestOptions{PathParams: &generated.PostPrCommentPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(7)}, Body: &generated.PostPrCommentBody{Body: "looks good"}})
 	require.NoError(err)
 	require.Equal(http.StatusCreated, resp.StatusCode)
 	require.NotNil(resp.JSON201)
+	var commentCount int
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(),
+		`SELECT comment_count FROM forge_merge_requests WHERE id = ?`, mrID).Scan(&commentCount))
+	require.Equal(1, commentCount)
 }
 
 func TestAPIEditPrCommentUpdatesGitHubAndLocalTimeline(t *testing.T) {
@@ -2325,6 +2349,7 @@ func TestAPIClosePR422NilFallbackPayloadDoesNotCorruptDB(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.Contains(string(resp.Body), "couldn't confirm the pull request state")
 
 	after, err := database.GetMergeRequest(t.Context(), "github", "github.com", "acme", "widget", 1)
 	require.NoError(err)
@@ -2408,10 +2433,7 @@ func TestAPIReadyForReviewReturnsUnderlyingErrorDetail(t *testing.T) {
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
 	require.NotNil(resp.Error)
 	require.NotNil(resp.Error.Detail)
-	require.Equal(
-		"marking acme/widget#1 ready for review: draft review threads still pending",
-		*resp.Error.Detail,
-	)
+	require.Equal("The change to ready for review failed on GitHub.", *resp.Error.Detail)
 }
 
 func TestAPIReadyForReviewStaleStateRefreshesAndReturnsSuccess(t *testing.T) {
@@ -2627,7 +2649,7 @@ func TestAPIGitHubPublishReviewDraftSendsCommentsThroughServer(t *testing.T) {
 
 	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
 		"action": "request_changes",
-		"body":   " Needs changes. ",
+		"body":   "    # Enable tracing\n    trace = true\n",
 	})
 
 	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
@@ -2639,7 +2661,7 @@ func TestAPIGitHubPublishReviewDraftSendsCommentsThroughServer(t *testing.T) {
 	assert.Equal("widget", captured.repo)
 	assert.Equal(42, captured.number)
 	assert.Equal("REQUEST_CHANGES", captured.event)
-	assert.Equal("Needs changes.", captured.body)
+	assert.Equal("    # Enable tracing\n    trace = true\n", captured.body)
 	assert.Equal("github-head", captured.commitID)
 	require.Len(captured.comments, 1)
 	comment := captured.comments[0]
@@ -2705,12 +2727,12 @@ func TestAPIGitHubRequestChangesDoesNotPublishSavedDraftComments(t *testing.T) {
 	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
 
 	requestRR := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/pulls/gh/acme/widget/42/request-changes", map[string]string{
-		"body":              " Please cover the empty state. ",
+		"body":              "    # Enable tracing\n    trace = true",
 		"expected_head_sha": "provider-head",
 	})
 
 	require.Equal(http.StatusOK, requestRR.Code, requestRR.Body.String())
-	assert.Equal("Please cover the empty state.", captured.Body)
+	assert.Equal("    # Enable tracing\n    trace = true", captured.Body)
 	assert.Equal(platform.ReviewActionRequestChanges, captured.Action)
 	assert.Equal("provider-head", captured.HeadSHA)
 
@@ -2774,12 +2796,13 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/versions":
+			writeRawJSON(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			next := createAttempts.Add(1)
 			var body struct {
 				Note     string `json:"note"`
-				CommitID string `json:"commit_id"`
 				Position struct {
 					NewPath string `json:"new_path"`
 					NewLine int64  `json:"new_line"`
@@ -2789,10 +2812,9 @@ func TestAPIGitLabPublishReviewDraftSurfacesCleanupFailureAsPartial(t *testing.T
 				http.Error(w, "invalid request body", http.StatusBadRequest)
 				return
 			}
-			assert.Equal("gitlab-head", body.CommitID)
 			assert.Equal("src/main.go", body.Position.NewPath)
 			assert.Equal(int64(40+next), body.Position.NewLine)
-			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q}`, 54+next, body.Note))
+			writeRawJSON(w, fmt.Sprintf(`{"id": %d, "note": %q, "line_code": "abc_0_%d"}`, 54+next, body.Note, body.Position.NewLine))
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			publishAttempts.Add(1)
@@ -2983,6 +3005,7 @@ func TestAPIForgejoPublishReviewDraftIngestsTimelineThread(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(mr)
 	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 42, "forgejo-head", "base", "merge"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 42, "forgejo-head", "base"))
 	now := time.Now().UTC().Truncate(time.Second)
 	line := 7
 	provider.ReviewThreads = []platform.MergeRequestReviewThread{{
@@ -3353,7 +3376,7 @@ func TestAPIApplyReviewSuggestionMapsProviderStaleStateAndRefreshesDetail(t *tes
 	var problem serverfake.RawProblemDetail
 	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
 	assert.Equal(string(httpapi.CodeConflict), problem.Code)
-	assert.Equal("target changed since it was reviewed; refresh and retry", problem.Detail)
+	assert.Equal("The suggestion failed on GitHub. Target changed since it was reviewed; refresh and retry", problem.Detail)
 	require.NotNil(problem.Details)
 	assert.Equal("stale_state", problem.Details["reason"])
 	assert.Empty(provider.AppliedSuggestions)
@@ -3901,6 +3924,7 @@ func TestAPIGitealikeMergeHeadMismatchMapsToStaleState(t *testing.T) {
 	require.NotNil(resp.Error.Details)
 	assert.Equal("stale_state", resp.Error.Details["reason"])
 	assert.Equal([]string{"abc123"}, transport.MergeHeadPins)
+	assert.Contains(string(resp.Body), "refresh and retry")
 }
 
 func TestAPIGitealikeApproveBeforeHeadRace(t *testing.T) {

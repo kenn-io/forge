@@ -315,7 +315,7 @@ func TestWorkspaceCommitsEndpointListsBranchCommitsE2E(t *testing.T) {
 		[]byte("package two\n"), 0o644,
 	))
 	gitfixture.Run(t, ws.WorktreePath, "add", ".")
-	gitfixture.Run(t, ws.WorktreePath, "commit", "-m", "local two")
+	gitfixture.Run(t, ws.WorktreePath, "commit", "--author", "Writer <writer@example.com>", "-m", "local two")
 
 	commits := requestWorkspaceCommits(t, srv, ws.ID)
 	require.NotNil(commits.Commits)
@@ -323,6 +323,10 @@ func TestWorkspaceCommitsEndpointListsBranchCommitsE2E(t *testing.T) {
 	assert.Equal("local two", commits.Commits[0].Message)
 	assert.Equal("local one", commits.Commits[1].Message)
 	assert.Equal("feature commit", commits.Commits[2].Message)
+	assert.Equal("Writer", commits.Commits[0].AuthorName)
+	assert.Equal(new("writer@example.com"), commits.Commits[0].AuthorEmail)
+	assert.Equal(new("Test"), commits.Commits[0].CommitterName)
+	assert.Equal(new("test@test.com"), commits.Commits[0].CommitterEmail)
 	for _, commit := range commits.Commits[:2] {
 		require.NotNil(commit.Stats)
 		assert.Equal(int64(1), commit.Stats.Additions)
@@ -782,8 +786,8 @@ func TestWorkspaceDiffEndpointQuotesDangerousPathsE2E(t *testing.T) {
 	assert.Equal(1, strings.Count(file.Patch, "\n@@ "))
 
 	unicodeFile := testutil.RequireWorkspaceDiffFile(t, diff.Files, filepath.ToSlash(unicodeSeparatorPath))
-	assert.Contains(unicodeFile.Patch, `diff --git "a/src/unicode\u2028separator\u2029file.go" "b/src/unicode\u2028separator\u2029file.go"`)
-	assert.Contains(unicodeFile.Patch, `+++ "b/src/unicode\u2028separator\u2029file.go"`)
+	assert.Contains(unicodeFile.Patch, `diff --git "a/src/unicode\342\200\250separator\342\200\251file.go" "b/src/unicode\342\200\250separator\342\200\251file.go"`)
+	assert.Contains(unicodeFile.Patch, `+++ "b/src/unicode\342\200\250separator\342\200\251file.go"`)
 	assert.NotContains(unicodeFile.Patch, "\u2028")
 	assert.NotContains(unicodeFile.Patch, "\u2029")
 }

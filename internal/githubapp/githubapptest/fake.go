@@ -549,9 +549,14 @@ func (f *Fake) authenticateAppJWT(r *http.Request) (App, bool) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.MarshalWrite(w, v)
+	_, _ = w.Write(body)
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

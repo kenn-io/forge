@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -130,7 +132,7 @@ func (d *DB) CommitMergeRequestChildSnapshot(
 		} else if err := upsertMREventsTx(ctx, tx, snapshot.Comments); err != nil {
 			return err
 		}
-		if err := upsertMREventsTx(ctx, tx, snapshot.Reviews); err != nil {
+		if err := upsertMRReviewsTx(ctx, tx, snapshot.Reviews); err != nil {
 			return err
 		}
 		if snapshot.InlineCommentsComplete {
@@ -265,22 +267,65 @@ func (d *DB) updateApplied(
 	return changed > 0, nil
 }
 
-// UpdateMergeRequestCISnapshot writes CI status and checks under the parent
-// snapshot revision guard. observedAt is the time Forge captured status and
-// checksJSON from the provider; it is stored alongside the values.
+// CIState is the CI stored for a merge request's head.
+type CIState struct {
+	Status, ChecksJSON string
+	// HadPending makes the detail refresh return to checks that were running.
+	HadPending bool
+	// ObservedAt is when Forge asked for the checks, and RulesObservedAt when it
+	// asked for the full read that last applied the base branch's rules to them.
+	ObservedAt, RulesObservedAt *time.Time
+}
+
+// SettleCI turns the CI stored now into the CI to store.
+type SettleCI func(stored CIState) (CIState, error)
+
+// UpdateMergeRequestCISnapshot stores what settle makes of the stored CI, under
+// the parent snapshot revision guard, and returns the CI stored afterwards.
 func (d *DB) UpdateMergeRequestCISnapshot(
-	ctx context.Context,
-	mergeRequestID int64,
-	expectedRevision int64,
-	status string,
-	checksJSON string,
-	observedAt *time.Time,
-) (bool, error) {
-	return d.updateApplied(ctx, "update merge-request CI", `
-		UPDATE forge_merge_requests
-		SET ci_status = ?, ci_checks_json = ?, ci_observed_at = ?
-		WHERE id = ? AND snapshot_revision = ?`,
-		status, checksJSON, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
+	ctx context.Context, mergeRequestID, expectedRevision int64, settle SettleCI,
+) (CIState, bool, error) {
+	return d.settleCI(ctx, settle, `id = ? AND snapshot_revision = ?`, mergeRequestID, expectedRevision)
+}
+
+func (d *DB) settleCI(
+	ctx context.Context, settle SettleCI, where string, args ...any,
+) (state CIState, applied bool, err error) {
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		var id int64
+		var stored CIState
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, ci_status, ci_checks_json, ci_had_pending, ci_observed_at, ci_rules_observed_at
+			FROM forge_merge_requests WHERE `+where, args...,
+		).Scan(&id, &stored.Status, &stored.ChecksJSON, &stored.HadPending, &stored.ObservedAt, &stored.RulesObservedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read stored CI: %w", err)
+		}
+		if state, err = settle(stored); err != nil {
+			return err
+		}
+		applied = true
+		if state == stored {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE forge_merge_requests
+			SET ci_status = ?, ci_checks_json = ?, ci_had_pending = ?, ci_observed_at = ?, ci_rules_observed_at = ?
+			WHERE id = ?`,
+			state.Status, state.ChecksJSON, state.HadPending,
+			canonicalUTCTimePtr(state.ObservedAt), canonicalUTCTimePtr(state.RulesObservedAt), id,
+		); err != nil {
+			return fmt.Errorf("store CI: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return CIState{}, false, fmt.Errorf("update merge request CI: %w", err)
+	}
+	return state, applied, nil
 }
 
 // UpdateMergeRequestReviewDecisionSnapshot writes the review decision under the
@@ -300,17 +345,19 @@ func (d *DB) UpdateMergeRequestReviewDecisionSnapshot(
 		decision, canonicalUTCTimePtr(observedAt), mergeRequestID, expectedRevision)
 }
 
-func (d *DB) ClearMRCISnapshot(
+// UpdateMergeRequestReviewersSnapshot writes the requested reviewers under the
+// parent snapshot revision guard.
+func (d *DB) UpdateMergeRequestReviewersSnapshot(
 	ctx context.Context,
 	mergeRequestID int64,
 	expectedRevision int64,
-	expectedHeadSHA string,
+	reviewers []string,
 ) (bool, error) {
-	return d.updateApplied(ctx, "clear merge-request CI", `
+	return d.updateApplied(ctx, "update merge-request reviewers", `
 		UPDATE forge_merge_requests
-		SET ci_status = '', ci_checks_json = '', ci_had_pending = 0, ci_observed_at = NULL
-		WHERE id = ? AND snapshot_revision = ? AND platform_head_sha = ?`,
-		mergeRequestID, expectedRevision, expectedHeadSHA)
+		SET reviewers_json = ?
+		WHERE id = ? AND snapshot_revision = ?`,
+		marshalUserNamesJSON(reviewers), mergeRequestID, expectedRevision)
 }
 
 func (d *DB) UpdateDiffSHAsSnapshot(
@@ -415,4 +462,23 @@ func (d *DB) MarkExistingIssueDetailFetchedSnapshot(ctx context.Context, issueID
 		UPDATE forge_issues
 		SET detail_fetched_at = datetime('now')
 		WHERE id = ? AND snapshot_revision = ? AND detail_fetched_at IS NOT NULL`, issueID, expectedRevision)
+}
+
+// Older GitLab approvals used one key per reviewer, with no name when the
+// lookup failed. Replace only those placeholders when GitLab supplies the actual approval notes.
+func upsertMRReviewsTx(ctx context.Context, tx *sql.Tx, reviews []MREvent) error {
+	for _, review := range reviews {
+		if review.Summary != "approved" || !strings.HasPrefix(review.DedupeKey, "gitlab:") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(review.DedupeKey, ":system_note:")
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM forge_mr_events
+            WHERE merge_request_id = ? AND dedupe_key IN (?, ?)`, review.MergeRequestID, prefix+":approval:"+review.Author, prefix+":approval:"); err != nil {
+			return fmt.Errorf("remove legacy GitLab approval: %w", err)
+		}
+	}
+	return upsertMREventsTx(ctx, tx, reviews)
 }

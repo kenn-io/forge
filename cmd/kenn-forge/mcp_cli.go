@@ -136,7 +136,7 @@ func loadMCPQuickstart(
 		)
 	}
 
-	daemon, err := daemonclient.Discover(configPath, timeout)
+	daemon, err := daemonclient.DiscoverConfig(cfg, timeout)
 	if err != nil {
 		return mcpQuickstartInfo{}, fmt.Errorf("mcp quickstart: discover daemon: %w", err)
 	}

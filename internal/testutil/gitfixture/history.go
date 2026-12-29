@@ -27,22 +27,24 @@ func DivergenceWorktree(t *testing.T) string {
 	}
 
 	root := t.TempDir()
-	remote := filepath.Join(root, "remote.git")
-	work := filepath.Join(root, "work")
-	run(root, "init", "--bare", "--initial-branch=main", remote)
-	run(root, "clone", remote, work)
-	run(work, "config", "user.email", "t@test.com")
-	run(work, "config", "user.name", "Test")
-	require.NoError(os.WriteFile(filepath.Join(work, "base.txt"), []byte("base\n"), 0o644))
-	run(work, "add", ".")
-	run(work, "commit", "-m", "base")
-	run(work, "push", "origin", "main")
-	run(work, "checkout", "-b", "feature")
-	require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("f1\n"), 0o644))
-	run(work, "add", ".")
-	run(work, "commit", "-m", "feature 1")
-	run(work, "push", "-u", "origin", "feature")
-	return work
+	Copy(t, root, "divergence", func(root string) {
+		remote := filepath.Join(root, "remote.git")
+		work := filepath.Join(root, "work")
+		run(root, "init", "--bare", "--initial-branch=main", remote)
+		run(root, "clone", remote, work)
+		run(work, "config", "user.email", "t@test.com")
+		run(work, "config", "user.name", "Test")
+		require.NoError(os.WriteFile(filepath.Join(work, "base.txt"), []byte("base\n"), 0o644))
+		run(work, "add", ".")
+		run(work, "commit", "-m", "base")
+		run(work, "push", "origin", "main")
+		run(work, "checkout", "-b", "feature")
+		require.NoError(os.WriteFile(filepath.Join(work, "f.txt"), []byte("f1\n"), 0o644))
+		run(work, "add", ".")
+		run(work, "commit", "-m", "feature 1")
+		run(work, "push", "-u", "origin", "feature")
+	})
+	return filepath.Join(root, "work")
 }
 
 // Run executes Git with the package test process's isolated configuration.

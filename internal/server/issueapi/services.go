@@ -30,6 +30,7 @@ type ListQuery struct {
 	Unassigned     bool
 	ReferencedByPR bool
 	Text           string
+	TitleContains  string
 	Semantic       bool
 	Assignee       string
 	Limit          int
@@ -93,7 +94,7 @@ func (s *Handler) ListProviderService(
 		NotInvolvesMe: req.NotInvolvesMe, Assigned: req.Assigned, NotReferencedByPR: req.NotReferencedByPR,
 		Labels: req.Labels, ExcludeLabels: req.ExcludeLabels, HideBots: req.HideBots,
 		HasWorkspace: req.HasWorkspace, NoWorkspace: req.NoWorkspace,
-		Numbers: req.Numbers, Q: req.Text, Semantic: req.Semantic, Assignee: req.Assignee, Limit: req.Limit, Offset: req.Offset,
+		Numbers: req.Numbers, Q: req.Text, TitleContains: req.TitleContains, Semantic: req.Semantic, Assignee: req.Assignee, Limit: req.Limit, Offset: req.Offset,
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -258,28 +259,13 @@ func (s *Handler) overlayLocalIssueDetail(
 func issueWorkspaceOverlays(
 	snapshot workspaceapi.WorkspaceSubjectSnapshot,
 ) map[providerplane.ItemIdentity]workspaceapi.SubjectActivity {
-	// An issue workspace whose branch has a visible pull request records its
-	// activity under that pull request, so the issue key may have no subject.
-	// Every subject in the same repository carries the same provider identity.
-	repositories := make(map[int64]platform.RepositoryIdentity, len(snapshot.Subjects))
-	for key, activity := range snapshot.Subjects {
-		repositories[key.RepoID] = platform.RepositoryIdentity{
-			Provider:     activity.Subject.Platform,
-			PlatformHost: activity.Subject.PlatformHost,
-			Key:          activity.Subject.RepoKey,
-		}
-	}
 	overlays := make(map[providerplane.ItemIdentity]workspaceapi.SubjectActivity)
 	for key, workspace := range snapshot.OwnReferences {
 		if key.ItemType != db.WorkspaceItemTypeIssue {
 			continue
 		}
-		repository, ok := repositories[key.RepoID]
-		if !ok {
-			continue
-		}
 		identity := providerplane.ItemIdentity{
-			Repository: repository,
+			Repository: snapshot.Repositories[key.RepoID],
 			ItemType:   "issue", ItemNumber: key.ItemNumber,
 		}.Canonical()
 		if identity.Valid() {
@@ -306,7 +292,8 @@ func issueResponseIdentity(row IssueResponse) providerplane.ItemIdentity {
 func (s *Handler) listIssuesByMeaning(
 	ctx context.Context, input *listIssuesInput, items []db.RepoItemNumber,
 ) (*listIssuesOutput, error) {
-	if err := httpapi.SemanticSearchAvailable(input.Q, s.semantic != nil); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input
@@ -315,7 +302,7 @@ func (s *Handler) listIssuesByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	ranked, err := semantic.Rank(ctx, s.semantic, input.Q, "issue", output.Body,
+	ranked, err := semantic.Rank(ctx, index, input.Q, "issue", output.Body,
 		func(row IssueResponse) db.RepoItemNumber {
 			return db.RepoItemNumber{RepoID: row.RepoID, Number: row.Number}
 		}, input.Offset, input.Limit)

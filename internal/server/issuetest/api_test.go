@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -840,7 +841,13 @@ func TestAPIGiteaDisabledIssueCooldownPersistsThroughHTTPAndSQLite(t *testing.T)
 func TestAPIReopenIssue(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
-	srv, database := servertest.SetupTestServer(t)
+	// Far enough from the server's clock that only the provider's time matches.
+	providerUpdatedAt := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	srv, database := servertest.SetupTestServerWithMock(t, &serverfake.MockGH{
+		EditIssueFn: func(_ context.Context, _, _ string, _ int, state string) (*gh.Issue, error) {
+			return &gh.Issue{State: &state, UpdatedAt: &gh.Timestamp{Time: providerUpdatedAt}}, nil
+		},
+	})
 	serverfake.SeedIssue(t, database, "acme", "widget", 5, "closed")
 	client := servertest.SetupTestClient(t, srv)
 
@@ -852,6 +859,8 @@ func TestAPIReopenIssue(t *testing.T) {
 	require.NoError(err)
 	require.Equal("open", issue.State)
 	require.Nil(issue.ClosedAt, "closed_at should be cleared on reopen")
+	require.Equal(providerUpdatedAt, issue.UpdatedAt)
+	require.Equal(providerUpdatedAt, issue.LastActivityAt)
 }
 
 func TestAPISyncIssueIfChanged(t *testing.T) {
@@ -1703,6 +1712,7 @@ func TestAPICloseIssue422NilFallbackPayloadDoesNotCorruptDB(t *testing.T) {
 	require.Error(err)
 	require.NotNil(resp)
 	require.Equal(http.StatusBadGateway, resp.StatusCode)
+	require.Contains(string(resp.Body), "couldn't confirm the issue state")
 
 	after, err := database.GetIssue(t.Context(), "github", "github.com", "acme", "widget", 5)
 	require.NoError(err)
@@ -1795,6 +1805,133 @@ func TestAPIEditIssueBodyOnly(t *testing.T) {
 	require.NotNil(issue)
 	require.Equal("Test Issue", issue.Title)
 	require.Equal("- [x] task done", issue.Body)
+}
+
+// An edit that names the description it started from must not erase what
+// someone else has added on the provider since.
+func TestAPIEditIssueBodyExpectedBody(t *testing.T) {
+	const teammate = "- [ ] write notes\n- [x] tag release\nannounce in chat"
+	tests := []struct {
+		name     string
+		path     string
+		provider string
+		expected string
+		status   int
+	}{
+		{"provider changed", "/api/v1/issues/gh/acme/widget/5", teammate, "- [ ] write notes\n- [ ] tag release", http.StatusConflict},
+		{"provider changed, host route", "/api/v1/host/github.com/issues/gh/acme/widget/5", teammate, "- [ ] write notes", http.StatusConflict},
+		{"unchanged", "/api/v1/issues/gh/acme/widget/5", teammate, teammate, http.StatusOK},
+		{"started empty", "/api/v1/issues/gh/acme/widget/5", "", "", http.StatusOK},
+		{"started empty, provider now has text", "/api/v1/issues/gh/acme/widget/5", teammate, "", http.StatusConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			var writes atomic.Int32
+			mock := &serverfake.MockGH{
+				GetIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+					return &gh.Issue{ID: new(int64(5000)), Number: new(number), Body: new(tt.provider)}, nil
+				},
+				EditIssueContentFn: func(_ context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+					writes.Add(1)
+					return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+				},
+			}
+			srv, database := servertest.SetupTestServerWithMock(t, mock)
+			serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+			rr := testutil.DoJSON(t, srv, http.MethodPatch, tt.path,
+				map[string]string{"body": "- [x] write notes", "expected_body": tt.expected})
+
+			require.Equal(tt.status, rr.Code, rr.Body.String())
+			issue, err := database.GetIssue(t.Context(), "github", "github.com", "acme", "widget", 5)
+			require.NoError(err)
+			require.NotNil(issue)
+			if tt.status == http.StatusOK {
+				require.Equal(int32(1), writes.Load())
+				require.Equal("- [x] write notes", issue.Body)
+				return
+			}
+			problem := serverfake.DecodeProblem(t, rr.Result())
+			require.Equal(httpapi.CodeConflict, problem.Code)
+			require.Equal("stale_state", problem.Details["reason"])
+			require.Zero(writes.Load())
+			// The refusal stores the description it read, so a stored read shows it.
+			require.Equal(tt.provider, issue.Body)
+		})
+	}
+}
+
+// A save that names no starting description must still wait for a tick in
+// progress, or the tick's write erases what was saved.
+func TestAPIEditIssueBodyWithoutExpectedBodyWaitsForTick(t *testing.T) {
+	require := require.New(t)
+	var srv *server.Server
+	var mu sync.Mutex
+	provider := "- [ ] task"
+	saved := make(chan int, 1)
+	save := func(body string, extra map[string]string) int {
+		fields := map[string]string{"body": body}
+		maps.Copy(fields, extra)
+		return testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/issues/gh/acme/widget/5", fields).Code
+	}
+	mock := &serverfake.MockGH{
+		GetIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return &gh.Issue{ID: new(int64(5000)), Number: new(number), Body: new(provider)}, nil
+		},
+		EditIssueContentFn: func(_ context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+			if *body == "- [x] task" { // the tick, between its read and its write
+				go func() { saved <- save("saved text", nil) }()
+				assert.Never(t, func() bool { return len(saved) != 0 }, 200*time.Millisecond, 10*time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			provider = *body
+			return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: time.Now().UTC()}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+	require.Equal(http.StatusOK, save("- [x] task", map[string]string{"expected_body": "- [ ] task"}))
+	require.Equal(http.StatusOK, <-saved)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal("saved text", provider)
+}
+
+// A queued edit starts from the response, so the response must not carry text
+// a sync stored during the write.
+func TestAPIEditIssueBodyRespondsWithWrittenBody(t *testing.T) {
+	require := require.New(t)
+	var database *db.DB
+	mock := &serverfake.MockGH{
+		EditIssueContentFn: func(ctx context.Context, _, _ string, number int, _, body *string) (*gh.Issue, error) {
+			issue, err := database.GetIssue(ctx, "github", "github.com", "acme", "widget", number)
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now().UTC()
+			if err := database.UpdateIssueTitleBody(ctx, issue.ID, issue.Title, "teammate added a line", now.Add(time.Hour)); err != nil {
+				return nil, err
+			}
+			return &gh.Issue{Number: new(number), Body: body, UpdatedAt: &gh.Timestamp{Time: now}}, nil
+		},
+	}
+	srv, database := servertest.SetupTestServerWithMock(t, mock)
+	serverfake.SeedIssue(t, database, "acme", "widget", 5, "open")
+
+	rr := testutil.DoJSON(t, srv, http.MethodPatch, "/api/v1/issues/gh/acme/widget/5",
+		map[string]string{"body": "- [x] write notes"})
+
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	var response struct {
+		Issue struct{ Body string } `json:"issue"`
+	}
+	require.NoError(json.Unmarshal(rr.Body.Bytes(), &response))
+	require.Equal("- [x] write notes", response.Issue.Body)
 }
 
 func TestAPIEditIssueTitleAndBody(t *testing.T) {

@@ -15,6 +15,8 @@ test("Closed loads bounded pages and reaches the end of the history", async ({ p
     IsDraft: index === 200 || index === 201,
   }));
   const limits = await routeClosedPaging(page, "/api/v1/pulls", rows, (row, params) => {
+    const query = params.get("q");
+    if (query !== null && !row.Title.includes(query)) return false;
     const attributes = (params.get("attributes") ?? "").split(",");
     if (attributes.includes("draft")) return row.IsDraft;
     if (attributes.includes("not_draft")) return !row.IsDraft;
@@ -71,8 +73,12 @@ test("Closed loads bounded pages and reaches the end of the history", async ({ p
   await expect(page.locator(".sidebar-group-header__count")).toHaveText("450");
   const search = page.getByRole("searchbox", { name: "Search PRs" });
   await search.fill("300");
+  await expect(count).toHaveText("1 PRs");
+  await expect(page.getByText("Closed change 300", { exact: true })).toBeVisible();
   await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBe(0);
   await search.fill("");
+  await expect(count).toHaveText("200+ PRs");
+  await expect(page.getByText("Closed change 1", { exact: true })).toBeVisible();
   await expect.poll(() => viewport.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
   await viewport.evaluate((node) => {
     node.scrollTop = node.scrollHeight / 2;
@@ -101,8 +107,8 @@ test("Closed title search opens an unloaded pull request", async ({ page }) => {
     State: "closed",
   }));
   await routeClosedPaging(page, "/api/v1/pulls", rows, (row, params) => {
-    const title = params.get("title_contains");
-    return title === null || row.Title.includes(title);
+    const query = params.get("title_contains") ?? params.get("q");
+    return query === null || row.Title.includes(query);
   });
   await page.route("**/api/v1/pulls/github/project-a/widgets/201", async (route) => {
     const selected = rows[200]!;

@@ -64,7 +64,7 @@ func TestDetectionHookUsesProviderQualifiedRepoIdentity(t *testing.T) {
 		Name:         "repo",
 	}})
 
-	stacks, members, err := d.ListStacksWithMembers(ctx, "")
+	stacks, members, err := d.ListStacksWithMembers(ctx, nil)
 	require.NoError(err)
 	require.Len(stacks, 1)
 	assert.Equal(gitlabRepoID, stacks[0].RepoID)
@@ -150,7 +150,7 @@ func TestDetectionHookDistinguishesPartialScopeFailures(t *testing.T) {
 			DetectionHook(ctx, d, func([]ghclient.RepoSyncResult) { calls++ })([]ghclient.RepoSyncResult{result})
 			assert.Equal(t, 1, calls)
 
-			stacks, _, err := d.ListStacksWithMembers(ctx, "")
+			stacks, _, err := d.ListStacksWithMembers(ctx, nil)
 			require.NoError(err)
 			assert.Len(t, stacks, tc.wantStacks)
 		})

@@ -41,13 +41,16 @@ import {
   type ProviderMutationFailure,
   type ProviderMutationService,
   type VersionedCommand,
+  type BodyBase,
 } from "./ordered-mutations.js";
+import { membershipChange } from "./membership.js";
 import { providerItemKey } from "./provider-key.js";
 import { SettingsWorkflow, settingsErrorMessage } from "./settings-workflow.js";
 import { nextWorkspaceLifecycleTick } from "./workspace-create-pending.svelte.js";
 import type { TriFilter } from "../utils/tri-filter.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
 import { readIssuePRReferenceFilter, writeIssuePRReferenceFilter } from "./issue-pr-reference-filter.js";
 import { readIssueWorkspaceFilter, writeIssueWorkspaceFilter } from "./issue-workspace-filter.js";
 import { createRecentDetails } from "./recent-details.js";
@@ -108,6 +111,7 @@ export interface IssuesStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
   getGroupByRepo?: () => boolean;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getPage?: () => string;
   supportsIssuePRReferences?: () => boolean;
   onDetailSynchronized?: () => void;
@@ -177,7 +181,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   let referencedByPR = $state(readIssuePRReferenceFilter());
   let workspace = $state(readIssueWorkspaceFilter());
   let filterState = $state<string>("open");
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("issues"));
   let selectedIssue = $state<IssueSelection | null>(null);
   let activeListParams: IssuesParams | undefined;
 
@@ -213,6 +217,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     name: string;
     number: number;
     body: string;
+    base: BodyBase;
   };
   let unsavedLocalBody = $state<UnsavedIssueTarget | null>(null);
   let issueSyncGeneration = 0;
@@ -236,7 +241,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // rows again only so rows from an earlier query never show while a refresh
   // for new filters fails.
   const visibleIssues = $derived(
-    hideBots ? issues.filter((issue) => !isBotAuthor(issue.Author, issue.repo.provider)) : issues,
+    hideBots
+      ? issues.filter((issue) => !isBotAuthor(issue.Author, issue.repo.provider, issue.repo.platform_host))
+      : issues,
   );
 
   function getIssues(): Issue[] {
@@ -302,6 +309,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   function getIssueSearchQuery(): string | undefined {
     return searchQuery;
   }
+
+  const getEffectiveIssueSearchQuery = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
 
   const visibleIssuesByRepo = $derived.by(() => {
     const map = new Map<string, Issue[]>();
@@ -433,6 +443,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   const emptySearch = searchEmptyReporter(runtime);
   function setIssueSearchQuery(q: string | undefined): void {
     searchQuery = q;
+    writeSearchFilter("issues", q);
   }
   function getIssueFilterState(): string {
     return filterState;
@@ -494,6 +505,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
 
   function listQuery(params?: IssuesParams): IssuesParams {
     const globalRepo = getGlobalRepo();
+    const effectiveSearch = getEffectiveIssueSearchQuery();
     const query: IssuesParams = {
       state: filterState,
       ...(globalRepo !== undefined && { repo: globalRepo }),
@@ -508,7 +520,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       ...(workspace === "require" && { has_workspace: true }),
       ...(workspace === "exclude" && { no_workspace: true }),
       ...labelFilterParams(labelFilters),
-      ...(searchQuery !== undefined && { q: searchQuery }),
+      ...(effectiveSearch !== undefined && { q: effectiveSearch }),
       ...params,
     };
     return paging.withLimit(query);
@@ -526,7 +538,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     return paging.isLoadingMore();
   }
 
-  function loadIssuesEffect(params: IssuesParams | undefined = activeListParams, options?: { submitted?: boolean }) {
+  function loadIssuesEffect(
+    params: IssuesParams | undefined = activeListParams,
+    options?: { submitted?: boolean; fresh?: boolean },
+  ) {
     const query = listQuery(params);
     const reportEmpty = options?.submitted ? emptySearch.submission(query.q) : undefined;
     const read = executeGeneratedApiRequest("GET /issues", (client, signal) =>
@@ -541,7 +556,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       Effect.andThen(
         Effect.gen(function* () {
           const workflow = yield* IssuesWorkflow;
-          return yield* workflow.list(JSON.stringify(query), read);
+          return yield* workflow.list(JSON.stringify(query), read, options?.fresh ? { fresh: true } : undefined);
         }),
       ),
       Effect.tap((result) =>
@@ -581,7 +596,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     });
   }
 
-  function loadIssues(params?: IssuesParams, options?: { submitted?: boolean }): void {
+  function loadIssues(params?: IssuesParams, options?: { submitted?: boolean; fresh?: boolean }): void {
     activeListParams = params;
     runtime.runCommand(loadIssuesEffect(params, options), {
       operation: "load issues",
@@ -1368,6 +1383,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     labels: Label[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(
+      (issueDetail?.issue.labels ?? []).map((label) => label.name),
+      labels.map((label) => label.name),
+    );
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentIssueDetailRef(owner, name, number),
@@ -1382,18 +1401,12 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       })}\u0000labels`;
       const previousLabels = issueDetail?.issue.labels ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT issue labels", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH issue labels", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.IssuesService.setIssueLabelsOnHost(
-              { ...providerHostRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
-              { signal },
-            )
-          : client.IssuesService.setIssueLabels(
-              { ...providerRouteParams(ref), number: number },
-              { labels: labels.map((label) => label.name) },
-              { signal },
-            ),
+          ? client.IssuesService.updateIssueLabelsOnHost({ ...providerHostRouteParams(ref), number: number }, change, {
+              signal,
+            })
+          : client.IssuesService.updateIssueLabels({ ...providerRouteParams(ref), number: number }, change, { signal }),
       ).pipe(Effect.map((response) => response.labels ?? []));
       const refreshOnStale = executeGeneratedApiRequest("sync issue after stale label mutation", (client, signal) =>
         providerUsesHostRoute(ref)
@@ -1447,6 +1460,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     assignees: string[],
     callbacks: MutationCallbacks = {},
   ): void {
+    const change = membershipChange(issueDetail?.issue.assignees ?? [], assignees);
     const program = Effect.gen(function* () {
       const ref = yield* Effect.try({
         try: () => currentIssueDetailRef(owner, name, number),
@@ -1461,18 +1475,16 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       })}\u0000assignees`;
       const previousAssignees = issueDetail?.issue.assignees ?? [];
       const mutations = yield* ProviderMutations;
-      const commit = executeGeneratedApiRequest("PUT issue assignees", (client, signal) =>
+      const commit = executeGeneratedApiRequest("PATCH issue assignees", (client, signal) =>
         providerUsesHostRoute(ref)
-          ? client.IssuesService.setIssueAssigneesOnHost(
+          ? client.IssuesService.updateIssueAssigneesOnHost(
               { ...providerHostRouteParams(ref), number: number },
-              { assignees },
+              change,
               { signal },
             )
-          : client.IssuesService.setIssueAssignees(
-              { ...providerRouteParams(ref), number: number },
-              { assignees },
-              { signal },
-            ),
+          : client.IssuesService.updateIssueAssignees({ ...providerRouteParams(ref), number: number }, change, {
+              signal,
+            }),
       ).pipe(Effect.map((response) => response.assignees ?? []));
       const refreshOnStale = executeGeneratedApiRequest("sync issue after stale assignee mutation", (client, signal) =>
         providerUsesHostRoute(ref)
@@ -1830,7 +1842,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
           return;
         }
         const message = providerMutationFailureMessage(failure, "failed to delete comment");
-        if (mutationRef !== undefined && isIssueDetailShowingRef(mutationRef)) detailError = message;
+        showFlash(message, { tone: "danger" });
         invokeMutationFailure(callbacks.onFailure, message);
       },
     });
@@ -1840,7 +1852,8 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
   // with saveIssueBodyInBackground for instant-feedback edits like
   // task-list checkbox clicks. Marks the body as unsaved so a
   // background refresh can't revert it before the debounced PATCH
-  // lands.
+  // lands. Returns the description the unsaved edits started from, for the
+  // save to send as expected_body.
   function setLocalIssueBody(
     provider: string,
     platformHost: string | undefined,
@@ -1848,29 +1861,39 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     name: string,
     number: number,
     body: string,
-  ): void {
-    if (!issueDetail) return;
+  ): BodyBase | undefined {
+    if (!issueDetail) return undefined;
     if (
       !sameBodyTarget(issueDetail.repo?.provider, issueDetail.repo?.platform_host, provider, platformHost) ||
       issueDetail.repo_owner !== owner ||
       issueDetail.repo_name !== name ||
       issueDetail.issue.Number !== number
     ) {
-      return;
+      return undefined;
     }
+    const repositoryKey = repositoryKeyFromWire(issueDetail.repo);
+    const sameUnsavedItem =
+      unsavedLocalBody !== null &&
+      sameRepositoryKey(unsavedLocalBody.repositoryKey, repositoryKey) &&
+      sameBodyTarget(unsavedLocalBody.provider, unsavedLocalBody.platformHost, provider, platformHost) &&
+      unsavedLocalBody.owner === owner &&
+      unsavedLocalBody.name === name &&
+      unsavedLocalBody.number === number;
     unsavedLocalBody = {
       provider,
       platformHost,
-      repositoryKey: repositoryKeyFromWire(issueDetail.repo),
+      repositoryKey,
       owner,
       name,
       number,
       body,
+      base: sameUnsavedItem ? unsavedLocalBody!.base : { body: issueDetail.issue.Body },
     };
     issueDetail = {
       ...issueDetail,
       issue: { ...issueDetail.issue, Body: body },
     };
+    return unsavedLocalBody.base;
   }
 
   function issueBodyUpdate(
@@ -1883,6 +1906,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       platformHost?: string | undefined;
       repoPath: string;
     },
+    base?: BodyBase,
   ): {
     readonly ref: IssueDetailRequestRef;
     readonly program: Effect.Effect<void, ProviderMutationFailure, ProviderMutations>;
@@ -1899,23 +1923,23 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       const mutations = yield* ProviderMutations;
       const commit = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
+        const request = { body, ...(base !== undefined && { expected_body: base.body }) };
         return executeGeneratedApiRequest("PATCH issue body", (client, signal) =>
           providerUsesHostRoute(ref)
             ? client.IssuesService.editIssueContentOnHost(
                 { ...providerHostRouteParams(ref), number: number },
-                { body },
+                request,
                 { signal },
               )
-            : client.IssuesService.editIssueContent(
-                { ...providerRouteParams(ref), number: number },
-                { body },
-                { signal },
-              ),
+            : client.IssuesService.editIssueContent({ ...providerRouteParams(ref), number: number }, request, {
+                signal,
+              }),
         ).pipe(
           Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
           Effect.tap((detail) =>
             Effect.sync(() => {
               confirmed = { detail, envelopeTick };
+              if (base !== undefined) base.body = detail.issue.Body;
               if (
                 unsavedLocalBody !== null &&
                 unsavedLocalBody.body === body &&
@@ -1940,14 +1964,15 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       });
       const refreshOnStale = Effect.suspend(() => {
         const envelopeTick = nextWorkspaceLifecycleTick();
-        return executeGeneratedApiRequest("sync issue after stale body mutation", (client, signal) =>
-          providerUsesHostRoute(ref)
-            ? client.IssuesService.syncIssueOnHost({ ...providerHostRouteParams(ref), number: number }, undefined, {
-                signal,
-              })
-            : client.IssuesService.syncIssue({ ...providerRouteParams(ref), number: number }, undefined, { signal }),
-        ).pipe(
-          Effect.map((detail): IssueDetail => ({ ...detail, events: detail.events ?? [] })),
+        // A stored read, not a sync: the server stored the description it refused
+        // over, and a sync can fail while that read still works.
+        return readIssueDetail(ref, "GET issue after stale body mutation").pipe(
+          // The refused edit must not stay on screen, even if this read fails.
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (base !== undefined && unsavedLocalBody?.base === base) unsavedLocalBody = null;
+            }),
+          ),
           Effect.tap((detail) =>
             rebaseIssueMutations(ref, detail, envelopeTick, () => {
               if (!isIssueDetailShowingRef(ref)) return false;
@@ -1965,7 +1990,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       }).pipe(Effect.provideService(ProviderMutations, mutations));
       yield* submitDetailMutation(mutations, ref, {
         key: issueMutationKey(ref, "body"),
-        baseline,
+        baseline: base?.body ?? baseline, // a failed save shows the last confirmed text
         optimistic: body,
         apply: (nextBody) => applyIssueBody(ref, nextBody),
         commit,
@@ -2011,8 +2036,9 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       platformHost?: string | undefined;
       repoPath: string;
     },
+    base?: BodyBase,
   ): void {
-    const update = issueBodyUpdate(owner, name, number, body, routeRef);
+    const update = issueBodyUpdate(owner, name, number, body, routeRef, base);
     const program = Effect.gen(function* () {
       const workflow = yield* IssuesWorkflow;
       const mutations = yield* ProviderMutations;
@@ -2080,7 +2106,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       mutationSettled = true;
       yield* Effect.all(
         [
-          loadIssuesEffect(),
+          loadIssuesEffect(undefined, { fresh: true }),
           isIssueDetailShowingRef(detailRef)
             ? refreshIssueDetailProgram(detailRef, issueSyncGeneration).pipe(Effect.catch(() => Effect.succeed(false)))
             : Effect.void,
@@ -2175,7 +2201,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       // skip its loading cleanup, so its exit is re-raised afterwards.
       const [, detailExit] = yield* Effect.all(
         [
-          loadIssuesEffect(),
+          loadIssuesEffect(undefined, { fresh: true }),
           Effect.exit(isIssueDetailShowingRef(ref) ? refreshIssueDetailProgram(ref, issueSyncGeneration) : Effect.void),
         ],
         { concurrency: "unbounded" },
@@ -2298,6 +2324,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     setWorkspace,
     canFilterReferencedByPR,
     getIssueSearchQuery,
+    getEffectiveIssueSearchQuery,
     setIssueSearchQuery,
     searchTextChanged: emptySearch.textChanged,
     getIssueFilterState,

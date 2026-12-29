@@ -21,7 +21,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
-	"go.kenn.io/forge/internal/workspace"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 )
 
@@ -44,12 +44,12 @@ func (c *pushedHeadProviderClient) GetRepository(
 // GetRepositoryByID serves the widget fixture by its provider ID; the shared
 // fixture client only knows routes it has seeded items for.
 func (c *pushedHeadProviderClient) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, name string, id int64,
 ) (*gh.Repository, error) {
 	if id == testutil.FixtureRepoID("acme", "widget") {
 		return c.GetRepository(ctx, "acme", "widget")
 	}
-	return c.Client.GetRepositoryByID(ctx, owner, id)
+	return c.Client.GetRepositoryByID(ctx, owner, name, id)
 }
 
 func (c *pushedHeadProviderClient) GetPullRequest(
@@ -313,9 +313,11 @@ func TestWorkspacePushedHeadQueuedCIRefreshRechecksRemovedPullRequest(t *testing
 	repoID := seedPushedHeadIntegrationPR(t, fixture.database, headSHA)
 	insertPushedHeadIntegrationWorkspace(t, fixture.database, worktreePath)
 	require.NoError(fixture.database.UpdateMRCIStatusForHead(
-		t.Context(), repoID, 1, headSHA, "pending", `[]`, true, nil,
+		t.Context(), repoID, 1, headSHA, nil, func(db.CIState) (db.CIState, error) {
+			return db.CIState{Status: "pending", ChecksJSON: `[]`, HadPending: true}, nil
+		},
 	))
-	change := workspace.PushedHeadUpdate{
+	change := prmonitor.PushedHeadUpdate{
 		WorkspaceID: "ws-pr", RepoID: repoID, Provider: platform.KindGitHub,
 		PlatformHost: "github.com", RepoPath: "acme/widget",
 		Owner: "acme", Name: "widget", Number: 1, NewSHA: headSHA,
@@ -343,7 +345,7 @@ func TestLookupPushedHeadMRDoesNotFollowReusedRepositoryRoute(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(replacement)
 
-	repo, mr := fixture.handler.lookupPushedHeadMR(t.Context(), workspace.PushedHeadUpdate{
+	repo, mr := fixture.handler.lookupPushedHeadMR(t.Context(), prmonitor.PushedHeadUpdate{
 		WorkspaceID: "ws-pr", RepoID: repoID, Provider: platform.KindGitHub,
 		PlatformHost: "github.com", RepoPath: "acme/widget",
 		Owner: "acme", Name: "widget", Number: 1,

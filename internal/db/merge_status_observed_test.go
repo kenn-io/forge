@@ -113,7 +113,7 @@ func TestUpdateMergeRequestCISnapshotSetsCIObservedAtOnMatchingRevision(t *testi
 	require.True(accepted)
 
 	observedAt := nonUTCTestTime()
-	applied, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "success", `[{"name":"build"}]`, &observedAt)
+	_, applied, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, storeCI("success", `[{"name":"build"}]`, false, &observedAt))
 	require.NoError(err)
 	require.True(applied)
 
@@ -124,7 +124,7 @@ func TestUpdateMergeRequestCISnapshotSetsCIObservedAtOnMatchingRevision(t *testi
 	assertUTCInstant(t, observedAt, got.CIObservedAt)
 
 	staleAt := observedAt.Add(time.Hour)
-	applied, err = d.UpdateMergeRequestCISnapshot(ctx, mrID, revision-1, "failure", `[{"name":"stale"}]`, &staleAt)
+	_, applied, err = d.UpdateMergeRequestCISnapshot(ctx, mrID, revision-1, storeCI("failure", `[{"name":"stale"}]`, false, &staleAt))
 	require.NoError(err)
 	assert.False(applied)
 
@@ -135,34 +135,51 @@ func TestUpdateMergeRequestCISnapshotSetsCIObservedAtOnMatchingRevision(t *testi
 	assertUTCInstant(t, observedAt, unchanged.CIObservedAt)
 }
 
-func TestClearMRCISnapshotNullsCIObservedAt(t *testing.T) {
+// storeCI replaces the stored CI whatever it is.
+func storeCI(status, checksJSON string, hadPending bool, observedAt *time.Time) SettleCI {
+	return func(stored CIState) (CIState, error) {
+		return CIState{
+			Status: status, ChecksJSON: checksJSON, HadPending: stored.HadPending || hadPending,
+			ObservedAt: observedAt, RulesObservedAt: observedAt,
+		}, nil
+	}
+}
+
+func TestAParentSnapshotKeepsTheRulesTimeWithTheCIItBelongsTo(t *testing.T) {
 	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-	d := openTestDB(t)
-	ctx := t.Context()
-
-	repoID := insertTestRepo(t, d, "acme", "clear-ci-observed")
-	mr := testMR(repoID, 1, withMRBranches("feature", "main"))
-	mr.PlatformHeadSHA = "head-sha"
-	mrID, revision, accepted, err := d.UpsertMergeRequestSnapshotWithLabels(ctx, mr)
-	require.NoError(err)
-	require.True(accepted)
-
 	observedAt := nonUTCTestTime()
-	applied, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, "success", `[{"name":"build"}]`, &observedAt)
-	require.NoError(err)
-	require.True(applied)
+	for _, tt := range []struct {
+		name, head string
+		observedAt *time.Time
+		wantRules  bool
+	}{
+		{"same head", "head", &observedAt, true},
+		{"same head with the rules unread", "head", nil, false},
+		{"new head", "next", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			ctx := t.Context()
+			d := openTestDB(t)
+			mr := testMR(insertTestRepo(t, d, "acme", "ci-rules-observed"), 1)
+			mr.PlatformHeadSHA = "head"
+			mrID, revision, _, err := d.UpsertMergeRequestSnapshotWithLabels(ctx, mr)
+			require.NoError(err)
+			_, applied, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, storeCI("pending", `[]`, true, &observedAt))
+			require.NoError(err)
+			require.True(applied)
 
-	applied, err = d.ClearMRCISnapshot(ctx, mrID, revision, "head-sha")
-	require.NoError(err)
-	require.True(applied)
+			mr.PlatformHeadSHA, mr.CIStatus, mr.CIObservedAt = tt.head, "pending", tt.observedAt
+			_, revision, accepted, err := d.UpsertMergeRequestSnapshotWithLabels(ctx, mr)
+			require.NoError(err)
+			require.True(accepted)
 
-	got, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
-	require.NoError(err)
-	require.NotNil(got)
-	assert.Empty(got.CIStatus)
-	assert.Nil(got.CIObservedAt)
+			stored, _, err := d.UpdateMergeRequestCISnapshot(ctx, mrID, revision, func(stored CIState) (CIState, error) { return stored, nil })
+			require.NoError(err)
+			require.Equal(tt.wantRules, stored.RulesObservedAt != nil)
+		})
+	}
 }
 
 func TestUpdateMRCIStatusForHeadSetsObservedAtOnlyOnMatchingHead(t *testing.T) {
@@ -179,14 +196,14 @@ func TestUpdateMRCIStatusForHeadSetsObservedAtOnlyOnMatchingHead(t *testing.T) {
 	require.NoError(err)
 
 	staleAt := nonUTCTestTime()
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "old-head", "success", `[]`, false, &staleAt))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "old-head", nil, storeCI("success", `[]`, false, &staleAt)))
 	afterStaleHead, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.NotNil(afterStaleHead)
 	assert.Nil(afterStaleHead.CIObservedAt)
 
 	observedAt := nonUTCTestTime()
-	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "new-head", "success", `[]`, false, &observedAt))
+	require.NoError(d.UpdateMRCIStatusForHead(ctx, repoID, 1, "new-head", nil, storeCI("success", `[]`, false, &observedAt)))
 	afterMatchingHead, err := d.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 1)
 	require.NoError(err)
 	require.NotNil(afterMatchingHead)

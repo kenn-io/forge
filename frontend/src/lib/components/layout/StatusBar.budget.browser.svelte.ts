@@ -635,6 +635,29 @@ describe("budget display", () => {
     expect(failure?.title).not.toContain("resets in");
   });
 
+  it("keeps the popover on screen when the meters wrap on a phone", async () => {
+    await page.viewport(320, 700);
+    mounted = await mountBrowserApp("/repos", {
+      overrides: [
+        rateLimits({ "github.com": knownHost }),
+        syncStatus({ running: false, last_run_at: new Date().toISOString(), last_error: "" }),
+        (req) =>
+          req.method === "GET" && req.url.pathname === "/api/v1/version" ? jsonResponse({ version: "v1.2.3" }) : null,
+      ],
+    });
+    await vi.waitFor(() => expect(document.querySelector(".budget-bars")).not.toBeNull(), WAIT);
+    const bars = document.querySelector<HTMLElement>(".budget-bars")!;
+    const bar = document.querySelector(".kit-status-bar")!;
+    await vi.waitFor(() => expect(bar.textContent).toContain("v1.2.3"), WAIT);
+    expect(bars.getBoundingClientRect().left).toBeLessThan(160);
+
+    const popover = await openPopover(bars);
+    const rect = popover.getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(0);
+    expect(rect.right).toBeLessThanOrEqual(320);
+    expect(rect.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+  });
+
   it("popover dismisses on Escape and restores focus to the trigger", async () => {
     const bars = await mountStatusBar();
     await openPopover(bars);

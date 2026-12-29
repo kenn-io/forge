@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/forge/platform"
 )
 
@@ -115,6 +116,7 @@ func TestGitCredentialServesOnlyItsOwnRepository(t *testing.T) {
 }
 
 func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, ws, bare := gitCredentialFixture(t, false, nil)
@@ -135,6 +137,7 @@ func TestAgentLaunchAddsGitCredentialHelperToExistingWorkspace(t *testing.T) {
 // Forge's setting in the user's checkout would fail the checks that retry and
 // PR refresh run on it, so such a workspace gets neither setting nor token.
 func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	mgr, ws, base := gitCredentialFixture(t, true, nil)
@@ -148,7 +151,7 @@ func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
 	require.ErrorIs(err, ErrGitCredentialNotServed)
 	assert.Empty(password)
 	assert.NotContains(string(runWorkspaceTestGit(t, ws.WorktreePath, "config", "--list")), "git-credential")
-	commonDir, err := worktreeCommonGitDir(t.Context(), ws.WorktreePath)
+	commonDir, err := worktreegit.CommonDir(t.Context(), ws.WorktreePath)
 	require.NoError(err)
 	provenance, err := mgr.existingWorkspaceWorktreeProvenance(t.Context(), commonDir, ws)
 	require.NoError(err)
@@ -156,6 +159,7 @@ func TestLocalCheckoutWorkspaceGetsNoGitCredential(t *testing.T) {
 }
 
 func TestAgentLaunchLeavesForkWorkspaceGitSettingsAlone(t *testing.T) {
+	t.Parallel()
 	fork := "https://github.com/forker/widget.git"
 	mgr, ws, _ := gitCredentialFixture(t, false, func(ws *db.Workspace) { ws.MRHeadRepo = &fork })
 

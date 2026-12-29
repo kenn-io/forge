@@ -106,10 +106,14 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 	return true
 }
 
+// listProcesses is replaced by tests, which must not depend on the Git
+// commands other programs happen to run.
+var listProcesses = process.PidsWithContext
+
 // A process whose start is not clearly later than the file change may have
 // made the lock. Unknown process details leave the lock untouched.
 func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) bool {
-	pids, err := process.PidsWithContext(ctx)
+	pids, err := listProcesses(ctx)
 	if err != nil {
 		return false
 	}

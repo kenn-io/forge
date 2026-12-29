@@ -213,11 +213,13 @@ func githubReviewThreadCommentFromGraphQL(
 		URL:               comment.URL,
 		IsMinimized:       comment.IsMinimized,
 		MinimizedReason:   comment.MinimizedReason,
+		State:             comment.State,
+		PublishedAt:       comment.PublishedAt,
 		CreatedAt:         comment.CreatedAt,
 		UpdatedAt:         comment.UpdatedAt,
 	}
 	if comment.Author != nil {
-		next.AuthorLogin = comment.Author.Login
+		next.AuthorLogin = BotLogin(comment.Author.Login, comment.Author.TypeName)
 		next.AuthorAccountType = comment.Author.TypeName
 	}
 	if comment.Commit != nil {
@@ -227,7 +229,9 @@ func githubReviewThreadCommentFromGraphQL(
 		next.OriginalCommitID = comment.OriginalCommit.OID
 	}
 	if comment.PullRequestReview != nil {
-		next.ReviewDatabaseID = comment.PullRequestReview.DatabaseID
+		next.ReviewDatabaseID = FirstPositiveInt64(
+			int64(comment.PullRequestReview.FullDatabaseID), int64(comment.PullRequestReview.DatabaseID),
+		)
 	}
 	return next
 }
@@ -248,6 +252,10 @@ func (c *Client) ListCommits(
 		page, resp, err := c.gh.PullRequests.ListCommits(ctx, owner, repo, number, opts)
 		if err != nil {
 			return nil, nil, fmt.Errorf("listing commits for %s/%s#%d: %w", owner, repo, number, err)
+		}
+		// A replayed full page can lack a next link after the list grows.
+		if len(page) == opts.PerPage && resp.NextPage == 0 {
+			resp.NextPage = max(opts.Page, 1) + 1
 		}
 		return page, resp, nil
 	}, c.trackRate)

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 
 	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -277,9 +278,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	}
 
 	syncMRHeadSHA := normalized.PlatformHeadSHA
-	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, number, ciRulesBranch(normalized), syncMRHeadSHA,
-	)
+	ciApplied, err := s.refreshCIStatusSnapshot(ctx, repo, mrID, revision, normalized)
 	if err != nil {
 		return false, errors.Join(timelineErr, err)
 	}
@@ -303,7 +302,7 @@ func (s *Syncer) refreshMRDetailSnapshot(
 	// Update ci_had_pending after refreshing CI status.
 	fresh, freshErr := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 	if freshErr == nil && fresh != nil {
-		pending := ciHasPending(fresh.CIChecksJSON)
+		pending := cistate.HasPending(fresh.CIChecksJSON)
 		detailApplied, detailErr := s.db.MarkMergeRequestDetailFetchedSnapshot(
 			ctx, mrID, revision, pending, nil,
 		)
@@ -440,9 +439,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
-		// Live detail syncing stops on an archived repo; only archive
-		// hydration, which runs under the archive budget, proceeds.
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) {
 		slog.Debug("skipping MR detail sync for archived repo",
 			"repo", owner+"/"+name, "number", number,
 		)
@@ -473,6 +470,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 	var ghPR *gh.PullRequest
 	var platformMR platform.MergeRequest
+	var loadEvents platform.MergeRequestEventLoader
 	var normalized *db.MergeRequest
 	var newETag string
 	requestedAt := s.nowUTC()
@@ -541,7 +539,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		if providerAttempted != nil {
 			*providerAttempted = true
 		}
-		platformMR, err = mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+		platformMR, loadEvents, err = getProviderMRWithEvents(ctx, mrReader, platformRepoRef(repo), number)
 		if err == nil {
 			normalized = platformdb.DBMergeRequest(repoID, platformMR)
 		} else {
@@ -573,8 +571,14 @@ func (s *Syncer) syncMRForRepoResolved(
 		existing.PlatformHeadSHA != normalized.PlatformHeadSHA
 	if existing != nil {
 		normalized.CommentCount = existing.CommentCount
-		normalized.ReviewDecision = existing.ReviewDecision
-		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		// GitHub's REST pull request carries no review decision; the detail
+		// refresh below re-observes it. Any other stored decision came from
+		// this same response, so clear it if reviews are withdrawn or unavailable.
+		// A closed pull request gets no later refresh to restore it.
+		if ghPR != nil || (platformMR.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen) {
+			normalized.ReviewDecision = existing.ReviewDecision
+			normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+		}
 		preserveMergeableStateIfOmitted(normalized, existing)
 		preserveMergedAtIfOmitted(normalized, existing)
 		// CI is tied to the head SHA. If the head moved we must clear the
@@ -670,17 +674,12 @@ func (s *Syncer) syncMRForRepoResolved(
 		}
 		return err
 	}
-	// UpsertMergeRequest preserves ci_had_pending across upserts. Clear
-	// it here when the head SHA changed so a stale pending flag from
-	// the previous head doesn't survive across the refresh.
 	if headChanged {
-		ciCleared, err := s.db.ClearMRCISnapshot(
-			ctx, mrID, revision, normalized.PlatformHeadSHA,
-		)
+		applied, err := s.refreshCIHadPending(ctx, mrID, revision)
 		if err != nil {
-			return fmt.Errorf("clear stale CI for MR #%d: %w", number, err)
+			return fmt.Errorf("drop pending CI of the old head for MR #%d: %w", number, err)
 		}
-		if !ciCleared {
+		if !applied {
 			return supersededDetailSync(ctx)
 		}
 	}
@@ -723,7 +722,7 @@ func (s *Syncer) syncMRForRepoResolved(
 
 		var pending bool
 		_, pending, err = s.syncProviderMRDetailExtras(
-			ctx, mrReader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+			ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 			livenessHeadForRound(normalized, existing),
 		)
 		if err != nil {
@@ -893,7 +892,8 @@ func clearUnknownMergeableStateTime(mr *db.MergeRequest) {
 // CarryMergeRequestDerivedFields copies sync-derived columns a provider
 // snapshot cannot represent — comment count, review decision, and CI state —
 // from the stored row onto normalized, so committing a fetched or
-// mutation-returned snapshot does not erase them. CI status and checks are
+// mutation-returned snapshot does not erase them. Keep any review decision the
+// provider supplies. CI status and checks are
 // head-derived and carried only while the head is unchanged (see the
 // SHA-sensitive sync rules). The ci_had_pending flag and the detail-fetched
 // marker are owned by the snapshot upsert itself (the stored flag always
@@ -904,8 +904,10 @@ func CarryMergeRequestDerivedFields(normalized, existing *db.MergeRequest) {
 		return
 	}
 	normalized.CommentCount = existing.CommentCount
-	normalized.ReviewDecision = existing.ReviewDecision
-	normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	if normalized.ReviewDecision == "" {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	carryCIStateOnSameHead(normalized, existing)
 }
 

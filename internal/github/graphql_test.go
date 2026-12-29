@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 )
@@ -61,7 +62,7 @@ func TestAdaptPR(t *testing.T) {
 	}
 	gql.Author.Login = "alice"
 	gql.MergedAt = &merged
-	gql.MergedBy = &struct{ Login string }{Login: "merge-admin"}
+	gql.MergedBy = &platformgithub.GraphQLActorRef{Login: "merge-admin"}
 	gql.HeadRepository = &struct{ URL string }{URL: "https://github.com/o/r"}
 	gql.Labels.Nodes = []platformgithub.GraphQLLabel{
 		{ID: "LA_kwDO1", Name: "bug", Color: "d73a4a", Description: "Broken"},
@@ -218,6 +219,24 @@ func TestConvertGQLPRIncludesReviewThreads(t *testing.T) {
 	assert.JSONEq(`{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, thread.MetadataJSON)
 }
 
+func TestReviewThreadActivityStartsAtPublication(t *testing.T) {
+	t.Parallel()
+	drafted := time.Date(2026, 5, 27, 16, 0, 0, 0, time.UTC)
+	published := drafted.Add(time.Hour)
+	thread := platformgithub.GraphQLReviewThread{ID: githubv4.ID("thread")}
+	thread.Comments.Nodes = []platformgithub.GraphQLReviewThreadComment{
+		{DatabaseId: 1, State: "SUBMITTED", CreatedAt: drafted, PublishedAt: published},
+		{DatabaseId: 2, State: "PENDING", CreatedAt: published},
+		{DatabaseId: 3, State: "SUBMITTED", CreatedAt: drafted},
+	}
+	input := platformgithub.GraphQLPR{}
+	input.ReviewThreads.Nodes = []platformgithub.GraphQLReviewThread{thread}
+	events, _ := platformdb.DBReviewThreads(convertGQLPR(&input).ReviewThreads)
+	require.Len(t, events, 2)
+	assert.Equal(t, published, events[0].CreatedAt)
+	assert.Equal(t, drafted, events[1].CreatedAt)
+}
+
 func TestGraphQLFetcherPaginatesCommentVisibility(t *testing.T) {
 	t.Parallel()
 
@@ -356,7 +375,7 @@ func TestAdaptComment(t *testing.T) {
 	assert.Equal(int64(3714845345), c.GetID())
 	assert.Equal("LGTM", c.GetBody())
 	assert.Equal("https://github.com/acme/widgets/issues/7#issuecomment-100", c.GetHTMLURL())
-	assert.Equal("bob", c.GetUser().GetLogin())
+	assert.Equal("bob[bot]", c.GetUser().GetLogin())
 	assert.Equal("Bot", c.GetUser().GetType())
 }
 
@@ -1029,7 +1048,7 @@ func TestGraphQLFetcherFetchRepoIssuesLogsFetchProgressForPaginatedIssueSet(t *t
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"repository": map[string]any{"issues": map[string]any{
 				"totalCount": 2,
 				"nodes":      testGQLIssueNodes(calls),
@@ -1038,7 +1057,7 @@ func TestGraphQLFetcherFetchRepoIssuesLogsFetchProgressForPaginatedIssueSet(t *t
 					"endCursor":   fmt.Sprintf("cursor-%d", calls),
 				},
 			}}},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -1072,7 +1091,7 @@ func TestGraphQLFetcherFetchRepoPRsLogsFetchProgressForPaginatedPullRequestSet(t
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"repository": map[string]any{"pullRequests": map[string]any{
 				"totalCount": 2,
 				"nodes":      testGQLPRNodes(calls),
@@ -1081,7 +1100,7 @@ func TestGraphQLFetcherFetchRepoPRsLogsFetchProgressForPaginatedPullRequestSet(t
 					"endCursor":   fmt.Sprintf("cursor-%d", calls),
 				},
 			}}},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -1486,12 +1505,6 @@ func TestFetchRepoPRsByIDChunksAndDropsClosedNodes(t *testing.T) {
 		numbers = append(numbers, pr.PR.GetNumber())
 	}
 	assert.Equal([]int{1, 4, 5, 6, 7, 8, 9, 10, 11}, numbers)
-}
-
-func TestClosedTimelineBotLogin(t *testing.T) {
-	event, ok := adaptPullRequestTimelineEvent(&platformgithub.GraphQLPullRequestTimelineItem{Typename: "ClosedEvent", ClosedEvent: platformgithub.GraphQLLifecycleEvent{Actor: &platformgithub.GraphQLActorRef{Login: "automation", Typename: "Bot"}}})
-	require.True(t, ok)
-	assert.Equal(t, "automation[bot]", event.Actor)
 }
 
 func TestGraphQLRetryAfterPausesBackgroundReads(t *testing.T) {

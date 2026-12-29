@@ -78,7 +78,7 @@ func (a *ACP) parkIfIdle(now time.Time, timeout time.Duration) bool {
 	defer a.persistMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.idleLocked() || a.viewers > 0 || now.Sub(a.usedAt) < timeout || now.Sub(a.viewedAt) < timeout {
+	if a.expireWakeupsLocked(now); !a.idleLocked() || a.viewers > 0 || now.Sub(a.usedAt) < timeout || now.Sub(a.viewedAt) < timeout {
 		return false
 	}
 	if err := a.persistWithLocksHeld(); err != nil {

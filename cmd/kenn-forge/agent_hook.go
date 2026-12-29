@@ -150,6 +150,14 @@ func (h agentHookRelay) Stop(
 	return agenthook.StopOutput{}, nil
 }
 
+func (h agentHookRelay) Interrupt(
+	ctx context.Context,
+	input agenthook.InterruptInput,
+) (agenthook.InterruptOutput, error) {
+	_, _ = h.relay(ctx, input.CommonInput)
+	return agenthook.InterruptOutput{}, nil
+}
+
 func (h agentHookRelay) SessionEnd(
 	ctx context.Context,
 	input agenthook.SessionEndInput,
@@ -432,7 +440,7 @@ type agentHookTarget struct {
 }
 
 func loadAgentConfig(configPath string) (*config.Config, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadForLocalClient(configPath)
 	if err == nil {
 		_, statErr := os.Stat(runtimelock.LockPath(cfg.DataDir))
 		if statErr == nil {
@@ -474,11 +482,26 @@ func resolveAgentHookTarget(configPath, binary string) (agentHookTarget, error) 
 	return agentHookTarget{configPath: absoluteConfigPath, executable: executable, home: cfg.DataDir}, nil
 }
 
+var codexHookNames = map[agenthook.Event]string{
+	agenthook.EventSessionStart:      "Forge session start",
+	agenthook.EventUserPromptSubmit:  "Forge prompt submit",
+	agenthook.EventPreToolUse:        "Forge before tool use",
+	agenthook.EventPostToolUse:       "Forge after tool use",
+	agenthook.EventPermissionRequest: "Forge permission request",
+	agenthook.EventStop:              "Forge stop",
+	agenthook.EventInterrupt:         "Forge interrupt",
+	agenthook.EventSessionEnd:        "Forge session end",
+}
+
 func (target agentHookTarget) options(agent agenthook.Agent) agenthook.InstallOptions {
 	profile, _ := agenthook.LookupProfile(agent)
 	hooks := make([]agenthook.Hook, 0, len(profile.SupportedEvents))
 	for _, event := range profile.SupportedEvents {
-		hooks = append(hooks, agenthook.Hook{Event: event, Timeout: 2 * time.Second})
+		hooks = append(hooks, agenthook.Hook{
+			Event:         event,
+			Timeout:       2 * time.Second,
+			StatusMessage: codexHookNames[event],
+		})
 	}
 	return agenthook.InstallOptions{
 		Executable: target.executable,

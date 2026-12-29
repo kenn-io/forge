@@ -5,11 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite"
 
 	"go.kenn.io/forge/internal/db/dbupgrade"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // DB holds separate read-write and read-only connections to the SQLite database.
@@ -61,15 +65,74 @@ type scanner interface {
 // Open opens (or creates) a SQLite database at path, enables WAL mode, and
 // runs embedded schema migrations before returning database handles.
 func Open(path string) (*DB, error) {
+	// Staging is optional. SQLite may accept the final path even when
+	// the longer temporary path exceeds its limit.
+	_ = createDatabaseIfMissing(path)
 	return open(path, true, connectionDSN)
+}
+
+// Run the migrations on a disposable database so only the finished file
+// needs a disk sync. A crash before publication leaves no partial database
+// for the next Open to recover.
+func createDatabaseIfMissing(path string) error {
+	// SQLite treats everything after '?' as connection options, so a
+	// staging path beneath such a directory wouldn't name our private file.
+	if strings.Contains(path, "?") {
+		return nil
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".forge-init-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "forge.db")
+	d, err := OpenEphemeral(tmp)
+	if err != nil {
+		return err
+	}
+	if err := d.Close(); err != nil {
+		return err
+	}
+	// Close can succeed even when the final checkpoint ran out of disk
+	// space. Never publish the main file if it may still need its WAL.
+	if _, err := os.Lstat(tmp + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+
+	return publishDatabase(tmp, path)
+}
+
+func publishDatabase(tmp, path string) error {
+	// Let SQLite handle leftover recovery logs with its usual creation path.
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if _, err := os.Lstat(path + suffix); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	// Preserve a concurrent creator's file. SQLite can create the database
+	// if neither a hard link nor a no-replace rename works.
+	_ = atomicfile.PublishNoReplace(tmp, path)
+	return nil
 }
 
 // OpenPreparedForTest opens a database file that was already initialized from
 // a migrated test template. It intentionally skips migration checks so large
 // test suites can keep per-test DB isolation without paying migration setup on
-// every fixture.
+// every fixture. Like OpenEphemeral it does not sync commits to disk.
 func OpenPreparedForTest(path string) (*DB, error) {
-	d, err := open(path, false, connectionDSN)
+	d, err := open(path, false, ephemeralConnectionDSN)
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +142,8 @@ func OpenPreparedForTest(path string) (*DB, error) {
 
 // OpenEphemeral opens (or creates) a disposable SQLite database at path with
 // PRAGMA synchronous=OFF, enables WAL mode, and runs embedded schema
-// migrations. Use only for throwaway temp-directory fixtures such as
-// cmd/e2e-server where power-loss durability is unnecessary.
+// migrations. Use only for disposable files, such as test fixtures or
+// the staging database that Open syncs before publication.
 func OpenEphemeral(path string) (*DB, error) {
 	return open(path, true, ephemeralConnectionDSN)
 }

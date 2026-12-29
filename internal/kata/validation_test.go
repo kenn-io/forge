@@ -62,7 +62,7 @@ func TestValidateLocalTarget(t *testing.T) {
 		{"localhost ok", Daemon{ID: "local", Local: true, URL: "http://localhost:7777"}, false},
 		{"unix empty path rejected", Daemon{ID: "local", Local: true, URL: "unix://"}, true},
 		{"http hostless rejected", Daemon{ID: "local", Local: true, URL: "http:///api/v1"}, true},
-		{"private lan rejected", Daemon{ID: "local", Local: true, URL: "http://192.168.1.10:7777"}, true},
+		{"unresolved wildcard rejected", Daemon{ID: "local", Local: true, URL: "http://0.0.0.0:7777"}, true},
 		{"public rejected", Daemon{ID: "local", Local: true, URL: "http://203.0.113.5:7777", AllowInsecure: true}, true},
 		{"hostname rejected", Daemon{ID: "local", Local: true, URL: "https://kata.example.com"}, true},
 		{"unsupported scheme rejected", Daemon{ID: "local", Local: true, URL: "ftp://127.0.0.1"}, true},

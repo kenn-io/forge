@@ -90,7 +90,7 @@ function issue(id: number, author: string, provider = "github"): Issue {
     platform_host: "github.com",
     repo: {
       provider,
-      platform_host: "github.com",
+      platform_host: provider === "bitbucket" ? "bitbucket.org" : "github.com",
       owner: "acme",
       name: "widgets",
       repo_path: "acme/widgets",
@@ -223,6 +223,7 @@ describe("issues store bot visibility", () => {
           issue(7, "Talbot", "github"),
           issue(8, "Abbot", "gitea"),
           issue(9, "project_alpha_bot_build", "gitlab"),
+          issue(10, "jo-bot", "bitbucket"),
         ],
         error: undefined,
       })),
@@ -239,6 +240,7 @@ describe("issues store bot visibility", () => {
       "Talbot",
       "Abbot",
       "project_alpha_bot_build",
+      "jo-bot",
     ]);
   });
 
@@ -1393,14 +1395,14 @@ describe("createIssuesStore", () => {
     };
     await loadIssueDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
 
-    store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "first");
-    const first = store.saveIssueBodyInBackground("acme", "widget", 7, "first", routeRef);
+    const firstBase = store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "first");
+    const first = store.saveIssueBodyInBackground("acme", "widget", 7, "first", routeRef, firstBase);
     expect(first).toBeUndefined();
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-    store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "second");
-    store.saveIssueBodyInBackground("acme", "widget", 7, "second", routeRef);
-    store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "third");
-    const latest = store.saveIssueBodyInBackground("acme", "widget", 7, "third", routeRef);
+    const secondBase = store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "second");
+    store.saveIssueBodyInBackground("acme", "widget", 7, "second", routeRef, secondBase);
+    const thirdBase = store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "third");
+    const latest = store.saveIssueBodyInBackground("acme", "widget", 7, "third", routeRef, thirdBase);
 
     expect(latest).toBeUndefined();
     const confirmedFirst = issueDetail();
@@ -1409,7 +1411,52 @@ describe("createIssuesStore", () => {
     await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(store.hasUnsavedLocalBody()).toBe(false));
     expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "body"))).toEqual(["first", "third"]);
+    expect(patch.mock.calls.map(([, options]) => routeBodyString(options, "expected_body"))).toEqual([
+      "initial",
+      "first",
+    ]);
     expect(store.getIssueDetail()?.issue.Body).toBe("third");
+  });
+
+  it.each([
+    ["drops a refused tick even when the follow-up read fails", false],
+    ["shows the provider's description when a task-list save is refused", true],
+  ])("%s", async (_name, synced) => {
+    for (const item of getFlashes()) dismissFlash(item.id);
+    const initial = issueDetail();
+    initial.issue.Body = "initial";
+    const theirs = issueDetail();
+    theirs.issue.Body = "their edit";
+    const patch = vi.fn().mockResolvedValue({
+      error: { code: "conflict", title: "Conflict", detail: "description changed", details: { reason: "stale_state" } },
+    });
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ data: initial })
+      .mockResolvedValue(
+        synced ? { data: theirs, error: undefined } : { error: { code: "upstreamError", title: "Read failed" } },
+      );
+    const post = vi.fn();
+    const store = createIssuesStore({
+      client: mockClient({ GET: get, PATCH: patch, POST: post }),
+    });
+    const routeRef = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widget",
+      repoPath: "acme/widget",
+    };
+    await loadIssueDetail(store, "acme", "widget", 7, { ...routeRef, sync: false });
+
+    const base = store.setLocalIssueBody("github", "github.com", "acme", "widget", 7, "ticked");
+    store.saveIssueBodyInBackground("acme", "widget", 7, "ticked", routeRef, base);
+
+    await vi.waitFor(() => expect(getFlash()).toMatchObject({ tone: "danger" }));
+    // A provider sync could fail; the refusal already stored the description.
+    expect(post).not.toHaveBeenCalled();
+    expect(store.getIssueDetail()?.issue.Body).toBe(synced ? "their edit" : "initial");
+    expect(store.hasUnsavedLocalBody()).toBe(false);
   });
 
   it("orders opposite issue star requests for the same provider item", async () => {

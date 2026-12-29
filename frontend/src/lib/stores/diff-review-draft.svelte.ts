@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { untrack } from "svelte";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import { ApiProblemError, TransientTransportError } from "../api/effect-errors.js";
 import { executeGeneratedApiRequest, type GeneratedApi } from "../api/generated-api.js";
@@ -15,10 +16,12 @@ import {
   providerHostRouteParams,
   providerUsesHostRoute,
 } from "../api/provider-routes.js";
+import { reviewThreadSnapshotState } from "../components/diff/review-thread-context.js";
 import { showFlash } from "./flash.svelte.js";
 import {
   invokeMutationCallback,
   invokeMutationFailure,
+  isProviderRefusal,
   ProviderMutations,
   providerMutationFailureMessage,
   providerMutationProblem,
@@ -61,6 +64,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
   let storeError = $state<string | null>(null);
   let storeWarning = $state<string | null>(null);
   let commentEditStates = $state<Record<string, DiffReviewDraftCommentEditState>>({});
+  let unsentTexts = $state(0);
   let wasEnabled = false;
   let draftVersion = 0;
   let submitVersion = 0;
@@ -76,6 +80,11 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
 
   function getComments(): DiffReviewDraftComment[] {
     return draft?.comments ?? [];
+  }
+
+  // Matches the publish check in the server, which refuses these comments.
+  function isFromOlderCommit(comment: DiffReviewDraftComment): boolean {
+    return reviewThreadSnapshotState(comment, diffHeadSHA) !== "fresh";
   }
 
   function isLoading(): boolean {
@@ -121,6 +130,19 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
 
   function hasPendingCommentEdits(): boolean {
     return Object.values(commentEditStates).some((state) => state.active || state.dirty);
+  }
+
+  // For an effect in a form of the Files view that holds unsent text. Returns the
+  // release, so ending the form in any way lets the diff be reloaded again.
+  function holdUnsentText(): () => void {
+    untrack(() => (unsentTexts += 1));
+    return () => {
+      unsentTexts -= 1;
+    };
+  }
+
+  function hasUnsentText(): boolean {
+    return unsentTexts > 0;
   }
 
   function requestKey(): string {
@@ -399,6 +421,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (isCurrent()) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (isProviderRefusal(failure)) showFlash(message, { tone: "danger" });
           } else if (callbacks.onFailure === undefined) {
             showFlash(message, { tone: "danger" });
           }
@@ -507,6 +530,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     }
     const publishedRef = ref;
     const publishedNumber = number;
+    const input = { action, body, ...(diffHeadSHA && { expected_head_sha: diffHeadSHA }) };
     const key = requestKey();
     invalidateDraftLoad();
     const version = draftVersion;
@@ -516,24 +540,26 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     storeWarning = null;
     let mutationAcknowledged = false;
     let partial = false;
+    let reason: string | undefined;
     const program = Effect.gen(function* () {
       const mutations = yield* ProviderMutations;
       const commit = executeGeneratedApiRequest("POST publish pull request review draft", (client, signal) =>
         providerUsesHostRoute(publishedRef)
           ? client.PullRequestsService.publishPrReviewDraftOnHost(
               { ...providerHostRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             )
           : client.PullRequestsService.publishPrReviewDraft(
               { ...providerRouteParams(publishedRef), number: publishedNumber },
-              { action, body },
+              input,
               { signal },
             ),
       ).pipe(
         Effect.tap((response) =>
           Effect.sync(() => {
             partial = response.status === "partially_published";
+            reason = response.reason;
           }),
         ),
         Effect.asVoid,
@@ -580,6 +606,11 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         if (partial) {
           storeWarning =
             "Review was partially published. Some inline comments or the selected review action may not have been submitted. Check the review before retrying. If it was already approved, select Comment to publish the remaining draft.";
+          if (reason) {
+            storeWarning += ` ${reason}`;
+            // The inline warning can be scrolled out of view.
+            showFlash(reason, { tone: "warning" });
+          }
         }
       });
       yield* invokeMutationCallback(() => callbacks.onSuccess?.(partial));
@@ -638,6 +669,7 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
         ) {
           if (failure._tag === "MutationNeedsReview") {
             storeError = failure.problem.detail ?? failure.problem.title ?? message;
+            if (isProviderRefusal(failure)) showFlash(message, { tone: "danger" });
           } else if (callbacks.onFailure === undefined) {
             showFlash(message, { tone: "danger" });
           }
@@ -712,11 +744,14 @@ export function createDiffReviewDraftStore(opts: DiffReviewDraftStoreOptions) {
     isEnabled,
     getDraft,
     getComments,
+    isFromOlderCommit,
     isLoading,
     isSubmitting,
     getError,
     getWarning,
     hasPendingCommentEdits,
+    holdUnsentText,
+    hasUnsentText,
     setCommentEditState,
     setContext,
     setRouteContext,

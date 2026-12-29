@@ -13,7 +13,15 @@ import (
 	"go.kenn.io/forge/internal/cli/githubappcli"
 	"go.kenn.io/forge/internal/cli/serve"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/cliargs"
 )
+
+type cliExitError struct {
+	code int
+	err  error
+}
+
+func (e *cliExitError) Error() string { return e.err.Error() }
 
 type cliOptions struct {
 	Stdin                 io.Reader
@@ -77,11 +85,13 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		newEmbeddingsCommand(opts.Stdin, opts.Stdout, opts.Stderr, defaultLocalEmbeddingDeps()),
 		newVersionCommand(opts.Stdout),
 		newConfigCommand(opts.Stdout),
+		newRemoteCommand(),
 		newDocsCommand(opts.Stdout),
 		newArchiveCommand(opts.Stdout, time.Now),
 		newAgentCommand(loadMCPQuickstart, opts.DaemonRunner),
 		newAgentHookCommand(opts.Stdin, opts.Stdout),
 		newGitCredentialCommand(opts.Stdin, opts.Stdout),
+		newHealthcheckCommand(),
 		newDaemonCommand(opts.DaemonRunner),
 		newFleetCommand(fleetCLIOptions{
 			Stdin: opts.Stdin, Stdout: opts.Stdout, Stderr: opts.Stderr,
@@ -99,6 +109,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		newACPHostCommand(),
 		serve.NewCommand(opts.RunServer),
 	)
+	cliargs.RefuseExtra(root)
 	return root
 }
 

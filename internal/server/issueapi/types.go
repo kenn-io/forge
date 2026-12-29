@@ -1,6 +1,8 @@
 package issueapi
 
 import (
+	"time"
+
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/workspaceapi"
@@ -8,6 +10,7 @@ import (
 
 type IssueResponse struct {
 	db.Issue
+	AuthorAccountID         string                     `json:"AuthorAccountID,omitempty"`
 	Repo                    httpapi.RepoRefResponse    `json:"repo"`
 	PlatformHost            string                     `json:"platform_host"`
 	RepoOwner               string                     `json:"repo_owner"`
@@ -17,6 +20,9 @@ type IssueResponse struct {
 	DetailLoaded            bool                       `json:"detail_loaded"`
 	DetailFetchedAt         string                     `json:"detail_fetched_at,omitempty"`
 	SearchScore             *float32                   `json:"search_score,omitempty" doc:"Similarity to q when semantic is set; compare only within one response."`
+	// WorkspaceRecencyAt is the workspace activity this server's list ordered
+	// the row by, or zero when it counted none. It never leaves this server.
+	WorkspaceRecencyAt time.Time `json:"-"`
 }
 
 type IssueDetailResponse struct {
@@ -40,6 +46,7 @@ type listIssuesInput struct {
 	Unassigned     bool    `query:"unassigned" doc:"Only include issues with no assignees."`
 	ReferencedByPR bool    `query:"referenced_by_pr" doc:"Only include issues referenced by a pull request."`
 	Q              string  `query:"q"`
+	TitleContains  string  `query:"title_contains" doc:"Only include issues whose titles contain this text, ignoring case."`
 	Semantic       bool    `query:"semantic" doc:"Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers."`
 	Assignee       string  `query:"assignee"`
 	Limit          int     `query:"limit"`
@@ -106,8 +113,9 @@ type editIssueContentInput struct {
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
 	Body         struct {
-		Title *string `json:"title,omitempty"`
-		Body  *string `json:"body,omitempty"`
+		Title        *string `json:"title,omitempty"`
+		Body         *string `json:"body,omitempty"`
+		ExpectedBody *string `json:"expected_body,omitempty"`
 	}
 }
 
@@ -118,8 +126,9 @@ type editIssueContentHostInput struct {
 	Name         string `path:"name"`
 	Number       int    `path:"number"`
 	Body         struct {
-		Title *string `json:"title,omitempty"`
-		Body  *string `json:"body,omitempty"`
+		Title        *string `json:"title,omitempty"`
+		Body         *string `json:"body,omitempty"`
+		ExpectedBody *string `json:"expected_body,omitempty"`
 	}
 }
 

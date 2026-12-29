@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Follow activity across repositories"
+description: "Filter and follow activity across tracked repositories."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-03T14:32:13Z" }
+---
+
 # Follow activity across repositories
 
 When you maintain more than one repository, Kenn Forge's **Activity** view is
@@ -52,7 +59,10 @@ Text search matches every word you type. Put `!` or `NOT` before a word to
 exclude it. For example, `fix NOT alice` finds items matching "fix" and hides
 anything matching "alice", including items alice opened. Type `@org/team`,
 `@org`, or `@user` (including bot logins such as `@dependabot[bot]`) to filter
-by author, or prefix with `!` or `NOT` to exclude those authors. On GitHub,
+by the author of the pull request or issue, or prefix with `!` or `NOT` to
+exclude those authors. Default-branch rows have no pull request or issue, so
+`@alice` hides them and `!@alice` keeps them. To match the author shown on
+those rows, use plain text, such as `alice` or `!alice`. On GitHub,
 `@org/team` and `@org` match cached members across tracked repositories on the
 same GitHub host using your organization user credential (refreshed every 15
 minutes); if your credential is not a member of the organization, GitHub
@@ -60,7 +70,17 @@ returns only its public members. Quote a phrase or literal `@` text to keep it
 as plain text, as in `!"needs review"` or `"@types/node"`. The search box
 highlights `!`, `NOT`, and author mentions when they act as filters. The
 **PRs**, **Issues**, **Workspaces**, and **Worklists** search boxes parse
-queries the same way.
+queries the same way, and each view persists its typed search query in browser
+local storage across page reloads.
+
+You can also pin reusable search queries (such as `@acme` or
+`!@dependabot[bot]`) as clickable chips below the search box across Activity,
+PRs, Issues, Workspaces, Worklists, Focus, and phone views. Single non-negated
+tokens cycle between off, required, and excluded; negated or multi-term queries
+toggle between off and required. Active pins combine with typed search text and
+persist per view in browser local storage, while the saved list itself is
+stored in `[[pinned_filters]]` on the hub (see
+[Pinned query filters](../configuration.md#pinned-query-filters)).
 
 To set your defaults, open **Settings → Activity** and choose a starting time
 range, item and event types, visibility filters, and commit rollup. Forge saves
@@ -76,6 +96,11 @@ repositories. Refreshing the page preserves the selected time range and the
 Select a pull request or issue to open its detail beside Activity. You get the
 same conversation, files, and workspace actions as in the dedicated **PRs** or
 **Issues** view.
+
+Use `j` and `k` to open the next or previous item and `l` and `h` to move into
+the detail and back. See
+[Browse without the mouse](../workflows.md#browse-without-the-mouse) for all the
+keys. In a window too narrow to show both sides, `h` closes the detail.
 
 Default-branch commit events open a commit diff. Use the file tree to move
 through the change, then close the detail to return to the same spot in the

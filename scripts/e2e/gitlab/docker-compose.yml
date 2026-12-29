@@ -1,5 +1,7 @@
 services:
   gitlab:
+    # Runs as root: the Omnibus image configures itself with Chef at each start
+    # and runs every GitLab service as its own user.
     image: ${KENN_FORGE_GITLAB_IMAGE:-gitlab/gitlab-ce:19.5.3-ce.0}
     shm_size: 256m
     ports:

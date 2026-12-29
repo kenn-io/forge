@@ -157,8 +157,8 @@ func (c *Client) warn(message string, args ...any) {
 
 type unconditionalReadKey struct{}
 
-// WithUnconditionalRead requests a complete body even if the caller's transport
-// normally adds validators. Inventory and explicit detail refreshes use it.
+// WithUnconditionalRead requests a complete body. It may be a cached body
+// that GitHub just confirmed is current.
 func WithUnconditionalRead(ctx context.Context) context.Context {
 	return context.WithValue(ctx, unconditionalReadKey{}, true)
 }

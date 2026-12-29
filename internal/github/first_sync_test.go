@@ -1,0 +1,221 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v93/github"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/platform"
+)
+
+// firstSyncProvider lists the same open pull request in every repository.
+type firstSyncProvider struct {
+	*syncTestRepositoryReadProvider
+	beforeList func(name string)
+}
+
+var _ platform.MergeRequestReader = (*firstSyncProvider)(nil)
+
+func (p *firstSyncProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
+	if p.beforeList != nil {
+		p.beforeList(ref.Name)
+	}
+	return p.syncTestRepositoryReadProvider.ListOpenMergeRequests(ctx, ref)
+}
+
+type firstSyncFixture struct {
+	syncBranchActivityFixture
+	provider *firstSyncProvider
+	routes   *delayedCloneRoutes
+	tracker  *RateTracker
+	syncer   *Syncer
+	base     string
+}
+
+// newFirstSyncFixture has a syncer for count new repositories, project-0 and up.
+// The first download waits until routes.release closes.
+func newFirstSyncFixture(t *testing.T, count, workers int) firstSyncFixture {
+	t.Helper()
+	f := firstSyncFixture{syncBranchActivityFixture: setupSyncBranchActivityFixture(t, "main")}
+	f.base = syncActivityCommitAndPush(t, f.Work, "file", "old\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "new\n", "change", "topic")
+	now := time.Now().UTC()
+	f.Provider.mergeRequests = []platform.MergeRequest{{
+		PlatformID: 12, Number: 1, Title: "change", State: "open",
+		BaseSHA: f.base, HeadSHA: head, UpdatedAt: now, LastActivityAt: now,
+	}}
+	f.Provider.getRepositoryFn = func(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
+		ref.CloneURL, ref.DefaultBranch = f.Remote, "main"
+		return platform.Repository{Ref: ref, CloneURL: f.Remote, DefaultBranch: "main"}, nil
+	}
+	repos := make([]RepoRef, 0, count)
+	for i := range count {
+		repo := f.Repo
+		repo.Name = fmt.Sprintf("project-%d", i)
+		repo.RepoPath = "group/" + repo.Name
+		repo.Key = platform.RepositoryIDKey(int64(2000 + i))
+		repos = append(repos, repo)
+	}
+	f.provider = &firstSyncProvider{syncTestRepositoryReadProvider: f.Provider}
+	registry, err := platform.NewRegistry(f.provider)
+	require.NoError(t, err)
+	f.routes = &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
+	f.tracker = NewPlatformRateTracker(f.DB, "gitlab", f.Repo.PlatformHost, "host", "rest")
+	f.syncer = NewSyncerWithRegistry(
+		registry, f.DB, gitclone.New(t.TempDir(), f.routes), repos, time.Minute,
+		map[string]*RateTracker{RateBucketKey("gitlab", f.Repo.PlatformHost, "host"): f.tracker}, nil,
+	)
+	t.Cleanup(f.syncer.Stop)
+	f.syncer.SetParallelism(workers)
+	return f
+}
+
+// mergeBases returns the merge base of each stored pull request, which is empty
+// until its repository is read in full.
+func (f firstSyncFixture) mergeBases(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
+	require.NoError(t, err)
+	bases := make([]string, 0, len(rows))
+	for _, row := range rows {
+		assert.Equal(t, "change", row.Title)
+		bases = append(bases, row.MergeBaseSHA)
+	}
+	return bases
+}
+
+func TestRunOnceListsNewRepositoriesBeforeReadingAny(t *testing.T) {
+	assert := assert.New(t)
+	f := newFirstSyncFixture(t, 4, 1)
+	f.syncer.SetActiveMRWindow(time.Hour)
+
+	done := make(chan struct{})
+	go func() { defer close(done); f.syncer.RunOnce(t.Context()) }()
+	<-f.routes.started
+	assert.Equal([]string{"", "", "", ""}, f.mergeBases(t), "all lists are stored while the first repository downloads")
+	assert.Empty(f.syncer.watchedMRsForFastSync(t.Context(), time.Now()), "the pass reads the new rows, so nothing else reads them one by one")
+	close(f.routes.release)
+	<-done
+
+	assert.Equal([]string{f.base, f.base, f.base, f.base}, f.mergeBases(t), "the pass then reads every repository in full")
+	assert.EqualValues(4, f.Provider.listMRCalls.Load(), "no list is requested twice")
+	assert.Len(f.syncer.watchedMRsForFastSync(t.Context(), time.Now()), 4, "later refreshes read the rows again")
+	assert.Empty(f.syncer.Status().LastError)
+
+	f.syncer.runOnce(t.Context(), true, nil, nil)
+	assert.EqualValues(8, f.Provider.listMRCalls.Load())
+}
+
+func TestRunOnceReadsOtherNewRepositoriesWhileOneListIsSlow(t *testing.T) {
+	f := newFirstSyncFixture(t, 4, 2)
+	close(f.routes.release)
+	slow := make(chan struct{})
+	f.provider.beforeList = func(name string) {
+		if name == "project-0" {
+			<-slow
+		}
+	}
+	synced := make(chan string, 4)
+	f.syncer.SetOnRepoSynced(func(results []RepoSyncResult) { synced <- results[0].Name })
+
+	done := make(chan struct{})
+	go func() { defer close(done); f.syncer.RunOnce(t.Context()) }()
+	assert.ElementsMatch(t, []string{"project-1", "project-2", "project-3"}, []string{<-synced, <-synced, <-synced})
+	close(slow)
+	<-done
+	assert.Equal(t, "project-0", <-synced)
+	assert.Equal(t, []string{f.base, f.base, f.base, f.base}, f.mergeBases(t))
+}
+
+func TestRunOnceChecksRateLimitsAgainAfterTheFirstLists(t *testing.T) {
+	assert := assert.New(t)
+	f := newFirstSyncFixture(t, 3, 1)
+	close(f.routes.release)
+	f.provider.beforeList = func(name string) {
+		if name == "project-2" {
+			f.tracker.Pause(time.Now().Add(time.Hour))
+		}
+	}
+	var results []RepoSyncResult
+	f.syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
+
+	f.syncer.RunOnce(t.Context())
+	assert.Equal([]string{"", "", ""}, f.mergeBases(t))
+	require.Len(t, results, 3)
+	for _, result := range results {
+		assert.Equal("skipped: rate limit throttled", result.Error, result.Name)
+	}
+	repos, err := f.DB.ListRepos(t.Context())
+	require.NoError(t, err)
+	for _, repo := range repos {
+		assert.Nil(repo.LastSyncCompletedAt, repo.Name)
+	}
+
+	f.provider.beforeList = nil
+	f.tracker.EndPauseForTesting()
+	f.syncer.runOnce(t.Context(), true, nil, nil)
+	assert.Equal([]string{f.base, f.base, f.base}, f.mergeBases(t), "the next pass reads them")
+}
+
+func TestRunOnceStopsWhileNewRepositoriesWait(t *testing.T) {
+	f := newFirstSyncFixture(t, 3, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.provider.beforeList = func(name string) {
+		if name == "project-2" {
+			cancel()
+		}
+	}
+
+	f.syncer.RunOnce(ctx)
+	assert.Equal(t, context.Canceled.Error(), f.syncer.Status().LastError)
+	select {
+	case <-f.routes.started:
+		assert.Fail(t, "a canceled pass downloaded a repository")
+	default:
+	}
+}
+
+func TestSkippedFirstSyncReadsItsListAgain(t *testing.T) {
+	require := require.New(t)
+	d := openTestDB(t)
+	repo := RepoRef{Owner: "owner", Name: "repo", PlatformHost: "github.com"}
+	client := &partialFailureMock{}
+	client.openPRs = []*gh.PullRequest{buildOpenPR(1, time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC))}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, d, gitclone.New(t.TempDir(), nil), []RepoRef{repo}, time.Minute, nil, nil)
+
+	observation := repoObservation{resolved: repo}
+	err := syncer.syncRepoResolving(t.Context(), repo, &observation, func(context.Context) error { return errSyncThrottled })
+	require.ErrorIs(err, errSyncThrottled)
+	indexed, err := d.CountIndexedOpenMergeRequestsForRepo(t.Context(), observation.id)
+	require.NoError(err)
+	require.Zero(indexed, "the pull request is only listed")
+
+	// GitHub answers "not modified" until the cached list is dropped.
+	syncer.clones = nil
+	require.NoError(syncer.syncRepo(t.Context(), repo))
+	indexed, err = d.CountIndexedOpenMergeRequestsForRepo(t.Context(), observation.id)
+	require.NoError(err)
+	require.Equal(1, indexed)
+}
+
+func TestVisibleRefreshLeavesNewRowsToTheFirstSync(t *testing.T) {
+	h := newVisibleHarness(t)
+	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(),
+		`UPDATE forge_merge_requests SET detail_fetched_at = NULL, mergeable_state = ''`)
+	require.NoError(t, err)
+	h.gql.set(func(s *freshnessGraphQLServer) { s.mergeState = "UNKNOWN" })
+	repos, err := h.syncer.db.ListRepos(t.Context())
+	require.NoError(t, err)
+
+	h.syncer.firstReads.Store(repos[0].ID, struct{}{})
+	assert.Empty(t, h.stale(t))
+	h.syncer.firstReads.Delete(repos[0].ID)
+	assert.Len(t, h.stale(t), 1)
+}

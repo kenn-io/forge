@@ -1,6 +1,10 @@
 package pullapi
 
-import "go.kenn.io/forge/internal/db"
+import (
+	"strings"
+
+	"go.kenn.io/forge/internal/db"
+)
 
 func computeStackHealth(members []db.StackMemberWithPR) string {
 	if len(members) == 0 {
@@ -56,10 +60,14 @@ func computeStackHealth(members []db.StackMemberWithPR) string {
 	return "in_progress"
 }
 
+// stackMemberReady reports whether m could merge once the PRs below it have.
+// GitHub sync stores review decisions in lowercase and Bitbucket sync in
+// uppercase, so compare them without case.
 func stackMemberReady(m db.StackMemberWithPR) bool {
-	return !m.IsDraft &&
+	return m.State == "open" &&
+		!m.IsDraft &&
 		m.CIStatus == "success" &&
-		m.ReviewDecision == "APPROVED" &&
+		strings.EqualFold(m.ReviewDecision, "approved") &&
 		m.MergeableState != "dirty"
 }
 
@@ -94,7 +102,7 @@ func computeBlockedByPredicate(
 
 func stackMemberBlocksDownstream(m db.StackMemberWithPR) bool {
 	return m.CIStatus == "failure" ||
-		m.ReviewDecision == "CHANGES_REQUESTED" ||
+		strings.EqualFold(m.ReviewDecision, "changes_requested") ||
 		m.MergeableState == "dirty"
 }
 

@@ -1,6 +1,7 @@
 package itemapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -456,7 +457,7 @@ func (s *Handlers) WorkspaceActivityResponse(
 			continue
 		}
 		_, matchedProviderEvent := matchedSubjects[key]
-		if opts.Author != "" && !strings.EqualFold(subject.Author, opts.Author) {
+		if opts.Author != "" && !strings.EqualFold(cmp.Or(subject.AuthorID, subject.Author), opts.Author) {
 			continue
 		}
 		// Pull request conditions leave issue activity alone.
@@ -471,22 +472,12 @@ func (s *Handlers) WorkspaceActivityResponse(
 		if (opts.OnlyClosedMerged && !closed) || (opts.HideClosedMerged && closed) {
 			continue
 		}
-		bot := db.IsBotLogin(subject.Author)
+		bot := db.IsBotLogin(cmp.Or(subject.AuthorID, subject.Author))
 		if (opts.OnlyBots && !bot) || (opts.HideBots && bot) {
 			continue
 		}
-		if !searchQuery.Empty() {
-			fields := []string{
-				subject.Title, subject.Author, subject.RepoOwner + "/" + subject.RepoName,
-				subject.RepoPath, "#" + strconv.Itoa(key.ItemNumber),
-			}
-			// Excluded terms always apply to the subject's own fields; a
-			// matching provider event only satisfies the included terms.
-			included := matchedProviderEvent ||
-				(db.SearchQuery{Include: searchQuery.Include}).Matches(fields...)
-			if !included || !(db.SearchQuery{Exclude: searchQuery.Exclude}).Matches(fields...) {
-				continue
-			}
+		if !searchQuery.Empty() && !workspaceSubjectMatchesSearch(searchQuery, subject, key.ItemNumber, matchedProviderEvent) {
+			continue
 		}
 		ref := activity.Workspace
 		result = append(result, WorkspaceActivitySubjectResponse{
@@ -512,6 +503,32 @@ func (s *Handlers) WorkspaceActivityResponse(
 		return left < right
 	})
 	return result
+}
+
+func workspaceSubjectMatchesSearch(
+	searchQuery db.SearchQuery, subject db.WorkspaceSubjectMetadata, itemNumber int, matchedProviderEvent bool,
+) bool {
+	num := strconv.Itoa(itemNumber)
+	baseFields := []string{
+		subject.Title, subject.Author, subject.AuthorID,
+		subject.RepoOwner + "/" + subject.RepoName, subject.RepoPath, "#" + num,
+	}
+	repoNumFields := append(slices.Clone(baseFields), subject.RepoPath+"#"+num)
+	matchesTerm := func(term string) bool {
+		fields := baseFields
+		if db.HasHashDigit(term) {
+			fields = repoNumFields
+		}
+		return (db.SearchQuery{Include: []string{term}}).Matches(fields...)
+	}
+	if !matchedProviderEvent {
+		for _, term := range searchQuery.Include {
+			if !matchesTerm(term) {
+				return false
+			}
+		}
+	}
+	return !slices.ContainsFunc(searchQuery.Exclude, matchesTerm)
 }
 
 // workspaceSubjectMergeQueued reports an open pull request in a merge queue,
@@ -590,7 +607,7 @@ func MergeWorkspaceActivityAuthors(
 		if !workspaceSubjectMatchesRepoFilters(activity.Subject, opts.RepoFilters) {
 			continue
 		}
-		author := strings.TrimSpace(activity.Subject.Author)
+		author := strings.TrimSpace(cmp.Or(activity.Subject.AuthorID, activity.Subject.Author))
 		authorKey := strings.ToLower(author)
 		if authorKey == "" {
 			continue
@@ -893,8 +910,8 @@ func ApplyActivityFilters(opts *db.ListActivityOpts, input *ListActivityInput) e
 	}
 	opts.PullAttributes = attributes
 	opts.ActivityItemFilters = db.ActivityItemFilters{
-		Labels:                httpapi.LabelNames(input.Labels),
-		ExcludeLabels:         httpapi.LabelNames(input.ExcludeLabels),
+		Labels:                httpapi.TrimNames(input.Labels),
+		ExcludeLabels:         httpapi.TrimNames(input.ExcludeLabels),
 		HideBotAuthoredIssues: input.HideBotAuthoredIssues,
 		Starred:               input.Starred,
 		ReferencedByPR:        input.ReferencedByPR && !input.NotReferencedByPR,

@@ -4,16 +4,15 @@ import { ensureE2EServer, ensureE2EServerBinary } from "./tests/e2e-full/support
 await ensureE2EServerBinary();
 const serverInfo = await ensureE2EServer();
 
-// Chromium can use twice the configured CI baseline. Firefox's heavier
-// per-worker processes stay at the baseline so both managed and hosted
-// runners can select concurrency that matches their available resources.
+// Chromium uses the configured CI worker count. Firefox's heavier per-worker
+// processes use half of it.
 function configuredWorkers(): number | string {
   const args = process.argv.join(" ");
   const firefox = /--project[= ]firefox/.test(args);
   if (process.env.CI) {
     const configured = Number.parseInt(process.env.KENN_FORGE_CI_WORKERS ?? "", 10);
-    const baseline = configured > 0 ? configured : 14;
-    return firefox ? baseline : baseline * 2;
+    const workers = configured > 0 ? configured : 28;
+    return firefox ? Math.ceil(workers / 2) : workers;
   }
   return firefox ? "50%" : "75%";
 }

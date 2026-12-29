@@ -7,10 +7,12 @@ import { accountsPath } from "../accounts/organizationToken.js";
 
 const activityState = vi.hoisted(() => ({
   page: "activity",
+  viewMode: "threaded",
   pulls: [] as { State: string; repo: typeof repo }[],
   items: [] as ActivityItem[],
   itemActivity: [] as ActivitySubject[],
   workspaceActivity: [] as WorkspaceActivitySubject[],
+  useWorkspaceActivityForRecency: true,
   enabledItemTypes: new Set<"pr" | "issue">(["pr", "issue"]),
   bots: undefined as "require" | "exclude" | undefined,
   pullAttributeFilters: [] as string[],
@@ -52,7 +54,8 @@ vi.mock("../../context.js", () => ({
       getHideDefaultBranchActivity: () => false,
       getHideBotAuthoredIssues: () => false,
       getLabelFilters: () => activityState.labelFilters,
-      getViewMode: () => "flat",
+      getViewMode: () => activityState.viewMode,
+      getUseWorkspaceActivityForRecency: () => activityState.useWorkspaceActivityForRecency,
       isActivityCapped: () => activityState.activityCapped,
       isItemActivityCapped: () => activityState.itemActivityCapped,
     },
@@ -126,10 +129,12 @@ function activityItem(itemType: "pr" | "issue", itemNumber: number, itemState = 
 describe("StatusBar Activity counts", () => {
   beforeEach(() => {
     activityState.page = "activity";
+    activityState.viewMode = "threaded";
     activityState.pulls = [];
     activityState.items = [];
     activityState.itemActivity = [];
     activityState.workspaceActivity = [];
+    activityState.useWorkspaceActivityForRecency = true;
     activityState.enabledItemTypes = new Set(["pr", "issue"]);
     activityState.bots = undefined;
     activityState.pullAttributeFilters = [];
@@ -155,25 +160,36 @@ describe("StatusBar Activity counts", () => {
     expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 
-  it("counts open parent-only subjects from the authoritative snapshot", () => {
+  it("counts closed and merged PRs in Activity with issues filtered out", () => {
+    activityState.enabledItemTypes = new Set(["pr"]);
+    activityState.items = [activityItem("pr", 7, "closed"), activityItem("pr", 8, "merged"), activityItem("issue", 9)];
+
+    render(StatusBar);
+
+    expect(screen.getByText("2 PRs")).toBeTruthy();
+    expect(screen.getByText("0 issues")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
+  });
+
+  it("counts all visible parent-only subjects from the authoritative snapshot", () => {
     activityState.itemActivity = [parentSubject("pr", 7), parentSubject("issue", 8), parentSubject("pr", 9, "merged")];
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("2 PRs")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
-  it.each(["parents", "events"])("marks flat activity totals as incomplete when %s are capped", (kind) => {
-    activityState.itemActivity = Array.from({ length: 200 }, (_, index) =>
-      parentSubject(index < 100 ? "pr" : "issue", index + 1),
-    );
+  it.each(["parents", "events"])("marks activity totals as incomplete when %s are capped", (kind) => {
+    activityState.viewMode = kind === "parents" ? "threaded" : "flat";
+    activityState.items = [activityItem("pr", 1), activityItem("issue", 2)];
+    activityState.itemActivity = [parentSubject("pr", 1), parentSubject("issue", 2)];
     activityState.itemActivityCapped = kind === "parents";
     activityState.activityCapped = kind === "events";
     render(StatusBar);
-    expect(screen.getByText("100+ PRs")).toBeTruthy();
-    expect(screen.getByText("100+ issues")).toBeTruthy();
+    expect(screen.getByText("1+ PRs")).toBeTruthy();
+    expect(screen.getByText("1+ issues")).toBeTruthy();
     expect(screen.getByText("1+ code-host repos")).toBeTruthy();
   });
 
@@ -184,19 +200,31 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
-  it("uses authoritative parent lifecycle state over an event snapshot", () => {
-    activityState.items = [activityItem("pr", 7)];
-    activityState.itemActivity = [parentSubject("pr", 7, "merged")];
+  it("excludes workspace-only items when workspace recency is disabled", () => {
+    activityState.useWorkspaceActivityForRecency = false;
+    activityState.itemActivity = [parentSubject("pr", 7)];
+    activityState.workspaceActivity = [workspaceSubject("issue", 8)];
 
     render(StatusBar);
 
-    expect(screen.getByText("0 PRs")).toBeTruthy();
-    expect(screen.getByText("0 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("0 issues")).toBeTruthy();
+  });
+
+  it("counts only visible events in flat activity", () => {
+    activityState.viewMode = "flat";
+    activityState.items = [activityItem("pr", 7)];
+    activityState.itemActivity = [parentSubject("pr", 8, "merged")];
+
+    render(StatusBar);
+
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("excludes bot-authored parent and workspace-only subjects", () => {
@@ -209,9 +237,9 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("0 issues")).toBeTruthy();
-    expect(screen.getByText("1 code-host repos")).toBeTruthy();
+    expect(screen.getByText("1 code-host repo")).toBeTruthy();
   });
 
   it("counts only the pull requests From fork keeps and the items Has workspace keeps", () => {
@@ -228,15 +256,15 @@ describe("StatusBar Activity counts", () => {
 
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
     expect(screen.getByText("2 issues")).toBeTruthy();
 
     cleanup();
     activityState.pullAttributeFilters = ["has_workspace"];
     render(StatusBar);
 
-    expect(screen.getByText("1 PRs")).toBeTruthy();
-    expect(screen.getByText("1 issues")).toBeTruthy();
+    expect(screen.getByText("1 PR")).toBeTruthy();
+    expect(screen.getByText("1 issue")).toBeTruthy();
   });
 
   it("shows hub outage separately from the local event stream", () => {

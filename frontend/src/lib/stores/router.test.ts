@@ -276,6 +276,20 @@ describe("router basic routes", () => {
     });
   });
 
+  it.each(["pulls", "issues"])("resolves the Bitbucket Cloud host on %s and focus routes", (page) => {
+    const path = `/${page}/bitbucket/acme/widgets/42`;
+    navigate(path);
+    expect(getRoute()).toMatchObject({ page, selected: { platformHost: "bitbucket.org" } });
+
+    navigate(`/focus${path}`);
+    expect(getRoute()).toMatchObject({ page: "focus", platformHost: "bitbucket.org" });
+  });
+
+  it("resolves the Bitbucket Cloud host in the repository browser", () => {
+    navigate("/repo/browser?provider=bitbucket&repo_path=acme%2Fwidgets");
+    expect(getRoute()).toMatchObject({ page: "repo-browser", platformHost: "bitbucket.org" });
+  });
+
   it("uses public Forgejo and Gitea hosts for provider pull routes", () => {
     navigate("/pulls/forgejo/forgejo/forgejo/12/files");
     expect(getRoute()).toEqual({
@@ -508,6 +522,27 @@ describe("router last activity route", () => {
     window.dispatchEvent(new Event("popstate"));
     expect(getPage()).toBe("pulls");
     expect(getLastActivityRoute()).toBe("/?selected=pr:2&provider=github&repo_path=acme%2Fwidgets");
+  });
+
+  it("omits cleared mobile search from the remembered Activity route while keeping selection and filters", async () => {
+    const { createActivityStore } = await import("./activity.svelte.js");
+    navigate("/?search=old&range=30d&selected=pr:1&provider=github&repo_path=acme%2Fwidgets");
+    const store = createActivityStore({ runtime: {} as never });
+    store.initializeFromMount();
+    expect(store.getActivitySearch()).toBe("old");
+
+    navigate("/m");
+    store.setActivitySearch(undefined);
+    navigate("/m/pulls");
+    navigate("/pulls");
+    const remembered = new URL(getLastActivityRoute(), "https://example.invalid");
+    expect(remembered.searchParams.has("search")).toBe(false);
+    expect(remembered.searchParams.get("range")).toBe("30d");
+    expect(remembered.searchParams.get("selected")).toBe("pr:1");
+
+    navigate(getLastActivityRoute());
+    store.initializeFromMount();
+    expect(store.getActivitySearch()).toBeUndefined();
   });
 });
 

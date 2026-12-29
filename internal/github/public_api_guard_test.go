@@ -63,7 +63,7 @@ func TestNewClientBlocksPublicGitHubAPIInDefaultTests(t *testing.T) {
 
 	client, err := NewClient(testTokenSource("fake-token"), "github.com", nil, nil)
 	require.NoError(err)
-	resp, err := client.ListReleases(t.Context(), "example", "project", 1)
+	resp, _, err := client.ListReleases(t.Context(), "example", "project", 1)
 
 	require.ErrorIs(err, ErrPublicGitHubAPIBlocked)
 	require.Nil(resp)

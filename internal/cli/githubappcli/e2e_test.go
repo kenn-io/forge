@@ -284,6 +284,40 @@ func TestCreateFlowEndToEnd(t *testing.T) {
 	assert.Equal("read", sent.DefaultPermissions["contents"])
 }
 
+func TestCreateKeepsConfigEditsMadeDuringBrowserSteps(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	fake := githubapptest.NewFake()
+	t.Cleanup(fake.Close)
+	configPath := writeTestConfig(t)
+	env, _ := newTestEnv(t, fake, configPath)
+	browse := scriptBrowser(t, fake, "kenn-io")
+	added := 0
+	env.openBrowser = func(target string) error {
+		added++
+		file, err := os.OpenFile(configPath, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(file, "\n[[repos]]\nowner = \"kenn-io\"\nname = \"added-%d\"\n", added)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+		return browse(target)
+	}
+
+	require.NoError(runCLI(t.Context(), []string{
+		"create", "--name", "kenn-forge-e2e", "--timeout", "10s",
+	}, env))
+
+	cfg, err := config.Load(configPath)
+	require.NoError(err)
+	require.Len(cfg.GitHubApps, 1)
+	assert.NotZero(t, cfg.GitHubApps[0].InstallationID)
+	require.Equal(2, added, "one edit before each save")
+	require.Len(cfg.Repos, 3)
+}
+
 func TestCreateRefusesSecondAppForSameHost(t *testing.T) {
 	t.Parallel()
 	fake := githubapptest.NewFake()
@@ -341,6 +375,15 @@ func TestListReportsInstallationAndRateBudget(t *testing.T) {
 	// Rate numbers come from a freshly minted installation token; the
 	// fake mints with zero usage unless configured otherwise.
 	assert.Equal(5000, statuses[0].RateRemaining)
+
+	env, out = newTestEnv(t, fake, configPath)
+	require.NoError(t, runCLI(t.Context(), []string{"list"}, env))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 2)
+	assert.Equal("HOST ROLE APP ID SLUG OWNER INSTALLATION ACCOUNT RATE (CORE) STATUS", strings.Join(strings.Fields(lines[0]), " "))
+	s := statuses[0]
+	assert.Regexp(fmt.Sprintf(`^%s %s %d kenn-forge-list fake-owner %d kenn-io 5000/5000 resets [^ ]+ ok$`,
+		regexp.QuoteMeta(s.Host), s.Role, s.AppID, s.InstallationID), strings.Join(strings.Fields(lines[1]), " "))
 }
 
 func TestListStopsWhenInterrupted(t *testing.T) {
@@ -518,7 +561,7 @@ func TestInstallRejectsRecordedInstallWithoutRepositorySelection(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `repository_selection = "all"`+"\n", "", 1)
+	broken := strings.Replace(string(raw), "repository_selection = 'all'\n", "", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 
@@ -684,7 +727,7 @@ func TestDeleteOpensSettingsForRepairInvalidConfig(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `installation_account = "kenn-io"`, `installation_account = "other-org"`, 1)
+	broken := strings.Replace(string(raw), "installation_account = 'kenn-io'", "installation_account = 'other-org'", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 
@@ -1303,7 +1346,7 @@ func TestOpenOpensSettingsForRepairInvalidConfig(t *testing.T) {
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(err)
-	broken := strings.Replace(string(raw), `installation_account = "kenn-io"`, `installation_account = "other-org"`, 1)
+	broken := strings.Replace(string(raw), "installation_account = 'kenn-io'", "installation_account = 'other-org'", 1)
 	require.NotEqual(string(raw), broken)
 	require.NoError(os.WriteFile(configPath, []byte(broken), 0o600))
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,7 @@ const (
 )
 
 func TestFederationSpokeStartupRequiresLocalSealWithoutHubTraffic(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
@@ -53,6 +55,7 @@ func TestFederationSpokeStartupRequiresLocalSealWithoutHubTraffic(t *testing.T) 
 }
 
 func TestFederationSpokeStartupRejectsChangedOriginWithoutHubTraffic(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, _ *http.Request,
@@ -78,6 +81,7 @@ func TestFederationSpokeStartupRejectsChangedOriginWithoutHubTraffic(t *testing.
 }
 
 func TestFederationHubStartupRejectsChangedEnrolledOrigin(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	store, err := federation.Open(
 		filepath.Join(t.TempDir(), "enrollments.json"), federation.StoreOptions{},
@@ -107,6 +111,7 @@ func TestFederationHubStartupRejectsChangedEnrolledOrigin(t *testing.T) {
 }
 
 func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var activations atomic.Int32
@@ -121,10 +126,10 @@ func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.
 			r.Header.Get(providerplane.ProtocolVersionHeader))
 		switch r.URL.Path {
 		case "/api/v1/federation/identity":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"node_id":          startupHubID,
 				"protocol_version": federation.ProtocolVersion,
-			})
+			}))
 		case "/api/v1/federation/enrollments/" + startupEnrollmentID + "/activate":
 			activations.Add(1)
 			var body map[string]any
@@ -139,7 +144,7 @@ func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.
 				_, _ = w.Write([]byte("{"))
 				return
 			}
-			_ = json.NewEncoder(w).Encode(federation.Enrollment{
+			assert.NoError(json.NewEncoder(w).Encode(federation.Enrollment{
 				ID: startupEnrollmentID, NodeID: startupNodeID,
 				HubID:                  startupHubID,
 				ProtocolVersion:        federation.ProtocolVersion,
@@ -148,7 +153,7 @@ func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.
 				ActivationValidUntil: time.Now().Add(
 					federation.SpokeActivationLeaseDuration,
 				),
-			})
+			}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -175,6 +180,7 @@ func TestFederationSpokeStartupActivatesMatchingSealAndRetriesSafely(t *testing.
 }
 
 func TestFederationSpokeStartupUsesUnexpiredLeaseDuringHubOutage(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -209,6 +215,7 @@ func TestFederationSpokeStartupUsesUnexpiredLeaseDuringHubOutage(t *testing.T) {
 }
 
 func TestFederationSpokeStartupRejectsExpiredLeaseDuringHubOutage(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -242,6 +249,7 @@ func TestFederationSpokeStartupRejectsExpiredLeaseDuringHubOutage(t *testing.T) 
 }
 
 func TestFederationSpokeStartupDoesNotUseLeaseAfterHubRejectsEnrollment(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -278,7 +286,37 @@ func TestFederationSpokeStartupDoesNotUseLeaseAfterHubRejectsEnrollment(t *testi
 	assert.False(principal.Has(federationauth.ScopeTerminalAttach))
 }
 
+func TestFederationSpokeRenewalAfterSleep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		now := func() time.Time {
+			if time.Since(start) >= time.Minute {
+				return time.Now().UTC().Add(25 * time.Hour)
+			}
+			return time.Now()
+		}
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, now))
+		assert.Equal(t, time.Minute, time.Since(start))
+
+		start = time.Now()
+		wallNow := func() time.Time {
+			if time.Since(start) >= time.Minute {
+				return time.Now().Add(-25 * time.Hour)
+			}
+			return time.Now()
+		}
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, wallNow))
+		assert.Equal(t, spokeActivationRenewalInterval, time.Since(start))
+
+		start = time.Now()
+		require.True(t, waitForSpokeActivationRenewal(t.Context(), spokeActivationRenewalInterval, time.Now))
+		assert.Equal(t, spokeActivationRenewalInterval, time.Since(start))
+	})
+}
+
 func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	activationStarted := make(chan struct{})
@@ -288,13 +326,13 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 	) {
 		switch r.URL.Path {
 		case "/api/v1/federation/identity":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
-			})
+			}))
 		case "/api/v1/federation/enrollments/" + startupEnrollmentID + "/activate":
 			close(activationStarted)
 			<-releaseActivation
-			_ = json.NewEncoder(w).Encode(federation.Enrollment{
+			assert.NoError(json.NewEncoder(w).Encode(federation.Enrollment{
 				ID: startupEnrollmentID, NodeID: startupNodeID, HubID: startupHubID,
 				ProtocolVersion:        federation.ProtocolVersion,
 				ActivationLeaseVersion: federation.ActivationLeaseVersion,
@@ -302,7 +340,7 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 				ActivationValidUntil: time.Now().Add(
 					federation.SpokeActivationLeaseDuration,
 				),
-			})
+			}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -338,6 +376,7 @@ func TestFederationSpokeRenewalCannotReactivateRevokedEnrollment(t *testing.T) {
 }
 
 func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		offset time.Duration
@@ -346,22 +385,23 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 		{name: "renewal hub behind", offset: -time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/federation/identity":
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 						"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
-					})
+					}))
 				case "/api/v1/federation/enrollments/" + startupEnrollmentID + "/activate":
-					_ = json.NewEncoder(w).Encode(federation.Enrollment{
+					assert.NoError(json.NewEncoder(w).Encode(federation.Enrollment{
 						ID: startupEnrollmentID, NodeID: startupNodeID, HubID: startupHubID,
 						ProtocolVersion:        federation.ProtocolVersion,
 						ActivationLeaseVersion: federation.ActivationLeaseVersion,
 						State:                  federation.EnrollmentActive,
 						ActivationValidUntil:   time.Now().Add(federation.SpokeActivationLeaseDuration + tc.offset),
-					})
+					}))
 				default:
 					http.NotFound(w, r)
 				}
@@ -383,15 +423,16 @@ func TestFederationSpokeActivationSurvivesHubClockSkew(t *testing.T) {
 }
 
 func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
 		if r.URL.Path == "/api/v1/federation/identity" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
-			})
+			}))
 			return
 		}
 		http.Error(w, "revoked", http.StatusForbidden)
@@ -420,12 +461,14 @@ func TestFederationSpokeRenewalSuspendsAfterHubRejection(t *testing.T) {
 }
 
 func TestFederationSpokeRenewalStopsWhenEnrollmentIsInactive(t *testing.T) {
+	t.Parallel()
 	err := renewFederationSpokeActivation(t.Context(), nil, nil, nil, nil)
 
 	require.ErrorIs(t, err, errSpokeActivationInactive)
 }
 
 func TestFederationSpokeStartupKeepsActiveBindingDormantWhileDisabled(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -461,6 +504,7 @@ func TestFederationSpokeStartupKeepsActiveBindingDormantWhileDisabled(t *testing
 }
 
 func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		prepare func(*testing.T, *federationauth.Store)
@@ -478,6 +522,7 @@ func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			database := dbtest.Open(t)
@@ -516,6 +561,7 @@ func TestDisabledFederationSpokeStartupRepairsInterruptedCredentialPromotion(t *
 }
 
 func TestFederationSpokeStartupSuppressesIncompatibleHub(t *testing.T) {
+	t.Parallel()
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,
 	) {
@@ -523,10 +569,10 @@ func TestFederationSpokeStartupSuppressesIncompatibleHub(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"node_id":          startupHubID,
 			"protocol_version": federation.ProtocolVersion + 1,
-		})
+		}))
 	}))
 	t.Cleanup(hub.Close)
 	database := dbtest.Open(t)
@@ -542,6 +588,7 @@ func TestFederationSpokeStartupSuppressesIncompatibleHub(t *testing.T) {
 }
 
 func TestFederationSpokeStartupRejectsLeaseUnawareHub(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(
@@ -549,18 +596,18 @@ func TestFederationSpokeStartupRejectsLeaseUnawareHub(t *testing.T) {
 	) {
 		switch r.URL.Path {
 		case "/api/v1/federation/identity":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
-			})
+			}))
 		case "/api/v1/federation/enrollments/" + startupEnrollmentID + "/activate":
-			_ = json.NewEncoder(w).Encode(federation.Enrollment{
+			assert.NoError(json.NewEncoder(w).Encode(federation.Enrollment{
 				ID: startupEnrollmentID, NodeID: startupNodeID, HubID: startupHubID,
 				ProtocolVersion: federation.ProtocolVersion,
 				State:           federation.EnrollmentActive,
 				ActivationValidUntil: time.Now().Add(
 					federation.SpokeActivationLeaseDuration,
 				),
-			})
+			}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -587,6 +634,7 @@ func TestFederationSpokeStartupRejectsLeaseUnawareHub(t *testing.T) {
 }
 
 func TestFederationSpokeStartupLoadsOldProtocolAsIncompatibleWithoutTraffic(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var requests atomic.Int32
@@ -694,6 +742,7 @@ func spokeStartupFixture(
 }
 
 func TestFederationSpokeRenewalRetriesRecordingRevocationAfterSaveFails(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -729,9 +778,9 @@ func startRevokingHub(t *testing.T) *httptest.Server {
 		w http.ResponseWriter, r *http.Request,
 	) {
 		if r.URL.Path == "/api/v1/federation/identity" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 				"node_id": startupHubID, "protocol_version": federation.ProtocolVersion,
-			})
+			}))
 			return
 		}
 		w.Header().Set("Content-Type", "application/problem+json")
@@ -768,6 +817,7 @@ func revokeWithFailedCleanup(t *testing.T) (*db.DB, *federation.Store, *federati
 }
 
 func TestFederationSpokeRenewalFinishesRevocationCleanupAfterItFails(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database, enrollments, credentials, _, client := revokeWithFailedCleanup(t)
 
@@ -779,6 +829,7 @@ func TestFederationSpokeRenewalFinishesRevocationCleanupAfterItFails(t *testing.
 }
 
 func TestFederationSpokeStartupFinishesRevocationCleanupAfterItFails(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database, enrollments, credentials, cfg, client := revokeWithFailedCleanup(t)
 

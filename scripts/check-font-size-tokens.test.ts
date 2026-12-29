@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { checkFontSizeTokens } from "./check-font-size-tokens.ts";
 
@@ -12,8 +12,13 @@ async function write(root: string, file: string, content: string): Promise<strin
   return fullPath;
 }
 
+const roots: string[] = [];
+after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
 async function makeRoot(): Promise<string> {
-  return mkdtemp("/tmp/kenn-forge-font-size-token-check-");
+  const root = await mkdtemp("/tmp/kenn-forge-font-size-token-check-");
+  roots.push(root);
+  return root;
 }
 
 test("flags raw font-size lengths in frontend styles", async () => {

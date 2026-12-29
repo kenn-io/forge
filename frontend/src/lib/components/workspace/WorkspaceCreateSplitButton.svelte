@@ -22,6 +22,7 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason as quickActionUnavailableReason,
     quickActionKey,
     quickActionTarget as findQuickActionTarget,
@@ -117,10 +118,6 @@
   function quickActionTargetsFor(action: QuickAction): LaunchTarget[] {
     if (!quickActionTargets || findQuickActionTarget(action, launchTargets)) return launchTargets;
     return quickActionTargets;
-  }
-
-  function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return findQuickActionTarget(action, quickActionTargetsFor(action));
   }
 
   // For a workspace on another machine, launchTargets are that machine's own
@@ -356,12 +353,13 @@
     >
       {#each sortedQuickActions as action (quickActionKey(action))}
         {@const reason = quickActionDisabledReason(action)}
+        {@const detail = quickActionDetail(action, quickActionTargetsFor(action), reason)}
         <li role="none">
           <button
             type="button"
             role="menuitem"
             disabled={reason !== ""}
-            title={reason || action.prompt}
+            title={reason ? detail : action.prompt}
             onclick={() => selectQuickAction(action)}
             onkeydown={handleItemKeydown}
           >
@@ -372,7 +370,7 @@
               fallbackIcon
             />
             <span class={["quick-action-agent", reason !== "" && "quick-action-agent--unavailable"]}>
-              {reason || quickActionTarget(action)?.label || action.agent}
+              {detail}
             </span>
           </button>
         </li>

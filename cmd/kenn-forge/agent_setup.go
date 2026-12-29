@@ -89,7 +89,7 @@ func newAgentCommand(load mcpQuickstartLoader, runner daemonCommandRunner) *cobr
 		cmd.SilenceErrors, cmd.SilenceUsage = configured.SilenceErrors, configured.SilenceUsage
 		return err
 	}
-	group.AddCommand(setup)
+	group.AddCommand(setup, newAgentEventsCommand())
 	return group
 }
 

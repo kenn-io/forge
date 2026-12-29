@@ -11,6 +11,7 @@ import (
 )
 
 func TestAnalyzeCoverage(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, reason string
 		change       func(*landedwork.Evidence)
@@ -40,6 +41,7 @@ func TestAnalyzeCoverage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			ctx, p := f.prepare(t)
 			e := fixtureEvidence(f, p, "merge")
@@ -67,8 +69,10 @@ func TestAnalyzeCoverage(t *testing.T) {
 }
 
 func TestAnalyzeCoverageNoCandidateAndConflict(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"unattributed", "conflict", "rebase with merge"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := buildSideFixture(t)
 			ctx, p := f.prepare(t)
 			e := fixtureEvidence(f, p, "merge")
@@ -111,8 +115,10 @@ func TestAnalyzeCoverageNoCandidateAndConflict(t *testing.T) {
 }
 
 func TestAnalyzeCoverageInputBudget(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"records", "bytes", "nodes"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := buildFixture(t, false)
 			ctx, p := f.prepare(t)
 			limits := fixtureLimits()

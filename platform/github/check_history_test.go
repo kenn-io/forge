@@ -82,7 +82,7 @@ func checkLatestAttempts(t require.TestingT, suites []checkSuiteHistory, seed ui
 
 	rng.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
 	for range 2 {
-		checks := NormalizeCIChecks(platform.RepoRef{}, runs, nil)
+		checks := NormalizeCIChecks(platform.RepoRef{}, runs, nil, nil)
 		got := make(map[[2]string]result)
 		for _, check := range checks {
 			got[[2]string{check.App, check.Name}] = result{check.PlatformID, check.Status, check.Conclusion}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,15 +35,21 @@ import (
 	"go.kenn.io/forge/internal/testutil/processjob"
 	"go.kenn.io/forge/internal/testutil/testsignal"
 	"go.kenn.io/forge/internal/testutil/testtmux"
+	"go.kenn.io/forge/internal/workspace/terminalstream"
 )
 
 var privateTmuxOwner *testtmux.Owner
+
+// Only helper subprocesses receive a mode or config path after "--".
+func helperInvocation(run string) bool {
+	return len(os.Args) >= 4 && os.Args[1] == "-test.run="+run && os.Args[2] == "--"
+}
 
 func TestMain(m *testing.M) {
 	if code, ok := testtmux.CommandWrapperExitCode(); ok {
 		os.Exit(code)
 	}
-	if os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
+	if helperInvocation("^TestACPHostHelper$") || helperInvocation("TestHelperProcess") || helperInvocation("^TestACPOwnerHelper$") || os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") == "1" {
 		os.Exit(m.Run())
 	}
 	if err := processjob.ContainCurrentProcessTree(); err != nil {
@@ -56,7 +64,9 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	envDir, err := os.MkdirTemp("", "kenn-forge-localruntime-tmux-env-*")
+	// A helper rerun of this binary can end with os.Exit and skip the removal
+	// below, so it nests its directory in its parent's.
+	envDir, err := os.MkdirTemp(os.Getenv("KENN_FORGE_TMUX_ENV_DIR"), "kenn-forge-localruntime-tmux-env-*")
 	if err == nil {
 		_ = os.Setenv("KENN_FORGE_TMUX_ENV_DIR", envDir)
 	}
@@ -100,8 +110,10 @@ func withTestPtyOwnerRuntime(t *testing.T, options Options) Options {
 	if options.PtyOwnerRuntime != nil {
 		return options
 	}
+	root := filepath.Join(t.TempDir(), "pty-owner")
+	t.Cleanup(func() { ptyowner.RemoveSocketDirs(root) })
 	options.PtyOwnerRuntime = ptyownerruntime.New(&ptyowner.Client{
-		Root:      filepath.Join(t.TempDir(), "pty-owner"),
+		Root:      root,
 		InProcess: true,
 	}, nil)
 	return options
@@ -109,7 +121,7 @@ func withTestPtyOwnerRuntime(t *testing.T, options Options) Options {
 
 func TestManagerLaunchesIndependentSessionsPerWorkspaceTarget(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -133,7 +145,7 @@ func TestManagerLaunchesIndependentSessionsPerWorkspaceTarget(t *testing.T) {
 
 func TestManagerRenamesSessionMetadata(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -157,7 +169,7 @@ func TestManagerRenamesSessionMetadata(t *testing.T) {
 
 func TestManagerLaunchConcurrentStartsIndependentProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -300,7 +312,7 @@ func TestManagerLaunchMissingTarget(t *testing.T) {
 
 func TestManagerUpdateTargetsAffectsFutureLaunches(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	assert := assert.New(t)
 
 	ctx := t.Context()
@@ -363,7 +375,7 @@ func TestManagerTmuxSessionsReturnsWrappedAgentSessions(t *testing.T) {
 
 func TestStartTmuxAttachSessionKeepsBackingTmuxSession(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -1466,6 +1478,34 @@ func TestIsTmuxKillSessionGone(t *testing.T) {
 	assert.False(t, IsTmuxKillSessionGone([]byte("server exited unexpectedly"), errors.New("wrapper failed")))
 }
 
+// A tmux server exits with its last session and drops a client it has not
+// answered yet. The real tmux client's report of that means the session is gone.
+func TestTmuxSessionIsGoneWhenTheServerExitsMidCheck(t *testing.T) {
+	t.Parallel()
+	if !testtmux.Supported() {
+		t.Skip("requires Unix tmux")
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	dir, err := os.MkdirTemp("/tmp", "forge-tmux-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	server, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		if client, err := server.Accept(); err == nil {
+			_ = client.Close()
+		}
+	}()
+
+	manager := NewTmuxRuntimeFixture(t, nil).NewManager([]string{tmux, "-S", socket}, Options{})
+	require.ErrorIs(t, manager.requireTmuxSession(t.Context(), "chat"), ErrSessionNotFound)
+}
+
 func TestManagerStopTreatsTmuxServerExitAsGone(t *testing.T) {
 	done := make(chan struct{})
 	close(done)
@@ -1488,7 +1528,7 @@ func TestManagerStopTreatsTmuxServerExitAsGone(t *testing.T) {
 
 func TestManagerShutdownLeavesTmuxSessionsRunning(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -1713,7 +1753,7 @@ func TestRollbackLaunchPreservesReusedNonTmuxSession(t *testing.T) {
 
 func TestManagerStopRemovesSession(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -1732,7 +1772,7 @@ func TestManagerStopRemovesSession(t *testing.T) {
 
 func TestBeginStoppingRejectsLaunchUntilEnd(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{Targets: []LaunchTarget{
@@ -1803,7 +1843,7 @@ func TestStopWorkspaceWaitsForInflightLaunches(t *testing.T) {
 
 func TestManagerStopKillsDescendantProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2026,7 +2066,7 @@ func TestManagerShutdownWaitsForExitHandling(t *testing.T) {
 
 func TestManagerLaunchPlainShellCreatesIndependentSessions(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	ctx := t.Context()
 	mgr := NewManager(withTestPtyOwnerRuntime(t, Options{
@@ -2066,7 +2106,7 @@ func TestManagerLaunchPlainShellCreatesIndependentSessions(t *testing.T) {
 // exposes that distinction to bridge code.
 func TestAttachmentSessionOutputClosedDistinguishesSubscriberDrop(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -2387,7 +2427,7 @@ func TestManagerSubmitInitialMessageWaitsForTmuxAgentInput(t *testing.T) {
 	require.Eventually(func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.inputModes.observed[2004]
+		return s.inputModes.Observed[2004]
 	}, 5*time.Second, 10*time.Millisecond)
 	captureArgs := append(slices.Clone(tmuxCommand[1:]), "capture-pane", "-p", "-t", info.TmuxSession)
 	require.Eventually(func() bool {
@@ -2768,7 +2808,7 @@ func (f *fakeRuntimePTY) Close() {
 
 func TestManagerPlainShellConcurrentLaunchesStartIndependentProcesses(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 
@@ -2817,7 +2857,7 @@ func TestManagerPlainShellConcurrentLaunchesStartIndependentProcesses(t *testing
 }
 
 func TestManagerShutdownRejectsNewLaunches(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	mgr := NewManager(Options{Targets: []LaunchTarget{
 		helperTarget("helper", "sleep"),
@@ -2856,6 +2896,32 @@ func TestSessionBroadcastClosesSlowSubscriber(t *testing.T) {
 	_, subscribed := s.subscribers[ch]
 	s.mu.Unlock()
 	assert.False(subscribed)
+}
+
+func TestSessionBroadcastWarnsOncePerDroppedSubscriber(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	s := &session{
+		info:        SessionInfo{WorkspaceID: "ws-1", Key: "ws-1_shell", TargetKey: "plain_shell"},
+		subscribers: make(map[chan []byte]struct{}),
+	}
+	slow, _ := s.subscribe()
+	current, _ := s.subscribe()
+
+	for range cap(slow) + 5 {
+		s.broadcast([]byte("typed-secret"))
+		<-current
+	}
+	s.closeSubscribers()
+
+	assert := assert.New(t)
+	_, open := <-current
+	assert.False(open)
+	assert.Equal(1, strings.Count(logs.String(), "level=WARN"), logs.String())
+	assert.Contains(logs.String(), "workspace_id=ws-1 session_key=ws-1_shell target_key=plain_shell queued_chunks=64")
+	assert.NotContains(logs.String(), "typed-secret")
 }
 
 func TestSessionSubscribeReplaysBufferedOutput(t *testing.T) {
@@ -3009,124 +3075,44 @@ func TestSessionSubscribePreservesSplitTerminalData(t *testing.T) {
 		candidate    string
 		continuation string
 	}{
-		{
-			name:         "tracked private mode CSI",
-			candidate:    "\x1b[?1004",
-			continuation: "h",
-		},
-		{
-			name:         "ordinary CSI",
-			candidate:    "\x1b[31",
-			continuation: "m",
-		},
-		{
-			name:         "ordinary CSI with executable C0",
-			candidate:    "\x1b[31\x07",
-			continuation: "m",
-		},
-		{
-			name:         "ordinary CSI with DEL",
-			candidate:    "\x1b[31\x7f",
-			continuation: "m",
-		},
-		{
-			name:         "Unicode split inside CSI",
-			candidate:    "\x1b[?2004\xe2",
-			continuation: "\x98\x83h",
-		},
-		{
-			name:         "discarded BOM inside CSI",
-			candidate:    "\x1b[?2004\xef\xbb\xbf",
-			continuation: "h",
-		},
-		{
-			name:         "discarded invalid scalar inside CSI",
-			candidate:    "\x1b[?2004\xed\xa0\x80",
-			continuation: "h",
-		},
-		{
-			name:         "OSC",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x07",
-		},
-		{
-			name:         "OSC terminated by ST",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "OSC split inside ST",
-			candidate:    "\x1b]0;partial title\x1b",
-			continuation: "\\",
-		},
-		{
-			name:         "DCS",
-			candidate:    "\x1bP1;2|partial data",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "DCS split inside ST",
-			candidate:    "\x1bP1;2|partial data\x1b",
-			continuation: "\\",
-		},
-		{
-			name:         "ESC with intermediate",
-			candidate:    "\x1b(",
-			continuation: "B",
-		},
-		{
-			name:         "UTF-8 C1 CSI",
-			candidate:    "\xc2\x9b31",
-			continuation: "m",
-		},
-		{
-			name:         "UTF-8 C1 OSC",
-			candidate:    "\xc2\x9d0;partial title",
-			continuation: "\xc2\x9c",
-		},
-		{
-			name:         "UTF-8 C1 DCS",
-			candidate:    "\xc2\x901;2|partial data",
-			continuation: "\xc2\x9c",
-		},
-		{
-			name:         "UTF-8 code point",
-			candidate:    "\xe2\x82",
-			continuation: "\xac",
-		},
+		{"tracked private mode CSI", "\x1b[?1004", "h"},
+		{"bracketed paste CSI", "\x1b[?2004", "h"},
+		{"ordinary CSI", "\x1b[31", "m"},
+		{"ordinary CSI with executable C0", "\x1b[31\x07", "m"},
+		{"ordinary CSI with DEL", "\x1b[31\x7f", "m"},
+		{"Unicode split inside CSI", "\x1b[?2004\xe2", "\x98\x83h"},
+		{"discarded BOM inside CSI", "\x1b[?2004\xef\xbb\xbf", "h"},
+		{"discarded invalid scalar inside CSI", "\x1b[?2004\xed\xa0\x80", "h"},
+		{"OSC", "\x1b]0;partial title", "\x07"},
+		{"OSC terminated by ST", "\x1b]0;partial title", "\x1b\\"},
+		{"OSC split inside ST", "\x1b]0;partial title\x1b", "\\"},
+		{"DCS", "\x1bP1;2|partial data", "\x1b\\"},
+		{"DCS split inside ST", "\x1bP1;2|partial data\x1b", "\\"},
+		{"ESC with intermediate", "\x1b(", "B"},
+		{"UTF-8 C1 CSI", "\xc2\x9b31", "m"},
+		{"UTF-8 C1 OSC", "\xc2\x9d0;partial title", "\xc2\x9c"},
+		{"UTF-8 C1 DCS", "\xc2\x901;2|partial data", "\xc2\x9c"},
+		{"UTF-8 code point", "\xe2\x82", "\xac"},
 	}
 
+	const mode = "\x1b[?1000h"
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run("truncated/"+tt.name, func(t *testing.T) {
 			s := &session{subscribers: make(map[chan []byte]struct{})}
-			s.broadcast([]byte("\x1b[?1000h"))
+			s.broadcast([]byte(mode))
 			s.broadcast(bytes.Repeat([]byte("x"), maxSessionOutputReplay+1))
 			s.broadcast([]byte(tt.candidate))
 
-			ch, cancel := s.subscribeWithReplayBoundary()
-			t.Cleanup(cancel)
+			retained := strings.Repeat("x", maxSessionOutputReplay-len(tt.candidate))
+			checkTerminalReplay(t, s, retained+mode+tt.candidate, tt.continuation)
+		})
+		t.Run("alternate/"+tt.name, func(t *testing.T) {
+			s := &session{subscribers: make(map[chan []byte]struct{})}
+			s.broadcast([]byte(mode))
+			s.broadcast([]byte("\x1b[?1049h"))
+			s.broadcast([]byte(tt.candidate))
 
-			assert := assert.New(t)
-			select {
-			case data := <-ch:
-				assert.True(bytes.HasSuffix(data, []byte("\x1b[?1000h"+tt.candidate)))
-			default:
-				assert.Fail("subscriber did not receive replay")
-			}
-
-			s.broadcast([]byte(tt.continuation))
-			select {
-			case data := <-ch:
-				assert.Equal(tt.continuation, string(data))
-			default:
-				assert.Fail("subscriber did not receive split sequence continuation")
-			}
-			select {
-			case data := <-ch:
-				assert.Nil(data)
-			default:
-				assert.Fail("subscriber did not receive replay boundary")
-			}
+			checkTerminalReplay(t, s, mode+tt.candidate, tt.continuation)
 		})
 	}
 }
@@ -3144,31 +3130,16 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 		"\x1b[3\xef\xbb\xbf1m\x1b[0",
 		"\x1b[3\xed\xa0\x801m\x1b[0",
 		"x\xe2\x98\x83y\xe2\x98\x83",
-		"\x1b]" + strings.Repeat("x", maxSessionOutputReplay) + "\x1b[0",
 	} {
-		t.Run(fmt.Sprintf("%.40q", input), func(t *testing.T) {
-			var splits []int
-			if len(input) > maxSessionOutputReplay {
-				splits = []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, maxSessionOutputReplay + 2}
-			} else {
-				for split := 1; split < len(input); split++ {
-					splits = append(splits, split)
-				}
-			}
-			for i, first := range splits {
-				for _, second := range splits[i+1:] {
-					s := &session{subscribers: make(map[chan []byte]struct{})}
-					var expectedTail []byte
+		t.Run(fmt.Sprintf("%q", input), func(t *testing.T) {
+			for first := 1; first < len(input); first++ {
+				for second := first + 1; second < len(input); second++ {
+					var s session
 					start := 0
 					for _, end := range []int{first, second, len(input)} {
 						s.broadcast([]byte(input[start:end]))
-						scan := append(slices.Clone(expectedTail), input[start:end]...)
-						pendingLen := trailingIncompleteTerminalDataLen(scan)
-						if pendingLen > maxSessionOutputReplay {
-							pendingLen = 0
-						}
-						expectedTail = slices.Clone(scan[len(scan)-pendingLen:])
-						require.Equal(t, string(expectedTail), string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+						pending := terminalstream.IncompleteTailLen([]byte(input[:end]))
+						require.Equal(t, input[end-pending:end], string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
 						start = end
 					}
 				}
@@ -3177,26 +3148,33 @@ func TestSessionTerminalSequenceTailIsChunkingInvariant(t *testing.T) {
 	}
 }
 
+func TestSessionTerminalSequenceTailReplayLimit(t *testing.T) {
+	osc := "\x1b]" + strings.Repeat("x", maxSessionOutputReplay)
+	splits := []int{1, 2, maxSessionOutputReplay, maxSessionOutputReplay + 1, len(osc)}
+	for i, first := range splits {
+		for _, second := range splits[i+1:] {
+			var s session
+			start := 0
+			for _, end := range []int{first, second} {
+				s.broadcast([]byte(osc[start:end]))
+				want := osc[:end]
+				if end > maxSessionOutputReplay {
+					want = ""
+				}
+				require.Equal(t, want, string(s.terminalSequenceTail), "splits %d/%d, end %d", first, second, end)
+				start = end
+			}
+			s.broadcast([]byte(osc[second:] + "\x1b[0"))
+			require.Equal(t, "\x1b[0", string(s.terminalSequenceTail), "splits %d/%d", first, second)
+		}
+	}
+}
+
 func TestSessionSubscribeReplayBoundaryReadyWithoutPendingTail(t *testing.T) {
 	s := &session{subscribers: make(map[chan []byte]struct{})}
 	s.broadcast([]byte("complete replay"))
 
-	ch, cancel := s.subscribeWithReplayBoundary()
-	t.Cleanup(cancel)
-
-	assert := assert.New(t)
-	select {
-	case data := <-ch:
-		assert.Equal("complete replay", string(data))
-	default:
-		assert.Fail("subscriber did not receive replay")
-	}
-	select {
-	case data := <-ch:
-		assert.Nil(data)
-	default:
-		assert.Fail("subscriber did not receive replay boundary")
-	}
+	checkTerminalReplay(t, s, "complete replay", "")
 }
 
 func TestSessionSubscribePlacesTransitionsAfterCompleteOrDiscardedC1Data(t *testing.T) {
@@ -3284,116 +3262,10 @@ func TestSessionSubscribeIgnoresUTF8ContinuationWhileAlternateScreenActive(t *te
 }
 
 func TestSessionSubscribePreservesSplitUTF8C1WhileAlternateScreenActive(t *testing.T) {
-	assert := assert.New(t)
 	s := &session{subscribers: make(map[chan []byte]struct{})}
 	s.broadcast([]byte("\x1b[?1049h"))
 	s.broadcast([]byte("\xc2"))
-
-	ch, cancel := s.subscribeWithReplayBoundary()
-	t.Cleanup(cancel)
-
-	select {
-	case data := <-ch:
-		assert.Equal("\xc2", string(data))
-	default:
-		assert.Fail("subscriber did not receive split UTF-8 C1 prefix")
-	}
-	s.broadcast([]byte("\x9b?1h"))
-	select {
-	case data := <-ch:
-		assert.Equal("\x9b?1h", string(data))
-	default:
-		assert.Fail("subscriber did not receive split UTF-8 C1 continuation")
-	}
-	select {
-	case data := <-ch:
-		assert.Nil(data)
-	default:
-		assert.Fail("subscriber did not receive replay boundary")
-	}
-}
-
-func TestSessionSubscribePreservesSplitTerminalDataWhileAlternateScreenActive(t *testing.T) {
-	tests := []struct {
-		name         string
-		candidate    string
-		continuation string
-	}{
-		{
-			name:         "tracked input mode",
-			candidate:    "\x1b[?2004",
-			continuation: "h",
-		},
-		{
-			name:         "ordinary CSI",
-			candidate:    "\x1b[31",
-			continuation: "m",
-		},
-		{
-			name:         "Unicode split inside CSI",
-			candidate:    "\x1b[?2004\xe2",
-			continuation: "\x98\x83h",
-		},
-		{
-			name:         "discarded BOM inside CSI",
-			candidate:    "\x1b[?2004\xef\xbb\xbf",
-			continuation: "h",
-		},
-		{
-			name:         "discarded invalid scalar inside CSI",
-			candidate:    "\x1b[?2004\xed\xa0\x80",
-			continuation: "h",
-		},
-		{
-			name:         "OSC",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x07",
-		},
-		{
-			name:         "OSC terminated by ST",
-			candidate:    "\x1b]0;partial title",
-			continuation: "\x1b\\",
-		},
-		{
-			name:         "DCS",
-			candidate:    "\x1bP1;2|partial data",
-			continuation: "\x1b\\",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := &session{subscribers: make(map[chan []byte]struct{})}
-			s.broadcast([]byte("\x1b[?1000h"))
-			s.broadcast([]byte("\x1b[?1049h"))
-			s.broadcast([]byte(tt.candidate))
-
-			ch, cancel := s.subscribeWithReplayBoundary()
-			t.Cleanup(cancel)
-
-			assert := assert.New(t)
-			select {
-			case data := <-ch:
-				assert.Equal("\x1b[?1000h"+tt.candidate, string(data))
-			default:
-				assert.Fail("subscriber did not receive terminal replay")
-			}
-
-			s.broadcast([]byte(tt.continuation))
-			select {
-			case data := <-ch:
-				assert.Equal(tt.continuation, string(data))
-			default:
-				assert.Fail("subscriber did not receive split sequence continuation")
-			}
-			select {
-			case data := <-ch:
-				assert.Nil(data)
-			default:
-				assert.Fail("subscriber did not receive replay boundary")
-			}
-		})
-	}
+	checkTerminalReplay(t, s, "\xc2", "\x9b?1h")
 }
 
 func TestSessionSubscribeDropsRawC1TailWhileAlternateScreenActive(t *testing.T) {
@@ -3632,7 +3504,7 @@ func TestSessionOutputBufferIsBounded(t *testing.T) {
 
 func TestManagerStopWorkspaceStopsAllSessions(t *testing.T) {
 	requirePTYAvailable(t)
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
+	t.Parallel()
 
 	require := require.New(t)
 	assert := assert.New(t)
@@ -3862,17 +3734,10 @@ func TestSessionEnvironmentStripsCredentials(t *testing.T) {
 }
 
 func TestHelperProcess(t *testing.T) {
-	if os.Getenv("KENN_FORGE_LOCALRUNTIME_HELPER") != "1" {
+	if !helperInvocation("TestHelperProcess") {
 		return
 	}
-	args := os.Args
-	helperArgs := args[len(args)-1:]
-	for i, arg := range args {
-		if arg == "--" && i+1 < len(args) {
-			helperArgs = args[i+1:]
-			break
-		}
-	}
+	helperArgs := os.Args[3:]
 	mode := helperArgs[0]
 	switch mode {
 	case "sleep":
@@ -3948,15 +3813,12 @@ func TestHelperProcess(t *testing.T) {
 func TestManagerAgentEnvReachesTerminalAgents(t *testing.T) {
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 			t.Setenv("GITHUB_TOKEN", "inherited")
 			record := filepath.Join(t.TempDir(), "env")
 			agent := LaunchTarget{
 				Key: "agent", Label: "agent", Kind: LaunchTargetAgent, Source: "config", Available: true,
 				Command: []string{os.Args[0], "-test.run=TestHelperProcess", "--", "env-record", record},
-				// A tmux pane passes only allowlisted variables; the helper's
-				// switch reaches it as configured env.
-				Env: map[string]string{"FORGE_AGENT_MARK": "terminal", "GITHUB_TOKEN": "configured", "KENN_FORGE_LOCALRUNTIME_HELPER": "1"},
+				Env:     map[string]string{"FORGE_AGENT_MARK": "terminal", "GITHUB_TOKEN": "configured"},
 			}
 			options := Options{Targets: []LaunchTarget{agent}}
 			var tmuxCommand []string
@@ -3987,10 +3849,8 @@ func TestManagerAgentEnvReachesTerminalAgents(t *testing.T) {
 func TestManagerTerminalAgentsReceiveMCPToken(t *testing.T) {
 	for _, backend := range []string{"ptyowner", "tmux"} {
 		t.Run(backend, func(t *testing.T) {
-			t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
 			dir := t.TempDir()
 			agent := func(key string, env map[string]string, disableForgeTools bool) LaunchTarget {
-				env["KENN_FORGE_LOCALRUNTIME_HELPER"] = "1"
 				return LaunchTarget{
 					Key: key, Label: key, Kind: LaunchTargetAgent, Source: "config", Available: true,
 					Command:           []string{os.Args[0], "-test.run=TestHelperProcess", "--", "token-record", filepath.Join(dir, key)},

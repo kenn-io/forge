@@ -47,9 +47,9 @@
     onDeselectVisible,
   }: Props = $props();
 
-  function formatPushedAt(value: string | null): string {
-    if (!value) return "Never pushed";
-    return new Date(value).toLocaleString();
+  function formatPushedAt(row: RepoImportRow): string {
+    if (!row.pushed_at) return row.never_pushed ? "Never\u00a0pushed" : "";
+    return new Date(row.pushed_at).toLocaleString();
   }
 
   function repoLabel(row: RepoImportRow): string {
@@ -129,9 +129,9 @@
         </td>
         <td class="repo-name">{repoLabel(row)}</td>
         <td class="description">{row.description ?? ""}</td>
-        <td>{formatPushedAt(row.pushed_at)}</td>
+        <td>{formatPushedAt(row)}</td>
         <td>
-          <Chip size="xs" tone="muted">{row.private ? "Private" : "Public"}</Chip>
+          {#if row.private}<Chip size="xs" tone="muted">Private</Chip>{/if}
           {#if row.fork}<Chip size="xs" tone="muted">Fork</Chip>{/if}
         </td>
         <td>{#if row.already_configured}<Chip size="xs" tone="warning">Already added</Chip>{/if}</td>

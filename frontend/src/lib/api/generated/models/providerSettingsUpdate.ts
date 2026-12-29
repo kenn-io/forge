@@ -5,6 +5,7 @@ import type { Activity } from "./activity.ts";
 import type { Detail } from "./detail.ts";
 import type { Issues } from "./issues.ts";
 import type { NotificationsSettingsUpdate } from "./notificationsSettingsUpdate.ts";
+import type { PinnedFiltersSettingsUpdate } from "./pinnedFiltersSettingsUpdate.ts";
 import type { PullRequests } from "./pullRequests.ts";
 import type { SyncSettingsUpdate } from "./syncSettingsUpdate.ts";
 
@@ -15,6 +16,7 @@ export interface ProviderSettingsUpdate {
   detail?: Detail;
   issues?: Issues;
   notifications?: NotificationsSettingsUpdate;
+  pinned_filters?: PinnedFiltersSettingsUpdate;
   pull_requests?: PullRequests;
   sync?: SyncSettingsUpdate;
 }

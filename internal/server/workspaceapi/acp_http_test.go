@@ -40,6 +40,8 @@ import (
 type chatOwner struct {
 	exited chan struct{}
 	once   sync.Once
+	// listenerClosed acknowledges that the socket can be reused by a new owner.
+	listenerClosed chan struct{}
 
 	mu          sync.Mutex
 	state       localruntime.ACPState
@@ -289,6 +291,8 @@ type chatFixture struct {
 	runtime  *localruntime.Manager
 	handler  *Handler
 	server   *httptest.Server
+	// statuses holds the workspace IDs of workspace_status events.
+	statuses chan string
 }
 
 func newChatFixture(t *testing.T, options localruntime.Options) *chatFixture {
@@ -301,7 +305,16 @@ func newChatFixture(t *testing.T, options localruntime.Options) *chatFixture {
 	options.OnSessionExit = func(info localruntime.SessionInfo) { handler.HandleRuntimeSessionExit(info) }
 	runtime := localruntime.NewManager(options)
 	t.Cleanup(runtime.Shutdown)
-	handler = New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir()), Runtime: runtime})
+	statuses := make(chan string, 32)
+	handler = New(Deps{DB: database, Workspaces: workspacetest.NewManager(t, database, t.TempDir()), Runtime: runtime, Broadcast: func(event Event) uint64 {
+		if data, ok := event.Data.(map[string]string); ok && event.Type == "workspace_status" {
+			select {
+			case statuses <- data["id"]:
+			default:
+			}
+		}
+		return 0
+	}})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 		defer cancel()
@@ -311,7 +324,7 @@ func newChatFixture(t *testing.T, options localruntime.Options) *chatFixture {
 	handler.RegisterExecution(humago.New(mux, huma.DefaultConfig("test", "1")))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	return &chatFixture{t: t, database: database, root: root, runtime: runtime, handler: handler, server: server}
+	return &chatFixture{t: t, database: database, root: root, runtime: runtime, handler: handler, server: server, statuses: statuses}
 }
 
 // addChatRecord stores a ready workspace with one chat whose owner state lives
@@ -375,9 +388,11 @@ func (f *chatFixture) serveKey(key string, owner *chatOwner) {
 	require.NoError(f.t, err)
 	server := rpc.NewServer()
 	require.NoError(f.t, server.RegisterName("ACP", owner))
+	owner.listenerClosed = make(chan struct{})
 	go func() {
 		<-owner.exited
 		_ = listener.Close()
+		close(owner.listenerClosed)
 	}()
 	go func() {
 		for {
@@ -388,13 +403,23 @@ func (f *chatFixture) serveKey(key string, owner *chatOwner) {
 			go server.ServeConn(conn)
 		}
 	}()
-	f.t.Cleanup(owner.exit)
+	f.t.Cleanup(func() {
+		owner.exit()
+		<-owner.listenerClosed
+	})
 }
 
 // stop makes owner exit the way an agent exiting on its own does.
 func (f *chatFixture) stop(owner *chatOwner) {
 	f.t.Helper()
 	owner.exit()
+	// The runtime watcher and listener shutdown both wake on exit. Observing
+	// the runtime's exit alone does not mean the socket has been released.
+	select {
+	case <-owner.listenerClosed:
+	case <-f.t.Context().Done():
+		require.FailNow(f.t, "chat listener did not close")
+	}
 	require.Eventually(f.t, func() bool { return f.runtime.Exited(chatKey) }, 5*time.Second, 10*time.Millisecond)
 }
 
@@ -747,9 +772,11 @@ func TestWorkspaceAgentStateSurvivesDaemonRestartBeforeAttach(t *testing.T) {
 // A chat its owner parked has not exited. The missing-backend prune keeps its
 // record from the moment the runtime drops it, before the exit hook marks it
 // pending recovery, and its activity report keeps counting until it reopens.
+// Its state can change as it parks, such as from Done to idle when its agent
+// dies, so open workspace lists are told to reload.
 func TestWorkspaceChatParkedByItsOwnerKeepsItsRecord(t *testing.T) {
 	f := newChatFixture(t, localruntime.Options{})
-	f.save(false)
+	f.saveState(`{"agentExit":"The agent exited unexpectedly."}`)
 	owner := newChatOwner("generation-1")
 	owner.parked = true
 	f.serve(owner)
@@ -758,10 +785,20 @@ func TestWorkspaceChatParkedByItsOwnerKeepsItsRecord(t *testing.T) {
 
 	owner.exit()
 	require.Eventually(t, f.recoveryPending, 5*time.Second, 10*time.Millisecond)
+	select {
+	case id := <-f.statuses:
+		assert.Equal(t, "workspace", id)
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "parking the chat did not announce the workspace's status")
+	}
 	assert.False(t, f.runtime.Exited(chatKey), "a parked chat has not exited")
 	stored := f.storedChats()
 	require.Len(t, stored, 1)
 	assert.Contains(t, f.handler.liveAgentSessionKeys(t.Context(), "workspace"), chatKey)
+
+	status, body = f.do(http.MethodGet, chatKey+"/chat", "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Equal(t, map[string]any{"exited": true}, chatFields(t, body))
 
 	// As if the exit hook had not run yet.
 	f.handler.setRuntimeRecoveryPending(chatKey, false)

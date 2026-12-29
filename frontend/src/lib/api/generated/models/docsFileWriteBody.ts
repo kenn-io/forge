@@ -5,6 +5,7 @@
 export interface DocsFileWriteBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  digest: string;
   rel_path: string;
   size: number;
 }

@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode"
+	"unicode/utf8"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // Hard limits enforced by the body scanner. Constants so tests can
@@ -53,14 +56,14 @@ type BodyHit struct {
 }
 
 // scanBody opens absPath and returns the first matching line for the
-// lowercased query, plus an aggregate score. A non-empty warning
+// folded query, plus an aggregate score. A non-empty warning
 // indicates a recoverable per-file condition (oversize, token-too-long)
 // that callers should surface to the user.
 //
-// query MUST already be lowercased - scanBody does the case-folding on
-// the file side only.
-func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
-	if lowerQuery == "" {
+// foldedQuery MUST already be folded with textmatch.Fold - scanBody does the
+// folding on the file side only.
+func scanBody(absPath, foldedQuery string) (BodyHit, string, error) {
+	if foldedQuery == "" {
 		return BodyHit{}, "", nil
 	}
 	info, err := os.Stat(absPath)
@@ -88,14 +91,14 @@ func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
 	for scanner.Scan() {
 		line++
 		text := scanner.Text()
-		if !containsFold(text, lowerQuery) {
+		if !strings.Contains(textmatch.Fold(text), foldedQuery) {
 			continue
 		}
 		matched++
 		if matched > 1 {
 			continue
 		}
-		first = BodyHit{Line: line, Snippet: buildSnippet(text, lowerQuery)}
+		first = BodyHit{Line: line, Snippet: buildSnippet(text, foldedQuery)}
 	}
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
@@ -110,20 +113,16 @@ func scanBody(absPath, lowerQuery string) (BodyHit, string, error) {
 	return first, "", nil
 }
 
-// containsFold reports whether text contains lowerQuery, case-insensitively.
-func containsFold(text, lowerQuery string) bool {
-	return strings.Contains(strings.ToLower(text), lowerQuery)
-}
-
 // buildSnippet produces a code-point-windowed view of text centered on
 // the first match. Match offsets are code-point indices relative to
 // the returned Snippet.Text, so the frontend can render <mark> spans
 // via Array.from(text) without byte/rune misalignment.
-func buildSnippet(text, lowerQuery string) BodySnippet {
-	matches := findRuneMatches(text, lowerQuery)
+func buildSnippet(text, foldedQuery string) BodySnippet {
+	matches := findRuneMatches(text, foldedQuery)
 	runes := []rune(text)
 	if len(runes) <= MaxSnippetRunes || len(matches) == 0 {
-		return BodySnippet{Text: text, Matches: matches}
+		// JSON cannot carry invalid UTF-8, so bytes that are not text become U+FFFD, as in runes.
+		return BodySnippet{Text: string(runes), Matches: matches}
 	}
 	first := matches[0].Start
 	// A bit of left context, the rest right context.
@@ -133,6 +132,16 @@ func buildSnippet(text, lowerQuery string) BodySnippet {
 		end = len(runes)
 		start = max(end-MaxSnippetRunes, 0)
 	}
+	// Narrow the window to the characters that lie wholly inside it.
+	from, to, pos := end, end, 0
+	for clusters := graphemes.FromString(string(runes)); clusters.Next() && pos < end; {
+		next := pos + utf8.RuneCountInString(clusters.Value())
+		if pos >= start && next <= end {
+			from, to = min(from, pos), next
+		}
+		pos = next
+	}
+	start, end = from, to
 	snipText := string(runes[start:end])
 	adjusted := make([]SnippetRange, 0, len(matches))
 	for _, m := range matches {
@@ -147,32 +156,21 @@ func buildSnippet(text, lowerQuery string) BodySnippet {
 	return BodySnippet{Text: snipText, Matches: adjusted}
 }
 
-// findRuneMatches walks text by rune and returns all positions where a
-// case-folded match for lowerQuery begins. Offsets are code-point
-// indices, not byte indices, so the frontend doesn't have to deal with
-// Go's mixed byte/rune model.
-func findRuneMatches(text, lowerQuery string) []SnippetRange {
-	textRunes := []rune(text)
-	queryRunes := []rune(lowerQuery)
-	if len(queryRunes) == 0 || len(textRunes) < len(queryRunes) {
-		return nil
-	}
+// findRuneMatches returns the positions in text that match foldedQuery. Offsets
+// are code-point indices, not byte indices, so the frontend doesn't have to deal
+// with Go's mixed byte/rune model. A letter is marked whole when the match covers
+// part of it.
+func findRuneMatches(text, foldedQuery string) []SnippetRange {
 	var out []SnippetRange
-	i := 0
-	for i+len(queryRunes) <= len(textRunes) {
-		ok := true
-		for j, qr := range queryRunes {
-			if unicode.ToLower(textRunes[i+j]) != qr {
-				ok = false
-				break
-			}
+	at, runes := 0, 0
+	for {
+		start, end, _ := textmatch.Find(text[at:], foldedQuery, true)
+		if start < 0 {
+			return out
 		}
-		if ok {
-			out = append(out, SnippetRange{Start: i, End: i + len(queryRunes)})
-			i += len(queryRunes)
-			continue
-		}
-		i++
+		first := runes + utf8.RuneCountInString(text[at:at+start])
+		runes = first + utf8.RuneCountInString(text[at+start:at+end])
+		out = append(out, SnippetRange{Start: first, End: runes})
+		at += end
 	}
-	return out
 }

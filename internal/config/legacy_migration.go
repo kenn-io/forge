@@ -152,14 +152,14 @@ func legacyDatabaseDirectories(configPath string) (string, string, error) {
 }
 
 func legacyDataDirectory(dataDir, oldDefault string) (string, bool) {
-	relative, err := filepath.Rel(DefaultDataDir(), dataDir)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", false
+	// A relative data_dir arrives with links resolved; a full path may not.
+	resolved, _ := filepath.EvalSymlinks(DefaultDataDir())
+	for _, home := range []string{DefaultDataDir(), resolved} {
+		if relative, err := filepath.Rel(home, dataDir); err == nil && filepath.IsLocal(relative) {
+			return filepath.Join(oldDefault, relative), true
+		}
 	}
-	if relative == "." {
-		return oldDefault, true
-	}
-	return filepath.Join(oldDefault, relative), true
+	return "", false
 }
 
 func legacyDatabaseExists(dataDir string) (bool, error) {
@@ -184,15 +184,12 @@ func configuredDataDir(configPath string) (string, error) {
 	if _, err := toml.Decode(string(body), &raw); err != nil {
 		return "", fmt.Errorf("parse config %s: %w", configPath, err)
 	}
-	if raw.DataDir == "" {
-		return DefaultDataDir(), nil
-	}
-	if filepath.IsAbs(raw.DataDir) {
-		return filepath.Clean(raw.DataDir), nil
-	}
-	abs, err := filepath.Abs(raw.DataDir)
+	dataDir, _, err := resolveFileDataDir(configPath, raw.DataDir)
 	if err != nil {
 		return "", err
 	}
-	return abs, nil
+	if dataDir == "" {
+		return DefaultDataDir(), nil
+	}
+	return dataDir, nil
 }

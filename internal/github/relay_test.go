@@ -488,12 +488,16 @@ func TestRelayRefsDoesNotConsumeNormalSyncListChange(t *testing.T) {
 	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(provider.URL))
 	require.NoError(err)
 	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
-	require.NoError(syncer.refreshRelayHint(WithSyncBudget(ctx), activityrelay.Hint{
-		Provider: "github", Host: "github.com", RepositoryID: 1002, Target: activityrelay.RepositoryRefs,
-	}))
+	t.Cleanup(syncer.Stop)
+	for range 3 {
+		require.NoError(syncer.refreshRelayHint(WithSyncBudget(ctx), activityrelay.Hint{
+			Provider: "github", Host: "github.com", RepositoryID: 1002, Target: activityrelay.RepositoryRefs,
+		}))
+	}
 	stored, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(stored)
+	assert.Equal(int64(2), stored.SnapshotRevision, "repeated relay hints leave indexed pull requests alone")
 	assert.Equal("new-base", stored.PlatformBaseSHA)
 	assert.Empty(stored.MergeableState, "the relay list read has not observed mergeability")
 

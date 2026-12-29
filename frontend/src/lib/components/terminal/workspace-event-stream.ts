@@ -61,3 +61,14 @@ export const workspaceEventStream = (subscribe: WorkspaceEventsSubscription): St
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
     }),
   );
+
+export const workspaceListEventStream = (subscribe: WorkspaceEventsSubscription) =>
+  workspaceEventStream(subscribe).pipe(
+    Stream.filter(
+      (signal) =>
+        signal._tag === "Status" ||
+        signal._tag === "Open" ||
+        signal._tag === "ReconnectStale" ||
+        signal._tag === "Associated",
+    ),
+  );

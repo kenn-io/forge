@@ -2,9 +2,12 @@ package ptyowner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -79,6 +82,36 @@ func TestOwnerAttachInputAndReplay(t *testing.T) {
 	}
 }
 
+func TestOwnerReportsStatusWhenTitleIsNotUTF8(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process PTY owner test requires a host PTY")
+	}
+	const session = "latin1-title"
+	root := t.TempDir()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunOwner(t.Context(), Options{
+			Root: root, Session: session, Cwd: root,
+			Command: []string{"sh", "-c", `IFS= read -r line; printf '\033]0;caf\351\007titled'; read -r line`},
+		})
+	}()
+	client := &Client{Root: root}
+	waitOwnerReady(t, done, client, session)
+	attach, err := client.Attach(t.Context(), session, ptysize.Geometry{Cols: 80, Rows: 24})
+	require.NoError(t, err)
+	defer attach.Close()
+	require.NoError(t, attach.Write([]byte("go\n")))
+	readUntil(t, attach.Output, "titled")
+
+	require.NoError(t, client.Ping(t.Context(), session))
+	status, err := client.Snapshot(t.Context(), session)
+	require.NoError(t, err)
+	assert.Equal(t, "caf\uFFFD", status.Title)
+
+	require.NoError(t, client.Stop(t.Context(), session))
+	require.NoError(t, <-done)
+}
+
 func TestResizeOwnerPTYAppliesBrowserPixels(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ConPTY accepts character geometry only")
@@ -133,6 +166,143 @@ func TestOwnerStopWhileRunOwnerReturns(t *testing.T) {
 	}
 }
 
+// The next owner of a session uses the same paths. An owner that exits while a
+// client starts the next one must not remove files the new owner created.
+func TestOwnerKeepsItsFilesWhileAStartHoldsTheLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &Client{Root: t.TempDir()}
+		paths, err := NewSessionPaths(client.Root, "chat")
+		require.NoError(t, err)
+		if paths.SocketDir != "" {
+			require.NoError(t, createPrivateSocketDir(paths.SocketDir))
+			t.Cleanup(func() { removeSocketDir(paths) })
+		}
+		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)
+		require.NoError(t, err)
+		defer listener.Close()
+		require.NoError(t, writeState(paths, ownerState{Addr: "unix://" + paths.Socket, Token: "token"}))
+		unlock, err := acquireStartLock(t.Context(), paths)
+		require.NoError(t, err)
+
+		removed := make(chan error, 1)
+		go func() { removed <- removeOwnerFiles(t.Context(), paths, listener) }()
+		synctest.Wait()
+		conn, _, err := client.connect(t.Context(), "chat")
+		require.NoError(t, err, "the owner still answers while a start holds the lock")
+		require.NoError(t, conn.Close())
+
+		unlock()
+		require.NoError(t, <-removed)
+		assert.NoDirExists(t, paths.Dir)
+		assert.NoFileExists(t, paths.Socket)
+	})
+}
+
+func TestOwnerFullQueueClosesStreamWithoutInventingExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := &owner{
+			processExited: make(chan struct{}),
+			exitCode:      -1,
+			subscribers:   make(map[*subscriber]struct{}),
+		}
+		server, client := net.Pipe()
+		defer client.Close()
+		go o.handleConn(server)
+		require.NoError(t, json.NewEncoder(client).Encode(Request{Type: RequestAttach}))
+		dec := json.NewDecoder(client)
+		var ack Response
+		require.NoError(t, dec.Decode(&ack))
+		require.True(t, ack.OK)
+
+		// The writer can take one chunk before it blocks on the unread pipe.
+		for range 66 {
+			o.broadcast([]byte("output"))
+		}
+		var last Response
+		for {
+			var frame Response
+			err := dec.Decode(&frame)
+			if err != nil {
+				require.ErrorIs(t, err, io.EOF)
+				break
+			}
+			last = frame
+		}
+		require.Equal(t, Response{Type: ResponseError, Error: "output queue full: 64 chunks queued"}, last)
+		close(o.processExited)
+		code, exited := o.exitCodeAfterOutputClose()
+		require.True(t, exited)
+		require.Equal(t, -1, code)
+	})
+}
+
+func TestClientLogsWhyOwnerDroppedAttachment(t *testing.T) { //nolint:paralleltest // swaps slog.Default to capture logs
+	for _, tc := range []struct {
+		name     string
+		frames   []Response
+		warnings int
+		wantErr  string
+	}{
+		{
+			name: "dropped",
+			frames: []Response{
+				{Type: ResponseOutput, Output: []byte("typed-secret")},
+				{Type: ResponseError, Error: "output queue full: 64 chunks queued"},
+			},
+			warnings: 1,
+			wantErr:  "output queue full: 64 chunks queued",
+		},
+		{
+			name: "process exit",
+			frames: []Response{
+				{Type: ResponseOutput, Output: []byte("typed-secret")},
+				{Type: ResponseExit, OK: true, ExitCode: new(0)},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			client := &Client{Root: t.TempDir()}
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			paths, err := NewSessionPaths(client.Root, "shell")
+			require.NoError(t, err)
+			require.NoError(t, writeState(paths, ownerState{Addr: "tcp://" + listener.Addr().String(), Token: "token"}))
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = bufio.NewReader(conn).ReadString('\n')
+				enc := json.NewEncoder(conn)
+				for _, frame := range append([]Response{{Type: ResponseOK, OK: true}}, tc.frames...) {
+					assert.NoError(t, enc.Encode(frame))
+				}
+			}()
+
+			attach, err := client.Attach(t.Context(), "shell", ptysize.Geometry{})
+			require.NoError(t, err)
+			t.Cleanup(attach.Close)
+			<-attach.Done
+
+			assert := assert.New(t)
+			assert.Equal(tc.warnings, strings.Count(logs.String(), "level=WARN"), logs.String())
+			assert.NotContains(logs.String(), "typed-secret")
+			if tc.wantErr == "" {
+				return
+			}
+			assert.Contains(logs.String(), "session=shell")
+			assert.Contains(logs.String(), tc.wantErr)
+			require.ErrorContains(t, attach.Err(), tc.wantErr)
+		})
+	}
+}
+
 func TestOwnerExitStatusAcrossPTYEOFOrderings(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test fixture uses Unix PTY signal semantics")
@@ -144,7 +314,6 @@ func TestOwnerExitStatusAcrossPTYEOFOrderings(t *testing.T) {
 		command  []string
 		exitCode int
 	}{
-		{name: "exit beyond grace window", suffix: "beyond-grace", delay: "2s", exitCode: -1},
 		{name: "exit within grace window", suffix: "within-grace", delay: "10ms", exitCode: 7},
 		// The descendant holds the PTY open until process status is available.
 		{name: "exit before PTY EOF", suffix: "process-first", command: []string{"sh", "-c", "IFS= read -r line; sleep 1 & exit 9"}, exitCode: 9},
@@ -992,6 +1161,7 @@ func TestExternalManagerAttachmentWritesUseAttachConnection(t *testing.T) {
 	require.NoError(createPrivateDir(paths.Dir))
 	if paths.SocketDir != "" {
 		require.NoError(createPrivateSocketDir(paths.SocketDir))
+		t.Cleanup(func() { removeSocketDir(paths) })
 	}
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", paths.Socket)

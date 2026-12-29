@@ -1,3 +1,4 @@
+import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
 import { isSafeExternalHTTPURL } from "../../utils/safe-external-url.js";
 import type { ChatContent } from "./chat-types.js";
 import { parseDiffFromFile } from "@pierre/diffs";
@@ -54,14 +55,6 @@ export function resourceHref(uri: string | null | undefined): string | undefined
 function lastSegment(uri: string): string {
   const path = uri.replace(/[?#].*$/, "");
   return decodeURIComponentSafe(path.slice(path.lastIndexOf("/") + 1));
-}
-
-function decodeURIComponentSafe(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }
 
 export function resourceFilename(content: ChatContent): string {
@@ -188,6 +181,6 @@ export function lineDiff(oldText: string | null | undefined, newText: string | n
       end = block.additionLineIndex + block.additions;
     }
   }
-  if (end < diff.additionLines.length) lines.push({ kind: "gap", text: "" });
+  if (diff.additionLines.length > Math.max(end, 0)) lines.push({ kind: "gap", text: "" });
   return lines;
 }

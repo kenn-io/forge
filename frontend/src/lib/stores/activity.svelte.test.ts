@@ -19,7 +19,7 @@ import {
   notificationDbId,
 } from "./activity.svelte.js";
 import type { Snippet } from "svelte";
-import { activityFilterMenu } from "../components/activityFilters.js";
+import { activityFilterMenu, activitySubjectVisible } from "../components/activityFilters.js";
 import { dismissFlash, getFlash, getFlashes } from "./flash.svelte.js";
 import type { GroupingStore } from "./grouping.svelte.js";
 import type { IssuesStore } from "./issues.svelte.js";
@@ -293,6 +293,57 @@ describe("activity subject paging", () => {
     },
     error: null,
   });
+  it.each(["a parent refresh omits its thread", "its thread reloads"])(
+    "keeps a notification marked read when %s during expansion",
+    async (scenario) => {
+      const reloadThread = scenario === "its thread reloads";
+      const pending = Promise.withResolvers<unknown>();
+      const notification = { ...notificationItem("ntf:42", "unread"), item_number: 2, repo };
+      const post = vi.fn(async () => ({ data: { queued: [42], succeeded: [], failed: [] }, error: null }));
+      const get = vi.fn(async (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
+        if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+        if (path === "/activity/thread-events") {
+          return {
+            data: { items: [{ ...notification, item_state: "read", body_preview: "reloaded" }], capped: false },
+            error: null,
+          };
+        }
+        const query = options?.params?.query;
+        if (query?.projection === "events") {
+          if (query.before === "page-2") return pending.promise;
+          return {
+            data: { items: [notification], capped: true, event_cursor: "snapshot", next_cursor: "page-2" },
+            error: null,
+          };
+        }
+        return subjectPage(reloadThread ? [2] : [1], "older", { event_cursor: "snapshot" });
+      });
+      const store = createActivityStore({ client: { GET: get, POST: post } as unknown as GeneratedClient });
+      store.hydrateDefaults(settings(true));
+      store.loadActivity();
+      await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+      store.expandAllThreads();
+      await vi.waitFor(() => expect(store.getActivityItems()[0]?.item_state).toBe("unread"));
+
+      store.markNotificationSeen(store.getActivityItems()[0]!);
+      await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+      if (reloadThread) {
+        const key = "github|github.com|id|1007:pr:2";
+        store.toggleThreadItem(key);
+        store.toggleThreadItem(key);
+        await vi.waitFor(() => expect(store.getActivityItems()[0]?.body_preview).toBe("reloaded"));
+      } else {
+        await reconcile(store, "refresh capped parents during expansion").exit;
+      }
+      expect(store.getActivityItems()[0]?.item_state).toBe("read");
+      expect(store.isActivityLoading()).toBe(true);
+
+      pending.resolve({ data: { items: [], capped: false, event_cursor: "snapshot" }, error: null });
+      await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+      expect(store.getActivityItems()[0]?.item_state).toBe("read");
+    },
+  );
+
   it("clears off-page discussion when a filtered refresh has no events", async () => {
     const pending = Promise.withResolvers<unknown>();
     const commit = threadEvent("commit:2", 2, "commit");
@@ -1700,6 +1751,23 @@ describe("activity store workspace activity", () => {
     },
   );
 
+  it("keeps saved defaults for invalid Activity link filters", () => {
+    window.history.replaceState(null, "", "/?hide_closed=typo&hide_merge_queued=2&hide_bots=&hide_drafts=true");
+    const store = makeStore();
+    store.initializeFromMount();
+    store.hydrateDefaults({
+      ...settings(false),
+      hide_closed: true,
+      hide_merge_queued: true,
+      hide_bots: true,
+      hide_drafts: true,
+    });
+    expect(store.getHideClosedMerged()).toBe(true);
+    expect(store.getHideMergeQueued()).toBe(true);
+    expect(store.getHideBots()).toBe(true);
+    expect(store.getHideDrafts()).toBe(true);
+  });
+
   it("leaves saved Draft and Merge queued defaults alone when another PR condition changes", () => {
     const defaults = { ...settings(false), hide_drafts: true, hide_merge_queued: true };
     const store = makeStore();
@@ -1871,6 +1939,108 @@ describe("activity store workspace activity", () => {
     ]) {
       expect(lastQuery(), key).not.toHaveProperty(key);
     }
+  });
+
+  it("keeps filters omitted from a partial Activity link", () => {
+    const store = makeStore();
+    window.history.replaceState(null, "", "/?hide_bots=only&labels=docs&attributes=approved&starred=1");
+    store.syncFromURL();
+    window.history.replaceState(null, "", "/?hide_drafts=1");
+    store.syncFromURL();
+    expect(store.getDraft()).toBe("exclude");
+    expect(store.getBots()).toBe("require");
+    expect(store.getStarred()).toBe(true);
+    expect(store.getLabelFilters().get("docs")?.mode).toBe("require");
+    expect(store.getPullAttributeFilters()).toEqual(["approved"]);
+  });
+
+  it("reopens a bookmarked Activity queue with the same filters", async () => {
+    const get = vi.fn(async () => ({ data: { items: [], capped: false }, error: null }));
+    const client = { GET: get } as unknown as GeneratedClient;
+    const first = createActivityStore({ client });
+    first.setViewMode("flat");
+    first.setTimeRange("30d");
+    first.setActivityState("closed");
+    first.setStarred(true);
+    first.cycleLabelFilter("docs");
+    first.cyclePullAttributeFilter("approved", "not_approved");
+    first.syncToURL();
+    await Effect.runPromise(runtime!.disposeEffect);
+    get.mockClear();
+
+    const restored = createActivityStore({ client });
+    restored.initializeFromMount();
+    restored.loadActivity();
+    await vi.waitFor(() => expect(restored.isActivityLoading()).toBe(false));
+    expect(restored.getViewMode()).toBe("flat");
+    expect(restored.getTimeRange()).toBe("30d");
+    expect(get).toHaveBeenCalledWith(
+      "/activity",
+      expect.objectContaining({
+        params: {
+          query: expect.objectContaining({
+            closed_merged: true,
+            starred: true,
+            labels: ["docs"],
+            attributes: "approved",
+          }),
+        },
+      }),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("omits cleared Bots and Drafts from shared links", () => {
+    const store = makeStore();
+    store.setBots("require");
+    store.setDraft("exclude");
+    store.syncToURL();
+    store.setBots(undefined);
+    store.setDraft(undefined);
+    store.syncToURL();
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has("hide_bots")).toBe(false);
+    expect(params.has("hide_drafts")).toBe(false);
+  });
+
+  it("restores required and excluded filters over late defaults and clears labels in the link", async () => {
+    const first = makeStore();
+    first.setBots("require");
+    first.setDraft("require");
+    first.setMergeQueued("require");
+    first.setReferencedByPR("exclude");
+    first.setHideBotAuthoredIssues(true);
+    first.setInvolvesMe("exclude");
+    first.setUnassigned("require");
+    first.setPullAttributeFilters(["failed_ci", "no_workspace"]);
+    first.syncToURL();
+    first.cycleLabelFilter("UI, UX");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("bug");
+    first.cycleLabelFilter("docs");
+    await Effect.runPromise(runtime!.disposeEffect);
+    localStorage.clear();
+
+    const restored = makeStore();
+    restored.initializeFromMount();
+    restored.hydrateDefaults({ ...settings(false), hide_bots: true, hide_drafts: true, hide_merge_queued: true });
+    expect(restored.getBots()).toBe("require");
+    expect(restored.getDraft()).toBe("require");
+    expect(restored.getMergeQueued()).toBe("require");
+    expect(restored.getReferencedByPR()).toBe("exclude");
+    expect(restored.getHideBotAuthoredIssues()).toBe(true);
+    expect(restored.getInvolvesMe()).toBe("exclude");
+    expect(restored.getUnassigned()).toBe("require");
+    expect(restored.getPullAttributeFilters()).toEqual(["failed_ci", "no_workspace"]);
+    expect([...restored.getLabelFilters().values()]).toEqual([
+      { name: "UI, UX", mode: "require" },
+      { name: "docs", mode: "require" },
+      { name: "bug", mode: "exclude" },
+    ]);
+    restored.clearLabelFilters();
+    restored.syncFromURL();
+    expect(restored.getLabelFilters().size).toBe(0);
   });
 
   it("sends State, Bots, Draft, and the pull request conditions in their required and hidden forms", async () => {
@@ -3335,11 +3505,11 @@ describe("activity store collapse state", () => {
     expect(eventQueries[0]).toEqual(
       expect.objectContaining({
         projection: "events",
-        limit: 500,
+        limit: 5000,
         at_or_before: "snapshot",
       }),
     );
-    expect(eventQueries[1]).toEqual(expect.objectContaining({ before: "page-2" }));
+    expect(eventQueries[1]).toEqual(expect.objectContaining({ before: "page-2", limit: 5000 }));
     expect(store.getActivityItems().map((item) => item.id)).toEqual(["ntf:71", "ntf:70"]);
     pendingReconciliation.resolve({
       data: {
@@ -3526,6 +3696,75 @@ describe("activity store collapse state", () => {
     ]);
   });
 
+  it("keeps the first page of an expansion when a later page fails", async () => {
+    const parent = itemActivity(1);
+    const repo = { ...parent.repo!, platform_repo_id: 1007 };
+    const subject = { ...parent, repo };
+    const existing = { ...notificationItem("ntf:existing", "read"), repo };
+    const first = { ...notificationItem("ntf:first", "unread"), repo };
+    const second = { ...notificationItem("ntf:second", "read"), repo };
+    let unavailable = true;
+    const get = vi.fn(async (path: string, options?: { params?: { query?: Record<string, unknown> } }) => {
+      if (path === "/activity/authors") return { data: { authors: [] }, error: null };
+      const query = options?.params?.query;
+      if (query?.projection === "events") {
+        if (query.before === undefined) {
+          return {
+            data: { items: [first], capped: true, event_cursor: "snapshot", next_cursor: "page-2" },
+            error: null,
+          };
+        }
+        if (unavailable) {
+          return {
+            error: {
+              code: "serviceUnavailable",
+              detail: "bulk history unavailable",
+              title: "Service unavailable",
+              type: "about:blank",
+            },
+            response: new Response(null, { status: 503 }),
+          };
+        }
+        return { data: { items: [second], capped: false, event_cursor: "snapshot" }, error: null };
+      }
+      const full = query?.projection === "full";
+      return {
+        data: {
+          items: full ? [first] : [existing],
+          item_activity: [subject],
+          workspace_activity: [],
+          capped: full,
+          event_cursor: "snapshot",
+        },
+        error: null,
+      };
+    });
+    const store = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    store.hydrateDefaults(settings(true));
+    store.loadActivity();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+
+    store.expandAllThreads();
+    await vi.waitFor(() => expect(store.getActivityError()).toBe("bulk history unavailable"));
+    expect(store.isActivityLoading()).toBe(false);
+    expect(store.getActivityItems().map((item) => item.id)).toEqual([existing.id, first.id]);
+
+    await runtime!.runCommand(store.reconcileActivityEffect(), {
+      operation: "refresh after incomplete expansion",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(store.getActivityItems().map((item) => item.id)).toEqual([existing.id, first.id]);
+    expect(store.getActivityError()).toBe("bulk history unavailable");
+
+    unavailable = false;
+    store.loadActivity();
+    expect(store.getActivityError()).toBeNull();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+    expect(store.getActivityItems().map((item) => item.id)).toEqual([first.id, second.id]);
+    expect(store.getActivityError()).toBeNull();
+  });
+
   it("atomically replaces edited and deleted events after a failed bulk retry", async () => {
     const staleEditedEvent = notificationItem("ntf:edited-bulk-event", "unread");
     const staleDeletedEvent = notificationItem("ntf:deleted-bulk-event", "unread");
@@ -3583,6 +3822,7 @@ describe("activity store collapse state", () => {
     expect(store.getActivityItems().map((item) => item.id)).toEqual([staleEditedEvent.id, staleDeletedEvent.id]);
 
     store.expandAllThreads();
+    expect(store.getActivityError()).toBeNull();
     await vi.waitFor(() => expect(bulkReads).toBe(3));
     await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
     expect(store.getActivityItems().map((item) => [item.id, item.body_preview])).toEqual([
@@ -3658,6 +3898,7 @@ describe("activity store collapse state", () => {
   });
 
   it("reports a failure from the current bulk expansion", async () => {
+    let empty = false;
     const get = vi.fn(async (path: string, options?: { params?: { query?: { projection?: string } } }) => {
       if (path === "/activity/authors") return { data: { authors: [] }, error: null };
       if (options?.params?.query?.projection === "events") {
@@ -3672,7 +3913,13 @@ describe("activity store collapse state", () => {
         };
       }
       return {
-        data: { items: [], item_activity: [], workspace_activity: [], capped: false, event_cursor: "snapshot" },
+        data: {
+          items: [],
+          item_activity: empty ? [] : [itemActivity(1)],
+          workspace_activity: [],
+          capped: false,
+          event_cursor: empty ? "" : "snapshot",
+        },
         error: null,
       };
     });
@@ -3685,6 +3932,15 @@ describe("activity store collapse state", () => {
 
     await vi.waitFor(() => expect(store.getActivityError()).toBe("bulk activity unavailable"));
     expect(store.isActivityLoading()).toBe(false);
+
+    empty = true;
+    await runtime!.runCommand(store.reconcileActivityEffect(), {
+      operation: "refresh after last matching parent disappears",
+      safeContext: {},
+      onFailure: () => {},
+    }).exit;
+    expect(store.getItemActivity()).toEqual([]);
+    expect(store.getActivityLoadError()).toBeNull();
   });
 
   it("treats threads as expanded when the collapse default is false", () => {
@@ -4138,6 +4394,38 @@ describe("activity store URL hydration", () => {
 });
 
 describe("activity store author candidates", () => {
+  it("keeps Bitbucket names ending in bot", () => {
+    const s = makeStore();
+    s.setBots("exclude");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "bitbucket.org";
+    subject.item_author = "Jane Talbot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+  });
+  it("includes Bitbucket Data Center logins when requiring bots", () => {
+    const s = makeStore();
+    s.setBots("require");
+    const subject = itemActivity(1);
+    subject.repo.provider = "bitbucket";
+    subject.repo.platform_host = "code.example.com";
+    subject.item_author = "build-bot";
+    expect(activitySubjectVisible(s, subject)).toBe(true);
+  });
+
+  it("shows a restored author name before opening the picker", async () => {
+    window.history.replaceState(null, "", "/?author=%7Bone%7D");
+    const get = vi.fn<RouteMethod>(async (path) => {
+      if (path === "/activity/authors")
+        return { data: { authors: ["{one}"], display_names: { "{one}": "Cat Ruiz" } }, error: null };
+      return { data: { items: [], capped: false }, error: null };
+    });
+    const s = createActivityStore({ client: { GET: get } as unknown as GeneratedClient });
+    s.initializeFromMount();
+    s.loadActivity();
+    await vi.waitFor(() => expect(s.authorLabel("{one}")).toBe("Cat Ruiz"));
+  });
+
   it.each([{ authors: ["Alice"] }, { authors: [] }])(
     "keeps loaded candidates available during same-scope refreshes: $authors",
     async ({ authors }) => {
@@ -5488,5 +5776,89 @@ describe("activity polling recovery", () => {
 
     expect(store.isItemActivityCapped()).toBe(true);
     expect(store.getActivityItems()).toEqual([]);
+  });
+
+  const stubActivityClient = () => {
+    const queries: unknown[] = [];
+    const client = {
+      GET: async (path: string, options?: { params?: { query?: unknown } }) => {
+        if (path === "/activity") queries.push(options?.params?.query);
+        return { data: { items: [], item_activity: [], authors: [], capped: false }, error: null };
+      },
+    } as unknown as GeneratedClient;
+    const mountAt = (url?: string) => {
+      if (url !== undefined) window.history.replaceState(null, "", url);
+      const store = createActivityStore({ client });
+      store.initializeFromMount();
+      return store;
+    };
+    return { queries, mountAt };
+  };
+
+  it("persists activity search across reloads and lets an explicit URL search override it", async () => {
+    const { queries, mountAt } = stubActivityClient();
+    mountAt("/").setActivitySearch("@acme");
+
+    const reloaded = mountAt("/");
+    expect(reloaded.getActivitySearch()).toBe("@acme");
+    expect(window.location.search).toBe("?search=%40acme");
+    reloaded.loadActivity();
+    await vi.waitFor(() => expect(reloaded.isActivityLoading()).toBe(false));
+    expect(queries).toContainEqual(expect.objectContaining({ search: "@acme" }));
+
+    // Non-empty URL links override temporarily without overwriting saved search.
+    expect(mountAt("/?search=from-link").getActivitySearch()).toBe("from-link");
+    expect(mountAt("/").getActivitySearch()).toBe("@acme");
+
+    // An explicit empty ?search= clears saved search so reloading the resulting URL stays unfiltered.
+    expect(mountAt("/?search=").getActivitySearch()).toBeUndefined();
+    expect(window.location.search).toBe("");
+    expect(mountAt().getActivitySearch()).toBeUndefined();
+
+    reloaded.setActivitySearch("@acme");
+    reloaded.setActivitySearch(undefined);
+    expect(mountAt("/").getActivitySearch()).toBeUndefined();
+  });
+
+  it("strips stale URL search once per edit burst, preserves pending draft across filter URL syncs, and survives replaceState SecurityError", async () => {
+    const { queries, mountAt } = stubActivityClient();
+    const store = mountAt("/?search=%40acme&range=30d");
+    expect(store.getActivitySearch()).toBe("@acme");
+
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    store.setActivitySearchDraft("E");
+    store.setActivitySearchDraft("Ex");
+    store.setActivitySearchDraft("External");
+
+    // Stale ?search= is stripped at most once across sustained keystrokes, preserving range=30d.
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("?range=30d");
+    expect(store.getActivitySearch()).toBe("@acme");
+
+    // Toggling another filter before debounce settles writes the pending draft, not stale "@acme", into ?search=.
+    store.setHideDefaultBranchActivity(true);
+    store.syncToURL();
+    expect(window.location.search).toBe("?range=30d&search=External&hide_branch=1");
+    expect(mountAt().getActivitySearch()).toBe("External");
+
+    // Clearing via draft and toggling another filter keeps both URL and saved storage empty on reload.
+    store.setActivitySearchDraft("");
+    store.setHideDefaultBranchActivity(false);
+    store.syncToURL();
+    expect(window.location.search).toBe("?range=30d&hide_branch=0");
+    expect(mountAt().getActivitySearch()).toBeUndefined();
+
+    // WebKit SecurityError on history.replaceState never aborts draft input, Enter, Clear, or loadActivity.
+    window.history.replaceState(null, "", "/?search=%40acme");
+    replaceSpy.mockImplementation(() => {
+      throw new DOMException("rate limit", "SecurityError");
+    });
+    store.setActivitySearchDraft("guarded");
+    store.setActivitySearch("guarded");
+    store.syncToURL();
+    store.loadActivity();
+    await vi.waitFor(() => expect(store.isActivityLoading()).toBe(false));
+    expect(queries).toContainEqual(expect.objectContaining({ search: "guarded" }));
+    replaceSpy.mockRestore();
   });
 });

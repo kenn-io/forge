@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
   DocsPane,
   createDocsFixture,
+  createDocsTempDir,
   docsPublishCommitMessage,
   docsPublishRemoteHead,
   startDocsPublishServer,
@@ -14,7 +15,7 @@ import {
 import { startIsolatedE2EServer } from "./support/e2eServer";
 
 async function createEngineeringDocsFixture(): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-engineering-docs-e2e-"));
+  const dir = await createDocsTempDir("kenn-forge-engineering-docs-e2e-");
   await mkdir(dir, { recursive: true });
   await writeFile(
     path.join(dir, "index.md"),
@@ -28,20 +29,38 @@ async function createEngineeringDocsFixture(): Promise<string> {
 // pushes the h1 out of view. Both anchor fixtures share the heading id so
 // a stale anchor would scroll the second folder's landing doc.
 async function createTallAnchorDocsFixture(h1: string): Promise<string> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "kenn-forge-anchor-docs-e2e-"));
+  const dir = await createDocsTempDir("kenn-forge-anchor-docs-e2e-");
   await mkdir(dir, { recursive: true });
   // Each paragraph needs a blank line after it or markdown folds them
   // into one short block that never overflows the scroll container.
   const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
   await writeFile(
     path.join(dir, "README.md"),
-    [`# ${h1}`, "", ...filler, "## Architecture", "", "Architecture section body.", ""].join("\n"),
+    [
+      `# ${h1}`,
+      "",
+      ...filler.slice(0, -22),
+      "## Nearby",
+      "",
+      ...filler.slice(-22),
+      "## Architecture",
+      "",
+      "Architecture section body.",
+      "",
+    ].join("\n"),
   );
   return dir;
 }
 
 async function docScrollTop(page: Page): Promise<number> {
   return page.locator(".doc-scroll").evaluate((el) => el.scrollTop);
+}
+
+async function resizeDocsWorkspace(page: Page, width: number): Promise<void> {
+  await page.setViewportSize({ width, height: 844 });
+  // The header applies its width class after a debounced resize. Wait for that
+  // layout change so it cannot move a file row between mouse down and mouse up.
+  await expect(page.locator("#app")).toHaveClass(width < 500 ? /container-narrow/ : /container-medium/);
 }
 
 test.describe("docs workspace", () => {
@@ -88,6 +107,29 @@ test.describe("docs workspace", () => {
       );
       await dialog.getByRole("button", { name: "Close expanded view" }).click();
       await expect(dialog).toBeHidden();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows image embeds from beside the note and from another folder", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(path.join(docsRoot, "Projects", "plan.md"), "# Plan\n\n![[chart.png]]\n\n![[logo.png]]\n");
+    await copyFile(path.join(docsRoot, "assets", "logo.png"), path.join(docsRoot, "Projects", "chart.png"));
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/plan.md`);
+
+      for (const name of ["chart.png", "logo.png"]) {
+        const image = page.locator(".doc-markdown").getByRole("img", { name });
+        await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+      }
+      await expect(page.getByRole("treeitem", { name: "roadmap.md" })).toBeVisible();
+      await expect(page.getByRole("treeitem", { name: "chart.png" })).toHaveCount(0);
     } finally {
       await server.stop();
     }
@@ -178,6 +220,194 @@ test.describe("docs workspace", () => {
       await page.waitForTimeout(300);
       expect(await docScrollTop(page)).toBe(0);
       await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeInViewport();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("outline follows scrolling again after selecting the last heading", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md`);
+      const outline = page.getByRole("complementary", { name: "Document outline" });
+      await outline.getByRole("button", { name: "Architecture" }).click();
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      // The jump leaves "Nearby" in the top quarter of the view.
+      // Let the jump reach the observer before checking the selection survives it.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const active = outline.locator(".active");
+      await expect(active).toHaveText("Architecture");
+      await page.locator(".doc-scroll").evaluate((el) => el.scrollTo(0, 0));
+      await expect(active).toHaveText("Alpha Home");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("jumping to a section on a phone leaves the layout in place", async ({ page }) => {
+    const root = await createTallAnchorDocsFixture("Alpha Home");
+    const server = await startIsolatedE2EServer();
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "alpha", name: "Alpha", path: root },
+      });
+      expect(res.status()).toBe(201);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${server.info.base_url}/docs?folder=alpha&doc=README.md#architecture`);
+      await expect.poll(() => docScrollTop(page)).toBeGreaterThan(0);
+      await expect(page.getByRole("heading", { name: "Architecture" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Back to files" })).toBeInViewport({ ratio: 1 });
+      await new DocsPane(page).fileActionsTrigger().focus();
+      await expect(new DocsPane(page).fileActionsTrigger()).toBeInViewport({ ratio: 1 });
+      expect(await page.locator(".docs-workspace").evaluate((el) => el.scrollLeft)).toBe(0);
+      await resizeDocsWorkspace(page, 641);
+      await expect(page.getByRole("button", { name: "Remove Alpha" })).toBeInViewport({ ratio: 1 });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows one of the file list and the note at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const back = page.getByRole("button", { name: "Back to files" });
+      const folderButton = page.getByRole("combobox", { name: /^Switch folder:/ });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const inboxHeading = page.getByRole("heading", { name: "Inbox" });
+      const roadmapHeading = page.getByRole("heading", { name: "Roadmap", level: 1 });
+
+      // Opened by its address: the note alone, and Back leads to the list, not the landing page.
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=Projects/roadmap.md`);
+      await expect(roadmapHeading).toBeVisible();
+      await expect(folderButton).toBeHidden();
+      expect((await page.locator(".docs-detail").boundingBox())?.width).toBe(390);
+      await back.click();
+      await expect(folderButton).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+      await expect(roadmapHeading).toBeHidden();
+
+      // Picked from the list: both Backs reach it, and the same file opens again.
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeHidden();
+      await back.click();
+      await expect(page).not.toHaveURL(/doc=/);
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await page.goBack();
+      await expect(inbox).toBeVisible();
+
+      // A link inside a note: browser Back steps through notes, Back to files skips to the list.
+      await page.getByRole("treeitem", { name: "README.md" }).click();
+      await page.locator('a[data-wikilink="resolved"]').first().click();
+      await expect(roadmapHeading).toBeVisible();
+      await page.goBack();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await page.goForward();
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      // Back to files is a new step, so browser Back reopens the note.
+      await page.goBack();
+      await expect(roadmapHeading).toBeVisible();
+      await back.press("Enter");
+
+      await resizeDocsWorkspace(page, 900);
+      await inbox.click();
+      await expect(inboxHeading).toBeVisible();
+      await expect(inbox).toBeVisible();
+      await expect(back).toBeHidden();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows the file list, not a landing page, on entering or switching folders at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      const res = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "beta", name: "Beta", path: await createTallAnchorDocsFixture("Beta Home") },
+      });
+      expect(res.status()).toBe(201);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const readme = page.getByRole("treeitem", { name: "README.md" });
+      const inbox = page.getByRole("treeitem", { name: "inbox.md" });
+      const back = page.getByRole("button", { name: "Back to files" });
+
+      await page.goto(`${server.info.base_url}/docs`);
+      await expect(inbox).toBeVisible();
+      await expect(readme).toBeVisible();
+      await expect(back).toHaveCount(0);
+
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Beta/ }).click();
+      await expect(page).toHaveURL(/folder=beta/);
+      await expect(readme).toBeVisible();
+      await expect(inbox).toHaveCount(0);
+      await expect(back).toHaveCount(0);
+
+      // Widening doesn't open the landing page after the fact.
+      await resizeDocsWorkspace(page, 900);
+      await expect(page.getByText("Select a document")).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
+
+      await resizeDocsWorkspace(page, 390);
+      await readme.click();
+      await expect(page.getByRole("heading", { name: "Beta Home", level: 1 })).toBeVisible();
+
+      // A folder switched in a wide window is the one Back to files lists.
+      await resizeDocsWorkspace(page, 900);
+      await page.getByRole("combobox", { name: /^Switch folder:/ }).click();
+      await page.getByRole("option", { name: /Notes/ }).click();
+      await expect(page.getByRole("heading", { name: "Welcome to Notes" })).toBeVisible();
+      await resizeDocsWorkspace(page, 390);
+      await back.click();
+      await expect(inbox).toBeVisible();
+      await expect(page).toHaveURL(/folder=notes/);
+      await expect(page).not.toHaveURL(/doc=/);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("keeps the file list when Docs is left before the files load at phone width", async ({ page }) => {
+    const server = await startDocsServer(page);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/v1/docs/folders/notes/tree*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const show = (path: string) =>
+        page.evaluate((next) => {
+          history.pushState(null, "", next);
+          dispatchEvent(new PopStateEvent("popstate"));
+        }, path);
+
+      await page.goto(`${server.info.base_url}/settings`);
+      const requested = page.waitForRequest("**/api/v1/docs/folders/notes/tree*");
+      await show("/docs");
+      await requested;
+      await show("/settings");
+      const loaded = page.waitForResponse("**/api/v1/docs/folders/notes/tree*");
+      release();
+      await (await loaded).finished();
+      await expect(page.locator(".docs-shell [role=treeitem]").first()).toBeAttached();
+      await expect(page).toHaveURL(/\/settings$/);
+
+      await show("/docs?folder=notes");
+      await expect(page.getByRole("treeitem", { name: "inbox.md" })).toBeVisible();
+      await expect(page).not.toHaveURL(/doc=/);
     } finally {
       await server.stop();
     }
@@ -307,6 +537,10 @@ test.describe("docs workspace", () => {
   test("publishes markdown changes from the docs UI", async ({ page }) => {
     const fixture = await startDocsPublishServer(page);
     try {
+      execFileSync("git", ["commit", "--quiet", "--allow-empty", "-m", "made outside Docs"], {
+        cwd: fixture.workDir,
+        env: fixture.gitEnv,
+      });
       await page.goto(`${fixture.server.info.base_url}/docs?folder=publish&doc=README.md`);
       await expect(page.getByRole("heading", { name: "Publish Fixture", level: 1 })).toBeVisible();
 
@@ -319,6 +553,7 @@ test.describe("docs workspace", () => {
       const changeRow = dialog.locator(".file-row").filter({ hasText: "new.md" });
       await expect(changeRow).toBeVisible();
       await expect(changeRow).toContainText("untracked");
+      await expect(dialog.getByText("made outside Docs")).toBeVisible();
       await expect(dialog.getByRole("textbox", { name: "Commit message" })).toHaveValue(
         /docs: update new\.md[\s\S]*- new\.md/,
       );
@@ -344,6 +579,7 @@ test.describe("docs workspace", () => {
         }),
       ).toBeVisible();
       expect(docsPublishRemoteHead(fixture)).toBe(body.commit);
+      expect(docsPublishCommitMessage(fixture, "origin/main^")).toBe("made outside Docs");
 
       await publishButton.click();
       const cleanDialog = page.getByRole("dialog", { name: "Commit & Push Docs" });
@@ -627,6 +863,110 @@ test.describe("docs workspace", () => {
         "src",
         /\/api\/v1\/docs\/folders\/notes\/blob\?path=assets%2Flogo\.png/,
       );
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("follows links, anchors, and images written in HTML", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    const filler = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).flatMap((p) => [p, ""]);
+    await writeFile(
+      path.join(docsRoot, "html.md"),
+      [
+        '<h1 align="center">HTML Fixture</h1>',
+        "",
+        '<p align="center"><img src="assets/logo.png" alt="HTML logo" width="40"></p>',
+        '<img src="https://images.example/raw.png" alt="remote">',
+        "",
+        '<a href="Projects/roadmap.md">Roadmap link</a> [Usage link](#usage) [Setup link](#setup-on-linux)',
+        "",
+        ...filler,
+        '<h2 align="center">Usage</h2>',
+        "",
+        ...filler,
+        '<a name="setup-on-linux"></a>Setup section',
+        "",
+        ...filler,
+      ].join("\n"),
+    );
+    const remoteRequests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).host === "images.example") remoteRequests.push(request.url());
+    });
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=html.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const logo = rendered.getByRole("img", { name: "HTML logo" });
+      await expect(logo).toBeVisible();
+      await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+      expect((await logo.boundingBox())?.width).toBe(40);
+      await expect(rendered.locator("img")).toHaveCount(1);
+      expect(remoteRequests).toEqual([]);
+
+      await rendered.getByRole("link", { name: "Usage link" }).click();
+      await expect(rendered.getByRole("heading", { name: "Usage" })).toBeInViewport();
+      await rendered.getByRole("link", { name: "Setup link" }).click();
+      await expect(rendered.getByText("Setup section")).toBeInViewport();
+
+      await rendered.getByRole("link", { name: "Roadmap link" }).click();
+      await expect(page).toHaveURL(/folder=notes&doc=Projects(%2F|\/)roadmap\.md/);
+      await expect(page.getByRole("heading", { name: "Roadmap", level: 1 })).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("shows task list state in the preview", async ({ page }) => {
+    const docsRoot = await createDocsFixture();
+    await writeFile(
+      path.join(docsRoot, "tasks.md"),
+      [
+        "# Tasks",
+        "",
+        "- [x] ship release",
+        "- [ ] write notes",
+        "  - [x] draft",
+        "- plain item",
+        "",
+        "1. [x] tag build",
+        "2. [ ] announce",
+        "",
+      ].join("\n"),
+    );
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "notes", name: "Notes", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+      await page.goto(`${server.info.base_url}/docs?folder=notes&doc=tasks.md`);
+
+      const rendered = page.locator(".doc-markdown");
+      const done = rendered.getByRole("listitem").filter({ hasText: "ship release" }).getByRole("checkbox");
+      const open = rendered.getByRole("listitem").filter({ hasText: "write notes" }).getByRole("checkbox").first();
+      await expect(done).toBeVisible();
+      await expect(done).toBeChecked();
+      await expect(done).toBeDisabled();
+      await expect(open).not.toBeChecked();
+      await expect(rendered.getByRole("checkbox")).toHaveCount(5);
+      await expect(rendered.getByRole("listitem").filter({ hasText: "ship release" })).toHaveCSS(
+        "list-style-type",
+        "none",
+      );
+
+      const numbered = rendered.getByRole("listitem").filter({ hasText: "tag build" });
+      await expect(numbered).toHaveCSS("list-style-type", "decimal");
+      // The number sits left of the item, so a checkbox pulled left would cover it.
+      const item = await numbered.boundingBox();
+      const box = await numbered.getByRole("checkbox").boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(item!.x);
     } finally {
       await server.stop();
     }

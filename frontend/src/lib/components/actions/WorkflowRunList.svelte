@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
     Button,
     ListEnd,
@@ -42,6 +43,26 @@
   let expandedJobs = $state<Record<string, boolean>>({});
   // null keeps the provider's order (newest first).
   let sort = $state<{ key: SortKey; direction: SortDirection } | null>(null);
+
+  /** Changes whenever the provider reports something new about a run, so its jobs may differ. */
+  function runState(run: Run): string {
+    return JSON.stringify([run.status, run.conclusion, run.updated_at]);
+  }
+
+  // An open run keeps its jobs on screen, so read them again when the run changes.
+  const seenRunStates = new Map<string, string>();
+  $effect(() => {
+    for (const run of runs) {
+      const state = runState(run);
+      const previous = seenRunStates.get(run.id);
+      seenRunStates.set(run.id, state);
+      if (previous !== undefined && previous !== state) {
+        untrack(() => {
+          if (expandedRuns[run.id]) onexpand(run.id);
+        });
+      }
+    }
+  });
 
   const sortedRuns = $derived.by(() => {
     if (!sort) return runs;
@@ -156,6 +177,7 @@
       </tr>
       {#if expanded}
         {@const jobError = jobErrors[run.id]}
+        {@const savedJobs = jobs[run.id] ?? []}
         <tr class="run-detail">
           <td colspan={COLUMN_COUNT}>
             <!-- Narrow panes drop columns; the detail keeps every field reachable. -->
@@ -167,15 +189,16 @@
               {#if run.created_at}<div><dt>Started</dt><dd>{new Date(run.created_at).toLocaleString()}</dd></div>{/if}
             </dl>
             <div class="jobs" aria-label={`Jobs for run ${run.run_number}`}>
-              {#if loadingJobs.includes(run.id)}
+              {#if loadingJobs.includes(run.id) && savedJobs.length === 0}
                 <p role="status">Loading jobs…</p>
-              {:else if jobError}
-                <p class="jobs-error" role="alert">{workflowActionsErrorMessage(jobError, "Workflow jobs could not be loaded.")}</p>
-                <Button size="sm" surface="soft" onclick={() => onexpand(run.id)}>Retry jobs</Button>
-              {:else if (jobs[run.id]?.length ?? 0) === 0}
-                <p>No jobs available.</p>
               {:else}
-                {#each jobs[run.id] ?? [] as job (job.id)}
+                {#if jobError}
+                  <p class="jobs-error" role="alert">{workflowActionsErrorMessage(jobError, "Workflow jobs could not be loaded.")}</p>
+                  <Button size="sm" surface="soft" onclick={() => onexpand(run.id)}>Retry jobs</Button>
+                {:else if savedJobs.length === 0}
+                  <p>No jobs available.</p>
+                {/if}
+                {#each savedJobs as job (job.id)}
                   {@const jobExpanded = expandedJobs[job.id] === true}
                   <div class="job">
                     <button class="job-row" type="button" aria-expanded={jobExpanded} onclick={() => { expandedJobs[job.id] = !jobExpanded; }}>

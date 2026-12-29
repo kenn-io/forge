@@ -12,7 +12,7 @@ import (
 
 type repoFilterInput struct {
 	Provider                string `json:"provider,omitempty"`
-	PlatformHost            string `json:"platform_host,omitempty" jsonschema:"required for self-hosted hosts; omit for the public host"`
+	PlatformHost            string `json:"platform_host,omitempty" jsonschema:"with provider, defaults to public host"`
 	PlatformRepoID          int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty"`
 	RepoPath                string `json:"repo_path,omitempty"`
@@ -72,40 +72,6 @@ func (r repoFilterInput) isZero() bool {
 // Server.resolveRepositoryKey fills it from the route. field prefixes error
 // messages and details, such as "repo." or "item.".
 func (r repoFilterInput) normalize(field string) (RepositoryIdentity, error) {
-	provider := strings.TrimSpace(r.Provider)
-	if provider == "" {
-		return RepositoryIdentity{}, FieldError(field+"provider", field+"provider is required")
-	}
-	kind, err := platform.NormalizeKind(provider)
-	if err != nil {
-		return RepositoryIdentity{}, FieldError(field+"provider", err.Error())
-	}
-	meta, ok := platform.MetadataFor(kind)
-	if !ok {
-		return RepositoryIdentity{}, FieldError(field+"provider", fmt.Sprintf("unsupported provider %q", provider))
-	}
-	key, err := repositoryKeyFromInput(field, r.PlatformRepoID, r.BitbucketRepositoryUUID)
-	if err != nil {
-		return RepositoryIdentity{}, err
-	}
-	host := strings.ToLower(strings.TrimSpace(r.PlatformHost))
-	if host == "" {
-		// Bitbucket's public host is Cloud, whose keys are UUIDs; an integer
-		// key names a Data Center repository, whose host only the caller knows.
-		if kind == platform.KindBitbucket && !key.IsZero() && !key.IsUUID() {
-			return RepositoryIdentity{}, FieldError(field+"platform_host",
-				field+"platform_host is required for Bitbucket Data Center repositories; copy it from kenn_forge_list_repos")
-		}
-		host = meta.DefaultHost
-	}
-	if !key.IsZero() && key.IsUUID() != platform.IsBitbucketCloud(string(kind), host) {
-		if key.IsUUID() {
-			return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
-				field+"bitbucket_repository_uuid applies only to Bitbucket Cloud (bitbucket.org); use "+field+"platform_repo_id")
-		}
-		return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
-			field+"platform_repo_id is not valid for Bitbucket Cloud (bitbucket.org); use "+field+"bitbucket_repository_uuid")
-	}
 	repoPath := strings.Trim(strings.TrimSpace(r.RepoPath), "/")
 	owner := strings.Trim(strings.TrimSpace(r.Owner), "/")
 	name := strings.Trim(strings.TrimSpace(r.Name), "/")
@@ -127,10 +93,48 @@ func (r repoFilterInput) normalize(field string) (RepositoryIdentity, error) {
 	if name == "" {
 		return RepositoryIdentity{}, FieldError(field+"name", field+"name is required")
 	}
-	return RepositoryIdentity{
-		Provider: string(kind), PlatformHost: host, Key: key,
-		RepoPath: owner + "/" + name, Owner: owner, Name: name,
-	}, nil
+	key, err := repositoryKeyFromInput(field, r.PlatformRepoID, r.BitbucketRepositoryUUID)
+	if err != nil {
+		return RepositoryIdentity{}, err
+	}
+	host := strings.ToLower(strings.TrimSpace(r.PlatformHost))
+	repo := RepositoryIdentity{
+		PlatformHost: host, Key: key, RepoPath: owner + "/" + name, Owner: owner, Name: name,
+	}
+	provider := strings.TrimSpace(r.Provider)
+	if provider == "" {
+		if !key.IsZero() {
+			return RepositoryIdentity{}, FieldError(field+"provider", field+"provider is required with a repository key")
+		}
+		return repo, nil
+	}
+	kind, err := platform.NormalizeKind(provider)
+	if err != nil {
+		return RepositoryIdentity{}, FieldError(field+"provider", err.Error())
+	}
+	meta, ok := platform.MetadataFor(kind)
+	if !ok {
+		return RepositoryIdentity{}, FieldError(field+"provider", fmt.Sprintf("unsupported provider %q", provider))
+	}
+	if host == "" {
+		// Bitbucket's public host is Cloud, whose keys are UUIDs; an integer
+		// key names a Data Center repository, whose host only the caller knows.
+		if kind == platform.KindBitbucket && !key.IsZero() && !key.IsUUID() {
+			return RepositoryIdentity{}, FieldError(field+"platform_host",
+				field+"platform_host is required for Bitbucket Data Center repositories; copy it from kenn_forge_list_repos")
+		}
+		host = meta.DefaultHost
+	}
+	if !key.IsZero() && key.IsUUID() != platform.IsBitbucketCloud(string(kind), host) {
+		if key.IsUUID() {
+			return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
+				field+"bitbucket_repository_uuid applies only to Bitbucket Cloud (bitbucket.org); use "+field+"platform_repo_id")
+		}
+		return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
+			field+"platform_repo_id is not valid for Bitbucket Cloud (bitbucket.org); use "+field+"bitbucket_repository_uuid")
+	}
+	repo.Provider, repo.PlatformHost = string(kind), host
+	return repo, nil
 }
 
 type itemRef struct {
@@ -233,5 +237,10 @@ func (i Issue) itemRef() itemRef {
 func (a ActivityItem) itemRef() itemRef {
 	ref := a.itemKey().itemRef()
 	ref.Title, ref.URL, ref.State, ref.Author = a.ItemTitle, a.ItemURL, a.ItemState, a.ItemAuthor
+	if a.ActivityType == "notification" {
+		// ItemState is the notification's own read status. SubjectState is empty
+		// when Forge has not synced the linked item.
+		ref.State = a.SubjectState
+	}
 	return ref
 }

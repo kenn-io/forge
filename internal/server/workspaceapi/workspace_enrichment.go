@@ -99,6 +99,14 @@ type workspaceEnrichmentProbeResult struct {
 func (s *Handler) toCachedWorkspaceResponse(
 	ctx context.Context,
 	summary *db.WorkspaceSummary,
+) workspaceResponse {
+	return s.cachedWorkspaceResponse(ctx, summary, true)
+}
+
+func (s *Handler) cachedWorkspaceResponse(
+	ctx context.Context,
+	summary *db.WorkspaceSummary,
+	scheduleRefresh bool,
 ) (resp workspaceResponse) {
 	resp = toWorkspaceResponse(summary)
 	defer s.applyAgentActivity(ctx, &resp, summary)
@@ -115,7 +123,7 @@ func (s *Handler) toCachedWorkspaceResponse(
 
 	entry, refreshDue := s.cachedWorkspaceEnrichment(summary.ID, workspaceEnrichmentFull)
 	resp = s.workspaceResponseFromEnrichmentCacheEntry(summary, entry)
-	if !refreshDue {
+	if !refreshDue || !scheduleRefresh {
 		return
 	}
 	// Keep the cadences independent: a read that finds only tmux due

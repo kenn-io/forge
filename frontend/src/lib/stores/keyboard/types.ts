@@ -12,6 +12,7 @@ export type ScopeTag =
   | "view-pulls"
   | "view-issues"
   | "view-worklists"
+  | "view-activity"
   | "detail"
   | "detail-pr"
   | "detail-issue";
@@ -39,6 +40,8 @@ export interface Action {
   scope: ScopeTag;
   binding: KeySpec | KeySpec[] | null;
   priority: number;
+  /** A browse, copy, or merge key, which Settings can turn off. The command stays in the palette. */
+  navigation?: true;
   when: (ctx: Context) => boolean;
   visible?: (ctx: Context) => boolean;
   handler: (ctx: Context) => KeyboardHandlerResult;
@@ -59,5 +62,7 @@ export interface RecentsState {
     kind: "pr" | "issue";
     ref: RoutedItemRef;
     lastSelectedAt: string;
+    title?: string;
+    state?: string;
   }>;
 }

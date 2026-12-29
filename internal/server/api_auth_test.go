@@ -970,7 +970,7 @@ func TestFederationProviderSettingsUseDedicatedProjection(t *testing.T) {
 	require.NoError(json.NewDecoder(response.Body).Decode(&body))
 	delete(body, "$schema")
 	assert.ElementsMatch([]string{
-		"activity", "detail", "issues", "notifications",
+		"activity", "detail", "issues", "notifications", "pinned_filters",
 		"pull_requests", "repo_presets", "repos", "repository_observations", "sync",
 	}, slices.Collect(maps.Keys(body)))
 }

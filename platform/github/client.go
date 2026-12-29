@@ -41,6 +41,8 @@ type PullRequestReviewThreadComment struct {
 	OriginalCommitID  string
 	IsMinimized       bool
 	MinimizedReason   string
+	State             string
+	PublishedAt       time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 }

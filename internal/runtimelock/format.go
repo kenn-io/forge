@@ -47,6 +47,7 @@ type statusJSON struct {
 	Running       bool      `json:"running"`
 	DataDir       string    `json:"data_dir"`
 	LockFile      string    `json:"lock_file"`
+	LogFile       string    `json:"log_file,omitempty"`
 	Metadata      *Metadata `json:"metadata"`
 	MetadataError string    `json:"metadata_error,omitempty"`
 }
@@ -61,6 +62,7 @@ func FormatStatus(w io.Writer, st Status, asJSON bool) error {
 			Running:       st.Running,
 			DataDir:       st.DataDir,
 			LockFile:      st.LockPath,
+			LogFile:       st.LogPath,
 			Metadata:      st.Metadata,
 			MetadataError: string(st.MetadataUnavailable),
 		}
@@ -86,6 +88,9 @@ func FormatStatus(w io.Writer, st Status, asJSON bool) error {
 
 	fmt.Fprintf(w, "  data_dir:     %s\n", st.DataDir)
 	fmt.Fprintf(w, "  lock file:    %s\n", st.LockPath)
+	if st.LogPath != "" {
+		fmt.Fprintf(w, "  log file:     %s\n", st.LogPath)
+	}
 
 	if st.Metadata != nil {
 		m := st.Metadata

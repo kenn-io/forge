@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Devboxes"
+description: "You can run Kenn Forge agent workspaces in your account on a shared Linux machine while keeping your usual Forge instance as the controller."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:46:59Z" }
+---
+
 # Devboxes
 
 You can run Kenn Forge agent workspaces in your account on a shared Linux

@@ -1,6 +1,7 @@
 package spokeapi
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,5 +70,22 @@ func TestMobileServerURLs(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want, MobileServerURLs(tt.bindHost, 8091, tt.basePath, tt.allowed, tt.fleet))
 		})
+	}
+}
+
+func TestProviderSettingsRequestBodyEncodesPinnedFilters(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		filters *[]config.PinnedFilter
+		want    string
+	}{
+		{new([]config.PinnedFilter{}), `{"pinned_filters":{"items":[]}}`},
+		{new([]config.PinnedFilter{{Query: "@acme"}, {Query: "!@dependabot[bot]", Label: "No bots"}}), `{"pinned_filters":{"items":[{"query":"@acme"},{"query":"!@dependabot[bot]","label":"No bots"}]}}`},
+		{nil, `{}`},
+	}
+	for _, tc := range cases {
+		raw, err := json.Marshal(providerSettingsRequestBody(UpdateSettingsRequest{PinnedFilters: tc.filters}))
+		require.NoError(t, err)
+		assert.JSONEq(t, tc.want, string(raw))
 	}
 }

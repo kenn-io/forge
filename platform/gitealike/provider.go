@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -180,6 +181,8 @@ func (p *Provider) ListOpenMergeRequests(
 	return out, nil
 }
 
+// GetMergeRequest leaves the review decision unknown, since reading it costs
+// extra requests that only GetMergeRequestWithEvents callers need.
 func (p *Provider) GetMergeRequest(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -191,22 +194,39 @@ func (p *Provider) GetMergeRequest(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
-	return NormalizePullRequest(ref, pr), nil
+	mr := NormalizePullRequest(ref, pr)
+	mr.ReviewDecisionUnknown = true
+	return mr, nil
 }
 
-func (p *Provider) ListMergeRequestEvents(
-	ctx context.Context,
-	ref platform.RepoRef,
-	number int,
-) ([]platform.MergeRequestEvent, error) {
-	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
-		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
-	})
+// GetMergeRequestWithEvents shares the review pages with the timeline while
+// letting the caller save the pull request even when reviews are unavailable.
+func (p *Provider) GetMergeRequestWithEvents(
+	ctx context.Context, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
+	mr, err := p.GetMergeRequest(ctx, ref, number)
 	if err != nil {
-		return nil, p.repositoryFeatureError(
-			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
-		)
+		return platform.MergeRequest{}, nil, err
 	}
+	reviews, reviewErr := p.pullReviews(ctx, ref, number)
+	mr.ReviewDecisionUnknown = reviewErr != nil
+	if reviewErr == nil {
+		mr.ReviewDecision = reviewDecision(reviews)
+	}
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, []string, error) {
+		if reviewErr != nil {
+			return nil, nil, reviewErr
+		}
+		events, reviewers, err := p.mergeRequestEvents(ctx, ref, number, reviews)
+		if p.kind != platform.KindForgejo {
+			// Gitea supplies requested reviewers on the pull request itself.
+			reviewers = nil
+		}
+		return events, reviewers, err
+	}, nil
+}
+
+func (p *Provider) pullReviews(ctx context.Context, ref platform.RepoRef, number int) ([]ReviewDTO, error) {
 	reviews, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]ReviewDTO, Page, error) {
 		return p.transport.ListPullRequestReviews(ctx, ref, number, opts)
 	})
@@ -215,11 +235,48 @@ func (p *Provider) ListMergeRequestEvents(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
+	return reviews, nil
+}
+
+func (p *Provider) ListMergeRequestEvents(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, error) {
+	events, _, err := p.MergeRequestEventsAndReviewers(ctx, ref, number)
+	return events, err
+}
+
+// MergeRequestEventsAndReviewers also returns the requested reviewers found in
+// the review rows it reads.
+func (p *Provider) MergeRequestEventsAndReviewers(
+	ctx context.Context,
+	ref platform.RepoRef,
+	number int,
+) ([]platform.MergeRequestEvent, []string, error) {
+	reviews, err := p.pullReviews(ctx, ref, number)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.mergeRequestEvents(ctx, ref, number, reviews)
+}
+
+func (p *Provider) mergeRequestEvents(
+	ctx context.Context, ref platform.RepoRef, number int, reviews []ReviewDTO,
+) ([]platform.MergeRequestEvent, []string, error) {
+	comments, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommentDTO, Page, error) {
+		return p.transport.ListPullRequestComments(ctx, ref, number, opts)
+	})
+	if err != nil {
+		return nil, nil, p.repositoryFeatureError(
+			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
+		)
+	}
 	commits, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]CommitDTO, Page, error) {
 		return p.transport.ListPullRequestCommits(ctx, ref, number, opts)
 	})
 	if err != nil {
-		return nil, p.repositoryFeatureError(
+		return nil, nil, p.repositoryFeatureError(
 			ctx, ref, platform.RepositoryFeatureMergeRequests, err,
 		)
 	}
@@ -228,10 +285,10 @@ func (p *Provider) ListMergeRequestEvents(
 		ctx, ref, number, platform.RepositoryFeatureMergeRequests,
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	events = append(events, NormalizeMergeRequestTimelineEvents(p.kind, ref, number, timeline)...)
-	return events, nil
+	return events, requestedReviewerNames(reviews), nil
 }
 
 func (p *Provider) ListOpenIssues(
@@ -328,15 +385,17 @@ func (p *Provider) ListReleases(
 	}
 	out := make([]platform.Release, 0, len(items))
 	for _, item := range items {
+		if item.Draft {
+			continue
+		}
 		out = append(out, NormalizeRelease(ref, item))
 	}
 	return out, nil
 }
 
+// ListTags returns the first page of tags, which the server lists newest first.
 func (p *Provider) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
-	items, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]TagDTO, Page, error) {
-		return p.transport.ListTags(ctx, ref, opts)
-	})
+	items, _, err := p.transport.ListTags(ctx, ref, PageOptions{Page: 1, PageSize: defaultPageSize})
 	if err != nil {
 		return nil, p.mapError(err)
 	}
@@ -352,11 +411,18 @@ func (p *Provider) ListCIChecks(
 	ref platform.RepoRef,
 	sha string,
 ) ([]platform.CICheck, error) {
-	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
-		return p.transport.ListStatuses(ctx, ref, sha, opts)
-	})
+	statuses, complete, err := p.readStatuses(ctx, ref, sha)
+	if err == nil && !complete {
+		statuses, complete, err = p.readStatuses(ctx, ref, sha)
+	}
 	if err != nil {
 		return nil, p.mapError(err)
+	}
+	if !complete {
+		return nil, &platform.Error{
+			Code: platform.ErrCodeTransient, Provider: p.kind, PlatformHost: p.host,
+			Err: errors.New("commit statuses changed while they were being read"),
+		}
 	}
 	var actionRuns []ActionRunDTO
 	if p.options.ReadActions {
@@ -370,6 +436,33 @@ func (p *Provider) ListCIChecks(
 		}
 	}
 	return NormalizeStatuses(ref, statuses, actionRuns), nil
+}
+
+// readStatuses reports whether the pages cover every check. IDs grow with each
+// report, and the newest report comes first. A check that reports between two
+// page requests moves to a page already read and pushes a report from that page,
+// or a newer one, onto the next page, which then breaks the order. Order inside a
+// page is not guaranteed. A list that is not newest first cannot show such a move.
+func (p *Provider) readStatuses(
+	ctx context.Context,
+	ref platform.RepoRef,
+	sha string,
+) ([]StatusDTO, bool, error) {
+	total, ordered, oldest := 0, true, int64(math.MaxInt64)
+	statuses, err := collectTransportPages(ctx, func(ctx context.Context, opts PageOptions) ([]StatusDTO, Page, error) {
+		items, page, err := p.transport.ListStatuses(ctx, ref, sha, opts)
+		total = max(total, page.Total)
+		earlier := oldest
+		for _, item := range items {
+			ordered = ordered && (!page.NewestFirst || item.ID < earlier)
+			oldest = min(oldest, item.ID)
+		}
+		return items, page, err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return statuses, ordered && len(statuses) >= total, nil
 }
 
 func (p *Provider) ListLabels(
@@ -409,8 +502,10 @@ func (p *Provider) SetIssueLabels(
 
 // setIssueLikeLabels assigns labels by name on a pull request or issue.
 // Forgejo and Gitea assign labels by numeric ID and use the issues
-// endpoint for both, so names are resolved against the repository label
-// catalog first.
+// endpoint for both, so names are resolved to IDs first. A name keeps every
+// label with that name on the item: an organization label can share its name
+// with a repository label, and the repository catalog leaves it out. Other
+// names come from that catalog.
 func (p *Provider) setIssueLikeLabels(
 	ctx context.Context,
 	ref platform.RepoRef,
@@ -431,16 +526,27 @@ func (p *Provider) setIssueLikeLabels(
 	for _, label := range catalog {
 		idsByName[label.Name] = label.ID
 	}
+	item, err := p.transport.GetIssue(ctx, ref, number)
+	if err != nil {
+		return nil, p.mapError(err)
+	}
+	assignedIDs := make(map[string][]int64, len(item.Labels))
+	for _, label := range item.Labels {
+		assignedIDs[label.Name] = append(assignedIDs[label.Name], label.ID)
+	}
 	labelIDs := make([]int64, 0, len(names))
 	for _, name := range names {
+		if ids := assignedIDs[name]; len(ids) > 0 {
+			labelIDs = append(labelIDs, ids...)
+			continue
+		}
 		id, ok := idsByName[name]
 		if !ok {
 			return nil, &platform.Error{
-				Code:         platform.ErrCodeNotFound,
-				Provider:     p.kind,
-				PlatformHost: p.host,
-				Capability:   "label_mutation",
-				Err:          fmt.Errorf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
+				Code: platform.ErrCodeNotFound, Provider: p.kind,
+				PlatformHost: p.host, Capability: "label_mutation",
+				Hint: fmt.Sprintf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
+				Err:  fmt.Errorf("label %q not found in repository %s/%s", name, ref.Owner, ref.Name),
 			}
 		}
 		labelIDs = append(labelIDs, id)
@@ -734,6 +840,7 @@ func (p *Provider) EditMergeRequestContent(
 	number int,
 	title *string,
 	body *string,
+	_ *string,
 ) (platform.MergeRequest, error) {
 	transport, err := p.mutationTransport("state_mutation")
 	if err != nil {
@@ -874,6 +981,12 @@ func (p *Provider) currentRequestedReviewers(
 	if err != nil {
 		return nil, p.mapError(err)
 	}
+	return requestedReviewerNames(reviews), nil
+}
+
+// requestedReviewerNames never returns nil: the review rows cover every request.
+// Team requests carry no user and are left out, as Gitea's user list does.
+func requestedReviewerNames(reviews []ReviewDTO) []string {
 	seen := make(map[string]bool)
 	requested := make([]string, 0, len(reviews))
 	for _, review := range reviews {
@@ -886,7 +999,7 @@ func (p *Provider) currentRequestedReviewers(
 		seen[review.User.UserName] = true
 		requested = append(requested, review.User.UserName)
 	}
-	return requested, nil
+	return requested
 }
 
 func (p *Provider) reviewRequestTransport() (ReviewRequestTransport, error) {

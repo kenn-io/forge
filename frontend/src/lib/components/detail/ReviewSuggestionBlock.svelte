@@ -44,13 +44,13 @@
       onCommit !== undefined,
   );
   const disabledReason = $derived.by(() => {
-    if (context.outdated) return "The original diff context is not available";
     if (thread.side.toLowerCase() === "left") return "Suggestions on removed lines cannot be applied";
     if (reviewedHeadSHA === "") return "The suggestion is missing a reviewed head commit";
     if (currentHeadSHA === "") return "The current pull request head is not known yet";
     if (reviewedHeadSHA !== currentHeadSHA) {
       return "The suggestion was reviewed on an older head commit";
     }
+    if (context.outdated) return "The original diff context is not available";
     if (onCommit === undefined) return "Suggestion application is unavailable";
     return "";
   });

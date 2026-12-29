@@ -10,6 +10,7 @@ type ProviderSettingsResponse struct {
 	Repos                  []ghclient.ConfiguredRepoStatus `json:"repos" nullable:"false"`
 	RepositoryObservations []ProviderRepositoryObservation `json:"repository_observations" nullable:"false"`
 	RepoPresets            []config.RepoPreset             `json:"repo_presets" nullable:"false"`
+	PinnedFilters          []config.PinnedFilter           `json:"pinned_filters" nullable:"false"`
 	Activity               config.Activity                 `json:"activity"`
 	Detail                 config.Detail                   `json:"detail"`
 	PullRequests           config.PullRequests             `json:"pull_requests"`
@@ -46,7 +47,8 @@ func (settings ProviderSettingsResponse) projection() ProviderSettingsProjection
 	return ProviderSettingsProjection{
 		Settings: SettingsResponse{
 			Repos: settings.Repos, RepoPresets: settings.RepoPresets,
-			Activity: settings.Activity, Detail: settings.Detail,
+			PinnedFilters: append([]config.PinnedFilter{}, settings.PinnedFilters...),
+			Activity:      settings.Activity, Detail: settings.Detail,
 			PullRequests: settings.PullRequests, Issues: settings.Issues,
 			Notifications: settings.Notifications, Sync: settings.Sync,
 		},

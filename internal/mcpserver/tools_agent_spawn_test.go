@@ -15,6 +15,7 @@ import (
 )
 
 func TestSpawnWorkspaceWithAgentCallsDirectServicesAndUsesAuthoritativeEvidence(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-new", "runtime-new", "coding-new")
@@ -65,6 +66,7 @@ func TestSpawnWorkspaceWithAgentCallsDirectServicesAndUsesAuthoritativeEvidence(
 }
 
 func TestSpawnWorkspaceWithAgentCustomTargetObservesCanonicalHookAgent(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-custom", "runtime-custom", "coding-custom")
@@ -111,6 +113,7 @@ func TestSpawnWorkspaceWithAgentCustomTargetObservesCanonicalHookAgent(t *testin
 }
 
 func TestSpawnWorkspaceWithAgentSubmitsPromptBeforeHookObservation(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-prompt-first", "runtime-prompt-first", "coding-prompt-first")
@@ -142,6 +145,7 @@ func TestSpawnWorkspaceWithAgentSubmitsPromptBeforeHookObservation(t *testing.T)
 }
 
 func TestSpawnWorkspaceWithAgentResumesExistingRuntimeAfterHookTimeout(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-resume", "runtime-resume", "coding-resume")
@@ -202,6 +206,7 @@ func TestSpawnWorkspaceWithAgentResumesExistingRuntimeAfterHookTimeout(t *testin
 // ACP owners report their session through the activity store rather than a
 // hook, so a spawned ACP chat completes on the same session evidence.
 func TestSpawnWorkspaceWithAgentLaunchesAndResumesACPTarget(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-acp", "runtime-acp", "acp-session")
@@ -265,6 +270,7 @@ func TestSpawnWorkspaceWithAgentLaunchesAndResumesACPTarget(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentResumesPromptSubmissionOnExistingRuntime(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-submit-resume", "runtime-submit-resume", "coding-submit-resume")
@@ -310,6 +316,7 @@ func TestSpawnWorkspaceWithAgentResumesPromptSubmissionOnExistingRuntime(t *test
 }
 
 func TestSpawnWorkspaceWithAgentReusesWorkspaceAndLaunchesFreshRuntime(t *testing.T) {
+	t.Parallel()
 	backend := successfulSpawnBackend("ws-existing", "runtime-fresh", "coding-fresh")
 	backend.getPullFn = func(context.Context, ItemIdentity) (PullDetail, error) {
 		return PullDetail{
@@ -330,6 +337,7 @@ func TestSpawnWorkspaceWithAgentReusesWorkspaceAndLaunchesFreshRuntime(t *testin
 }
 
 func TestSpawnWorkspaceWithAgentDefaultsToMostUsedRecentAgent(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-default", "runtime-default", "coding-default")
@@ -390,6 +398,7 @@ func TestSpawnWorkspaceWithAgentDefaultsToMostUsedRecentAgent(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentFallsBackToFirstConfiguredAgent(t *testing.T) {
+	t.Parallel()
 	backend := successfulSpawnBackend("ws-fallback", "runtime-fallback", "coding-fallback")
 	backend.listLaunchTargetsFn = func(context.Context) ([]LaunchTarget, error) {
 		return []LaunchTarget{
@@ -408,6 +417,7 @@ func TestSpawnWorkspaceWithAgentFallsBackToFirstConfiguredAgent(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentReusesPRWorkspaceCreatedConcurrently(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-raced", "runtime-raced", "coding-raced")
 	pullReads := 0
@@ -436,6 +446,7 @@ func TestSpawnWorkspaceWithAgentReusesPRWorkspaceCreatedConcurrently(t *testing.
 }
 
 func TestSpawnWorkspaceWithAgentTimeoutReturnsStageWithoutDeliveryClaim(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-timeout", "runtime", "coding")
 	backend.createPullWorkspaceFn = func(context.Context, ItemIdentity, bool) (Workspace, error) {
@@ -461,6 +472,7 @@ func TestSpawnWorkspaceWithAgentTimeoutReturnsStageWithoutDeliveryClaim(t *testi
 }
 
 func TestSpawnWorkspaceWithAgentReportsWorkspaceError(t *testing.T) {
+	t.Parallel()
 	message := "clone failed"
 	backend := successfulSpawnBackend("ws-error", "runtime", "coding")
 	backend.createPullWorkspaceFn = func(context.Context, ItemIdentity, bool) (Workspace, error) {
@@ -530,6 +542,7 @@ func TestSpawnWorkspaceWithAgentCreatesIssueAndAdHocWorkspaces(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentCreatesKataTaskWorkspace(t *testing.T) {
+	t.Parallel()
 	backend := successfulSpawnBackend("ws-kata", "runtime-kata", "coding-kata")
 	backend.createKataWorkspaceFn = func(_ context.Context, target WorkspaceKataTarget) (Workspace, error) {
 		assert.Equal(t, WorkspaceKataTarget{DaemonID: "local", ProjectUID: "project-a", IssueUID: "task-a"}, target)
@@ -551,6 +564,7 @@ func TestSpawnWorkspaceWithAgentCreatesKataTaskWorkspace(t *testing.T) {
 // The qualified reference is output-only: the tool must refuse it rather than
 // accept and ignore it, so an agent never believes it chose a task by reference.
 func TestSpawnWorkspaceWithAgentRejectsKataReferenceInput(t *testing.T) {
+	t.Parallel()
 	backend := successfulSpawnBackend("ws-kata", "runtime-kata", "coding-kata")
 	backend.createKataWorkspaceFn = func(context.Context, WorkspaceKataTarget) (Workspace, error) {
 		assert.Fail(t, "a rejected source must not create a workspace")
@@ -605,6 +619,7 @@ func TestSpawnWorkspaceWithAgentRejectsIncompleteKataSource(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentRetriesMultilineMessageUntilInputModeIsReady(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-paste", "runtime-paste", "coding-paste")
 	messagePosts := 0
@@ -629,6 +644,7 @@ func TestSpawnWorkspaceWithAgentRetriesMultilineMessageUntilInputModeIsReady(t *
 }
 
 func TestSpawnWorkspaceWithAgentRecoversAmbiguousMessageFromSameBackend(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-recovery", "runtime-recovery", "coding-recovery")
 	messagePosts := 0
@@ -656,6 +672,7 @@ func TestSpawnWorkspaceWithAgentRecoversAmbiguousMessageFromSameBackend(t *testi
 }
 
 func TestSpawnWorkspaceWithAgentTreatsPendingMessageStateAsAmbiguous(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-pending", "runtime-pending", "coding-pending")
 	backend.submitInitialMessageFn = func(context.Context, InitialMessageRequest) (InitialMessageStatus, error) {
@@ -673,6 +690,7 @@ func TestSpawnWorkspaceWithAgentTreatsPendingMessageStateAsAmbiguous(t *testing.
 }
 
 func TestSpawnWorkspaceWithAgentKeepsUncertainRecoveryAmbiguous(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-recovery", "runtime-recovery", "coding-recovery")
 	backend.submitInitialMessageFn = func(context.Context, InitialMessageRequest) (InitialMessageStatus, error) {
@@ -698,6 +716,7 @@ func TestSpawnWorkspaceWithAgentKeepsUncertainRecoveryAmbiguous(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentReportsRuntimeExitBeforeHookSession(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-exit", "runtime-exit", "coding")
 	backend.listWorkspaceAgentSessionsFn = func(context.Context, string) ([]WorkspaceAgentSession, error) {
@@ -725,6 +744,7 @@ func TestSpawnWorkspaceWithAgentReportsRuntimeExitBeforeHookSession(t *testing.T
 // A terminal agent's input limits are checked once the target is known, before
 // a workspace is created or a message submitted.
 func TestSpawnWorkspaceWithAgentRefusesTerminalInputLimitsEarly(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	backend := successfulSpawnBackend("ws-1", "runtime-1", "session-1")
 	created, submitted := 0, 0
@@ -750,6 +770,7 @@ func TestSpawnWorkspaceWithAgentRefusesTerminalInputLimitsEarly(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentRejectsInvalidInputBeforeBackendCalls(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	backend := &fakeBackend{listLaunchTargetsFn: func(context.Context) ([]LaunchTarget, error) {
 		calls++
@@ -827,6 +848,7 @@ func prSpawnInput(message string) spawnWorkspaceWithAgentInput {
 }
 
 func TestNormalizeSpawnInitialMessage(t *testing.T) {
+	t.Parallel()
 	message, err := normalizeSpawnInitialMessage("first\r\nsecond")
 	require.NoError(t, err)
 	assert.Equal(t, "first\nsecond", message)
@@ -840,6 +862,7 @@ func TestNormalizeSpawnInitialMessage(t *testing.T) {
 }
 
 func TestSpawnWorkspaceWithAgentResolvesRouteOnlyItem(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := successfulSpawnBackend("ws-route", "runtime-route", "coding-route")

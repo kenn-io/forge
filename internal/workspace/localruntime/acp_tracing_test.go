@@ -84,6 +84,7 @@ func TestACPHostInitializeSpanJoinsTheTraceThatStartedTheHost(t *testing.T) {
 	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
 	if paths.SocketDir != "" {
 		require.NoError(t, os.MkdirAll(paths.SocketDir, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(paths.SocketDir) })
 	}
 	ctx, parent := otel.Tracer("test").Start(t.Context(), "test")
 	data, err := json.Marshal(acpHostConfig{

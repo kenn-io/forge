@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
@@ -115,7 +116,10 @@ func (s *Handler) finishQueuedWorkspaceDeletion(
 ) {
 	deleted := false
 	defer func() { s.finishWorkspaceDeleting(ws.ID, deleted) }()
-	err := s.runWorkspaceDeletion(ctx, ws.ID, setupDone, force, nil)
+	// A queued deletion has no confirmation that showed the workspace's
+	// commits, as the interactive one does.
+	opts := workspace.DeleteOptions{Force: force, KeepCommits: !force}
+	err := s.runWorkspaceDeletion(ctx, ws.ID, setupDone, opts, nil)
 	if err != nil {
 		s.persistWorkspaceDeletionFailure(ctx, ws.ID, err.Error())
 		slog.Warn("delete queued workspace", "workspace_id", ws.ID, "err", err)
@@ -126,7 +130,7 @@ func (s *Handler) finishQueuedWorkspaceDeletion(
 }
 
 func (s *Handler) runWorkspaceDeletion(
-	ctx context.Context, id string, setupDone <-chan struct{}, force bool,
+	ctx context.Context, id string, setupDone <-chan struct{}, opts workspace.DeleteOptions,
 	admit func(context.Context) error,
 ) error {
 	if s.runtime != nil {
@@ -136,12 +140,11 @@ func (s *Handler) runWorkspaceDeletion(
 	if err := waitForWorkspaceSetup(ctx, setupDone); err != nil {
 		return fmt.Errorf("wait for workspace setup: %w", err)
 	}
-	var stoppedT3 []stoppedT3CodeThread
-	dirty, err := s.workspaces.Delete(
-		ctx, id, force,
+	dirty, err := s.workspaces.DeleteWithOptions(
+		ctx, id, opts,
 		func(stopCtx context.Context) error {
 			// Refuse before anything is stopped or marked as deleting.
-			if !force {
+			if !opts.Force {
 				if err := s.requireT3CodeToStopThreads(stopCtx, id); err != nil {
 					return err
 				}
@@ -161,9 +164,8 @@ func (s *Handler) runWorkspaceDeletion(
 			if err := s.runtime.WaitLaunches(stopCtx, id); err != nil {
 				return err
 			}
-			var stopErr error
-			if stoppedT3, stopErr = s.stopWorkspaceT3CodeThreads(stopCtx, id, force); stopErr != nil {
-				return stopErr
+			if err := s.stopWorkspaceT3CodeThreads(stopCtx, id, opts.Force); err != nil {
+				return err
 			}
 			stored, err := s.workspaces.RuntimeSessionsForWorkspace(stopCtx, id)
 			if err != nil {
@@ -201,7 +203,7 @@ func (s *Handler) runWorkspaceDeletion(
 	if len(dirty) > 0 {
 		return &workspaceDirtyDeletionError{files: dirty}
 	}
-	s.moveT3CodeThreadsOffRemovedWorktrees(ctx, stoppedT3)
+	s.moveT3CodeThreadsOffRemovedWorktrees(ctx, id)
 	return nil
 }
 

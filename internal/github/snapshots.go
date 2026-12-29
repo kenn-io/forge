@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 func (s *Syncer) commitIssueParentSnapshot(
@@ -37,7 +39,8 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 	clearUnknownMergeableStateTime(mr)
 	mrID, revision, accepted, err := s.db.UpsertMergeRequestSnapshotWithLabelsAndEventMetadata(
-		ctx, mr, s.terminalLivenessComputer(ctx, repo, mr),
+		ctx, mr, func(stored *db.MergeRequest) { settleParentCI(repo, stored, mr) },
+		s.terminalLivenessComputer(ctx, repo, mr),
 	)
 	if err != nil || !accepted {
 		return mrID, revision, accepted, err
@@ -52,6 +55,36 @@ func (s *Syncer) CommitMergeRequestParentSnapshot(
 		s.onMergeRequestTerminal(ctx, mr.RepoID, mr.Number)
 	}
 	return mrID, revision, accepted, err
+}
+
+// settleParentCI sets the CI of the GitHub pull request mr, which is about to
+// replace stored. GitHub's pull request carries no CI, so on the same head the
+// write leaves the stored CI alone: what the caller read earlier may be replaced
+// by now. An open pull request that changed base or reopened may not pass until a
+// CI read applies the base's rules (see cistate.RulesUnread). The checks stay: they ran
+// on the same head. A pull request that closes first settles from them, because
+// rules bind only an open one. Other providers' CI does not depend on the base.
+func settleParentCI(repo RepoRef, stored, mr *db.MergeRequest) {
+	if repoPlatform(repo) != platform.KindGitHub {
+		return
+	}
+	if mr.PlatformHeadSHA != "" {
+		carryCIStateOnSameHead(mr, stored)
+	}
+	if mr.State != db.MergeRequestStateOpen {
+		if cistate.RulesUnread(stored) {
+			mr.CIStatus = cistate.StatusOf(mr.CIChecksJSON)
+		}
+		return
+	}
+	reopened := stored.State != db.MergeRequestStateOpen
+	if reopened || stored.BaseBranch != mr.BaseBranch || cistate.RulesUnread(stored) {
+		// A check that failed on this head stays failed under any rules.
+		if mr.CIStatus = cistate.StatusOf(mr.CIChecksJSON); mr.CIStatus != "failure" {
+			mr.CIStatus = "pending"
+		}
+		mr.CIObservedAt = nil
+	}
 }
 
 // commitIssueCommentsSnapshot binds the child snapshot to the parent issue ID

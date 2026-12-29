@@ -63,3 +63,6 @@ __pycache__/
 # Local Vercel project link and environment files written by `vercel link`
 .vercel
 .env*
+
+# Hegel property test failure databases
+.hegel/

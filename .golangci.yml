@@ -158,6 +158,9 @@ linters:
             enabled: true
           errtext:
             include-tests: false
+          enable: [packagesize]
+          packagesize:
+            max-lines: 100000
           # Schema CHECK constraints are an intentional SQLite invariant
           # (context/db-migrations.md). Historical migrations are immutable.
           disable: [sqlcheck]
@@ -192,6 +195,10 @@ linters:
           - forbidigo
         path: ^(cmd/|main\.go)
         text: use of `exec\.Command`
+      # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
+      - linters:
+          - errcheck
+        source: '(^|[\s;])<-[\w.]+(:|;|\s*$|\s\})'
       - linters:
           - forbidigo
         path-except: _test\.go
@@ -206,7 +213,7 @@ linters:
         text: Direct .* client construction belongs in internal/github or provider startup.
       - linters:
           - forbidigo
-        path: cmd/kenn-forge/provider_startup\.go
+        path: internal/cli/providerstartup/startup\.go
         text: Direct go-github client construction belongs in internal/github or provider startup.
       - linters:
           - forbidigo

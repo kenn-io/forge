@@ -66,13 +66,13 @@ func ValidateTarget(d Daemon) error {
 }
 
 // ValidateLocalTarget restricts a resolved local daemon to unix sockets or
-// loopback http(s) URLs.
+// HTTP(S) addresses on this machine.
 func ValidateLocalTarget(d Daemon) error {
 	if d.URL == "" {
 		return nil
 	}
-	if !isLocalDaemonAddress(d.URL) {
-		return fmt.Errorf("daemon %q: local daemon target must be unix or loopback http(s), got %q", d.ID, RedactURL(d.URL))
+	if localDaemonURL(d.URL, net.InterfaceAddrs) != d.URL {
+		return fmt.Errorf("daemon %q: target must be a unix socket or an http(s) address on this machine, got %q", d.ID, RedactURL(d.URL))
 	}
 	return nil
 }

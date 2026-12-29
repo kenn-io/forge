@@ -41,6 +41,7 @@ import type {
   NotificationBulkResponse as GeneratedNotificationBulkResponse,
   NotificationsResponse as GeneratedNotificationsResponse,
   OperationAvailability as GeneratedOperationAvailability,
+  PinnedFilter as GeneratedPinnedFilter,
   ProviderCapabilitiesResponse,
   PullRequests,
   RateLimitHostStatus as GeneratedRateLimitHostStatus,
@@ -198,6 +199,7 @@ export type AgentSettings = Agent;
 export type QuickAction = GeneratedQuickAction;
 export type ConfigRepo = ConfiguredRepoStatus;
 export type RepoPreset = GeneratedRepoPreset;
+export type PinnedFilter = GeneratedPinnedFilter;
 export type KataProjectRepoMapping = GeneratedKataProjectRepoMapping;
 export type WorkspaceKataMetadata = GeneratedWorkspaceKataMetadata;
 type SettingsResponse = GeneratedSettingsResponse;

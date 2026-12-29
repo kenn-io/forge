@@ -17,6 +17,7 @@ import (
 // A blob missing from the object store leaves its landing unproven without
 // affecting a later landing that reads other objects.
 func TestMissingBlobLeavesLaterLandingsProvable(t *testing.T) {
+	t.Parallel()
 	assertDamagedBlobLeavesLaterLandingProvable(t, func(path string) {
 		require.NoError(t, os.Remove(path))
 	})
@@ -25,6 +26,7 @@ func TestMissingBlobLeavesLaterLandingsProvable(t *testing.T) {
 // Git stops partway through a corrupt blob's content. The broken read leaves
 // its landing unproven without affecting a later landing.
 func TestCorruptBlobLeavesLaterLandingsProvable(t *testing.T) {
+	t.Parallel()
 	assertDamagedBlobLeavesLaterLandingProvable(t, func(path string) {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -52,7 +54,7 @@ func assertDamagedBlobLeavesLaterLandingProvable(t *testing.T, damage func(path 
 		return source, r.Head()
 	}
 	var first strings.Builder
-	for i := range 2000 {
+	for i := range 2000 { //nolint:kennlint // benchtest: the blob has to be large enough to break partway
 		fmt.Fprintf(&first, "line %d only in the first change\n", i)
 	}
 	firstSource, firstHead := squash("first", "a.txt", first.String())

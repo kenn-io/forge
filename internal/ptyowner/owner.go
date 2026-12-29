@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/ptysize"
+	"go.kenn.io/kit/pathenv"
 )
 
 const maxOutputReplay = 64 * 1024
@@ -45,6 +46,13 @@ type Options struct {
 	onExit func()
 }
 
+// subscriber is one attachment's queue of output chunks.
+type subscriber struct {
+	output chan []byte
+	// dropped is set before output closes because the queue was full.
+	dropped bool
+}
+
 type owner struct {
 	paths SessionPaths
 	state ownerState
@@ -53,9 +61,10 @@ type owner struct {
 
 	mu                      sync.Mutex
 	outputBuffer            boundedOutputBuffer
+	outputBytes             uint64
 	title                   string
 	titleParser             terminalTitleParser
-	subscribers             map[chan []byte]struct{}
+	subscribers             map[*subscriber]struct{}
 	outputClosed            bool
 	activeAttachments       int
 	activeAttachmentsAtExit bool
@@ -142,7 +151,7 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		paths:                  paths,
 		pty:                    p,
 		cmd:                    cmd,
-		subscribers:            make(map[chan []byte]struct{}),
+		subscribers:            make(map[*subscriber]struct{}),
 		exitCode:               -1,
 		done:                   make(chan struct{}),
 		processExited:          make(chan struct{}),
@@ -167,10 +176,8 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		removeSocketDir(paths)
 		return err
 	}
-	defer os.Remove(paths.Socket)
-	defer removeSocketDir(paths)
 	defer func() {
-		runErr = errors.Join(runErr, removeOwnerState(paths))
+		runErr = errors.Join(runErr, removeOwnerFiles(ctx, paths, listener))
 	}()
 
 	go func() {
@@ -217,6 +224,25 @@ func RunOwner(ctx context.Context, opts Options) (runErr error) {
 		<-o.done
 		return err
 	}
+}
+
+// removeOwnerFiles closes listener and removes the session's socket and state.
+// The next owner of the session uses the same paths, so this holds the lock
+// that starts it. Until then the owner still answers, and a start that already
+// holds the lock finds it running.
+func removeOwnerFiles(ctx context.Context, paths SessionPaths, listener net.Listener) error {
+	unlock, err := acquireStartLock(context.WithoutCancel(ctx), paths)
+	if err == nil {
+		defer unlock()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lock pty owner files: %w", err)
+	}
+	// A missing root holds no lock or state, but a short socket directory sits
+	// outside it.
+	_ = listener.Close()
+	_ = os.Remove(paths.Socket)
+	removeSocketDir(paths)
+	return removeOwnerState(paths)
 }
 
 func resizeOwnerPTY(p gopty.Pty, geometry ptysize.Geometry) error {
@@ -289,7 +315,7 @@ func (o *owner) handleConn(conn net.Conn) {
 		return
 	}
 	if first.Token != o.state.Token {
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseError, Error: "invalid pty owner token",
 		})
 		return
@@ -299,33 +325,43 @@ func (o *owner) handleConn(conn net.Conn) {
 	switch first.Type {
 	case RequestStatus:
 		status := o.snapshotStatus()
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseOK, OK: true, Output: status.Output,
 			Title: status.Title,
 		})
 	case RequestStop:
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 		go o.stop()
 	case RequestInput:
 		if len(first.Data) > maxOwnerInputSize {
-			_ = json.MarshalEncode(enc, Response{
+			sendResponse(conn, enc, Response{
 				Type: ResponseError, Error: "pty owner input frame too large",
 			})
 			return
 		}
 		_, _ = o.pty.Write(first.Data)
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 	case RequestResize:
 		if first.Cols > 0 && first.Rows > 0 {
 			_ = resizeOwnerPTY(o.pty, first.geometry())
 		}
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 	case RequestAttach:
 		o.handleAttach(conn, reader, enc, first.Request())
 	default:
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseError, Error: "unknown pty owner request",
 		})
+	}
+}
+
+// sendResponse sends resp, or closes conn so that the client does not wait for
+// it. The owner must not log the error: nothing reads its stderr once the daemon
+// that started it is gone, and writing to that broken pipe would kill the owner
+// and its terminal.
+func sendResponse(conn net.Conn, enc *jsontext.Encoder, resp Response) {
+	if err := json.MarshalEncode(enc, resp); err != nil {
+		_ = conn.Close()
 	}
 }
 
@@ -340,17 +376,20 @@ func (o *owner) handleAttach(
 	if first.Cols > 0 && first.Rows > 0 {
 		_ = resizeOwnerPTY(o.pty, first.geometry())
 	}
-	if err := json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true}); err != nil {
+	sub, offset, unsubscribe := o.subscribe()
+	defer unsubscribe()
+	if err := json.MarshalEncode(enc, Response{
+		Type: ResponseOK, OK: true, OutputOffset: &offset,
+	}); err != nil {
 		return
 	}
-	output, unsubscribe := o.subscribe()
-	defer unsubscribe()
 
 	writeDone := make(chan struct{})
 	var writeMu sync.Mutex
 	go func() {
 		defer close(writeDone)
-		for chunk := range output {
+		defer conn.Close()
+		for chunk := range sub.output {
 			writeMu.Lock()
 			err := json.MarshalEncode(enc, Response{
 				Type: ResponseOutput, OK: true, Output: chunk,
@@ -360,13 +399,24 @@ func (o *owner) handleAttach(
 				return
 			}
 		}
-		code := o.exitCodeAfterOutputClose()
+		if sub.dropped {
+			// The client logs this. The owner must not, as sendResponse explains.
+			writeMu.Lock()
+			sendResponse(conn, enc, Response{
+				Type:  ResponseError,
+				Error: fmt.Sprintf("output queue full: %d chunks queued", cap(sub.output)),
+			})
+			writeMu.Unlock()
+		}
+		code, exited := o.exitCodeAfterOutputClose()
+		if !exited {
+			return
+		}
 		writeMu.Lock()
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseExit, OK: true, ExitCode: &code,
 		})
 		writeMu.Unlock()
-		_ = conn.Close()
 	}()
 
 	for {
@@ -525,9 +575,9 @@ func (o *owner) closeSubscribers() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.outputClosed = true
-	for ch := range o.subscribers {
-		delete(o.subscribers, ch)
-		close(ch)
+	for sub := range o.subscribers {
+		delete(o.subscribers, sub)
+		close(sub.output)
 	}
 }
 
@@ -555,34 +605,38 @@ func (o *owner) broadcast(data []byte) {
 		o.title = title
 	}
 	_, _ = o.outputBuffer.Write(chunk)
-	for ch := range o.subscribers {
+	o.outputBytes += uint64(len(chunk))
+	for sub := range o.subscribers {
 		select {
-		case ch <- chunk:
+		case sub.output <- chunk:
 		default:
-			delete(o.subscribers, ch)
-			close(ch)
+			delete(o.subscribers, sub)
+			sub.dropped = true
+			close(sub.output)
 		}
 	}
 }
 
-func (o *owner) subscribe() (<-chan []byte, func()) {
-	ch := make(chan []byte, 64)
+func (o *owner) subscribe() (*subscriber, uint64, func()) {
+	sub := &subscriber{output: make(chan []byte, 64)}
 	o.mu.Lock()
-	if replay := o.outputBuffer.Bytes(); len(replay) > 0 {
-		ch <- replay
+	replay := o.outputBuffer.Bytes()
+	offset := o.outputBytes - uint64(len(replay))
+	if len(replay) > 0 {
+		sub.output <- replay
 	}
 	if o.exited || o.outputClosed {
-		close(ch)
+		close(sub.output)
 		o.mu.Unlock()
-		return ch, func() {}
+		return sub, offset, func() {}
 	}
-	o.subscribers[ch] = struct{}{}
+	o.subscribers[sub] = struct{}{}
 	o.mu.Unlock()
-	return ch, func() {
+	return sub, offset, func() {
 		o.mu.Lock()
-		if _, ok := o.subscribers[ch]; ok {
-			delete(o.subscribers, ch)
-			close(ch)
+		if _, ok := o.subscribers[sub]; ok {
+			delete(o.subscribers, sub)
+			close(sub.output)
 		}
 		o.mu.Unlock()
 	}
@@ -597,18 +651,14 @@ func (o *owner) snapshotStatus() Status {
 	}
 }
 
-func (o *owner) currentExitCode() int {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.exitCode
-}
-
-func (o *owner) exitCodeAfterOutputClose() int {
+func (o *owner) exitCodeAfterOutputClose() (int, bool) {
 	select {
 	case <-o.processExited:
+		return o.exitCode, true
 	case <-time.After(ownerExitCodeGracePeriod):
+		// A full subscriber queue closes the stream while the child runs.
+		return 0, false
 	}
-	return o.currentExitCode()
 }
 
 func resolveExecutable(name string) (string, error) {
@@ -619,7 +669,7 @@ func resolveExecutable(name string) (string, error) {
 		return name, nil
 	}
 	if !strings.ContainsRune(name, filepath.Separator) {
-		path, err := exec.LookPath(name)
+		path, err := pathenv.LookPath(name)
 		if err != nil {
 			return "", fmt.Errorf(
 				"resolve session command %q via PATH: %w",
@@ -806,7 +856,8 @@ func parseTerminalTitle(data []byte) (string, bool, int) {
 		payload := string(data[payloadStart:terminatorStart])
 		code, value, found := strings.Cut(payload, ";")
 		if found && (code == "0" || code == "1" || code == "2") {
-			title = strings.TrimSpace(value)
+			// Programs can send any bytes, but the status response is JSON.
+			title = strings.TrimSpace(strings.ToValidUTF8(value, "\uFFFD"))
 			ok = true
 		}
 		consumed = terminatorEnd

@@ -90,6 +90,15 @@ describe("PullItem CI cluster", () => {
     expect(time).not.toBeNull();
     expect(time?.getAttribute("aria-label")).toContain("Recent workspace activity");
   });
+  it.each([
+    { provider: "bitbucket", platform_host: "bitbucket.org", shown: "Cat Ruiz" },
+    { provider: "github", platform_host: "github.com", shown: "cruiz" },
+  ])("names a $provider author as $shown", ({ provider, platform_host, shown }) => {
+    renderItem(mkPR({ Author: "cruiz", AuthorDisplayName: "Cat Ruiz", repo: { provider, platform_host } }));
+
+    expect(screen.getByText(shown)).toBeTruthy();
+  });
+
   it("renders compact tokens for a mixed-state PR", () => {
     const checks = [
       {
@@ -133,6 +142,21 @@ describe("PullItem CI cluster", () => {
   it("hides cluster when PR has no CI", () => {
     renderItem(mkPR({}));
     expect(document.querySelector("[data-testid^='ci-token-']")).toBeNull();
+  });
+
+  it.each([
+    {
+      name: "every check passed",
+      checks: [{ name: "build", status: "completed", conclusion: "success" }],
+      passed: "1",
+      label: "CI: pending, 1 passed check",
+    },
+    { name: "no check reported", checks: [], passed: undefined, label: "CI: pending" },
+  ])("shows CI as pending when its status is pending and $name", ({ checks, passed, label }) => {
+    renderItem(mkPR({ CIStatus: "pending", CIChecksJSON: JSON.stringify(checks) }));
+    expect(document.querySelector("[data-testid='ci-token-pending']")?.textContent.trim()).toBe("");
+    expect(document.querySelector("[data-testid='ci-token-passed']")?.textContent.trim()).toBe(passed);
+    expect(document.body.textContent).toContain(label);
   });
 
   it("hides cluster when CIStatus is set but CIChecksJSON is empty", () => {

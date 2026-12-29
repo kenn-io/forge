@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Pull Request Workflow"
+description: "Guidance for pushing, opening a pull request, or changing pull request metadata, comments, or review threads."
+generated: { by: human:cpcloud, at: "2026-11-30T22:30:23Z" }
+---
+
 # Pull Request Workflow
 
 Use this document before pushing, opening a pull request, or changing pull
@@ -22,6 +29,10 @@ request metadata, comments, or review threads.
   publication or automatic PR/mainline container builds.
 - CI jobs use GitHub-hosted runners, including pull requests from forks,
   workflow validation, and scheduled Android builds. (`.github/workflows/`)
+- Merge queue jobs run on Namespace instead, because one job that waits for a
+  hosted runner can hold the queue past its time limit. Give each new job that
+  runs on `merge_group` the same `runs-on` expression. Pull request checks do
+  not test that path. (`.github/workflows/ci.yml::jobs.test_go`)
 - The `CI gate`, `Detect changed paths`, and `Sibling pins on main` jobs take
   seconds. They run on the Namespace profile `namespace-profile-linux-1cpu` so
   they do not wait in the GitHub-hosted queue. (`.github/workflows/ci-pr.yml::jobs.gate`)

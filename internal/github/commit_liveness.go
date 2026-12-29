@@ -120,8 +120,8 @@ func (s *Syncer) commitOrderAssigner(ctx context.Context, mrID int64) (commitOrd
 }
 
 // commitEventSHA returns the event's full commit SHA, or "" when neither
-// provider field contains one. PlatformExternalID covers Gitealike events,
-// whose Summary contains the commit message instead of the SHA.
+// provider field contains one. PlatformExternalID covers stored Gitealike
+// events whose Summary still contains the commit message instead of the SHA.
 func commitEventSHA(event db.MREvent) string {
 	candidates := []string{
 		strings.ToLower(event.PlatformExternalID),

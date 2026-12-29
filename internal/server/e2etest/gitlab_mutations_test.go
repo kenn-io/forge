@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,9 @@ func setupGitLabMutationServer(
 	now := time.Now().UTC().Truncate(time.Second)
 
 	recorder := &gitlabAPIRecorder{recorded: make(chan struct{}, 1)}
+	// Set only when the approval is accepted, so a resync after a rejected
+	// approval does not import one.
+	var approved atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		request := recorder.record(r)
 		w.Header().Set("Content-Type", "application/json")
@@ -146,8 +150,14 @@ func setupGitLabMutationServer(
 				"created_at": "2026-05-01T09:00:00Z",
 				"updated_at": "`+time.Now().UTC().Add(time.Minute).Format(time.RFC3339)+`"
 			}`)
+		case path == "/api/v4/projects/4242/merge_requests/7/approvals" && r.Method == http.MethodGet:
+			writeGitLabJSON(w, `{}`)
 		case path == "/api/v4/projects/4242/merge_requests/7/discussions" && r.Method == http.MethodGet:
-			writeGitLabJSON(w, `[{
+			approval := ""
+			if approved.Load() {
+				approval = `{"id":"approval","notes":[{"id":9101,"system":true,"body":"approved this merge request","author":{"username":"ada"},"created_at":"2026-06-01T11:00:00Z"}]},`
+			}
+			writeGitLabJSON(w, `[`+approval+`{
 				"id": "`+gitlabMutationThreadID+`",
 				"notes": [{
 					"id": 9100,
@@ -169,12 +179,21 @@ func setupGitLabMutationServer(
 				"author": {"username": "ada"},
 				"created_at": "2026-06-01T10:00:00Z"
 			}`)
+		case (path == "/api/v4/projects/4242/merge_requests/7/versions" ||
+			path == "/api/v4/projects/acme%2Fwidget/merge_requests/7/versions") &&
+			r.Method == http.MethodGet:
+			writeGitLabJSON(w, `[{
+				"head_commit_sha": "head-sha",
+				"base_commit_sha": "base-sha",
+				"start_commit_sha": "target-sha"
+			}]`)
 		case (path == "/api/v4/projects/4242/merge_requests/7/draft_notes" ||
 			path == "/api/v4/projects/acme%2Fwidget/merge_requests/7/draft_notes") &&
 			r.Method == http.MethodPost:
 			writeGitLabJSON(w, `{
 				"id": 55,
 				"note": "draft note",
+				"line_code": "abc_0_42",
 				"author": {"username": "ada"},
 				"created_at": "2026-06-01T10:00:00Z"
 			}`)
@@ -257,6 +276,7 @@ func setupGitLabMutationServer(
 				writeGitLabJSON(w, `{"message": "SHA does not match HEAD of source branch"}`)
 				return
 			}
+			approved.Store(true)
 			writeGitLabJSON(w, `{"approved": true, "updated_at": "2026-06-01T11:00:00Z"}`)
 		case path == "/api/v4/user" && r.Method == http.MethodGet:
 			writeGitLabJSON(w, `{"id": 1, "username": "ada"}`)
@@ -698,30 +718,26 @@ func TestGitLabMutationApprove(t *testing.T) {
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
 	require.NoError(err)
 	require.NotNil(mr)
-	events, err := database.ListMREvents(ctx, mr.ID)
-	require.NoError(err)
-	reviewSeen := false
-	for _, event := range events {
-		if event.EventType == "review" {
-			reviewSeen = true
-			assert.Equal("ada", event.Author)
-			assert.Equal("approved", event.Summary)
-		}
-	}
-	assert.True(reviewSeen, "approval event was not persisted before the response")
-	// The approval body lives in an upstream note; the background sync after
-	// approve brings it into local events.
+	// Sync imports both the approval system note and the comment.
 	assert.Eventually(func() bool {
 		events, err := database.ListMREvents(ctx, mr.ID)
 		if err != nil {
 			return false
 		}
+		reviews := 0
+		var commentSeen bool
 		for _, event := range events {
+			if event.EventType == "review" {
+				if event.Author != "ada" {
+					return false
+				}
+				reviews++
+			}
 			if event.EventType == "issue_comment" && event.Body == "ship it" {
-				return true
+				commentSeen = true
 			}
 		}
-		return false
+		return commentSeen && reviews == 1
 	}, 10*time.Second, 20*time.Millisecond, "approval comment was not synced into local events")
 }
 

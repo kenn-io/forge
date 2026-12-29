@@ -333,11 +333,36 @@ func parseRepoBrowserTreeRecord(record []byte) (RepoBrowserTreeEntry, bool) {
 	if fields[3] != "-" {
 		size, _ = strconv.ParseInt(fields[3], 10, 64)
 	}
-	return RepoBrowserTreeEntry{
+	entry := RepoBrowserTreeEntry{
 		Path: string(pathBytes),
 		Type: fields[1],
 		Size: size,
-	}, true
+	}
+	if !utf8.Valid(pathBytes) {
+		entry.Path = unavailableRepoBrowserPath(pathBytes)
+		entry.Type = repoBrowserUnavailableEntry
+	}
+	return entry, true
+}
+
+// repoBrowserUnavailableEntry is the type of any entry whose name JSON cannot carry.
+const repoBrowserUnavailableEntry = "unavailable"
+
+// unavailableRepoBrowserPath spells each byte that is not UTF-8 as NUL and \xNN.
+// Git paths never contain NUL and cleanRepoBrowserPath refuses it, so the result
+// is unique to its raw name and cannot open another file at any ref.
+func unavailableRepoBrowserPath(raw []byte) string {
+	var out strings.Builder
+	for len(raw) > 0 {
+		r, size := utf8.DecodeRune(raw)
+		if r == utf8.RuneError && size == 1 {
+			fmt.Fprintf(&out, "\x00\\x%02X", raw[0])
+		} else {
+			out.Write(raw[:size])
+		}
+		raw = raw[size:]
+	}
+	return out.String()
 }
 
 func SortRepoBrowserTree(entries []RepoBrowserTreeEntry) {
@@ -497,8 +522,14 @@ func (m *Manager) RepoBrowserLastChanged(
 	args := []string{
 		"log",
 		"-z",
+		// A user's log.follow applies when a batch has a single path.
+		"--no-follow",
 		"--max-count=" + strconv.Itoa(RepoBrowserLastChangedLogLimit),
 		"--format=" + repoBrowserLastChangedCommitFormat,
+		// Git omits a merge's paths by default. -c lists the ones that differ
+		// from every parent, which are the paths the merge itself changed.
+		"-c",
+		"--no-renames",
 		"--name-only",
 		"--end-of-options",
 		sha,
@@ -515,7 +546,7 @@ func (m *Manager) RepoBrowserLastChanged(
 	if err != nil {
 		return nil, err
 	}
-	// Paths the bounded log did not reach each need their own history walk.
+	// Paths the bounded log did not settle each need their own history walk.
 	// The walks are independent reads of the pinned commit, so run a few at
 	// once instead of one after another.
 	// Collect the misses before starting workers, which write to changed.
@@ -551,33 +582,34 @@ func (m *Manager) RepoBrowserLastChanged(
 // subprocess limiter to other work.
 const repoBrowserLastChangedFallbackConcurrency = 8
 
+// parseRepoBrowserLastChanged returns the first commit listed for each wanted
+// path. It leaves out a path whose first commit is a merge. A log of several
+// paths can reach a merge edit that a later merge dropped, so such a path needs
+// its own history walk.
 func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string]RepoBrowserCommit, error) {
 	changed := make(map[string]RepoBrowserCommit, len(wanted))
+	seen := make(map[string]bool, len(wanted))
 	var current RepoBrowserCommit
-	var haveCurrent bool
-	var nextTokenIsCommit bool
+	var isMerge bool
 	for part := range bytes.SplitSeq(out, []byte{0}) {
 		token := strings.TrimPrefix(string(part), "\n")
-		if token == "" {
-			nextTokenIsCommit = true
-			continue
-		}
-		if nextTokenIsCommit {
-			commit, err := parseRepoBrowserCommitLine(token)
+		if line, ok := strings.CutPrefix(token, repoBrowserLastChangedCommitMark); ok {
+			parents, line, _ := strings.Cut(line, "\x1f")
+			commit, err := parseRepoBrowserCommitLine(line)
 			if err != nil {
 				return nil, err
 			}
 			current = commit
-			haveCurrent = true
-			nextTokenIsCommit = false
+			isMerge = strings.Contains(parents, " ")
 			continue
 		}
-		if wanted[token] && haveCurrent {
-			if _, exists := changed[token]; !exists {
+		if wanted[token] && !seen[token] {
+			seen[token] = true
+			if !isMerge {
 				changed[token] = current
 			}
 		}
-		if len(changed) == len(wanted) {
+		if len(seen) == len(wanted) {
 			break
 		}
 	}
@@ -592,6 +624,7 @@ func (m *Manager) repoBrowserLastChangedForPath(
 ) (RepoBrowserCommit, bool, error) {
 	out, err := m.git(ctx, dir,
 		"log",
+		"--no-follow",
 		"--max-count=1",
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",
@@ -635,6 +668,9 @@ func (m *Manager) RepoBrowserFileHistory(
 	}
 	out, err := m.git(ctx, dir,
 		"log",
+		// log.follow would list commits from before a rename, which do not touch
+		// this path, and leave out merges that edited the file.
+		"--no-follow",
 		"--max-count="+strconv.Itoa(RepoBrowserHistoryLimit),
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",
@@ -748,9 +784,12 @@ func (m *Manager) ResolveRepoBrowserRef(
 }
 
 const (
-	repoBrowserCommitFormat            = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s"
-	repoBrowserCommitDetailFormat      = "%H%x00%an%x00%ae%x00%aI%x00%s%x00%b"
-	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserCommitFormat
+	repoBrowserCommitFormat       = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s"
+	repoBrowserCommitDetailFormat = "%H%x00%an%x00%ae%x00%aI%x00%s%x00%b"
+	// The mark tells a commit from a path in NUL-separated output, where Git
+	// separates the two differently for merges. No Git path starts with a slash.
+	repoBrowserLastChangedCommitMark   = "/"
+	repoBrowserLastChangedCommitFormat = "%x00" + repoBrowserLastChangedCommitMark + "%P%x1f" + repoBrowserCommitFormat
 )
 
 func parseRepoBrowserCommitLines(out []byte) ([]RepoBrowserCommit, error) {

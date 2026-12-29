@@ -1,8 +1,14 @@
 <script lang="ts">
   import { Effect } from "effect";
+  import { slug } from "github-slugger";
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
-  import { renderDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
+  import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
+  import {
+    renderDocsMarkdown,
+    renderHighlightedDocsMarkdown,
+    type DocsMarkdownOptions,
+  } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
 
@@ -45,7 +51,7 @@
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
-  let activeId: string | null = $state(null);
+  let selected: { element: HTMLElement; offset: number } | undefined;
   let ambiguous: { candidates: string[]; anchor?: string } | null = $state(null);
 
   let html = $derived(renderDocsMarkdown(source, options));
@@ -55,11 +61,29 @@
   // the container is live (see effect below).
   let headings: HeadingEntry[] = $derived(extractHeadings(html));
 
+  // The first paint colors only languages already loaded. Color the rest once
+  // theirs load, inside the `pre` elements on the page: replacing one would
+  // break `{@html}`, which tracks its first and last nodes.
+  $effect(() => {
+    void [html, source]; // a new fence language can leave the HTML the same
+    if (!container?.querySelector("pre > code")) return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.tryPromise(() => renderHighlightedDocsMarkdown(source, options)).pipe(
+          Effect.flatMap((rendered) => Effect.sync(() => colorCode(rendered))),
+        ),
+        { operation: "highlight document code", safeContext: { length: source.length }, onFailure: () => {} },
+      ),
+    );
+    return execution.interrupt;
+  });
+
   $effect(() => {
     void html;
-    if (!container) return;
-    activeId = headings[0]?.id ?? null;
-    onState?.({ headings, activeId });
+    const scroller = container?.parentElement;
+    if (!container || !scroller) return;
+    selected = undefined;
+    onState?.({ headings, activeId: headings[0]?.id ?? null });
     if (typeof IntersectionObserver === "undefined") return;
     const headingElements = container.querySelectorAll<HTMLHeadingElement>("h1,h2,h3,h4,h5,h6");
     const execution = untrack(() =>
@@ -68,10 +92,14 @@
           observeIntersections(
             headingElements,
             (entries) => {
+              // A selected heading near the end stays short of the top, so keep
+              // it highlighted until it moves on screen. Content that grows above
+              // it changes scrollTop without moving it.
+              if (selected && Math.abs(offsetIn(scroller, selected.element) - selected.offset) <= 1) return;
+              selected = undefined;
               for (const entry of entries) {
                 if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue;
-                activeId = entry.target.id;
-                onState?.({ headings, activeId });
+                onState?.({ headings, activeId: entry.target.id });
                 return;
               }
             },
@@ -99,9 +127,23 @@
     return execution.interrupt;
   });
 
+  function colorCode(rendered: string) {
+    if (!container) return;
+    const template = document.createElement("template");
+    template.innerHTML = rendered;
+    const colored = template.content.querySelectorAll("pre > code");
+    container.querySelectorAll("pre > code").forEach((code, index) => {
+      const from = colored[index]?.parentElement;
+      if (!from?.classList.contains("shiki")) return;
+      const block = code.parentElement!;
+      for (const { name, value } of from.attributes) block.setAttribute(name, value);
+      block.replaceChildren(...from.childNodes);
+    });
+  }
+
   function extractHeadings(rawHtml: string): HeadingEntry[] {
     const result: HeadingEntry[] = [];
-    const headingRe = /<h([1-6])\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/h[1-6]>/g;
+    const headingRe = /<h([1-6])\s(?:[^>]*\s)?id="([^"]+)"[^>]*>([\s\S]*?)<\/h[1-6]>/g;
     let match: RegExpExecArray | null;
     while ((match = headingRe.exec(rawHtml)) !== null) {
       const level = Number.parseInt(match[1]!, 10);
@@ -123,11 +165,26 @@
 
   function scrollHeadingIntoView(id: string) {
     if (!container) return;
-    const el = container.querySelector<HTMLElement>(`#${escapeCssIdent(id)}`);
+    // An ID written in HTML matches as written; link text such as
+    // "Getting Started" matches the ID generated for that heading.
+    const el =
+      container.querySelector<HTMLElement>(`#${escapeCssIdent(id)}`) ??
+      container.querySelector<HTMLElement>(`#${escapeCssIdent(slug(id) || id)}`);
     // Instant scroll — smooth scrolling stalls perceived response on
     // long documents and the heading is already visually targeted, so
     // there's nothing for the animation to communicate.
-    el?.scrollIntoView({ behavior: "auto", block: "start" });
+    if (!el) return;
+    el.scrollIntoView({ behavior: "auto", block: "start" });
+    const scroller = container.parentElement;
+    if (scroller && headings.some((heading) => heading.id === el.id)) {
+      // A hidden heading has no position to hold.
+      selected = el.checkVisibility?.() === false ? undefined : { element: el, offset: offsetIn(scroller, el) };
+      onState?.({ headings, activeId: el.id });
+    }
+  }
+
+  function offsetIn(scroller: Element, element: Element): number {
+    return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   }
 
   function escapeCssIdent(value: string): string {
@@ -158,7 +215,7 @@
         : { candidates: docLink.split("|") };
       return;
     }
-    if (docLink) {
+    if (docLink !== null) {
       event.preventDefault();
       onSelectDoc?.(docLink, linkAnchor);
       return;
@@ -180,7 +237,10 @@
     if (anchorLink) {
       event.preventDefault();
       const id = (anchor.getAttribute("href") ?? "").slice(1);
-      if (id) scrollHeadingIntoView(id);
+      if (!id) return;
+      const heading = decodeURIComponentSafe(id);
+      if (onSelectDoc) onSelectDoc(options.currentDocPath, heading);
+      else scrollHeadingIntoView(heading);
       return;
     }
   }
@@ -268,6 +328,21 @@
 
   .doc-markdown :global(li + li) {
     margin-top: 4px;
+  }
+
+  .doc-markdown :global(li input) {
+    margin: 0 7px 0 0;
+    vertical-align: -0.1em;
+  }
+
+  /* The checkbox of a task takes the place of its bullet. A numbered task keeps its number. */
+  .doc-markdown :global(ul > li:has(> input:first-child, > p:first-child > input:first-child)) {
+    list-style: none;
+  }
+
+  .doc-markdown :global(ul > li > input:first-child),
+  .doc-markdown :global(ul > li > p:first-child > input:first-child) {
+    margin-left: -20px;
   }
 
   .doc-markdown :global(a) {

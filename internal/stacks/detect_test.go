@@ -12,6 +12,7 @@ import (
 	realdb "go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 )
 
 const (
@@ -19,6 +20,8 @@ const (
 	prMerged         = realdb.MergeRequestStateMerged
 	testRepoCloneURL = "https://github.com/acme/widget.git"
 )
+
+var testRepo = realdb.Repo{Platform: "github", PlatformHost: "github.com", CloneURL: testRepoCloneURL}
 
 func makePR(id int64, number int, head, base string, state realdb.MergeRequestState) realdb.MergeRequest {
 	return realdb.MergeRequest{
@@ -46,7 +49,7 @@ func TestDetectChains_LinearStack(t *testing.T) {
 		makePR(3, 102, "feature/auth-ui", "feature/auth-retry", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Len(chains, 1)
 	assert.Len(chains[0], 3)
 	assert.Equal(100, chains[0][0].Number) // base
@@ -59,7 +62,7 @@ func TestDetectChains_SinglePRNotAStack(t *testing.T) {
 	prs := []realdb.MergeRequest{
 		makePR(1, 100, "feature/solo", "main", prOpen),
 	}
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Empty(chains)
 }
 
@@ -71,7 +74,7 @@ func TestDetectChains_ForkPicksLowestNumber(t *testing.T) {
 		makePR(3, 101, "feature/child-a", "feature/base", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Len(chains, 1)
 	assert.Len(chains[0], 2)
 	assert.Equal(100, chains[0][0].Number)
@@ -84,7 +87,7 @@ func TestDetectChains_CycleSkipped(t *testing.T) {
 		makePR(1, 100, "branch-a", "branch-b", prOpen),
 		makePR(2, 101, "branch-b", "branch-a", prOpen),
 	}
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Empty(chains)
 }
 
@@ -94,7 +97,7 @@ func TestDetectChains_PartialMerge(t *testing.T) {
 		makePR(1, 100, "feature/a", "main", prMerged),
 		makePR(2, 101, "feature/b", "feature/a", prOpen),
 	}
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Len(chains, 1)
 	assert.Len(chains[0], 2)
 }
@@ -110,7 +113,7 @@ func TestDetectChains_ForkDefaultBranchPRDoesNotHideRoot(t *testing.T) {
 		makePR(4, 752, "provider-jsonl-source-set", "provider-facade-core", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	require.Len(chains, 1)
 	assert.Equal([]int{748, 751, 752}, stackNumbers(chains[0]))
 }
@@ -125,7 +128,7 @@ func TestDetectChains_SameRepoSelfEdgeDoesNotHideRoot(t *testing.T) {
 		makePR(4, 752, "provider-jsonl-source-set", "provider-facade-core", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	require.Len(chains, 1)
 	assert.Equal([]int{748, 751, 752}, stackNumbers(chains[0]))
 }
@@ -140,7 +143,7 @@ func TestDetectChains_ForkBranchNameDoesNotShadowUpstreamStackBranch(t *testing.
 		makePRWithHeadRepo(3, 90, "feature/auth", "main", fork, prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	require.Len(chains, 1)
 	assert.Equal([]int{100, 101}, stackNumbers(chains[0]))
 }
@@ -154,7 +157,7 @@ func TestDetectChains_UnknownHeadRepoDoesNotShadowKnownUpstreamStackBranch(t *te
 		makePRWithHeadRepo(3, 90, "feature/auth", "main", "", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	require.Len(chains, 1)
 	assert.Equal([]int{100, 101}, stackNumbers(chains[0]))
 }
@@ -168,7 +171,7 @@ func TestDetectChains_UnknownHeadRepoDoesNotChainWithKnownUpstreamStackBranch(t 
 		makePRWithHeadRepo(3, 90, "feature/fork-ui", "feature/auth", "", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	require.Len(chains, 1)
 	assert.Equal([]int{100, 101}, stackNumbers(chains[0]))
 }
@@ -181,9 +184,70 @@ func TestDetectChains_NormalizesRepoCloneURLs(t *testing.T) {
 		makePRWithHeadRepo(2, 101, "feature/auth-ui", "feature/auth", "https://github.com/acme/widget", prOpen),
 	}
 
-	chains := DetectChains(prs, "https://github.com/acme/widget.git?ignored=true#fragment")
+	chains := DetectChains(prs, realdb.Repo{
+		Platform: "github", PlatformHost: "github.com",
+		CloneURL: "https://github.com/acme/widget.git?ignored=true#fragment",
+	})
 	require.Len(chains, 1)
 	assert.Equal([]int{100, 101}, stackNumbers(chains[0]))
+}
+
+func TestRunDetectionUsesProviderHeadIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, host, clone, parentHead string
+		kind                          platform.Kind
+		want                          int
+	}{
+		{name: "owner and name casing", parentHead: "https://github.com/Acme/Widget.git", want: 2},
+		{name: "missing git suffix", parentHead: "https://github.com/acme/widget", want: 2},
+		{name: "credentials", parentHead: "https://token@github.com/acme/widget.git", want: 2},
+		{name: "default port", parentHead: "https://github.com:443/acme/widget.git", want: 2},
+		{name: "ssh", parentHead: "git@github.com:acme/widget.git", want: 2},
+		{name: "older http address", parentHead: "http://github.com/acme/widget.git", want: 2},
+		{name: "server address differs from the configured host", kind: platform.KindGitea, host: "gitea.internal.example:3000", clone: "http://gitea.example:3000/acme/widget.git", parentHead: "http://gitea.example:3000/Acme/widget.git", want: 2},
+		{name: "data center address differs from the configured host", kind: platform.KindBitbucket, host: "bitbucket.internal.example:7990", clone: "https://code.example/scm/acme/widget.git", parentHead: "https://code.example/scm/ACME/widget.git", want: 2},
+		{name: "data center path prefix", kind: platform.KindBitbucket, host: "code.example", clone: "https://code.example/scm/acme/widget.git", parentHead: "https://code.example/acme/widget.git", want: 2},
+		{name: "data center fork behind another address", kind: platform.KindBitbucket, host: "bitbucket.internal.example:7990", clone: "https://code.example/scm/acme/widget.git", parentHead: "https://code.example/scm/~contributor/widget.git"},
+		{name: "unescaped accents in the path", kind: platform.KindGitea, host: "git.example.test", clone: "https://git.example.test/café/demo/widget.git", parentHead: "https://git.example.test/café/demo/widget.git", want: 2},
+		{name: "escaped accents in the path", kind: platform.KindGitea, host: "git.example.test", clone: "https://git.example.test/café/demo/widget.git", parentHead: "https://git.example.test/caf%C3%A9/demo/widget.git", want: 2},
+		{name: "another path without the accent", kind: platform.KindGitea, host: "git.example.test", clone: "https://git.example.test/café/demo/widget.git", parentHead: "https://git.example.test/cafe/demo/widget.git"},
+		{name: "another owner", parentHead: "https://github.com/contributor/widget.git"},
+		{name: "another port", parentHead: "https://github.com:8443/acme/widget.git"},
+		{name: "another host", parentHead: "https://github.example/acme/widget.git"},
+		{name: "malformed", parentHead: "https://github.com/%zz/widget.git"},
+		{name: "no repository path", parentHead: "https://github.com/widget.git"},
+		{name: "deleted head repository"},
+	} {
+		for _, parentState := range []realdb.MergeRequestState{prOpen, prMerged} {
+			t.Run(tc.name+"/"+string(parentState), func(t *testing.T) {
+				t.Parallel()
+				require := require.New(t)
+				d := openTestDB(t)
+				ctx := t.Context()
+				identity := realdb.GitHubRepoIdentity("", "acme", "widget")
+				clone := testRepoCloneURL
+				if tc.kind != "" {
+					identity.Platform, identity.PlatformHost, clone = string(tc.kind), tc.host, tc.clone
+				}
+				repoID, err := reposeed.Seed(ctx, d, identity)
+				require.NoError(err)
+				require.NoError(d.UpdateRepoProviderObservation(ctx, repoID, realdb.RepoProviderMetadata{CloneURL: clone}, nil, nil))
+				for _, pr := range []realdb.MergeRequest{
+					makePRWithHeadRepo(1, 1, "topic", "main", tc.parentHead, parentState),
+					makePRWithHeadRepo(2, 2, "detail", "topic", clone, prOpen),
+				} {
+					pr.RepoID, pr.PlatformID = repoID, pr.ID
+					_, err := d.UpsertMergeRequest(ctx, &pr)
+					require.NoError(err)
+				}
+				require.NoError(RunDetection(ctx, d, repoID))
+				_, members, err := d.GetStackForPRByRepoID(ctx, repoID, 2)
+				require.NoError(err)
+				assert.Len(t, members, tc.want)
+			})
+		}
+	}
 }
 
 func TestDetectChains_DuplicateHeadPrefersOpen(t *testing.T) {
@@ -196,7 +260,7 @@ func TestDetectChains_DuplicateHeadPrefersOpen(t *testing.T) {
 		makePR(3, 200, "feature/auth", "main", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Len(chains, 1)
 	assert.Len(chains[0], 2)
 	// Open PR #200 should be base, not merged #100.
@@ -214,7 +278,7 @@ func TestDetectChains_ForkPrefersOpenOverMerged(t *testing.T) {
 		makePR(3, 102, "feature/child-open", "feature/base", prOpen),
 	}
 
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	assert.Len(chains, 1)
 	assert.Len(chains[0], 2)
 	assert.Equal(100, chains[0][0].Number)
@@ -228,7 +292,7 @@ func TestDetectChains_FullyMergedNotAStack(t *testing.T) {
 		makePR(1, 100, "feature/a", "main", prMerged),
 		makePR(2, 101, "feature/b", "feature/a", prMerged),
 	}
-	chains := DetectChains(prs, testRepoCloneURL)
+	chains := DetectChains(prs, testRepo)
 	// Chain exists but all merged — RunDetection filters these out.
 	assert.Len(chains, 1)
 }
@@ -780,11 +844,13 @@ func TestLoadDetectionPRsMatchesFullHistory(t *testing.T) {
 			full, err := d.ListMergeRequests(ctx, realdb.ListMergeRequestsOpts{RepoID: repoID, State: "all"})
 			require.NoError(t, err)
 			full = slices.DeleteFunc(full, func(pr realdb.MergeRequest) bool { return pr.State != prOpen && pr.State != prMerged })
-			loaded, err := loadDetectionPRs(ctx, d, repoID, testRepoCloneURL, nil)
+			repo := testRepo
+			repo.ID = repoID
+			loaded, err := loadDetectionPRs(ctx, d, repo, nil)
 			require.NoError(t, err)
 			var chains [2][][]int
 			for i, rows := range [][]realdb.MergeRequest{full, loaded} {
-				for _, chain := range DetectChains(rows, testRepoCloneURL) {
+				for _, chain := range DetectChains(rows, testRepo) {
 					if hasOpenMember(chain) {
 						chains[i] = append(chains[i], stackNumbers(chain))
 					}
@@ -842,7 +908,9 @@ func TestLoadDetectionPRsIgnoresUnlinkedHistory(t *testing.T) {
 				_, err := d.UpsertMergeRequest(ctx, &pr)
 				require.NoError(t, err)
 				if slices.Contains(tc.checkAfter, i-len(tc.seeds)+1) {
-					loaded, err := loadDetectionPRs(ctx, d, repoID, testRepoCloneURL, nil)
+					repo := testRepo
+					repo.ID = repoID
+					loaded, err := loadDetectionPRs(ctx, d, repo, nil)
 					require.NoError(t, err)
 					assert.ElementsMatch(t, tc.want, stackNumbers(loaded))
 				}
@@ -927,7 +995,9 @@ func TestLoadDetectionPRsFetchesHeadGroupsOnce(t *testing.T) {
 				require.NoError(t, err)
 			}
 			reader := &countingDetectionPRReader{DB: d, headQueries: make(map[string]int)}
-			_, err = loadDetectionPRs(ctx, reader, repoID, testRepoCloneURL, nil)
+			repo := testRepo
+			repo.ID = repoID
+			_, err = loadDetectionPRs(ctx, reader, repo, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 1, reader.headQueries[tc.head])
 			if tc.maxQueries > 0 {

@@ -37,7 +37,9 @@ func newSemanticServer(t *testing.T, database *db.DB, indexer *semantic.Indexer)
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil,
 	)
 	t.Cleanup(syncer.Stop)
-	return servertest.New(t, database, syncer, nil, "/", nil, server.ServerOptions{SemanticSearch: indexer})
+	live := semantic.NewLive(t.Context(), indexer, false)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
+	return servertest.New(t, database, syncer, nil, "/", nil, server.ServerOptions{SemanticSearch: live})
 }
 
 func TestListsRankSyncedItemsByMeaningWhenSemanticIsSet(t *testing.T) {
@@ -65,7 +67,6 @@ func TestListsRankSyncedItemsByMeaningWhenSemanticIsSet(t *testing.T) {
 	require.NoError(t, err)
 	indexer, err := semantic.Open(ctx, filepath.Join(t.TempDir(), semantic.SidecarFile), encoder, database, time.Hour)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = indexer.Close() })
 	require.NoError(t, indexer.Refresh(ctx))
 
 	client := servertest.SetupTestClient(t, newSemanticServer(t, database, indexer)).HTTP
@@ -132,7 +133,6 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	require.NoError(t, err)
 	indexer, err := semantic.Open(ctx, filepath.Join(t.TempDir(), semantic.SidecarFile), encoder, database, time.Hour)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = indexer.Close() })
 	modelRuns.Store(true)
 	require.NoError(t, indexer.Refresh(ctx))
 	modelRuns.Store(false)
@@ -141,13 +141,17 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, nil, nil, time.Minute, nil, nil,
 	)
 	t.Cleanup(syncer.Stop)
+	live := semantic.NewLive(t.Context(), indexer, false)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
 	srv := servertest.New(t, database, syncer, nil, "/", nil, server.ServerOptions{
-		SemanticSearch: indexer,
+		SemanticSearch: live,
 		SearchByMeaning: &server.SearchByMeaningOptions{
 			Selection: server.SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},
 			// Zero bytes left to download also describes a same-size corrupt
 			// model, so it can't be what clears the repair offer.
-			Inspect: func(context.Context, bool) (embedlocal.Status, error) { return embedlocal.Status{}, nil },
+			Inspect: func(context.Context, server.SearchByMeaningSelection) (embedlocal.Status, error) {
+				return embedlocal.Status{}, nil
+			},
 		},
 	})
 	client := servertest.SetupTestClient(t, srv).HTTP
@@ -160,7 +164,7 @@ func TestSettingsStopsOfferingRepairOnceMeaningSearchWorksAgain(t *testing.T) {
 	failed, err := search()
 	require.Error(t, err)
 	require.Equal(t, http.StatusServiceUnavailable, failed.StatusCode)
-	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchOffReason)
+	assert.Contains(t, string(failed.Body), httpapi.SemanticSearchUnavailableReason)
 	status, err := client.GetSearchByMeaningWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, generated.SearchByMeaningStatusStateUnavailable, status.JSON200.State)

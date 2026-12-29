@@ -212,7 +212,7 @@ func MatchedRepoCount(
 	for _, repo := range tracked {
 		if !strings.EqualFold(spokeapi.RepoProvider(repo), provider) ||
 			!spokeapi.SamePlatformHost(repo.PlatformHost, host) ||
-			!strings.EqualFold(repo.Owner, raw.Owner) {
+			!ownerMatchesConfig(repo, raw) {
 			continue
 		}
 		if raw.HasNameGlob() {
@@ -235,8 +235,10 @@ func MatchedRepoCount(
 // stable provider id when present and host/owner/name otherwise. An
 // already-tracked repo takes the freshly resolved metadata so provider state
 // transitions (renames, archived flips) apply without a daemon restart.
-func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) {
+// Return only newly tracked repositories for sync priority.
+func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) []ghclient.RepoRef {
 	current := (*s.Syncer).TrackedRepos()
+	previousCount := len(current)
 	provenance := trackedRepoProvenance(current)
 	byRoute := make(map[string]int, len(current))
 	byIdentity := make(map[string]int, len(current))
@@ -255,22 +257,26 @@ func (s *Handlers) MergeTrackedRepos(add []ghclient.RepoRef) {
 		current = append(current, r)
 	}
 	(*s.Syncer).SetRepos(current)
+	return current[previousCount:]
 }
 
-// replaceGlobRepos removes repos that only match the refreshed
+// ReplaceGlobRepos removes repos that only match the refreshed
 // glob entry, preserves repos still matched by other config
-// entries, then adds the newly resolved matches.
+// entries, then returns only newly tracked matches.
 func (s *Handlers) ReplaceGlobRepos(
 	raw config.Repo,
 	expanded []ghclient.RepoRef,
 	configured []config.Repo,
-) {
+) []ghclient.RepoRef {
 	current := (*s.Syncer).TrackedRepos()
 	provenance := trackedRepoProvenance(current)
 	kept := make([]ghclient.RepoRef, 0, len(current))
 	byRoute := make(map[string]int, len(current)+len(expanded))
 	byIdentity := make(map[string]int, len(current)+len(expanded))
-	for _, repo := range current {
+	oldRoutes, oldIDs := make(map[string]int), make(map[string]int)
+	var added []ghclient.RepoRef
+	for i, repo := range current {
+		indexTrackedRepo(oldRoutes, oldIDs, repo, i)
 		if repoMatchesConfig(repo, raw) &&
 			!repoMatchesOtherConfig(repo, raw, configured) {
 			continue
@@ -291,10 +297,14 @@ func (s *Handlers) ReplaceGlobRepos(
 			indexTrackedRepo(byRoute, byIdentity, repo, i)
 			continue
 		}
+		if _, tracked := trackedRepoIndex(oldRoutes, oldIDs, repo); !tracked {
+			added = append(added, repo)
+		}
 		indexTrackedRepo(byRoute, byIdentity, repo, len(kept))
 		kept = append(kept, repo)
 	}
 	(*s.Syncer).SetRepos(kept)
+	return added
 }
 
 // removeConfigRepos keeps only tracked repos that match at
@@ -432,7 +442,7 @@ func repoMatchesConfig(
 	if repoConfiguredPathMatches(repo, raw) {
 		return true
 	}
-	if !strings.EqualFold(repo.Owner, raw.Owner) {
+	if !ownerMatchesConfig(repo, raw) {
 		return false
 	}
 	if raw.HasNameGlob() {
@@ -444,6 +454,15 @@ func repoMatchesConfig(
 	}
 	return strings.EqualFold(spokeapi.TrackedRepoPath(repo), ConfigRepoPath(raw)) ||
 		strings.EqualFold(repo.Name, raw.Name)
+}
+
+// ownerMatchesConfig gives a wildcard entry the scope that discovery listed for
+// it. An entry that names one repository keeps its exact owner.
+func ownerMatchesConfig(repo ghclient.RepoRef, raw config.Repo) bool {
+	if raw.HasNameGlob() {
+		return ghclient.GlobOwnerMatches(platform.Kind(raw.PlatformOrDefault()), raw.Owner, repo.Owner)
+	}
+	return strings.EqualFold(repo.Owner, raw.Owner)
 }
 
 // repoMatchesConfigProvenance reports whether raw is the exact entry the
@@ -681,6 +700,7 @@ func (s *Handlers) ObserveProviderSettingsRepositories(
 func SplitSettingsUpdate(
 	update spokeapi.UpdateSettingsRequest,
 ) (provider spokeapi.UpdateSettingsRequest, local spokeapi.UpdateSettingsRequest) {
+	provider.PinnedFilters = update.PinnedFilters
 	provider.Activity = update.Activity
 	provider.Detail = update.Detail
 	provider.Sync = update.Sync
@@ -701,7 +721,7 @@ func SplitSettingsUpdate(
 }
 
 func HasSettingsUpdate(update spokeapi.UpdateSettingsRequest) bool {
-	return update.AirplaneMode != nil || update.Activity != nil || update.Detail != nil ||
+	return update.AirplaneMode != nil || update.PinnedFilters != nil || update.Activity != nil || update.Detail != nil ||
 		update.Sync != nil || update.Notifications != nil ||
 		update.PullRequests != nil || update.Workspaces != nil ||
 		update.Issues != nil || update.Terminal != nil || update.ACP != nil ||
@@ -980,7 +1000,7 @@ func (s *Handlers) DeleteConfiguredRepo(
 		(*s.Cfg).Repos = prevRepos
 		s.CfgMu.Unlock()
 		s.ConfigReloadMu.Unlock()
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	s.removeConfigRepos((*s.Cfg).Repos)
 	s.ApplyWorkspaceConfigLocked()

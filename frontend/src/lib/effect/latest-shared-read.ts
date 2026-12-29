@@ -1,4 +1,4 @@
-import { Cache, Effect, Fiber, FiberHandle, SynchronizedRef } from "effect";
+import { Effect, Fiber, FiberHandle, Option, SynchronizedRef } from "effect";
 import type { Scope } from "effect/Scope";
 
 interface ActiveRead<A, E> {
@@ -6,8 +6,16 @@ interface ActiveRead<A, E> {
   readonly fiber: Fiber.Fiber<A, E>;
 }
 
+export interface LatestSharedReadOptions {
+  readonly fresh?: boolean;
+}
+
 export interface LatestSharedRead<A, E, RequestRequirements = never> {
-  readonly read: (key: string, request: Effect.Effect<A, E, RequestRequirements>) => Effect.Effect<A, E>;
+  readonly read: (
+    key: string,
+    request: Effect.Effect<A, E, RequestRequirements>,
+    options?: LatestSharedReadOptions,
+  ) => Effect.Effect<A, E>;
   readonly invalidate: (key: string) => Effect.Effect<void>;
   readonly clear: Effect.Effect<void>;
 }
@@ -18,52 +26,35 @@ export function makeLatestSharedRead<A, E, RequestRequirements = never>(): Effec
   RequestRequirements | Scope
 > {
   return Effect.gen(function* () {
+    const context = yield* Effect.context<RequestRequirements>();
     const handle = yield* FiberHandle.make<A, E>();
     const active = yield* SynchronizedRef.make<ActiveRead<A, E> | undefined>(undefined);
-    const pending = new Map<string, Effect.Effect<A, E, RequestRequirements>>();
-    const cache = yield* Cache.make({
-      capacity: 64,
-      timeToLive: "0 millis",
-      lookup: (key: string) =>
-        Effect.suspend(() => {
-          const request = pending.get(key);
-          if (request === undefined) return Effect.die(new Error(`missing shared read for ${key}`));
-          return request;
-        }),
-    });
     const read = Effect.fn("LatestSharedRead.read")(function* (
       key: string,
       request: Effect.Effect<A, E, RequestRequirements>,
+      options?: LatestSharedReadOptions,
     ) {
-      const fiber = yield* SynchronizedRef.modifyEffect(active, (current) => {
-        if (current?.key === key) {
-          return Effect.succeed<readonly [Fiber.Fiber<A, E>, ActiveRead<A, E> | undefined]>([current.fiber, current]);
-        }
-        return Effect.sync(() => pending.set(key, request)).pipe(
-          Effect.andThen(
-            FiberHandle.run(
-              handle,
-              Cache.get(cache, key).pipe(Effect.ensuring(Effect.sync(() => pending.delete(key)))),
-            ),
-          ),
-          Effect.map((nextFiber): readonly [Fiber.Fiber<A, E>, ActiveRead<A, E> | undefined] => [
-            nextFiber,
-            { key, fiber: nextFiber },
-          ]),
-        );
-      });
-      return yield* Fiber.join(fiber).pipe(
-        Effect.ensuring(SynchronizedRef.update(active, (current) => (current?.fiber === fiber ? undefined : current))),
+      const fiber = yield* SynchronizedRef.modifyEffect(active, (current) =>
+        Effect.gen(function* () {
+          if (!options?.fresh && current?.key === key) {
+            const running = yield* FiberHandle.get(handle);
+            if (Option.isSome(running) && running.value === current.fiber) {
+              return [current.fiber, current] as const;
+            }
+          }
+          const nextFiber = yield* FiberHandle.run(handle, Effect.provideContext(request, context));
+          return [nextFiber, { key, fiber: nextFiber }] as const;
+        }),
       );
+      return yield* Fiber.join(fiber);
     });
     return {
       read,
-      invalidate: (key: string) => Cache.invalidate(cache, key),
-      clear: FiberHandle.clear(handle).pipe(
-        Effect.andThen(Cache.invalidateAll(cache)),
-        Effect.andThen(SynchronizedRef.set(active, undefined)),
-        Effect.andThen(Effect.sync(() => pending.clear())),
-      ),
+      invalidate: (key: string) =>
+        SynchronizedRef.updateEffect(active, (current) =>
+          current?.key === key ? FiberHandle.clear(handle).pipe(Effect.as(undefined)) : Effect.succeed(current),
+        ),
+      clear: SynchronizedRef.updateEffect(active, () => FiberHandle.clear(handle).pipe(Effect.as(undefined))),
     };
   });
 }

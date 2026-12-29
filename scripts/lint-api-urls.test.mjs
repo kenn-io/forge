@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
-import { mkdtemp } from "node:fs/promises";
+import { after, test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
 
 import { lintApiUrls } from "./lint-api-urls.mjs";
 
@@ -13,8 +13,13 @@ async function write(root, file, content) {
   return fullPath;
 }
 
+const roots = [];
+after(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
 async function makeRoot() {
-  return mkdtemp("/tmp/kenn-forge-api-lint-");
+  const root = await mkdtemp("/tmp/kenn-forge-api-lint-");
+  roots.push(root);
+  return root;
 }
 
 test("flags hardcoded production /api/v1 endpoint calls", async () => {

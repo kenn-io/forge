@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Server Runtime"
+description: "Guidance for daemon startup, locks, discovery, Host/CSRF boundaries, SSE replay, OpenTelemetry tracing, activity relay, and execution workers."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:47:06Z" }
+---
+
 # Server Runtime
 
 Use this document for daemon startup, locks, discovery, Host/CSRF boundaries,
@@ -17,7 +24,7 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
 - Hub readiness does not wait for repo discovery (runs in background under
   `configReloadMu`). Provider host failures never take down the local UI:
   transient failures recover in place under `configReloadMu` via copy-on-write
-  per-host state (`providerHostRecovery`); auth/config-wiring failures stay
+  per-host state (`providerstartup.HostRecovery`); auth/config-wiring failures stay
   down until restart, reporting `provider_unavailable` (not
   `unsupported_capability`).
 - **Locks & discovery (`daemon_lifecycle.go`, `runtimelock`):**
@@ -92,4 +99,5 @@ Federation peers live in [`fleet-architecture.md`](./fleet-architecture.md).
 - `sync_status`, `config.changed`, and `hub_connection_changed` replay latest
   value to new subscribers. `Broadcast` coalesces `data_changed` bursts per
   `DataChangedInterval` (unioning repository identities; unscoped stays
-  unscoped); `BroadcastBuild` never coalesces.
+  unscoped); an `ItemChange` (a relayed pull request or issue change, not checks) is sent
+  at once, and spokes forward it at once; `BroadcastBuild` never coalesces.

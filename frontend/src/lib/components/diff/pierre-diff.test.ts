@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { DiffFile } from "../../api/types.js";
 import {
   diffFileWithPatch,
+  estimatedDiffHeight,
   parsePierreFileDiff,
   parsePierreFileDiffWithContents,
   patchPath,
@@ -321,6 +322,32 @@ describe("Pierre diff parsing", () => {
     expect(full?.isPartial).toBe(false);
   });
 
+  it.each([
+    { name: "patch only", enableDemandContextExpansion: false },
+    { name: "sparse context", enableDemandContextExpansion: true },
+  ])("keeps one row per line when a line ending changes ($name)", ({ enableDemandContextExpansion }) => {
+    const file = makeFile("src/foo.ts", "-fixed\r\n+fixed");
+    file.patch = file.patch.replace(" line 1\n", " line 1\r\n");
+    file.hunks[0]!.lines = [
+      { type: "context", content: "line 1\r", old_num: 1, new_num: 1 },
+      { type: "delete", content: "fixed\r", old_num: 2 },
+      { type: "add", content: "fixed", new_num: 2 },
+    ];
+
+    const parsed = parsePierreFileDiff(file, { enableDemandContextExpansion });
+
+    expect(parsed?.deletionLines).toEqual(["line 1\r\n", "fixed\r\n"]);
+    expect(parsed?.additionLines).toEqual(["line 1\r\n", "fixed\n"]);
+    expect(parsed?.unifiedLineCount).toBe(3);
+  });
+
+  it("reads Git's octal path escapes", () => {
+    const file = makeFile("src/a\u2028b.ts", "-old line\n+new line");
+    file.patch = file.patch.replace(/([ab])\/src\/a\u2028b\.ts/g, '"$1/src/a\\342\\200\\250b.ts"');
+
+    expect(parsePierreFileDiff(file)?.name).toBe("src/a\u2028b.ts");
+  });
+
   it("falls back to patch-only parsing for huge sparse line ranges", () => {
     const parsed = parsePierreFileDiff(makeLargeLineFile(), {
       enableDemandContextExpansion: true,
@@ -588,5 +615,42 @@ new file mode 100644
     expect(parsed).toBeDefined();
     expect(parsed?.deletionLines).toContain("-- body deletion\n");
     expect(parsed?.additionLines).toContain("++ body addition\n");
+  });
+});
+
+describe("estimatedDiffHeight", () => {
+  type Hunk = DiffFile["hunks"][number];
+
+  function hunk(newStart: number, newCount: number, types: Array<"context" | "add" | "delete">): Hunk {
+    return {
+      old_start: newStart,
+      old_count: newCount,
+      new_start: newStart,
+      new_count: newCount,
+      lines: types.map((type) => ({ type, content: type })),
+    };
+  }
+
+  function withHunks(hunks: Hunk[]): DiffFile {
+    return { ...makeFile("src/a.ts", "+x"), hunks };
+  }
+
+  it("reserves a row per drawn line and hunk separator, and nothing without hunks", () => {
+    // Every line counts in unified view; split view counts the longer side of each change.
+    const mixed = withHunks([hunk(1, 4, ["context", "delete", "delete", "add", "context", "add"])]);
+    expect(estimatedDiffHeight(mixed, "unified")).toBe(8 + 6 * 20 + 8);
+    expect(estimatedDiffHeight(mixed, "split")).toBe(8 + 5 * 20 + 8);
+
+    // Rows marking a missing final newline count too.
+    const changed = hunk(1, 1, ["delete", "add"]);
+    changed.lines = changed.lines.map((line) => ({ ...line, no_newline: true }));
+    expect(estimatedDiffHeight(withHunks([changed]), "unified")).toBe(8 + 4 * 20 + 8);
+    expect(estimatedDiffHeight(withHunks([changed]), "split")).toBe(8 + 2 * 20 + 8);
+
+    // Each hunk that hides lines gets a separator before it.
+    const gapped = withHunks([hunk(10, 1, ["context"]), hunk(11, 1, ["context"]), hunk(30, 1, ["context"])]);
+    expect(estimatedDiffHeight(gapped, "unified")).toBe(8 + 40 + 3 * 20 + 48 + 8);
+
+    expect(estimatedDiffHeight(withHunks([]), "unified")).toBe(0);
   });
 });

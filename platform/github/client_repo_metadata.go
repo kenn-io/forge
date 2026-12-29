@@ -6,9 +6,15 @@ import (
 	gh "github.com/google/go-github/v93/github"
 )
 
+func (c *Client) GetLatestRelease(ctx context.Context, owner, repo string) (*gh.RepositoryRelease, error) {
+	release, resp, err := c.gh.Repositories.GetLatestRelease(ctx, owner, repo)
+	c.trackRate(resp)
+	return release, err
+}
+
 func (c *Client) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	if perPage < 1 {
 		perPage = 1
 	}
@@ -17,9 +23,10 @@ func (c *Client) ListReleases(
 	})
 	c.trackRate(resp)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return releases, nil
+	// A full page replayed from the HTTP cache can lack a next link.
+	return releases, resp.NextPage > 0 || len(releases) >= perPage, nil
 }
 
 func (c *Client) ListTags(

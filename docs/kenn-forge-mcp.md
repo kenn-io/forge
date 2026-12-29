@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Kenn Forge MCP"
+description: "Forge can expose cached maintainer workflows to local MCP clients from the running daemon."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T10:20:14Z" }
+---
+
 # Kenn Forge MCP
 
 Forge can expose cached maintainer workflows to local MCP clients from the
@@ -94,11 +101,17 @@ kenn-forge mcp serve
 ```
 
 `kenn-forge mcp serve` relays newline-delimited JSON-RPC over stdin and stdout
-to the running Forge daemon's `/mcp` endpoint. It discovers the active listener
-and reads `auth_token` from disk automatically (without starting a daemon,
-opening SQLite, or binding a port), and re-discovers after daemon restarts or
-token rotation. Pass `--config` to target another Forge config file or
-`--timeout` to adjust the per-request timeout:
+to the selected Forge daemon's `/mcp` endpoint. It uses the
+[saved remote](configuration.md#remote-client), including its certificate and
+credential provider, or you can pass `--server https://forge.example.test`
+and set `KENN_FORGE_TOKEN`. All tool calls run on the selected daemon with
+the permissions of that credential. File paths refer to the remote host.
+
+Without a remote, or with `--local`, the relay discovers the active local
+listener and reads `auth_token` from disk. It repeats discovery after a
+daemon restart or token rotation. Neither mode starts a daemon, opens
+SQLite, or binds a port. Pass `--config` to select another Forge config
+file or `--timeout` to adjust the per-request timeout.
 
 ```json
 {
@@ -212,16 +225,51 @@ SQLite directly over stdio. That standalone server is removed. MCP is served by
 the running daemon over HTTP, and stdio clients should run
 `kenn-forge mcp serve` to relay to that daemon.
 
+## Give an agent read-only access
+
+Some agents should read pull requests and issues but not start other agents,
+send them messages, or edit worklists. Give those agents the token in
+`mcp_read_token`, next to `auth_token` in Forge's data directory, instead of the
+daemon token. Forge creates it at startup and accepts it as a bearer token
+everywhere it serves `/mcp`. The token grants nothing else, such as access to the
+HTTP API or the web UI.
+
+An agent with this token gets these tools:
+
+- `kenn_forge_list_repos`
+- `kenn_forge_list_activity`
+- `kenn_forge_search_items`
+- `kenn_forge_find_review_candidates`
+- `kenn_forge_list_pull_contexts`
+- `kenn_forge_get_item_context`
+- `kenn_forge_get_item_diff`, for the changed files and line counts. It cannot
+  use `emit_diff_file`, which writes a file on the daemon host.
+- `kenn_forge_get_stack_context`
+
+The agent can read every repository that Forge tracks, including which
+workspaces and agents are working on an item. To answer a read, Forge may update
+its own cache, as it does when you open a pull request in the web UI. For
+example, a diff summary can fetch commits of a tracked repository.
+
+Turn on `[api].require_auth` when you rely on this. Without it, an agent on the
+same machine can leave out the token and get every tool, and anyone who can
+reach the main port can use the HTTP API. An agent that runs as the same user
+as Forge can also read the daemon token itself.
+
+To replace the token, delete `mcp_read_token` and restart Forge.
+
 ## Review workflow
 
-Start by calling `kenn_forge_list_repos` to discover provider-aware repository
-filters, stable repository keys, and sync freshness. Each repository has a
-`platform_repo_id`, or a `bitbucket_repository_uuid` for Bitbucket Cloud. Copy
-the returned key into later repository and item references so they keep
-resolving after a rename. A reference with only provider, owner, and name
-resolves to the repository that currently holds that route. `platform_host`
-defaults to the provider's public host; pass it for self-hosted instances and
-Bitbucket Data Center.
+Use `kenn_forge_list_repos` to check sync freshness. For repository filters and
+item reads, `owner` and `name` suffice when exactly one listed repository
+matches. If several match, Forge returns candidates. Select one by specifying
+`provider` and `platform_host`. With an explicit provider, the host defaults
+to its public host. Supply the host for self-hosted instances and Bitbucket
+Data Center.
+
+Reuse the returned provider, host and repository key in later calls so they
+keep resolving after a rename. The key is `platform_repo_id` or, for Bitbucket
+Cloud, `bitbucket_repository_uuid`.
 
 For review triage:
 
@@ -237,7 +285,18 @@ activity, use `kenn_forge_search_items`. Candidate output defaults to 25 items
 and never exceeds 100. With `semantic: true`, it ranks items by how closely
 their titles, descriptions, and comments match the query instead of matching
 its text; this requires [semantic search](configuration.md#semantic-search)
-to be configured.
+to be on. If it's off or can't start, the tool
+returns keyword results with a `keyword_results` hint that says why. `kenn_forge_search_items`,
+`kenn_forge_find_review_candidates`, `kenn_forge_list_pull_contexts`, and
+`kenn_forge_get_item_context` include each item's linked workspace and its
+reported `agent_state` when a live agent session has reported one.
+
+`kenn_forge_get_item_context` also returns the opaque `platform_external_id`
+when available (scope it to provider, host, repository, and item type). For
+pull requests, pass `include_review_evidence: true` to include cached review
+threads in `review_evidence` (`read_supported`, `incomplete`, and each thread's
+`id`, `diff_head_sha`, `resolved` state, and `revision` relative to the cached
+head: `current`, `stale`, or `unknown`).
 
 `kenn_forge_list_pull_contexts` keeps aggregate CI status and omits completed
 `success`, `neutral`, and `skipped` checks by default. To see every check, pass
@@ -252,8 +311,11 @@ also reports `merge_queue_target` when merging the pull request would add it to
 a queue. These tools return the queue state Forge last synced and never add to
 or remove from a queue.
 
-Diff files produced by `kenn_forge_get_item_diff` are temporary files on the
-daemon host. Forge keeps the most recently requested files within the
+`kenn_forge_get_item_diff` returns `diff_head_sha`, `diff_base_sha`, and
+`merge_base_sha` from the same cached snapshot used for the summary or exported
+patch. Diff files produced when `emit_diff_file: true` is set include a
+`diff_file.sha256` checksum and are stored as temporary files on the daemon
+host. Forge keeps the most recently requested files within the
 `[mcp].diff_cache_mb` limit, which defaults to 128 MiB, and may delete older
 files before daemon shutdown.
 
@@ -280,11 +342,42 @@ If prompt submission or hook observation times out after the response includes
 a workspace ID and runtime session key, call the same tool with `resume` instead
 of `source`. Pass those two IDs along with the same `agent_target` and
 normalized `initial_message`. Resume targets the existing runtime and does not
-launch a second agent.
+launch a second agent. It cannot take a `dispatch_id`. After a call that had one,
+read [Recover a lost response](#recover-a-lost-response) first.
 
-To inspect live agent runtimes and fresh coding sessions, call
-`kenn_forge_list_workspace_agent_sessions`. A runtime with `hook_observed=false`
-has launched but has not reported its first hook.
+Call `kenn_forge_list_workspace_agent_sessions` with `workspace_id` to inspect
+one workspace's live runtimes and coding sessions. A runtime with
+`hook_observed=false` has launched but has not reported its first hook.
+
+Pass `{"all_workspaces":true}` instead to list local workspaces without opening
+chats, launching agents or contacting providers. Each entry in `workspaces`
+groups `agents` by `workspace_id`. Use `runtime_session_key` to identify an agent.
+`target_key` and `protocol` name its launch target. `status` is:
+
+- `starting` or `running` for a live agent. A T3 Code thread always reads
+  `running`, even if T3 Code has exited.
+- `parked` for an agent that stopped while idle or exited unexpectedly, or for a
+  saved chat that Forge hasn’t opened since the daemon started. An unopened chat
+  may still be running; read its workspace with `workspace_id` to check.
+- `error` for a saved agent that is unavailable.
+
+After a crash, the chat keeps its messages and shows why the agent exited when
+you open it in Forge, even under supervision. The chat HTTP API reports it only
+as `exited`.
+
+A chat that follows an agent running outside Forge can read `parked` while that
+agent is busy. Its `target_key` names the target Forge would use to take it over.
+
+`agent`, `state` and `updated_at` describe its last matching report, which may
+predate the read time in `observed_at`. A missing `state` means that no matching
+report remains, not that the agent never reported. If the workspace has
+`incomplete=true`, some reports could not be read or it has no recorded worktree
+path. In either case, do not assume the agent is idle.
+
+Outside Forge ACP sessions, `kenn_forge_list_workspace_targets` also accepts a
+repository-qualified pull request or issue in `item` instead of `workspace_id`
+to find visible local workspaces linked by `owner`, `branch` (associated pull
+request), or `tracked` link.
 
 To send another instruction after the initial handoff, call
 `kenn_forge_send_agent_message` with the persisted workspace ID, the live
@@ -292,6 +385,48 @@ runtime session key, and the message. The tool submits the prompt to that
 running agent through the same runtime input path as the initial message. It
 does not launch a runtime, resume a handoff, or wait for later agent activity.
 Historical sessions and arbitrary terminal bytes are not available through MCP.
+
+### Recover a lost response
+
+Repeating a source call without an ID starts another agent, so save a fresh
+lowercase UUID first and pass it as `dispatch_id` with `source`. After a lost or
+unclear reply, repeat the identical call with the same ID on the same node. It
+either returns the record or performs the one launch, even after a daemon restart
+or after the workspace is removed. You can also look the ID up by passing only it
+to `kenn_forge_list_workspace_agent_sessions`:
+
+```json
+{"dispatch_id":"e1685351-ee01-4c45-b377-77afd3c772b4"}
+```
+
+`dispatch` then holds the handoff output as last recorded, including `stage` and
+the workspace and runtime IDs. `outcome` is one of:
+
+- `complete` when Forge observed the coding session
+- `failed` with the `failure`. If `ambiguous` is true, the failed step may still
+  have taken effect
+- `unconfirmed` when the handoff is still running or Forge stopped partway. The
+  agent may already have the prompt
+
+The record does not show whether the agent is still live. Pass the recorded
+workspace ID as `workspace_id` to check.
+
+Use a new ID only when no reply was lost and the reply itself rejected the call:
+its error is not ambiguous and has no workspace ID. These errors are not such a
+rejection:
+
+- `dispatchNotFound`: this node has no record yet. The first call may still be
+  about to launch, so repeat it with the same ID.
+- `dispatchSourceUnresolved`: the repository route no longer resolves, but the ID
+  has a record. Look it up.
+- `dispatchUnavailable`: Forge could not read or write the record.
+- `dispatchConflict`: the ID belongs to a call with a different source, target or
+  message. A different `timeout` does not conflict.
+
+Do not use `resume` if the record is `unconfirmed`, is `ambiguous`, or has reached
+`message_delivered`, because the agent may already have the prompt and Forge stops
+detecting duplicates when the daemon restarts. Check the live sessions instead.
+Forge stores a digest of the request, not the prompt.
 
 ## Build worklists
 

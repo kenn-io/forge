@@ -155,7 +155,8 @@ func TestJSONMatchesRealGH(t *testing.T) {
 						PlatformBaseSHA:  pr.GetBase().GetSHA(),
 						HeadRepoCloneURL: pr.GetHead().GetRepo().GetCloneURL(),
 						Additions:        pr.GetAdditions(), Deletions: pr.GetDeletions(),
-						FilesChanged: pr.ChangedFiles, MergeCommitSHA: pr.GetMergeCommitSHA(),
+						DiffSizeHistory: []db.PRDiffSizePoint{{HeadSHA: pr.GetHead().GetSHA()}},
+						FilesChanged:    pr.ChangedFiles, MergeCommitSHA: pr.GetMergeCommitSHA(),
 						CreatedAt: pr.GetCreatedAt().Time, UpdatedAt: pr.GetUpdatedAt().Time,
 					}
 					if pr.ClosedAt != nil {
@@ -276,6 +277,7 @@ func TestEncodeRejectsIncompleteOrInconsistentFields(t *testing.T) {
 		State: db.MergeRequestStateOpen, HeadBranch: "topic", BaseBranch: "main",
 		PlatformHeadSHA: "head1", PlatformBaseSHA: "base1",
 		HeadRepoCloneURL: "https://github.com/acme/widget.git",
+		DiffSizeHistory:  []db.PRDiffSizePoint{{HeadSHA: "head1"}},
 		CreatedAt:        now, UpdatedAt: now,
 	}
 

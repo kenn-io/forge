@@ -1,5 +1,7 @@
 import { visitSetting } from "../visit-setting.js";
 
+import { repositoryKeyFromWire, sameRepositoryKey } from "../../api/repository-key.js";
+import type { Issue, PullRequest } from "../../api/types.js";
 import type { RoutedItemRef } from "../../routes.js";
 
 import type { RecentsState } from "./types.js";
@@ -42,7 +44,9 @@ function safeSet(value: RecentsState): void {
   recents.set(value);
 }
 
-function isPersistedItem(value: unknown): value is { kind: unknown; ref: unknown; lastSelectedAt: unknown } {
+function isPersistedItem(
+  value: unknown,
+): value is { kind: unknown; ref: unknown; lastSelectedAt: unknown; title?: unknown; state?: unknown } {
   return typeof value === "object" && value !== null;
 }
 
@@ -79,13 +83,22 @@ function normalizeItems(rawItems: unknown[]): RecentItem[] {
     // hand-edited entry like { kind: "pr", ref: null, ... } would
     // otherwise crash the palette every time it opens.
     if (!isValidRoutedItemRef(raw.kind, raw.ref)) continue;
+    const title = typeof raw.title === "string" && raw.title.trim() !== "" ? raw.title : undefined;
+    const state = typeof raw.state === "string" && raw.state.trim() !== "" ? raw.state : undefined;
     normalized.push({
       kind: raw.kind,
       ref: raw.ref,
       lastSelectedAt: normalizeTimestamp(raw.lastSelectedAt),
+      ...(title !== undefined ? { title } : {}),
+      ...(state !== undefined ? { state } : {}),
     });
   }
-  return normalized;
+  return uniqueRecents(normalized);
+}
+
+function uniqueRecents(items: RecentItem[]): RecentItem[] {
+  // Selections are newest first. After a rename two paths can resolve to the same row.
+  return items.filter(({ ref }, i) => items.findIndex((item) => sameRecent(item.ref, ref)) === i);
 }
 
 export function readRecents(): RecentsState {
@@ -95,18 +108,54 @@ export function readRecents(): RecentsState {
   return state ? { version: 1, items: normalizeItems(state.items) } : emptyState();
 }
 
-function dedupeKey(kind: "pr" | "issue", ref: RoutedItemRef): string {
-  return `${kind}|${JSON.stringify(ref)}`;
+function recentRef(ref: RoutedItemRef, item: PullRequest | Issue): RoutedItemRef {
+  const { owner, name, repo_path: repoPath } = item.repo;
+  return { ...ref, owner, name, repoPath, repositoryKey: repositoryKeyFromWire(item.repo) };
 }
 
-export function writeRecent(kind: "pr" | "issue", ref: RoutedItemRef): void {
+export function recentItemState(item: PullRequest | Issue): string {
+  return item.State === "open" && "IsDraft" in item && item.IsDraft ? "draft" : item.State.toLowerCase();
+}
+
+export function refreshRecents(find: (recent: RecentItem) => PullRequest | Issue | undefined): RecentsState {
   const state = readRecents();
-  const key = dedupeKey(kind, ref);
-  const filtered = state.items.filter((item) => dedupeKey(item.kind, item.ref) !== key);
+  for (const recent of state.items) {
+    const item = find(recent);
+    if (!item) continue;
+    recent.ref = recentRef(recent.ref, item);
+    recent.title = item.Title;
+    recent.state = recentItemState(item);
+  }
+  state.items = uniqueRecents(state.items);
+  safeSet(state);
+  return state;
+}
+
+export function sameRecent(a: RoutedItemRef, b: RoutedItemRef): boolean {
+  if (a.itemType !== b.itemType || a.number !== b.number || a.provider !== b.provider) return false;
+  if ((a.platformHost ?? "") !== (b.platformHost ?? "")) return false;
+  return a.repositoryKey && b.repositoryKey
+    ? sameRepositoryKey(a.repositoryKey, b.repositoryKey)
+    : a.repoPath === b.repoPath;
+}
+
+export interface RecentItemMeta {
+  title?: string | undefined;
+  state?: string | undefined;
+}
+
+export function writeRecent(kind: "pr" | "issue", ref: RoutedItemRef, meta?: RecentItemMeta): void {
+  const state = readRecents();
+  const existing = state.items.find((item) => sameRecent(item.ref, ref));
+  const filtered = state.items.filter((item) => !sameRecent(item.ref, ref));
+  const title = meta?.title?.trim() || existing?.title || undefined;
+  const itemState = meta?.state?.trim() || existing?.state || undefined;
   filtered.unshift({
     kind,
     ref,
     lastSelectedAt: new Date().toISOString(),
+    ...(title !== undefined ? { title } : {}),
+    ...(itemState !== undefined ? { state: itemState } : {}),
   });
   if (filtered.length > MAX_ITEMS) filtered.length = MAX_ITEMS;
   safeSet({ version: 1, items: filtered });

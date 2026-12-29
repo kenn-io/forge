@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work in local sessions"
+description: "A Kenn Forge workspace ties a tracked or local repository and Git worktree to the shell and coding-agent sessions doing the work."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Work in local sessions
 
 A Kenn Forge workspace ties a tracked or local repository and Git worktree to
@@ -29,6 +36,15 @@ in **New workspace**, branching from its current `HEAD`) and uses the branch
 name you choose. When multiple local repositories
 share a name, the picker and workspace list show their paths. Local-only
 repositories stay on this computer and do not offer provider **Push** actions.
+
+In repositories Forge tracks, if someone has already pushed your chosen branch name,
+Forge asks whether to continue on the pushed branch, with its commits, or use
+another name. If your local branch of that name has diverged from the pushed one,
+the workspace opens on your local commits and tracks the pushed branch; rebase or
+merge before pushing.
+
+Workspaces created from a local folder start at its current `HEAD`. Forge doesn’t
+check the folder’s remote for a pushed branch.
 
 In a workspace for a same-repository pull request, `git push` over HTTP(S) can
 use Forge's token when your own Git sign-ins give none. This fallback needs Git
@@ -118,7 +134,12 @@ The right-hand panel has buttons for:
 
 You can launch another shell, ACP chat, T3 Code thread (when T3 Code is running
 on the same host; see [T3 Code](../configuration.md#t3-code)), or terminal
-agent from the workspace header. Terminal sessions keep running under tmux or
+agent from the workspace header. Selecting **Add to chat** on a pull request or
+issue comment inserts the comment into the last focused open chat (ACP or T3
+Code) without sending it; when the last focused chat is a T3 Code chat (v0.1.16
+or later), it appends a T3 Code comment chip (up to 16,000 characters) to the
+draft, so focus the intended T3 Code chat first when both chat types are open.
+Terminal sessions keep running under tmux or
 [Rex](../configuration.md#rex-workspaces) when you leave the page, reload the
 browser, or attach from another terminal.
 
@@ -222,7 +243,8 @@ follow an agent keep following it.
   create Forge workspaces.
 - Forge finds `t3` in T3 Code's data folder (`~/.t3`, or `$T3CODE_HOME`), so
   the desktop app's command works without being on the daemon's `PATH`. On
-  Windows, `t3` must be on the daemon's `PATH`.
+  Windows, Forge checks T3 Code's versioned runtime binary (`t3.exe`),
+  `<home>\bin\t3.cmd`, `PATH`, and `%USERPROFILE%\.local\bin\t3.cmd`.
 - In any other terminal, the chat is read-only until the agent exits.
 - Claude and Codex conversations show while the agent runs. Other agents' chats
   stay empty until the agent exits and Forge loads the session.
@@ -238,20 +260,42 @@ T3 Code thread, which Forge stops and settles.
 
 ## Attach outside the browser
 
-Workspace and session controls expose tmux attach commands for a full local
-terminal or a remote workspace reached through Fleet. Your browser and terminal
-attach to the same durable session.
+You can open a workspace's tmux sessions in your own terminal. On the machine
+that runs the workspace, list the sessions as the account that runs Forge:
+
+```sh
+tmux -L kenn-forge ls
+```
+
+Each session name starts with `forge-` and the workspace ID, which is the last
+part of the workspace page's address. Attach to a session by its name:
+
+```sh
+tmux -L kenn-forge attach-session -E -t <session>
+```
+
+Your browser and terminal attach to the same durable session. See
+[Workspace terminals and tmux](../configuration.md#workspace-terminals-and-tmux)
+for the `-E` flag and custom tmux commands.
+
+For a workspace that runs in [Rex](../configuration.md#rex-workspaces), open
+**Workspace info** to copy its Rex session name, then open that session in a
+Rex app.
 
 ## Delete or recover a workspace
 
 Deleting a workspace removes the Forge-managed worktree and its workspace
-record. Before deleting a local workspace, Forge checks for commits on its
-branch that exist nowhere else, shows how many commits would be lost, and asks
-a second time (**Delete N commits?**) before discarding them (asking once when
-nothing is at risk, and asking twice if the check fails). Only workspaces on
-this computer are checked. A dirty worktree blocks normal deletion so
+record. Before deleting a local workspace, Forge checks for commits in its
+checkout and submodules that exist nowhere else, shows how many commits would be
+lost, and asks a second time (**Delete N commits?**) before discarding them
+(asking once when nothing is at risk, and asking twice if the check fails). Only
+workspaces on this computer are checked. A dirty worktree blocks normal deletion so
 uncommitted work is not discarded. Review the files first; force deletion
 becomes available only after that warning.
+
+These checks also cover Git worktrees of the same repository inside the
+workspace folder, such as those a coding agent makes in `.claude/worktrees/`.
+They do not look for other repositories in folders that Git ignores.
 
 To delete several workspaces at once, Shift- or Cmd/Ctrl-click them in the
 list, right-click, and choose **Delete N workspaces...**. Bulk delete totals
@@ -261,6 +305,10 @@ second confirmation when commits are at risk. The dialog closes when you
 confirm, and each row shows **Deleting workspace** until its delete finishes.
 Bulk deletion never forces, so workspaces with uncommitted changes stay. When
 it finishes, Forge names each workspace it could not delete and why.
+
+Forge deletes the branch it made for a workspace only while the workspace has
+that branch checked out. If you switched to another branch or renamed the one
+Forge made, all of them stay, including a new branch that reuses the old name.
 
 If issue workspace creation finds the expected directory already present, Forge
 can recover it after verifying that it belongs to the managed repository. A

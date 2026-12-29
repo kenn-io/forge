@@ -24,7 +24,7 @@ export function configuredT3CodeBasePath(basePath = runtimeBasePath()): string {
 }
 
 export function t3CodeThreadEmbedPath(environmentId: string, threadId: string, basePath = runtimeBasePath()): string {
-  return `${configuredT3CodeBasePath(basePath)}/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
+  return `${configuredT3CodeBasePath(basePath)}/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}?forge-embed`;
 }
 
 export function configuredAPIBaseURL(basePath = runtimeBasePath()): string {

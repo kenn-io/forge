@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,15 +34,17 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/forge/internal/server/authapi"
+	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
 	"go.kenn.io/forge/internal/server/pullapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucket"
 
 	platformgithub "go.kenn.io/forge/platform/github"
 
@@ -288,6 +292,23 @@ func TestAPICommentAutocomplete(t *testing.T) {
 	var itemBody itemapi.CommentAutocompleteResponse
 	require.NoError(json.NewDecoder(itemRR.Body).Decode(&itemBody))
 	assert.Equal([]string{"alex", "albert", "alice"}, itemBody.Users)
+
+	hostUserReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/host/github.com/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&limit=10", nil)
+	hostUserRR := httptest.NewRecorder()
+	srv.ServeHTTP(hostUserRR, hostUserReq)
+	require.Equal(http.StatusOK, hostUserRR.Code, hostUserRR.Body.String())
+	var hostUserBody itemapi.CommentAutocompleteResponse
+	require.NoError(json.NewDecoder(hostUserRR.Body).Decode(&hostUserBody))
+	assert.Equal([]string{"albert", "alex", "alice"}, hostUserBody.Users)
+
+	// The explicit-host route ranks for the target item the same way.
+	hostItemReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/host/github.com/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&limit=10&item_type=issue&item_number=17", nil)
+	hostItemRR := httptest.NewRecorder()
+	srv.ServeHTTP(hostItemRR, hostItemReq)
+	require.Equal(http.StatusOK, hostItemRR.Code, hostItemRR.Body.String())
+	var hostItemBody itemapi.CommentAutocompleteResponse
+	require.NoError(json.NewDecoder(hostItemRR.Body).Decode(&hostItemBody))
+	assert.Equal([]string{"alex", "albert", "alice"}, hostItemBody.Users)
 
 	halfReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/repo/gh/acme/widget/comment-autocomplete?trigger=@&q=al&item_number=17", nil)
 	halfRR := httptest.NewRecorder()
@@ -1440,7 +1461,7 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			var problem serverfake.RawProblemDetail
 			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
 			assert.Equal("upstreamError", problem.Code)
-			assert.Equal("publish review draft on provider failed", problem.Detail)
+			assert.Equal("GitHub refused the review: "+tc.message, problem.Detail)
 			require.NotNil(problem.Details)
 			assert.Equal("github", problem.Details["provider"])
 			assert.Equal("github.com", problem.Details["platformHost"])
@@ -1451,6 +1472,208 @@ func TestAPIGitHubPublishReviewDraftPreservesRejectionProblem(t *testing.T) {
 			comments, err := database.ListMRReviewDraftComments(ctx, storedDraft.ID)
 			require.NoError(err)
 			require.Len(comments, 1)
+		})
+	}
+}
+
+func TestAPIGitHubPublishReviewDraftHonorsKnownHead(t *testing.T) {
+	const reviewedHead, reviewedBase = "reviewed-head", "reviewed-base"
+	tests := []struct {
+		name         string
+		action       string
+		platformHead string
+		platformBase string
+		state        string
+		inline       bool
+		wantStatus   int
+	}{
+		{"comment on a newer head", "comment", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"change request on a newer head", "request_changes", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"approval on a newer head", "approve", "newer-head", reviewedBase, "open", true, http.StatusConflict},
+		{"summary only on a newer head", "request_changes", "newer-head", reviewedBase, "open", false, http.StatusConflict},
+		{"comment on the current head", "comment", reviewedHead, reviewedBase, "open", true, http.StatusOK},
+		{"change request after only the base moved", "request_changes", reviewedHead, "newer-base", "open", true, http.StatusOK},
+		{"comment on a merged pull request", "comment", "newer-head", reviewedBase, "merged", true, http.StatusOK},
+		{"change request on a closed pull request", "request_changes", "newer-head", reviewedBase, "closed", true, http.StatusOK},
+		{"approval on a closed pull request", "approve", "newer-head", reviewedBase, "closed", true, http.StatusConflict},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			var publishedHeads []string
+			mock := &serverfake.MockGH{
+				CreateReviewWithCommentsFn: func(
+					_ context.Context, _, _ string, _ int, _, _, commitID string, _ []*gh.DraftReviewComment,
+				) (*gh.PullRequestReview, error) {
+					publishedHeads = append(publishedHeads, commitID)
+					return &gh.PullRequestReview{ID: new(int64(1))}, nil
+				},
+			}
+			srv, database, _ := setupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 42)
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+			require.NoError(err)
+			require.NotNil(mr)
+			require.NoError(database.UpdateDiffSHAs(ctx, mr.RepoID, 42, reviewedHead, reviewedBase, "merge-base"))
+
+			basePath := "/api/v1/pulls/gh/acme/widget/42/review-draft"
+			if tc.inline {
+				createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+					"body": "Please tighten this line.",
+					"range": map[string]any{
+						"path": "src/main.go", "side": "right", "line": 42, "new_line": 42,
+						"line_type": "add", "diff_head_sha": reviewedHead,
+					},
+				})
+				require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+			}
+			require.NoError(database.UpdateClosedMRState(
+				ctx, mr.RepoID, 42, tc.state, mr.UpdatedAt, nil, nil, tc.platformHead, tc.platformBase,
+			))
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
+				"action": tc.action, "body": "review summary",
+			})
+
+			require.Equal(tc.wantStatus, publishRR.Code, publishRR.Body.String())
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			if tc.wantStatus == http.StatusOK {
+				assert.Equal([]string{reviewedHead}, publishedHeads)
+				assert.Nil(draft)
+				return
+			}
+			var problem serverfake.RawProblemDetail
+			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+			assert.Equal("stale_state", problem.Details["reason"])
+			assert.Empty(publishedHeads)
+			if tc.inline {
+				require.NotNil(draft)
+				require.Len(draft.Comments, 1)
+				assert.Equal("Please tighten this line.", draft.Comments[0].Body)
+			}
+		})
+	}
+}
+
+func TestAPIGitHubPublishReviewSummaryChecksDisplayedHead(t *testing.T) {
+	displayed := []struct {
+		name       string
+		head       *string
+		wantStatus int
+	}{
+		{"old head", new("displayed-head"), http.StatusConflict},
+		{"current head", new("pushed-head"), http.StatusOK},
+		{"blank head", new(" "), http.StatusOK},
+		{"no head", nil, http.StatusOK},
+	}
+	for _, route := range []string{"/api/v1/pulls/gh", "/api/v1/host/github.com/pulls/gh"} {
+		for _, action := range []string{"comment", "request_changes", "approve"} {
+			for _, tc := range displayed {
+				t.Run(route+" "+action+" "+tc.name, func(t *testing.T) {
+					serverfake.RunParallelServerTest(t)
+					require := require.New(t)
+					assert := assert.New(t)
+					ctx := t.Context()
+					var publishedHeads []string
+					mock := &serverfake.MockGH{
+						CreateReviewWithCommentsFn: func(
+							_ context.Context, _, _ string, _ int, _, _, commitID string, _ []*gh.DraftReviewComment,
+						) (*gh.PullRequestReview, error) {
+							publishedHeads = append(publishedHeads, commitID)
+							return &gh.PullRequestReview{ID: new(int64(1))}, nil
+						},
+					}
+					srv, database, _ := setupTestServerWithMock(t, mock)
+					serverfake.SeedPR(
+						t, database, "acme", "widget", 42,
+						serverfake.WithSeedPRHeadSHA("displayed-head"), serverfake.WithSeedPRBaseSHA("base"),
+					)
+					mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+					require.NoError(err)
+					require.NotNil(mr)
+					// A sync stores the push completely before the browser refreshes.
+					require.NoError(database.UpdatePlatformSHAs(ctx, mr.RepoID, 42, "pushed-head", "base"))
+					require.NoError(database.UpdateDiffSHAs(ctx, mr.RepoID, 42, "pushed-head", "base", "merge-base"))
+					body := map[string]string{"action": action, "body": "review summary"}
+					if tc.head != nil {
+						body["expected_head_sha"] = *tc.head
+					}
+
+					publishRR := testutil.DoJSON(
+						t, srv, http.MethodPost, route+"/acme/widget/42/review-draft/publish", body,
+					)
+
+					require.Equal(tc.wantStatus, publishRR.Code, publishRR.Body.String())
+					if tc.wantStatus == http.StatusOK {
+						assert.Equal([]string{"pushed-head"}, publishedHeads)
+						return
+					}
+					var problem serverfake.RawProblemDetail
+					require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+					assert.Equal("stale_state", problem.Details["reason"])
+					assert.Empty(publishedHeads)
+				})
+			}
+		}
+	}
+}
+
+func TestAPIGitHubPublishReviewDraftExplainsOldComments(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		heads      []string
+		wantDetail string
+	}{
+		{"one", []string{"old-head", "current-head"}, "1 draft comment was written on an older commit. Delete it or add it again."},
+		{"two", []string{"old-head", "current-head", "older-head"}, "2 draft comments were written on an older commit. Delete them or add them again."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			published := false
+			mock := &serverfake.MockGH{
+				CreateReviewWithCommentsFn: func(
+					context.Context, string, string, int, string, string, string, []*gh.DraftReviewComment,
+				) (*gh.PullRequestReview, error) {
+					published = true
+					return &gh.PullRequestReview{ID: new(int64(1))}, nil
+				},
+			}
+			srv, database, _ := setupTestServerWithMock(t, mock)
+			serverfake.SeedPR(t, database, "acme", "widget", 42, serverfake.WithSeedPRHeadSHA("current-head"))
+			mr, err := database.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 42)
+			require.NoError(err)
+			require.NotNil(mr)
+			basePath := "/api/v1/pulls/gh/acme/widget/42/review-draft"
+			for _, head := range tc.heads {
+				createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+					"body": "Please tighten this line.",
+					"range": map[string]any{
+						"path": "src/main.go", "side": "right", "line": 42, "new_line": 42,
+						"line_type": "add", "diff_head_sha": head,
+					},
+				})
+				require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+			}
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+			require.Equal(http.StatusConflict, publishRR.Code, publishRR.Body.String())
+			var problem serverfake.RawProblemDetail
+			require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+			assert.Equal("conflict", problem.Code)
+			assert.Equal(tc.wantDetail, problem.Detail)
+			assert.False(published)
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			require.NotNil(draft)
+			assert.Len(draft.Comments, len(tc.heads))
 		})
 	}
 }
@@ -1503,14 +1726,16 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/4242/merge_requests/7/versions":
+			writeRawJSONForTest(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "create-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note"})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note", "line_code": "abc_0_41"})
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			order = append(order, "publish-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{})
 		case "/api/v4/projects/4242/merge_requests/7/notes":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "summary-note")
@@ -1522,11 +1747,11 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 				return
 			}
 			assert.Equal("review summary from ui", body.Body)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
 		case "/api/v4/projects/4242/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "approve")
-			http.Error(w, "approval failed", http.StatusBadRequest)
+			routepolicy.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "400 approval failed"})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			assert.Equal(http.MethodGet, r.Method)
 			writeRawJSONForTest(w, `[
@@ -1556,7 +1781,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 			]`)
 		case "/api/v4/projects/4242/merge_requests/7":
 			assert.Equal(http.MethodGet, r.Method)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{
 				"id": 7001, "iid": 7,
 				"updated_at": providerUpdatedAt.Format(time.RFC3339),
 			})
@@ -1593,6 +1818,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	var publishStatus pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(publishRR.Body).Decode(&publishStatus))
 	assert.Equal("partially_published", publishStatus.Status)
+	assert.Equal("GitLab refused part of the review: approval failed", publishStatus.Reason)
 	assert.Equal([]string{"create-draft", "publish-draft", "approve"}, order)
 
 	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
@@ -1614,6 +1840,273 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 	assert.Equal(providerUpdatedAt, freshMR.LastActivityAt)
 }
 
+func TestAPIGitLabPublishReviewDraftKeepsDraftWithoutReviewedLine(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	const reviewedVersion = `{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}`
+	tests := []struct {
+		name       string
+		versions   string
+		lineCode   any
+		wantStatus int
+		wantReason string
+		wantDraft  bool
+	}{
+		{"line found", "[" + reviewedVersion + "]", "abc_8_9", http.StatusOK, "", false},
+		{"line missing from the diff", "[" + reviewedVersion + "]", nil, http.StatusConflict, "conflict", true},
+		{
+			"reviewed version gone",
+			`[{"head_commit_sha": "newer-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`,
+			"abc_8_9", http.StatusConflict, "stale_state", true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			var positions []map[string]any
+			gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v4/projects/4242/merge_requests/7/versions":
+					writeRawJSONForTest(w, tt.versions)
+				case "POST /api/v4/projects/4242/merge_requests/7/draft_notes":
+					var body struct {
+						Position map[string]any `json:"position"`
+					}
+					if !assert.NoError(json.NewDecoder(r.Body).Decode(&body)) {
+						http.Error(w, "invalid request body", http.StatusBadRequest)
+						return
+					}
+					positions = append(positions, body.Position)
+					routepolicy.WriteJSON(w, http.StatusCreated, map[string]any{"id": 55, "line_code": tt.lineCode})
+				case "PUT /api/v4/projects/4242/merge_requests/7/draft_notes/55/publish",
+					"DELETE /api/v4/projects/4242/merge_requests/7/draft_notes/55":
+					w.WriteHeader(http.StatusNoContent)
+				case "GET /api/v4/projects/4242/merge_requests/7/discussions":
+					writeRawJSONForTest(w, `[]`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer gitlabServer.Close()
+			srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, time.Now().UTC())
+			require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "base"))
+
+			basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+			createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+				"body": "inline note",
+				"range": map[string]any{
+					"path": "src/new.go", "old_path": "src/old.go", "side": "right",
+					"line": 9, "old_line": 8, "new_line": 9,
+					"line_type": "context", "diff_head_sha": "gitlab-head",
+				},
+			})
+			require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+			publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+			require.Equal(tt.wantStatus, publishRR.Code, publishRR.Body.String())
+			if tt.wantReason == "" {
+				assert.Equal([]map[string]any{{
+					"position_type": "text", "base_sha": "base", "start_sha": "target", "head_sha": "gitlab-head",
+					"old_path": "src/old.go", "new_path": "src/new.go", "old_line": float64(8), "new_line": float64(9),
+				}}, positions)
+			} else {
+				var problem serverfake.RawProblemDetail
+				require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+				assert.Equal(tt.wantReason, problem.Details["reason"])
+			}
+			mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+			require.NoError(err)
+			draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+			require.NoError(err)
+			if !tt.wantDraft {
+				assert.Nil(draft)
+				return
+			}
+			require.NotNil(draft)
+			require.Len(draft.Comments, 1)
+			assert.Equal("inline note", draft.Comments[0].Body)
+		})
+	}
+}
+
+func TestAPIGitLabPublishReviewDraftReportsFailedReadAsUpstreamError(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	var writes atomic.Int32
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writes.Add(1)
+		}
+		if r.URL.Path == "/api/v4/projects/4242/merge_requests/7/versions" && r.URL.Query().Get("page") != "2" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Next-Page", "2")
+			writeRawJSONForTest(w, `[{"head_commit_sha": "gitlab-head", "base_commit_sha": "base", "start_commit_sha": "target"}]`)
+			return
+		}
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	defer gitlabServer.Close()
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, time.Now().UTC())
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "base"))
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", map[string]any{
+		"body": "inline note",
+		"range": map[string]any{
+			"path": "src/main.go", "side": "right", "line": 9, "new_line": 9,
+			"line_type": "add", "diff_head_sha": "gitlab-head",
+		},
+	})
+	require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+
+	require.Equal(http.StatusBadGateway, publishRR.Code, publishRR.Body.String())
+	var problem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(publishRR.Body).Decode(&problem))
+	assert.Equal("upstreamError", problem.Code)
+	assert.Zero(writes.Load())
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(err)
+	draft, err := database.GetMRReviewDraft(ctx, mr.ID)
+	require.NoError(err)
+	require.NotNil(draft)
+	assert.Len(draft.Comments, 1)
+}
+
+func TestAPIReviewDraftKeepsSpacesAtTheEndsOfPaths(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	require.NoError(database.UpdateDiffSHAs(ctx, repo.ID, 7, "gitlab-head", "base", "merge-base"))
+	require.NoError(database.UpdatePlatformSHAs(ctx, repo.ID, 7, "gitlab-head", "base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	comment := func(path, oldPath string) map[string]any {
+		return map[string]any{
+			"body": "Please fix this line.",
+			"range": map[string]any{
+				"path": path, "old_path": oldPath, "side": "right", "line": 1, "new_line": 1,
+				"line_type": "add", "diff_head_sha": "gitlab-head",
+			},
+		}
+	}
+	type filePaths struct {
+		Path    string `json:"path"`
+		OldPath string `json:"old_path"`
+	}
+	want := []filePaths{{" notes.md", " old.md"}, {"notes.md ", "old.md "}, {" ", "  "}}
+	for _, paths := range want {
+		createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(paths.Path, paths.OldPath))
+		require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+		var created struct {
+			ID string `json:"id"`
+			filePaths
+		}
+		require.NoError(json.NewDecoder(createRR.Body).Decode(&created))
+		assert.Equal(paths, created.filePaths)
+		editRR := testutil.DoJSON(
+			t, srv, http.MethodPatch, basePath+"/comments/"+created.ID, comment(paths.Path, paths.OldPath),
+		)
+		require.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	}
+	emptyRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment("", ""))
+	require.Equal(http.StatusBadRequest, emptyRR.Code, emptyRR.Body.String())
+
+	getRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, getRR.Code, getRR.Body.String())
+	var draft struct {
+		Comments []filePaths `json:"comments"`
+	}
+	require.NoError(json.NewDecoder(getRR.Body).Decode(&draft))
+	assert.Equal(want, draft.Comments)
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{"action": "comment"})
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	require.Len(provider.PublishedReviews, 1)
+	published := make([]filePaths, 0, len(want))
+	for _, comment := range provider.PublishedReviews[0].Comments {
+		published = append(published, filePaths{comment.Range.Path, comment.Range.OldPath})
+	}
+	assert.Equal(want, published)
+}
+
+func TestAPIReviewDraftKeepsIndentedCodeAndDropsBlankText(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	caps := platform.Capabilities{
+		ReadRepositories:       true,
+		ReadMergeRequests:      true,
+		ReadIssues:             true,
+		ReviewDraftMutation:    true,
+		SupportedReviewActions: []platform.ReviewAction{platform.ReviewActionComment},
+	}
+	srv, database, provider, _ := setupGitLabCapabilityServerWithProvider(t, &caps)
+	repo, err := database.GetRepoByIdentity(t.Context(), db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	require.NoError(database.UpdateDiffSHAs(t.Context(), repo.ID, 7, "abc123", "def456", "merge-base"))
+
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7/review-draft"
+	comment := func(body string) map[string]any {
+		return map[string]any{
+			"body": body,
+			"range": map[string]any{
+				"path": "main.go", "side": "right", "line": 1, "new_line": 1,
+				"line_type": "add", "diff_head_sha": "abc123",
+			},
+		}
+	}
+	const created, edited = "    # Enable tracing\n    trace = true", "    trace = false\n"
+	var ids []string
+	for range 2 {
+		createRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(created))
+		require.Equal(http.StatusCreated, createRR.Code, createRR.Body.String())
+		var saved struct {
+			ID string `json:"id"`
+		}
+		require.NoError(json.NewDecoder(createRR.Body).Decode(&saved))
+		ids = append(ids, saved.ID)
+	}
+	editRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/"+ids[1], comment(edited))
+	require.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	blankCreateRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/comments", comment(" \n\t"))
+	assert.Equal(http.StatusBadRequest, blankCreateRR.Code, blankCreateRR.Body.String())
+	blankEditRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/"+ids[0], comment(" \n\t"))
+	assert.Equal(http.StatusBadRequest, blankEditRR.Code, blankEditRR.Body.String())
+
+	publishRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/publish", map[string]string{
+		"action": "comment", "body": " \n\t",
+	})
+	require.Equal(http.StatusOK, publishRR.Code, publishRR.Body.String())
+	require.Len(provider.PublishedReviews, 1)
+	published := provider.PublishedReviews[0]
+	assert.Empty(published.Body)
+	require.Len(published.Comments, 2)
+	assert.Equal([]string{created, edited}, []string{published.Comments[0].Body, published.Comments[1].Body})
+}
+
 func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	require := require.New(t)
@@ -1632,7 +2125,7 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 				return
 			}
 			summaries = append(summaries, body.Body)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			writeRawJSONForTest(w, `[]`)
 		default:
@@ -1649,12 +2142,185 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, empty.Code, empty.Body.String())
 	assert.Empty(summaries)
 
-	response := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": " unsent summary "})
+	response := testutil.DoJSON(t, srv, http.MethodPost, path, map[string]string{"action": "comment", "body": "    unsent summary"})
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
 	var status pullapi.ActionStatusBody
 	require.NoError(json.NewDecoder(response.Body).Decode(&status))
 	assert.Equal("published", status.Status)
-	assert.Equal([]string{"unsent summary"}, summaries)
+	assert.Equal([]string{"    unsent summary"}, summaries)
+}
+
+func TestAPIGitLabSentDiffReplySurvivesPublishAndSync(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	const discussionID = "0123456789abcdef0123456789abcdef01234567"
+	diffNote := func(id int, body string) string {
+		return fmt.Sprintf(`{"id": %d, "type": "DiffNote", "body": %q, "author": {"username": "ada"},
+			"system": false, "resolvable": true, "resolved": false,
+			"created_at": "2026-06-01T10:00:%02dZ", "updated_at": "2026-06-01T10:00:%02dZ",
+			"position": {"base_sha": "base", "start_sha": "merge-base", "head_sha": "gitlab-head", "position_type": "text",
+				"old_path": "src/main.go", "new_path": "src/main.go", "new_line": 41}}`, id, body, id-100, id-100)
+	}
+	reply := diffNote(102, "done")
+	gitlabServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.EscapedPath() {
+		case "POST /api/v4/projects/4242/merge_requests/7/discussions/" + discussionID + "/notes",
+			"PUT /api/v4/projects/4242/merge_requests/7/notes/102":
+			writeRawJSONForTest(w, reply)
+		case "POST /api/v4/projects/4242/merge_requests/7/notes":
+			writeRawJSONForTest(w, `{"id": 103, "body": "review summary"}`)
+		case "DELETE /api/v4/projects/4242/merge_requests/7/notes/102":
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /api/v4/projects/4242/merge_requests/7/discussions":
+			writeRawJSONForTest(w, `[{"id": "`+discussionID+`", "individual_note": false, "notes": [`+
+				diffNote(101, "please rename this")+`,`+reply+`]}]`)
+		case "GET /api/v4/projects/4242/merge_requests/7/commits":
+			writeRawJSONForTest(w, `[]`)
+		case "GET /api/v4/projects/4242/merge_requests/7":
+			writeRawJSONForTest(w, `{"id": 7001, "iid": 7, "project_id": 4242, "title": "GitLab provider MR", "state": "opened",
+				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/7", "author": {"username": "ada"},
+				"source_branch": "feature/gitlab", "target_branch": "main",
+				"created_at": "2026-06-01T09:00:00Z", "updated_at": "2026-06-01T12:00:00Z"}`)
+		case "GET /api/v4/projects/4242":
+			writeRawJSONForTest(w, `{"id": 4242, "path": "project", "path_with_namespace": "group/project",
+				"web_url": "https://gitlab.example.com/group/project", "default_branch": "main"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gitlabServer.Close()
+
+	now := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	srv, database, repoID := setupActualGitLabReviewServer(t, gitlabServer.URL, now)
+	require.NoError(database.UpdateDiffSHAs(ctx, repoID, 7, "gitlab-head", "base", "merge-base"))
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	basePath := "/api/v1/host/gitlab.example.com/pulls/gl/group/project/7"
+	replyRR := testutil.DoJSON(t, srv, http.MethodPost,
+		basePath+"/discussions/"+discussionID+"/reply", map[string]string{"body": "done"})
+	require.Equal(http.StatusCreated, replyRR.Code, replyRR.Body.String())
+	sent, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(sent, 1)
+
+	for _, refresh := range []struct {
+		path string
+		body any
+	}{
+		{"/review-draft/publish", map[string]string{"action": "comment", "body": "review summary"}},
+		{"/sync", nil},
+	} {
+		refreshRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+refresh.path, refresh.body)
+		require.Equal(http.StatusOK, refreshRR.Code, refreshRR.Body.String())
+		events, err := database.ListMREvents(ctx, mr.ID)
+		require.NoError(err)
+		require.Len(events, 2, refresh.path)
+		assert.Equal(sent[0], events[0], refresh.path)
+		assert.Equal("101", events[1].PlatformExternalID, refresh.path)
+	}
+
+	editRR := testutil.DoJSON(t, srv, http.MethodPatch, basePath+"/comments/102", map[string]string{"body": "done"})
+	assert.Equal(http.StatusOK, editRR.Code, editRR.Body.String())
+	deleteRR := testutil.DoJSON(t, srv, http.MethodDelete, basePath+"/comments/102", nil)
+	assert.Equal(http.StatusNoContent, deleteRR.Code, deleteRR.Body.String())
+}
+
+func TestAPIBitbucketInlineReplyIsStoredOnce(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	const (
+		user  = `"user":{"display_name":"Cat Ruiz","uuid":"{22222222-2222-4222-8222-222222222222}"}`
+		root  = `{"id":10,"created_on":"2026-09-01T01:00:00Z","content":{"raw":"please rename this"},"inline":{"path":"main.go","to":2},` + user + `}`
+		reply = `{"id":11,"created_on":"2026-09-01T02:00:00Z","content":{"raw":"done"},"parent":{"id":10},` + user + `}`
+	)
+	comments := root
+	client, err := bitbucket.NewClient(platform.DefaultBitbucketHost, serverfake.TestTokenSource("token"), platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, `{"values":[]}`
+		switch route := path.Base(r.URL.Path); {
+		case r.Method == http.MethodPost:
+			comments = root + "," + reply
+			status, body = http.StatusCreated, reply
+		case route == "comments":
+			body = `{"values":[` + comments + `]}`
+		case route == "7":
+			body = `{"id":7,"state":"OPEN","title":"Example","created_on":"2026-09-01T00:00:00Z","updated_on":"2026-09-01T03:00:00Z",
+				"source":{"branch":{"name":"feature"},"commit":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+				"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}`
+		case route == "widgets", route == "{11111111-1111-4111-8111-111111111111}":
+			body = `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}`
+		}
+		return &http.Response{
+			StatusCode: status, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	}), nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+	database := dbtest.Open(t)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindBitbucket, PlatformHost: platform.DefaultBitbucketHost, Owner: "team", Name: "widgets",
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	require.NoError(syncer.SyncMROnProvider(ctx, platform.KindBitbucket, platform.DefaultBitbucketHost, "team", "widgets", 7))
+	mr, err := database.GetMergeRequest(ctx, "bitbucket", platform.DefaultBitbucketHost, "team", "widgets", 7)
+	require.NoError(err)
+	require.NotNil(mr)
+	threads, err := database.ListMRReviewThreads(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(threads, 1)
+
+	basePath := "/api/v1/pulls/bitbucket/team/widgets/7"
+	replyRR := testutil.DoJSON(t, srv, http.MethodPost,
+		basePath+"/discussions/"+strconv.FormatInt(threads[0].ID, 10)+"/reply", map[string]string{"body": "done"})
+	require.Equal(http.StatusCreated, replyRR.Code, replyRR.Body.String())
+	sent, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(sent, 2)
+	assert.Equal("done", sent[0].Body)
+	assert.Equal("review_comment", sent[0].EventType)
+	require.NotNil(sent[0].ThreadID)
+	assert.Equal("10", *sent[0].ThreadID)
+
+	syncRR := testutil.DoJSON(t, srv, http.MethodPost, basePath+"/sync", nil)
+	require.Equal(http.StatusOK, syncRR.Code, syncRR.Body.String())
+	var detail struct {
+		Events []struct{ Author, AuthorDisplayName string } `json:"events"`
+	}
+	require.NoError(json.Unmarshal(syncRR.Body.Bytes(), &detail))
+	require.Len(detail.Events, 2)
+	assert.Equal(sent[0].Author, detail.Events[0].Author)
+	assert.Equal("Cat Ruiz", detail.Events[0].AuthorDisplayName)
+	assert.Equal("{22222222-2222-4222-8222-222222222222}", sent[0].Author)
+	synced, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	assert.Equal(sent, synced, "sync must recognize the stored reply")
+
+	mr.Author = sent[0].Author
+	mr.AuthorDisplayName = "Old name"
+	_, err = database.UpsertMergeRequest(ctx, mr)
+	require.NoError(err)
+	listRR := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls", nil)
+	require.Equal(http.StatusOK, listRR.Code, listRR.Body.String())
+	assert.Contains(listRR.Body.String(), `"AuthorDisplayName":"Cat Ruiz"`)
+	assert.Contains(listRR.Body.String(), `"Author":"{22222222-2222-4222-8222-222222222222}"`)
+
+	detailRR := testutil.DoJSON(t, srv, http.MethodGet, basePath, nil)
+	require.Equal(http.StatusOK, detailRR.Code, detailRR.Body.String())
+	var pull struct {
+		MergeRequest struct{ Author, AuthorDisplayName string } `json:"merge_request"`
+	}
+	require.NoError(json.Unmarshal(detailRR.Body.Bytes(), &pull))
+	assert.Equal("Cat Ruiz", pull.MergeRequest.AuthorDisplayName)
+	assert.Equal(sent[0].Author, pull.MergeRequest.Author)
 }
 
 func setupActualGitLabReviewServer(
@@ -1732,6 +2398,34 @@ func setupActualGitLabReviewServer(
 func writeRawJSONForTest(w http.ResponseWriter, body string) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
+}
+
+func TestGitLabIssueWritesCanUseBackgroundReserve(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, database, _, syncer := setupGitLabCapabilityServerWithProvider(t, &platform.Capabilities{
+		ReadRepositories: true, ReadIssues: true, ReadComments: true,
+		CommentMutation: true, StateMutation: true,
+	})
+	const host = "gitlab.example.com"
+	rt := ghclient.NewPlatformRateTracker(database, "gitlab", host, "host", "rest")
+	syncer.RateTrackers()[rt.BucketKey()] = rt
+	reset := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	for _, remaining := range []int{99, 0, 1} {
+		rt.UpdateFromRate(platform.Rate{Limit: 100, Remaining: remaining, Reset: reset})
+		assert.True(t, rt.IsPaused(), "background sync should respect the reserve")
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/host/gitlab.example.com/issues/gitlab/group/project/11", nil)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var body issueapi.IssueDetailResponse
+		require.NoError(t, json.NewDecoder(rr.Body).Decode(&body))
+		ops := body.Repo.Operations
+		require.NotNil(t, ops)
+		assert.Equal(t, remaining > 0, ops.AddComment.Available)
+		assert.Equal(t, remaining > 0, ops.CloseIssue.Available)
+		if remaining == 0 {
+			assert.Equal(t, operationapi.AvailabilityCodeRateLimited, ops.AddComment.Code)
+			assert.Equal(t, reset.Format(time.RFC3339), ops.CloseIssue.RetryAt)
+		}
+	}
 }
 
 func TestAPIApplyReviewSuggestionRejectsRateLimitedOperationBeforeProviderCall(t *testing.T) {

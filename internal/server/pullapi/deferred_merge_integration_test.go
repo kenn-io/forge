@@ -329,14 +329,14 @@ func newDeferredMergeHTTPFixture(
 	mux := http.NewServeMux()
 	api := humago.NewWithPrefix(mux, "/api/v1", huma.DefaultConfig("test", "0"))
 	handler.Register(api)
-	httpServer := httptest.NewServer(mux)
-	t.Cleanup(httpServer.Close)
+	// Use the in-memory HTTP transport so polling tests can control time.
+	httpServer := httptest.NewTestServer(t, mux)
 	t.Cleanup(func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
 		defer cancel()
 		require.NoError(t, handler.Shutdown(shutdownCtx))
 	})
-	client, err := apiclient.New(httpServer.URL)
+	client, err := apiclient.NewWithHTTPClient("http://example.com", httpServer.Client())
 	require.NoError(t, err)
 	return &deferredMergeRouteServer{
 		handler: handler,
@@ -834,6 +834,7 @@ func TestImmediateUnmergedResponsePreservesQueueUntilDeferredProviderRejects(t *
 	require.Equal(200, detailResp.StatusCode, string(detailResp.Body))
 	require.NotNil(detailResp.JSON200)
 	require.False(detailResp.JSON200.DeferredMergePending)
+	require.Equal(&generated.DeferredMergeFailure{HeadSha: "head-sha", Message: completed.Error}, detailResp.JSON200.DeferredMergeFailure)
 }
 
 func TestDeferMergeEndpointRejectsInvalidMergeMethodBeforeQueueing(t *testing.T) {

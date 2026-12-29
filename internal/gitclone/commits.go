@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // emptyTreeSHA is git's well-known SHA for an empty tree object.
@@ -43,7 +44,7 @@ func (m *Manager) ListCommits(
 		return nil, err
 	}
 
-	args := []string{"log", "--first-parent", "--format=" + commitLogFormat}
+	args := []string{"log", "--first-parent", "--format=" + CommitLogFormat}
 	if mergeBase == emptyTreeSHA {
 		// Empty tree is not a commit — list all ancestors of head.
 		args = append(args, headSHA)
@@ -56,16 +57,20 @@ func (m *Manager) ListCommits(
 		return nil, fmt.Errorf("list commits: %w", err)
 	}
 
-	return parseCommitLog(out)
+	return ParseCommitLog(out)
 }
 
 const (
 	commitIdentityMaxBytes = 256
 	commitMessageMaxBytes  = 512
-	commitLogFormat        = "%H%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s"
+
+	// CommitLogFormat is the git log format that ParseCommitLog reads.
+	CommitLogFormat = "%H%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%s"
 )
 
-func parseCommitLog(out []byte) ([]Commit, error) {
+// ParseCommitLog reads git log output in CommitLogFormat. Pass git log
+// --encoding=UTF-8 for a repository whose own configuration can change it.
+func ParseCommitLog(out []byte) ([]Commit, error) {
 	var commits []Commit
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	scanner.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), 1024*1024)
@@ -101,18 +106,7 @@ func parseCommitLog(out []byte) ([]Commit, error) {
 }
 
 func truncateCommitText(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	s = strings.ToValidUTF8(s, "")
-	if len(s) <= maxBytes {
-		return s
-	}
-	truncated := s[:maxBytes]
-	for !utf8.ValidString(truncated) {
-		truncated = truncated[:len(truncated)-1]
-	}
-	return truncated
+	return textcut.PrefixBytes(strings.ToValidUTF8(s, ""), maxBytes)
 }
 
 // CommitTimelineSinceTag returns first-parent commits on the default branch
@@ -156,7 +150,7 @@ func (m *Manager) CommitTimelineSinceTag(
 	out, err := m.git(ctx, dir,
 		"log", "--first-parent",
 		fmt.Sprintf("--max-count=%d", limit),
-		"--format=%H%x00%aI%x00%s",
+		"--format=%H%x00%cI%x00%s",
 		rangeSpec,
 	)
 	if err != nil {

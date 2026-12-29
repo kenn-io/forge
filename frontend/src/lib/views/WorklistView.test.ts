@@ -5,6 +5,7 @@ import { createMockApiFetch, jsonResponse, type MockRouteOverride } from "../../
 import {
   WORKLIST_HANDLED_AT,
   reviewQueueItems,
+  worklistItem,
   worklistResponse,
   worklistRoutes,
   type WorklistServer,
@@ -17,6 +18,8 @@ import { dismissFlash, getFlashes } from "../stores/flash.svelte.js";
 import { navigate } from "../stores/router.svelte.js";
 import { setGlobalRepo } from "../stores/filter.svelte.js";
 import { createGroupingStore } from "../stores/grouping.svelte.js";
+import { createPinnedQueryFiltersStore } from "../stores/pinned-query-filters.svelte.js";
+import { readSearchFilter } from "../stores/search-filter.js";
 import { createSettingsStore } from "../stores/settings.svelte.js";
 import { createWorklistsStore } from "../stores/worklists.svelte.js";
 import { clearGitHubTeamMembersCache } from "../stores/github-team-members.svelte.js";
@@ -106,6 +109,7 @@ function renderView(path: string, server: WorklistServer, overrides: MockRouteOv
   const stores = {
     worklists: createWorklistsStore(),
     settings: createSettingsStore(),
+    pinnedFilters: createPinnedQueryFiltersStore(),
     grouping: createGroupingStore(),
     detail: {
       getDetail: () => null,
@@ -334,6 +338,41 @@ describe("WorklistView", () => {
 
     // #84 sat between #42 and #7, so the rewrite lands on #7, not the top row.
     await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=issue%3A7&/));
+  });
+
+  it("moves to a row the rail shows after a rewrite, not a hidden or vanished one", async () => {
+    const stores = renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+    await fireEvent.click(row("Mirror host stub PR"));
+    await waitFor(() => expect(currentPath()).toContain("selected=pr%3A84"));
+
+    // The rewrite drops #84 and finds issue #7 closed, so only #42 is shown.
+    server.lists[0]!.items = server.lists[0]!.items.filter((item) => item.number !== 84).map((item) =>
+      item.number === 7 ? { ...item, freshness: "gone", live: { ...item.live!, state: "closed" } } : item,
+    );
+    await rewriteLists(stores);
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A42&/));
+
+    // No row of the old list survives, but the new one is not empty.
+    server.lists[0]!.items = [worklistItem({ position: 0, item_type: "pr", number: 99, title: "Fresh pull" })];
+    await rewriteLists(stores);
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A99&/));
+  });
+
+  it("skips rows in a collapsed section when a rewrite drops every row shown", async () => {
+    const stores = renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+    await fireEvent.click(screen.getByRole("button", { name: /Needs a decision/ }));
+    await fireEvent.click(row("Mirror host stub PR"));
+    await waitFor(() => expect(currentPath()).toContain("selected=pr%3A84"));
+
+    server.lists[0]!.items = [
+      ...server.lists[0]!.items.filter((item) => item.number === 7),
+      worklistItem({ position: 2, item_type: "pr", number: 99, title: "Fresh pull", section: "Ready to merge" }),
+    ];
+    await rewriteLists(stores);
+
+    await waitFor(() => expect(currentPath()).toMatch(/^\/worklists\/5\?selected=pr%3A99&/));
   });
 
   it("keeps the title, recipe, and Dismiss on a list with no items left", async () => {
@@ -896,10 +935,18 @@ describe("WorklistView", () => {
   it("filters rows by a search over titles, numbers, and the agent's notes", async () => {
     renderView("/worklists/5", server);
     await waitFor(() => expect(rowTitles()).toHaveLength(3));
-    const search = screen.getByRole("searchbox", { name: "Filter worklist items" });
+    let search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
 
     await fireEvent.input(search, { target: { value: "theme" } });
     expect(rowTitles()).toEqual(["Theme toggle does not stick"]);
+
+    cleanup();
+    renderView("/worklists/5", server);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    expect(search.value).toBe("theme");
+    await fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
 
     await fireEvent.input(search, { target: { value: "#84" } });
     expect(rowTitles()).toEqual(["Mirror host stub PR"]);
@@ -916,6 +963,37 @@ describe("WorklistView", () => {
     expect(screen.getByText("No items match this search.")).toBeTruthy();
     await fireEvent.click(screen.getByRole("radio", { name: "All" }));
     expect(rowTitles()).toEqual(["Retire the legacy exporter"]);
+  });
+
+  it("clears persisted worklist search after pinning the typed query so remount stays empty", async () => {
+    const settingsOverride: MockRouteOverride = ({ method, url, bodyText }) => {
+      if (method !== "PUT" || url.pathname !== "/api/v1/settings") return undefined;
+      const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+      return jsonResponse({
+        pinned_filters: body.pinned_filters ?? [],
+        provider_settings_loaded: true,
+      });
+    };
+    const stores = renderView("/worklists/5", server, [settingsOverride]);
+    stores.settings.setPinnedFilters([], true);
+    await waitFor(() => expect(rowTitles()).toHaveLength(3));
+
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" });
+    await fireEvent.input(search, { target: { value: "theme" } });
+    expect(readSearchFilter("worklists")).toBe("theme");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+
+    await waitFor(() => expect(search.value).toBe(""));
+    expect(readSearchFilter("worklists")).toBeUndefined();
+
+    cleanup();
+    const remounted = renderView("/worklists/5", server, [settingsOverride]);
+    remounted.settings.setPinnedFilters([{ query: "theme" }], true);
+    await waitFor(() => expect(rowTitles()).toEqual(["Theme toggle does not stick"]));
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Filter worklist items" }).value).toBe("");
+    expect(readSearchFilter("worklists")).toBeUndefined();
   });
 
   it("narrows rows with the PR list's filters and hides org names", async () => {

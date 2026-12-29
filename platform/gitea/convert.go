@@ -28,6 +28,8 @@ func convertRepository(repo *giteasdk.Repository) (gitealike.RepositoryDTO, erro
 		HTMLURL:              repo.HTMLURL,
 		CloneURL:             repo.CloneURL,
 		DefaultBranch:        repo.DefaultBranch,
+		Fork:                 repo.Fork,
+		Empty:                repo.Empty,
 		Private:              repo.Private,
 		Archived:             repo.Archived,
 		Description:          repo.Description,
@@ -72,6 +74,7 @@ func convertPullRequest(pr *giteasdk.PullRequest, mergeable *bool) gitealike.Pul
 		Merged:         pr.HasMerged,
 		MergedAt:       timePtrValue(pr.Merged),
 		MergedBy:       convertUser(pr.MergedBy),
+		MergeCommitSHA: stringValue(pr.MergedCommitID),
 		Closed:         timePtrValue(pr.Closed),
 		// convertUsers never returns nil, so both fields read as
 		// provider-confirmed sets: the Gitea API always serializes
@@ -151,6 +154,8 @@ func convertReview(review *giteasdk.PullReview) gitealike.ReviewDTO {
 		ID:        review.ID,
 		User:      convertUser(review.Reviewer),
 		State:     string(review.State),
+		Dismissed: review.Dismissed,
+		Official:  review.Official,
 		Body:      review.Body,
 		Submitted: review.Submitted,
 	}
@@ -166,6 +171,7 @@ func convertRelease(release *giteasdk.Release) gitealike.ReleaseDTO {
 		Title:       release.Title,
 		HTMLURL:     release.HTMLURL,
 		Target:      release.Target,
+		Draft:       release.IsDraft,
 		Prerelease:  release.IsPrerelease,
 		PublishedAt: nonZeroTimePtr(release.PublishedAt),
 		CreatedAt:   release.CreatedAt,
@@ -236,6 +242,9 @@ func convertCommit(commit *giteasdk.Commit) gitealike.CommitDTO {
 	}
 	out := convertCommitMeta(commit.CommitMeta)
 	out.URL = commit.HTMLURL
+	if commit.Author != nil {
+		out.AuthorLogin = commit.Author.UserName
+	}
 	if commit.RepoCommit != nil {
 		out.Message = commit.RepoCommit.Message
 		if commit.RepoCommit.Author != nil {

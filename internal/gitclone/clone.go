@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -99,6 +101,9 @@ type Manager struct {
 	// repoBrowserRefLimit overrides RepoBrowserRefLimit when positive; tests
 	// use it to exercise ref capping without creating hundreds of git refs.
 	repoBrowserRefLimit int
+	// stalledTransferSeconds overrides defaultStalledTransferSeconds when
+	// positive, so tests do not wait out the real limit.
+	stalledTransferSeconds int
 	// gcAutoPackLimit, gcAutoLooseThreshold, gcCooldown, and gcNow override
 	// bare-clone maintenance thresholds and clock in tests.
 	gcMu                 sync.Mutex
@@ -384,8 +389,12 @@ func cloneLocationFromRelative(rel string) (CloneLocation, bool) {
 	case len(parts) == 1:
 		return CloneLocation{Name: name}, true
 	case len(parts) >= 3:
+		host := parts[0]
+		if runtime.GOOS == "windows" {
+			host = strings.ReplaceAll(host, "%3A", ":")
+		}
 		return CloneLocation{
-			Host:  parts[0],
+			Host:  host,
 			Owner: strings.Join(parts[1:len(parts)-1], "/"),
 			Name:  name,
 		}, true
@@ -430,6 +439,14 @@ func (m *Manager) ClonePathInNamespace(
 	return clonePath(m.baseDir, host, owner, name)
 }
 
+// HostDir escapes port separators only where the filesystem forbids them.
+func HostDir(host string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ReplaceAll(host, ":", "%3A")
+	}
+	return host
+}
+
 func clonePath(baseDir, host, owner, name string) (string, error) {
 	if host == "" && owner == "" {
 		// Preserve local fixture clones at {baseDir}/{name}.git while
@@ -444,7 +461,7 @@ func clonePath(baseDir, host, owner, name string) (string, error) {
 		return filepath.Join(baseDir, name+".git"), nil
 	}
 	return gitremote.ClonePath(baseDir, gitremote.Identity{
-		Host:  host,
+		Host:  HostDir(host),
 		Owner: owner,
 		Name:  name,
 	})
@@ -1773,14 +1790,22 @@ func (m *Manager) fallbackSource(host string) tokenauth.Source {
 	return m.routes.FallbackSource(host)
 }
 
+// defaultStalledTransferSeconds is how long a transfer may receive nothing
+// before Git gives up on it.
+const defaultStalledTransferSeconds = 30
+
 // gitRunnerAuthed returns a runner with the selected token attached for
 // networked operations. Stop stalled transfers without limiting active clones.
 func (m *Manager) gitRunnerAuthed(
 	ctx context.Context, source tokenauth.Source, platform, host string, required bool,
 ) (gitcmd.Runner, string, error) {
+	stalledSeconds := defaultStalledTransferSeconds
+	if m.stalledTransferSeconds > 0 {
+		stalledSeconds = m.stalledTransferSeconds
+	}
 	runner := newGitRunner().
 		WithConfig("http.lowSpeedLimit", "1").
-		WithConfig("http.lowSpeedTime", "30")
+		WithConfig("http.lowSpeedTime", strconv.Itoa(stalledSeconds))
 	token, err := resolveGitToken(ctx, source, host, required)
 	if err != nil {
 		return runner, "", err

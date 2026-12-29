@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Fleet Architecture"
+description: "Guidance for federation topology, enrollment, snapshots, spoke routing, devbox execution targets, and peer transports."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-16T13:46:02Z" }
+---
+
 # Fleet Architecture
 
 Use this document for federation topology, enrollment, snapshots, spoke

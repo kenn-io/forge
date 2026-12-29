@@ -53,7 +53,7 @@ func testDBTemplateBytes(t *testing.T) []byte {
 			}
 			testDBTemplate.versions[version] = data
 		}
-		d, err := Open(path)
+		d, err := OpenEphemeral(path)
 		if err != nil {
 			testDBTemplate.initErr = err
 			return

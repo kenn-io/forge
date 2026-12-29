@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
@@ -159,11 +160,16 @@ func (s *Syncer) drainDetailQueue(
 	repoResolutions := make(repoResolutionCache)
 
 	failed := make(map[string]bool)
+	batched := make(map[string]bool)
 	for i := range queue {
 		if ctx.Err() != nil {
 			return nil
 		}
 		qi := &queue[i]
+		target := detailFreshnessTarget(*qi)
+		if batched[target.key] {
+			continue
+		}
 		repo := RepoRef{
 			Owner: qi.RepoOwner, Name: qi.RepoName,
 			Platform: qi.Platform, PlatformHost: qi.PlatformHost,
@@ -208,7 +214,6 @@ func (s *Syncer) drainDetailQueue(
 			exhausted[bucket] = true
 			continue
 		}
-		target := detailFreshnessTarget(*qi)
 		fingerprint := fingerprints[target.key].Fingerprint
 		probeMatches := fingerprint != "" && s.drainFreshness.matches(target.key, fingerprint, probedAt)
 		// Check reserves for matched probes too: freshness marking reads CI.
@@ -284,9 +289,16 @@ func (s *Syncer) drainDetailQueue(
 				itemCtx, repo, repoID, qi.Number,
 			)
 		} else {
-			providerCalls, err = s.fetchIssueDetail(
-				itemCtx, repo, repoID, qi.Number,
-			)
+			if qi.dailyDue && qi.nodeID != "" && !repo.Key.IsZero() {
+				if fetcher := s.fetcherForContext(itemCtx, repo); fetcher != nil && s.graphQLReadAllowed(itemCtx, repo, fetcher) {
+					s.readDailyIssueBatch(itemCtx, repo, repoID, fetcher, queue[i:], batched)
+				}
+			}
+			if batched[target.key] {
+				providerCalls = 1
+			} else {
+				providerCalls, err = s.fetchIssueDetail(itemCtx, repo, repoID, qi.Number)
+			}
 		}
 		if err != nil && !syncBudgetWait(err) {
 			failed[target.key] = true
@@ -326,6 +338,65 @@ func (s *Syncer) drainDetailQueue(
 		}
 	}
 	return failed
+}
+
+// readDailyIssueBatch marks only fully saved issues. Leave missing or
+// truncated results to the normal budget checks on each issue's turn.
+func (s *Syncer) readDailyIssueBatch(
+	ctx context.Context, repo RepoRef, repoID int64, fetcher *GraphQLFetcher,
+	queue []QueueItem, batched map[string]bool,
+) {
+	first := queue[0]
+	var ids []string
+	revisions := make(map[int]int64)
+	targets := make(map[int]freshnessTarget)
+	for i := range queue {
+		qi := &queue[i]
+		if !qi.dailyDue {
+			break
+		}
+		if qi.Type != QueueItemIssue || qi.nodeID == "" || qi.Platform != first.Platform ||
+			qi.PlatformHost != first.PlatformHost || qi.RepoOwner != first.RepoOwner || qi.RepoName != first.RepoName {
+			continue
+		}
+		removed, err := s.removedUpstreamForLiveSync(ctx, repoID, db.ArchiveItemTypeIssue, qi.Number)
+		if err != nil || removed {
+			continue
+		}
+		issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, repoID, qi.Number)
+		if err != nil || issue == nil {
+			continue
+		}
+		ids = append(ids, qi.nodeID)
+		qi.nodeID = "" // Don't batch this issue again if the query fails.
+		revisions[qi.Number] = issue.SnapshotRevision
+		targets[qi.Number] = detailFreshnessTarget(*qi)
+		if len(ids) == topLevelPageSize {
+			break
+		}
+	}
+
+	started := time.Now()
+	result, err := fetcher.fetchRepoIssues(ctx, repo.Owner, repo.Name, repo.Key, ids, dailyIssuesByID)
+	if err != nil {
+		logSyncFailure(ctx, slog.LevelWarn, "detail drain: fetch daily issues failed", err, "repo", repo.Owner+"/"+repo.Name)
+		return
+	}
+	for i := range result.Issues {
+		bulk := &result.Issues[i]
+		if !bulk.CommentsComplete || !bulk.TimelineComplete {
+			continue
+		}
+		target := targets[bulk.Issue.GetNumber()]
+		if err := s.syncOpenIssueFromBulk(ctx, repo, repoID, revisions, bulk); err != nil {
+			logSyncFailure(ctx, slog.LevelWarn, "detail drain: save daily issue failed", err,
+				"repo", repo.Owner+"/"+repo.Name, "number", target.ref.Number)
+			continue
+		}
+		if s.detailReadSince(ctx, target, started) {
+			batched[target.key] = true
+		}
+	}
 }
 
 // buildDetailQueueItems queries the DB for open PRs and issues in the
@@ -394,14 +465,17 @@ func (s *Syncer) buildDetailQueueItems(
 		) + fmt.Sprintf("#%d", pr.Number)
 		// A stored failed run clears only on a CI read, and a same-head rerun
 		// changes neither the parent nor the pending state.
-		ciHadPending := pr.CIHadPending || ciHasPending(pr.CIChecksJSON) ||
-			ciHasWorkflowRunEntry(pr.CIChecksJSON)
+		ciHadPending := pr.CIHadPending || cistate.HasPending(pr.CIChecksJSON) ||
+			cistate.HasWorkflowRun(pr.CIChecksJSON)
 		if repo.Platform == "github" && pr.MergeableState == "dirty" {
 			// GitHub runs no pull request workflows while a pull request has
 			// merge conflicts, so a required check that never reported stays
 			// expected until the author pushes, which changes updated_at.
 			// Counting it re-read every conflicted pull request on every pass.
-			ciHadPending = ciHasReportedPending(pr.CIChecksJSON)
+			ciHadPending = cistate.HasReportedPending(pr.CIChecksJSON)
+		}
+		if repo.Platform == "github" && cistate.RulesUnread(&pr) {
+			ciHadPending = true
 		}
 		mergeabilityPending := repo.Platform == "github" &&
 			(pr.MergeableState == "" || pr.MergeableState == "unknown")
@@ -445,6 +519,7 @@ func (s *Syncer) buildDetailQueueItems(
 			RepoOwner:       repo.Owner,
 			RepoName:        repo.Name,
 			Number:          issue.Number,
+			nodeID:          issue.PlatformExternalID,
 			PlatformHost:    repo.PlatformHost,
 			UpdatedAt:       issue.UpdatedAt,
 			DetailFetchedAt: issue.DetailFetchedAt,

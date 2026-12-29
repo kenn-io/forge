@@ -94,6 +94,16 @@ func TestCreateAdHocWorkspaceKeepsRequestedRevisionThroughHTTP(t *testing.T) {
 	require.NotNil(response)
 	assert.Equal(http.StatusBadRequest, response.StatusCode, string(response.Body))
 
+	existing, main := "feature", gitfixture.SHA(t, fixture.remote, "refs/heads/main")
+	response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
+		PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"},
+		Body:       &generated.CreateRepoWorkspaceBody{Branch: &existing, SourceRevision: &main},
+	})
+	require.Error(err)
+	require.Equal(http.StatusConflict, response.StatusCode, string(response.Body))
+	assert.NotContains(response.Error.Details, "remote")
+	assert.Contains(*response.Error.Detail, "new branch")
+
 	response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
 		PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"},
 		Body:       &generated.CreateRepoWorkspaceBody{Branch: &branch, SourceRevision: &revision},
@@ -343,6 +353,67 @@ func TestCreateAdHocWorkspaceExistingBranchIsUniquified(t *testing.T) {
 	))
 }
 
+// When the requested branch exists, the workspace gets a suffixed branch. Asking
+// for the same name again must still find that workspace.
+func TestCreateWorkspaceForTakenBranchAgainReopensIt(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	const taken, nested = "topic", "topic/part"
+	fixture := setupWorkspaceServerFixture(t, nil)
+	gitfixture.Run(t, fixture.bare, "update-ref", "refs/heads/"+taken, gitfixture.SHA(t, fixture.remote, "refs/heads/main"))
+	projectIDs := make([]string, 2)
+	for i := range projectIDs {
+		dir := gitfixture.ScratchDir(t)
+		gitfixture.Run(t, dir, "init", "-b", "main")
+		gitfixture.Run(t, dir, "-c", "user.name=Example", "-c", "user.email=example@example.com", "commit", "--allow-empty", "-m", "First commit")
+		gitfixture.Run(t, dir, "branch", taken)
+		project, err := fixture.database.CreateProject(t.Context(), db.CreateProjectInput{DisplayName: "Example", LocalPath: dir, DefaultBranch: "main"})
+		require.NoError(t, err)
+		projectIDs[i] = project.ID
+	}
+	inProject := func(projectID string) func(string) (*generated.WorkspaceResponse, error) {
+		return func(branch string) (*generated.WorkspaceResponse, error) {
+			response, err := fixture.client.HTTP.CreateProjectWorkspaceWithResponse(t.Context(), &generated.CreateProjectWorkspaceRequestOptions{
+				PathParams: &generated.CreateProjectWorkspacePath{ProjectID: projectID}, Body: &generated.CreateProjectWorkspaceBody{Branch: &branch},
+			})
+			return response.JSON202, err
+		}
+	}
+	inRepo := func(branch string) (*generated.WorkspaceResponse, error) {
+		response, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
+			PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"}, Body: &generated.CreateRepoWorkspaceBody{Branch: &branch},
+		})
+		return response.JSON202, err
+	}
+
+	seen := map[string]bool{}
+	for _, create := range []func(string) (*generated.WorkspaceResponse, error){inProject(projectIDs[0]), inProject(projectIDs[1]), inRepo} {
+		for _, branch := range []string{taken, nested} {
+			first, err := create(branch)
+			require.NoError(t, err)
+			require.NotEqual(t, branch, first.GitHeadRef)
+			require.False(t, seen[first.ID], "another repository or name must not match")
+			seen[first.ID] = true
+			waitForWorkspaceReady(t, t.Context(), fixture.client, first.ID)
+
+			for _, again := range []string{branch, first.GitHeadRef} {
+				reopened, err := create(again)
+				require.NoError(t, err)
+				require.Equal(t, first.ID, reopened.ID, again)
+				require.Nil(t, reopened.Created)
+			}
+		}
+	}
+
+	// Reuse asks for the taken branch itself, not for the suffixed one.
+	reused, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), &generated.CreateRepoWorkspaceRequestOptions{
+		PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"},
+		Body:       &generated.CreateRepoWorkspaceBody{Branch: new(taken), ReuseExistingBranch: new(true)},
+	})
+	require.NoError(t, err)
+	require.Equal(t, taken, reused.JSON202.GitHeadRef)
+	waitForWorkspaceReady(t, t.Context(), fixture.client, reused.JSON202.ID)
+}
+
 func TestCreateAdHocWorkspaceReusesExistingBranchWhenAsked(t *testing.T) {
 	runParallelWorkspaceGitTest(t)
 	assert := assert.New(t)
@@ -480,4 +551,34 @@ func TestCreateAdHocWorkspaceAfterInWorktreeBranchRename(t *testing.T) {
 		`^spike/rate-limits-v2-[0-9a-f]{4}$`,
 		unique.JSON202.GitHeadRef,
 	)
+}
+
+func TestCreateAdHocWorkspacePushedBranch(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+	fixture := setupWorkspaceServerFixture(t, nil)
+	branch := "spike/pushed"
+	tip := gitfixture.SHA(t, fixture.remote, "refs/heads/feature")
+	gitfixture.Run(t, fixture.remote, "update-ref", "refs/heads/"+branch, tip)
+	gitfixture.Run(t, fixture.bare, "update-ref", "refs/heads/"+branch, gitfixture.SHA(t, fixture.remote, "refs/heads/main"))
+	options := &generated.CreateRepoWorkspaceRequestOptions{PathParams: &generated.CreateRepoWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget"}, Body: &generated.CreateRepoWorkspaceBody{Branch: &branch}}
+	response, err := fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+	require.Error(t, err)
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(response.Body))
+	require.Equal(t, true, response.Error.Details["remote"])
+	options.Body.ReuseExistingBranch = new(true)
+	response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+	require.NoError(t, err)
+	ready := waitForWorkspaceReady(t, t.Context(), fixture.client, response.JSON202.ID)
+	require.Equal(t, tip, gitfixture.SHA(t, ready.WorktreePath, "HEAD"))
+	require.Equal(t, "origin/"+branch, strings.TrimSpace(string(gitfixture.Run(t, ready.WorktreePath, "rev-parse", "--abbrev-ref", "@{upstream}"))))
+
+	// A pushed branch that another worktree has checked out cannot be reused.
+	parked := "spike/parked"
+	gitfixture.Run(t, fixture.remote, "update-ref", "refs/heads/"+parked, tip)
+	gitfixture.Run(t, ready.WorktreePath, "switch", "-c", parked)
+	options.Body.Branch = &parked
+	response, err = fixture.client.HTTP.CreateRepoWorkspaceWithResponse(t.Context(), options)
+	require.Error(t, err)
+	require.Equal(t, http.StatusConflict, response.StatusCode, string(response.Body))
+	require.Equal(t, false, response.Error.Details["remote"])
 }

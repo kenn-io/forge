@@ -12,13 +12,16 @@ const guidanceResourceURI = "kenn-forge://mcp/guidance"
 //go:embed guidance.md
 var guidanceMarkdown string
 
-const serverInstructions = `Forge caches provider PRs, issues, checks, reviews and stacks. Read them with kenn_forge_get_item_context (one) or kenn_forge_list_pull_contexts (many, merge queues), not gh pr view, gh pr checks, gh issue view or provider APIs. Use gh after a push for what it changed, for CI logs, or for data Forge lacks or reports stale. Register each PR or issue you create or start work on with kenn_forge_add_workspace_target, every PR in a stack; a successful add needs no confirming list.`
+// readInstructions name only tools that read-only clients have.
+const readInstructions = `Forge caches provider PRs, issues, checks, reviews and stacks. Read them with kenn_forge_get_item_context (one) or kenn_forge_list_pull_contexts (many, merge queues), not gh pr view, gh pr checks, gh issue view or provider APIs. Use gh after a push for what it changed, for CI logs, or for data Forge lacks or reports stale.`
+
+const serverInstructions = readInstructions + ` Register each PR or issue you create or start work on with kenn_forge_add_workspace_target, every PR in a stack; a successful add needs no confirming list.`
 
 const reviewCandidatesPrompt = serverInstructions + `
 
 Use kenn-forge's cached data to triage review work.
 
-Call kenn_forge_list_repos first to learn valid repo filters, repository keys, and sync freshness. The key is platform_repo_id (the provider's integer repository ID), or bitbucket_repository_uuid for Bitbucket Cloud repositories, which have no integer ID. Copy that key and platform_host into later repository and item references; a reference without the key resolves by provider, host, owner, and name to the repository that currently holds that route.
+Use kenn_forge_list_repos to check sync freshness. Owner and name suffice for one visible match. If several match, choose a candidate by provider and platform_host. Reuse its provider, platform_host and platform_repo_id (bitbucket_repository_uuid for Bitbucket Cloud) in later calls.
 Use kenn_forge_find_review_candidates for recent PR and issue activity.
 Inspect details only for plausible items with kenn_forge_get_item_context.
 Use kenn_forge_get_item_diff to check the size and shape of a change before claiming it; request the full diff file only when the summary is not enough.

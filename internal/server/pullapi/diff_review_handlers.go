@@ -40,8 +40,7 @@ func (s *Handler) createDiffReviewDraftComment(
 	ctx context.Context,
 	input *createDiffReviewDraftCommentInput,
 ) (*createDiffReviewDraftCommentOutput, error) {
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	if strings.TrimSpace(input.Body.Body) == "" {
 		return nil, huma.Error400BadRequest("comment body must not be empty")
 	}
 	lineRange, err := dbReviewLineRange(input.Body.Range)
@@ -62,7 +61,7 @@ func (s *Handler) createDiffReviewDraftComment(
 		return nil, huma.Error500InternalServerError("create review draft failed")
 	}
 	comment, err := s.db.CreateMRReviewDraftComment(ctx, draft.ID, db.MRReviewDraftCommentInput{
-		Body:  body,
+		Body:  input.Body.Body,
 		Range: lineRange,
 	})
 	if err != nil {
@@ -78,8 +77,7 @@ func (s *Handler) editDiffReviewDraftComment(
 	ctx context.Context,
 	input *editDiffReviewDraftCommentInput,
 ) (*editDiffReviewDraftCommentOutput, error) {
-	body := strings.TrimSpace(input.Body.Body)
-	if body == "" {
+	if strings.TrimSpace(input.Body.Body) == "" {
 		return nil, huma.Error400BadRequest("comment body must not be empty")
 	}
 	lineRange, err := dbReviewLineRange(input.Body.Range)
@@ -104,7 +102,7 @@ func (s *Handler) editDiffReviewDraftComment(
 		return nil, huma.Error404NotFound("review draft not found")
 	}
 	comment, err := s.db.UpdateMRReviewDraftComment(ctx, draft.ID, commentID, db.MRReviewDraftCommentInput{
-		Body:  body,
+		Body:  input.Body.Body,
 		Range: lineRange,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -277,11 +275,11 @@ func (s *Handler) applyReviewSuggestions(
 	)
 	s.syncAfterProviderMutation(repo.Repo, input.Number, "review_suggestion_apply", nil)
 	if err != nil {
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			string(repoProviderKind(repo.Repo)),
 			repoProviderHost(repo.Repo),
-			"apply review suggestions on provider failed",
+			"the suggestion",
 		)
 	}
 	response := ApplyReviewSuggestionResponse{Status: "applied"}
@@ -349,11 +347,15 @@ func verifyReviewSuggestionReplacement(body, replacement string) (string, error)
 }
 
 type markdownFence struct {
+	indent int
 	marker byte
 	length int
 	info   string
 }
 
+// markdownSuggestionReplacements returns the lines of each suggestion fence as
+// GitHub reads them. A fence holding one blank line gives the same empty
+// replacement as an empty fence, because GitHub deletes the lines for both.
 func markdownSuggestionReplacements(body string) []string {
 	if body == "" {
 		return nil
@@ -374,10 +376,29 @@ func markdownSuggestionReplacements(body string) []string {
 			lineIndex = closeIndex + 1
 			continue
 		}
-		replacements = append(replacements, strings.Join(lines[lineIndex+1:closeIndex], "\n"))
+		content := lines[lineIndex+1 : closeIndex]
+		for i, line := range content {
+			content[i] = trimMarkdownFenceIndent(line, fence.indent)
+		}
+		replacements = append(replacements, strings.Join(content, "\n"))
 		lineIndex = closeIndex + 1
 	}
 	return replacements
+}
+
+// trimMarkdownFenceIndent removes up to indent columns, the indentation of the
+// opening fence, from a content line. A tab reaches column 4, so a tab that
+// crosses the indent leaves its remaining columns as spaces.
+func trimMarkdownFenceIndent(line string, indent int) string {
+	for i := range indent {
+		if strings.HasPrefix(line[i:], "\t") {
+			return strings.Repeat(" ", 4-indent) + line[i+1:]
+		}
+		if !strings.HasPrefix(line[i:], " ") {
+			return line[i:]
+		}
+	}
+	return line[indent:]
 }
 
 func closingMarkdownFenceIndex(lines []string, openIndex int, fence markdownFence) int {
@@ -402,6 +423,7 @@ func markdownFenceContent(line string) (string, bool) {
 }
 
 func openingMarkdownFence(line string) (markdownFence, bool) {
+	indent := len(line) - len(strings.TrimLeft(line, " "))
 	line, ok := markdownFenceContent(line)
 	if !ok {
 		return markdownFence{}, false
@@ -421,6 +443,7 @@ func openingMarkdownFence(line string) (markdownFence, bool) {
 		return markdownFence{}, false
 	}
 	return markdownFence{
+		indent: indent,
 		marker: marker,
 		length: length,
 		info:   strings.TrimSpace(line[length:]),
@@ -552,7 +575,11 @@ func (s *Handler) publishDiffReviewDraft(
 	if draft != nil {
 		draftComments = draft.Comments
 	}
-	if len(draftComments) == 0 && strings.TrimSpace(input.Body.Body) == "" {
+	summary := input.Body.Body
+	if strings.TrimSpace(summary) == "" {
+		summary = ""
+	}
+	if len(draftComments) == 0 && summary == "" {
 		return nil, huma.Error400BadRequest("review draft has no comments")
 	}
 	reviewHeadSHA := mr.DiffHeadSHA
@@ -566,7 +593,13 @@ func (s *Handler) publishDiffReviewDraft(
 	// a moved base SHA with an unchanged head. The per-comment head check
 	// below only compares DiffHeadSHA, so a stale base would otherwise let
 	// an approval land on an out-of-date diff.
-	if action == platform.ReviewActionApprove && caps.MutationHeadBinding {
+	// The other actions use the same gate once the provider reported a
+	// newer head than the reviewed diff. They stay allowed when only the
+	// base moved, because their comments are bound to the unchanged head,
+	// and on a closed pull request, whose diff may never be synced again.
+	headMoved := mr.State == db.MergeRequestStateOpen &&
+		mr.PlatformHeadSHA != "" && mr.PlatformHeadSHA != reviewHeadSHA
+	if headMoved || (action == platform.ReviewActionApprove && caps.MutationHeadBinding) {
 		gatedHead, gateErr := s.reviewedHeadSHA(repo.Row(), mr)
 		if gateErr != nil {
 			return nil, gateErr
@@ -576,10 +609,24 @@ func (s *Handler) publishDiffReviewDraft(
 	if reviewHeadSHA == "" {
 		return nil, huma.Error409Conflict("review diff is unavailable")
 	}
+	if err := s.verifyClientReviewedHead(
+		repo.Row(), input.Number, input.Body.ExpectedHeadSHA, reviewHeadSHA,
+	); err != nil {
+		return nil, err
+	}
+	oldComments := 0
 	for _, comment := range draftComments {
 		if comment.Range.DiffHeadSHA == "" || comment.Range.DiffHeadSHA != reviewHeadSHA {
-			return nil, huma.Error409Conflict("review draft is stale")
+			oldComments++
 		}
+	}
+	switch {
+	case oldComments == 1:
+		return nil, huma.Error409Conflict("1 draft comment was written on an older commit. Delete it or add it again.")
+	case oldComments > 1:
+		return nil, huma.Error409Conflict(fmt.Sprintf("%d draft comments were written on an older commit. Delete them or add them again.", oldComments))
+	}
+	for _, comment := range draftComments {
 		if !caps.NativeMultilineRanges && (comment.Range.StartLine != nil || comment.Range.StartSide != "") {
 			return nil, huma.Error400BadRequest("multiline review ranges are unsupported")
 		}
@@ -604,7 +651,7 @@ func (s *Handler) publishDiffReviewDraft(
 		})
 	}
 	if _, err := mutator.PublishDiffReviewDraft(ctx, platformRepoRefFromDB(repo.Repo), input.Number, platform.PublishDiffReviewDraftInput{
-		Body:     strings.TrimSpace(input.Body.Body),
+		Body:     summary,
 		Action:   action,
 		HeadSHA:  reviewHeadSHA,
 		Comments: comments,
@@ -614,7 +661,10 @@ func (s *Handler) publishDiffReviewDraft(
 		host := repoProviderHost(repo.Repo)
 		if partialErr, ok := errors.AsType[*platform.DiffReviewPublishPartialError](err); ok {
 			if draft != nil && len(partialErr.PublishedCommentIDs) > 0 {
-				if discardErr := s.deletePublishedReviewDraftComments(ctx, draft.ID, mr.ID, partialErr.PublishedCommentIDs); discardErr != nil {
+				published := slices.DeleteFunc(draftComments, func(comment db.MRReviewDraftComment) bool {
+					return !slices.Contains(partialErr.PublishedCommentIDs, comment.ID)
+				})
+				if discardErr := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, published); discardErr != nil {
 					return nil, huma.Error500InternalServerError("discard partially published review draft comments failed")
 				}
 			}
@@ -633,7 +683,11 @@ func (s *Handler) publishDiffReviewDraft(
 			if mapped := diffReviewPartialPublishProblem(partialErr, repo.Repo); mapped != nil {
 				return nil, mapped
 			}
-			return &actionStatusOutput{Body: ActionStatusBody{Status: "partially_published"}}, nil
+			body := ActionStatusBody{Status: "partially_published"}
+			if partialErr.Err != nil {
+				body.Reason = httpapi.ProviderActionProblem(partialErr.Err, provider, host, "part of the review").Error()
+			}
+			return &actionStatusOutput{Body: body}, nil
 		}
 		unknown := isOutcomeUnknown(err)
 		if errors.Is(err, platform.ErrStaleState) || unknown {
@@ -646,15 +700,17 @@ func (s *Handler) publishDiffReviewDraft(
 			}
 			return nil, httpapi.MutationOutcomeUnknown(detail, provider, host)
 		}
-		return nil, httpapi.ProviderCallProblemWithDetail(
+		return nil, httpapi.ProviderActionProblem(
 			err,
 			provider,
 			host,
-			"publish review draft on provider failed",
+			"the review",
 		)
 	}
-	if err := s.db.DeleteMRReviewDraft(ctx, mr.ID); err != nil {
-		return nil, huma.Error500InternalServerError("discard published review draft failed")
+	if draft != nil {
+		if err := s.db.DeletePublishedMRReviewDraftComments(ctx, draft, draftComments); err != nil {
+			return nil, huma.Error500InternalServerError("discard published review draft failed")
+		}
 	}
 	if err := s.tryIngestPublishedReviewThreads(ctx, repo.Repo, *mr); err != nil {
 		s.syncAfterReviewDraftPublish(repo.Repo, input.Number)
@@ -697,7 +753,7 @@ func (s *Handler) syncAfterReviewDraftPublish(repo db.Repo, number int) {
 // preserve their normal error mapping instead of claiming the review may have
 // been saved.
 func isOutcomeUnknown(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, platform.ErrDiffReviewNotStarted) {
 		return false
 	}
 	if pe, ok := errors.AsType[*platform.Error](err); ok {
@@ -720,7 +776,7 @@ func diffReviewPartialPublishProblem(
 	if platformErr.Code != platform.ErrCodeStaleState {
 		return nil
 	}
-	mapped := httpapi.ProviderCallProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo))
+	mapped := httpapi.ProviderActionProblem(err.Err, string(repoProviderKind(repo)), repoProviderHost(repo), "the review")
 	if problem, ok := mapped.(*httpapi.ProblemError); ok {
 		if problem.Details == nil {
 			problem.Details = map[string]any{}
@@ -729,27 +785,6 @@ func diffReviewPartialPublishProblem(
 		problem.Details["publishedCommentCount"] = len(err.PublishedCommentIDs)
 	}
 	return mapped
-}
-
-func (s *Handler) deletePublishedReviewDraftComments(
-	ctx context.Context,
-	draftID int64,
-	mrID int64,
-	commentIDs []int64,
-) error {
-	for _, commentID := range commentIDs {
-		if err := s.db.DeleteMRReviewDraftComment(ctx, draftID, commentID); err != nil {
-			return err
-		}
-	}
-	remaining, err := s.db.ListMRReviewDraftComments(ctx, draftID)
-	if err != nil {
-		return err
-	}
-	if len(remaining) == 0 {
-		return s.db.DeleteMRReviewDraft(ctx, mrID)
-	}
-	return nil
 }
 
 func (s *Handler) resolveDiffReviewThread(
@@ -816,7 +851,10 @@ func (s *Handler) setDiffReviewThreadResolved(
 		)
 	}
 	if err != nil {
-		return nil, huma.Error502BadGateway("update review thread on provider failed")
+		return nil, httpapi.ProviderActionProblem(
+			err, string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+			"the review thread update",
+		)
 	}
 	var resolvedAt *time.Time
 	if resolved {
@@ -1092,15 +1130,32 @@ func mergeRequestEventResponseFromDB(event db.MREvent) mergeRequestEventResponse
 
 func (s *Handler) mergeRequestEventResponses(
 	ctx context.Context,
-	mrID int64,
+	repo db.Repo, mrID int64,
 	events []db.MREvent,
 ) ([]mergeRequestEventResponse, error) {
 	threads, err := s.db.ListMRReviewThreads(ctx, mrID)
 	if err != nil {
 		return nil, err
 	}
+	var names map[string]string
+	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
+		ids := make([]string, 0, len(events)+len(threads))
+		for _, event := range events {
+			ids = append(ids, event.Author)
+		}
+		for _, thread := range threads {
+			ids = append(ids, thread.AuthorLogin)
+		}
+		names, err = s.db.BitbucketDisplayNames(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+	}
 	threadsByProviderID := make(map[string]diffReviewThreadResponse, len(threads)*2)
 	for _, thread := range threads {
+		if name := names[thread.AuthorLogin]; name != "" {
+			thread.AuthorLogin = name
+		}
 		resp := diffReviewThreadResponseFromDB(thread)
 		if thread.ProviderThreadID != "" {
 			threadsByProviderID[thread.ProviderThreadID] = resp
@@ -1112,6 +1167,7 @@ func (s *Handler) mergeRequestEventResponses(
 	out := make([]mergeRequestEventResponse, 0, len(events))
 	for _, event := range events {
 		resp := mergeRequestEventResponseFromDB(event)
+		resp.AuthorDisplayName = names[event.Author]
 		if event.EventType == "review_comment" {
 			if thread, ok := threadsByProviderID[event.PlatformExternalID]; event.PlatformExternalID != "" && ok {
 				resp.DiffThread = &thread
@@ -1127,8 +1183,7 @@ func (s *Handler) mergeRequestEventResponses(
 }
 
 func dbReviewLineRange(input diffReviewLineRange) (db.ReviewLineRange, error) {
-	path := strings.TrimSpace(input.Path)
-	if path == "" {
+	if input.Path == "" {
 		return db.ReviewLineRange{}, huma.Error400BadRequest("review range path is required")
 	}
 	side := strings.ToLower(strings.TrimSpace(input.Side))
@@ -1166,8 +1221,8 @@ func dbReviewLineRange(input diffReviewLineRange) (db.ReviewLineRange, error) {
 		return db.ReviewLineRange{}, huma.Error400BadRequest("review range start_line must be before line")
 	}
 	return db.ReviewLineRange{
-		Path:        path,
-		OldPath:     strings.TrimSpace(input.OldPath),
+		Path:        input.Path,
+		OldPath:     input.OldPath,
 		Side:        side,
 		StartSide:   startSide,
 		StartLine:   input.StartLine,

@@ -1,0 +1,1 @@
+-- One-way data cleanup: the deleted review events cannot be restored.

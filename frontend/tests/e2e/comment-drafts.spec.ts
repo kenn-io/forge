@@ -7,6 +7,27 @@ for (const [kind, path] of [
   ["pull request", "/pulls/github/acme/widgets/42"],
   ["issue", "/issues/github/acme/widgets/7"],
 ] as const) {
+  test(`keeps another tab's ${kind} draft after posting`, async ({ page, context }) => {
+    const other = await context.newPage();
+    await Promise.all(
+      [page, other].map(async (tab) => {
+        await mockApi(tab);
+        await tab.goto(path);
+        await expect(tab.locator(".comment-box .comment-editor-input")).toBeEditable();
+      }),
+    );
+    await page.route(`**/api/v1${path}/comments`, (route) => route.fulfill({ status: 201, json: {} }));
+    const editor = page.locator(".comment-box .comment-editor-input");
+    const otherEditor = other.locator(".comment-box .comment-editor-input");
+    await editor.fill("Please verify rollback");
+    await otherEditor.fill("Also check backups");
+
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(editor).toHaveText("");
+    await other.reload();
+    await expect(otherEditor).toHaveText("Also check backups");
+  });
+
   test(`does not restore a ${kind} draft in a replacement repository at the same route`, async ({ page }) => {
     const api = createMockApiHandler();
     let repositoryId = 1104;
@@ -96,3 +117,29 @@ for (const [kind, path] of [
     await expect(editor).toHaveText("");
   });
 }
+
+test("saves each edit to a restored issue draft without losing YAML indentation", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/issues/github/acme/widgets/7");
+  const editor = page.locator(".comment-box .comment-editor-input");
+  await expect(editor).toBeEditable();
+  await editor.fill("server:");
+  await editor.press("Shift+Enter");
+  await page.keyboard.insertText("  message: Hello  world");
+  const draft = "server:\n  message: Hello  world";
+  const saved = () =>
+    page.evaluate(() => {
+      const drafts = Object.entries<string>(localStorage);
+      return drafts.find(([key]) => key.startsWith("kenn-forge:comment-draft:"))?.[1];
+    });
+  await expect.poll(saved).toBe(draft);
+
+  await page.reload();
+  await expect(editor).toBeEditable();
+  await editor.focus();
+  await editor.press("Control+End");
+  await page.keyboard.type("!");
+  expect.soft(await saved()).toBe(draft + "!");
+  await page.keyboard.type("?");
+  expect(await saved()).toBe(draft + "!?");
+});

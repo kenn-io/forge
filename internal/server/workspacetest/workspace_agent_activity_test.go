@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
@@ -128,6 +129,13 @@ func TestWorkspaceAgentActivityFlowsThroughHTTPResponsesE2E(t *testing.T) {
 	require.NotNil(linkedWorkspace.AgentState)
 	assert.Equal(ws.ID, linkedWorkspace.ID)
 	assert.Equal(generated.WorkspaceRefAgentStateWorking, *linkedWorkspace.AgentState)
+
+	pulls, err := fixture.server.MCPBackend().ListPulls(ctx, mcpserver.ItemListQuery{State: "open"})
+	require.NoError(err)
+	require.Len(pulls, 1)
+	require.NotNil(pulls[0].Workspace)
+	assert.Equal(ws.ID, pulls[0].Workspace.ID)
+	assert.Equal(new("working"), pulls[0].Workspace.AgentState)
 
 	require.NoError(os.WriteFile(
 		filepath.Join(ws.WorktreePath, "activity.txt"), []byte("activity\n"), 0o644,

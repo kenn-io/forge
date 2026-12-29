@@ -17,6 +17,7 @@ import (
 )
 
 func TestObjectCommandReapsCanceledProcess(t *testing.T) {
+	t.Parallel()
 	r := gittest.NewRepoWithCommit(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -94,6 +95,7 @@ func TestObjectViewIgnoresGlobalAndSystemConfig(t *testing.T) {
 }
 
 func TestMergeTreeLeavesCallerObjectsUnchanged(t *testing.T) {
+	t.Parallel()
 	r := gittest.NewRepoWithCommit(t)
 	require := require.New(t)
 	common := r.CommitFile("work", "original\n", "common")

@@ -345,6 +345,7 @@ export const mockSettings: SettingsResponse = {
     },
   ],
   repo_presets: [],
+  pinned_filters: [],
   activity: {
     collapse_threads: false,
     item_types: ["pr", "issue"],

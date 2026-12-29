@@ -149,6 +149,20 @@ describe("prTimelineFilter", () => {
     ).toEqual([1, 2]);
   });
 
+  it("keeps Bitbucket names ending in bot", () => {
+    const events = [event({ EventType: "issue_comment", Author: "Jane Talbot" })];
+    expect(
+      filterPREvents(events, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "bitbucket", "bitbucket.org"),
+    ).toEqual(events);
+  });
+
+  it("hides Bitbucket Data Center bot comments", () => {
+    const events = [event({ EventType: "issue_comment", Author: "build-bot" })];
+    expect(
+      filterPREvents(events, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "bitbucket", "code.example.com"),
+    ).toEqual([]);
+  });
+
   it("filters by disabled buckets and bots", () => {
     const events = [
       event({ ID: 1, EventType: "issue_comment", Author: "alice" }),

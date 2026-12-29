@@ -170,7 +170,29 @@ describe("merging a selection of pull requests", () => {
     );
   });
 
-  it("counts a PR whose merge is already waiting for CI as queued, not failed", async () => {
+  it("credits the author with a GitHub address only for pull requests on GitHub", async () => {
+    mergePull.mockResolvedValue({ merged: true, sha: "abc", message: "" });
+    const settled = vi.fn();
+    const author = { Body: "Body", Author: "cat", AuthorDisplayName: "Cat Ruiz" };
+
+    runListItemAction(
+      runtime,
+      [
+        target(21, author),
+        target(22, { ...author, repo: { ...pull.repo, provider: "gitlab", platform_host: "gitlab.com" } }),
+      ],
+      { type: "merge", method: "squash", deleteWorkspaces: false },
+      { onSettled: settled },
+    );
+
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    const message = (number: number) =>
+      mergePull.mock.calls.find((call) => call[0].number === number)?.[1].commit_message;
+    expect(message(21)).toBe("Body\n\nCo-authored-by: Cat Ruiz <cat@users.noreply.github.com>");
+    expect(message(22)).toBe("Body");
+  });
+
+  it("says the earlier choices stand when a merge turns out to be already waiting for CI", async () => {
     const alreadyPending = {
       type: "about:blank",
       title: "Conflict",
@@ -179,20 +201,26 @@ describe("merging a selection of pull requests", () => {
       detail: "a deferred merge is already waiting for this pull request",
       details: { reason: "already_pending" },
     };
-    deferMergePull.mockRejectedValue(
-      new GeneratedProblemResponse(alreadyPending, Response.json(alreadyPending, { status: 409 })),
+    deferMergePull.mockImplementation((params: { number: number }) =>
+      params.number === 21
+        ? Promise.reject(new GeneratedProblemResponse(alreadyPending, Response.json(alreadyPending, { status: 409 })))
+        : Promise.resolve({}),
     );
     const settled = vi.fn();
 
     runListItemAction(
       runtime,
-      [target(21, { CIStatus: "pending" })],
+      [target(21, { CIStatus: "pending" }), target(22, { CIStatus: "pending" })],
       { type: "merge", method: "squash", deleteWorkspaces: false },
       { onSettled: settled },
     );
 
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
-    expect(getFlashes().map((flash) => flash.message)).toContain("1 PR will merge once CI passes.");
+    expect(getFlashes().at(-1)).toMatchObject({
+      message:
+        "1 PR will merge once CI passes. acme/widgets#21 was already set to merge after CI, so its earlier merge and workspace choices stand.",
+      tone: "warning",
+    });
   });
 
   it("warns when a merged PR's workspace could not be deleted", async () => {

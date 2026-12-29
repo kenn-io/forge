@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Documentation Authoring"
+description: "Guidance for changes to user-facing documentation, workflow screenshots, or the Zensical site."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-17T11:06:02Z" }
+---
+
 # Documentation Authoring
 
 Use this document for changes to user-facing documentation, workflow

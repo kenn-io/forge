@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -939,10 +940,18 @@ func (c *RoutedClient) ListRepositoriesByOwner(ctx context.Context, owner string
 	return c.listRepositoriesByOwnerAcrossRoutes(ctx, owner)
 }
 
-func (c *RoutedClient) ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, error) {
+func (c *RoutedClient) GetLatestRelease(ctx context.Context, owner, repo string) (*gh.RepositoryRelease, error) {
 	client, err := c.routeForRepoContext(ctx, owner, repo)
 	if err != nil {
 		return nil, err
+	}
+	return client.GetLatestRelease(ctx, owner, repo)
+}
+
+func (c *RoutedClient) ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, bool, error) {
+	client, err := c.routeForRepoContext(ctx, owner, repo)
+	if err != nil {
+		return nil, false, err
 	}
 	return client.ListReleases(ctx, owner, repo, perPage)
 }
@@ -1135,12 +1144,12 @@ func (c *RoutedClient) GetRepository(ctx context.Context, owner, repo string) (*
 	return client.GetRepository(ctx, owner, repo)
 }
 
-func (c *RoutedClient) GetRepositoryByID(ctx context.Context, owner string, id int64) (*gh.Repository, error) {
-	client, err := c.routeForOwnerContext(ctx, owner)
+func (c *RoutedClient) GetRepositoryByID(ctx context.Context, owner, name string, id int64) (*gh.Repository, error) {
+	client, err := c.routeForRepoContext(ctx, owner, name)
 	if err != nil {
 		return nil, err
 	}
-	return client.GetRepositoryByID(ctx, owner, id)
+	return client.GetRepositoryByID(ctx, owner, name, id)
 }
 
 func (c *RoutedClient) CreateReview(ctx context.Context, owner, repo string, number int, event, body string) (*gh.PullRequestReview, error) {
@@ -1320,12 +1329,12 @@ func (c *RoutedClient) ListPullRequestsPage(ctx context.Context, owner, repo, st
 	return client.ListPullRequestsPage(ctx, owner, repo, state, page)
 }
 
-func (c *RoutedClient) ListIssuesPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.Issue, bool, error) {
+func (c *RoutedClient) ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
 	client, err := c.routeForRepoContext(ctx, owner, repo)
 	if err != nil {
 		return nil, false, err
 	}
-	return client.ListIssuesPage(ctx, owner, repo, state, page)
+	return client.ListIssuesPage(ctx, owner, repo, state, page, since)
 }
 
 func (c *RoutedClient) InvalidateListETagsForRepo(owner, repo string, endpoints ...string) {

@@ -81,6 +81,25 @@ func TestEnsureAuthToken(t *testing.T) {
 	assert.Equal(token, read)
 }
 
+func TestEnsureMCPReadTokenDiffersFromAuthToken(t *testing.T) {
+	require := require.New(t)
+	dir := secrettest.Dir(t)
+	auth, err := EnsureAuthToken(dir)
+	require.NoError(err)
+
+	read, err := EnsureMCPReadToken(dir)
+	require.NoError(err)
+	again, err := EnsureMCPReadToken(dir)
+	require.NoError(err)
+
+	require.Len(read, 64)
+	require.NotEqual(auth, read, "the read-only token must not grant full access")
+	require.Equal(read, again, "restarts must not invalidate connected clients")
+	info, err := os.Stat(filepath.Join(dir, "mcp_read_token"))
+	require.NoError(err)
+	require.Equal(os.FileMode(0o600), info.Mode().Perm())
+}
+
 // TestReadAuthTokenAbsent reports empty (not an error) when no token
 // was ever minted, so probing clients can distinguish "no auth" from
 // failure.

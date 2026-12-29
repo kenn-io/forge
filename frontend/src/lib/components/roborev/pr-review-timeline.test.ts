@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { PREvent } from "../../api/types.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
-import { buildRoborevTimeline, localReviewEntry, providerReviewEntry } from "./pr-review-timeline.js";
+import {
+  buildRoborevTimeline,
+  hasProviderReviews,
+  localReviewEntry,
+  providerReviewEntry,
+} from "./pr-review-timeline.js";
 
 const HEAD = "96027d7aa1b2c3d4e5f60718293a4b5c6d7e8f90";
 
@@ -43,6 +48,61 @@ function job(overrides: Partial<RoborevModels.ReviewJob>): RoborevModels.ReviewJ
 }
 
 describe("providerReviewEntry", () => {
+  it.each([
+    ["Changes require fixes before merge.", "findings", null],
+    ["No fixes needed before merge.", "clean", 0],
+  ])("reads the 0.79 verdict: %s", (line, verdict, findings) => {
+    const body = "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** " + line;
+    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({ verdict, findings, verdictStated: true });
+  });
+
+  it.each([
+    [
+      "warning before verdict",
+      "**Not fully reviewed:** part of this change was too large for a reviewer to read.\n\n**Verdict:** No fixes needed before merge.",
+      "clean",
+    ],
+    [
+      "reviewers before verdict",
+      "**Reviewers:** reviewer completed.\n\n**Verdict:** Changes require fixes before merge.",
+      "findings",
+    ],
+    [
+      "mixed individual reviews",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\n**Verdict:** Changes require fixes before merge.",
+      "unknown",
+    ],
+    [
+      "failed individual review",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (failed)\n\nReview failed.",
+      "unknown",
+    ],
+    [
+      "plain individual finding",
+      "> Synthesis unavailable. Showing individual review outputs.\n\n### Review 1 (done)\n\n**Verdict:** No fixes needed before merge.\n\n---\n\n### Review 2 (done)\n\nMissing input validation.",
+      "unknown",
+    ],
+    [
+      "code block in passing review",
+      "**Verdict:** No fixes needed before merge.\n\n### Low\n\n- Example:\n\n```\n**Verdict:** Changes require fixes before merge.\n```",
+      "clean",
+    ],
+    ["mid-line quote", "- The parser reads **Verdict:** Changes require fixes before merge.", "unknown"],
+  ])("handles %s", (_, review, verdict) => {
+    const body = "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n" + review;
+    expect(providerReviewEntry(comment(11, body), HEAD)?.verdict).toBe(verdict);
+  });
+
+  it("ignores a failing verdict quoted in a folded nit", () => {
+    const body =
+      "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No fixes needed before merge.\n\n<details><summary>Nits</summary>\n\n> **Verdict:** Changes require fixes before merge.\n\n</details>";
+    expect(providerReviewEntry(comment(11, body), HEAD)).toMatchObject({
+      verdict: "clean",
+      findings: 0,
+      verdictStated: true,
+    });
+  });
+
   it("reads a clean combined review", () => {
     const entry = providerReviewEntry(
       comment(
@@ -100,18 +160,28 @@ describe("providerReviewEntry", () => {
     ).toBeNull();
   });
 
-  it("reads a Bitbucket pull request comment", () => {
-    const entry = providerReviewEntry(
-      {
-        ...comment(
-          16,
-          "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No issues found.\n",
-        ),
-        EventType: "comment",
-      },
-      HEAD,
-    );
-    expect(entry).toMatchObject({ verdict: "clean", state: "current" });
+  const CLEAN_REVIEW =
+    "<!-- roborev-pr-comment -->\n## roborev: Combined Review (`96027d7`)\n\n**Verdict:** No issues found.\n";
+
+  it.each([
+    ["another account", "mallory", ""],
+    ["another bot", "other-ci[bot]", '{"actor_account_type":"bot"}'],
+    ["a user who owns the bare login", "roborev-ci", '{"actor_account_type":"user"}'],
+    ["the bare login without an account type", "roborev-ci", ""],
+    ["the bare login with unreadable metadata", "roborev-ci", "{"],
+  ])("ignores a copied review from %s", (_, author, metadata) => {
+    const event = { ...comment(16, CLEAN_REVIEW), Author: author, MetadataJSON: metadata };
+    expect(providerReviewEntry(event, HEAD)).toBeNull();
+    expect(hasProviderReviews([event])).toBe(false);
+  });
+
+  it.each([
+    ["Roborev-CI[bot]", ""],
+    ["roborev-ci", '{"actor_account_type":"bot"}'],
+  ])("reads a review published by %s with metadata %s", (author, metadata) => {
+    const event = { ...comment(16, CLEAN_REVIEW), Author: author, MetadataJSON: metadata };
+    expect(providerReviewEntry(event, HEAD)).toMatchObject({ verdict: "clean", state: "current" });
+    expect(hasProviderReviews([event])).toBe(true);
   });
 
   it("drops the marker from the rendered body", () => {

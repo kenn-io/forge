@@ -185,6 +185,31 @@ describe("StackStatus", () => {
     expect(screen.getByText(/3 PRs . current 2\/3 . downstack conflict/)).toBeTruthy();
   });
 
+  // GitHub sync stores lowercase decisions; Bitbucket sync stores uppercase.
+  it.each([
+    ["approved", "changes_requested"],
+    ["APPROVED", "CHANGES_REQUESTED"],
+  ])("shows stored review decisions %s and %s", (approved, changesRequested) => {
+    const { container } = renderStackStatus(
+      stack({
+        members: [
+          member({ number: 1, position: 1, review_decision: approved }),
+          member({ number: 2, position: 2, review_decision: "review_required" }),
+          member({ number: 3, position: 3, review_decision: changesRequested }),
+        ],
+      }),
+    );
+
+    const [top, current, base] = Array.from(
+      container.querySelectorAll<HTMLElement>(".stack-row:not(.stack-row--base)"),
+    );
+    expect(within(top!).getByText("× Changes")).toBeTruthy();
+    expect(top!.querySelector(".stack-dot--amber")).toBeTruthy();
+    expect(within(current!).getByText("○ Review")).toBeTruthy();
+    expect(within(base!).getByText("✓ Approved")).toBeTruthy();
+    expect(base!.querySelector(".stack-dot--green")).toBeTruthy();
+  });
+
   it.each([1, 2])("labels merged member #%i without changing stack positions", async (mergedNumber) => {
     const initial = stack({
       members: [

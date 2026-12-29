@@ -28,7 +28,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
           ... on CommentDeletedEvent {
             actor { login __typename }
             createdAt
-            deletedCommentAuthor { login }
+            deletedCommentAuthor { login __typename }
           }
           ... on CrossReferencedEvent {
             actor { login __typename }
@@ -130,7 +130,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             id
           }
           ... on CrossReferencedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
             isCrossRepository
             willCloseTarget
@@ -159,7 +159,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             }
           }
           ... on AssignedEvent {
-            actor { login }
+            actor { login __typename }
             assignee {
               __typename
               ... on Bot { login }
@@ -170,7 +170,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             createdAt
           }
           ... on UnassignedEvent {
-            actor { login }
+            actor { login __typename }
             assignee {
               __typename
               ... on Bot { login }
@@ -181,11 +181,11 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
             createdAt
           }
           ... on ClosedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
           }
           ... on ReopenedEvent {
-            actor { login }
+            actor { login __typename }
             createdAt
           }
         }
@@ -222,6 +222,7 @@ mutation($pullRequestId: ID!) {
       authorAssociation
       author {
         login
+        __typename
       }
       createdAt
       updatedAt
@@ -229,6 +230,7 @@ mutation($pullRequestId: ID!) {
       closedAt
       additions
       deletions
+      changedFiles
       mergeable
       mergeStateStatus
       reviewDecision
@@ -281,9 +283,11 @@ query($threadID: ID!, $cursor: String) {
           authorAssociation
           commit { oid }
           originalCommit { oid }
-          pullRequestReview { databaseId }
+          pullRequestReview { databaseId fullDatabaseId }
           isMinimized
           minimizedReason
+          state
+          publishedAt
           createdAt
           updatedAt
         }
@@ -329,10 +333,13 @@ type graphQLReviewThreadComment struct {
 		OID string `json:"oid"`
 	} `json:"originalCommit"`
 	PullRequestReview *struct {
-		DatabaseID int64 `json:"databaseId"`
+		DatabaseID     GraphQLInt64 `json:"databaseId"`
+		FullDatabaseID GraphQLInt64 `json:"fullDatabaseId"`
 	} `json:"pullRequestReview"`
 	IsMinimized     bool      `json:"isMinimized"`
 	MinimizedReason string    `json:"minimizedReason"`
+	State           string    `json:"state"`
+	PublishedAt     time.Time `json:"publishedAt"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
@@ -407,15 +414,35 @@ func readyForReviewGraphQLErrorMeta(graphQLErrors []graphQLError) (int, bool) {
 	return 0, false
 }
 
-func joinGraphQLErrorMessages(graphQLErrors []graphQLError) string {
+type graphQLFailureError struct {
+	message string
+	reason  string
+}
+
+func (e graphQLFailureError) Error() string {
+	if e.message == "" {
+		return "unknown GraphQL error"
+	}
+	return e.message
+}
+
+func (e graphQLFailureError) ProviderReason() string { return e.reason }
+
+func newGraphQLFailure(errs []graphQLError, message string) graphQLFailureError {
+	for _, e := range errs {
+		if e.Type != "RATE_LIMITED" && e.Type != "STALE_DATA" && !graphQLRefusal([]graphQLError{e}) {
+			return graphQLFailureError{message: message}
+		}
+	}
+	return graphQLFailureError{message: message, reason: message}
+}
+
+func joinGraphQLErrorMessages(graphQLErrors []graphQLError) graphQLFailureError {
 	messages := make([]string, 0, len(graphQLErrors))
 	for _, graphQLError := range graphQLErrors {
 		if graphQLError.Message != "" {
 			messages = append(messages, graphQLError.Message)
 		}
 	}
-	if len(messages) == 0 {
-		return "unknown GraphQL error"
-	}
-	return strings.Join(messages, "; ")
+	return newGraphQLFailure(graphQLErrors, strings.Join(messages, "; "))
 }

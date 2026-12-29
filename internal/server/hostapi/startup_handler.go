@@ -128,7 +128,7 @@ func (h *StartupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/livez") {
-		authapi.WriteJSON(w, http.StatusOK, h.Health)
+		routepolicy.WriteJSON(w, http.StatusOK, h.Health)
 		return
 	}
 	routepolicy.WriteProblemResponse(w, httpapi.NewProblem(

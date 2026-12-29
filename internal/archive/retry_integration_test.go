@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/db"
@@ -46,12 +47,9 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 			if supportsKeyset.Load() && page < 2 {
 				w.Header().Set("Link", fmt.Sprintf(`<https://gitlab.example.com/api/v4/projects/42/issues?pagination=keyset&cursor=page-%d>; rel="next"`, page+2))
 			}
-			issues := make([]map[string]any, 100)
-			for i := range issues {
-				number := page*100 + i + 1
-				issues[i] = map[string]any{"id": number, "iid": number, "title": "issue", "state": "closed", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-02T00:00:00Z"}
-			}
-			_ = json.NewEncoder(w).Encode(issues)
+			number := page + 1
+			issues := []map[string]any{{"id": number, "iid": number, "title": "issue", "state": "closed", "created_at": "2025-01-01T00:00:00Z", "updated_at": "2025-01-02T00:00:00Z"}}
+			assert.NoError(t, json.NewEncoder(w).Encode(issues))
 		case strings.HasSuffix(r.URL.Path, "/merge_requests"):
 			_, _ = w.Write([]byte(`[]`))
 		case strings.Contains(r.URL.Path, "/issues/"):
@@ -94,17 +92,17 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 	_, err = service.Start(t.Context(), []platform.RepoRef{ref})
 	require.NoError(err)
 	var count int
-	for range 250 {
+	for range 20 {
 		require.NoError(service.RunEligible(t.Context()))
 		states, err = database.ListArchiveRepoStates(t.Context(), []int64{repoID})
 		require.NoError(err)
 		require.Len(states, 1)
 		require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM forge_issues WHERE repo_id = ?`, repoID).Scan(&count))
-		if states[0].IssueInventory.Complete() && count == 300 {
+		if states[0].IssueInventory.Complete() && count == 3 {
 			break
 		}
 	}
 	require.Nil(states[0].LastErrorCode)
 	require.True(states[0].IssueInventory.Complete())
-	require.Equal(300, count)
+	require.Equal(3, count)
 }

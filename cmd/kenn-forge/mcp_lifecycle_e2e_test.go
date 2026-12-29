@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,15 +38,17 @@ import (
 // runtime discovery, the endpoint swaps from startup-unavailable to serving a
 // real tool call, and daemon shutdown releases both listeners.
 func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
-	appPort, mcpPort := reserveAdjacentPorts(t)
+	appPort, mcpPort := reserveFreePort(t), reserveFreePort(t)
 	writeMinimalConfig(t, cfgPath, dataDir, appPort)
 	existing, err := os.ReadFile(cfgPath)
 	require.NoError(err)
@@ -55,10 +59,7 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 	serve := procutil.Command(bin, "serve", "--config", cfgPath)
 	serve.Stdout = os.Stderr
 	serve.Stderr = os.Stderr
-	serve.Env = append(os.Environ(),
-		"KENN_FORGE_LOG_LEVEL=warn",
-		"KENN_FORGE_GITHUB_TOKEN_UNSET_FOR_LOCK_E2E=",
-	)
+	serve.Env = env
 	require.NoError(serve.Start())
 	stopped := false
 	t.Cleanup(func() {
@@ -104,6 +105,7 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 	quickstart := procutil.Command(
 		bin, "mcp", "quickstart", "--config", cfgPath, "--json",
 	)
+	quickstart.Env = env
 	quickstartOutput, err := quickstart.Output()
 	require.NoError(err)
 	var connection mcpQuickstartInfo
@@ -120,7 +122,7 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 	// The stdio relay connects to the same running daemon over stdin/stdout
 	// without spawning a second daemon or requiring a shell token variable.
 	stdioCmd := procutil.Command(bin, "mcp", "serve", "--config", cfgPath)
-	stdioCmd.Env = append(os.Environ(), mcpTokenEnvironment+"=")
+	stdioCmd.Env = append(slices.Clip(env), mcpTokenEnvironment+"=")
 	stdioClient := mcp.NewClient(&mcp.Implementation{Name: "lifecycle-stdio-test", Version: "test"}, nil)
 	stdioSession, err := stdioClient.Connect(t.Context(), &mcp.CommandTransport{Command: stdioCmd}, nil)
 	require.NoError(err)
@@ -151,11 +153,13 @@ func TestDaemonServesMCPEndpointThroughLifecycleE2E(t *testing.T) {
 // TestDaemonServesMCPOnSharedBackendPortE2E covers the default companion
 // on the backend port and discovery of that endpoint.
 func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	require := require.New(t)
 	assert := assert.New(t)
 
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
@@ -170,7 +174,7 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 	serve := procutil.Command(bin, "serve", "--config", cfgPath)
 	serve.Stdout = os.Stderr
 	serve.Stderr = os.Stderr
-	serve.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	serve.Env = env
 	require.NoError(serve.Start())
 	t.Cleanup(func() {
 		_ = serve.Process.Signal(syscall.SIGKILL)
@@ -224,9 +228,31 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 	defer bearerResponse.Body.Close()
 	assert.Equal(http.StatusOK, bearerResponse.StatusCode)
 
-	quickstartOutput, err := procutil.Command(
+	readToken, err := os.ReadFile(filepath.Join(dataDir, "mcp_read_token"))
+	require.NoError(err)
+	for _, host := range []string{appAddr, publicHost} {
+		readRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+appAddr+"/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		))
+		require.NoError(err)
+		readRequest.Host = host
+		readRequest.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(readToken)))
+		readRequest.Header.Set("Content-Type", "application/json")
+		readRequest.Header.Set("Accept", "application/json, text/event-stream")
+		readResponse, err := http.DefaultClient.Do(readRequest)
+		require.NoError(err)
+		tools, err := io.ReadAll(readResponse.Body)
+		require.NoError(err)
+		require.NoError(readResponse.Body.Close())
+		assert.Contains(string(tools), "kenn_forge_list_repos", host)
+		assert.NotContains(string(tools), "kenn_forge_put_worklist", host)
+	}
+
+	quickstart := procutil.Command(
 		bin, "mcp", "quickstart", "--config", cfgPath, "--json",
-	).Output()
+	)
+	quickstart.Env = env
+	quickstartOutput, err := quickstart.Output()
 	require.NoError(err)
 	var connection mcpQuickstartInfo
 	require.NoError(json.Unmarshal(quickstartOutput, &connection))
@@ -246,15 +272,17 @@ func TestDaemonServesMCPOnSharedBackendPortE2E(t *testing.T) {
 }
 
 func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
+	t.Parallel()
 	const hubID = "0123456789abcdef0123456789abcdef"
 	const spokeID = "fedcba9876543210fedcba9876543210"
 	const enrollmentID = "11111111111111111111111111111111"
-	bin := buildForge(t)
+	bin := forgeProgram(t, programSettings{})
 	root := t.TempDir()
+	env := programEnv(t, filepath.Join(root, "home"))
 	dataDir := filepath.Join(root, "data")
 	require.NoError(t, os.MkdirAll(dataDir, 0o700))
 	cfgPath := filepath.Join(root, "config.toml")
-	appPort, mcpPort := reserveAdjacentPorts(t)
+	appPort, mcpPort := reserveFreePort(t), reserveFreePort(t)
 	writeMinimalConfig(t, cfgPath, dataDir, appPort)
 	cfg, err := config.Load(cfgPath)
 	require.NoError(t, err)
@@ -276,7 +304,7 @@ func TestSettingsRestartAppliesSavedMCPPortE2E(t *testing.T) {
 	require.NoError(t, err)
 	serve := procutil.CommandContext(context.WithoutCancel(t.Context()), bin, "serve", "--config", cfgPath)
 	serve.Stdout, serve.Stderr = os.Stderr, os.Stderr
-	serve.Env = append(os.Environ(), "KENN_FORGE_LOG_LEVEL=warn")
+	serve.Env = env
 	require.NoError(t, serve.Start())
 	t.Cleanup(func() {
 		assert.NoError(t, serve.Process.Kill())

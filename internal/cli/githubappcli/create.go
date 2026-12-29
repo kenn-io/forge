@@ -151,7 +151,7 @@ func runCreate(ctx context.Context, opts createOptions, env *appEnv) error {
 		OwnerType:      creds.Owner.Type,
 		PrivateKeyPath: keyPath,
 	}
-	if err := updateAppInConfig(cfg, env.configPath, app); err != nil {
+	if err := env.updateAppInConfig(cfg, app); err != nil {
 		return fmt.Errorf("saving app credentials to config: %w", err)
 	}
 	fmt.Fprintf(env.stdout,
@@ -329,8 +329,13 @@ func (f *flowServer) handleFlowJSON(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no app creation in progress", http.StatusNotFound)
 		return
 	}
+	body, err := json.Marshal(flow)
+	if err != nil {
+		http.Error(w, "encode app creation: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, flow)
+	_, _ = w.Write(body)
 }
 
 func (f *flowServer) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -547,7 +552,7 @@ func (env *appEnv) runInstallFlow(
 		}
 		app.SelectedRepos = reachable
 	}
-	if err := updateAppInConfig(cfg, env.configPath, app); err != nil {
+	if err := env.updateAppInConfig(cfg, app); err != nil {
 		return fmt.Errorf("saving installation to config: %w", err)
 	}
 	fmt.Fprintf(env.stdout,

@@ -482,7 +482,7 @@ func TestGitLabSetPullLabelsRejectsCommaNamesFromCatalog(t *testing.T) {
 		"labels": {"reviewed,deploy"},
 	})
 	require.Equal(http.StatusBadRequest, rr.Code, "response: %s", rr.Body.String())
-	assert.Contains(rr.Body.String(), "comma")
+	assert.Contains(rr.Body.String(), "The label change failed on GitLab.")
 
 	fake.mu.Lock()
 	sent := fake.mrLabelBody
@@ -527,12 +527,13 @@ func TestGitLabSetPullLabelsNameCollidingWithAnotherLabelID(t *testing.T) {
 }
 
 // fakeGitealikeAPI serves the minimal Forgejo/Gitea v1 surface the label
-// flows touch: the repo label catalog and issue-style label replacement
-// (shared by pull requests and issues). Replacement responses echo the
+// flows touch: the repo label catalog, the item with its labels, and
+// issue-style label replacement (both shared by pull requests and issues). Replacement responses echo the
 // catalog entries matching the requested IDs, like the real servers.
 type fakeGitealikeAPI struct {
 	mu          sync.Mutex
 	catalog     []fakeGitealikeLabel
+	assigned    []fakeGitealikeLabel
 	replaceBody map[int]map[string][]int64
 }
 
@@ -566,6 +567,12 @@ func (f *fakeGitealikeAPI) handler(t *testing.T) http.Handler {
 			catalog := f.catalog
 			f.mu.Unlock()
 			assert.NoError(t, json.NewEncoder(w).Encode(catalog))
+		case r.Method == http.MethodGet && (r.URL.Path == "/api/v1/repos/acme/widget/issues/7" ||
+			r.URL.Path == "/api/v1/repos/acme/widget/issues/11"):
+			f.mu.Lock()
+			assigned := f.assigned
+			f.mu.Unlock()
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"id": 1, "labels": assigned}))
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/repos/acme/widget/issues/7/labels",
 			r.Method == http.MethodPut && r.URL.Path == "/api/v1/repos/acme/widget/issues/11/labels":
 			number := 7
@@ -836,6 +843,25 @@ func TestGitealikeSetLabelsEmptyArrayClearsAll(t *testing.T) {
 	}
 }
 
+func TestGitealikeBulkLabelEditKeepsAnOrganizationLabelThatSharesAName(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, variant := range gitealikeLabelVariants() {
+		t.Run(variant.name, func(t *testing.T) {
+			srv, _, _, fake := setupGitealikeLabelStack(t, variant)
+			fake.assigned = []fakeGitealikeLabel{{ID: 11, Name: "bug"}, {ID: 91, Name: "bug"}}
+
+			rr := doJSONRequest(t, srv, http.MethodPatch, "/api/v1/issues/"+variant.route+"/acme/widget/11/labels", map[string][]string{
+				"add": {"triage"}, "remove": {},
+			})
+			require.Equal(t, http.StatusOK, rr.Code, "response: %s", rr.Body.String())
+
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			assert.Equal(t, []int64{11, 91, 12}, fake.replaceBody[11]["labels"])
+		})
+	}
+}
+
 func TestGitealikeSetLabelsFailsWhenCatalogNameVanishedUpstream(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	for _, variant := range gitealikeLabelVariants() {
@@ -857,7 +883,7 @@ func TestGitealikeSetLabelsFailsWhenCatalogNameVanishedUpstream(t *testing.T) {
 				"labels": {"ghost"},
 			})
 			require.Equal(http.StatusNotFound, rr.Code, "response: %s", rr.Body.String())
-			assert.Contains(rr.Body.String(), "ghost")
+			assert.Contains(rr.Body.String(), "The label change failed on ")
 
 			fake.mu.Lock()
 			sent := fake.replaceBody[11]

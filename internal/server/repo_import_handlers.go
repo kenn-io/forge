@@ -38,6 +38,7 @@ func (s *Server) applyBulkExactRepos(
 		if err != nil {
 			return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 		}
+		s.syncer.TriggerRun(context.WithoutCancel(ctx))
 		return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(nil)}, nil
 	}
 
@@ -55,9 +56,7 @@ func (s *Server) applyBulkExactRepos(
 		s.cfg.Repos = prev
 		s.cfgMu.Unlock()
 		s.configReloadMu.Unlock()
-		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(
-			"save config: " + err.Error(),
-		)}
+		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.SaveConfigProblem(err)}
 	}
 	if err := s.settingsapi.PersistResolvedRepos(ctx, addRefs); err != nil {
 		s.cfg.Repos = prev
@@ -65,7 +64,7 @@ func (s *Server) applyBulkExactRepos(
 		s.configReloadMu.Unlock()
 		return repoapi.BulkAddReposResult{}, &repoapi.BulkApplyError{Problem: httpapi.Internal(err.Error())}
 	}
-	s.settingsapi.MergeTrackedRepos(addRefs)
+	newlyTracked := s.settingsapi.MergeTrackedRepos(addRefs)
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()
 	s.configReloadMu.Unlock()
@@ -76,6 +75,7 @@ func (s *Server) applyBulkExactRepos(
 			Problem: httpapi.Internal(err.Error()),
 		}
 	}
+	s.syncer.TriggerRunForAdded(context.WithoutCancel(ctx), newlyTracked)
 	return repoapi.BulkAddReposResult{SettingsResponse: body, Added: repoapi.AddedRepos(addRefs)}, nil
 }
 
@@ -118,6 +118,5 @@ func (s *Server) bulkAddRepos(
 		return nil, httpapi.Internal(err.Error())
 	}
 
-	s.syncer.TriggerRun(context.WithoutCancel(ctx))
 	return &repoapi.BulkAddReposOutput{Status: http.StatusCreated, Body: repoapi.WithResolvedRepos(resp, resolved)}, nil
 }

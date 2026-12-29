@@ -1,9 +1,11 @@
 package localruntime
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -173,8 +175,9 @@ func (a *ACP) heldTextLocked() string {
 	return text[len(text)-a.heldBytes:]
 }
 
-// publishedMetadataLocked describes the transcript without scanning or copying
-// its entries. A last message that is entirely held is left out.
+// publishedMetadataLocked describes the transcript without copying its entries,
+// scanning them only for the tool calls of pending permissions. A last message
+// that is entirely held is left out.
 func (a *ACP) publishedMetadataLocked() ACPState {
 	a.initializeMessagesLocked()
 	state := a.state
@@ -191,8 +194,42 @@ func (a *ACP) publishedMetadataLocked() ACPState {
 		state.LastMessageID = a.state.Messages[state.MessageCount-1].ID
 	}
 	state.Answered = nil
+	state.Permissions = a.publishedPermissionsLocked()
 	state.Background = a.backgroundLocked()
+	state.AgentTurn = a.agentTurn
 	return state
+}
+
+// publishedPermissionsLocked fills what each pending request leaves out from
+// the transcript's entry for its tool call. Codex sends an edit's diff only
+// there, and the SDK can handle a request before the call sent ahead of it.
+func (a *ACP) publishedPermissionsLocked() []ACPPermission {
+	permissions := slices.Clone(a.state.Permissions)
+	for i := range permissions {
+		permission := &permissions[i]
+		permission.ToolContent = withoutTerminalContent(permission.ToolContent)
+		index := a.toolCallIndexLocked(permission.toolCallID)
+		if index < 0 {
+			continue
+		}
+		call := a.state.Messages[index]
+		permission.Title = cmp.Or(permission.Title, call.Text)
+		permission.RawInput = cmp.Or(permission.RawInput, call.RawInput)
+		if len(permission.ToolContent) == 0 {
+			permission.ToolContent = withoutTerminalContent(call.ToolContent)
+		}
+		if len(permission.Locations) == 0 {
+			permission.Locations = call.Locations
+		}
+	}
+	return permissions
+}
+
+// withoutTerminalContent copies content without its terminals, which hold a
+// command's output rather than what the agent asks to do. The copy matters:
+// terminal output is appended to the transcript's content in place.
+func withoutTerminalContent(content []ACPToolContent) []ACPToolContent {
+	return slices.DeleteFunc(slices.Clone(content), func(item ACPToolContent) bool { return item.Type == "terminal" })
 }
 
 func (a *ACP) publishedStateLocked() ACPState {

@@ -226,6 +226,27 @@ func TestNormalizePullRequestPreservesOptionalMergeMetrics(t *testing.T) {
 	assert.Empty(unknown.MergeCommitSHA)
 }
 
+func TestNativeStackFingerprintReportsEncodingError(t *testing.T) {
+	t.Parallel()
+
+	fingerprint, err := NativeStackFingerprint(NativeStack{
+		ID: 1, Number: 7, Members: []NativeStackMember{{Position: 1, PullRequestNumber: 3, HeadRef: "caf\xe9"}},
+	})
+
+	require.ErrorContains(t, err, "encode stack 7")
+	assert.Empty(t, fingerprint)
+}
+
+func TestNormalizeTimelineEventKeepsMetadataWithInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	event := NormalizeTimelineEvent(platform.RepoRef{}, 7, PullRequestTimelineEvent{
+		EventType: "renamed_title", PreviousTitle: "caf\xe9", CurrentTitle: "tea",
+	})
+
+	assert.JSONEq(t, `{"previous_title":"caf\ufffd","current_title":"tea"}`, event.MetadataJSON)
+}
+
 func TestNormalizeIssueTimelineEventCrossReferenced(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
@@ -333,22 +354,28 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 		name          string
 		assignees     []*gh.User
 		reviewers     []*gh.User
+		teams         []*gh.Team
 		wantAssignees []string
 		wantReviewers []string
+		wantTeams     []string
 	}{
 		{
 			name:          "fields absent stay nil so persistence preserves prior values",
 			assignees:     nil,
 			reviewers:     nil,
+			teams:         nil,
 			wantAssignees: nil,
 			wantReviewers: nil,
+			wantTeams:     nil,
 		},
 		{
 			name:          "explicit empty arrays become known-empty sets",
 			assignees:     []*gh.User{},
 			reviewers:     []*gh.User{},
+			teams:         []*gh.Team{},
 			wantAssignees: []string{},
 			wantReviewers: []string{},
+			wantTeams:     []string{},
 		},
 		{
 			name: "logins extracted and nil or empty entries skipped",
@@ -359,8 +386,10 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 				{Login: new("bob")},
 			},
 			reviewers:     []*gh.User{{Login: new("carol")}},
+			teams:         []*gh.Team{{Name: new("Core developers"), Slug: new("core")}},
 			wantAssignees: []string{"alice", "bob"},
 			wantReviewers: []string{"carol"},
+			wantTeams:     []string{"core"},
 		},
 	}
 
@@ -371,11 +400,13 @@ func TestNormalizePullRequestExtractsAssigneesAndRequestedReviewers(t *testing.T
 				Number:             new(7),
 				Assignees:          tc.assignees,
 				RequestedReviewers: tc.reviewers,
+				RequestedTeams:     tc.teams,
 			}
 			mr, err := NormalizePullRequest(platform.RepoRef{Owner: "acme", Name: "widget"}, ghPR)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAssignees, mr.Assignees)
 			assert.Equal(t, tc.wantReviewers, mr.RequestedReviewers)
+			assert.Equal(t, tc.wantTeams, mr.RequestedTeams)
 		})
 	}
 }

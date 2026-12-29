@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 )
@@ -238,8 +239,7 @@ func (s *Syncer) markMRFreshFromProbe(
 	if existing.PlatformHeadSHA != "" {
 		ciCtx, degraded := withDegradedSyncTracking(ctx)
 		applied, err := s.refreshCIStatusSnapshot(
-			ciCtx, repo, existing.ID, existing.SnapshotRevision, mr.Number,
-			ciRulesBranch(existing), existing.PlatformHeadSHA,
+			ciCtx, repo, existing.ID, existing.SnapshotRevision, existing,
 		)
 		if err != nil || !applied || degraded.Load() {
 			return false, err
@@ -248,7 +248,7 @@ func (s *Syncer) markMRFreshFromProbe(
 		if err != nil || fresh == nil {
 			return false, err
 		}
-		existing, pending = fresh, ciHasPending(fresh.CIChecksJSON)
+		existing, pending = fresh, cistate.HasPending(fresh.CIChecksJSON)
 	}
 	metadataUpdates := s.computeCommitLiveness(
 		ctx, repo, existing.ID, livenessHeadForRound(existing, existing), nil,

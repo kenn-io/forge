@@ -29,6 +29,7 @@ export type ApplySuggestionRequest = {
 };
 
 type Fence = {
+  indent: number;
   marker: "`" | "~";
   length: number;
   info: string;
@@ -53,10 +54,22 @@ function openingFence(line: string): Fence | null {
   const marker = match[1]![0] as "`" | "~";
   if (!match[1]!.split("").every((char) => char === marker)) return null;
   return {
+    indent: line.length - content.length,
     marker,
     length: match[1]!.length,
     info: match[2]!.trim(),
   };
+}
+
+// Must match trimMarkdownFenceIndent on the server, which rejects a replacement
+// that differs from the stored suggestion. A tab reaches column 4, so a tab that
+// crosses the fence indent leaves its remaining columns as spaces.
+function trimFenceIndent(line: string, indent: number): string {
+  for (let i = 0; i < indent; i += 1) {
+    if (line[i] === "\t") return " ".repeat(4 - indent) + line.slice(i + 1);
+    if (line[i] !== " ") return line.slice(i);
+  }
+  return line.slice(indent);
 }
 
 function closesFence(line: string, fence: Fence): boolean {
@@ -115,7 +128,10 @@ export function parseMarkdownSuggestions(raw: string): MarkdownSuggestionBlock[]
     blocks.push({
       type: "suggestion",
       key: `suggestion-${blocks.length}`,
-      replacement: lines.slice(lineIndex + 1, closeIndex).join("\n"),
+      replacement: lines
+        .slice(lineIndex + 1, closeIndex)
+        .map((line) => trimFenceIndent(line, fence.indent))
+        .join("\n"),
       fenceLine: lineIndex + 1,
     });
     lineIndex = closeIndex + 1;

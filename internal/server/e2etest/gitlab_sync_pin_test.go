@@ -100,6 +100,8 @@ func TestGitLabNormalSyncEnablesHeadBoundMutations(t *testing.T) {
 			writeGitLabJSON(w, `[`+mrJSON+`]`)
 		case path == "/api/v4/projects/4242/merge_requests/7" && r.Method == http.MethodGet:
 			writeGitLabJSON(w, mrJSON)
+		case path == "/api/v4/projects/4242/merge_requests/7/approvals" && r.Method == http.MethodGet:
+			writeGitLabJSON(w, `{}`)
 		case path == "/api/v4/projects/4242/merge_requests/7/discussions" && r.Method == http.MethodGet:
 			writeGitLabJSON(w, `[]`)
 		case path == "/api/v4/projects/4242/merge_requests/7/commits" && r.Method == http.MethodGet:

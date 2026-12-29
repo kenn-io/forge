@@ -89,6 +89,23 @@ export function prEvent(
   return { DirectURL: "", Resolvable: false, Resolved: false, ThreadID: null, ...fields };
 }
 
+export function reviewComment(ID: number, fields: Partial<PREvent> = {}): PREvent {
+  return prEvent({
+    ID,
+    EventType: "review_comment",
+    MergeRequestID: 42,
+    PlatformID: null,
+    PlatformExternalID: `note-${ID}`,
+    DedupeKey: `note-${ID}`,
+    Author: "colleague",
+    Body: "",
+    Summary: "",
+    MetadataJSON: "",
+    CreatedAt: "2026-03-30T14:02:00Z",
+    ...fields,
+  });
+}
+
 /** A tracked repository that has never synced, with no provider capabilities. */
 export function repoResponse(
   fields: Pick<Repo, "ID" | "Owner" | "Name" | "Platform" | "PlatformHost" | "PlatformRepoID"> & Partial<Repo>,

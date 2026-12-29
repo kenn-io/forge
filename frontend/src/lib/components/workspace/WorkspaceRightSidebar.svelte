@@ -35,7 +35,6 @@
     associatedPRNumber: number | null;
     viewedPR?: NumberedRouteItemRef | null;
     viewedIssue?: NumberedRouteItemRef | null;
-    branch: string;
     roborevBaseUrl: string;
     refreshToken?: number;
     targetsRefreshToken?: number;
@@ -63,7 +62,6 @@
     associatedPRNumber,
     viewedPR = null,
     viewedIssue = null,
-    branch,
     roborevBaseUrl,
     refreshToken = 0,
     targetsRefreshToken = 0,
@@ -212,8 +210,8 @@
     {#if workspaceHostKey}
       <EmptyState title="Local reviews are unavailable for remote workspaces" />
     {:else}
-      {#key `${workspaceID}:${worktreePath}:${branch}`}
-        <WorkspaceReviewsPanel {workspaceID} {worktreePath} {branch} {roborevBaseUrl} {disabled} />
+      {#key `${workspaceID}:${worktreePath}`}
+        <WorkspaceReviewsPanel {workspaceID} {worktreePath} workspaceRefreshToken={targetsRefreshToken + refreshToken + diffRefreshToken} {roborevBaseUrl} {disabled} />
       {/key}
     {/if}
   {/if}

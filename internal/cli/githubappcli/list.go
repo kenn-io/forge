@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 type appStatus struct {
@@ -86,8 +86,7 @@ func runList(ctx context.Context, asJSON bool, env *appEnv) error {
 		enc := jsontext.NewEncoder(env.stdout, jsontext.WithIndentPrefix(""), jsontext.WithIndent("  "))
 		return json.MarshalEncode(enc, statuses)
 	}
-	w := tabwriter.NewWriter(env.stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "HOST\tROLE\tAPP ID\tSLUG\tOWNER\tINSTALLATION\tACCOUNT\tRATE (CORE)\tSTATUS")
+	rows := [][]string{{"HOST", "ROLE", "APP ID", "SLUG", "OWNER", "INSTALLATION", "ACCOUNT", "RATE (CORE)", "STATUS"}}
 	for _, s := range statuses {
 		rate, owner, install, account := "-", "-", "-", "-"
 		if s.Owner != "" {
@@ -108,10 +107,11 @@ func runList(ctx context.Context, asJSON bool, env *appEnv) error {
 		} else if s.InstallationID == 0 {
 			status = "not installed"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			s.Host, s.Role, s.AppID, s.Slug, owner, install, account, rate, status)
+		rows = append(rows, []string{
+			s.Host, s.Role, strconv.FormatInt(s.AppID, 10), s.Slug, owner, install, account, rate, status,
+		})
 	}
-	return w.Flush()
+	return termtext.WriteTable(env.stdout, rows)
 }
 
 // fillLiveStatus queries GitHub for the app's current installation

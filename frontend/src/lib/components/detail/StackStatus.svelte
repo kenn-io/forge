@@ -212,12 +212,17 @@
     return null;
   }
 
+  function reviewDecision(member: StackMember): string {
+    return member.review_decision.trim().toUpperCase();
+  }
+
   function reviewLabel(member: StackMember): { text: string; className: string } | null {
-    if (!member.review_decision || member.state === "merged") return null;
-    if (member.review_decision === "APPROVED") {
+    const decision = reviewDecision(member);
+    if (!decision || member.state === "merged") return null;
+    if (decision === "APPROVED") {
       return { text: "✓ Approved", className: "stack-status-label--green" };
     }
-    if (member.review_decision === "CHANGES_REQUESTED") {
+    if (decision === "CHANGES_REQUESTED") {
       return { text: "× Changes", className: "stack-status-label--red" };
     }
     return { text: "○ Review", className: "stack-status-label--muted" };
@@ -234,14 +239,14 @@
     if (member.mergeable_state === "dirty" || member.ci_status === "failure") {
       return "stack-dot stack-dot--red";
     }
-    if (member.ci_status === "pending" || member.review_decision === "CHANGES_REQUESTED") {
+    if (member.ci_status === "pending" || reviewDecision(member) === "CHANGES_REQUESTED") {
       return "stack-dot stack-dot--amber";
     }
     if (
       member.state === "open" &&
       !member.is_draft &&
       member.ci_status === "success" &&
-      member.review_decision === "APPROVED"
+      reviewDecision(member) === "APPROVED"
     ) {
       return "stack-dot stack-dot--green";
     }

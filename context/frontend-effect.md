@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Frontend Effect"
+description: "Guidance for frontend async ownership, Effect workflows, services, layers, schemas, typed errors, resource lifetimes, and Effect-specific tooling."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-11-02T02:10:25Z" }
+---
+
 # Frontend Effect
 
 Use this document for frontend async ownership, Effect workflows, services,
@@ -67,8 +74,10 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
 - Navigation retains successful previews for explicit commit/range scopes; head and
   workspace previews follow their mutable refresh generations.
 - Timer polls use the shared visibility-aware helper: hidden documents stop polling and
-  refresh at once when shown; event-driven refreshes ignore visibility
-  (`frontend/src/lib/effect/poll-while-visible.ts::pollWhileVisible`).
+  refresh at once when shown (`frontend/src/lib/effect/poll-while-visible.ts::pollWhileVisible`).
+- Hidden tabs close the live-update stream, because a browser allows six connections per
+  site, and resume from the checkpoint when shown
+  (`frontend/src/lib/stores/events.svelte.ts::createEventsStore`).
 - Callback streams use explicit bounded buffers: pullable producers suspend for
   backpressure; callback-only sources fail with a typed transient overflow so
   reconnect/replay recovers.
@@ -76,6 +85,9 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
   across owner handoffs; transient failures reconnect visibly under capped backoff,
   decode failures stop visibly until an explicit reconnect.
 - `data_changed` is a coalesced hint: one refresh at most every 5 seconds, the first at once.
+  `immediate: true` marks one changed pull request or issue and refreshes without the wait,
+  except after a failed refresh. Only four in a row skip it, and one more is earned back per
+  interval, so a busy minute at most doubles the ordinary reads.
   The checkpoint stays before the oldest hint no finished refresh covers, so a lost refresh
   replays on reconnect (`frontend/src/lib/stores/provider-events-workflow.ts::DATA_CHANGED_REFRESH_INTERVAL`).
 - The workspace item search reads only when used; provider events mark it stale. Sync-complete
@@ -92,8 +104,12 @@ and API error contracts remain in [`error-handling.md`](./error-handling.md).
 ## Workflow Actions
 
 - Workflow Actions is a plain app-scoped store that reads on demand and applies server
-  events; it owns no polling loops, queues, or reconciliation. Dispatch follow-through
-  lives on the server (`internal/server/workflowapi/dispatch_follow.go`).
+  events; it owns no polling loops, queues, or reconciliation. The mounted page re-reads
+  runs when it shows a repository, and every 30 seconds while visible with a listed run
+  unfinished; a failed read stops the timer. A refresh reads as far as the list shown and
+  its unfinished runs, at most six pages, and replaces the list, so later rows, or rows
+  pushed down by newer runs, return on scroll. Dispatch follow-through lives on the server
+  (`internal/server/workflowapi/dispatch_follow.go`).
 - Workflow caches and progress key by provider, host, and permanent repository ID;
   renames keep successful state, while a replacement route occupant gets separate state.
 - Relay workflow events refresh only the mounted Actions page's selected repository and

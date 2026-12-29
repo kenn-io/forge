@@ -6,9 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -17,24 +18,48 @@ type PorcelainRecord struct {
 	Y       byte
 	Path    string
 	OldPath string
+	// Submodule marks a nested repository (mode 160000) in HEAD, the index, or
+	// the worktree.
+	Submodule bool
 }
 
+// parsePorcelainRecords reads `git status --porcelain=v2 -z` output. Unlike
+// version 1, version 2 says which entries are nested repositories.
 func parsePorcelainRecords(data []byte) ([]PorcelainRecord, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	scanner.Split(splitNUL)
 	var out []PorcelainRecord
 	for scanner.Scan() {
-		record := scanner.Bytes()
-		if len(record) < 4 {
+		kind, rest, _ := strings.Cut(scanner.Text(), " ")
+		var fieldCount int
+		switch kind {
+		case "?", "!":
+			out = append(out, PorcelainRecord{X: kind[0], Y: kind[0], Path: filepath.ToSlash(rest)})
+			continue
+		case "1":
+			fieldCount = 8
+		case "2":
+			fieldCount = 9
+		case "u":
+			fieldCount = 10
+		default:
 			continue
 		}
-		rec := PorcelainRecord{
-			X:    record[0],
-			Y:    record[1],
-			Path: filepath.ToSlash(string(record[3:])),
+		// Every tracked entry starts with XY and the submodule state and ends
+		// with the path, which may itself contain spaces.
+		fields := strings.SplitN(rest, " ", fieldCount)
+		if len(fields) != fieldCount || len(fields[0]) != 2 {
+			return nil, fmt.Errorf("malformed status entry %q", scanner.Text())
 		}
-		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
+		xy := strings.ReplaceAll(fields[0], ".", " ")
+		rec := PorcelainRecord{
+			X:         xy[0],
+			Y:         xy[1],
+			Path:      filepath.ToSlash(fields[fieldCount-1]),
+			Submodule: strings.HasPrefix(fields[1], "S"),
+		}
+		if kind == "2" {
 			if !scanner.Scan() {
 				return nil, fmt.Errorf("malformed rename: missing source path for %q", rec.Path)
 			}
@@ -67,6 +92,8 @@ type PublishChange struct {
 	OldPath        string          `json:"old_path,omitempty"`
 	Status         GitChangeStatus `json:"status"`
 	WorktreeRename bool            `json:"-"`
+	// Staged reports that the index already holds the whole change.
+	Staged bool `json:"-"`
 }
 
 type PublishSet struct {
@@ -96,7 +123,7 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 				continue
 			}
 		}
-		if !isMarkdownPath(rec.Path) {
+		if rec.Submodule || !isMarkdownPath(rec.Path) {
 			set.IgnoredNonMarkdownCount++
 			if isIndexEntry(rec.X) {
 				set.UnrelatedStagedPresent = true
@@ -116,12 +143,11 @@ func computePublishSet(records []PorcelainRecord) PublishSet {
 		change := PublishChange{
 			Path:   rec.Path,
 			Status: classifyPublish(rec.X, rec.Y),
+			Staged: rec.Y == ' ',
 		}
 		if isRenameOrCopy(rec.X) || isRenameOrCopy(rec.Y) {
 			change.OldPath = rec.OldPath
-			if !isRenameOrCopy(rec.X) && isRenameOrCopy(rec.Y) {
-				change.WorktreeRename = true
-			}
+			change.WorktreeRename = rec.Y == 'R'
 		}
 		set.Changes = append(set.Changes, change)
 	}
@@ -184,13 +210,20 @@ func classifyPublish(x, y byte) GitChangeStatus {
 	}
 }
 
+// UnpushedCommit is a commit the branch has and its upstream lacks.
+type UnpushedCommit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
+}
+
 type GitChangesResponse struct {
-	IsRepo                  bool            `json:"is_repo"`
-	Branch                  string          `json:"branch,omitempty"`
-	Upstream                string          `json:"upstream,omitempty"`
-	Changes                 []PublishChange `json:"changes"`
-	IgnoredNonMarkdownCount int             `json:"ignored_non_markdown_count"`
-	SuggestedMessage        string          `json:"suggested_message,omitempty"`
+	IsRepo                  bool             `json:"is_repo"`
+	Branch                  string           `json:"branch,omitempty"`
+	Upstream                string           `json:"upstream,omitempty"`
+	Changes                 []PublishChange  `json:"changes"`
+	UnpushedCommits         []UnpushedCommit `json:"unpushed_commits"`
+	IgnoredNonMarkdownCount int              `json:"ignored_non_markdown_count"`
+	SuggestedMessage        string           `json:"suggested_message,omitempty"`
 }
 
 func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesResponse, error) {
@@ -199,7 +232,7 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 		return GitChangesResponse{}, err
 	}
 	if !isGitRepo(v.Path) {
-		return GitChangesResponse{IsRepo: false, Changes: []PublishChange{}}, nil
+		return GitChangesResponse{IsRepo: false, Changes: []PublishChange{}, UnpushedCommits: []UnpushedCommit{}}, nil
 	}
 	// The preview is the UI's publishability signal, so it must apply the
 	// same command-bearing-config gate publish does — otherwise a repo
@@ -214,7 +247,13 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 	if err != nil {
 		return GitChangesResponse{}, err
 	}
+	unpushed := []UnpushedCommit{}
 	upstream, _ := r.currentUpstream(ctx, v.Path, branch)
+	if upstream != "" {
+		if unpushed, err = r.unpushedCommits(ctx, v.Path, branch, "HEAD"); err != nil {
+			return GitChangesResponse{}, err
+		}
+	}
 	if err := r.assertWorktreeAttributesSafe(ctx, v.Path); err != nil {
 		return GitChangesResponse{}, err
 	}
@@ -232,6 +271,7 @@ func (r *Registry) GitChanges(ctx context.Context, folderID string) (GitChangesR
 		Branch:                  branch,
 		Upstream:                upstream,
 		Changes:                 changes,
+		UnpushedCommits:         unpushed,
 		IgnoredNonMarkdownCount: set.IgnoredNonMarkdownCount,
 		SuggestedMessage:        suggestedCommitMessage(set.Changes),
 	}, nil
@@ -253,6 +293,39 @@ func (r *Registry) currentUpstream(ctx context.Context, root, branch string) (st
 	return strings.TrimSpace(string(out)), nil
 }
 
+// unpushedCommits lists the commits in rev that the last known state of
+// branch's upstream lacks, newest first.
+func (r *Registry) unpushedCommits(ctx context.Context, root, branch, rev string) ([]UnpushedCommit, error) {
+	out, err := r.runGit(ctx, root, nil,
+		"log", "-z", "--no-show-signature", "--encoding=UTF-8", "--format=%H %s",
+		branch+"@{upstream}.."+rev, "--")
+	if err != nil {
+		return nil, fmt.Errorf("git log: %w", err)
+	}
+	commits := []UnpushedCommit{}
+	for entry := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if commit, subject, ok := strings.Cut(entry, " "); ok {
+			commits = append(commits, UnpushedCommit{Commit: commit, Subject: strings.ToValidUTF8(subject, "\uFFFD")})
+		}
+	}
+	return commits, nil
+}
+
+// assertCommitsReviewed refuses rev when pushing it would also send a commit
+// missing from reviewed.
+func (r *Registry) assertCommitsReviewed(ctx context.Context, root, branch, rev string, reviewed []string) error {
+	commits, err := r.unpushedCommits(ctx, root, branch, rev)
+	if err != nil {
+		return err
+	}
+	for _, c := range commits {
+		if !slices.Contains(reviewed, c.Commit) {
+			return fmt.Errorf("%w: %s %s", ErrUnreviewedCommits, c.Commit[:7], c.Subject)
+		}
+	}
+	return nil
+}
+
 func (r *Registry) currentUpstreamPushTarget(ctx context.Context, root, branch string) (remote, mergeRef string, err error) {
 	remoteOut, err := r.runGit(ctx, root, nil, "config", "--get", "branch."+branch+".remote")
 	if err != nil {
@@ -270,7 +343,7 @@ func (r *Registry) readPorcelain(ctx context.Context, root string) ([]PorcelainR
 	out, err := r.runGit(ctx, root, nil,
 		"--no-optional-locks",
 		"-c", "color.status=false",
-		"status", "--porcelain=v1", "-z",
+		"status", "--porcelain=v2", "-z",
 		"--untracked-files=all",
 		"--ignored",
 	)
@@ -285,6 +358,7 @@ var (
 	ErrNoMarkdownChanges = errors.New("no markdown changes to publish")
 	ErrIndexNotClean     = errors.New("index contains changes outside the publish set or partial stages")
 	ErrConflict          = errors.New("markdown publish set contains unmerged entries")
+	ErrUnreviewedCommits = errors.New("publish would push a commit that is not in the preview")
 )
 
 type CommitFailedError struct {
@@ -322,7 +396,9 @@ type PublishResponse struct {
 	Files       []PublishChange `json:"files"`
 }
 
-func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (PublishResponse, error) {
+// GitPublish commits the folder's Markdown changes and pushes them. reviewed
+// names the earlier unpushed commits the caller agreed to push with them.
+func (r *Registry) GitPublish(ctx context.Context, folderID, message string, reviewed []string) (PublishResponse, error) {
 	v, err := r.Lookup(folderID)
 	if err != nil {
 		return PublishResponse{}, err
@@ -382,14 +458,32 @@ func (r *Registry) GitPublish(ctx context.Context, folderID, message string) (Pu
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
-		return PublishResponse{}, fmt.Errorf("git add: %w", err)
-	}
-	commitSHA, err := r.runCommit(ctx, v.Path, message)
+	// Every later step names the branch, because HEAD can move to another one.
+	tip, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return PublishResponse{}, err
 	}
-	if stderr, err := r.runPush(ctx, v.Path, upstreamRemote, upstreamMergeRef, pushTarget); err != nil {
+	if err := r.assertCommitsReviewed(ctx, v.Path, branch, strings.TrimSpace(string(tip)), reviewed); err != nil {
+		return PublishResponse{}, err
+	}
+	if err := r.stagePublishSet(ctx, v.Path, publishable); err != nil {
+		return PublishResponse{}, fmt.Errorf("staging changes: %w", err)
+	}
+	commitSHA, err := r.runCommit(ctx, v.Path, branch, message)
+	if err != nil {
+		return PublishResponse{}, err
+	}
+	// Another program may have committed since the first check. Checking and
+	// pushing the same object ID leaves no later commit a way in.
+	if err := r.assertCommitsReviewed(ctx, v.Path, branch, commitSHA, append(slices.Clone(reviewed), commitSHA)); err != nil {
+		return PublishResponse{}, &PushFailedAfterCommitError{Commit: commitSHA, Stderr: err.Error()}
+	}
+	// If the branch was switched before the commit, this one gained none.
+	parent, err := r.runGit(ctx, v.Path, nil, "rev-parse", "--verify", commitSHA+"^")
+	if err != nil || !bytes.Equal(parent, tip) {
+		return PublishResponse{}, &PushFailedAfterCommitError{Commit: commitSHA, Stderr: "the branch changed while Publish was committing"}
+	}
+	if stderr, err := r.runPush(ctx, v.Path, upstreamRemote, commitSHA+":"+upstreamMergeRef, pushTarget); err != nil {
 		return PublishResponse{}, &PushFailedAfterCommitError{
 			Commit: commitSHA,
 			Stderr: stderr,
@@ -423,31 +517,75 @@ func filterPublishable(changes []PublishChange, unmerged []string) []PublishChan
 	return out
 }
 
+// stagePublishSet puts exactly the given changes in the index, skipping those it
+// already holds. Deletions go through `git rm`, because `git add` on a deleted
+// document that is now a directory stages the directory's files. Both commands
+// apply Git's own rules for letter case, sparse checkouts, and refused paths.
 func (r *Registry) stagePublishSet(ctx context.Context, root string, changes []PublishChange) error {
-	args := []string{"--literal-pathspecs", "add", "-A", "--"}
+	var added, removed []string
 	for _, c := range changes {
-		args = append(args, c.Path)
-		if c.OldPath == "" {
-			continue
-		}
-		if c.WorktreeRename {
-			args = append(args, c.OldPath)
-			continue
-		}
-		_, statErr := os.Stat(filepath.Join(root, c.OldPath))
-		if statErr == nil {
-			args = append(args, c.OldPath)
-		} else if !errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("stat old path %s: %w", c.OldPath, statErr)
+		switch {
+		case c.Staged:
+		case c.Status == GitChangeDeleted:
+			removed = append(removed, c.Path)
+		default:
+			added = append(added, c.Path)
+			if c.WorktreeRename {
+				removed = append(removed, c.OldPath)
+			}
 		}
 	}
-	if _, err := r.runGit(ctx, root, nil, args...); err != nil {
+	if err := r.assertDropsNoTrackedFile(ctx, root, added, removed); err != nil {
 		return err
+	}
+	if len(removed) > 0 {
+		stdin := strings.NewReader(strings.Join(removed, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
+	}
+	if len(added) > 0 {
+		stdin := strings.NewReader(strings.Join(added, "\x00") + "\x00")
+		if _, err := r.runGit(ctx, root, stdin,
+			"--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (r *Registry) runCommit(ctx context.Context, root, message string) (string, error) {
+// assertDropsNoTrackedFile refuses a publish that would delete a tracked file
+// outside it. The index cannot hold both x and x/y, and `git add` of one
+// silently drops the other.
+func (r *Registry) assertDropsNoTrackedFile(ctx context.Context, root string, added, removed []string) error {
+	paths, err := r.worktreePaths(ctx, root)
+	if err != nil {
+		return err
+	}
+	isAdded := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		isAdded[p] = false
+	}
+	for _, p := range removed {
+		delete(isAdded, p)
+	}
+	for _, p := range added {
+		isAdded[p] = true
+	}
+	for p := range isAdded {
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if dirAdded, ok := isAdded[dir]; ok && (dirAdded || isAdded[p]) {
+				return fmt.Errorf("git cannot store both %s and %s, so publishing would delete a tracked file that is not in the preview", dir, p)
+			}
+		}
+	}
+	return nil
+}
+
+// runCommit commits the staged changes and returns the commit that branch names
+// afterwards. HEAD could name another branch by then.
+func (r *Registry) runCommit(ctx context.Context, root, branch, message string) (string, error) {
 	messageFile, err := os.CreateTemp("", "kenn-forge-docs-commit-message-*")
 	if err != nil {
 		return "", err
@@ -465,14 +603,14 @@ func (r *Registry) runCommit(ctx context.Context, root, message string) (string,
 	if _, err := r.runGit(ctx, root, nil, "commit", "-F", messagePath); err != nil {
 		return "", &CommitFailedError{Stderr: gitStderr(err)}
 	}
-	headOut, err := r.runGit(ctx, root, nil, "rev-parse", "HEAD")
+	commit, err := r.runGit(ctx, root, nil, "rev-parse", "--verify", "refs/heads/"+branch)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(headOut)), nil
+	return strings.TrimSpace(string(commit)), nil
 }
 
-func (r *Registry) runPush(ctx context.Context, root, remote, mergeRef string, target pushTargetClass) (string, error) {
+func (r *Registry) runPush(ctx context.Context, root, remote, refspec string, target pushTargetClass) (string, error) {
 	args := []string{"push"}
 	if target == pushTargetLocal {
 		receivePack, err := localReceivePack()
@@ -481,7 +619,7 @@ func (r *Registry) runPush(ctx context.Context, root, remote, mergeRef string, t
 		}
 		args = append(args, "--receive-pack="+receivePack)
 	}
-	args = append(args, remote, "HEAD:"+mergeRef)
+	args = append(args, remote, refspec)
 	if _, err := r.runGit(ctx, root, nil, args...); err != nil {
 		return gitStderr(err), err
 	}

@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "External PR context"
+description: "Kenn Forge can show private information beside a pull request without posting a comment."
+generated: { by: github-copilot/gemini-4-neon, at: "2026-11-22T14:57:50Z" }
+---
+
 # External PR context
 
 Kenn Forge can show private information beside a pull request without posting

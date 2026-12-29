@@ -126,7 +126,7 @@ func (g *GraphQLFetcher) FetchOpenPullRequestMergeRules(
 	}
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
 	prs, err := fetchGraphQLPullRequestPages[gqlPullRequestMergeRules](
-		ctx, g.client, owner, name, openPullRequestMergeRulesPageSize, nil, nil, true,
+		ctx, g.client, owner, name, openPullRequestMergeRulesPageSize, nil, nil, nil, true,
 	)
 	if err != nil && (isSchemaRejectionOf(err, "viewercanmergeasadmin") || isSchemaRejectionOf(err, "mergestatestatus")) {
 		slog.Warn("GraphQL rejected the merge rules fields, disabling merge rules reads for host",
@@ -137,8 +137,8 @@ func (g *GraphQLFetcher) FetchOpenPullRequestMergeRules(
 	}
 	rules := make(map[int]string, len(prs))
 	for _, pr := range prs {
-		if r := mergeRulesFor(pr.MergeStateStatus, pr.ViewerCanMergeAsAdmin); r != "" {
-			rules[pr.Number] = r
+		if r := mergeRulesFor(pr.node.MergeStateStatus, pr.node.ViewerCanMergeAsAdmin); r != "" {
+			rules[pr.node.Number] = r
 		}
 	}
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/db"
@@ -41,7 +42,7 @@ func TestArchiveGitHubRenameContinuesPullInventory(t *testing.T) {
 		requests = append(requests, r.URL.Path+"?page="+r.URL.Query().Get("page"))
 		if r.URL.Path == "/api/v3/repos/example/project/pulls" && r.URL.Query().Get("page") == "1" {
 			w.Header().Set("Link", `<https://api.github.com/repos/example/project/pulls?page=2>; rel="next"`)
-			_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))})
+			assert.NoError(t, json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))}))
 			return
 		}
 		_, _ = w.Write([]byte(`[]`))

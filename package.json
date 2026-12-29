@@ -31,6 +31,9 @@
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vitest": "5.1.1"
   },
+  "patchedDependencies": {
+    "@effect/language-service@0.87.5": "patches/@effect%2Flanguage-service@0.87.5.patch"
+  },
   "devEngines": {
     "packageManager": {
       "name": "bun",

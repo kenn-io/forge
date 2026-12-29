@@ -64,6 +64,25 @@ describe("LabelPicker", () => {
     expect(screen.getByRole("dialog", { name: "Edit labels" }).contains(document.activeElement)).toBe(true);
   });
 
+  it("keeps a composing Escape from the popover when Safari has emptied the field", async () => {
+    render(LabelPicker, {
+      props: { catalogLabels: catalog, selectedLabels: selected, ontoggle: vi.fn(), onclose: vi.fn() },
+    });
+
+    const seenByPopover = vi.fn();
+    document.addEventListener("keydown", seenByPopover);
+    try {
+      const filter = screen.getByLabelText("Filter labels");
+      await fireEvent.keyDown(filter, { key: "Escape", keyCode: 229 });
+      expect(seenByPopover).not.toHaveBeenCalled();
+
+      await fireEvent.keyDown(filter, { key: "Escape" });
+      expect(seenByPopover).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", seenByPopover);
+    }
+  });
+
   it("filters catalog labels and marks assigned labels checked", async () => {
     render(LabelPicker, {
       props: {

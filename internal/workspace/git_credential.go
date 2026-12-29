@@ -10,6 +10,7 @@ import (
 	"github.com/kballard/go-shellquote"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/kwt/worktree"
 )
 
@@ -43,7 +44,7 @@ func (m *Manager) gitCredentialRemote(
 		ws.ItemType != db.WorkspaceItemTypePullRequest || ws.MRHeadRepo != nil {
 		return nil, "", ErrGitCredentialNotServed
 	}
-	commonDir, err = worktreeCommonGitDir(ctx, dir)
+	commonDir, err = worktreegit.CommonDir(ctx, dir)
 	if err != nil {
 		return nil, "", err
 	}
@@ -55,11 +56,11 @@ func (m *Manager) gitCredentialRemote(
 		return nil, "", ErrGitCredentialNotServed
 	}
 	remote := "origin"
-	upstream, err := currentBranchUpstream(ctx, dir)
+	upstream, err := worktreegit.CurrentUpstream(ctx, dir)
 	switch {
 	case err == nil:
-		remote = upstream.remote
-	case !errors.Is(err, ErrWorktreeNoUpstream):
+		remote = upstream.Remote
+	case !errors.Is(err, worktreegit.ErrNoUpstream):
 		return nil, "", err
 	}
 	remoteURL, err = m.clones.PushRemoteURL(
@@ -93,7 +94,7 @@ func (m *Manager) configureGitCredentialHelper(
 		if err := enableWorktreeConfig(ctx, commonDir); err != nil {
 			return err
 		}
-		if _, err := gitCombinedOutput(
+		if _, err := worktreegit.CombinedOutput(
 			ctx, dir, "config", "--worktree", "--replace-all",
 			"credential."+remoteURL.String()+".helper", helper, gitCredentialMarker,
 		); err != nil {
@@ -101,7 +102,7 @@ func (m *Manager) configureGitCredentialHelper(
 		}
 		// Past its post buffer, 1 MiB by default, Git streams a push that it
 		// cannot resend after a 401, so the helper's answer never gets used.
-		if _, err := gitCombinedOutput(
+		if _, err := worktreegit.CombinedOutput(
 			ctx, dir, "config", "--worktree",
 			"http."+remoteURL.String()+".postBuffer", gitCredentialPostBuffer,
 		); err != nil {

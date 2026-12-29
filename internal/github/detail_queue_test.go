@@ -1,14 +1,23 @@
 package github
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 )
 
 func TestDetailQueueIgnoresUntrackedOpenItems(t *testing.T) {
@@ -171,7 +180,7 @@ func TestDetailQueueConflictedPullRequestIgnoresUnreportedRequiredChecks(t *test
 				State: "open", Title: "Feature", HeadBranch: "feature", BaseBranch: "main",
 				CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 				MergeableState: tc.mergeableState, CIStatus: "pending",
-				CIChecksJSON: tc.checks, CIHadPending: true, DetailFetchedAt: &fetched,
+				CIChecksJSON: tc.checks, CIHadPending: true, CIObservedAt: &fetched, DetailFetchedAt: &fetched,
 			})
 			require.NoError(err)
 			syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
@@ -180,6 +189,200 @@ func TestDetailQueueConflictedPullRequestIgnoresUnreportedRequiredChecks(t *test
 
 			require.Len(items, 1)
 			require.Equal(tc.wantPending, items[0].CIHadPending)
+		})
+	}
+}
+
+func TestDetailDrainDailyIssueBatches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		count   int
+		batches []int
+		singles []int
+	}{
+		{"comments", 12, []int{10, 2}, nil},
+		{"interleaved repos", 2, []int{2, 2}, nil},
+		{"failed query", 2, []int{2, 2}, []int{1, 2}},
+		{"concurrent write", 2, []int{2}, []int{2}},
+		{"truncated", 2, []int{2, 1}, []int{1, 2}},
+		{"missing first", 2, []int{2}, []int{1}},
+		{"no fetcher", 1, nil, []int{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := WithSyncBudget(t.Context())
+			d := openTestDB(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			old := now.Add(-25 * time.Hour)
+			names := []string{"repo"}
+			if tc.name == "interleaved repos" {
+				names = append(names, "other")
+			}
+			var repos []RepoRef
+			repoIDs := make(map[string]int64)
+			for _, name := range names {
+				identity := verifiedGitHubRepoIdentity("github.com", "owner", name)
+				id, err := reposeed.Seed(ctx, d, identity)
+				require.NoError(t, err)
+				repoIDs[name] = id
+				repos = append(repos, RepoRef{Owner: "owner", Name: name, Platform: platform.KindGitHub, PlatformHost: "github.com", Key: identity.Key})
+			}
+
+			var singles, comments, batches []int
+			client := &mockClient{}
+			client.getIssueFn = func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+				singles = append(singles, number)
+				issue := buildOpenIssue(number, now)
+				if tc.name == "concurrent write" {
+					row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs["repo"], number)
+					require.NoError(t, err)
+					require.NotNil(t, row)
+					assert.Equal(t, "Newer title", row.Title)
+					issue.Title = new("Newer title")
+					issue.UpdatedAt = makeTimestamp(now.Add(time.Minute))
+				}
+				return issue, nil
+			}
+			client.listIssueCommentsFn = func(_ context.Context, _, _ string, number int) ([]*gh.IssueComment, error) {
+				comments = append(comments, number)
+				return nil, nil
+			}
+			client.listIssueCommentsIfChangedFn = client.listIssueCommentsFn
+			budgets := testBudget(1000)
+			budget := budgets["github.com"]
+			s := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, time.Minute, nil, budgets)
+			t.Cleanup(s.Stop)
+			for i, repo := range repos {
+				for n := 1; n <= tc.count; n++ {
+					fetched := old.Add(time.Duration(2*n+i) * time.Second)
+					id, err := d.UpsertIssue(ctx, &db.Issue{
+						RepoID: repoIDs[repo.Name], Number: n, PlatformID: int64(n * 1000), PlatformExternalID: fmt.Sprintf("%s:%d", repo.Name, n),
+						State: "open", Title: "Stored", CreatedAt: old, UpdatedAt: old, LastActivityAt: old, DetailFetchedAt: &fetched,
+					})
+					require.NoError(t, err)
+					if tc.name == "comments" {
+						s.queueIssueCommentSync(repo, repoIDs[repo.Name], n, &fetched)
+						if n == 1 {
+							require.NoError(t, d.UpsertIssueEvents(ctx, []db.IssueEvent{
+								{IssueID: id, PlatformID: new(int64(11)), EventType: "issue_comment", Body: "original", CreatedAt: old, DedupeKey: "issue-comment-11"},
+							}))
+						}
+					}
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct{ Variables struct{ IDs []string } }
+				if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+					return
+				}
+				ids := request.Variables.IDs
+				if len(ids) == 0 {
+					assert.NotEmpty(t, tc.singles, "unexpected comment visibility query")
+					_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`))
+					return
+				}
+				batches = append(batches, len(ids))
+				if tc.name == "comments" && len(batches) == 1 {
+					// The next batch should accept a write made while this one was in flight.
+					row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs["repo"], 11)
+					if !assert.NoError(t, err) || !assert.NotNil(t, row) {
+						return
+					}
+					row.Title = "Changed before the second batch"
+					_, err = d.UpsertIssue(ctx, row)
+					assert.NoError(t, err)
+				}
+				if tc.name == "failed query" {
+					_, _ = w.Write([]byte(`{"errors":[{"message":"query failed"}]}`))
+					return
+				}
+				var nodes []any
+				name, _, _ := strings.Cut(ids[0], ":")
+				for _, id := range ids {
+					repo, num, _ := strings.Cut(id, ":")
+					assert.Equal(t, name, repo)
+					n, err := strconv.Atoi(num)
+					assert.NoError(t, err)
+					if n == 1 && tc.name == "missing first" {
+						nodes = append(nodes, nil)
+						continue
+					}
+					node := bulkRefreshTestNode(n, now, true)
+					node["repository"] = map[string]any{"databaseId": testRepoID("owner", repo)}
+					node["id"], node["title"] = id, repo
+					if n == 1 && tc.name == "comments" {
+						node["comments"] = map[string]any{"totalCount": 1, "nodes": []map[string]any{{
+							"databaseId": 11, "body": "edited", "createdAt": old, "updatedAt": now, "author": map[string]any{"login": "alice"},
+						}}}
+					}
+					if n == 2 && tc.name == "concurrent write" {
+						row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs[repo], n)
+						if !assert.NoError(t, err) || !assert.NotNil(t, row) {
+							return
+						}
+						row.Title, row.UpdatedAt = "Newer title", now.Add(time.Minute)
+						_, err = d.UpsertIssue(ctx, row)
+						assert.NoError(t, err)
+					}
+					if tc.name == "truncated" {
+						node["comments"] = map[string]any{"totalCount": 101, "pageInfo": map[string]any{"hasNextPage": true}}
+					}
+					nodes = append(nodes, node)
+				}
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"nodes": nodes}}))
+			}))
+			t.Cleanup(server.Close)
+			if tc.name != "no fetcher" {
+				s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcher(testTokenSource("token"), "github.com", nil, budget, WithGraphQLEndpointForTesting(server.URL))})
+			}
+			bucket, err := s.bucketKeyForRepo(repos[0], false)
+			require.NoError(t, err)
+			eligible := map[string]bool{bucket: true}
+			cycles := 1
+			if tc.name == "truncated" {
+				cycles = tc.count
+			}
+			for range cycles {
+				if tc.name == "truncated" || tc.name == "missing first" {
+					// One paced request must let the oldest issue finish even if the batch can't save it.
+					budget.now = func() time.Time { return budget.windowStart }
+					budget.Reset()
+					for budget.CanSpendPaced(2) {
+						budget.Spend(1)
+					}
+					require.True(t, budget.CanSpendPaced(1))
+				}
+				failed := s.drainDetailQueue(ctx, eligible, s.TrackedRepos())
+				s.drainPendingCommentSyncs(ctx, eligible)
+				assert.Empty(t, failed)
+			}
+			assert.Equal(t, tc.batches, batches)
+			assert.Equal(t, tc.singles, singles)
+			if len(tc.singles) == 0 {
+				assert.Empty(t, comments)
+			}
+			for name, repoID := range repoIDs {
+				for n := 1; n <= tc.count; n++ {
+					row, err := d.GetIssueByRepoIDAndNumber(ctx, repoID, n)
+					require.NoError(t, err)
+					require.NotNil(t, row)
+					require.NotNil(t, row.DetailFetchedAt)
+					assert.False(t, row.DetailFetchedAt.Before(now))
+					if tc.name == "interleaved repos" {
+						assert.Equal(t, name, row.Title)
+					}
+					if n == 2 && tc.name == "concurrent write" {
+						assert.Equal(t, "Newer title", row.Title)
+					}
+					if n == 1 && tc.name == "comments" {
+						events, err := d.ListIssueEvents(ctx, row.ID)
+						require.NoError(t, err)
+						require.Len(t, events, 1)
+						assert.Equal(t, "edited", events[0].Body)
+					}
+				}
+			}
 		})
 	}
 }

@@ -76,7 +76,8 @@ func TestACPAgentMCPHelper(t *testing.T) {
 }
 
 func TestAgentMCPLoopbackWithPublicListenerE2E(t *testing.T) {
-	bin := buildForge(t)
+	t.Parallel()
+	bin := forgeProgram(t, programSettings{})
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	addresses, err := net.InterfaceAddrs()
@@ -97,6 +98,7 @@ func TestAgentMCPLoopbackWithPublicListenerE2E(t *testing.T) {
 		{"exact non-loopback bind", nonLoopback, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.host == "" {
 				t.Skip("no non-loopback IPv4 interface available")
 			}
@@ -113,7 +115,10 @@ func TestAgentMCPLoopbackWithPublicListenerE2E(t *testing.T) {
 			endpointPath := filepath.Join(root, "agent-endpoint")
 			serve := procutil.Command(bin, "serve", "--config", configPath, "--disable-sync")
 			serve.Stdout, serve.Stderr = os.Stderr, os.Stderr
-			serve.Env = append(os.Environ(), "KENN_FORGE_AGENT_MCP_HELPER=1", "KENN_FORGE_AGENT_MCP_ENDPOINT="+endpointPath)
+			serve.Env = programEnv(
+				t, filepath.Join(root, "home"),
+				"KENN_FORGE_AGENT_MCP_HELPER=1", "KENN_FORGE_AGENT_MCP_ENDPOINT="+endpointPath,
+			)
 			require.NoError(t, serve.Start())
 			stopped := false
 			t.Cleanup(func() {

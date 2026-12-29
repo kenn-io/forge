@@ -23,6 +23,7 @@
   import type { Label, QuickAction } from "../../api/types.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { providerHostRouteParams, providerRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
+  import { createRepoLabelFormatter, type RepoLabelIdentity } from "../../utils/repo-label.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores } from "../../context.js";
@@ -40,6 +41,7 @@
     type ListItemTarget,
   } from "../../stores/item-actions.js";
   import { shouldDeferMergeForCI } from "../detail/merge-policy.js";
+  import { commitsNotInPRNote, countCommitsNotInPR } from "../detail/workspace-commits.js";
   import {
     refreshRepoOperations,
     repoMergeMethods,
@@ -48,6 +50,7 @@
     type MergeMethod,
   } from "../../stores/repo-operations.svelte.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason,
     quickActionKey,
     quickActionTarget,
@@ -252,6 +255,42 @@
       : [],
   );
 
+  const mergeWorkspaces = $derived(
+    (confirmMerge ?? []).flatMap((target) =>
+      target.kind === "pull" && target.item.workspace?.id
+        ? [{ target, id: target.item.workspace.id, headSha: target.item.platform_head_sha }]
+        : [],
+    ),
+  );
+
+  // What deleting each workspace would lose, counted each time the dialog
+  // opens against the head the merge pins. A missing entry is unknown.
+  let commitsNotInPR = $state.raw<ReadonlyMap<ListItemTarget, number>>(new Map());
+  $effect(() => {
+    const found = new Map<ListItemTarget, number>();
+    commitsNotInPR = new Map();
+    const stops = mergeWorkspaces.flatMap(({ target, id, headSha }) => {
+      if (!headSha) return [];
+      return countCommitsNotInPR(runtime, id, headSha, (count) => {
+        if (count === undefined) return;
+        found.set(target, count);
+        commitsNotInPR = new Map(found);
+      });
+    });
+    return () => stops.forEach((stop) => stop());
+  });
+
+  const keptWorkspaceNotes = $derived.by(() => {
+    const targets = mergeWorkspaces.map(({ target }) => target);
+    const ahead = targets.filter((target) => commitsNotInPR.get(target));
+    const unknown = targets.filter((target) => !commitsNotInPR.has(target));
+    const commits = ahead.reduce((sum, target) => sum + (commitsNotInPR.get(target) ?? 0), 0);
+    return [
+      ...(ahead.length > 0 ? [`Keeps ${itemList(ahead)}: ${commitsNotInPRNote(commits, ahead.length)}`] : []),
+      ...(unknown.length > 0 ? [`Keeps ${itemList(unknown)}: commits not checked`] : []),
+    ];
+  });
+
   function chooseMerge(items: readonly ListItemTarget[]): void {
     confirmMerge = items;
     refreshRepoOperations(runtime, distinctRepos(items).map((target) => target.item.repo));
@@ -262,9 +301,20 @@
   function confirmMergeAction(choice: { method: MergeMethod; deleteWorkspaces: boolean }): void {
     const pending = confirmMerge;
     if (!pending) return;
+    // Closing the dialog drops the counts, so the merges use the ones it showed.
+    const counts = commitsNotInPR;
     confirmMerge = null;
     onClearSelection();
-    runListItemAction(runtime, pending, { type: "merge", ...choice }, { onSettled: onChanged });
+    runListItemAction(
+      runtime,
+      pending,
+      (target) => ({
+        type: "merge",
+        method: choice.method,
+        deleteWorkspaces: choice.deleteWorkspaces && counts.get(target) === 0,
+      }),
+      { onSettled: onChanged },
+    );
   }
 
   function deferredMergeCount(items: readonly ListItemTarget[]): number {
@@ -313,7 +363,8 @@
       const names = membership.field === "labels"
         ? (target.item.labels ?? []).map((label) => label.name)
         : (target.item.assignees ?? []);
-      for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+      // Two labels on one item can share a name; the item still counts once.
+      for (const name of new Set(names)) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return counts;
   });
@@ -363,11 +414,15 @@
       membership = {
         ...membership,
         loading: refreshing.size > 0,
-        error: refreshFailed ? "Could not load repository labels, so labels can only be removed." : "",
+        error: refreshFailed ? "Could not load some repository labels, so those repositories only get removals." : "",
         options: [...byName.values()]
           .map(labelOption)
           .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" })),
-        catalogs: new Map([...loaded].map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))])),
+        catalogs: new Map(
+          [...loaded]
+            .filter(([repo]) => !refreshing.has(repo))
+            .map(([repo, labels]) => [repo, new Set(labels.map((label) => label.name))]),
+        ),
       };
     };
     membershipLoad?.interrupt();
@@ -400,6 +455,7 @@
                 // A failed refresh still reports the list as current, with
                 // the error set; its labels are not trusted for additions.
                 if (settled && catalog.syncError) {
+                  for (const label of loaded.get(repo) ?? []) current.set(label.name, label);
                   loaded.delete(repo);
                   refreshFailed = true;
                 } else {
@@ -419,7 +475,7 @@
             membership = {
               ...membership,
               loading: false,
-              error: "Could not load repository labels, so labels can only be removed.",
+              error: "Could not load some repository labels, so those repositories only get removals.",
             };
           }
         },
@@ -448,12 +504,23 @@
     searchUsers("");
   }
 
+  function labelIdentity({ item: { repo } }: ListItemTarget): RepoLabelIdentity {
+    return {
+      provider: repo.provider,
+      platformHost: repo.platform_host,
+      owner: repo.owner,
+      name: repo.name,
+      repoPath: repo.repo_path,
+    };
+  }
+
   // Candidates come from each repository's mention autocomplete, the same
   // source the detail assignee editor uses.
   function searchUsers(query: string): void {
     const edit = membership;
     if (edit?.field !== "assignees") return;
     userSearch?.interrupt();
+    const repoLabels = createRepoLabelFormatter(distinctRepos(edit.targets).map(labelIdentity), { showOrgNames: true });
     userSearch = runtime.runCommand(
       Effect.sleep(query === "" ? "0 millis" : "250 millis").pipe(
         Effect.andThen(
@@ -466,7 +533,14 @@
                 route.onHost
                   ? client.RepositoriesService.getCommentAutocompleteOnHost(route.params, params, { signal })
                   : client.RepositoriesService.getCommentAutocomplete(route.params, params, { signal }),
-              ).pipe(Effect.map((response) => response.users ?? []));
+              ).pipe(
+                Effect.map((response) => ({ users: response.users ?? [], failedRepo: null as string | null })),
+                // One repository failing keeps the people the others returned.
+                Effect.orElseSucceed(() => ({
+                  users: [],
+                  failedRepo: repoLabels.format(labelIdentity(target)),
+                })),
+              );
             },
             { concurrency: 4 },
           ),
@@ -474,7 +548,19 @@
         Effect.flatMap((results) =>
           Effect.sync(() => {
             if (membership?.field !== "assignees") return;
-            membership = { ...membership, options: assigneeOptions(membership.targets, results.flat()) };
+            const failed = results.flatMap(({ failedRepo }) => failedRepo ?? []);
+            membership = {
+              ...membership,
+              // A search only adds people, so nobody the user saw or checked disappears.
+              options: assigneeOptions(membership.targets, [
+                ...membership.options.map((option) => option.key),
+                ...results.flatMap(({ users }) => users),
+              ]),
+              error:
+                failed.length > 0
+                  ? `Could not search for people in ${failed.join(", ")}, so some may be missing from this list.`
+                  : "",
+            };
           }),
         ),
       ),
@@ -610,7 +696,7 @@
         {@const agent = agentLabel(action)}
         <MenuItem disabled={reason !== "" || running} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action)}>
           {#snippet icon()}<ZapIcon size={14} />{/snippet}
-          {#snippet trailing()}{reason || agent}{/snippet}
+          {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
           {multi ? `${countLabel(action.label + " on", items.length)}...` : action.label}
         </MenuItem>
       {/each}
@@ -661,7 +747,9 @@
     deferredCount={deferredMergeCount(items)}
     methods={mergeMethods}
     loadFailedRepos={mergeSettingsFailed.map((target) => `${target.item.repo.owner}/${target.item.repo.name}`)}
-    hasWorkspaces={items.some((target) => target.kind === "pull" && target.item.workspace?.id)}
+    hasWorkspaces={mergeWorkspaces.length > 0}
+    canDeleteWorkspaces={mergeWorkspaces.some(({ target }) => commitsNotInPR.get(target) === 0)}
+    {keptWorkspaceNotes}
     confirmLabel={`Merge ${items.length} ${listTargetsNoun(items)}`}
     onCancel={() => { confirmMerge = null; }}
     onConfirm={confirmMergeAction}
@@ -680,7 +768,7 @@
     error={membership.error}
     emptyText={membership.field === "labels" ? "No labels found" : "No people found"}
     busy={running}
-    allowAdd={membership.field === "assignees" || membership.error === ""}
+    allowAdd={membership.field === "assignees" || membership.error === "" || membership.catalogs.size > 0}
     frameId="item-membership-edit"
     onfilter={membership.field === "assignees" ? searchUsers : undefined}
     onretry={membership.field === "labels" ? () => openLabels(membership!.targets) : undefined}

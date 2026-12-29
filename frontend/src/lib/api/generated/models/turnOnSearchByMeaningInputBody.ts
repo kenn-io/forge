@@ -6,7 +6,7 @@ export interface TurnOnSearchByMeaningInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   /**
-   * The download size Settings showed; a clearly larger download stops before it starts.
+   * The download size Settings showed.
    * @minimum 0
    */
   shown_bytes: number;

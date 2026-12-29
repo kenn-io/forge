@@ -31,12 +31,14 @@ import (
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/workspacetest"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
 )
 
 // t3Fixture serves a workspace handler wired to a fake T3 Code server and a
 // fake t3 CLI installed where Forge finds the running server's binary.
 type t3Fixture struct {
+	t          *testing.T
 	database   *db.DB
 	handler    *Handler
 	mux        *http.ServeMux
@@ -86,7 +88,7 @@ type fakeRPCCall struct {
 func newT3Fixture(t *testing.T) *t3Fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &t3Fixture{database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
+	f := &t3Fixture{t: t, database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
 	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
 		ID: f.wsID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42,
@@ -191,10 +193,11 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 		if root == "" {
 			root = f.worktree
 		}
-		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
+		body, err := json.Marshal(map[string]any{"projects": []map[string]any{{
 			"id": "proj-test", "title": "widget", "workspaceRoot": root,
 			"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 		}}})
+		assert.NoError(f.t, err)
 		_, _ = w.Write(body)
 	case "/ws":
 		if f.launchOutcome.Load() == "unreachable" && f.settingsRead.Load() {
@@ -272,7 +275,8 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case req.Tag == "orchestration.launchThread" && f.launchOutcome.Load() == "refuse":
 		exit = map[string]any{"_tag": "Failure", "cause": "provider instance disabled"}
 	}
-	reply, _ := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
+	reply, err := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
+	assert.NoError(f.t, err)
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
 }
 
@@ -393,6 +397,23 @@ func TestT3CodeWorkspaceSessionLifecycleAndHookRouting(t *testing.T) {
 	reports := f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
 	require.Len(reports, 1)
 	assert.Equal(launched.Key, reports[0].RuntimeSessionKey)
+	// A subagent's permission prompt and its approved result reach the same
+	// runtime session.
+	for _, step := range []struct {
+		hook  map[string]any
+		state agentactivity.State
+	}{
+		{map[string]any{"hook_event_name": "PermissionRequest", "agent_id": "a"}, agentactivity.StateWorking},
+		{map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission"}, agentactivity.StateApproval},
+		{map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a"}, agentactivity.StateWorking},
+	} {
+		step.hook["session_id"], step.hook["cwd"] = "claude-sub-1", f.worktree
+		rec := f.do(t, http.MethodPost, "/api/v1/agent-hooks/claude", step.hook, hookHeaders)
+		require.Equal(http.StatusOK, rec.Code, rec.Body.String())
+		reports = f.activity.LiveReportsForWorkspace(f.worktree, []string{launched.Key})
+		require.Len(reports, 1)
+		assert.Equal(step.state, reports[0].State, step.hook["hook_event_name"])
+	}
 	// A Forge chat agent cannot list or resume the conversation T3 Code runs,
 	// even after its agent goes idle and its activity report ends.
 	// An agent the thread's agent starts in the same worktree reports under
@@ -556,10 +577,11 @@ func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:parall
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	results := make([]localruntime.SessionInfo, 2)
+	raw, err := json.Marshal(map[string]any{"target_key": "t3code"})
+	require.NoError(t, err)
 	var wg sync.WaitGroup
 	for i := range results {
 		wg.Go(func() {
-			raw, _ := json.Marshal(map[string]any{"target_key": "t3code"})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 				"/api/v1/workspaces/"+f.wsID+"/runtime/sessions", bytes.NewReader(raw))
 			req.Header.Set("Content-Type", "application/json")
@@ -675,6 +697,48 @@ func TestDeletingWorkspaceMovesT3CodeThreadsOffTheRemovedWorktree(t *testing.T) 
 		assert.Equal(t, "feat/demo", move["branch"])
 		assert.Equal(t, f.worktree, move["expectedWorktreePath"])
 		assert.Equal(t, "feat/demo", move["expectedBranch"])
+	}
+}
+
+// A deletion refused after it stopped a thread keeps the worktree, so the
+// thread moves when a later attempt removes it.
+func TestRefusedDeletionStillMovesItsT3CodeThreadLater(t *testing.T) {
+	t.Parallel()
+	for name, query := range map[string]string{"retried": "", "forced": "?force=true"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			f := newT3Fixture(t)
+			repo := gitfixture.NewRepository(t, false)
+			gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+			gitfixture.Run(t, repo.Dir, "worktree", "add", f.worktree, "-b", "feat/demo", "HEAD")
+			f.handler.workspaces.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+				return repo.Dir, true, nil
+			})
+			f.reportThreadWorktree(t)
+			session := f.launch(t)
+			f.moveProject(t)
+			f.ownWorktree(t)
+			notes := filepath.Join(f.worktree, "notes.txt")
+			f.onSettle = func() { _ = os.WriteFile(notes, []byte("saved late\n"), 0o600) }
+
+			rec := f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID, nil, nil)
+			require.Equal(http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(rec.Body.String(), "worktreeDirty")
+			require.FileExists(notes)
+			require.Empty(f.worktreeMoves(), "the thread keeps its folder while the worktree stays")
+			if query == "" {
+				require.NoError(os.Remove(notes))
+			}
+
+			rec = f.do(t, http.MethodDelete, "/api/v1/workspaces/"+f.wsID+query, nil, nil)
+			require.Equal(http.StatusNoContent, rec.Code, rec.Body.String())
+			require.NoDirExists(f.worktree)
+			moves := f.worktreeMoves()
+			require.Len(moves, 1)
+			require.Equal(session.T3CodeThreadID, moves[0]["threadId"])
+			require.Equal(f.worktree, moves[0]["expectedWorktreePath"])
+		})
 	}
 }
 

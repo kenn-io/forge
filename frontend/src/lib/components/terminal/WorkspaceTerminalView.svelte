@@ -73,6 +73,7 @@
   } from "../../stores/session-host.svelte.ts";
   import {
     getInlineWorkspaceController,
+    publishHostedRepo,
     publishHostedSessions,
     registerWorkspaceControls,
     registerWorkspaceLauncher,
@@ -424,6 +425,15 @@
     ? { hostKey: workspace.fleet_host_key, id: workspace.id, name: mobileWorkspaceDisplayName(workspace) } : null);
     return () => onWorkspaceTabChange?.(null);
   });
+  $effect(() => {
+    if (!workspace) return;
+    const { provider, platform_host: platformHost, owner, name, repo_path: repoPath } = workspace.repo;
+    publishHostedRepo({
+      key: { workspaceId: workspace.id, hostKey: workspace.fleet_host_key },
+      repo: { provider, platformHost, owner, name, repoPath },
+    });
+    return () => publishHostedRepo(null);
+  });
   let workspaceReadinessGeneration = 0;
   let runtime = $state.raw<WorkspaceRuntimeState | null>(null);
   let appliedRuntimeState:
@@ -464,6 +474,9 @@
   let targetsRefreshToken = $state(0);
   let diffRefreshToken = $state(0);
   let lastDiffSnapshotVersion = "";
+  // The server can drop its copy of the diff while this tab is hidden, and then
+  // says only that a new copy is ready, not that the files changed.
+  let hiddenSinceDiffReady = false;
   let forcePromptMessage = $state<string | null>(null);
   let forcePromptForId = $state<string | null>(null);
   let forcePromptHostKey = $state<string | undefined>(undefined);
@@ -4538,6 +4551,7 @@
     retryingSetup = false;
     refreshingWorkspace = false;
     lastDiffSnapshotVersion = "";
+    hiddenSinceDiffReady = false;
 
     // Errors/transient flags from the prior workspace should not
     // bleed across — clear them but don't touch workspace/runtime.
@@ -4667,7 +4681,10 @@
                   ) {
                     return;
                   }
+                  if (signal.version === lastDiffSnapshotVersion) return;
                   lastDiffSnapshotVersion = signal.version;
+                  if (hiddenSinceDiffReady) diffRefreshToken += 1;
+                  hiddenSinceDiffReady = false;
                 });
               case "DiffChanged":
                 return Effect.sync(() => {
@@ -4733,7 +4750,8 @@
   // route already names the workspace, so a saved Diff tab prewarms before
   // metadata arrives.
   $effect(() => {
-    if (!hostVisible || hideRightSidebar || !sidebarOpen || sidebarTab !== "diff") return;
+    if (!hostVisible || hideRightSidebar || !sidebarOpen) return;
+    if (sidebarTab !== "diff" && !(sidebarTab === "reviews" && !workspaceHostKey)) return;
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     if (!hostKey) return eventsStore.selectWorkspace(id);
@@ -4893,6 +4911,8 @@
     });
   });
 </script>
+
+<svelte:document onvisibilitychange={() => (hiddenSinceDiffReady ||= document.visibilityState === "hidden")} />
 
 <div
   class="terminal-view"
@@ -5507,7 +5527,6 @@
                   onselectkata={() => setSidebarTab("kata")}
                   viewedPR={viewedItems.pr}
                   viewedIssue={viewedItems.issue}
-                  branch={workspace.git_head_ref}
                   roborevBaseUrl={basePath + "/api/roborev"}
                   refreshToken={sidebarRefreshToken}
                   {targetsRefreshToken}

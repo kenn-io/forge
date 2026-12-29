@@ -27,7 +27,7 @@ test("repository presets persist, overwrite atomically, and delete without clear
     await page.reload();
     await expect(page.getByRole("button", { name: "Select repository: Review queue" })).toBeVisible();
     let configText = await readFile(server.info.config_path, "utf8");
-    expect(configText).toContain('name = "Review queue"');
+    expect(configText).toContain("name = 'Review queue'");
     expect(configText).toMatch(/platform_repo_id = \d+/);
 
     await page.getByRole("button", { name: "Select repository: Review queue" }).click();
@@ -78,7 +78,7 @@ test("repository presets persist, overwrite atomically, and delete without clear
     const deletedSettings = await page.request.get(`${server.info.base_url}/api/v1/settings`);
     expect((await deletedSettings.json()).repo_presets).toEqual([]);
     configText = await readFile(server.info.config_path, "utf8");
-    expect(configText).not.toContain('name = "Review queue"');
+    expect(configText).not.toContain("name = 'Review queue'");
   } finally {
     await page.close();
     await server.stop();

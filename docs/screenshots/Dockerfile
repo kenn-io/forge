@@ -15,3 +15,5 @@ RUN case "$(dpkg --print-architecture)" in arm64) NODE_ARCH=arm64; BUN_ARCH=aarc
     unzip -q /tmp/bun.zip -d /tmp && mv "/tmp/bun-linux-${BUN_ARCH}/bun" /usr/local/bin/bun && rm -rf /tmp/bun*
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN npx -y playwright@1.64.1 install --with-deps chromium && chmod -R a+rX /ms-playwright
+RUN useradd --uid 1000 --create-home docs
+USER 1000:1000

@@ -2,6 +2,7 @@
   import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "./shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
@@ -12,13 +13,12 @@
     Toggle,
     type TypeaheadOption,
   } from "@kenn-io/kit-ui";
-  import { Effect } from "effect";
   import { onMount, onDestroy, tick } from "svelte";
   import { pushModalFrame } from "../stores/keyboard/modal-stack.svelte.js";
   import type { ActivityItem } from "../api/types.js";
-  import type { AppExecution } from "../app/runtime.js";
   import { getAppRuntime } from "../app/runtime-context.js";
   import { getStores, getNavigate } from "../context.js";
+  import { createDebouncedSearch } from "../stores/search-filter.js";
   import ActivityThreaded from "./ActivityThreaded.svelte";
   import ListEndItem from "./sidebar/ListEndItem.svelte";
   import {
@@ -39,8 +39,14 @@
     isCollapsedActivityRow,
     collapseActivityRuns,
     activityAuthor,
+    currentActivityRowIndex,
+    isKeyboardActivityItem,
     notificationReasonLabel,
+    opensInDetailPane,
     shortSha,
+    stepActivityRow,
+    type ActivityKeyboardCursor,
+    type ActivityKeyboardRow,
   } from "./activityRows.js";
   import {
     localDateLabel,
@@ -65,6 +71,8 @@
   const { activity, settings, sync, grouping, issues } = getStores();
   let flatViewport = $state<HTMLDivElement>();
   let threadedViewport = $state<HTMLDivElement>();
+  let threaded = $state<ActivityThreaded>();
+  let keyboardCursor: ActivityKeyboardCursor | undefined;
   let mountedCount = $state(0);
   let totalEntryCount = $state(0);
   let pendingPosition = $state<ReturnType<typeof activity.getScrollPosition>>();
@@ -92,6 +100,7 @@
   });
   $effect(() => {
     void activity.getActivityScopeKey();
+    keyboardCursor = undefined;
     const viewport = activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
     if (viewport) showListTop(viewport);
   });
@@ -133,8 +142,8 @@
     selectedBranchCommit = null,
   }: Props = $props();
 
-  let searchInput = $state("");
-  let debounceExecution: AppExecution<void, never> | null = null;
+  let searchInput = $state(activity.getActivitySearch() ?? "");
+  const searchDebounce = createDebouncedSearch(runtime, "debounce activity search", applySearch, activity.setActivitySearch);
 
   const filterMenu = $derived(
     activityFilterMenu({ activity, grouping, issues, labelMenu: labelFilterMenu, authorMenu: authorFilterMenu }),
@@ -159,31 +168,19 @@
 
   onDestroy(() => {
     unsubSync?.();
-    debounceExecution?.interrupt();
+    searchDebounce.flush();
   });
 
-
+  function applySearch(q: string | undefined): void {
+    activity.setActivitySearch(q);
+    activity.syncToURL();
+    activity.loadActivity();
+  }
 
   function handleSearchInput(val: string): void {
     searchInput = val;
-    debounceExecution?.interrupt();
-    debounceExecution = runtime.runCommand(
-      Effect.sleep("300 millis").pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            debounceExecution = null;
-            activity.setActivitySearch(val || undefined);
-            activity.syncToURL();
-            activity.loadActivity();
-          }),
-        ),
-      ),
-      {
-        operation: "debounce activity search",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
+    activity.setActivitySearchDraft(val);
+    searchDebounce.schedule(val);
   }
 
   // Global shortcuts stay off while the filter panel is open, as in any
@@ -200,7 +197,8 @@
   const authorOptions = $derived.by<TypeaheadOption[]>(() =>
     activity.getActivityAuthors().map((author) => ({
       name: author,
-      label: author,
+      label: activity.authorLabel(author),
+      ...(activity.authorLabel(author) === author ? {} : { meta: author.slice(1, 9) }),
     })),
   );
 
@@ -255,7 +253,8 @@
   }
 
   const displayItems = $derived(activity.getActivityItems().filter((item) => activityItemVisible(activity, item)));
-  const includedSearchTeams = $derived(parseSearchQuery(activity.getActivitySearch() ?? "").includeTeams);
+  const effectiveSearch = $derived(activity.getEffectiveActivitySearch?.() ?? activity.getActivitySearch() ?? "");
+  const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: activity.getActivityItems() }));
 
   const labelIndex = $derived(activityLabelIndex(activity));
@@ -279,6 +278,50 @@
     rollUpCommits: activity.getRollUpCommits(),
     rollUpNonCommitActivity: false,
   }));
+
+  const keyboardRows = $derived.by<ActivityKeyboardRow[]>(() => {
+    if (activity.getViewMode() === "threaded") return threaded?.getKeyboardRows() ?? [];
+    return flatRows.flatMap((row) => {
+      const item = isCollapsedActivityRow(row) ? row.representative : row;
+      if (!isKeyboardActivityItem(item)) return [];
+      return [{ key: row.id, selected: isSelectedActivityItem(item), open: () => handleRowClick(item) }];
+    });
+  });
+
+  // While loading, the rows shown may belong to the previous scope.
+  $effect(() => {
+    if (activity.isActivityLoading()) return;
+    const index = currentActivityRowIndex(keyboardRows, keyboardCursor);
+    const row = keyboardRows[index];
+    if (row) keyboardCursor = { key: row.key, index };
+  });
+
+  export function listViewport(): HTMLDivElement | undefined {
+    return activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
+  }
+
+  export function focusList(): void {
+    listViewport()?.focus({ preventScroll: true });
+  }
+
+  /** Opens the next or previous row beside the list and gives the list the keyboard. */
+  export function step(delta: 1 | -1): void {
+    const index = stepActivityRow(keyboardRows, keyboardCursor, delta);
+    const row = keyboardRows[index];
+    if (!row) {
+      // The end of the list loads older rows. Skipped rows can fill the space
+      // before it, so go there rather than wait at the last row that opens.
+      const viewport = listViewport();
+      if (delta === 1 && viewport) viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
+    keyboardCursor = { key: row.key, index };
+    row.open();
+    focusList();
+    void tick().then(() => {
+      listViewport()?.querySelector(`[data-activity-key="${CSS.escape(row.key)}"]`)?.scrollIntoView({ block: "nearest" });
+    });
+  }
 
   const viewEmpty = $derived(
     activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0,
@@ -312,7 +355,7 @@
   const activityLabelChoices = rememberedLabelChoices(
     () => labelIndex.subjects,
     activity.getLabelFilters,
-    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), activity.getActivitySearch(), getGlobalRepo()]),
+    () => JSON.stringify([activity.getTimeRange(), activity.getActivityState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(activityLabelChoices());
 
@@ -389,8 +432,10 @@
     onSelectItem?.(item);
   }
 
-  function opensInDetailPane(item: ActivityItem): boolean {
-    return (item.item_type === "pr" || item.item_type === "issue") && item.item_number > 0;
+  function handleFlatRowClick(key: string, item: ActivityItem): void {
+    const index = keyboardRows.findIndex((row) => row.key === key);
+    if (index !== -1) keyboardCursor = { key, index };
+    handleRowClick(item);
   }
 
   function isUnreadNotification(item: ActivityItem): boolean {
@@ -465,7 +510,7 @@
 
     <div class="filters-wrap">
       <FilterDropdown
-        label={compactAuthor ? `Filter · ${compactAuthor}` : "Filter"}
+        label={compactAuthor ? `Filter · ${activity.authorLabel(compactAuthor)}` : "Filter"}
         title="View and filter activity"
         detail={compactAuthor ? "" : currentViewDetail}
         badgeCount={filterMenu.filterCount}
@@ -484,10 +529,10 @@
           tone="info"
           uppercase={false}
           interactive
-          ariaLabel={`Clear author filter ${activity.getActivityAuthor()}`}
+          ariaLabel={`Clear author filter ${activity.authorLabel(activity.getActivityAuthor() ?? "")}`}
           onclick={() => handleAuthorSelect("")}
         >
-          {activity.getActivityAuthor()}
+          {activity.authorLabel(activity.getActivityAuthor() ?? "")}
           {#snippet trailing()}<span aria-hidden="true">×</span>{/snippet}
         </Chip>
       </div>
@@ -521,9 +566,21 @@
         placeholder="Search..."
         ariaLabel="Search activity"
         oninput={handleSearchInput}
+        onsubmit={searchDebounce.submit}
       />
     </div>
   </div>
+  <PinnedFilterStrip
+    surface="activity"
+    searchText={searchInput}
+    onchange={() => activity.loadActivity()}
+    onclearsearch={() => {
+      searchDebounce.cancel();
+      searchInput = "";
+      activity.setActivitySearch(undefined);
+      activity.syncToURL();
+    }}
+  />
 
   {#if activity.getActivityError()}
     {#if !failedLoad}
@@ -566,6 +623,7 @@
     </div>
   {:else if activity.getViewMode() === "threaded"}
     <ActivityThreaded
+      bind:this={threaded}
       bind:viewport={threadedViewport}
       bind:mountedCount
       bind:totalEntryCount
@@ -593,8 +651,9 @@
             {#if isCollapsedActivityRow(row)}
               <button
                 class="activity-compact-row collapsed-row"
+                data-activity-key={row.id}
                 class:selected={isSelectedActivityItem(row.representative)}
-                onclick={() => handleRowClick(row.representative)}
+                onclick={() => handleFlatRowClick(row.id, row.representative)}
                 type="button"
               >
                 <span class="compact-row-top">
@@ -638,9 +697,10 @@
               <div class="compact-row-slot">
                 <button
                   class="activity-compact-row"
+                  data-activity-key={row.id}
                   class:selected={isSelectedActivityItem(row)}
                   class:has-seen-action={unread}
-                  onclick={() => handleRowClick(row)}
+                  onclick={() => handleFlatRowClick(row.id, row)}
                   type="button"
                 >
                   <span class="compact-row-top">
@@ -716,7 +776,7 @@
             <div
               class="activity-row"
               class:collapsed-row={isCollapsedActivityRow(row)}
-              onclick={() => handleRowClick(rep)}
+              onclick={() => handleFlatRowClick(row.id, rep)}
             >
               <span class="cell cell--caret-spacer"></span>
               {#if isCollapsedActivityRow(row)}

@@ -141,7 +141,7 @@ describe("T3CodeFrameHost", () => {
     show(threadA, slotA);
 
     const frame = await waitForShownFrame(slotA);
-    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a");
+    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a?forge-embed");
     const doc = frame.contentDocument;
 
     hide(threadA, slotA);
@@ -149,7 +149,7 @@ describe("T3CodeFrameHost", () => {
 
     expect(await waitForShownFrame(slotB)).toBe(frame);
     await vi.waitFor(() => expect(navigations(frame).at(-1)).toBe("/env-local/thread-b"), WAIT);
-    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a");
+    expect(frame.getAttribute("src")).toBe("/__browser-test/t3code/api/t3code/env-local/thread-a?forge-embed");
     expect(frame.contentDocument, "the frame did not reload").toBe(doc);
 
     hide(threadB, slotB);
@@ -192,6 +192,12 @@ describe("T3CodeFrameHost", () => {
 
     expect(await waitForShownFrame(slotA)).toBe(frame);
     await vi.waitFor(() => expect(navigations(frame).at(-1)).toBe("/env-local/thread-a"), WAIT);
+  });
+
+  it("releases the test page even when release arrives before its request", async () => {
+    await fetch("/__browser-test/t3code-release");
+    const response = await fetch(`${BASE_PATH}api/t3code/env-local/held-release-first`);
+    expect(await response.text()).toContain('data-forge-t3-embed="1"');
   });
 
   it("puts Focus Terminal's keyboard focus in the shared frame", async () => {

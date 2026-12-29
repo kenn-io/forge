@@ -37,6 +37,7 @@ type federationWorkspaceProviderState struct {
 	ID                     string              `json:"id"`
 	RepoPrivate            *bool               `json:"repo_private,omitempty"`
 	ItemAuthor             *string             `json:"item_author,omitempty"`
+	ItemAuthorDisplayName  *string             `json:"item_author_display_name,omitempty"`
 	ItemLastActivityAt     *string             `json:"item_last_activity_at,omitempty"`
 	MRTitle                *string             `json:"mr_title,omitempty"`
 	MRState                *string             `json:"mr_state,omitempty"`
@@ -95,14 +96,45 @@ func (s *Server) federationQueryWorkspaceProviderState(
 	if err != nil {
 		return nil, httpapi.Internal("query workspace provider state failed")
 	}
-	states := make([]federationWorkspaceProviderState, 0, len(enriched.Workspaces))
-	for _, workspace := range enriched.Workspaces {
+	states, err := s.workspaceProviderStates(ctx, enriched.Workspaces)
+	if err != nil {
+		return nil, httpapi.Internal("query workspace provider state failed")
+	}
+	return &federationWorkspaceProviderStateOutput{Body: federationWorkspaceProviderStateResponse{
+		Workspaces: states,
+	}}, nil
+}
+
+// workspaceProviderStates converts enriched workspaces to their wire form and
+// names the Bitbucket Cloud accounts that authored their items.
+func (s *Server) workspaceProviderStates(
+	ctx context.Context, workspaces []fleet.RawWorkspace,
+) ([]federationWorkspaceProviderState, error) {
+	authors := make([]string, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		if workspace.ItemAuthor != nil {
+			authors = append(authors, *workspace.ItemAuthor)
+		}
+	}
+	names, err := s.db.BitbucketDisplayNames(ctx, authors)
+	if err != nil {
+		return nil, err
+	}
+	states := make([]federationWorkspaceProviderState, 0, len(workspaces))
+	for _, workspace := range workspaces {
+		var authorName *string
+		if workspace.ItemAuthor != nil {
+			if name, ok := names[*workspace.ItemAuthor]; ok {
+				authorName = &name
+			}
+		}
 		states = append(states, federationWorkspaceProviderState{
-			ID:                 workspace.ID,
-			RepoPrivate:        workspace.RepoPrivate,
-			ItemLastActivityAt: workspace.ItemLastActivityAt,
-			ItemAuthor:         workspace.ItemAuthor,
-			MRTitle:            workspace.MRTitle, MRState: workspace.MRState,
+			ID:                    workspace.ID,
+			RepoPrivate:           workspace.RepoPrivate,
+			ItemLastActivityAt:    workspace.ItemLastActivityAt,
+			ItemAuthor:            workspace.ItemAuthor,
+			ItemAuthorDisplayName: authorName,
+			MRTitle:               workspace.MRTitle, MRState: workspace.MRState,
 			MRIsDraft: workspace.MRIsDraft, MRCIStatus: workspace.MRCIStatus,
 			MRMergeQueued:    workspace.MRMergeQueued,
 			MRReviewDecision: workspace.MRReviewDecision,
@@ -115,9 +147,7 @@ func (s *Server) federationQueryWorkspaceProviderState(
 			MRChecks:               workspace.MRChecks,
 		})
 	}
-	return &federationWorkspaceProviderStateOutput{Body: federationWorkspaceProviderStateResponse{
-		Workspaces: states,
-	}}, nil
+	return states, nil
 }
 
 // deferredMergeInFlight reports a pull request the deferred merge worker is

@@ -17,7 +17,8 @@ import (
 type RequiredChecks struct {
 	// Contexts are check run names or commit status contexts.
 	Contexts []string
-	// WorkflowPaths are workflow files that must run on the pull request.
+	// WorkflowPaths are workflow files that must run on the pull request. A path
+	// appears once for each repository whose file of that path is required.
 	WorkflowPaths []string
 }
 
@@ -27,6 +28,11 @@ type RequiredChecks struct {
 // state still reports the block.
 func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch string) (RequiredChecks, error) {
 	var required RequiredChecks
+	type workflowFile struct {
+		repositoryID int64
+		path         string
+	}
+	workflows := make(map[workflowFile]bool)
 	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
 		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
 		if err != nil {
@@ -45,9 +51,12 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		}
 		for _, rule := range page.Workflows {
 			for _, workflow := range rule.Parameters.Workflows {
-				required.WorkflowPaths = append(required.WorkflowPaths, workflow.Path)
+				workflows[workflowFile{workflow.GetRepositoryID(), workflow.Path}] = true
 			}
 		}
+	}
+	for workflow := range workflows {
+		required.WorkflowPaths = append(required.WorkflowPaths, workflow.path)
 	}
 
 	protection, err := c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
@@ -68,7 +77,6 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	slices.Sort(required.Contexts)
 	required.Contexts = slices.Compact(required.Contexts)
 	slices.Sort(required.WorkflowPaths)
-	required.WorkflowPaths = slices.Compact(required.WorkflowPaths)
 	return required, nil
 }
 
@@ -107,8 +115,9 @@ func IsAccessRefusal(err error) bool {
 }
 
 // WithBlockingChecks adds the entries a commit's check runs and statuses
-// cannot show: required checks that never reported, and failed workflow runs
-// that created no check run. It also marks reported checks that are required.
+// cannot show: required checks that never reported, required workflow runs that
+// have not passed, and failed workflow runs whose failure no listed check shows.
+// It also marks reported checks that are required.
 //
 // checkRuns are the raw runs behind checks, which link a workflow run to its
 // check suite. Matching a required context by name alone is enough here: Forge
@@ -135,17 +144,40 @@ func WithBlockingChecks(
 		}
 	}
 
-	suitesWithChecks := make(map[int64]bool, len(checkRuns))
-	for _, run := range checkRuns {
-		suitesWithChecks[run.GetCheckSuite().GetID()] = true
+	// Only a listed check shows a failure; a later attempt may have replaced it.
+	failedChecks := make(map[int64]bool, len(checks))
+	for _, check := range checks {
+		if check.Status == "completed" && !conclusionPassed(check.Conclusion) {
+			failedChecks[check.PlatformID] = true
+		}
 	}
-	ran := make(map[string]bool, len(workflowRuns))
+	suitesShowingFailure := make(map[int64]bool, len(checkRuns))
+	for _, run := range checkRuns {
+		// Without a suite ID nothing links a check to its workflow run.
+		if suiteID := run.GetCheckSuite().GetID(); suiteID != 0 && failedChecks[run.GetID()] {
+			suitesShowingFailure[suiteID] = true
+		}
+	}
+	// GitHub does not say which repository a run's workflow comes from, but gives
+	// each repository's file its own workflow ID.
+	ran := make(map[string]map[int64]bool, len(required.WorkflowPaths))
 	for _, run := range latestWorkflowRuns(workflowRuns) {
 		path := requiredWorkflowPath(run.GetPath(), required.WorkflowPaths)
-		ran[path] = true
-		runRequired := slices.Contains(required.WorkflowPaths, path)
-		blocking := workflowRunFailed(run) || (runRequired && workflowRunUnresolved(run))
-		if run.GetCheckSuiteID() == 0 || suitesWithChecks[run.GetCheckSuiteID()] || !blocking {
+		runRequired := slices.Contains(required.WorkflowPaths, path) && !runsOwnWorkflow(run)
+		if runRequired {
+			if ran[path] == nil {
+				ran[path] = make(map[int64]bool)
+			}
+			ran[path][run.GetWorkflowID()] = true
+		}
+		if !workflowRunFailed(run) && (!runRequired || !workflowRunUnresolved(run)) {
+			continue
+		}
+		// A listed check already shows why the run did not pass. A run without a
+		// verdict stays listed, because later jobs create their checks only when
+		// they start.
+		status := statusWithVerdict(run.GetStatus(), run.GetConclusion())
+		if status == "completed" && suitesShowingFailure[run.GetCheckSuiteID()] {
 			continue
 		}
 		name := run.GetName()
@@ -155,7 +187,7 @@ func WithBlockingChecks(
 		checks = append(checks, platform.CICheck{
 			PlatformID: run.GetID(),
 			Name:       name,
-			Status:     run.GetStatus(),
+			Status:     status,
 			Conclusion: run.GetConclusion(),
 			URL:        run.GetHTMLURL(),
 			App:        "GitHub Actions",
@@ -163,11 +195,13 @@ func WithBlockingChecks(
 			Origin:     platform.CICheckOriginWorkflowRun,
 		})
 	}
-	for _, path := range required.WorkflowPaths {
-		if !ran[path] {
+	for i, path := range required.WorkflowPaths {
+		// Of the entries for one path, as many are met as workflows ran.
+		if i-slices.Index(required.WorkflowPaths, path) >= len(ran[path]) {
 			checks = append(checks, platform.CICheck{
 				Name:     path,
 				Status:   platform.CICheckStatusExpected,
+				App:      "GitHub Actions",
 				Required: true,
 				Origin:   platform.CICheckOriginRequiredRule,
 			})
@@ -176,6 +210,17 @@ func WithBlockingChecks(
 
 	sortCIChecksByName(checks)
 	return checks
+}
+
+// runsOwnWorkflow reports a run of one of the repository's own workflow files,
+// which meets no rule even when its path is the one a rule names. github.com
+// gives a run that a ruleset enforces another workflow URL, under
+// "/actions/required_workflows/", also in the repository that defines the file.
+// GitHub does not document this; it was read from live runs. Other servers may
+// not do it, so their runs count as enforced, as does a run without a URL.
+func runsOwnWorkflow(run *gh.WorkflowRun) bool {
+	url := run.GetWorkflowURL()
+	return strings.HasPrefix(url, "https://api.github.com/") && strings.Contains(url, "/actions/workflows/")
 }
 
 // workflowFilePath reduces a run's full workflow path, such as
@@ -226,17 +271,25 @@ func trimWorkflowRepository(fullPath string) string {
 	return fullPath
 }
 
+// workflowTrigger is what a later run must share with an earlier one to replace
+// it. A workflow's push and pull_request runs test different commits, so both
+// are current.
+type workflowTrigger struct {
+	workflowID int64
+	event      string
+}
+
+func triggerOf(run *gh.WorkflowRun) workflowTrigger {
+	return workflowTrigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+}
+
 // latestWorkflowRuns keeps the newest run of each workflow and trigger, so a
 // failure that a later run replaced no longer counts. Run IDs grow over time.
 func latestWorkflowRuns(runs []*gh.WorkflowRun) []*gh.WorkflowRun {
-	type trigger struct {
-		workflowID int64
-		event      string
-	}
-	latest := make(map[trigger]*gh.WorkflowRun, len(runs))
-	order := make([]trigger, 0, len(runs))
+	latest := make(map[workflowTrigger]*gh.WorkflowRun, len(runs))
+	order := make([]workflowTrigger, 0, len(runs))
 	for _, run := range runs {
-		key := trigger{workflowID: run.GetWorkflowID(), event: run.GetEvent()}
+		key := triggerOf(run)
 		current, ok := latest[key]
 		if !ok {
 			order = append(order, key)
@@ -290,12 +343,13 @@ func workflowRunFailed(run *gh.WorkflowRun) bool {
 // workflowRunUnresolved reports that a run has not satisfied a rule requiring
 // its workflow: it is still queued or running, or it ended without passing.
 func workflowRunUnresolved(run *gh.WorkflowRun) bool {
-	if run.GetStatus() != "completed" {
+	return run.GetStatus() != "completed" || !conclusionPassed(run.GetConclusion())
+}
+
+func conclusionPassed(conclusion string) bool {
+	switch conclusion {
+	case "success", "neutral", "skipped":
 		return true
 	}
-	switch run.GetConclusion() {
-	case "success", "neutral", "skipped":
-		return false
-	}
-	return true
+	return false
 }

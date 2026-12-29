@@ -93,6 +93,17 @@ async function prepareGitHubOnboarding(page: Page, platformHost: string): Promis
   });
 }
 
+async function prepareMockedOnboardingSync(page: Page): Promise<void> {
+  // Repository configuration starts a real sync. Its live status must not
+  // supersede the synthetic receipt and HTTP status supplied by these tests.
+  await page.route("**/api/v1/events**", (route) => route.fulfill({ contentType: "text/event-stream", body: "" }));
+  await page.route("**/api/v1/sync", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
+      : route.continue(),
+  );
+}
+
 async function configureWidgetRepository(page: Page, baseURL: string): Promise<void> {
   await page.setViewportSize({ width: 700, height: 900 });
   await page.goto(`${baseURL}/`);
@@ -106,6 +117,23 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await page.getByRole("checkbox", { name: /acme\/widgets/ }).click();
   await page.getByRole("button", { name: "Configure 1 repository" }).click();
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
+}
+
+async function dismissAndReopen(page: Page, baseURL: string, { waitForProjects = false } = {}) {
+  const context = page.context();
+  await page.getByRole("button", { name: "I’ll do this later" }).click();
+  await expect(page.locator(".activity-feed")).toBeVisible();
+  await page.close();
+
+  const next = await context.newPage();
+  const projects = waitForProjects ? next.waitForResponse("**/api/v1/projects") : null;
+  await next.goto(baseURL);
+  if (projects) {
+    const response = await projects;
+    expect(response.ok()).toBe(true);
+    await response.finished();
+  }
+  await expect(next.locator(".activity-feed")).toBeVisible();
 }
 
 for (const recovery of [false, true])
@@ -162,6 +190,7 @@ for (const recovery of [false, true])
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
       expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
+      if (recovery) await dismissAndReopen(page, server.info.base_url, { waitForProjects: true });
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;
@@ -170,6 +199,47 @@ for (const recovery of [false, true])
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+test("registers a repository typed with ~ under Other location", async ({ page }) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
+  const previousHome = process.env.HOME;
+  let server: IsolatedE2EServer | null = null;
+  const cleanups: Array<() => void> = [];
+  try {
+    const repo = createGitTestRepository({ after: (cleanup: () => void) => cleanups.push(cleanup) });
+    repo.git("commit", "--allow-empty", "-m", "Initial commit");
+    // Outside the folders setup scans, so only typing the path can add it.
+    mkdirSync(path.join(home, "elsewhere"));
+    const projectPath = path.join(home, "elsewhere", "beta");
+    renameSync(repo.root, projectPath);
+    process.env.HOME = home;
+    server = await startIsolatedE2EServerWithOptions({ freshProcess: true });
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await page.route("**/api/v1/tooling-status", (route) =>
+      route.fulfill({
+        json: {
+          git: { available: true },
+          gh: { available: false, authenticated: false },
+          glab: { available: false, authenticated: false },
+        },
+      }),
+    );
+    await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { accounts: [] } }));
+    await page.goto(`${server.info.base_url}/`);
+    await page.getByRole("textbox", { name: "Other location" }).fill("~/elsewhere/beta");
+    await page.getByRole("button", { name: "Continue with 1 repository" }).click();
+    await expect(page).toHaveURL(/\/workspaces$/);
+    const response = await page.request.get(`${server.info.base_url}/api/v1/projects`);
+    const body = (await response.json()) as { projects: { local_path: string }[] };
+    expect(body.projects.map((project) => project.local_path)).toEqual([realpathSync(projectPath)]);
+  } finally {
+    await server?.stop();
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    for (const cleanup of cleanups) cleanup();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("shows the Enterprise sign-in command on its own row", async ({ page }) => {
   let server: IsolatedE2EServer | null = null;
@@ -213,7 +283,7 @@ test("shows the Enterprise sign-in command on its own row", async ({ page }) => 
   }
 });
 
-test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
+test("resumes setup after opening the empty pull list when sync is deferred", async ({ page, context }) => {
   let server: IsolatedE2EServer | null = null;
   try {
     server = await startIsolatedE2EServerWithOptions();
@@ -243,6 +313,14 @@ test("shows the empty pull list when repository sync is deferred", async ({ page
     await page.route("**/api/v1/pulls?**", (route) => route.fulfill({ json: [] }));
     await configureWidgetRepository(page, server.info.base_url);
     await expect(page.getByText("No open pull requests yet")).toBeVisible();
+    await page.getByRole("button", { name: "Open pull request view" }).click();
+    await expect(page).toHaveURL(/\/pulls$/);
+    await expect(page.getByRole("button", { name: "I’ll do this later" })).toBeHidden();
+    await page.close();
+
+    const next = await context.newPage();
+    await next.goto(server.info.base_url);
+    await expect(next.getByRole("heading", { name: "Open a pull request" })).toBeVisible();
   } finally {
     await server?.stop();
   }
@@ -254,11 +332,7 @@ test("shows the credential recovery action during setup", async ({ page }) => {
     server = await startIsolatedE2EServerWithOptions();
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
-    await page.route("**/api/v1/sync", (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
-        : route.continue(),
-    );
+    await prepareMockedOnboardingSync(page);
     await page.route("**/api/v1/sync/status", (route) =>
       route.fulfill({
         json: {
@@ -291,11 +365,7 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
     server = await startIsolatedE2EServerWithOptions();
     await removeConfiguredRepositories(page, server.info.base_url);
     await prepareGitHubOnboarding(page, defaultPlatformHost);
-    await page.route("**/api/v1/sync", (route) =>
-      route.request().method() === "POST"
-        ? route.fulfill({ status: 202, json: { instance_id: "instance", generation: 1 } })
-        : route.continue(),
-    );
+    await prepareMockedOnboardingSync(page);
     await page.route("**/api/v1/sync/status", (route) =>
       route.fulfill({
         status: 403,
@@ -310,6 +380,18 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
     await expect(page.getByRole("button", { name: "Retry sync" })).toBeVisible();
   } finally {
     await server?.stop();
+  }
+});
+
+test("keeps setup closed in a new session after choosing later with a code host repository", async ({ page }) => {
+  const server = await startIsolatedE2EServerWithOptions();
+  try {
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await prepareGitHubOnboarding(page, defaultPlatformHost);
+    await configureWidgetRepository(page, server.info.base_url);
+    await dismissAndReopen(page, server.info.base_url);
+  } finally {
+    await server.stop();
   }
 });
 

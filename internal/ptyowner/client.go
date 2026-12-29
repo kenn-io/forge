@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -88,14 +89,18 @@ var ErrCommandLineTooLong = errors.New("command line exceeds the Windows limit o
 var ErrOwnerGone = errors.New("pty owner is not running")
 
 type Attachment struct {
-	Output <-chan []byte
-	Done   <-chan struct{}
+	// OutputOffset is the byte position of the first output, including replay.
+	// Owners started before offset support leave it nil.
+	OutputOffset *uint64
+	Output       <-chan []byte
+	Done         <-chan struct{}
 
 	conn     net.Conn
 	enc      *jsontext.Encoder
 	writeMu  sync.Mutex
 	token    string
-	exitCode func() int
+	exitCode atomic.Pointer[int]
+	err      error // set before Output and Done close
 	close    func()
 }
 
@@ -114,6 +119,9 @@ func (c *Client) Ensure(ctx context.Context, session, cwd string) error {
 	}
 	paths, err := NewSessionPaths(c.Root, session)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
 		return err
 	}
 	unlock, err := acquireStartLock(ctx, paths)
@@ -186,13 +194,12 @@ func (c *Client) Ensure(ctx context.Context, session, cwd string) error {
 	return c.waitReady(ctx, session, exited, &stdout, &stderr)
 }
 
+// acquireStartLock serializes starting an owner for the session with removing
+// the previous owner's files. The root directory must exist.
 func acquireStartLock(
 	ctx context.Context,
 	paths SessionPaths,
 ) (func(), error) {
-	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
-		return nil, err
-	}
 	lockPath := startLockPath(paths)
 	for {
 		file, err := os.OpenFile(
@@ -458,48 +465,46 @@ func (c *Client) Attach(
 
 	output := make(chan []byte, 64)
 	done := make(chan struct{})
-	var exitMu sync.Mutex
-	exitCode := -1
+	a := &Attachment{
+		OutputOffset: initial.OutputOffset,
+		Output:       output,
+		Done:         done,
+		conn:         conn,
+		enc:          enc,
+		token:        state.Token,
+		close:        func() { _ = conn.Close() },
+	}
 	go func() {
 		defer close(done)
 		defer close(output)
 		for {
 			var resp Response
 			if err := json.UnmarshalDecode(dec, &resp); err != nil {
+				if a.err == nil {
+					a.err = err
+				}
 				return
 			}
 			switch resp.Type {
+			case ResponseError:
+				a.err = fmt.Errorf("pty owner ended the stream: %s", resp.Error)
+				slog.Warn("pty owner dropped terminal attachment", "session", session, "err", a.err)
 			case ResponseOutput:
 				chunk := append([]byte(nil), resp.Output...)
 				select {
 				case output <- chunk:
 				case <-ctx.Done():
+					a.err = ctx.Err()
 					return
 				}
 			case ResponseExit:
-				if resp.ExitCode != nil {
-					exitMu.Lock()
-					exitCode = *resp.ExitCode
-					exitMu.Unlock()
-				}
+				a.exitCode.Store(resp.ExitCode)
 				return
 			}
 		}
 	}()
 
-	return &Attachment{
-		Output: output,
-		Done:   done,
-		conn:   conn,
-		enc:    enc,
-		token:  state.Token,
-		exitCode: func() int {
-			exitMu.Lock()
-			defer exitMu.Unlock()
-			return exitCode
-		},
-		close: func() { _ = conn.Close() },
-	}, nil
+	return a, nil
 }
 
 func (c *Client) Stop(ctx context.Context, session string) error {
@@ -695,11 +700,25 @@ func (a *Attachment) Resize(geometry ptysize.Geometry) error {
 }
 
 func (a *Attachment) ExitCode() int {
-	if a == nil || a.exitCode == nil {
-		return -1
-	}
-	return a.exitCode()
+	code, _ := a.ExitStatus()
+	return code
 }
+
+// ExitStatus distinguishes a reported exit (including -1) from a lost stream.
+func (a *Attachment) ExitStatus() (int, bool) {
+	if a == nil {
+		return -1, false
+	}
+	code := a.exitCode.Load()
+	if code == nil {
+		return -1, false
+	}
+	return *code, true
+}
+
+// Err says why the stream ended without a reported exit. Call it only after
+// Output or Done closed.
+func (a *Attachment) Err() error { return a.err }
 
 func (a *Attachment) Close() {
 	if a != nil && a.close != nil {

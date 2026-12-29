@@ -15,12 +15,12 @@ import (
 )
 
 func overallCIStatus(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)
+	checks := platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)
 	return platformgithub.DeriveOverallCIStatus(checks, combined)
 }
 
 func ciChecksJSON(runs []*gh.CheckRun, combined *gh.CombinedStatus) string {
-	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined)))
+	encoded, err := json.Marshal(dbCIChecks(platformgithub.NormalizeCIChecks(platform.RepoRef{}, runs, combined, nil)))
 	if err != nil {
 		panic(err)
 	}
@@ -1338,6 +1338,18 @@ func TestDeriveReviewDecision_LatestStatePerUser(t *testing.T) {
 	}
 	result := DeriveReviewDecision(reviews)
 	assert.Equal(t, "approved", result)
+}
+
+func TestDeriveReviewDecision_ReviewerLoginIgnoresCase(t *testing.T) {
+	t.Parallel()
+
+	reviews := []*gh.PullRequestReview{
+		{User: &gh.User{Login: new("lee")}, State: new("CHANGES_REQUESTED")},
+		{User: &gh.User{Login: new("Lee")}, State: new("APPROVED")},
+	}
+	assert.Equal(t, "approved", DeriveReviewDecision(reviews))
+	reviews[1].User.Login = new("sam")
+	assert.Equal(t, "changes_requested", DeriveReviewDecision(reviews))
 }
 
 func TestNormalizePR_BotUserDisplayName(t *testing.T) {

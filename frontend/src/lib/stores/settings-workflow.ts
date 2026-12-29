@@ -225,7 +225,13 @@ function repoRef(owner: string, name: string, options: RepoRequestOptions) {
   };
 }
 
-function containsExactRepo(
+// The server saves GitHub repository names in lower case.
+function sameRepoName(provider: string, left: string, right: string): boolean {
+  if (canonicalProvider(provider) !== "github") return left === right;
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+function containsConfiguredRepo(
   settings: SettingsSnapshot,
   owner: string,
   name: string,
@@ -233,12 +239,11 @@ function containsExactRepo(
 ): boolean {
   return settings.repos.some(
     (repo) =>
-      !repo.is_glob &&
       canonicalProvider(repo.provider) === canonicalProvider(options.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) ===
         resolvedPlatformHost(options.provider, options.host) &&
-      repo.owner === owner &&
-      repo.name === name,
+      sameRepoName(repo.provider, repo.owner, owner) &&
+      sameRepoName(repo.provider, repo.name, name),
   );
 }
 
@@ -250,7 +255,7 @@ function containsRepoInput(settings: SettingsSnapshot, input: RepoInput): boolea
     (repo) =>
       canonicalProvider(repo.provider) === canonicalProvider(input.provider) &&
       resolvedPlatformHost(repo.provider, repo.platform_host) === resolvedPlatformHost(input.provider, requestedHost) &&
-      repo.repo_path === requestedPath,
+      sameRepoName(repo.provider, repo.repo_path, requestedPath),
   );
 }
 
@@ -296,6 +301,18 @@ function rexSocketPath(endpoint: string | undefined): string {
   }
 }
 
+// The server leaves a default port or cache size, saved as 0, out of its answer.
+function mcpMatchesRequest(
+  saved: SettingsSnapshot["mcp"],
+  request: NonNullable<UpdateSettingsRequest["mcp"]>,
+): boolean {
+  return (
+    (request.enabled === undefined || saved.enabled === request.enabled) &&
+    (request.port === undefined || (saved.port ?? 0) === request.port) &&
+    (request.diff_cache_mb === undefined || (saved.diff_cache_mb ?? 0) === request.diff_cache_mb)
+  );
+}
+
 function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSettingsRequest): boolean {
   return (
     (request.acp === undefined ||
@@ -310,11 +327,13 @@ function settingsMatchRequest(settings: SettingsSnapshot, request: UpdateSetting
     (request.detail === undefined || sameValue(settings.detail, request.detail)) &&
     (request.issues === undefined || sameValue(settings.issues, request.issues)) &&
     (request.kata_projects === undefined || sameValue(settings.kata_projects, request.kata_projects)) &&
+    (request.mcp === undefined || mcpMatchesRequest(settings.mcp, request.mcp)) &&
     (request.notifications === undefined ||
       Object.entries(request.notifications).every(
         ([key, value]) => settings.notifications[key as keyof typeof settings.notifications] === value,
       )) &&
     (request.modes === undefined || sameValue(settings.modes, request.modes)) &&
+    (request.pinned_filters === undefined || sameValue(settings.pinned_filters, request.pinned_filters)) &&
     (request.pull_requests === undefined || sameValue(settings.pull_requests, request.pull_requests)) &&
     (request.quick_actions === undefined || sameValue(settings.quick_actions, request.quick_actions)) &&
     (request.roborev === undefined ||
@@ -593,7 +612,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                   { signal },
                 ),
               ),
-              (snapshot) => containsExactRepo(snapshot, command.owner, command.name, command.options),
+              (snapshot) => containsConfiguredRepo(snapshot, command.owner, command.name, command.options),
               (snapshot) => snapshot,
             );
             return settingsCommandResult(settings);
@@ -608,7 +627,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                   ? api.client.SettingsService.deleteRepoOnHost({ ...providerHostRouteParams(ref) }, { signal })
                   : api.client.SettingsService.deleteRepo({ ...providerRouteParams(ref) }, { signal }),
               ),
-              (settings) => !containsExactRepo(settings, command.owner, command.name, command.options),
+              (settings) => !containsConfiguredRepo(settings, command.owner, command.name, command.options),
               () => undefined,
             );
             return repoRemovedResult();
@@ -712,7 +731,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                     }),
                 ),
               );
-              exactRepoAlreadyAdded = containsExactRepo(reconciled, owner, name, options);
+              exactRepoAlreadyAdded = containsConfiguredRepo(reconciled, owner, name, options);
               yield* Ref.update(uncertainPromotions, (entries) => {
                 const next = new Map(entries);
                 next.delete(key);
@@ -727,7 +746,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                   api.execute("POST /repos/bulk for promotion", (signal) =>
                     api.client.RepositoriesService.bulkAddRepos({ repos: [command.repo] }, { signal }),
                   ),
-                  (settings) => containsExactRepo(settings, owner, name, options),
+                  (settings) => containsConfiguredRepo(settings, owner, name, options),
                   (settings) => ({ ...settings, added: [], resolved: [] }),
                 )).added.length === 0;
             }
@@ -774,7 +793,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                               Ref.update(uncertainPromotions, (entries) => new Map(entries).set(key, uncertainty)),
                             ),
                             Effect.flatMap((settings): Effect.Effect<never, RepoPromotionFailure> =>
-                              containsExactRepo(settings, owner, name, options)
+                              containsConfiguredRepo(settings, owner, name, options)
                                 ? Effect.fail(new RepoPromotionRollbackError({ failure, rollbackFailure, settings }))
                                 : Effect.fail(failure),
                             ),
@@ -824,8 +843,7 @@ export const SettingsWorkflowLive = Layer.effect(SettingsWorkflow)(
                 !snapshot.mcp.restart_required &&
                 !snapshot.fleet.restart_required &&
                 !snapshot.sync.restart_required &&
-                !snapshot.notifications.restart_required &&
-                !snapshot.search_by_meaning_restart_required,
+                !snapshot.notifications.restart_required,
             ),
             Stream.runHead,
           ),

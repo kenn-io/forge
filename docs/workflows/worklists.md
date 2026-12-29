@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Work through a worklist"
+description: "A Kenn Forge worklist is a ranked list of pull requests and issues that an agent builds for you."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Work through a worklist
 
 A Kenn Forge worklist is a ranked list of pull requests and issues that an

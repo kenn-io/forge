@@ -85,6 +85,8 @@ func TestRuntimeFlagsPrecedenceAndLatestFilePreservation(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", *cfg.RuntimeOverrides().Host)
 	assert.Equal(t, 8094, *cfg.RuntimeOverrides().Port)
 	require.NoError(t, os.WriteFile(path, []byte("host=\"192.0.2.10\"\nport=8095\n"), 0o600))
+	cfg, err = LoadWithOverrides(path, cfg.RuntimeOverrides())
+	require.NoError(t, err)
 	cfg.AirplaneMode = true
 	require.NoError(t, cfg.Save(path))
 	t.Setenv("KENN_FORGE_HOST", "127.0.0.1")
@@ -135,16 +137,23 @@ func TestRuntimeWinningInputValidation(t *testing.T) {
 	})
 }
 
-func TestSaveWithoutRuntimeOverlaysCanReplaceMalformedFile(t *testing.T) {
-	path := runtimeConfigFile(t, "")
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte(`port="invalid"`), 0o600))
-	cfg.AirplaneMode = true
-	require.NoError(t, cfg.Save(path))
-	saved, err := Load(path)
-	require.NoError(t, err)
-	assert.True(t, saved.AirplaneMode)
+func TestSaveWithoutRuntimeOverlaysPreservesMalformedFile(t *testing.T) {
+	for _, tc := range []struct{ key, input string }{
+		{"port", `port="invalid"`},
+		{"local_embeddings", "local_embeddings='bad'\n"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			path := runtimeConfigFile(t, "")
+			cfg, err := Load(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
+			cfg.AirplaneMode = true
+			require.ErrorContains(t, cfg.Save(path), tc.key)
+			saved, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.input, string(saved))
+		})
+	}
 }
 
 func TestRoborevAuthKeyValidation(t *testing.T) {

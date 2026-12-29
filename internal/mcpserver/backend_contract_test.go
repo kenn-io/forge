@@ -9,6 +9,7 @@ import (
 )
 
 func TestFindReviewCandidatesForwardsItemTypesToActivity(t *testing.T) {
+	t.Parallel()
 	var activityQuery ActivityQuery
 	backend := &fakeBackend{listActivityFn: func(
 		_ context.Context, query ActivityQuery,
@@ -27,12 +28,14 @@ func TestFindReviewCandidatesForwardsItemTypesToActivity(t *testing.T) {
 }
 
 func TestNewRequiresBackend(t *testing.T) {
+	t.Parallel()
 	_, err := New(Options{Version: "test"})
 
 	require.ErrorContains(t, err, "backend")
 }
 
 func TestFederatedBackendRoutesToolsToTheirOwners(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	provider := &recordingProviderBackend{}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/spf13/viper"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	configpkg "go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/daemonclient"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -49,9 +51,9 @@ type commandDeps struct {
 }
 
 type cliConfig struct {
-	server  string
-	output  string
-	timeout time.Duration
+	server string
+	output string
+	client *http.Client
 }
 
 func RegisterCommands(root *cobra.Command, opts Options) {
@@ -101,16 +103,21 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 
 	root.SetOut(deps.Stdout)
 	root.SetErr(deps.Stderr)
-	root.PersistentFlags().String("server", "", "kenn-forge server URL (defaults to kenn-forge config host/port)")
+	root.PersistentFlags().String("server", "", "Forge server URL (defaults to the saved remote, then the local daemon)")
+	root.PersistentFlags().Bool("local", false, "use the local daemon, ignoring the saved remote and environment")
 	root.PersistentFlags().StringP("output", "o", "json", "response format: json, yaml, or jsonl")
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "HTTP request timeout")
-	mustBind(cfg, root.PersistentFlags().Lookup("server"), "server")
 	mustBind(cfg, root.PersistentFlags().Lookup("output"), "output")
 	mustBind(cfg, root.PersistentFlags().Lookup("timeout"), "timeout")
 	installControlFlagValidation(root)
 
+	// Keep --token off the root command. Fleet enrollment, for example,
+	// rejects a literal token on the command line.
+	requestFlags := pflag.NewFlagSet("request", pflag.ContinueOnError)
+	requestFlags.AddFlagSet(root.PersistentFlags())
+	requestFlags.String("token", "", "bearer token for the selected remote server")
 	fetch := func(ctx context.Context, method, path string, query url.Values, bodyArgs []string) (cliConfig, []byte, error) {
-		current, err := readConfig(cfg)
+		current, err := readConfig(requestFlags, cfg)
 		if err != nil {
 			return cliConfig{}, nil, err
 		}
@@ -186,7 +193,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 		newIssuesCommand(request, fetch, deps.Stdout),
 		newSyncCommand(request),
 		newSimpleGetCommand("stacks", "List detected pull request stacks", "/stacks", nil, request),
-		newWorkspacesCommand(request),
+		newWorkspacesCommand(request, fetch, deps.Stdout),
 		newSimpleGetCommand("rate-limits", "Show provider rate limit status", "/rate-limits", nil, request),
 		newActivityCommand(request),
 	}
@@ -195,6 +202,7 @@ func registerCommands(root *cobra.Command, deps commandDeps) {
 			command.Annotations = make(map[string]string)
 		}
 		command.Annotations[controlCommandMarker] = "true"
+		command.PersistentFlags().AddFlag(requestFlags.Lookup("token"))
 		root.AddCommand(command)
 	}
 }
@@ -205,7 +213,10 @@ func installControlFlagValidation(root *cobra.Command) {
 	root.PersistentPreRun = nil
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if !isControlCommand(cmd) {
-			for _, name := range []string{"server", "output", "timeout"} {
+			for _, name := range []string{"server", "local", "output", "timeout"} {
+				if cmd.Annotations[RemoteCommandMarker] == "true" && name != "output" && name != "timeout" {
+					continue
+				}
 				if root.PersistentFlags().Changed(name) {
 					return fmt.Errorf("--%s can only be used with API control commands", name)
 				}
@@ -239,34 +250,46 @@ func mustBind(cfg *viper.Viper, flag *pflag.Flag, key string) {
 	}
 }
 
-func readConfig(cfg *viper.Viper) (cliConfig, error) {
+func readConfig(flags *pflag.FlagSet, cfg *viper.Viper) (cliConfig, error) {
 	out := strings.ToLower(strings.TrimSpace(cfg.GetString("output")))
 	if out != "json" && out != "yaml" && out != "jsonl" {
 		return cliConfig{}, fmt.Errorf("unsupported output format %q", out)
 	}
-	server, err := resolveServer(cfg)
+	timeout := cfg.GetDuration("timeout")
+	path := configpkg.DefaultConfigPath()
+	remote, err := RemoteClient(flags, path, timeout)
 	if err != nil {
 		return cliConfig{}, err
 	}
-	return cliConfig{
-		server:  server,
-		output:  out,
-		timeout: cfg.GetDuration("timeout"),
-	}, nil
+	if remote != nil {
+		return cliConfig{server: remote.BaseURL, output: out, client: remote.Client}, nil
+	}
+	if err := configpkg.EnsureDefault(path); err != nil {
+		return cliConfig{}, fmt.Errorf("ensure kenn-forge config: %w", err)
+	}
+	forgeCfg, err := configpkg.LoadForLocalClient(path)
+	if err != nil {
+		return cliConfig{}, fmt.Errorf("load kenn-forge config: %w", err)
+	}
+	daemon, err := daemonclient.DiscoverConfig(forgeCfg, timeout)
+	if err == nil {
+		return cliConfig{server: daemon.BaseURL, output: out, client: daemon.Client}, nil
+	}
+	if !errors.Is(err, daemonclient.ErrNotRunning) {
+		return cliConfig{}, err
+	}
+	server := "http://" + forgeCfg.ListenAddr() + strings.TrimSuffix(forgeCfg.BasePath, "/")
+	return cliConfig{server: server, output: out, client: &http.Client{Timeout: timeout}}, nil
 }
 
-func resolveServer(cfg *viper.Viper) (string, error) {
-	if raw := strings.TrimSpace(cfg.GetString("server")); raw != "" {
-		return strings.TrimRight(raw, "/"), nil
+func matchesDaemon(server, baseURL string) bool {
+	u, err := url.Parse(strings.TrimRight(server, "/"))
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
 	}
-	if err := configpkg.EnsureDefault(configpkg.DefaultConfigPath()); err != nil {
-		return "", fmt.Errorf("ensure kenn-forge config: %w", err)
-	}
-	forgeCfg, err := configpkg.Load(configpkg.DefaultConfigPath())
-	if err != nil {
-		return "", fmt.Errorf("load kenn-forge config: %w", err)
-	}
-	return "http://" + forgeCfg.ListenAddr(), nil
+	base, err := url.Parse(baseURL)
+	return err == nil && base != nil && strings.EqualFold(u.Host, base.Host) &&
+		(u.Path == "" || u.Path == base.Path)
 }
 
 // APIURL scopes a relative request path to the Forge API under the server base URL.
@@ -351,7 +374,7 @@ func newQuickstartCommand(cfg *viper.Viper, stdout io.Writer) *cobra.Command {
 
 Use "kenn-forge mcp quickstart" for MCP connectivity and client configuration.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			current, err := readConfig(cfg)
+			current, err := readConfig(cmd.Flags(), cfg)
 			if err != nil {
 				return err
 			}
@@ -509,7 +532,8 @@ type listFetcher func(context.Context, string, string, url.Values, []string) (cl
 
 type issueSummary struct {
 	generated.RepoSummaryIssueResponse
-	Repo generated.RepositoryRoute `json:"repo"`
+	Workspace *generated.WorkspaceRef   `json:"workspace,omitempty"`
+	Repo      generated.RepositoryRoute `json:"repo"`
 }
 
 type pullSummary struct {
@@ -521,9 +545,9 @@ type pullSummary struct {
 
 func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 	return pullSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: string(row.State),
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: string(row.State),
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 		IsDraft: row.IsDraft, CIStatus: row.CIStatus, ReviewDecision: row.ReviewDecision,
 	}
@@ -531,9 +555,9 @@ func summarizePulls(row generated.MergeRequestResponse) pullSummary {
 
 func summarizeIssues(row generated.IssueResponse) issueSummary {
 	return issueSummary{
-		Number: row.Number,
-		Repo:   generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
-		Title:  row.Title, Author: row.Author, State: row.State,
+		Number: row.Number, Workspace: row.Workspace,
+		Repo:  generated.RepositoryRoute{Provider: row.Repo.Provider, PlatformHost: row.Repo.PlatformHost, Owner: row.Repo.Owner, Name: row.Repo.Name},
+		Title: row.Title, Author: row.Author, State: row.State,
 		LastActivityAt: row.LastActivityAt.UTC().Format(time.RFC3339), URL: row.URL,
 	}
 }
@@ -586,6 +610,8 @@ func listSummaries[T, S any](cmd *cobra.Command, fetch listFetcher, stdout io.Wr
 func newPullsCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("pulls", "List pull and merge requests", "/pulls", addListFlags, request)
 	cmd.Long = "Print summaries. The limit also applies to --full. For get, use a summary's repo and number; add --host PLATFORM_HOST for self-hosted providers."
+	cmd.Example = `  kenn-forge pulls --repo "github|github.com/acme/widgets"
+  kenn-forge pulls --repo "gitlab|gitlab.example.com:8443/group/subgroup/project"`
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		full, _ := cmd.Flags().GetBool("full")
 		if full {
@@ -610,6 +636,8 @@ func newPullsCommand(request func(context.Context, string, string, url.Values, [
 func newIssuesCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("issues", "List issues", "/issues", addIssueListFlags, request)
 	cmd.Long = "Print summaries. The limit also applies to --full. For get, use a summary's repo and number; add --host PLATFORM_HOST for self-hosted providers."
+	cmd.Example = `  kenn-forge issues --repo "github|github.com/acme/widgets"
+  kenn-forge issues --repo "gitlab|gitlab.example.com:8443/group/subgroup/project"`
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		full, _ := cmd.Flags().GetBool("full")
 		if full {
@@ -644,17 +672,24 @@ func newSyncCommand(request func(context.Context, string, string, url.Values, []
 	return cmd
 }
 
-func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error) *cobra.Command {
+func newWorkspacesCommand(request func(context.Context, string, string, url.Values, []string) error, fetch listFetcher, stdout io.Writer) *cobra.Command {
 	cmd := newSimpleGetCommand("workspaces", "List kenn-forge workspaces", "/workspaces", nil, request)
-	get := &cobra.Command{
-		Use:   "get ID",
-		Short: "Get one workspace",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0]), nil, nil)
-		},
+	read := func(name, short, suffix string) *cobra.Command {
+		return &cobra.Command{
+			Use:   name + " ID",
+			Short: short,
+			Args:  cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return request(cmd.Context(), http.MethodGet, "/workspaces/"+url.PathEscape(args[0])+suffix, nil, nil)
+			},
+		}
 	}
-	cmd.AddCommand(get)
+	cmd.AddCommand(
+		read("get", "Get one workspace", ""),
+		read("targets", "List the owning item and tracked targets for a workspace", "/targets"),
+		read("agent-sessions", "List live coding sessions that have reported in a workspace", "/agent-sessions"),
+		newWorkspaceOverlapCommand(fetch, stdout),
+	)
 	return cmd
 }
 
@@ -670,7 +705,7 @@ func addListFlags(cmd *cobra.Command) {
 }
 
 func addIssueListFlags(cmd *cobra.Command) {
-	cmd.Flags().String("repo", "", "filter by owner/name or provider-aware repo key")
+	cmd.Flags().String("repo", "", "filter by provider|host/repo_path; separate multiple repositories with commas")
 	cmd.Flags().String("state", "", "filter by state")
 	cmd.Flags().String("q", "", "search query")
 	cmd.Flags().Bool("starred", false, "only starred items")
@@ -683,7 +718,7 @@ func collectChangedQuery(cmd *cobra.Command, _ []string) url.Values {
 	query := url.Values{}
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		switch flag.Name {
-		case "server", "output", "timeout", "full":
+		case "server", "local", "token", "output", "timeout", "full":
 			return
 		}
 		query.Set(flag.Name, flag.Value.String())
@@ -730,7 +765,7 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 	}
 
 	var payload any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := json.Unmarshal(body, &payload, json.WithUnmarshalers(json.UnmarshalFromFunc(decodeExactInteger))); err != nil {
 		_, writeErr := w.Write(body)
 		return writeErr
 	}
@@ -738,6 +773,24 @@ func writeResponse(w io.Writer, format string, body []byte) error {
 		return encodeJSONLines(w, payload)
 	}
 	return encodeStructured(w, format, payload)
+}
+
+// decodeExactInteger decodes JSON integers into int64. The default for an any
+// target is float64, which rounds integers beyond 2^53.
+func decodeExactInteger(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+	number, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if integer, err := number.Int(); err == nil {
+		*value = integer
+		return nil
+	}
+	*value, err = number.Float()
+	return err
 }
 
 func encodeJSONLines(w io.Writer, payload any) error {
@@ -777,7 +830,7 @@ func makeAPIRequest(ctx context.Context, cfg cliConfig, method, requestURL strin
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := (&http.Client{Timeout: cfg.timeout}).Do(req)
+	resp, err := cfg.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -786,7 +839,7 @@ func makeAPIRequest(ctx context.Context, cfg cliConfig, method, requestURL strin
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return responseBody, apiStatusError{Status: resp.Status, Body: responseBody}
 	}
 	return responseBody, nil

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -41,6 +42,19 @@ func savedToolStatuses(t *testing.T, recordPath string) map[string]string {
 	return statuses
 }
 
+// waitQueuedSave waits for a session update's background save while a turn,
+// which waitBackground would also wait for, is still running.
+func waitQueuedSave(t *testing.T, agent *ACP) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		agent.persistMu.Lock()
+		defer agent.persistMu.Unlock()
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return !agent.saveQueued
+	}, 2*time.Second, 5*time.Millisecond)
+}
+
 // Saving a tool update in a long chat writes the update, not the transcript.
 // A chat that had read large tool output used to rewrite all of it on every
 // update and saturate the disk.
@@ -55,11 +69,13 @@ func TestACPSaveWritesWhatChangedNotTheTranscript(t *testing.T) {
 		}})
 		// The journal now outgrows the snapshot, so this save folds it in.
 		acpToolStatus(t, agent, "big", acpsdk.ToolCallStatusCompleted)
+		synctest.Wait()
 		before := savedBytes(t, agent.recordPath)
 
 		for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
 			acpToolCall(t, agent, id, acpsdk.ToolCallStatusInProgress)
 			acpToolStatus(t, agent, id, acpsdk.ToolCallStatusCompleted)
+			synctest.Wait()
 		}
 		data, err := os.ReadFile(agent.recordPath)
 		require.NoError(t, err)
@@ -125,6 +141,7 @@ func TestACPSaveAfterAFailedAppendKeepsEverything(t *testing.T) {
 		// One append succeeds, so the failing one appends to a started
 		// journal rather than starting it over.
 		acpToolCall(t, agent, "saved", acpsdk.ToolCallStatusCompleted)
+		synctest.Wait()
 		journal := acpJournalPath(agent.recordPath)
 		require.FileExists(t, journal)
 		// A directory where the journal goes makes the next append fail;
@@ -132,9 +149,11 @@ func TestACPSaveAfterAFailedAppendKeepsEverything(t *testing.T) {
 		require.NoError(t, os.Remove(journal))
 		require.NoError(t, os.Mkdir(journal, 0o700))
 		acpToolCall(t, agent, "lost-append", acpsdk.ToolCallStatusCompleted)
+		synctest.Wait()
 		require.NoError(t, os.Remove(journal))
 		require.NoError(t, os.WriteFile(journal, []byte(`{"Base":"`), 0o600))
 		acpToolCall(t, agent, "next", acpsdk.ToolCallStatusCompleted)
+		synctest.Wait()
 
 		statuses := savedToolStatuses(t, agent.recordPath)
 		assert.Contains(t, statuses, "saved")
@@ -181,6 +200,7 @@ func TestACPSavesAfterASnapshotReplaceAnOldJournal(t *testing.T) {
 
 		acpToolCall(t, agent, "first", acpsdk.ToolCallStatusCompleted)
 		acpToolCall(t, agent, "second", acpsdk.ToolCallStatusCompleted)
+		synctest.Wait()
 		statuses := savedToolStatuses(t, agent.recordPath)
 		assert.Contains(t, statuses, "first")
 		assert.Contains(t, statuses, "second")
@@ -335,6 +355,7 @@ func TestACPSessionUpdateDuringSendingDoesNotRewriteSendingPayload(t *testing.T)
 		agent.beforePromptWrite = nil
 		beforeUpdate = savedBytes(t, agent.recordPath)
 		acpText(t, agent, "Working now.\n\n")
+		waitQueuedSave(t, agent)
 		afterUpdate = savedBytes(t, agent.recordPath)
 	}
 
@@ -345,4 +366,140 @@ func TestACPSessionUpdateDuringSendingDoesNotRewriteSendingPayload(t *testing.T)
 
 	peer.endTurn(acpsdk.StopReasonEndTurn)
 	require.Eventually(t, func() bool { return !publishedACPState(t, agent).Busy }, 2*time.Second, 5*time.Millisecond)
+}
+
+func TestACPCommandOutputAfterDisconnect(t *testing.T) {
+	agent := newDetachedACP(t)
+	agent.recordPath = filepath.Join(t.TempDir(), "session.json")
+	acpToolCall(t, agent, "cmd", acpsdk.ToolCallStatusInProgress)
+	require.NoError(t, agent.waitBackground(t.Context()))
+	agent.mu.Lock()
+	agent.stopped = true
+	agent.state.Connected = false
+	agent.mu.Unlock()
+	require.NoError(t, agent.persist())
+
+	// The SDK can drain accepted notifications after the disconnect save.
+	acpUpdate(t, agent, commandOutputDelta("last\n"))
+	saved, err := readACPSaved(agent.recordPath)
+	require.NoError(t, err)
+	require.Len(t, saved.State.Messages[0].ToolContent, 1)
+	require.Equal(t, "last\n", saved.State.Messages[0].ToolContent[0].Output)
+}
+
+func TestACPUpdatesDoNotWaitForDisk(t *testing.T) {
+	completed := acpsdk.ToolCallStatusCompleted
+	text := acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock("Done.\n\n")}}
+	steps := acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+		ToolCallId: "steps", Title: "Run update_steps",
+		RawInput: map[string]any{"steps": []any{map[string]any{"title": "Test"}}},
+	}}
+	idle := acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+		Meta: map[string]any{"codex": map[string]any{"threadStatus": map[string]any{"type": "idle"}}},
+	}}
+	path := filepath.Join(t.TempDir(), "session.json")
+	agent := newDetachedACP(t)
+	agent.recordPath = path
+	// An external turn whose prompt finished ends, and is saved, on idle.
+	agent.state.Busy = true
+	agent.threadStatus = "active"
+	agent.external = &acpExternalTurn{promptDone: true}
+
+	// Keep the writer busy while the SDK delivers consecutive updates.
+	agent.persistMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		for _, update := range []acpsdk.SessionUpdate{
+			{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: "cmd", Title: "go test", Status: acpsdk.ToolCallStatusInProgress}},
+			commandOutputDelta("first\n"),
+			commandOutputDelta("last\n"),
+			{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "cmd", Status: &completed}},
+			text, steps, idle,
+		} {
+			err := agent.SessionUpdate(t.Context(), acpsdk.SessionNotification{SessionId: "session", Update: update})
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		agent.persistMu.Unlock()
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		agent.persistMu.Unlock()
+		<-done
+		require.FailNow(t, "an update blocked behind a disk write")
+	}
+	require.NoError(t, agent.waitBackground(t.Context()))
+	saved, err := readACPSaved(path)
+	require.NoError(t, err)
+	require.Len(t, saved.State.Messages, 2)
+	assert.Equal(t, "completed", saved.State.Messages[0].Status)
+	assert.Equal(t, "first\nlast\n", saved.State.Messages[0].ToolContent[0].Output)
+	assert.Equal(t, "Done.\n\n", saved.State.Messages[1].Text)
+	assert.Len(t, saved.State.Plan, 1)
+	assert.False(t, saved.State.Busy, "the ended turn is saved")
+}
+
+// lockProbe reports whether the chat lock is free while it is being encoded.
+type lockProbe struct {
+	mu   *sync.Mutex
+	free *bool
+}
+
+func (p lockProbe) MarshalJSON() ([]byte, error) {
+	if p.mu.TryLock() {
+		*p.free = true
+		p.mu.Unlock()
+	}
+	return []byte("{}"), nil
+}
+
+// Encoding a large tool output must not hold up the agent's next update.
+func TestACPUpdatesEncodeWithoutTheChatLock(t *testing.T) {
+	agent := newDetachedACP(t)
+	acpToolCall(t, agent, "cmd", acpsdk.ToolCallStatusInProgress)
+	free := false
+	agent.mu.Lock()
+	agent.state.Elicitations = []ACPElicitation{{ID: "e", Schema: ACPElicitationSchema{
+		Properties: map[string]any{"probe": lockProbe{mu: &agent.mu, free: &free}},
+	}}}
+	agent.mu.Unlock()
+
+	_, err := agent.Updates(0)
+	require.NoError(t, err)
+	assert.True(t, free, "the batch was encoded while holding the chat lock")
+}
+
+type encodingProbe chan struct{}
+
+func (p encodingProbe) MarshalJSON() ([]byte, error) {
+	close(p)
+	return []byte("{}"), nil
+}
+
+// Updates reads Sending after encoding elicitations, while the writer can reset the turn allowance.
+func TestACPUpdatesWhileSendingPrompt(t *testing.T) {
+	agent, peer := newScriptedACP(t)
+	entered := make(encodingProbe)
+	done := make(chan error, 1)
+	agent.mu.Lock()
+	agent.state.Elicitations = []ACPElicitation{{ID: "e", Schema: ACPElicitationSchema{
+		Properties: map[string]any{"probe": entered},
+	}}}
+	agent.mu.Unlock()
+	agent.beforePromptWrite = func() {
+		go func() {
+			_, err := agent.Updates(0)
+			done <- err
+		}()
+		<-entered
+	}
+
+	require.NoError(t, agent.Command(ACPCommand{Type: "prompt", ID: "s", Text: "hi"}))
+	require.NoError(t, <-done)
+	peer.endTurn(acpsdk.StopReasonEndTurn)
 }

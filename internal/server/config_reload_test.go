@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -86,7 +87,8 @@ func TestConfigReloadRetriesLatestPausedPinnedRepo(t *testing.T) {
 	waitForConfigWatcher(t, srv, 2*time.Second)
 	stream := streamConfigEvents(t, srv)
 	defer stream.Close()
-	tracker.Pause(time.Now().Add(10 * time.Second))
+	pausedUntil := time.Now().Add(time.Hour)
+	tracker.Pause(pausedUntil)
 	const provider = `
 [[platforms]]
 type = "gitlab"
@@ -100,6 +102,12 @@ token_env = "TEST_GITLAB_TOKEN"
 		require.True(t, event.Valid, event.Error)
 		require.False(t, slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == entry.name }))
 	}
+
+	contextsMu.Lock()
+	assert.Empty(t, recovered, "a paused provider must not be called")
+	contextsMu.Unlock()
+	tracker.EndPauseForTesting()
+	assert.WithinDuration(t, pausedUntil, srv.configreload.RunPauseRetryNowForTesting(), 0, "the retry is due when the pause ends")
 
 	require.Eventually(t, func() bool {
 		return slices.ContainsFunc(syncer.TrackedRepos(), func(repo ghclient.RepoRef) bool { return repo.Name == "second" })
@@ -794,53 +802,99 @@ func TestConfigReload_UpdatesDocFoldersAndRegistry(t *testing.T) {
 
 func TestConfigReloadSerializesDocsFolderMutation(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	require := require.New(t)
-	initialRoot := t.TempDir()
-	reloadedRoot := t.TempDir()
-	createdRoot := t.TempDir()
-	srv, _, cfgPath, _ := setupTestServerWithConfigContent(
-		t,
-		validReloadConfigWithDocFolder("initial", "Initial", initialRoot),
-		&serverfake.MockGH{},
-	)
-	writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
+	for _, order := range []string{"mutation_first", "reload_first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			require := require.New(t)
+			// The registry resolves symlinks, so use physical paths in the file
+			// too when a refused save leaves its contents unchanged.
+			initialRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			reloadedRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			createdRoot, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(err)
+			cfgPath := filepath.Join(t.TempDir(), "config.toml")
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("initial", "Initial", initialRoot))
+			cfg, err := config.Load(cfgPath)
+			require.NoError(err)
+			// Start without a config path so the file watcher cannot race the
+			// explicit reloads below, then enable persistence for the requests.
+			srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, "", ServerOptions{HostCheckAllowLoopbackAnyPort: true})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			srv.cfgPath = cfgPath
+			writeConfigToml(t, cfgPath, validReloadConfigWithDocFolder("reloaded", "Reloaded", reloadedRoot))
 
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	var mutation *httptest.ResponseRecorder
-	mutationBody := strings.NewReader(fmt.Sprintf(
-		`{"id":"created","name":"Created","path":%q}`,
-		createdRoot,
-	))
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		srv.configreload.HandleConfigFileChanged()
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
-		setAcceptedHostForServerTest(req, srv)
-		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Content-Type", "application/json")
-		mutation = httptest.NewRecorder()
-		srv.ServeHTTP(mutation, req)
-	}()
-	close(start)
-	wg.Wait()
-	require.NotNil(mutation)
-	require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			mutate := func() *httptest.ResponseRecorder {
+				mutationBody := strings.NewReader(fmt.Sprintf(
+					`{"id":"created","name":"Created","path":%q}`,
+					createdRoot,
+				))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/docs/folders", mutationBody)
+				setAcceptedHostForServerTest(req, srv)
+				req.RemoteAddr = "127.0.0.1:12345"
+				req.Header.Set("Content-Type", "application/json")
+				mutation := httptest.NewRecorder()
+				srv.ServeHTTP(mutation, req)
+				return mutation
+			}
+			reload := srv.configreload.HandleConfigFileChanged
+			var mutation *httptest.ResponseRecorder
+			switch order {
+			case "mutation_first":
+				mutation = mutate()
+				require.Equal(http.StatusConflict, mutation.Code, mutation.Body.String())
+				reload()
+			case "reload_first":
+				reload()
+				mutation = mutate()
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			case "concurrent":
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-start
+					reload()
+				}()
+				go func() {
+					defer wg.Done()
+					<-start
+					mutation = mutate()
+				}()
+				close(start)
+				wg.Wait()
+			}
+			require.NotNil(mutation)
+			// A save that wins the lock must refuse the unloaded file edits. A reload
+			// that wins the lock makes those edits available to the subsequent save.
+			switch mutation.Code {
+			case http.StatusCreated:
+			case http.StatusConflict:
+				require.Contains(mutation.Body.String(), `"reason":"config_edits_not_loaded"`)
+			default:
+				require.Equal(http.StatusCreated, mutation.Code, mutation.Body.String())
+			}
 
-	disk, err := config.Load(cfgPath)
-	require.NoError(err)
-	srv.cfgMu.Lock()
-	inMemory := slices.Clone(srv.cfg.DocFolders)
-	srv.cfgMu.Unlock()
-	registry := srv.docsAPI.Folders()
-	assert.Equal(t, disk.DocFolders, inMemory)
-	assert.Equal(t, disk.DocFolders, registry)
+			disk, err := config.Load(cfgPath)
+			require.NoError(err)
+			srv.cfgMu.Lock()
+			inMemory := slices.Clone(srv.cfg.DocFolders)
+			srv.cfgMu.Unlock()
+			registry := srv.docsAPI.Folders()
+			assert.Equal(t, disk.DocFolders, inMemory)
+			assert.Equal(t, disk.DocFolders, registry)
+			wantIDs := []string{"reloaded"}
+			if mutation.Code == http.StatusCreated {
+				wantIDs = append(wantIDs, "created")
+			}
+			gotIDs := make([]string, 0, len(disk.DocFolders))
+			for _, folder := range disk.DocFolders {
+				gotIDs = append(gotIDs, folder.ID)
+			}
+			assert.ElementsMatch(t, wantIDs, gotIDs)
+		})
+	}
 }
 
 func TestConfigReload_WatcherFiresOnAtomicRename(t *testing.T) {
@@ -1917,6 +1971,114 @@ func TestConfigReload_InvalidConfigKeepsLastKnownGood(t *testing.T) {
 	assert.Equal(prevSyncInterval, srv.cfg.SyncInterval)
 }
 
+func TestSettingsSaveKeepsConfigEditsForgeCouldNotLoad(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	srv, _, cfgPath, _ := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{})
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(srv.cfg.ResolveRepoTokenSource(srv.cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	const newRepo = "\n[[repos]]\nowner = \"acme\"\nname = \"added\"\n"
+	const pastedToken = "ghp_syntheticsyntheticsynthetic00"
+
+	for _, tokenEnv := range []string{pastedToken, "KENN_FORGE_NEW_GITHUB_TOKEN"} {
+		edited := strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", tokenEnv) + newRepo
+		writeConfigToml(t, cfgPath, edited)
+		require.Equal(http.StatusConflict, save().Code, "before the reload")
+		srv.configreload.HandleConfigFileChanged()
+
+		refused := save()
+
+		require.Equal(http.StatusConflict, refused.Code, refused.Body.String())
+		require.Contains(refused.Body.String(), `"reason":"config_edits_not_loaded"`)
+		require.Contains(refused.Body.String(), "no token for github host github.com")
+		require.NotContains(refused.Body.String(), pastedToken)
+		onDisk, err := os.ReadFile(cfgPath)
+		require.NoError(err)
+		require.Equal(edited, string(onDisk))
+		srv.cfgMu.Lock()
+		airplane := srv.cfg.AirplaneMode
+		srv.cfgMu.Unlock()
+		require.False(airplane, "a refused save changes nothing")
+	}
+
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "new")
+	srv.configreload.HandleConfigFileChanged()
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	reloaded, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(reloaded.AirplaneMode)
+	require.Equal("KENN_FORGE_NEW_GITHUB_TOKEN", reloaded.GitHubTokenEnv)
+	require.Len(reloaded.Repos, 2)
+}
+
+// The watcher does not see edits to the target of a symlinked config, so only
+// the refused save can get them loaded.
+func TestRefusedSettingsSaveLoadsTheEdits(t *testing.T) { //nolint:paralleltest // t.Setenv writes KENN_FORGE_GITHUB_TOKEN, KENN_FORGE_NEW_GITHUB_TOKEN
+	require := require.New(t)
+	t.Setenv("KENN_FORGE_GITHUB_TOKEN", "old")
+	t.Setenv("KENN_FORGE_NEW_GITHUB_TOKEN", "")
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink permissions require elevated privileges on Windows")
+	}
+	target := filepath.Join(t.TempDir(), "forge.toml")
+	writeConfigToml(t, target, validReloadConfig)
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(os.Symlink(target, cfgPath))
+	cfg, err := config.Load(cfgPath)
+	require.NoError(err)
+	srv := NewWithConfig(dbtest.Open(t), nil, nil, nil, cfg, cfgPath, ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	sourceSet := tokenauth.NewSourceSet(tokenauth.Options{})
+	sourceSet.Upsert(cfg.ResolveRepoTokenSource(cfg.Repos[0]))
+	srv.tokenSources = sourceSet
+	events, _ := srv.hub.Subscribe(t.Context(), false)
+	save := func() *httptest.ResponseRecorder {
+		return testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{AirplaneMode: new(true)})
+	}
+	reloaded := func() configreload.ConfigChangedEvent {
+		for recorded := range events {
+			if event, ok := recorded.Event.Data.(configreload.ConfigChangedEvent); ok {
+				return event
+			}
+		}
+		require.FailNow("the event hub closed before a reload")
+		return configreload.ConfigChangedEvent{}
+	}
+
+	writeConfigToml(t, target, strings.ReplaceAll(validReloadConfig, "KENN_FORGE_GITHUB_TOKEN", "KENN_FORGE_NEW_GITHUB_TOKEN"))
+	first := save()
+	require.Equal(http.StatusConflict, first.Code)
+	require.NotContains(first.Body.String(), "no token for")
+	require.False(reloaded().Valid)
+	second := save()
+	require.Equal(http.StatusConflict, second.Code)
+	require.Contains(second.Body.String(), "no token for github host github.com")
+	require.False(reloaded().Valid)
+
+	// Search by meaning saves through a config it loads itself, like this.
+	writeConfigToml(t, target, validReloadConfig)
+	separate, err := config.Load(cfgPath)
+	require.NoError(err)
+	separate.SearchByMeaningOff = true
+	require.NoError(separate.Save(cfgPath))
+	third := save()
+	require.Equal(http.StatusConflict, third.Code)
+	require.NotContains(third.Body.String(), "no token for", "that reason was about an older edit")
+	require.True(reloaded().Valid)
+	saved := save()
+	require.Equal(http.StatusOK, saved.Code, saved.Body.String())
+	onDisk, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.True(onDisk.AirplaneMode)
+	require.True(onDisk.SearchByMeaningOff)
+}
+
 func TestConfigReload_MalformedTomlDoesNotCrash(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
@@ -1934,6 +2096,209 @@ func TestConfigReload_MalformedTomlDoesNotCrash(t *testing.T) {
 	assert.False(ev.Valid)
 	assert.Contains(strings.ToLower(ev.Error), "config.toml",
 		"parse error should reference the sanitized config path")
+}
+
+func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, tc := range []struct {
+		name                                              string
+		startupRetry, slowRetry, refusedSave              bool
+		startDuringLookup, resave, slowSettings, slowHost bool
+	}{
+		{name: "sync ends during pause retry", slowRetry: true},
+		{name: "startup retry finishes first", startupRetry: true},
+		{name: "apply new budget and activity limit before slow settings update", slowSettings: true},
+		{name: "sync ends while a refused save holds the reload lock", refusedSave: true},
+		{name: "sync ends during provider startup", slowHost: true},
+		{name: "sync starts during lookup", startDuringLookup: true},
+		{name: "resave after failed lookup", resave: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			var existing, added atomic.Int32
+			var budget *ghclient.SyncBudget
+			paused := tc.slowRetry || tc.startupRetry
+			var refused, recovered atomic.Bool
+			until := time.Now().Add(time.Hour)
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			lookedUp := make(chan struct{})
+			var lookupStarted atomic.Bool
+			var syncer *ghclient.Syncer
+			srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{
+				GetRepositoryFn: func(ctx context.Context, owner, repo string) (*gh.Repository, error) {
+					if repo == "engine" && (paused || tc.resave) && !recovered.Load() {
+						if ghclient.IsSyncBudgetContext(ctx) {
+							refused.Store(true)
+						}
+						if paused {
+							return nil, &platform.Error{Err: platform.ErrBackgroundPaused, ResetAt: &until}
+						}
+						return nil, errors.New("bad gateway")
+					}
+					if repo == "engine" && (tc.slowRetry || tc.startDuringLookup) {
+						if tc.slowRetry {
+							unblock()
+						} else {
+							lookupStarted.Store(true)
+						}
+						select {
+						case <-lookedUp:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					return (&serverfake.MockGH{}).GetRepository(ctx, owner, repo)
+				},
+				ListOpenPullRequestsFn: func(ctx context.Context, _, repo string) ([]*gh.PullRequest, error) {
+					switch repo {
+					case "widget":
+						existing.Add(1)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					case "engine":
+						if tc.slowSettings {
+							_, maxCommits := syncer.BranchActivityLimits()
+							assert.Equal(t, 25, maxCommits)
+							if _, ok := budget.TrySpendEssential(1); !ok {
+								return nil, platform.ErrSyncBudgetExhausted
+							}
+						}
+						added.Add(1)
+					}
+					return nil, nil
+				},
+			})
+			t.Cleanup(unblock)
+			if tc.slowHost {
+				srv.configReloadMu.Lock()
+				srv.configreload.StartProviderHost = func(ctx context.Context, _ *config.Config, _, _ string) error {
+					unblock()
+					select {
+					case <-lookedUp:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				srv.configReloadMu.Unlock()
+			}
+			if tc.slowSettings {
+				budget = ghclient.NewSyncBudgetWithEssentialReserve(1200)
+				require.NoError(syncer.AddProviderHost(platform.KindGitHub, "github.com", ghclient.ProviderHostWiring{
+					Budgets: map[string]*ghclient.SyncBudget{"github.com": budget},
+				}))
+				srv.configReloadMu.Lock()
+				srv.configreload.ApplyTmuxMouse = func(ctx context.Context) {
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}
+				srv.configReloadMu.Unlock()
+			}
+			waitForConfigWatcher(t, srv, 2*time.Second)
+			if tc.refusedSave {
+				// Edit an unwatched file so only the refused save requests a reload.
+				cfgPath = filepath.Join(t.TempDir(), "reload.toml")
+				writeConfigToml(t, cfgPath, validReloadConfig)
+				srv.cfgPath = cfgPath
+				require.True(srv.configreload.ApplyConfigChange(t.Context()).Valid)
+			}
+			stream := streamConfigEvents(t, srv)
+			defer stream.Close()
+			edit := func() {
+				content := validReloadConfigExtraRepo
+				if tc.slowSettings {
+					_, ok := budget.TrySpendEssential(budget.Limit())
+					require.True(ok)
+					content = "sync_budget_per_hour = 2400\n" + content + "\n[activity]\ndefault_branch_max_commits = 25\n"
+				}
+				if tc.slowHost {
+					content += `
+[[platforms]]
+type = "gitlab"
+host = "gitlab.example.com"
+token_env = "TEST_GITLAB_TOKEN"
+`
+				}
+				writeConfigToml(t, cfgPath, content)
+			}
+			if tc.startDuringLookup {
+				edit()
+				require.Eventually(lookupStarted.Load, 5*time.Second, 10*time.Millisecond)
+			}
+			require.True(syncer.TriggerRun(t.Context()))
+			require.Eventually(func() bool { return existing.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+			if tc.startDuringLookup {
+				close(lookedUp)
+			} else {
+				edit()
+			}
+			if tc.refusedSave {
+				var reload func(context.Context)
+				func() {
+					srv.configReloadMu.Lock()
+					defer srv.configReloadMu.Unlock()
+					run := srv.configreload.RunBackground
+					defer func() { srv.configreload.RunBackground = run }()
+					srv.configreload.RunBackground = func(fn func(context.Context)) bool {
+						reload = fn
+						return true
+					}
+					require.ErrorAs(srv.cfg.Save(cfgPath), new(*config.UnloadedEditsError))
+					unblock()
+					require.Eventually(func() bool { return !syncer.Syncing() }, 5*time.Second, 10*time.Millisecond)
+				}()
+				require.NotNil(reload)
+				reload(t.Context())
+			}
+			finishLookup := func() {
+				require.Eventually(func() bool { return !syncer.Status().Running }, 5*time.Second, 10*time.Millisecond)
+				close(lookedUp)
+			}
+			if tc.slowHost {
+				finishLookup()
+			}
+			if tc.slowSettings {
+				require.Eventually(func() bool { return added.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+				unblock()
+			}
+			require.True(waitForConfigEvent(t, stream, 2*time.Second).Valid)
+			if paused || tc.resave {
+				// Refuse the asynchronous read of the fallback route before allowing recovery.
+				require.Eventually(refused.Load, 5*time.Second, 10*time.Millisecond)
+				require.Zero(added.Load())
+				recovered.Store(true)
+			}
+			if tc.resave {
+				writeConfigToml(t, cfgPath, "# retry\n"+validReloadConfigExtraRepo)
+				require.True(waitForConfigEvent(t, stream, 2*time.Second).Valid)
+			}
+			if paused {
+				if tc.startupRetry {
+					require.NoError(srv.InitializeProviderRepositories(t.Context(), func(ctx context.Context, cfg *config.Config) []ghclient.RepoRef {
+						_, refs, err := ghclient.ResolveConfiguredRepoWithRegistry(ctx, syncer.SyncRegistry(), cfg.Repos[1])
+						require.NoError(err)
+						require.Len(refs, 1)
+						require.False(refs[0].Key.IsZero())
+						return append(syncer.TrackedRepos()[:1], refs...)
+					}))
+				} else {
+					srv.configreload.RunPauseRetryNowForTesting()
+					finishLookup()
+				}
+			}
+			require.Eventually(func() bool { return added.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+			unblock()
+			require.Eventually(func() bool { return !syncer.Status().Running }, 5*time.Second, 10*time.Millisecond)
+			require.EqualValues(1, existing.Load())
+			require.EqualValues(1, added.Load())
+		})
+	}
 }
 
 func TestConfigReload_NewRepoEntersSyncerTrackedSet(t *testing.T) {

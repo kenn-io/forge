@@ -7,7 +7,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -93,14 +98,14 @@ func TestSearchByMeaningOptionsUseSelectedModel(t *testing.T) {
 		},
 	}
 	inspected := false
-	options := searchByMeaningOptions(selection, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+	options := searchByMeaningOptions(nil, deps, func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
 		inspected = true
 		assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
 		return embedlocal.Status{}, nil
 	})
-	_, err := options.Inspect(t.Context(), false)
+	_, err := options.Inspect(t.Context(), selection)
 	require.NoError(t, err)
-	_, err = options.Install(t.Context(), false, nil, nil)
+	_, err = options.Install(t.Context(), selection, nil, nil)
 	require.NoError(t, err)
 	assert.True(t, inspected)
 	assert.True(t, installed)
@@ -130,4 +135,37 @@ func TestResolveSemanticPropagatesProbeCancellation(t *testing.T) {
 	}}
 	_, _, err := deps.resolveSemantic(ctx, false, "")
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSemanticStartupIntelMacOllama(t *testing.T) {
+	deps := localEmbeddingDeps{intelMac: true, endpoint: func(_ context.Context, opts embedlocal.Options) (string, error) {
+		assert.False(t, opts.SkipOllama)
+		return "", embedlocal.ErrNotFound
+	}, install: func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, errors.New("unsupported bundle")
+	}}
+	for _, tc := range []struct {
+		name, url string
+		off       bool
+	}{
+		{"on", "http://LOCALHOST:11434/v1/", false},
+		{"off", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe := embedconfig.Embedder{BaseURL: tc.url, Model: embedlocal.TextModel, Dims: 768}
+			cfg := &config.Config{DataDir: t.TempDir(), SearchByMeaningOff: tc.off, LocalEmbeddings: "builtin", Embeddings: recipe}
+			index, selection, err := openSemanticSearch(t.Context(), cfg, dbtest.Open(t), deps)
+			require.NoError(t, err)
+			assert.False(t, selection.Builtin)
+			if tc.off {
+				assert.False(t, selection.Selected)
+				return
+			}
+			t.Cleanup(func() { require.NoError(t, index.Close()) })
+			assert.True(t, selection.Local)
+			item := db.RepoItemNumber{RepoID: 1, Number: 1}
+			_, err = semantic.Rank(t.Context(), index, "cache", "pr", []db.RepoItemNumber{item}, func(row db.RepoItemNumber) db.RepoItemNumber { return row }, 0, 0)
+			require.ErrorIs(t, err, semantic.ErrOllamaModelMissing)
+		})
+	}
 }

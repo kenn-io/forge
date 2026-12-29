@@ -1,9 +1,13 @@
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { GeneratedApi } from "../api/generated-api.js";
+import { GeneratedApi, makeGeneratedApiLayer } from "../api/generated-api.js";
 import { InvalidProjectIntake } from "../api/project-intake.js";
 import { ApiProblemError } from "../api/effect-errors.js";
-import { ProjectMutationWorkflow } from "../components/terminal/project-mutation-workflow.js";
+import {
+  ProjectMutationWorkflow,
+  ProjectMutationWorkflowLive,
+} from "../components/terminal/project-mutation-workflow.js";
+import { makeGeneratedClient } from "../testing/generated-client.js";
 import { LocalRepositories } from "./local-repositories.svelte.js";
 
 const mocks = vi.hoisted(() => ({ scan: vi.fn() }));
@@ -82,22 +86,21 @@ describe("local repositories", () => {
     expect(paths).toEqual(["/code/a", "/code/b", "/code/b"]);
   });
 
-  it.each([".", "repo", "../repo", "C:repo", "~/missing"])(
-    "rejects relative path %s before registration",
-    async (path) => {
-      const local = new LocalRepositories();
-      local.draft = path;
-      const workflow = { acceptRegisterExisting: vi.fn(), acceptClone: vi.fn(), forgetProject: () => Effect.void };
-      expect(
-        await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow))),
-      ).toBe(false);
-      expect(local.rows[0]?.error).toBe("Enter an absolute repository path.");
-      expect(workflow.acceptRegisterExisting).not.toHaveBeenCalled();
-    },
-  );
+  it.each([".", "repo", "../repo", "C:repo"])("rejects relative path %s before registration", async (path) => {
+    const local = new LocalRepositories();
+    local.draft = path;
+    const workflow = { acceptRegisterExisting: vi.fn(), acceptClone: vi.fn(), forgetProject: () => Effect.void };
+    expect(await Effect.runPromise(local.commit().pipe(Effect.provideService(ProjectMutationWorkflow, workflow)))).toBe(
+      false,
+    );
+    expect(local.rows[0]?.error).toBe("Enter an absolute repository path.");
+    expect(workflow.acceptRegisterExisting).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["/code/repo", "/code/repo"],
+    ["~/code/repo", "~/code/repo"],
+    ["~\\code\\repo", "~\\code\\repo"],
     ["C:\\code\\repo", "C:\\code\\repo"],
     ["C:/code/repo", "C:/code/repo"],
     ["\\\\server\\share\\repo", "\\\\server\\share\\repo"],
@@ -118,6 +121,22 @@ describe("local repositories", () => {
     );
     expect(local.rows[0]?.path).toBe(path);
     expect(acceptRegisterExisting).toHaveBeenCalledWith(expect.objectContaining({ path }));
+  });
+
+  it("registers the folder the server resolves a typed ~ path to", async () => {
+    const validateFilesystemRepo = vi.fn().mockResolvedValue({ is_valid: true, root_path: "/home/user/code/repo" });
+    const registerProject = vi.fn().mockResolvedValue({ id: "prj_1" });
+    const api = makeGeneratedApiLayer(
+      makeGeneratedClient({ SystemService: { validateFilesystemRepo }, ProjectsService: { registerProject } }),
+    );
+    const local = new LocalRepositories();
+    local.draft = "~/code/repo";
+
+    const commit = local.commit().pipe(Effect.provide(Layer.provide(ProjectMutationWorkflowLive, api)));
+
+    expect(await Effect.runPromise(commit)).toBe(true);
+    expect(validateFilesystemRepo).toHaveBeenCalledWith({ path: "~/code/repo" }, expect.anything());
+    expect(registerProject).toHaveBeenCalledWith({ local_path: "/home/user/code/repo" }, expect.anything());
   });
 
   it("treats a path registered since scanning as added", async () => {

@@ -29,10 +29,10 @@ func (c *Client) GetRepository(
 }
 
 // GetRepositoryByID reads a repository by its integer ID, so a renamed or
-// transferred repository resolves to its current route. owner, the last known
-// owner, only selects credentials; the ID alone decides the repository.
+// transferred repository resolves to its current route. The last known owner and
+// name select credentials; only the ID identifies the repository.
 func (c *Client) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if c.ownerContext != nil {
 		ctx = c.ownerContext(ctx, owner)

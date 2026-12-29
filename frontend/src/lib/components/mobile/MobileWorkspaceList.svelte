@@ -1,6 +1,7 @@
 <script lang="ts">
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { workspaceAuthorOptions, workspaceMatchesAuthor } from "../terminal/workspace-author-filter.js";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
@@ -8,11 +9,9 @@
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import { Effect, Schedule, Stream } from "effect";
+  import { Effect } from "effect";
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
-  import { configuredAPIPath } from "../../api/runtime-base.js";
-  import { getStreamEventsUrl } from "../../api/generated/system/system.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
   import { ProblemCodes } from "../../api/problems.js";
   import {
@@ -23,9 +22,10 @@
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import { parseSearchQuery, searchQueryTeams } from "../../utils/search-query.js";
   import { getStores } from "../../context.js";
-  import { eventSourceStream } from "../../browser/event-source.js";
+  import { workspaceListEventStream } from "../terminal/workspace-event-stream.js";
   import { openNewWorkspaceDialog } from "../../stores/new-workspace.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -33,6 +33,7 @@
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
+    publishWorkspaceListSnapshot,
     workspaceListLifecycle,
     type WorkspaceListSnapshot,
   } from "../terminal/workspace-list-workflow.js";
@@ -54,6 +55,7 @@
     type WorkspaceListSort,
   } from "../terminal/workspaceListSort.js";
   import {
+    createLocalRepositoryLabel,
     groupMobileWorkspaces,
     mobileWorkspaceDisplayName,
     mobileWorkspaceItemNumber,
@@ -75,7 +77,7 @@
 
   let { onOpen, onOpenItem }: Props = $props();
   const appRuntime = getAppRuntime();
-  const { detail } = getStores();
+  const { events, detail, settings, pinnedFilters } = getStores();
   const refreshOwner = $props.id();
   const loadTimeout = "10 seconds";
 
@@ -84,7 +86,7 @@
   let peerErrors = $state.raw<Record<string, string>>({});
   let fleetError = $state<string | null>(null);
   let listStatus = $state<"loading" | "retrying" | "loaded">("loading");
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let sortMode = $state<WorkspaceListSort>(loadWorkspaceListSort());
   let displayOptions = $state<WorkspaceListDisplayOptions>(loadWorkspaceListDisplayOptions());
@@ -92,21 +94,27 @@
   let actionsWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteDetail = $state<string | null | undefined>(null);
   // The action running in each busy row, so one row's work never blocks another's.
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
   const authorOptions = $derived(workspaceAuthorOptions(workspaces));
-  const parsedSearch = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearch = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings?.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearch = $derived(parseSearchQuery(effectiveSearch));
   const searchTeams = $derived(searchQueryTeams(parsedSearch));
   $effect(() => syncSearchTeamMembers(appRuntime, searchTeams, { refreshTrigger: workspaces }));
   const filtered = $derived(
     workspaces.filter(
       (workspace) =>
         workspaceMatchesAuthor(workspace, author) &&
-        workspaceMatchesMobileSearch(workspace, searchQuery, getCachedGitHubTeamMembers),
+        workspaceMatchesMobileSearch(workspace, effectiveSearch, getCachedGitHubTeamMembers),
     ),
   );
-  const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames));
+  const localRepositoryLabel = $derived(createLocalRepositoryLabel(workspaces));
+  const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames, localRepositoryLabel));
   const flat = $derived(
     sortMode === "repo" ? [] : sortMobileWorkspaces(filtered, sortMode),
   );
@@ -166,12 +174,13 @@
         nextHosts,
         payload.aggregateIncomplete ?? false,
       );
-      workflow.snapshot = {
-        workspaces: nextWorkspaces,
-        hosts: nextHosts,
-        aggregateComplete: !(payload.aggregateIncomplete ?? false),
-      };
-      applySnapshot(workflow.snapshot);
+      applySnapshot(
+        publishWorkspaceListSnapshot(workflow, {
+          workspaces: nextWorkspaces,
+          hosts: nextHosts,
+          aggregateComplete: !(payload.aggregateIncomplete ?? false),
+        }),
+      );
     });
   }
 
@@ -419,6 +428,7 @@
           if (!force && problem?.code === ProblemCodes.worktreeDirty && deleteWorkspace === null) {
             deleteWorkspace = workspace;
             deleteForce = true;
+            deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
           showFlash(
@@ -467,6 +477,7 @@
   function promptSheetDelete(force = false): void {
     deleteWorkspace = actionsWorkspace;
     deleteForce = force;
+    deleteDetail = actionsWorkspace?.error_message;
     actionsWorkspace = null;
   }
 
@@ -486,17 +497,14 @@
   });
 
   onMount(() => {
-    const events = eventSourceStream(configuredAPIPath(getStreamEventsUrl()), "workspace_status").pipe(
-      Stream.retry(Schedule.exponential("1 second").pipe(Schedule.jittered)),
-      Stream.catch(() => Stream.empty),
-    );
+    const workspaceEvents = workspaceListEventStream(events.subscribeWorkspaceEvents);
     const execution = appRuntime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {
           const workflow = yield* WorkspaceListWorkflow;
           if (workflow.snapshot) applySnapshot(workflow.snapshot);
           yield* workflow.claim(refreshOwner, refreshWorkspaces.request);
-          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents: events });
+          yield* workspaceListLifecycle({ refreshWorkspaces, refreshFleet, workspaceEvents });
         }),
       ),
       {
@@ -539,7 +547,10 @@
       block
       placeholder="Filter workspaces"
       ariaLabel="Filter workspaces"
-      oninput={(value) => (searchQuery = value)}
+      oninput={(value) => {
+        searchQuery = value;
+        writeSearchFilter("workspaces", value);
+      }}
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearch.excludeTeams} />
   </div>
@@ -556,6 +567,15 @@
   {/if}
 
   <div class="mobile-workspace-list__scroll" {@attach overlayScrollbars({ axis: "y" })}>
+    <PinnedFilterStrip
+      surface="workspaces"
+      searchText={searchQuery}
+      phone
+      onclearsearch={() => {
+        searchQuery = "";
+        writeSearchFilter("workspaces", undefined);
+      }}
+    />
     {#if listStatus !== "loaded" && workspaces.length === 0}
       <div class="mobile-workspace-list__state">
         <Spinner size={18} />
@@ -563,7 +583,7 @@
       </div>
     {:else if filtered.length === 0}
       <div class="mobile-workspace-list__state">
-        <strong>{searchQuery.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
+        <strong>{effectiveSearch.trim() || author ? "No matching workspaces" : "No workspaces yet"}</strong>
       </div>
     {:else if sortMode === "repo"}
       {#each groups as group (group.key)}
@@ -587,11 +607,13 @@
   {@const merging = workspaceMerging(workspace)}
   {@const agentState = agentStatePresentation(workspace)}
   {@const sortTimestamp = workspaceListSortTimestamp(workspace, sortMode)}
+  {@const localRepository = localRepositoryLabel(workspace)}
+  {@const showPath = showRepository && localRepository !== null && localRepository !== workspace.repo_name}
   <article class="mobile-workspace-row">
     <button
       class="mobile-workspace-row__main"
       type="button"
-      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
+      aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${showPath ? `, ${localRepository}` : ""}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
       disabled={!workspaceOperationAvailable(workspace, "workspaceRead") || !workspaceOperationAvailable(workspace, "terminalAttach")}
       onclick={() => openWorkspace(workspace)}
     >
@@ -608,10 +630,10 @@
           >{agentState.label}</span>
         {/if}
       </span>
-      <span class="mobile-workspace-row__meta">
+      <span class={["mobile-workspace-row__meta", { "mobile-workspace-row__meta--path": showPath }]}>
         {#if workspace.fleet_host_key}<em>{workspace.fleet_host_key}</em>{/if}
         {#if showRepository}
-          <span>{displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>
+          <span>{localRepository ?? (displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name)}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>
         {/if}
         <code>{workspace.git_head_ref.replace(/^refs\/heads\//, "")}</code>
         {#if displayOptions.showDiffStats && workspace.mr_additions !== null && workspace.mr_additions !== undefined}
@@ -698,6 +720,7 @@
         <button type="button" onclick={() => {
           author = "";
           searchQuery = "";
+          writeSearchFilter("workspaces", undefined);
           setSort(defaultWorkspaceListSort);
           displayOptions = { ...defaultWorkspaceListDisplayOptions };
           saveWorkspaceListDisplayOptions(displayOptions);
@@ -745,7 +768,7 @@
   workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
   open={deleteWorkspace !== null}
   title={deleteForce ? "Force delete workspace?" : deleteWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
-  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?` : ""}
+  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
   hint={deleteForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
     : deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions."}
@@ -770,6 +793,7 @@
   .mobile-workspace-list__state { min-height: 12rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
   .mobile-workspace-list__state strong { color: var(--text-primary); }
   .mobile-workspace-group h2 { min-height: 2.5rem; display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 0.5rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); background: var(--bg-inset); font-size: var(--font-size-sm); font-weight: 700; letter-spacing: var(--letter-spacing-label, 0.055em); text-transform: var(--label-transform, uppercase); }
+  .mobile-workspace-group h2 > span:first-child { min-width: 0; overflow-wrap: anywhere; }
   .mobile-workspace-group__count { font-family: var(--font-mono); font-weight: 500; }
   .mobile-workspace-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; border-bottom: thin solid var(--border-default); background: var(--bg-surface); }
   .mobile-workspace-row:focus-within { box-shadow: inset 0 0 0 1px var(--accent-blue); }
@@ -785,6 +809,9 @@
   .mobile-workspace-row__agent-state--idle { color: var(--text-muted); }
   .mobile-workspace-row__meta { min-width: 0; display: flex; align-items: center; gap: 0.5rem; overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); }
   .mobile-workspace-row__meta > span, .mobile-workspace-row__meta code, .mobile-workspace-row__meta em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A path sets two repositories apart, so it wraps instead of truncating. */
+  .mobile-workspace-row__meta--path { flex-wrap: wrap; }
+  .mobile-workspace-row__meta--path > span { flex: 1 0 100%; overflow-wrap: anywhere; white-space: normal; }
   .mobile-workspace-row__meta code { flex: 1; color: var(--text-secondary); font-family: var(--font-mono); }
   .mobile-workspace-row__meta em { color: var(--accent-blue); font-style: normal; font-weight: 650; }
   .mobile-workspace-row__item-stack { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; margin: 0.25rem; }

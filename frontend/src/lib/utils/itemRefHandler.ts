@@ -13,13 +13,20 @@ import type { RepoCatalog } from "../api/types.js";
 import type { AppExecution, AppRuntime } from "../app/runtime.js";
 import {
   navigate,
+  replaceUrl,
   buildItemRoute,
   getURLChangeCount,
   isPlainPrimaryClick,
   type RoutableItemRef,
 } from "../stores/router.svelte.js";
+import { buildIssueRoute } from "../routes.js";
 import { showFlash } from "../stores/flash.svelte.js";
-import { parseKnownProviderItemURL, type ProviderContext, type ResolvableItemReference } from "./item-reference.js";
+import {
+  parseKnownProviderItemURL,
+  type ItemURLOptions,
+  type ProviderContext,
+  type ResolvableItemReference,
+} from "./item-reference.js";
 import { navigateToURL } from "./pageNavigation.js";
 
 export function safeExternalURL(raw: string | undefined): string | null {
@@ -49,6 +56,7 @@ export function findItemRefAnchor(target: EventTarget | null): HTMLAnchorElement
 export function resolveAnchorItemReference(
   anchor: HTMLAnchorElement,
   providerContexts: ReadonlyArray<ProviderContext> = [],
+  options: ItemURLOptions = {},
 ): ResolvableItemReference | null {
   const provider = anchor.dataset.provider;
   const owner = anchor.dataset.owner;
@@ -68,7 +76,7 @@ export function resolveAnchorItemReference(
       externalUrl: anchor.dataset.externalUrl,
     };
   }
-  return parseKnownProviderItemURL(anchor.href, providerContexts);
+  return parseKnownProviderItemURL(anchor.href, providerContexts, options);
 }
 
 export function isTrackedItemReference(ref: ResolvableItemReference, repos: ReadonlyArray<RepoCatalog>): boolean {
@@ -199,6 +207,31 @@ export function resolveItemReference(
         if (stillCurrent())
           showFlash(`Could not open ${ref.owner}/${ref.name}#${ref.number}. Try again.`, { tone: "danger" });
       },
+    },
+  );
+}
+
+// Settles the address of an item whose type is not known yet. It replaces the
+// address, so Back never returns to the lookup.
+export function settleUntypedItemRoute(
+  runtime: AppRuntime,
+  ref: ResolvableItemReference,
+  // The address stays, so a reload looks the number up again.
+  onLookupFailed: (message: string) => void,
+): AppExecution<void, unknown> {
+  return runtime.runCommand(
+    resolveItemReferenceEffect(ref).pipe(
+      Effect.map((resolution) => {
+        if (resolution.kind === "item") replaceUrl(buildItemRoute(resolution.item));
+        else if (resolution.kind === "unresolved" && resolution.reason === "error") onLookupFailed(resolution.message);
+        // The issue page says that the item is missing, or offers to add the repository.
+        else replaceUrl(buildIssueRoute(ref));
+      }),
+    ),
+    {
+      operation: "settle untyped item route",
+      safeContext: { provider: ref.provider, owner: ref.owner, name: ref.name, number: ref.number.toString() },
+      onFailure: () => onLookupFailed(`Could not open ${ref.owner}/${ref.name}#${ref.number}. Try again.`),
     },
   );
 }

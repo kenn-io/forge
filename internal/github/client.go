@@ -33,7 +33,10 @@ type Client interface {
 	GetPullRequest(ctx context.Context, owner, repo string, number int) (*gh.PullRequest, error)
 	GetUser(ctx context.Context, login string) (*gh.User, error)
 	ListRepositoriesByOwner(ctx context.Context, owner string) ([]*gh.Repository, error)
-	ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, error)
+	GetLatestRelease(ctx context.Context, owner, repo string) (*gh.RepositoryRelease, error)
+	// ListReleases reads the first perPage releases and reports whether the
+	// repository may have more.
+	ListReleases(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryRelease, bool, error)
 	ListTags(ctx context.Context, owner, repo string, perPage int) ([]*gh.RepositoryTag, error)
 	ListOpenIssues(ctx context.Context, owner, repo string) ([]*gh.Issue, error)
 	GetIssue(ctx context.Context, owner, repo string, number int) (*gh.Issue, error)
@@ -56,7 +59,7 @@ type Client interface {
 	DeleteIssueComment(ctx context.Context, owner, repo string, commentID int64) error
 	CreatePullRequestReviewCommentReply(ctx context.Context, owner, repo string, number int, body string, commentID int64) (*gh.PullRequestComment, error)
 	GetRepository(ctx context.Context, owner, repo string) (*gh.Repository, error)
-	GetRepositoryByID(ctx context.Context, owner string, id int64) (*gh.Repository, error)
+	GetRepositoryByID(ctx context.Context, owner, name string, id int64) (*gh.Repository, error)
 	CreateReview(ctx context.Context, owner, repo string, number int, event string, body string) (*gh.PullRequestReview, error)
 	CreateReviewWithComments(
 		ctx context.Context,
@@ -85,7 +88,7 @@ type Client interface {
 	EditIssue(ctx context.Context, owner, repo string, number int, state string) (*gh.Issue, error)
 	EditIssueContent(ctx context.Context, owner, repo string, number int, title *string, body *string) (*gh.Issue, error)
 	ListPullRequestsPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.PullRequest, bool, error)
-	ListIssuesPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.Issue, bool, error)
+	ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error)
 	ListNotifications(ctx context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error)
 	MarkNotificationThreadRead(ctx context.Context, threadID string) error
 	// InvalidateListETagsForRepo drops cached conditional-GET
@@ -275,7 +278,7 @@ func NewClient(
 		AllowedOrigin:       allowedOrigin,
 		TokenContext:        githubCredentialContext,
 	}
-	et := &etagTransport{base: newRevalidatingTransport(authRT)}
+	et := &etagTransport{base: newRevalidatingTransport(readingPosts(authRT))}
 	httpClient := &http.Client{Transport: wrapPublicGitHubAPIGuard(et)}
 	writeBudget := budget
 	if options.notificationBudget != nil {
@@ -438,6 +441,11 @@ func (t mutationAuthTransport) RoundTrip(req *http.Request) (*http.Response, err
 		marked.Body = req.Body
 	}
 	return t.base.RoundTrip(marked)
+}
+
+func readingPosts(t platform.AuthTransport) platform.AuthTransport {
+	t.PostIsRead = true // The read client's POSTs are all queries.
+	return t
 }
 
 func restAPIOriginForHost(platformHost string) string {

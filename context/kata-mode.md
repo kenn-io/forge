@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Kata Integration"
+description: "Guidance for Kata daemon discovery, pinned integration reads, Forge-owned associations, and ownership boundaries."
+generated: { by: human:rodboev, at: "2026-12-11T21:38:49Z" }
+---
+
 # Kata Integration
 
 Use this document for Kata daemon discovery, pinned integration reads, Forge-owned
@@ -61,8 +68,9 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
   (`internal/kata/catalog.go::localFallbackCatalog`). It finds a running Kata through its runtime
   directory, which follows `KATA_HOME` and `KATA_DB` when set and ignores
   `KATA_DSN` and `[storage].dsn`.
-- Local runtime records may resolve only to loopback HTTP or local Unix
-  sockets; process discovery does not make a non-local address trusted.
+- Resolve local runtime records only to Unix sockets, loopback, or an exact
+  IP assigned to this machine. Dial wildcard listeners over loopback and
+  bypass HTTP proxies for local entries.
 - Roster responses and errors redact URL credentials and token material.
 - Reads resolve the daemon from the route's daemon ID. Browser input never
   supplies daemon credentials or an ambient active-daemon fallback.
@@ -73,9 +81,9 @@ in [`ui-interaction-contracts.md`](./ui-interaction-contracts.md).
   typed incompatibility state instead of passing data to the shared projection.
 - Reference lists expose only open tasks, including empty-query autocomplete;
   completed tasks stay reachable through exact reference and issue-UID reads.
-- Open-only reads must fill the requested count before filtering can hide later
-  tasks, and fail closed when the daemon's bounded window cannot prove
-  completeness (`internal/server/kata/client.go::kataDaemonClient.References`).
+- Forge asks Kata to filter by status before applying the result limit.
+  If an older daemon returns a full page with fewer open tasks than requested,
+  ask for a narrower search instead of showing a partial list.
 - Resolve qualified Docs references against Kata's complete `qualified_id`;
   never reinterpret its qualifier as a project UID or display name.
 - A remote daemon URL may carry a reverse-proxy path prefix; API paths append

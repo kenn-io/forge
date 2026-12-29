@@ -88,17 +88,7 @@ async function clickPierreExpander(file: Locator, separatorIndex: number): Promi
     .locator("[data-expand-button]")
     .filter({ visible: true })
     .first();
-  await expect(expander).toBeVisible();
-  await expander.evaluate((button: HTMLElement) => {
-    button.dispatchEvent(
-      new MouseEvent("click", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        shiftKey: true,
-      }),
-    );
-  });
+  await expander.click({ modifiers: ["Shift"] });
 }
 
 async function expandedContextStats(file: Locator): Promise<{ blank: number; texts: string[] }> {

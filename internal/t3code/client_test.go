@@ -68,6 +68,7 @@ const fakeCookie = "t3_session=secret-cookie"
 // fakeT3 is a T3 Code server that speaks the HTTP and WebSocket RPC calls
 // Forge makes, records them, and counts every HTTP request.
 type fakeT3 struct {
+	t             *testing.T
 	srv           *httptest.Server
 	projects      []map[string]any
 	settings      map[string]any
@@ -97,7 +98,7 @@ type fakeRPC struct {
 
 func newFakeT3(t *testing.T) *fakeT3 {
 	t.Helper()
-	f := &fakeT3{settings: map[string]any{"defaultRuntimeMode": "full-access"}}
+	f := &fakeT3{t: t, settings: map[string]any{"defaultRuntimeMode": "full-access"}}
 	f.sessionStatus.Store(http.StatusOK)
 	f.firstLaunch.Store("")
 	f.echoThread.Store("")
@@ -147,8 +148,9 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		resp, _ := json.Marshal(map[string]any{"projects": f.projects})
+		resp, err := json.Marshal(map[string]any{"projects": f.projects})
 		f.mu.Unlock()
+		assert.NoError(f.t, err)
 		_, _ = w.Write(resp)
 	case "/api/projects/mutate":
 		var body map[string]any
@@ -156,7 +158,8 @@ func (f *fakeT3) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.createdProject = body
 		f.mu.Unlock()
-		resp, _ := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
+		resp, err := json.Marshal(map[string]any{"id": body["projectId"], "title": body["title"], "workspaceRoot": body["workspaceRoot"]})
+		assert.NoError(f.t, err)
 		_, _ = w.Write(resp)
 	case "/api/orchestration/shell":
 		if !authed || r.Header.Get("X-T3-Orchestration-Protocol") != "2" {
@@ -209,10 +212,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 			case "drop":
 				return
 			case "fail":
-				failure, _ := json.Marshal(map[string]any{
+				failure, err := json.Marshal(map[string]any{
 					"_tag": "Exit", "requestId": req.ID,
 					"exit": map[string]any{"_tag": "Failure", "cause": "projection read failed"},
 				})
+				assert.NoError(f.t, err)
 				_ = conn.Write(r.Context(), websocket.MessageText, failure)
 				return
 			}
@@ -233,10 +237,11 @@ func (f *fakeT3) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case "orchestration.forceStopThread":
 		value = map[string]any{"outcome": f.forceStopOutcome.Load(), "sharedWithThreadIds": []string{}}
 	}
-	reply, _ := json.Marshal(map[string]any{
+	reply, err := json.Marshal(map[string]any{
 		"_tag": "Exit", "requestId": req.ID,
 		"exit": map[string]any{"_tag": "Success", "value": value},
 	})
+	assert.NoError(f.t, err)
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
 }
 
@@ -628,6 +633,7 @@ func TestManagedWorktreePathKeepsBranchesApart(t *testing.T) {
 	assert.Equal(t, target, path("feat/a-b"))
 	assert.NotEqual(t, target, path("feat-a/b"))
 	assert.NotEqual(t, path("feature/long-branch-name-one"), path("feature/long-branch-name-two"))
+	assert.Regexp(t, `^[0-9a-f]{16}$`, filepath.Base(path("👨‍👩‍👧‍👦-fix")))
 }
 
 // Git and T3 Code name a remote with several URLs by its first.
@@ -877,22 +883,39 @@ func TestServerAbsentReadsTheRuntimeFile(t *testing.T) {
 // The T3 Code desktop app runs its server inside the app and puts the CLI in
 // <home>/bin, which is not on the PATH of a daemon started outside a shell.
 func TestResolveBinaryFindsTheDesktopAppLauncher(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the Windows launcher is a batch file Forge does not run")
-	}
 	t.Setenv("PATH", t.TempDir())
 	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
 	client := NewClient("", WithT3Home(home), WithRuntimeStateReader(func(string) (*RuntimeState, error) {
 		return &RuntimeState{Version: 1, PID: os.Getpid(), Port: 3773, Origin: "http://127.0.0.1:3773", ServerVersion: "0.1.14"}, nil
 	}))
-	assert.Empty(t, client.ResolveBinary())
+	bin, searched := client.ResolveBinary()
+	assert.Empty(t, bin)
 
 	launcher := filepath.Join(home, "bin", "t3")
+	service := filepath.Join(home, "runtime", "versions", "0.1.14", "t3")
+	if runtime.GOOS == "windows" {
+		launcher += ".cmd"
+		service += ".exe"
+		shim := filepath.Join(home, ".local", "bin", "t3.cmd")
+		require.NoError(t, os.MkdirAll(filepath.Dir(shim), 0o755))
+		require.NoError(t, os.WriteFile(shim, nil, 0o755))
+		bin, _ = client.ResolveBinary()
+		assert.Equal(t, shim, bin)
+	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o755))
 	require.NoError(t, os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755))
-	assert.Equal(t, launcher, client.ResolveBinary())
+	assert.Contains(t, searched, launcher)
+	assert.Contains(t, searched, service)
+	bin, _ = client.ResolveBinary()
+	assert.Equal(t, launcher, bin)
 	available, reason := client.CheckAvailable()
 	assert.True(t, available, reason)
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(service), 0o755))
+	require.NoError(t, os.WriteFile(service, nil, 0o755))
+	bin, _ = client.ResolveBinary()
+	assert.Equal(t, service, bin)
 }
 
 // The cases follow T3 Code v0.1.13's resolveProjectSettings and its

@@ -377,8 +377,7 @@ test("keeps the pre-kit commit SHA in the compact header before the timestamp", 
   expect(subjectBox!.y).toBeGreaterThan(shaBox!.y + shaBox!.height);
 });
 
-test("edits an issue timeline comment", async ({ page }) => {
-  let commentBody = "Original issue comment";
+async function openIssueComment(page: Page, commentBody: string) {
   let patchedBody = "";
   const event: TimelineEvent = {
     ID: 22,
@@ -410,12 +409,29 @@ test("edits an issue timeline comment", async ({ page }) => {
   });
 
   await page.goto("/focus/issues/github/acme/widgets/7");
+  return () => patchedBody;
+}
+
+test("edits an issue timeline comment", async ({ page }) => {
+  const savedBody = await openIssueComment(page, "Original issue comment");
   await expect(page.getByText("Original issue comment")).toBeVisible();
 
   await editVisibleTimelineComment(page, "Edited issue comment");
 
-  await expect.poll(() => patchedBody).toBe("Edited issue comment");
+  await expect.poll(savedBody).toBe("Edited issue comment");
   await expect(page.getByText("Edited issue comment")).toBeVisible();
+});
+
+test("preserves indentation and single line breaks when editing a CRLF comment", async ({ page }) => {
+  const savedBody = await openIssueComment(page, "server:\r\n  port: 80\r\n  enabled: true");
+  await page.locator(".event-timeline .kit-comment-card", { hasText: "server:" }).hover();
+  await page.getByRole("button", { name: "Edit comment" }).first().click();
+  const editor = page.locator(".edit-panel .comment-editor-input");
+  await editor.press("ControlOrMeta+End");
+  await page.keyboard.type("!");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect.poll(savedBody).toBe("server:\n  port: 80\n  enabled: true!");
 });
 
 test.describe("touch timeline actions", () => {

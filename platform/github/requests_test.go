@@ -178,6 +178,147 @@ func TestApplyReviewSuggestionEditsDeletesOnlyLineWithoutLeavingNewline(t *testi
 	assert.Empty(t, got)
 }
 
+func TestApplyReviewSuggestionEditsKeepsBytesOutsideRange(t *testing.T) {
+	edit := func(start, end int, replacement string) platform.ReviewSuggestion {
+		return platform.ReviewSuggestion{
+			Range:       platform.DiffReviewLineRange{Path: "notes.txt", Side: "right", StartLine: &start, Line: end},
+			Replacement: replacement,
+		}
+	}
+	tests := []struct {
+		name        string
+		content     string
+		suggestions []platform.ReviewSuggestion
+		want        string
+	}{
+		{
+			name:        "CRLF line in an LF file",
+			content:     "first\nsecond\r\nlast\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "two")},
+			want:        "first\ntwo\r\nlast\n",
+		},
+		{
+			name:        "LF line in a CRLF file",
+			content:     "first\r\nsecond\nlast\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "two\nthree")},
+			want:        "first\r\ntwo\nthree\nlast\r\n",
+		},
+		{
+			name:        "range with mixed endings",
+			content:     "a\nb\r\nc\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 2, "a\nB\nB2")},
+			want:        "a\nB\r\nB2\r\nc\n",
+		},
+		{
+			name:        "added lines in a CRLF file",
+			content:     "a\r\nb\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "x\ny")},
+			want:        "a\r\nx\r\ny\r\n",
+		},
+		{
+			name:        "several suggestions in one mixed file",
+			content:     "a\nb\r\nc\nd\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(4, 4, "D"), edit(1, 1, "A\nA2"), edit(2, 2, "")},
+			want:        "A\nA2\nc\nD\r\n",
+		},
+		{
+			name:        "last line without a newline grows",
+			content:     "a\r\nb",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "x\ny")},
+			want:        "a\r\nx\r\ny",
+		},
+		{
+			name:        "only line without a newline grows",
+			content:     "a",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "x\ny")},
+			want:        "x\ny",
+		},
+		{
+			name:        "range ending without a newline shrinks",
+			content:     "a\nb\nc",
+			suggestions: []platform.ReviewSuggestion{edit(2, 3, "x")},
+			want:        "a\nx",
+		},
+		{
+			name:        "deleting a last line without a newline",
+			content:     "a\nb",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "")},
+			want:        "a\n",
+		},
+		{
+			name:        "missing final newline outside the range",
+			content:     "a\nb\nc",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "x")},
+			want:        "x\nb\nc",
+		},
+		{
+			name:        "file with one blank LF line",
+			content:     "\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "intro")},
+			want:        "intro\n",
+		},
+		{
+			name:        "file with one blank CRLF line",
+			content:     "\r\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "intro")},
+			want:        "intro\r\n",
+		},
+		{
+			name:        "byte order mark before a replaced line",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "one")},
+			want:        "\ufeffone\nsecond\n",
+		},
+		{
+			name:        "file holding only a byte order mark",
+			content:     "\ufeff",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "one")},
+			want:        "\ufeffone",
+		},
+		{
+			name:        "byte order mark as the whole replacement line",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeff")},
+			want:        "\ufeff\nsecond\n",
+		},
+		{
+			name:        "fewer lines than a range with mixed endings",
+			content:     "first\r\nsecond\nlast\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 2, "one")},
+			want:        "one\nlast\n",
+		},
+		{
+			name:        "byte order mark also in the suggestion",
+			content:     "\ufefffirst\nsecond\n",
+			suggestions: []platform.ReviewSuggestion{edit(1, 1, "\ufeffone")},
+			want:        "\ufeffone\nsecond\n",
+		},
+		{
+			name:        "trailing whitespace inside and outside the range",
+			content:     "a \t\nb\nc  \n\n\n",
+			suggestions: []platform.ReviewSuggestion{edit(2, 2, "\tx  ")},
+			want:        "a \t\n\tx  \nc  \n\n\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := applyReviewSuggestionEdits(tt.content, tt.suggestions)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestApplyReviewSuggestionEditsRejectsLinePastEnd(t *testing.T) {
+	for _, content := range []string{"", "a\n", "a"} {
+		_, err := applyReviewSuggestionEdits(content, []platform.ReviewSuggestion{{
+			Range:       platform.DiffReviewLineRange{Path: "notes.txt", Side: "right", Line: strings.Count(content, "a") + 1},
+			Replacement: "x",
+		}})
+		require.ErrorContains(t, err, "range exceeds file length", "content %q", content)
+	}
+}
+
 func TestApplyReviewSuggestionsRejectsWhitespacePaddedPath(t *testing.T) {
 	content := base64.StdEncoding.EncodeToString([]byte("one\ntwo\n"))
 	mux := http.NewServeMux()
@@ -972,7 +1113,7 @@ func TestListReleasesTracksRate(t *testing.T) {
 	require.NoError(err)
 	c := &Client{now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx }, gh: ghClient, rateTracker: rt}
 
-	releases, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
+	releases, _, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
 	require.NoError(err)
 	require.Len(releases, 1)
 	require.Equal(http.MethodGet, gotMethod)
@@ -981,6 +1122,40 @@ func TestListReleasesTracksRate(t *testing.T) {
 	require.Equal(1, rt.RequestsThisHour())
 	require.Equal(4998, rt.Remaining())
 	require.Equal(5000, rt.RateLimit())
+}
+
+func TestListReleasesReportsWhetherMoreExist(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		next bool
+		body string
+		want bool
+	}{
+		{name: "short last page", body: `[{"tag_name":"v1"}]`},
+		{name: "short page with a next link", next: true, body: `[]`, want: true},
+		{name: "full page without a next link", body: `[{"tag_name":"v2"},{"tag_name":"v1"}]`, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tt.next {
+					w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=2>; rel="next"`)
+				}
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Cleanup(srv.Close)
+			ghClient, err := newEnterpriseGHClient(srv.Client(), srv.URL+"/api/v3/", srv.URL+"/api/uploads/")
+			require.NoError(t, err)
+			c := &Client{now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx }, gh: ghClient}
+
+			_, more, err := c.ListReleases(t.Context(), "acme", "widgets", 2)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, more)
+		})
+	}
 }
 
 func TestListTagsTracksRate(t *testing.T) {
@@ -1064,13 +1239,13 @@ func TestListRepositoriesByOwnerUsesAuthenticatedEndpointForViewer(t *testing.T)
 		authenticatedAffiliation = r.URL.Query().Get("affiliation")
 		authenticatedType = r.URL.Query().Get("type")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":     "dotfiles2026",
 			"private":  true,
 			"fork":     false,
 			"owner":    map[string]string{"login": "mariusvniekerk"},
 			"archived": false,
-		}})
+		}}))
 	})
 	mux.HandleFunc("/api/v3/users/mariusvniekerk/repos", func(w http.ResponseWriter, r *http.Request) {
 		publicUserEndpointUsed = true
@@ -1114,7 +1289,7 @@ func TestListRepositoriesByOwnerUsesInstallationReposWithAppToken(t *testing.T) 
 		paths = append(paths, r.URL.String())
 		installationEndpointUsed = true
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"repositories": []map[string]any{
 				{
 					"name":     "private-repo",
@@ -1131,7 +1306,7 @@ func TestListRepositoriesByOwnerUsesInstallationReposWithAppToken(t *testing.T) 
 					"archived": false,
 				},
 			},
-		})
+		}))
 	})
 	mux.HandleFunc("/api/v3/users/mariusvniekerk/repos", func(w http.ResponseWriter, r *http.Request) {
 		publicUserEndpointUsed = true
@@ -1320,10 +1495,10 @@ func TestListRepositoriesByOwnerSkipsInstallationReposForUnmatchedOwner(t *testi
 	mux.HandleFunc("/api/v3/orgs/acme/repos", func(w http.ResponseWriter, _ *http.Request) {
 		orgEndpointUsed = true
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":  "infra",
 			"owner": map[string]string{"login": "acme"},
-		}})
+		}}))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -1366,10 +1541,10 @@ func TestListRepositoriesByOwnerUsesPublicUserEndpointForOtherUsers(t *testing.T
 		paths = append(paths, r.URL.String())
 		userRepoType = r.URL.Query().Get("type")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":  "public-repo",
 			"owner": map[string]string{"login": "acme"},
-		}})
+		}}))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -1975,5 +2150,21 @@ func TestCreateIssueCommentReaction(t *testing.T) {
 			}
 			assert.Equal(t, 1, calls)
 		})
+	}
+}
+
+func TestGraphQLWriteHTTPRefusal(t *testing.T) {
+	c := newSplitCredentialClient(t, func(_ string, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"Repository locked"}`)
+	})
+	_, ready := c.MarkPullRequestReadyForReview(t.Context(), "a", "b", 1)
+	_, draft := c.ConvertPullRequestToDraft(t.Context(), "a", "b", 1)
+	_, auto := c.PullRequestAutoMergeState(t.Context(), "a", "b", 1)
+	for _, err := range []error{ready, draft, auto} {
+		var response *gh.ErrorResponse
+		if assert.ErrorAs(t, err, &response) {
+			assert.Equal(t, "Repository locked", response.Message)
+		}
 	}
 }

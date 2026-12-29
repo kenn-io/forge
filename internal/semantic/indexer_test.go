@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/embedfake"
+	"go.kenn.io/kit/stacktest"
 )
 
 type fakeSources struct {
@@ -76,22 +77,22 @@ type fixture struct {
 	path     string
 }
 
-func newFixture(t *testing.T) *fixture {
-	t.Helper()
+func newFixture(tb testing.TB) *fixture {
+	tb.Helper()
 	return &fixture{
-		endpoint: embedfake.New(t, "cache", "login", "flaky", "docs"),
+		endpoint: embedfake.New(tb, "cache", "login", "flaky", "docs"),
 		sources:  &fakeSources{},
-		path:     filepath.Join(t.TempDir(), SidecarFile),
+		path:     filepath.Join(tb.TempDir(), SidecarFile),
 	}
 }
 
-func (f *fixture) open(t *testing.T, model string) *Indexer {
-	t.Helper()
+func (f *fixture) open(tb testing.TB, model string) *Indexer {
+	tb.Helper()
 	encoder, err := NewEncoder(f.endpoint.Embedder(model), nil)
-	require.NoError(t, err)
-	x, err := Open(t.Context(), f.path, encoder, f.sources, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = x.Close() })
+	require.NoError(tb, err)
+	x, err := Open(tb.Context(), f.path, encoder, f.sources, time.Hour)
+	require.NoError(tb, err)
+	tb.Cleanup(func() { _ = x.Close() })
 	return x
 }
 
@@ -178,6 +179,38 @@ func TestRefreshReembedsOnlyChangedDocumentsAndDropsDeletedOnes(t *testing.T) {
 		"deleted sources leave the index")
 }
 
+func TestFailedPruneKeepsStaleDocumentsSearchable(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	f := newFixture(t)
+	f.sources.set(
+		pull(1, 10, 101, "Cache fix", "cache"),
+		pull(2, 10, 102, "Login fix", "login"),
+	)
+	x := f.open(t, "test-model")
+	require.NoError(x.Refresh(t.Context()))
+
+	// Both pull requests go stale, but the second one's vectors cannot go.
+	f.sources.set()
+	_, err := x.db.ExecContext(t.Context(), `
+CREATE TRIGGER refuse_prune BEFORE DELETE ON semantic_vectors_chunks WHEN old.doc_key = 'pr:2'
+BEGIN SELECT RAISE(ABORT, 'prune refused'); END`)
+	require.NoError(err)
+	require.ErrorContains(x.Refresh(t.Context()), "prune refused")
+	assert.Equal([]db.RepoItemNumber{item(10, 101), item(10, 102)},
+		rank(t, x, "cache", "pr", 0, 0, item(10, 101), item(10, 102)),
+		"a failed prune removes neither documents nor vectors")
+
+	_, err = x.db.ExecContext(t.Context(), `DROP TRIGGER refuse_prune`)
+	require.NoError(err)
+	require.NoError(x.Refresh(t.Context()))
+	var docs, chunks int
+	require.NoError(x.db.QueryRowContext(t.Context(), `
+SELECT (SELECT count(*) FROM semantic_docs), (SELECT count(*) FROM semantic_vectors_chunks)`).Scan(&docs, &chunks))
+	assert.Zero(docs, "the next pass removes the stale documents")
+	assert.Zero(chunks, "the next pass removes their vectors")
+}
+
 func TestRefreshSkipsOnlyDocumentsTheEndpointRejects(t *testing.T) {
 	f := newFixture(t)
 	f.endpoint.RejectInputsContaining("enormous")
@@ -209,6 +242,64 @@ func TestModelChangeRebuildsTheIndex(t *testing.T) {
 	require.NoError(t, second.Refresh(t.Context()))
 	assert.Equal("model-b", f.endpoint.LastModel())
 	assert.Equal([]db.RepoItemNumber{item(10, 101)}, rank(t, second, "cache", "pr", 0, 0, item(10, 101)))
+}
+
+func TestLiveReplaceWaitsForRankingRows(t *testing.T) {
+	assert := assert.New(t)
+	f := newFixture(t)
+	f.sources.set(pull(1, 10, 101, "Cache fix", "cache"))
+	first := f.open(t, "model-a")
+	require.NoError(t, first.Refresh(t.Context()))
+	encoder, err := NewEncoder(f.endpoint.Embedder("model-b"), nil)
+	require.NoError(t, err)
+
+	// Pause rank at its first SQLite query before starting the refresh loop.
+	first.db.SetMaxOpenConns(1)
+	conn, err := first.db.Conn(t.Context())
+	require.NoError(t, err)
+	waits := first.db.Stats().WaitCount
+	ranked := make(chan error, 1)
+	keys := []string{itemKey("pr", item(10, 101))}
+	go func() {
+		_, err := first.rank(t.Context(), "cache", keys)
+		ranked <- err
+	}()
+	if !assert.Eventually(func() bool {
+		return first.db.Stats().WaitCount > waits
+	}, 5*time.Second, 10*time.Millisecond) {
+		stacktest.Dump(t)
+		_ = conn.Close()
+		<-ranked
+		return
+	}
+
+	live := NewLive(t.Context(), first, false)
+	t.Cleanup(func() { assert.NoError(live.Close()) })
+	done := make(chan error, 1)
+	go func() {
+		done <- live.Replace(func() (*Indexer, error) {
+			return Open(t.Context(), f.path, encoder, f.sources, time.Hour)
+		})
+	}()
+	assert.Eventually(func() bool {
+		if !first.rowsMu.TryRLock() {
+			return true
+		}
+		first.rowsMu.RUnlock()
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.NoError(conn.Close())
+	assert.NoError(<-ranked)
+	require.NoError(t, <-done)
+	next, failed := live.Current()
+	require.False(t, failed)
+	require.NotNil(t, next)
+	assert.Eventually(func() bool {
+		return f.endpoint.LastModel() == "model-b"
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, err = first.rank(t.Context(), "cache", keys)
+	require.ErrorContains(t, err, "database is closed")
 }
 
 func TestEndpointSwitchKeepsIndex(t *testing.T) {
@@ -303,16 +394,16 @@ func TestModelMissingTracksEachIndex(t *testing.T) {
 
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.ErrorIs(t, err, ErrModelUnavailable)
-	assert.True(t, index.ModelMissing())
-	assert.False(t, other.ModelMissing())
+	require.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
+	require.NoError(t, other.ModelError())
 
 	lookupErr = context.Canceled
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.ErrorIs(t, err, context.Canceled)
-	assert.True(t, index.ModelMissing())
+	require.ErrorIs(t, index.ModelError(), ErrModelUnavailable)
 
 	lookupErr = nil
 	_, _, err = encoder.resolveEndpoint(t.Context())
 	require.NoError(t, err)
-	assert.False(t, index.ModelMissing())
+	require.NoError(t, index.ModelError())
 }

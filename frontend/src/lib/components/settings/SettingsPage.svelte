@@ -3,7 +3,7 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory } from "@kenn-io/kit-ui";
+  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory, foldText } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { PULL_TABLE_PARTS, type PullTablePart } from "../../stores/pulls.svelte.js";
   import type { Settings } from "../../api/types.js";
@@ -43,6 +43,7 @@
     beginRoborevSettingsHydration,
     hydrateRoborevSettings,
   } from "../../stores/roborev-settings-persistence.js";
+  import { navigationKeysEnabled, setNavigationKeysEnabled } from "../../stores/keyboard/navigation-keys.svelte.js";
   import { SETTINGS_PANELS } from "./settingsPanels.js";
   import type { SettingsOwner } from "./settingsOwnership.js";
 
@@ -96,12 +97,12 @@
     "settings-detail",
   ]);
   const categories: SettingsCategory[] = $derived.by(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = foldText(searchQuery.trim());
     const visible =
       query === ""
         ? SETTINGS_PANELS
         : SETTINGS_PANELS.filter((p) =>
-            `${p.label} ${p.group} ${p.description} ${p.keywords}`.toLowerCase().includes(query),
+            foldText(`${p.label} ${p.group} ${p.description} ${p.keywords}`).includes(query),
           );
     return visible.map((p) => ({ id: p.id, label: p.label, group: p.group }));
   });
@@ -164,6 +165,7 @@
                 ...settings,
                 repos: loaded.repos,
                 repo_presets: loaded.repo_presets,
+                pinned_filters: loaded.pinned_filters,
                 activity: loaded.activity,
                 detail: loaded.detail,
                 pull_requests: loaded.pull_requests,
@@ -186,6 +188,7 @@
           }
           settingsStore.setConfiguredRepos(loaded.repos);
           settingsStore.setRepoPresets(loaded.repo_presets);
+          settingsStore.setPinnedFilters?.(loaded.pinned_filters, loaded.provider_settings_loaded);
           settingsStore.setPullRequestSettings(loaded.pull_requests);
           settingsStore.setDetailSettings(loaded.detail);
           providerReady = loaded.provider_settings_loaded;
@@ -395,6 +398,12 @@
                 {/each}
               </fieldset>
             </div>
+          {:else if meta.id === "settings-keyboard"}
+            <Toggle
+              label="Browse, copy, and merge with j, k, h, l, c, m, and arrow keys"
+              checked={navigationKeysEnabled()}
+              onchange={setNavigationKeysEnabled}
+            />
           {:else if meta.id === "settings-detail"}
             <DetailSettings
               detail={loaded.detail}
@@ -481,11 +490,7 @@
           {:else if meta.id === "settings-mobile"}
             <MobileAppSettings mobile={loaded.mobile} />
           {:else if meta.id === "settings-search-by-meaning"}
-            <SearchByMeaningSettings
-              onRestarted={applyRestarted}
-              bind:restarting
-              restartRequired={loaded.search_by_meaning_restart_required ?? false}
-            />
+            <SearchByMeaningSettings {restarting} />
           {:else if meta.id === "settings-mcp"}
             <MCPSettings
               mcp={loaded.mcp}

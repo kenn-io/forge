@@ -104,8 +104,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	reject, refused := s.reject, s.refuseModel != "" && s.refuseModel == req.Model
 	s.mu.Unlock()
 	if refused {
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.MarshalWrite(w, map[string]any{"error": map[string]any{"message": "invalid api key"}})
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"message": "invalid api key"}})
 		return
 	}
 	type item struct {
@@ -115,15 +114,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	data := make([]item, len(req.Input))
 	for i, text := range req.Input {
 		if reject != "" && strings.Contains(text, reject) {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.MarshalWrite(w, map[string]any{"error": map[string]any{
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
 				"code": "context_length_exceeded", "message": "input is too long",
 			}})
 			return
 		}
 		data[i] = item{Index: i, Embedding: s.vector(text)}
 	}
-	_ = json.MarshalWrite(w, map[string]any{"data": data})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 func (s *Server) vector(text string) []float32 {

@@ -3,9 +3,11 @@
   import { onMount, untrack } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
-  import { Chip, FilterDropdown, overlayScrollbars, PageHeader } from "@kenn-io/kit-ui";
+  import { Chip, FilterDropdown, overlayScrollbars, PageHeader, foldText } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
+  import { repositoryKeyFromWire } from "../../api/repository-key.js";
+  import { discardSentIssueDraft, readNewIssueDraft, writeNewIssueDraft } from "../../stores/new-issue-drafts.svelte.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -220,11 +222,11 @@
   ]);
 
   const searchedSummaries = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = foldText(searchQuery.trim());
     if (q === "") return summaries;
     return summaries.filter((summary) =>
-      repoKey(summary).toLowerCase().includes(q)
-        || summary.platform_host.toLowerCase().includes(q));
+      foldText(repoKey(summary)).includes(q)
+        || foldText(summary.platform_host).includes(q));
   });
 
   const filteredSummaries = $derived.by(() => {
@@ -304,6 +306,7 @@
       owner: summary.repo.owner,
       name: summary.repo.name,
       repoPath: summary.repo.repo_path,
+      repositoryKey: repositoryKeyFromWire(summary.repo),
     };
   }
 
@@ -318,8 +321,12 @@
   function presentIssueState(state: RepoSummaryIssueState): boolean {
     const { key } = state.request;
     retainedIssueStates[key] = state;
-    issueTitleByRepo[key] = state.request.title;
-    issueBodyByRepo[key] = state.request.body ?? "";
+    // Without a repository key nothing was saved. With one, a missing draft
+    // means that the user cleared both fields.
+    const edited = state.kind !== "pending" && state.request.ref.repositoryKey !== undefined;
+    const shown = edited ? (readNewIssueDraft(state.request.ref) ?? { title: "", body: "" }) : state.request;
+    issueTitleByRepo[key] = shown.title;
+    issueBodyByRepo[key] = shown.body ?? "";
 
     if (state.kind === "succeeded") {
       delete retainedIssueStates[key];
@@ -354,7 +361,7 @@
     issueSubmittingByRepo[key] = false;
     const message = repoSummaryFailureMessage(state.error, "failed to create issue");
     if (state.kind === "uncertain") {
-      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. Details: ${message}`;
+      const warning = `Forge couldn't confirm whether it created the issue. Check the issue list before trying again. ${message}`;
       issueOutcomeUnknownByRepo[key] = true;
       issueErrorByRepo[key] = warning;
       return false;
@@ -556,12 +563,20 @@
     const key = issueStateKey(summary);
     composerSummary = summary;
     if (!issueOutcomeUnknownByRepo[key]) issueErrorByRepo[key] = null;
-    if (issueTitleByRepo[key] === undefined) {
-      issueTitleByRepo[key] = "";
-    }
-    if (issueBodyByRepo[key] === undefined) {
-      issueBodyByRepo[key] = "";
-    }
+    const ref = repoIssueRef(summary);
+    // Another tab can change the saved text, but a request in progress keeps showing what it sent.
+    if (!ref.repositoryKey || issueSubmittingByRepo[key]) return;
+    const kept = readNewIssueDraft(ref);
+    issueTitleByRepo[key] = kept?.title ?? "";
+    issueBodyByRepo[key] = kept?.body ?? "";
+  }
+
+  function keepIssueDraft(key: string): void {
+    if (!composerSummary) return;
+    writeNewIssueDraft(repoIssueRef(composerSummary), {
+      title: issueTitleByRepo[key] ?? "",
+      body: issueBodyByRepo[key] ?? "",
+    });
   }
 
   function closeComposer(key: string): void {
@@ -576,10 +591,12 @@
     title: string,
   ): void {
     issueTitleByRepo[key] = title;
+    keepIssueDraft(key);
   }
 
   function updateIssueBody(key: string, body: string): void {
     issueBodyByRepo[key] = body;
+    keepIssueDraft(key);
   }
 
   function submitIssue(
@@ -598,14 +615,17 @@
 
     issueSubmittingByRepo[key] = true;
     issueErrorByRepo[key] = null;
+    const ref = repoIssueRef(summary);
+    const sent = { title: issueTitleByRepo[key] ?? "", body: issueBodyByRepo[key] ?? "" };
 
     appRuntime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* RepoSummaryWorkflow;
         yield* workflow.createIssue({
-          ref: repoIssueRef(summary),
+          ref,
           title,
-          body: issueBodyByRepo[key] ?? "",
+          body: sent.body,
+          onCreated: () => discardSentIssueDraft(ref, sent),
         });
       }),
       {

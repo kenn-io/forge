@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,6 +16,7 @@ import (
 )
 
 func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ItemIdentity
@@ -36,7 +36,7 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 				},
 				Events: []DetailEvent{
 					{EventType: "comment", Author: "old", CreatedAt: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)},
-					{EventType: "commit", Author: "newest", Body: strings.Repeat("x", 620), CreatedAt: time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)},
+					{EventType: "commit", Author: "newest", Body: strings.Repeat("x", 499) + "e\u0301 and more", CreatedAt: time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC)},
 					{EventType: "review", Author: "middle", CreatedAt: time.Date(2026, 7, 1, 15, 0, 0, 0, time.UTC)},
 				},
 				DetailLoaded: true, DetailFetchedAt: "2026-07-01T16:05:00Z",
@@ -66,18 +66,20 @@ func TestGetItemContextPullLimitsEventsAndMapsBackendDetail(t *testing.T) {
 	require.Len(out.Events, 2)
 	assert.Equal(new(true), out.EventsHasMore)
 	assert.Equal("newest", out.Events[0].Author)
-	assert.Len(out.Events[0].BodyPreview, 500)
+	assert.Equal(strings.Repeat("x", 499), out.Events[0].BodyPreview, "the accented letter does not fit")
 	require.NotNil(out.Workspace)
 	assert.True(out.Stack.Present)
 	require.Len(out.Checks, 1)
 	assert.True(out.Cache.DetailLoaded)
 }
 
-func TestGetItemContextIssueCanOmitEvents(t *testing.T) {
+func TestGetItemContextIssueOmitsDisabledEventsAndBlankExternalID(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	backend := &fakeBackend{getIssueFn: func(context.Context, ItemIdentity) (IssueDetail, error) {
 		return IssueDetail{
+			PlatformExternalID: "   ",
 			Issue: &Issue{
 				Number: 7, Title: "Retry docs", State: "open", Author: "bob",
 				Body: "full issue body", Repository: testRepository(),
@@ -100,23 +102,20 @@ func TestGetItemContextIssueCanOmitEvents(t *testing.T) {
 	raw, err := json.Marshal(out)
 	require.NoError(err)
 	assert.NotContains(string(raw), `"events"`)
-}
-
-func TestTruncateBytesPreservesUTF8(t *testing.T) {
-	got := truncateBytes(strings.Repeat("a", 499)+"é", 500)
-	assert.True(t, utf8.ValidString(got))
-	assert.LessOrEqual(t, len(got), 500)
-	assert.Equal(t, strings.Repeat("a", 499), got)
+	assert.NotContains(string(raw), `"platform_external_id"`)
 }
 
 func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	repositoryUUID := uuid.MustParse("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f")
 	var got ItemIdentity
+	var reads int
 	backend := &fakeBackend{getPullFn: func(_ context.Context, item ItemIdentity) (PullDetail, error) {
 		got = item
-		return PullDetail{Pull: &Pull{
+		reads++
+		return PullDetail{PlatformExternalID: " bb:PR/0042 ", Pull: &Pull{
 			Number: 42, State: "open",
 			Repository: RepositoryIdentity{
 				Provider: "bitbucket", PlatformHost: "bitbucket.org", Key: item.RepoKey,
@@ -137,13 +136,16 @@ func TestGetItemContextPassesBitbucketCloudUUIDToBackendAsKey(t *testing.T) {
 
 	require.NoError(err)
 	require.False(result.IsError, "%v", result.Content)
+	assert.Equal(1, reads)
 	assert.Equal(platform.RepositoryUUIDKey(repositoryUUID), got.RepoKey)
 	encoded, err := json.Marshal(result.StructuredContent)
 	require.NoError(err)
 	var out struct {
-		Item map[string]any `json:"item"`
+		Item               map[string]any `json:"item"`
+		PlatformExternalID string         `json:"platform_external_id"`
 	}
 	require.NoError(json.Unmarshal(encoded, &out))
+	assert.Equal("bb:PR/0042", out.PlatformExternalID)
 	assert.Equal("5f0c6a1e-2b7d-4c3a-9e8f-0a1b2c3d4e5f", out.Item["bitbucket_repository_uuid"])
 	assert.InDelta(0, out.Item["platform_repo_id"], 0)
 }

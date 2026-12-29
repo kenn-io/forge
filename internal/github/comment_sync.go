@@ -142,7 +142,12 @@ func (s *Syncer) resetPendingCommentSyncs() {
 	s.pendingIssueCommentSyncs = nil
 }
 
+// The deferred comment queues use GitHub's issue comment endpoint for both
+// pulls and issues. Other providers refresh comments with their detail reads.
 func (s *Syncer) queuePRCommentSync(repo RepoRef, repoID int64, number int, detailFetchedAt *time.Time) {
+	if repoPlatform(repo) != platform.KindGitHub {
+		return
+	}
 	s.commentRefreshMu.Lock()
 	defer s.commentRefreshMu.Unlock()
 	s.pendingPRCommentSyncs = append(s.pendingPRCommentSyncs, queuedPRCommentSync{
@@ -152,6 +157,9 @@ func (s *Syncer) queuePRCommentSync(repo RepoRef, repoID int64, number int, deta
 }
 
 func (s *Syncer) queueIssueCommentSync(repo RepoRef, repoID int64, number int, detailFetchedAt *time.Time) {
+	if repoPlatform(repo) != platform.KindGitHub {
+		return
+	}
 	s.commentRefreshMu.Lock()
 	defer s.commentRefreshMu.Unlock()
 	s.pendingIssueCommentSyncs = append(s.pendingIssueCommentSyncs, queuedIssueCommentSync{

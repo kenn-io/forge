@@ -28,6 +28,15 @@ describe("LabelRow", () => {
     expect(screen.queryByText("+2")).toBeNull();
   });
 
+  it("renders two labels that share a name", () => {
+    const shared = [
+      { name: "bug", color: "d73a4a" },
+      { name: "bug", color: "0075ca" },
+    ];
+    render(LabelRow, { props: { labels: shared } });
+    expect(screen.getAllByText("bug")).toHaveLength(2);
+  });
+
   it("compact rows show the first two labels plus a passive overflow count", () => {
     render(LabelRow, { props: { labels, compact: true } });
     expect(screen.getByText("bug")).toBeTruthy();

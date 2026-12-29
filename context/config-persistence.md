@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Config Persistence Invariants"
+description: "Guidance for adding or changing config fields that kenn-forge saves back to TOML."
+generated: { by: antigravity/gemini-4-neon, at: "2026-12-14T14:47:06Z" }
+---
+
 # Config Persistence Invariants
 
 Use this document when adding or changing config fields that kenn-forge saves
@@ -5,9 +12,8 @@ back to TOML.
 
 ## Saving and loading
 
-- `Save` writes only the hand-maintained `configFile` subset; a `Config` field missing from it
-  loads fine but is silently dropped on the next save (`internal/config/config.go::configFile`).
-- Every new persisted field or section must be wired into `Config`, `configFile`, and the `Save`
+- Edit changed settings in place and preserve comments. Replace changed inline values and preset membership lists in full. Give each new list of tables an identity in `rowKeys`.
+- Wire each new persisted field into `Config`, `configFile`, and the `fileForm`
   initializer, with a save/load round-trip test using a non-default value
   (`internal/config/config_test.go::TestPullRequestsConfigRoundTrip`).
 - When zero is meaningful, store the value as optional so TOML `omitempty` cannot turn an
@@ -28,6 +34,9 @@ back to TOML.
 - Whole-file settings mutations must hold `configReloadMu` before `cfgMu` while applying and
   saving, or the watcher can restore a stale snapshot between writes
   (`internal/server/settings_handlers.go::updateSettings`).
+- A save is refused while the file differs from what the running config loaded or last wrote, so
+  hand edits are never undone; the refusal also starts a reload, because the watcher misses some
+  edits. Report it with `httpapi.SaveConfigProblem` (`internal/config/config.go::Config.Save`).
 - Partial settings request objects use pointer fields and merge only fields that were present;
   reusing persisted value structs collapses omission into zero values.
 - Whole-list sections (`agents`, `quick_actions`) replace the list, so unrelated edits must

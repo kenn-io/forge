@@ -16,7 +16,10 @@
     isDefaultBranchCommitActivity,
     isDefaultBranchForcePushActivity,
     notificationReasonLabel,
+    isKeyboardActivityItem,
+    opensInDetailPane,
     shortSha,
+    type ActivityKeyboardRow,
     type ActivityRow,
   } from "./activityRows.js";
   import {
@@ -36,7 +39,9 @@
     INITIAL_RENDER_BUDGET,
     RENDER_BUDGET_STEP,
     effectiveRenderBudget,
+    observeElementHeight,
     revealWhenNear,
+    targetBudgetForScroll,
   } from "../utils/render-budget.js";
 
   const { grouping, activity } = getStores();
@@ -431,8 +436,88 @@
     return visible;
   });
 
+  const DEFAULT_ROW_HEIGHT_PX = 34;
+  const DEFAULT_EVENT_HEIGHT_PX = 26;
+  const DEFAULT_HEADER_HEIGHT_PX = 30;
+  let measuredRowHeight = $state(DEFAULT_ROW_HEIGHT_PX);
+  let measuredEventHeight = $state(DEFAULT_EVENT_HEIGHT_PX);
+  let measuredHeaderHeight = $state(DEFAULT_HEADER_HEIGHT_PX);
+  const unmountedStats = $derived.by(() => {
+    let remaining = mountBudget;
+    let entries = 0;
+    let events = 0;
+    let groups = 0;
+    for (const group of grouped) {
+      if (remaining >= group.items.length) {
+        remaining -= group.items.length;
+        continue;
+      }
+      if (remaining === 0) groups++;
+      for (let i = remaining; i < group.items.length; i++) {
+        entries++;
+        const entry = group.items[i]!;
+        if (
+          entry.kind === "item" &&
+          entry.group.displayEvents.length > 0 &&
+          activity.isThreadItemExpanded(itemKeyOf(entry.group))
+        ) {
+          events += entry.group.displayEvents.length;
+        }
+      }
+      remaining = 0;
+    }
+    return { entries, events, groups };
+  });
+  const unmountedSpacerHeight = $derived(
+    Math.round(
+      unmountedStats.entries * measuredRowHeight +
+        unmountedStats.events * measuredEventHeight +
+        (grouping.getGroupByRepo() ? unmountedStats.groups * measuredHeaderHeight : 0),
+    ),
+  );
+
+  const hasMountedEvents = $derived.by(() => {
+    for (const group of visibleGrouped) {
+      for (const entry of group.items) {
+        if (
+          entry.kind === "item" &&
+          entry.group.displayEvents.length > 0 &&
+          activity.isThreadItemExpanded(itemKeyOf(entry.group))
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+
+  $effect(() => {
+    void [compact, mountedCount, hasMountedEvents, grouping.getGroupByRepo()];
+    if (!viewport || mountedCount === 0) return;
+    const stopRow = observeElementHeight(viewport, ".item-row", DEFAULT_ROW_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredRowHeight)) measuredRowHeight = next;
+    });
+    const stopEvent = observeElementHeight(viewport, ".event-row", DEFAULT_EVENT_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredEventHeight)) measuredEventHeight = next;
+    });
+    const stopHeader = observeElementHeight(viewport, ".repo-header", DEFAULT_HEADER_HEIGHT_PX, (next) => {
+      if (next !== untrack(() => measuredHeaderHeight)) measuredHeaderHeight = next;
+    });
+    return () => {
+      stopRow?.();
+      stopEvent?.();
+      stopHeader?.();
+    };
+  });
+
   function revealMoreRows(): void {
-    renderBudget = mountBudget + RENDER_BUDGET_STEP;
+    renderBudget = targetBudgetForScroll({
+      viewport,
+      currentBudget: mountBudget,
+      unmountedRows: unmountedStats.entries,
+      spacerHeightPx: unmountedSpacerHeight,
+      step: RENDER_BUDGET_STEP,
+    });
   }
 
   function branchEntryFromRow(row: ActivityRow): BranchEntry {
@@ -653,8 +738,27 @@
     onSelectItem?.(event);
   }
 
-  function opensInDetailPane(event: ActivityItem): boolean {
-    return (event.item_type === "pr" || event.item_type === "issue") && event.item_number > 0;
+  const keyboardRows = $derived.by(() => {
+    const rows: ActivityKeyboardRow[] = [];
+    for (const entry of grouped.flatMap((group) => group.items)) {
+      if (entry.kind === "branch") {
+        if (!isKeyboardActivityItem(branchRowRepresentative(entry.row))) continue;
+        rows.push({
+          key: entryKeyOf(entry),
+          selected: isSelectedBranchRow(entry.row),
+          open: () => handleBranchRowClick(entry.row),
+        });
+        continue;
+      }
+      const { group } = entry;
+      if (!opensInDetailPane({ item_type: group.itemType, item_number: group.itemNumber })) continue;
+      rows.push({ key: entryKeyOf(entry), selected: isSelectedItemGroup(group), open: () => handleItemClick(group) });
+    }
+    return rows;
+  });
+
+  export function getKeyboardRows(): ActivityKeyboardRow[] {
+    return keyboardRows;
   }
 
   function isSelectedItemGroup(group: ItemGroup): boolean {
@@ -837,6 +941,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="item-row branch-activity-row"
+            data-activity-key={entryKeyOf(entry)}
             class:selected={isSelectedBranchRow(row)}
             onclick={() => handleBranchRowClick(row)}
           >
@@ -866,6 +971,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="item-row"
+          data-activity-key={key}
           class:selected={isSelectedItemGroup(itemGroup)}
           onclick={() => handleItemClick(itemGroup)}
         >
@@ -959,9 +1065,16 @@
   {/if}
 </div>
 {#if entryCount > mountBudget}
-  <!-- Re-created per budget so a sentinel that stays visible fires again. -->
+  <!-- Re-created per budget so a sentinel that stays visible fires again.
+       Reserves estimated height for unmounted rows so the scrollbar thumb
+       stays proportional and never jumps as rows mount. -->
   {#key mountBudget}
-    <div class="render-sentinel" aria-hidden="true" {@attach revealWhenNear(revealMoreRows)}></div>
+    <div
+      class="render-sentinel"
+      style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+      aria-hidden="true"
+      {@attach revealWhenNear(revealMoreRows)}
+    ></div>
   {/key}
 {:else}
   {@render children?.()}
@@ -1040,6 +1153,8 @@
     cursor: pointer;
     border-bottom: 1px solid var(--border-muted);
     transition: background 0.1s;
+    /* Clears the sticky column and repository headers when stepped to from below. */
+    scroll-margin-top: 60px;
   }
 
   .item-row:hover {
@@ -1190,7 +1305,8 @@
 
 
   .render-sentinel {
-    height: 1px;
+    min-height: 1px;
+    overflow-anchor: none;
   }
 
   :global(.threaded-scrollbox) {

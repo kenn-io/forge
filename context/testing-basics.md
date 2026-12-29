@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Test Basics"
+description: "Guidance for writing or running Go tests, choosing common test fixtures, or changing shell-script coverage."
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-03T21:40:03Z" }
+---
+
 # Test Basics
 
 Use this document when writing or running Go tests, choosing common test
@@ -67,6 +74,10 @@ fixtures, or changing shell-script coverage.
 - Prefer table-driven tests. Use testify `require` for preconditions and `assert`
   for non-blocking checks; never use `t.Fatal`, `t.Fatalf`, `t.Error`, `t.Errorf`,
   `t.Fail`, or `t.FailNow`.
+- Write property tests with Hegel (`hegel.dev/go/hegel`), not Rapid, `testing/quick`, or
+  a seeded `math/rand` loop; native `Fuzz*` targets stay for coverage-guided byte input.
+  Hegel has no macOS amd64 engine, so properties live in files with its build constraint
+  and deterministic tests stay outside them (`internal/cistate/arrival_order_test.go`).
 - Import testify `assert` without an alias; with more than three assertions use
   `assert := assert.New(t)` (kit `testifyhelper` enforces this).
 - `internal/server` black-box tests live in sibling test-only packages so they build

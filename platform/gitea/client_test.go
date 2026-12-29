@@ -219,11 +219,12 @@ func TestClientReadsGiteaActionsChecks(t *testing.T) {
 		assert.Equal("token gitea-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/v1/repos/owner/repo/commits/abc/statuses":
+		case "/api/v1/repos/owner/repo/commits/abc/status":
+			w.Header().Set("X-Total-Count", "1")
 			sawStatuses = true
-			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
-				"id": 31, "context": "build", "state": "success", "target_url": "https://ci.test/build",
-			}}))
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"statuses": []map[string]any{{
+				"id": 31, "context": "build", "status": "success", "target_url": "https://ci.test/build",
+			}}}))
 		case "/api/v1/repos/owner/repo/actions/runs":
 			sawActions = true
 			assert.Equal("abc", r.URL.Query().Get("head_sha"))
@@ -349,10 +350,11 @@ func TestClientFallsBackToStatusesWhenActionsRequireNewerGitea(t *testing.T) {
 			assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 				"version": "1.25.0",
 			}))
-		case "/api/v1/repos/owner/repo/commits/abc/statuses":
-			assert.NoError(json.NewEncoder(w).Encode([]map[string]any{{
+		case "/api/v1/repos/owner/repo/commits/abc/status":
+			w.Header().Set("X-Total-Count", "1")
+			assert.NoError(json.NewEncoder(w).Encode(map[string]any{"statuses": []map[string]any{{
 				"id": 31, "context": "build", "status": "success", "target_url": "https://ci.test/build",
-			}}))
+			}}}))
 		case "/api/v1/repos/owner/repo/actions/runs":
 			assert.Fail("older Gitea actions endpoint should not be called")
 		default:
@@ -370,7 +372,7 @@ func TestClientFallsBackToStatusesWhenActionsRequireNewerGitea(t *testing.T) {
 	provider := gitealike.NewProvider(
 		platform.KindGitea,
 		"gitea.test",
-		&transport{api: api, requestContextLock: make(chan struct{}, 1)},
+		&transport{api: api, httpClient: http.DefaultClient, baseURL: server.URL, requestContextLock: make(chan struct{}, 1)},
 		gitealike.WithReadActions(),
 	)
 

@@ -283,6 +283,9 @@ func (p *ApiTestGitLabProvider) PublishDiffReviewDraft(
 	input platform.PublishDiffReviewDraftInput,
 ) (*platform.PublishedDiffReview, error) {
 	p.PublishedReviews = append(p.PublishedReviews, input)
+	if p.OnPublishReview != nil {
+		p.OnPublishReview()
+	}
 	return &platform.PublishedDiffReview{SubmittedAt: time.Now().UTC()}, p.PublishReviewErr
 }
 
@@ -293,7 +296,7 @@ func (p *ApiTestGitLabProvider) ResolveDiffReviewThread(
 	providerThreadID string,
 ) error {
 	p.ResolvedThreads = append(p.ResolvedThreads, providerThreadID)
-	return nil
+	return p.ResolveThreadErr
 }
 
 func (p *ApiTestGitLabProvider) UnresolveDiffReviewThread(
@@ -323,6 +326,7 @@ type ApiTestGitLabProvider struct {
 	ReviewThreadsErr                 error
 	ReviewThreadsFn                  func(context.Context, platform.RepoRef, int) ([]platform.MergeRequestReviewThread, error)
 	PublishedReviews                 []platform.PublishDiffReviewDraftInput
+	OnPublishReview                  func()
 	PublishReviewErr                 error
 	AppliedSuggestions               []platform.ApplyReviewSuggestionsInput
 	ApplySuggestionsErr              error
@@ -337,6 +341,7 @@ type ApiTestGitLabProvider struct {
 	MrFetchStarted                   chan struct{}
 	MrFetchRelease                   <-chan struct{}
 	RateLimitBuckets                 map[platform.OperationName][]platform.RateLimitBucket
+	ResolveThreadErr                 error
 	ResolvedThreads                  []string
 	UnresolvedThreads                []string
 }
@@ -930,7 +935,7 @@ func (p *IssueMutatorGitLabProvider) EditMergeRequestContent(
 	_ context.Context,
 	_ platform.RepoRef,
 	_ int,
-	_, _ *string,
+	_, _, _ *string,
 ) (platform.MergeRequest, error) {
 	return platform.MergeRequest{}, p.ProviderErr
 }
@@ -1295,7 +1300,7 @@ type mockGHRoute struct {
 // GetRepositoryByID answers by-ID lookups for repositories this mock has
 // served by route or that the fixture registered.
 func (m *MockGH) GetRepositoryByID(
-	ctx context.Context, owner string, id int64,
+	ctx context.Context, owner, _ string, id int64,
 ) (*gh.Repository, error) {
 	if m.GetRepositoryByIDFn != nil {
 		return m.GetRepositoryByIDFn(ctx, owner, id)
@@ -1370,10 +1375,10 @@ func (m *MockGH) ListIssueCommentsIfChanged(
 }
 
 func (m *MockGH) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	if m.ListIssuesPageFn != nil {
-		return m.ListIssuesPageFn(ctx, owner, repo, state, page)
+		return m.ListIssuesPageFn(ctx, owner, repo, state, page, since)
 	}
 	return nil, false, nil
 }
@@ -1451,13 +1456,17 @@ func (m *MockGH) ListPullRequestsPage(
 	return nil, false, nil
 }
 
+func (m *MockGH) GetLatestRelease(context.Context, string, string) (*gh.RepositoryRelease, error) {
+	return nil, nil
+}
+
 func (m *MockGH) ListReleases(
 	ctx context.Context, owner, repo string, perPage int,
-) ([]*gh.RepositoryRelease, error) {
+) ([]*gh.RepositoryRelease, bool, error) {
 	if m.ListReleasesFn != nil {
 		return m.ListReleasesFn(ctx, owner, repo, perPage)
 	}
-	return nil, nil
+	return nil, false, nil
 }
 
 func (m *MockGH) ListRepositoriesByOwner(
@@ -1569,12 +1578,12 @@ type MockGH struct {
 	ListWorkflowRunsForHeadFn    func(context.Context, string, string, string) ([]*gh.WorkflowRun, error)
 	ApproveWorkflowRunFn         func(context.Context, string, string, int64) error
 	ListReposByOwnerFn           func(context.Context, string) ([]*gh.Repository, error)
-	ListReleasesFn               func(context.Context, string, string, int) ([]*gh.RepositoryRelease, error)
+	ListReleasesFn               func(context.Context, string, string, int) ([]*gh.RepositoryRelease, bool, error)
 	ListTagsFn                   func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
 	ListOpenPullRequestsFn       func(context.Context, string, string) ([]*gh.PullRequest, error)
 	NativeStackAPI               *MockGHNativeStackAPI
 	ListPullRequestsPageFn       func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error)
-	ListIssuesPageFn             func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
+	ListIssuesPageFn             func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error)
 	ListCheckRunsForRefFn        func(context.Context, string, string, string) ([]*gh.CheckRun, error)
 	GetCombinedStatusFn          func(context.Context, string, string, string) (*gh.CombinedStatus, error)
 	ListPRTimelineEventsFn       func(context.Context, string, string, int) ([]platformgithub.PullRequestTimelineEvent, error)
@@ -2066,6 +2075,7 @@ func SeedStackedPRState(
 		BaseBranch:       base,
 		HeadRepoCloneURL: cloneURL,
 		CIStatus:         ci,
+		CIObservedAt:     &now,
 		ReviewDecision:   review,
 		MergeableState:   mergeableState,
 		CreatedAt:        now,
@@ -2193,6 +2203,7 @@ func WithSeedPRCI(status, checksJSON string) SeedPROpt {
 	return func(pr *db.MergeRequest) {
 		pr.CIStatus = status
 		pr.CIChecksJSON = checksJSON
+		pr.CIObservedAt = &pr.UpdatedAt
 	}
 }
 
@@ -2247,7 +2258,9 @@ func RunMain(m *testing.M, run func() int) int {
 			return 1
 		}
 	}
-	envDir, envDirErr := os.MkdirTemp("", "kenn-forge-server-tmux-env-*")
+	// A helper rerun of this binary can end with os.Exit and skip the removal
+	// below, so it nests its directory in its parent's.
+	envDir, envDirErr := os.MkdirTemp(os.Getenv("KENN_FORGE_TMUX_ENV_DIR"), "kenn-forge-server-tmux-env-*")
 	if envDirErr == nil {
 		_ = os.Setenv("KENN_FORGE_TMUX_ENV_DIR", envDir)
 	}

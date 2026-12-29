@@ -10,19 +10,34 @@ import (
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/internal/workspace/worktreegit"
 	"go.kenn.io/kwt/worktree"
 )
 
 var (
-	ErrWorktreeDirty      = errors.New("worktree has uncommitted changes")
-	ErrWorktreeDiverged   = errors.New("worktree branch diverged from upstream")
-	ErrWorktreeNoUpstream = errors.New("worktree branch has no upstream")
-	ErrWorktreeInSync     = errors.New("worktree branch is already in sync")
+	ErrWorktreeDirty    = errors.New("worktree has uncommitted changes")
+	ErrWorktreeDiverged = errors.New("worktree branch diverged from upstream")
+	ErrWorktreeInSync   = errors.New("worktree branch is already in sync")
+	ErrWorktreeMoved    = errors.New("worktree switched branches or commits during sync; try again")
 )
 
-type branchUpstream struct {
-	remote string
-	branch string
+// worktreeCheckout is what a worktree has checked out: the full branch ref and
+// its commit.
+type worktreeCheckout struct {
+	ref    string
+	commit string
+}
+
+func readWorktreeCheckout(ctx context.Context, dir string) (worktreeCheckout, error) {
+	out, err := worktreegit.Output(ctx, dir, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+	if err != nil {
+		return worktreeCheckout{}, fmt.Errorf("read worktree checkout: %w", err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 2 {
+		return worktreeCheckout{}, fmt.Errorf("read worktree checkout: unexpected rev-parse output: %q", out)
+	}
+	return worktreeCheckout{commit: fields[0], ref: fields[1]}, nil
 }
 
 // networkedBranchGit runs a branch-sync git command that contacts the remote
@@ -42,7 +57,7 @@ func (m *Manager) branchSyncGit(
 ) networkedBranchGit {
 	if m.clones == nil || localProject {
 		return func(ctx context.Context, dir, _ string, args ...string) (string, error) {
-			cmd := workspaceGitCommand(ctx, dir, args...)
+			cmd := worktreegit.Command(ctx, dir, args...)
 			out, err := procutil.Output(ctx, cmd, "git subprocess capacity")
 			if err == nil {
 				return string(out), nil
@@ -98,7 +113,7 @@ func (m *Manager) PushWorktreeBranch(
 // upstream. It rejects dirty or diverged worktrees so the UI action cannot
 // silently merge, rebase, or overwrite local work. The upstream refresh is
 // networked and runs through the host's authenticated git runner; the merge
-// itself is local against the already-fetched tracking ref.
+// itself is local, of the commit that fetch stored.
 func (m *Manager) PullWorktreeBranch(
 	ctx context.Context,
 	workspaceID, platformName, platformHost, owner, name, dir string,
@@ -129,7 +144,7 @@ func (m *Manager) branchSyncFetchRecovery(run networkedBranchGit, ws *Workspace)
 		if len(args) == 0 || args[0] != "fetch" {
 			return run(ctx, dir, remote, args...)
 		}
-		commonDir, err := worktreeCommonGitDir(ctx, dir)
+		commonDir, err := worktreegit.CommonDir(ctx, dir)
 		if err != nil {
 			return "", err
 		}
@@ -183,10 +198,7 @@ func pushWorktreeBranch(
 	run networkedBranchGit,
 	dir string,
 ) error {
-	if err := ensureBranchSyncClean(ctx, dir); err != nil {
-		return err
-	}
-	upstream, err := currentBranchUpstream(ctx, dir)
+	start, upstream, err := startBranchSync(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -195,12 +207,20 @@ func pushWorktreeBranch(
 		return err
 	}
 	if !upstreamExists {
-		return pushBranch(ctx, run, dir, upstream)
+		now, err := readWorktreeCheckout(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if now != start {
+			return ErrWorktreeMoved
+		}
+		return pushBranch(ctx, run, dir, start.commit, upstream)
 	}
-	if err := refreshBranchUpstream(ctx, run, dir, upstream); err != nil {
+	fetched, err := fetchBranchUpstream(ctx, run, dir, upstream)
+	if err != nil {
 		return err
 	}
-	div, err := branchSyncDivergence(ctx, dir)
+	div, err := branchSyncDivergence(ctx, dir, start, fetched)
 	if err != nil {
 		return err
 	}
@@ -210,17 +230,17 @@ func pushWorktreeBranch(
 	if div.Ahead == 0 {
 		return ErrWorktreeInSync
 	}
-	return pushBranch(ctx, run, dir, upstream)
+	return pushBranch(ctx, run, dir, start.commit, upstream)
 }
 
 func remoteBranchExists(
 	ctx context.Context,
 	run networkedBranchGit,
 	dir string,
-	upstream branchUpstream,
+	upstream worktreegit.Upstream,
 ) (bool, error) {
-	ref := "refs/heads/" + upstream.branch
-	out, err := run(ctx, dir, upstream.remote, "ls-remote", "--heads", upstream.remote, ref)
+	ref := "refs/heads/" + upstream.Branch
+	out, err := run(ctx, dir, upstream.Remote, "ls-remote", "--heads", upstream.Remote, ref)
 	if err != nil {
 		return false, fmt.Errorf("check remote branch: %w", err)
 	}
@@ -234,9 +254,9 @@ func remoteBranchExists(
 	return true, nil
 }
 
-func branchUpstreamExists(ctx context.Context, dir string, upstream branchUpstream) (bool, error) {
-	ref := "refs/remotes/" + upstream.remote + "/" + upstream.branch
-	out, err := gitCombinedOutput(ctx, dir, "for-each-ref", "--format=%(refname)", ref)
+func branchUpstreamExists(ctx context.Context, dir string, upstream worktreegit.Upstream) (bool, error) {
+	ref := upstream.TrackingRef()
+	out, err := worktreegit.CombinedOutput(ctx, dir, "for-each-ref", "--format=%(refname)", ref)
 	if err != nil {
 		return false, fmt.Errorf("check branch upstream: %w", err)
 	}
@@ -246,9 +266,9 @@ func branchUpstreamExists(ctx context.Context, dir string, upstream branchUpstre
 // WorktreeBranchUpstreamMissing reports whether the current branch has a
 // named upstream configured but its local remote-tracking ref does not exist.
 func WorktreeBranchUpstreamMissing(ctx context.Context, dir string) (bool, error) {
-	upstream, err := currentBranchUpstream(ctx, dir)
+	upstream, err := worktreegit.CurrentUpstream(ctx, dir)
 	if err != nil {
-		if errors.Is(err, ErrWorktreeNoUpstream) {
+		if errors.Is(err, worktreegit.ErrNoUpstream) {
 			return false, nil
 		}
 		return false, err
@@ -257,32 +277,36 @@ func WorktreeBranchUpstreamMissing(ctx context.Context, dir string) (bool, error
 	return !exists, err
 }
 
-func pushBranch(ctx context.Context, run networkedBranchGit, dir string, upstream branchUpstream) error {
+func pushBranch(ctx context.Context, run networkedBranchGit, dir, commit string, upstream worktreegit.Upstream) error {
+	// A failed read leaves this empty, which update-ref takes as "must not exist".
+	tracked, _ := worktreegit.Output(ctx, dir, "rev-parse", "--verify", "--quiet", upstream.TrackingRef())
 	// User-triggered pushes retain mutation authentication.
-	// This command-scoped mapping lets Git update the tracking ref from the
-	// acknowledged push, even for main-only fetch configurations. No extra fetch.
-	fetchMapping := "remote." + upstream.remote + ".fetch=+refs/heads/" + upstream.branch + ":refs/remotes/" + upstream.remote + "/" + upstream.branch
 	if _, err := run(
-		tokenauth.WithMutationAuth(ctx), dir, upstream.remote,
-		"-c", fetchMapping, "push", upstream.remote, "HEAD:"+upstream.branch,
+		tokenauth.WithMutationAuth(ctx), dir, upstream.Remote,
+		"push", upstream.Remote, commit+":refs/heads/"+upstream.Branch,
 	); err != nil {
 		return fmt.Errorf("git push: %w", err)
 	}
+	// Git updates the tracking ref itself only when the saved fetch configuration
+	// covers the branch. Record the acknowledged push without another fetch. This
+	// fails when Git or a concurrent fetch already moved the ref, which is fine:
+	// the push has succeeded either way.
+	_, _ = worktreegit.Output(
+		ctx, dir, "update-ref", upstream.TrackingRef(), commit, strings.TrimSpace(string(tracked)),
+	)
 	return nil
 }
 
 func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string) error {
-	if err := ensureBranchSyncClean(ctx, dir); err != nil {
-		return err
-	}
-	upstream, err := currentBranchUpstream(ctx, dir)
+	start, upstream, err := startBranchSync(ctx, dir)
 	if err != nil {
 		return err
 	}
-	if err := refreshBranchUpstream(ctx, run, dir, upstream); err != nil {
+	fetched, err := fetchBranchUpstream(ctx, run, dir, upstream)
+	if err != nil {
 		return err
 	}
-	div, err := branchSyncDivergence(ctx, dir)
+	div, err := branchSyncDivergence(ctx, dir, start, fetched)
 	if err != nil {
 		return err
 	}
@@ -292,14 +316,33 @@ func pullWorktreeBranch(ctx context.Context, run networkedBranchGit, dir string)
 	if div.Behind == 0 {
 		return ErrWorktreeInSync
 	}
-	if _, err := gitCombinedOutput(ctx, dir, "merge", "--ff-only", "@{upstream}"); err != nil {
+	if _, err := worktreegit.CombinedOutput(ctx, dir, "merge", "--ff-only", fetched); err != nil {
 		return fmt.Errorf("git merge --ff-only upstream: %w", err)
 	}
 	return nil
 }
 
+// startBranchSync reads what the sync will act on and refuses a dirty worktree.
+// The checkout comes first and names the branch for every later step, so a
+// switch at any point is caught before the merge or push.
+func startBranchSync(ctx context.Context, dir string) (worktreeCheckout, worktreegit.Upstream, error) {
+	start, err := readWorktreeCheckout(ctx, dir)
+	if err != nil {
+		return worktreeCheckout{}, worktreegit.Upstream{}, err
+	}
+	if err := ensureBranchSyncClean(ctx, dir); err != nil {
+		return worktreeCheckout{}, worktreegit.Upstream{}, err
+	}
+	branch, ok := strings.CutPrefix(start.ref, "refs/heads/")
+	if !ok {
+		return worktreeCheckout{}, worktreegit.Upstream{}, worktreegit.ErrNoUpstream
+	}
+	upstream, err := worktreegit.UpstreamOf(ctx, dir, branch)
+	return start, upstream, err
+}
+
 func ensureBranchSyncClean(ctx context.Context, dir string) error {
-	dirty, err := dirtyFiles(ctx, dir)
+	dirty, err := dirtyFiles(ctx, dir, false)
 	if err != nil {
 		return fmt.Errorf("check worktree dirty state: %w", err)
 	}
@@ -309,57 +352,42 @@ func ensureBranchSyncClean(ctx context.Context, dir string) error {
 	return nil
 }
 
-func currentBranchUpstream(ctx context.Context, dir string) (branchUpstream, error) {
-	out, err := gitCombinedOutput(ctx, dir, "branch", "--show-current")
+// fetchBranchUpstream fetches the upstream branch and returns the commit now in
+// its tracking ref. It names that ref itself because @{upstream} depends on the
+// saved fetch configuration, which may not cover the branch.
+func fetchBranchUpstream(
+	ctx context.Context, run networkedBranchGit, dir string, upstream worktreegit.Upstream,
+) (string, error) {
+	refspec := "+refs/heads/" + upstream.Branch + ":" + upstream.TrackingRef()
+	if _, err := run(ctx, dir, upstream.Remote, "fetch", "--prune", upstream.Remote, refspec); err != nil {
+		return "", fmt.Errorf("git fetch %s %s: %w", upstream.Remote, upstream.Branch, err)
+	}
+	out, err := worktreegit.Output(ctx, dir, "rev-parse", "--verify", upstream.TrackingRef()+"^{commit}")
 	if err != nil {
-		return branchUpstream{}, fmt.Errorf("git branch --show-current: %w", err)
+		return "", fmt.Errorf("read fetched branch %s: %w", upstream.TrackingRef(), err)
 	}
-	branch := strings.TrimSpace(out)
-	if branch == "" {
-		return branchUpstream{}, ErrWorktreeNoUpstream
-	}
-
-	remote, err := gitCombinedOutput(ctx, dir, "config", "--get", "branch."+branch+".remote")
-	if err != nil {
-		return branchUpstream{}, fmt.Errorf("%w: branch %s", ErrWorktreeNoUpstream, branch)
-	}
-	mergeRef, err := gitCombinedOutput(ctx, dir, "config", "--get", "branch."+branch+".merge")
-	if err != nil {
-		return branchUpstream{}, fmt.Errorf("%w: branch %s", ErrWorktreeNoUpstream, branch)
-	}
-	upstream := branchUpstream{
-		remote: strings.TrimSpace(remote),
-		branch: strings.TrimPrefix(strings.TrimSpace(mergeRef), "refs/heads/"),
-	}
-	if upstream.remote == "" || upstream.branch == "" {
-		return branchUpstream{}, fmt.Errorf("%w: branch %s", ErrWorktreeNoUpstream, branch)
-	}
-	if upstream.remote == "." {
-		return branchUpstream{}, fmt.Errorf(
-			"%w: branch %s tracks unsupported remote %s",
-			ErrWorktreeNoUpstream, branch, upstream.remote,
-		)
-	}
-	return upstream, nil
+	return strings.TrimSpace(string(out)), nil
 }
 
-func refreshBranchUpstream(
-	ctx context.Context, run networkedBranchGit, dir string, upstream branchUpstream,
-) error {
-	refspec := "+refs/heads/" + upstream.branch + ":refs/remotes/" + upstream.remote + "/" + upstream.branch
-	if _, err := run(ctx, dir, upstream.remote, "fetch", "--prune", upstream.remote, refspec); err != nil {
-		return fmt.Errorf("git fetch %s %s: %w", upstream.remote, upstream.branch, err)
-	}
-	return nil
-}
-
-func branchSyncDivergence(ctx context.Context, dir string) (Divergence, error) {
-	div, ok, err := WorktreeDivergence(ctx, dir)
+// branchSyncDivergence compares the worktree with the fetched commit, then
+// checks that the worktree still has the starting checkout. A concurrent pull
+// that already brought the same branch level is in sync, not a moved worktree.
+func branchSyncDivergence(
+	ctx context.Context, dir string, start worktreeCheckout, fetched string,
+) (worktreegit.Divergence, error) {
+	div, ok, err := worktreegit.DivergenceFrom(ctx, dir, fetched)
 	if err != nil {
-		return Divergence{}, err
+		return worktreegit.Divergence{}, err
 	}
 	if !ok {
-		return Divergence{}, ErrWorktreeNoUpstream
+		return worktreegit.Divergence{}, worktreegit.ErrNoUpstream
+	}
+	now, err := readWorktreeCheckout(ctx, dir)
+	if err != nil {
+		return worktreegit.Divergence{}, err
+	}
+	if now.ref != start.ref || (now.commit != start.commit && div != worktreegit.Divergence{}) {
+		return worktreegit.Divergence{}, ErrWorktreeMoved
 	}
 	return div, nil
 }

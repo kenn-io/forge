@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Triage issues"
+description: "Use Kenn Forge to find the issue that needs attention now."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-08T11:43:48Z" }
+---
+
 # Triage issues
 
 Use Kenn Forge to find the issue that needs attention now. Recent activity

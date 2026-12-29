@@ -192,6 +192,30 @@ func TestGitHubProviderPreservesRepositoryAwareNotificationRouting(t *testing.T)
 	assert.Empty(fallback.calls)
 }
 
+func TestGitHubProviderRoutesRepositoryByIDWithOnlyRepoCredential(t *testing.T) {
+	t.Parallel()
+
+	client := &mockClient{getRepositoryByIDFn: func(_ context.Context, _ string, id int64) (*gh.Repository, error) {
+		return &gh.Repository{ID: &id, Name: new("renamed")}, nil
+	}}
+	router, err := NewHostRouter("github.com", &Route{
+		Key:    RouteKey{Host: "github.com", Owner: "acme", Name: "widget"},
+		Client: client,
+	})
+	require.NoError(t, err)
+	routed, err := NewRoutedClient(router)
+	require.NoError(t, err)
+	provider := newTestGitHubProvider(t, "github.com", routed)
+
+	repo, err := provider.GetRepository(t.Context(), platform.RepoRef{
+		Platform: platform.KindGitHub, Host: "github.com",
+		Owner: "acme", Name: "widget", Key: platform.RepositoryIDKey(42),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, platform.RepositoryIDKey(42), repo.Ref.Key)
+	assert.Equal(t, "renamed", repo.Ref.Name)
+}
+
 func TestGitHubProviderRoutesMarkdownImagesByRepositoryCredential(t *testing.T) {
 	t.Parallel()
 

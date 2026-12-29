@@ -69,6 +69,7 @@ type Syncer struct {
 	reposMu                  sync.Mutex
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
+	archivedItems            sync.Map // repository ID -> archivedItems until unarchived
 	mergedActorUnnamed       sync.Map // merge request row ID -> struct{}
 	interval                 time.Duration
 	watchInterval            time.Duration
@@ -93,6 +94,7 @@ type Syncer struct {
 	airplaneMode             atomic.Bool
 	parallelism              atomic.Int32
 	runMu                    sync.Mutex
+	syncTicker               *time.Ticker // guarded by runMu
 	running                  atomic.Bool
 	exclusiveRun             bool // guarded by runMu
 	fullGeneration           uint64
@@ -128,6 +130,7 @@ type Syncer struct {
 	onMRSynced       func(owner, name string, mr *db.MergeRequest)
 	onRelayRefresh   func(context.Context, int64, string, int)
 	onSyncCompleted  func(results []RepoSyncResult)
+	onInitialMRList  func()
 	onRepoSynced     func(results []RepoSyncResult)
 	onSyncFailed     func(source, reason string)
 	syncFailures     map[syncFailureKey]bool // guarded by the run slot
@@ -157,8 +160,9 @@ type Syncer struct {
 	// credential until mergeQueueReadRecheck passes.
 	mergeQueueReadDenied sync.Map
 	// mergeQueueBulkChecked records, per repository and pull request, when
-	// bulk hydration last tried to read its queue state, so a read that
-	// keeps failing waits out mergeQueueBulkRecheck like a successful one.
+	// and for which base branch bulk hydration last tried to read its queue
+	// state, so a read that keeps failing waits out mergeQueueBulkRecheck
+	// like a successful one.
 	mergeQueueBulkChecked sync.Map
 	onStatusChange        func(status *SyncStatus)
 	// onNotificationSyncComplete fires after each notification sync run
@@ -188,9 +192,9 @@ type Syncer struct {
 	// instead of being skipped by a silent 304. Keyed by
 	// "host/owner/name". Cleared on the next successful sync.
 	failedRepos sync.Map
-	// nativeStackResults transfers per-repository preview confirmation from the
-	// index sync to the ordered completion hook without persisting run state.
-	nativeStackResults sync.Map // map[string]*GitHubNativeStackSyncResult
+	// firstReads holds the ID of each repository in its first sync, which reads
+	// the details of all its pull requests together.
+	firstReads sync.Map
 	// nativeStackConfirmations pairs the in-memory PR-list ETag lifecycle with
 	// the last native stack set confirmed from that exact representation.
 	nativeStackConfirmations sync.Map // map[string][]int
@@ -474,7 +478,10 @@ func (s *Syncer) Start(ctx context.Context) {
 			close(archiveReady)
 			s.WakeArchive()
 		}
+		s.runMu.Lock()
 		ticker := time.NewTicker(s.interval)
+		s.syncTicker = ticker
+		s.runMu.Unlock()
 		defer ticker.Stop()
 		for {
 			select {

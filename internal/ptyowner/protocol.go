@@ -35,12 +35,13 @@ func (r Request) geometry() ptysize.Geometry {
 }
 
 type Response struct {
-	Type     string `json:"type"`
-	OK       bool   `json:"ok,omitempty"`
-	Error    string `json:"error,omitempty"`
-	ExitCode *int   `json:"exit_code,omitempty"`
-	Output   []byte `json:"output,omitempty"`
-	Title    string `json:"title,omitempty"`
+	Type         string  `json:"type"`
+	OK           bool    `json:"ok,omitempty"`
+	Error        string  `json:"error,omitempty"`
+	ExitCode     *int    `json:"exit_code,omitempty"`
+	Output       []byte  `json:"output,omitempty"`
+	OutputOffset *uint64 `json:"output_offset,omitempty"`
+	Title        string  `json:"title,omitempty"`
 }
 
 type Status struct {

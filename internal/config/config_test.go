@@ -2326,6 +2326,69 @@ name = "https://gitlab.com/group/project/-/merge_requests/1"
 	assert.Equal("project", cfg.Repos[0].Name)
 }
 
+func TestLoadGitLabPipelinesURL(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/group/project-owner/widgets/-/pipelines"
+`))
+	require.NoError(t, err)
+	require.Len(t, cfg.Repos, 1)
+	assert.Equal(t, "group/project-owner", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
+}
+
+func TestLoadGitLabOwnerConfiguredPort(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+platform_host = "gitlab.example.com:8443"
+owner = "gitlab.example.com/group/widget"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "gitlab.example.com:8443", cfg.Repos[0].PlatformHost)
+	assert.Equal(t, "group", cfg.Repos[0].Owner)
+	assert.Equal(t, "widget", cfg.Repos[0].Name)
+}
+
+func TestLoadGitLabOwnerInvalidPort(t *testing.T) {
+	_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "gitlab.example.com:99999/group/project"
+name = "widget"
+`))
+	require.ErrorContains(t, err, "99999")
+}
+
+func TestLoadGitLabDottedGroupRoundTrip(t *testing.T) {
+	const hosted = `platform_host = "gitlab.example.com"
+`
+	for _, tc := range []struct{ fields, owner string }{
+		{hosted + `repo_path = "demo.v2/sub/team/widget"`, "demo.v2/sub/team"},
+		{hosted + `repo_path = "demo.v2/sub/widget"`, "demo.v2/sub"},
+		{hosted + `owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+		{`owner = "demo.v2/sub"
+name = "widget"`, "demo.v2/sub"},
+		{`owner = "demo.v2/sub/team"
+name = "widget"`, "demo.v2/sub/team"},
+		{hosted + `owner = "gitlab.example.com:443/group/widget"`, "group"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			cfg, saved := roundTripConfigString(t, `
+[[repos]]
+platform = "gitlab"
+`+tc.fields)
+			for _, c := range []*Config{cfg, saved} {
+				assert.Equal(t, tc.owner, c.Repos[0].Owner)
+				assert.Equal(t, "widget", c.Repos[0].Name)
+			}
+		})
+	}
+}
+
 func TestLoadPreservesExplicitGitLabOwnerNameCase(t *testing.T) {
 	assert := assert.New(t)
 	path := writeConfig(t, `
@@ -2439,6 +2502,42 @@ name = "https://gitlab.com/acme"
 	_, err := Load(path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "incomplete GitLab reference")
+}
+
+func TestLoadRejectsGitLabGroupPage(t *testing.T) {
+	for _, tc := range []struct{ fields, page string }{
+		{`owner = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/-/epics"`, "groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/Groups/acme/-/epics"`, "Groups/acme"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme/team/-/issues"`, "groups/acme/team"},
+		{`owner = "ignored"
+name = "https://gitlab.com/groups/acme"`, "groups/acme"},
+		{`repo_path = "groups/acme/-/epics"`, "groups/acme"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			_, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+`+tc.fields))
+			require.ErrorContains(t, err, `GitLab group page "`+tc.page)
+			assert.ErrorContains(t, err, "is not a project")
+		})
+	}
+}
+
+func TestLoadAcceptsGitLabSubgroupNamedGroups(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+[[repos]]
+platform = "gitlab"
+owner = "ignored"
+name = "https://gitlab.com/acme/groups/widgets"
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "acme/groups", cfg.Repos[0].Owner)
+	assert.Equal(t, "widgets", cfg.Repos[0].Name)
 }
 
 func TestRepoPlatformHostOrDefault(t *testing.T) {
@@ -2952,6 +3051,122 @@ prefer_github_native_stacks = false
 	assert.False(cfg2.PullRequests.GitHubNativeStacksEnabled())
 }
 
+func TestPinnedFiltersConfigRoundTrip(t *testing.T) {
+	path := writeConfig(t, `
+[[repos]]
+owner = "acme"
+name = "widget"
+
+[[pinned_filters]]
+query = "  @acme  "
+
+[[pinned_filters]]
+query = "!@dependabot[bot]"
+label = "  No bots  "
+
+[[pinned_filters]]
+query = '"needs review"'
+
+[[pinned_filters]]
+query = "it's"
+`)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	want := []PinnedFilter{
+		{Query: "@acme"},
+		{Query: "!@dependabot[bot]", Label: "No bots"},
+		{Query: `"needs review"`},
+		{Query: "it's"},
+	}
+	assert.Equal(t, want, cfg.PinnedFilters)
+
+	savePath := filepath.Join(t.TempDir(), "saved.toml")
+	require.NoError(t, cfg.Save(savePath))
+	reloaded, err := Load(savePath)
+	require.NoError(t, err)
+	assert.Equal(t, want, reloaded.PinnedFilters)
+}
+
+func TestPinnedFiltersValidation(t *testing.T) {
+	const base = `
+[[repos]]
+owner = "acme"
+name = "widget"
+`
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "blank query",
+			body: `
+[[pinned_filters]]
+query = "   "
+label = "Blank"
+`,
+			wantErr: "query is required",
+		},
+		{
+			name: "case-insensitive duplicate query",
+			body: `
+[[pinned_filters]]
+query = "@acme"
+
+[[pinned_filters]]
+query = "@ACME"
+`,
+			wantErr: "duplicate pinned filter query",
+		},
+		{
+			name: "trailing NOT negation",
+			body: `
+[[pinned_filters]]
+query = "fix NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing NOT after unicode whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\u00a0" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing NOT after BOM whitespace",
+			body: `
+[[pinned_filters]]
+query = "fix` + "\ufeff" + `NOT"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "trailing bang negation",
+			body: `
+[[pinned_filters]]
+query = "fix !"
+`,
+			wantErr: "incomplete negation",
+		},
+		{
+			name: "unclosed quote",
+			body: `
+[[pinned_filters]]
+query = '"needs review'
+`,
+			wantErr: "unclosed quote",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, base+tc.body))
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestGitHubNativeStacksDefaultOn(t *testing.T) {
 	path := writeConfig(t, `
 [[repos]]
@@ -3421,7 +3636,7 @@ repo_path = "acme/other"
 }
 
 func TestSyncBudgetPerHour(t *testing.T) {
-	t.Run("default is 500 when not set", func(t *testing.T) {
+	t.Run("default depends on the provider when not set", func(t *testing.T) {
 		path := writeConfig(t, `
 [[repos]]
 owner = "a"
@@ -3429,11 +3644,8 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 500, cfg.BudgetPerHour())
-	})
-
-	t.Run("unset value on a config built without Load resolves to the default", func(t *testing.T) {
-		assert.Equal(t, 500, (&Config{}).BudgetPerHour())
+		assert.Equal(t, 2500, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 500, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
 	t.Run("rejects value below 50", func(t *testing.T) {
@@ -3469,13 +3681,14 @@ name = "b"
 `)
 		cfg, err := Load(path)
 		require.NoError(t, err)
-		assert.Equal(t, 1000, cfg.BudgetPerHour())
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitHub))
+		assert.Equal(t, 1000, cfg.BudgetPerHour(platformpkg.KindGitLab))
 	})
 
-	t.Run("round-trips through Save", func(t *testing.T) {
+	t.Run("a limit equal to a default survives Save", func(t *testing.T) {
 		require := require.New(t)
 		path := writeConfig(t, `
-sync_budget_per_hour = 750
+sync_budget_per_hour = 500
 [[repos]]
 owner = "a"
 name = "b"
@@ -3488,7 +3701,7 @@ name = "b"
 
 		cfg2, err := Load(savePath)
 		require.NoError(err)
-		assert.Equal(t, 750, cfg2.BudgetPerHour())
+		assert.Equal(t, 500, cfg2.BudgetPerHour(platformpkg.KindGitHub))
 	})
 }
 
@@ -3992,9 +4205,10 @@ func TestSaveRoundTripsFleet(t *testing.T) {
 		Activity:       Activity{ViewMode: "threaded", TimeRange: "7d"},
 		API:            API{RequireAuth: true},
 		Fleet: Fleet{
-			Enabled: true,
-			Role:    FleetRoleSpoke,
-			BaseURL: "https://spoke.test:8443",
+			Enabled:            true,
+			ReportHostCapacity: true,
+			Role:               FleetRoleSpoke,
+			BaseURL:            "https://spoke.test:8443",
 			Hub: &FleetHub{
 				NodeID:  "0123456789abcdef0123456789abcdef",
 				Name:    "Studio",
@@ -4009,6 +4223,7 @@ func TestSaveRoundTripsFleet(t *testing.T) {
 	reloaded, err := Load(path)
 	require.NoError(t, err)
 	assert.True(reloaded.Fleet.Enabled)
+	assert.True(reloaded.Fleet.ReportHostCapacity)
 	assert.Equal(FleetRoleSpoke, reloaded.Fleet.RoleOrDefault())
 	assert.Equal("https://spoke.test:8443", reloaded.Fleet.BaseURL)
 	assert.Equal(cfg.Fleet.Hub, reloaded.Fleet.Hub)
@@ -5150,8 +5365,33 @@ outbound_disabled = true
 	assert.True(t, loaded.Fleet.Members[0].OutboundDisabled)
 }
 
-func TestBitbucketCloneURLConfiguration(t *testing.T) {
+func TestBitbucketIncompleteRepositoryURL(t *testing.T) {
+	for _, tc := range []struct{ path, missing string }{
+		{"/projects/DEMO/repos/", "repository slug"},
+		{"/users/alex/repos/", "repository slug"},
+		{"/projects//repos/widgets", "project key"},
+		{"/users//repos/widgets", "username"},
+		{"/projects/DEMO/repos//browse", "repository slug"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			remote := "https://code.example.com" + tc.path
+			repo := Repo{Platform: "bitbucket", Name: remote}
+			err := repo.normalize("")
+			require.ErrorContains(t, err, "Bitbucket")
+			require.ErrorContains(t, err, remote)
+			require.ErrorContains(t, err, tc.missing)
+		})
+	}
+}
+
+func TestBitbucketRepositoryURLConfiguration(t *testing.T) {
 	for _, tc := range []struct{ name, provider, remote, owner, repo string }{
+		{"browse", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse", "DEMO", "widgets"},
+		{"file", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets/browse/src/main.go?at=main", "DEMO", "widgets"},
+		{"repository", "bitbucket", "https://code.example.com/projects/DEMO/repos/widgets", "DEMO", "widgets"},
+		{"personal file", "bitbucket", "https://code.example.com/users/alex/repos/widgets/browse/main.go", "~alex", "widgets"},
+		{"cloud with default port", "bitbucket", "https://bitbucket.org:443/projects/demo/repos/widgets", "projects", "demo"},
+		{"cloud workspace named projects", "bitbucket", "https://bitbucket.org/projects/demo/repos/widgets", "projects", "demo"},
 		{"data center", "bitbucket", "https://code.example.test:8443/scm/PROJECT/widgets.git", "PROJECT", "widgets"},
 		{"cloud workspace named scm", "bitbucket", "https://bitbucket.org/scm/widgets.git", "scm", "widgets"},
 		{"gitlab group named scm", "gitlab", "https://code.example.test/scm/PROJECT/widgets.git", "scm/PROJECT", "widgets"},

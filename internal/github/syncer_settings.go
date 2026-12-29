@@ -131,13 +131,16 @@ func (s *Syncer) SetOnSyncCompleted(
 	s.onSyncCompleted = fn
 }
 
-// SetOnRepoSynced registers a callback invoked as soon as each repository
-// in a RunOnce pass finishes syncing, with a one-element slice holding that
-// repository's result. It runs on its own goroutine under the stack projection
-// lock, so invocations are serialized with each other and with preference
-// reconciliation, and it does not wait for the pass's detail and comment
-// drains. The pass joins every invocation before it publishes its terminal
-// status. Call SetOnRepoSynced before Start/RunOnce.
+// SetOnInitialMRList registers a refresh after the first list is saved while cloning.
+func (s *Syncer) SetOnInitialMRList(fn func()) {
+	s.onInitialMRList = fn
+}
+
+// SetOnRepoSynced registers a callback for each completed repository, including
+// those added during a pass. It receives a one-element slice. The stack projection
+// lock serializes callbacks and preference changes. RunOnce waits for its own
+// callbacks before publishing terminal status. Added repositories run theirs
+// independently. Call SetOnRepoSynced before Start/RunOnce.
 func (s *Syncer) SetOnRepoSynced(fn func(results []RepoSyncResult)) {
 	s.onRepoSynced = fn
 }

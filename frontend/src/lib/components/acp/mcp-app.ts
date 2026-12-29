@@ -1,5 +1,4 @@
 import { Effect, Exit, Fiber, Option, Schema } from "effect";
-import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
 import type { AppRuntime } from "../../app/runtime.js";
 import { InvalidExternalPayload, TransientTransportError } from "../../api/effect-errors.js";
 import { executeGeneratedRequest } from "../../api/generated-api.js";
@@ -88,6 +87,10 @@ const bridgeApp = Effect.fn("McpApp.bridge")(function* (
   requestLink: (url: string) => void,
 ) {
   const scope = yield* Effect.scope;
+  const { AppBridge, PostMessageTransport } = yield* sdkCall(
+    "load MCP App SDK",
+    () => import("@modelcontextprotocol/ext-apps/app-bridge"),
+  );
   const bridge = yield* Effect.acquireRelease(
     Effect.sync(
       () =>
@@ -149,6 +152,11 @@ const bridgeApp = Effect.fn("McpApp.bridge")(function* (
     return {};
   };
   bridge.onsizechange = ({ height }) => update("Ready", Math.max(120, Math.min(height ?? 320, 900)));
+  bridge.fallbackNotificationHandler = async (notification) => {
+    if (notification.method === "kenn-forge/widget-interaction") {
+      frame.dispatchEvent(new CustomEvent("widget-interaction", { bubbles: true }));
+    }
+  };
   bridge.onsandboxready = () => {
     void run(
       sdkCall("load app sandbox", () =>

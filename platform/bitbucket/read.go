@@ -1,6 +1,7 @@
 package bitbucket
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -311,6 +312,7 @@ func (c *Client) MergeRequestAuthoredBy(mr platform.MergeRequest, viewer string)
 	return viewer == mr.Author
 }
 
+// ListTags returns up to the newest three tags for the repo overview.
 func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform.Tag, error) {
 	target, err := repoURL(ref)
 	if err != nil {
@@ -321,16 +323,14 @@ func (c *Client) ListTags(ctx context.Context, ref platform.RepoRef) ([]platform
 		Target commit `json:"target"`
 		Links  links  `json:"links"`
 	}
-	first, err := request[page[tag]](ctx, c, http.MethodGet, target+"/refs/tags?pagelen=100", nil)
+	// The default order is by name, which puts v10 before v9. target.date is the
+	// date of the tagged commit, not of the tag.
+	tags, err := request[page[tag]](ctx, c, http.MethodGet, target+"/refs/tags?sort=-target.date&pagelen=3", nil)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := collect(ctx, c, first)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]platform.Tag, 0, len(rows))
-	for _, row := range rows {
+	result := make([]platform.Tag, 0, len(tags.Values))
+	for _, row := range tags.Values {
 		result = append(result, platform.Tag{Repo: ref, PlatformExternalID: row.Name, Name: row.Name, SHA: row.Target.Hash, URL: row.Links.HTML.Href})
 	}
 	return result, nil
@@ -363,7 +363,7 @@ func (c *Client) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha str
 	}
 	result := make([]platform.CICheck, 0, len(rows))
 	for _, row := range rows {
-		check := platform.CICheck{Repo: ref, PlatformExternalID: row.Key, Name: row.Name, URL: row.URL, Status: "queued", App: "Bitbucket", StartedAt: new(row.Created.UTC())}
+		check := platform.CICheck{Repo: ref, PlatformExternalID: row.Key, Name: cmp.Or(row.Name, row.Key), URL: row.URL, Status: "queued", App: "Bitbucket", StartedAt: new(row.Created.UTC())}
 		switch row.State {
 		case "INPROGRESS":
 			check.Status = "in_progress"

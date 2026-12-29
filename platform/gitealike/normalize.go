@@ -1,7 +1,7 @@
 package gitealike
 
 import (
-	"encoding/json/v2"
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -39,6 +39,8 @@ func NormalizeRepository(
 	return platform.Repository{
 		Ref:         ref,
 		Description: repo.Description,
+		Fork:        repo.Fork,
+		Empty:       repo.Empty,
 		Private:     new(repo.Private),
 		Archived:    repo.Archived,
 		Features: platform.RepositoryFeatures{
@@ -102,6 +104,7 @@ func NormalizePullRequest(repo platform.RepoRef, pr PullRequestDTO) platform.Mer
 		LastActivityAt:     pr.Updated.UTC(),
 		MergedAt:           timePtrUTC(pr.MergedAt),
 		MergedBy:           pr.MergedBy.UserName,
+		MergeCommitSHA:     pr.MergeCommitSHA,
 		ClosedAt:           timePtrUTC(pr.Closed),
 		Labels:             NormalizeLabels(repo, pr.Labels),
 		Assignees:          userDTONames(pr.Assignees),
@@ -266,6 +269,19 @@ func NormalizeMergeRequestEvents(
 		})
 	}
 	for _, review := range reviews {
+		// The reviews endpoint also lists review requests and unsent drafts.
+		if review.State == "REQUEST_REVIEW" || review.State == "PENDING" {
+			continue
+		}
+		summary := review.State
+		switch {
+		case review.Dismissed:
+			summary = "DISMISSED"
+		case review.State == "REQUEST_CHANGES":
+			summary = "CHANGES_REQUESTED"
+		case review.State == "COMMENT":
+			summary = "COMMENTED"
+		}
 		externalID := strconv.FormatInt(review.ID, 10)
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
@@ -274,20 +290,27 @@ func NormalizeMergeRequestEvents(
 			MergeRequestNumber: number,
 			EventType:          "review",
 			Author:             review.User.UserName,
-			Summary:            review.State,
+			Summary:            summary,
 			Body:               review.Body,
 			CreatedAt:          review.Submitted.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "review", externalID),
 		})
 	}
 	for _, commit := range commits {
+		metadataJSON := ""
+		if commit.AuthorLogin != "" {
+			// The server does not say whether the account belongs to a bot.
+			metadataJSON = `{"actor_account_type":"unknown"}`
+		}
 		events = append(events, platform.MergeRequestEvent{
 			Repo:               repo,
 			PlatformExternalID: commit.SHA,
 			MergeRequestNumber: number,
 			EventType:          "commit",
-			Author:             commit.AuthorName,
-			Summary:            commit.Message,
+			Author:             cmp.Or(commit.AuthorLogin, commit.AuthorName),
+			Summary:            commit.SHA,
+			Body:               commit.Message,
+			MetadataJSON:       metadataJSON,
 			CreatedAt:          commit.Created.UTC(),
 			DedupeKey:          NoteDedupeKey(kind, repo.Host, repo.RepoPath, "mr", number, "commit", commit.SHA),
 		})
@@ -355,7 +378,7 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 		if err != nil || (repo.Host != "" && !strings.EqualFold(parsedSourceURL.Host, repo.Host)) {
 			return "", "", "", false
 		}
-		metadata, _ := json.Marshal(crossReferenceMetadata{
+		metadata := platform.EventMetadataJSON(crossReferenceMetadata{
 			SourceType:        "PullRequest",
 			SourceOwner:       ref.Owner,
 			SourceRepo:        ref.Repo,
@@ -365,7 +388,7 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 			IsCrossRepository: path.Join(ref.Owner, ref.Repo) != repo.RepoPath,
 			WillCloseTarget:   strings.EqualFold(strings.TrimSpace(item.RefAction), "closes"),
 		})
-		return "cross_referenced", fmt.Sprintf("Referenced from %s/%s#%d", ref.Owner, ref.Repo, ref.Number), string(metadata), true
+		return "cross_referenced", fmt.Sprintf("Referenced from %s/%s#%d", ref.Owner, ref.Repo, ref.Number), metadata, true
 	}
 
 	eventType, ok = normalizeAssignmentEventType(item.Type)
@@ -381,11 +404,11 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 	if !isTitleChangeEvent(item.Type) {
 		return "", "", "", false
 	}
-	metadata, _ := json.Marshal(renamedTitleMetadata{
+	metadata := platform.EventMetadataJSON(renamedTitleMetadata{
 		PreviousTitle: item.PreviousTitle,
 		CurrentTitle:  item.CurrentTitle,
 	})
-	return "renamed_title", fmt.Sprintf("%q -> %q", item.PreviousTitle, item.CurrentTitle), string(metadata), true
+	return "renamed_title", fmt.Sprintf("%q -> %q", item.PreviousTitle, item.CurrentTitle), metadata, true
 }
 
 func normalizeAssignmentEventType(value string) (string, bool) {
@@ -491,6 +514,10 @@ func NormalizeStatuses(
 	statusURLs := make(map[string]struct{}, len(statuses))
 	for _, status := range statuses {
 		checkStatus, conclusion := NormalizeCommitStatus(status.State)
+		var completedAt *time.Time
+		if checkStatus == "completed" {
+			completedAt = timePtr(status.Updated)
+		}
 		if strings.TrimSpace(status.TargetURL) != "" {
 			statusURLs[casefoldKey(status.TargetURL)] = struct{}{}
 		}
@@ -504,7 +531,7 @@ func NormalizeStatuses(
 			URL:                safeLinkURL(status.TargetURL),
 			App:                "status",
 			StartedAt:          timePtr(status.Created),
-			CompletedAt:        timePtr(status.Updated),
+			CompletedAt:        completedAt,
 		})
 	}
 	for _, run := range latestActionRuns(actionRuns) {
@@ -648,7 +675,7 @@ func NormalizeCommitStatus(state string) (status string, conclusion string) {
 		return "pending", ""
 	case "success", "successful", "passed":
 		return "completed", "success"
-	case "failure", "failed", "error", "cancelled", "canceled":
+	case "failure", "failed", "error", "warning", "cancelled", "canceled":
 		return "completed", "failure"
 	case "skipped":
 		return "completed", "skipped"
@@ -719,4 +746,32 @@ func timePtr(t time.Time) *time.Time {
 	}
 	utc := t.UTC()
 	return &utc
+}
+
+// Reviews arrive oldest first. A new request clears the previous vote
+// unless the server still counts a rejection as official.
+func reviewDecision(reviews []ReviewDTO) string {
+	latest := make(map[string]ReviewDTO)
+	for _, review := range reviews {
+		switch user := review.User.UserName; review.State {
+		case "APPROVED", "REQUEST_CHANGES":
+			latest[user] = review
+		case "REQUEST_REVIEW":
+			if vote := latest[user]; !vote.Official || vote.State != "REQUEST_CHANGES" {
+				delete(latest, user)
+			}
+		}
+	}
+	decision := ""
+	for user, review := range latest {
+		switch {
+		case user == "" || review.Dismissed:
+			continue
+		case review.State == "REQUEST_CHANGES":
+			return "changes_requested"
+		case review.State == "APPROVED":
+			decision = "approved"
+		}
+	}
+	return decision
 }

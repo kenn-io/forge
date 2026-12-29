@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -303,8 +304,18 @@ async function configureKataHomeDaemons(
       } else {
         process.env.KATA_HOME = previous;
       }
+      rmSync(home, { recursive: true, force: true });
     },
   };
+}
+
+async function writeReadme(page: Page, baseURL: string, content: string) {
+  const url = `${baseURL}/api/v1/docs/folders/notes/file?path=README.md`;
+  const read = await page.request.get(url);
+  expect(read.ok()).toBe(true);
+  const { digest } = (await read.json()) as { digest: string };
+  const write = await page.request.put(url, { data: { content, base_digest: digest } });
+  expect(write.ok()).toBe(true);
 }
 
 async function openDocsEditor(page: Page, baseURL: string, route = "/docs"): Promise<Locator> {
@@ -415,11 +426,7 @@ test.describe("docs markdown editor autocomplete", () => {
     );
     const server = await startDocsServer(page, { folder: { daemon: "docs" }, freshProcess: true });
     try {
-      const writeResponse = await page.request.put(
-        `${server.info.base_url}/api/v1/docs/folders/notes/file?path=README.md`,
-        { data: { content: "[Open task](kata://issue/issue-rent)" } },
-      );
-      expect(writeResponse.ok()).toBe(true);
+      await writeReadme(page, server.info.base_url, "[Open task](kata://issue/issue-rent)");
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
 
       const popupPromise = page.waitForEvent("popup");
@@ -479,11 +486,7 @@ test.describe("docs markdown editor autocomplete", () => {
     );
     const server = await startDocsServer(page, { folder: { daemon: "docs" }, freshProcess: true });
     try {
-      const writeResponse = await page.request.put(
-        `${server.info.base_url}/api/v1/docs/folders/notes/file?path=README.md`,
-        { data: { content: "Open finances-identity/#rent" } },
-      );
-      expect(writeResponse.ok()).toBe(true);
+      await writeReadme(page, server.info.base_url, "Open finances-identity/#rent");
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
 
       const popupPromise = page.waitForEvent("popup");
@@ -516,11 +519,7 @@ test.describe("docs markdown editor autocomplete", () => {
     const kataHome = await configureKataHome(backend.url);
     const server = await startDocsServer(page, { folder: { daemon: "docs" }, freshProcess: true });
     try {
-      const writeResponse = await page.request.put(
-        `${server.info.base_url}/api/v1/docs/folders/notes/file?path=README.md`,
-        { data: { content: "Open #rent" } },
-      );
-      expect(writeResponse.ok()).toBe(true);
+      await writeReadme(page, server.info.base_url, "Open #rent");
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
 
       const popupPromise = page.waitForEvent("popup");
@@ -550,11 +549,7 @@ test.describe("docs markdown editor autocomplete", () => {
     const kataHome = await configureKataHome(backend.url);
     const server = await startDocsServer(page, { folder: { daemon: "docs" }, freshProcess: true });
     try {
-      const writeResponse = await page.request.put(
-        `${server.info.base_url}/api/v1/docs/folders/notes/file?path=README.md`,
-        { data: { content: "[Open task](kata://issue/issue-rent)" } },
-      );
-      expect(writeResponse.ok()).toBe(true);
+      await writeReadme(page, server.info.base_url, "[Open task](kata://issue/issue-rent)");
       await page.goto(`${server.info.base_url}/docs?folder=notes&doc=README.md`);
 
       const popupPromise = page.waitForEvent("popup");

@@ -16,7 +16,7 @@ import {
 } from "../components/detail/merge-policy.js";
 import { firstUnavailableGate, type OperationGate } from "../components/detail/operation-gates.js";
 import { showFlash } from "./flash.svelte.js";
-import { ProviderMutations, providerMutationFailureMessage } from "./ordered-mutations.js";
+import { ProviderMutations, providerMutationFailureMessage, asSentence } from "./ordered-mutations.js";
 import { providerMutationKey } from "./provider-key.js";
 import {
   finishPullMerge,
@@ -126,6 +126,11 @@ export function actionEligibility(
       const pr = target.item;
       if (isPullMerging(pullMergeRef(target), pr.Number)) return blocked("Merging");
       if (pr.merge_queue) return blocked("Already in the merge queue");
+      // Forge ignores another deferred merge while its own waits, workspace
+      // choice included. Provider auto-merge takes the new choice instead.
+      if (pr.deferred_merge_pending && !pr.auto_merge_enabled && shouldDeferMergeForCI(pr.CIStatus, pr.CIChecksJSON)) {
+        return blocked("Merges after CI");
+      }
       if (pr.MergeableState === "dirty") return blocked("Has conflicts");
       // Merging over failed CI is a per-PR decision made from its detail.
       if (ciStatusHasFailed(pr.CIStatus)) return blocked("CI failed");
@@ -196,22 +201,26 @@ const mutationFamily: Record<ListItemAction["type"], string> = {
 };
 
 /**
- * What a merge did: merged now, waiting for pending CI before merging, or
- * added to the base branch's merge queue. A merge can land while deleting
- * its workspace fails; the warning says why the workspace was kept.
+ * What a merge did: merged now, waiting for pending CI before merging, added
+ * to the base branch's merge queue, or nothing because an earlier request
+ * already waits for CI. A merge can land while deleting its workspace fails;
+ * the warning says why the workspace was kept.
  */
-type MergeOutcome = { kind: "merged" | "deferred" | "enqueued"; cleanupWarning?: string | undefined };
+type MergeOutcome = {
+  kind: "merged" | "deferred" | "enqueued" | "alreadyWaiting";
+  cleanupWarning?: string | undefined;
+};
 
 /**
  * Runs one action on one item through the shared provider mutation queue,
- * returning the merge outcome for merges.
+ * returning null for a skipped request and the merge outcome for merges.
  */
 function submitAction(target: ListItemTarget, action: ListItemAction) {
   let outcome: MergeOutcome | undefined;
   const commit = actionRequest(target, action, (result) => {
     outcome = result;
   });
-  if (commit === null) return Effect.succeed(outcome);
+  if (commit === null) return Effect.succeed(null);
   const { item } = target;
   return Effect.gen(function* () {
     const mutations = yield* ProviderMutations;
@@ -240,6 +249,7 @@ function submitAction(target: ListItemTarget, action: ListItemAction) {
 
 function mergeParams(pr: PullRequest, action: Extract<ListItemAction, { type: "merge" }>): MergeParams {
   const commit = defaultMergeCommit({
+    provider: pr.repo.provider,
     number: pr.Number,
     title: pr.Title,
     body: pr.Body,
@@ -300,16 +310,17 @@ function actionRequest(target: ListItemTarget, action: ListItemAction, onMerge: 
             ? client.PullRequestsService.deferMergePullOnHost(route.params, params, { signal })
             : client.PullRequestsService.deferMergePull(route.params, params, { signal }),
         ).pipe(
-          Effect.asVoid,
-          // A merge already waiting for this PR's CI is still scheduled.
+          Effect.as<MergeOutcome>({ kind: "deferred" }),
+          // A merge already waiting for this PR's CI is still scheduled, with
+          // the choices it was made with.
           Effect.catchIf(
             (failure): failure is ApiProblemError =>
               failure instanceof ApiProblemError &&
               failure.problem.code === ProblemCodes.conflict &&
               failure.problem.details?.["reason"] === "already_pending",
-            () => Effect.void,
+            () => Effect.succeed<MergeOutcome>({ kind: "alreadyWaiting" }),
           ),
-          Effect.tap(() => Effect.sync(() => onMerge({ kind: "deferred" }))),
+          Effect.flatMap((outcome) => Effect.sync(() => onMerge(outcome))),
         );
       }
       return executeGeneratedApiRequest(operation, (client, signal) =>
@@ -414,6 +425,13 @@ function mergeSummary(outcomes: readonly { target: ListItemTarget; outcome: Merg
     deferred > 0 ? `${prs(deferred)} will merge once CI passes.` : "",
     enqueued > 0 ? `Added ${prs(enqueued)} to the merge queue.` : "",
     ...outcomes.flatMap(({ target, outcome }) =>
+      outcome.kind === "alreadyWaiting"
+        ? [
+            `${listItemLabel(target)} was already set to merge after CI, so its earlier merge and workspace choices stand.`,
+          ]
+        : [],
+    ),
+    ...outcomes.flatMap(({ target, outcome }) =>
       outcome.cleanupWarning ? [`Kept the workspace for ${listItemLabel(target)}: ${outcome.cleanupWarning}.`] : [],
     ),
   ]
@@ -458,25 +476,35 @@ export function runListItemAction(
           options.afterChange?.();
           const failures = outcomes.flatMap(({ target, result }) =>
             Result.isFailure(result)
-              ? [`${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}.`]
+              ? [
+                  asSentence(
+                    `${listItemLabel(target)}: ${providerMutationFailureMessage(result.failure, "request failed")}`,
+                  ),
+                ]
               : [],
           );
-          const done = outcomes.length - failures.length;
+          const skipped = outcomes.filter(({ result }) => Result.isSuccess(result) && result.success === null).length;
+          const done = outcomes.length - failures.length - skipped;
           const merges = outcomes.flatMap(({ target, result }) =>
             Result.isSuccess(result) && result.success ? [{ target, outcome: result.success }] : [],
           );
-          const summary =
+          const updated =
             action.type === "merge"
               ? mergeSummary(merges)
-              : `${doneVerbs[action.type]} ${done} ${listTargetsNoun(targets, done)}.`;
+              : done > 0
+                ? `${doneVerbs[action.type]} ${done} ${listTargetsNoun(targets, done)}.`
+                : "";
+          const summary = skipped
+            ? `${updated} Skipped ${skipped} ${listTargetsNoun(targets, skipped)}.`.trim()
+            : updated;
           if (failures.length === 0) {
             if (action.type === "star") return;
-            const kept = merges.some(({ outcome }) => outcome.cleanupWarning);
-            showFlash(summary, { tone: kept ? "warning" : "success" });
+            const warn = merges.some(({ outcome }) => outcome.cleanupWarning || outcome.kind === "alreadyWaiting");
+            showFlash(summary, { tone: done === 0 ? "neutral" : warn ? "warning" : "success" });
             return;
           }
           showFlash(
-            `${done > 0 ? `${summary} ` : ""}Could not ${failVerbs[action.type]} ${failures.length} of ${outcomes.length} ${listTargetsNoun(targets, outcomes.length)}. ${failures.join(" ")}`,
+            `${summary ? `${summary} ` : ""}Could not ${failVerbs[action.type]} ${failures.length} of ${outcomes.length} ${listTargetsNoun(targets, outcomes.length)}. ${failures.join(" ")}`,
             { tone: done > 0 ? "warning" : "danger" },
           );
         }),

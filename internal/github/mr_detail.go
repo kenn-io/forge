@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/forge/internal/telemetry"
 
 	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
@@ -205,7 +206,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 		ciHeadSHA = fullPR.GetHead().GetSHA()
 	}
 	ciApplied, err := s.refreshCIStatusSnapshot(
-		ctx, repo, mrID, revision, number, ciRulesBranch(normalized), ciHeadSHA,
+		ctx, repo, mrID, revision, normalized,
 	)
 	calls += ciRefreshCalls
 	if err != nil {
@@ -229,7 +230,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 
 	// Determine whether CI had pending checks for scoring by
 	// reading the DB row that refreshCIStatus just wrote. Use
-	// ciHasPending (checks individual statuses) rather than the
+	// cistate.HasPending (checks individual statuses) rather than the
 	// aggregate CIStatus, which becomes "failure" when any check
 	// fails even if others are still running.
 	pending := false
@@ -237,7 +238,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 		ctx, repoID, number,
 	)
 	if freshErr == nil && freshMR != nil {
-		pending = ciHasPending(freshMR.CIChecksJSON)
+		pending = cistate.HasPending(freshMR.CIChecksJSON)
 	}
 
 	detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(
@@ -372,10 +373,10 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 	}
 	pending := existing.CIHadPending
-	if (existing.CIHadPending || ciHasWorkflowRunEntry(existing.CIChecksJSON)) && existing.PlatformHeadSHA != "" {
+	if (existing.CIHadPending || cistate.RulesUnread(existing) || cistate.HasWorkflowRun(existing.CIChecksJSON)) &&
+		existing.PlatformHeadSHA != "" {
 		ciApplied, err := s.refreshCIStatusSnapshot(
-			ctx, repo, existing.ID, existing.SnapshotRevision,
-			number, ciRulesBranch(existing), existing.PlatformHeadSHA,
+			ctx, repo, existing.ID, existing.SnapshotRevision, existing,
 		)
 		calls += ciRefreshCalls
 		if err != nil {
@@ -386,7 +387,7 @@ func (s *Syncer) markUnchangedMRDetailFetched(
 		}
 		fresh, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 		if err == nil && fresh != nil {
-			pending = ciHasPending(fresh.CIChecksJSON)
+			pending = cistate.HasPending(fresh.CIChecksJSON)
 		}
 	}
 	if timelineErr != nil {
@@ -421,12 +422,8 @@ func (s *Syncer) fetchProviderMRDetail(
 	number int,
 ) (int, error) {
 	calls := 0
-	mrReader, err := s.mergeRequestReaderFor(repo)
-	if err != nil {
-		return calls, fmt.Errorf("resolve merge request reader for %s/%s: %w", repo.Owner, repo.Name, err)
-	}
 	requestedAt := s.nowUTC()
-	mr, err := mrReader.GetMergeRequest(ctx, platformRepoRef(repo), number)
+	mr, loadEvents, err := getProviderMRWithEvents(ctx, reader, platformRepoRef(repo), number)
 	calls++
 	if err != nil {
 		return calls, fmt.Errorf(
@@ -446,6 +443,10 @@ func (s *Syncer) fetchProviderMRDetail(
 		)
 	}
 	preserveMergeableStateIfOmitted(normalized, existing)
+	if existing != nil && mr.ReviewDecisionUnknown && normalized.State != db.MergeRequestStateOpen {
+		normalized.ReviewDecision = existing.ReviewDecision
+		normalized.ReviewDecisionObservedAt = existing.ReviewDecisionObservedAt
+	}
 	// The detail response carries at most a pipeline-only CI status without
 	// checks. Keep the stored CI state until the CI-check fetch below
 	// replaces it, so a failed or unsupported fetch does not overwrite it.
@@ -477,7 +478,7 @@ func (s *Syncer) fetchProviderMRDetail(
 	}
 
 	detailCalls, pending, err := s.syncProviderMRDetailExtras(
-		ctx, reader, repo, mrID, number, revision, normalized.PlatformHeadSHA,
+		ctx, loadEvents, repo, mrID, number, revision, normalized.PlatformHeadSHA,
 		livenessHead,
 	)
 	calls += detailCalls
@@ -516,9 +517,27 @@ func (s *Syncer) fetchProviderMRDetail(
 	return calls, nil
 }
 
+func getProviderMRWithEvents(
+	ctx context.Context, reader platform.MergeRequestReader, ref platform.RepoRef, number int,
+) (platform.MergeRequest, platform.MergeRequestEventLoader, error) {
+	if combined, ok := reader.(interface {
+		GetMergeRequestWithEvents(context.Context, platform.RepoRef, int) (platform.MergeRequest, platform.MergeRequestEventLoader, error)
+	}); ok {
+		return combined.GetMergeRequestWithEvents(ctx, ref, number)
+	}
+	mr, err := reader.GetMergeRequest(ctx, ref, number)
+	return mr, func(ctx context.Context) ([]platform.MergeRequestEvent, []string, error) {
+		if reviewerReader, ok := reader.(platform.MergeRequestReviewerEventReader); ok {
+			return reviewerReader.ListMergeRequestEventsWithReviewers(ctx, ref, number)
+		}
+		events, err := reader.ListMergeRequestEvents(ctx, ref, number)
+		return events, nil, err
+	}, err
+}
+
 func (s *Syncer) syncProviderMRDetailExtras(
 	ctx context.Context,
-	reader platform.MergeRequestReader,
+	loadEvents platform.MergeRequestEventLoader,
 	repo RepoRef,
 	mrID int64,
 	number int,
@@ -527,7 +546,7 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	livenessHeadSHA string,
 ) (int, bool, error) {
 	calls := 0
-	events, err := reader.ListMergeRequestEvents(ctx, platformRepoRef(repo), number)
+	events, requestedReviewers, err := loadEvents(ctx)
 	calls++
 	if err != nil && !errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, false, fmt.Errorf("list MR events for #%d: %w", number, err)
@@ -570,6 +589,12 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		if commitErr != nil {
 			return calls, false, fmt.Errorf("replace provider MR events for #%d: %w", number, commitErr)
 		}
+		if applied && requestedReviewers != nil {
+			applied, err = s.db.UpdateMergeRequestReviewersSnapshot(ctx, mrID, expectedRevision, requestedReviewers)
+			if err != nil {
+				return calls, false, fmt.Errorf("store requested reviewers for MR #%d: %w", number, err)
+			}
+		}
 		if !applied {
 			return calls, false, errParentSnapshotAdvanced
 		}
@@ -593,7 +618,7 @@ func (s *Syncer) syncProviderMRDetailExtras(
 		return calls, false, fmt.Errorf("resolve CI reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	ciRequestedAt := s.nowUTC()
-	checks, err := ciReader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
+	checks, err := listMergeRequestCIChecks(ctx, ciReader, repo, number, headSHA)
 	calls++
 	if errors.Is(err, platform.ErrUnsupportedCapability) {
 		return calls, pending, nil
@@ -606,19 +631,20 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	if dbChecks == nil {
 		dbChecks = []db.CICheck{}
 	}
-	ciJSON, _ := json.Marshal(dbChecks)
-	ciStatus := deriveCIStatusFromChecks(dbChecks)
-	ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
-		ctx, mrID, expectedRevision, ciStatus, string(ciJSON),
-		&ciRequestedAt,
-	)
+	ciJSON, err := json.Marshal(dbChecks)
+	if err != nil {
+		return calls, false, fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+	}
+	ci, ciApplied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, expectedRevision, s.applyCI(cistate.Read{
+		Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: ciRequestedAt, Full: true,
+	}))
 	if err != nil {
 		return calls, false, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
 	if !ciApplied {
 		return calls, false, errParentSnapshotAdvanced
 	}
-	pending = ciHasPending(string(ciJSON))
+	pending = cistate.HasPending(ci.ChecksJSON)
 	return calls, pending, nil
 }
 

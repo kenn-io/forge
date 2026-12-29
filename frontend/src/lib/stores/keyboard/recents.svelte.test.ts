@@ -67,6 +67,25 @@ describe("recents", () => {
     expect(items.map((item) => (item.ref as { number: number }).number)).toEqual([1, 2]);
   });
 
+  it("reads only the newest path for a renamed repository before refresh", () => {
+    const original = { ...ref(1), repositoryKey: { kind: "id", id: 12 } };
+    const renamed = { ...original, name: "new", repoPath: "a/new" };
+    const items = [renamed, original].map((ref) => ({ kind: "pr", ref, lastSelectedAt: new Date().toISOString() }));
+    localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items }));
+    expect(readRecents().items).toEqual([items[0]]);
+  });
+
+  it("writes only the new path when selecting the same pull after a rename", () => {
+    const original: RoutedItemRef = { ...ref(1), repositoryKey: { kind: "id", id: 12 } };
+    const renamed = { ...original, name: "new", repoPath: "a/new" };
+    writeRecent("pr", original, { title: "Keep this title" });
+    writeRecent("pr", renamed);
+    expect(JSON.parse(localStorage.getItem(RECENTS_KEY)!)).toEqual({
+      version: 1,
+      items: [expect.objectContaining({ ref: renamed, title: "Keep this title" })],
+    });
+  });
+
   it("treats different kinds with the same ref as distinct", () => {
     writeRecent("pr", ref(1));
     writeRecent("issue", issueRef(1));
@@ -277,5 +296,23 @@ describe("recents", () => {
   it("items is treated as empty when items is not an array", () => {
     localStorage.setItem(RECENTS_KEY, JSON.stringify({ version: 1, items: "nope" }));
     expect(readRecents()).toEqual({ version: 1, items: [] });
+  });
+
+  it("persists optional title and state metadata and preserves it across refreshes", () => {
+    writeRecent("pr", ref(42), { title: "Fix retry loop", state: "open" });
+    expect(readRecents().items[0]).toMatchObject({
+      kind: "pr",
+      title: "Fix retry loop",
+      state: "open",
+    });
+
+    // Re-selecting without fresh metadata keeps the cached title and state.
+    writeRecent("pr", ref(42));
+    expect(readRecents().items).toHaveLength(1);
+    expect(readRecents().items[0]).toMatchObject({
+      kind: "pr",
+      title: "Fix retry loop",
+      state: "open",
+    });
   });
 });

@@ -15,7 +15,7 @@ import (
 
 type findCandidatesInput struct {
 	Since         string          `json:"since,omitempty"`
-	Repo          repoFilterInput `json:"repo,omitzero"`
+	Repo          repoFilterInput `json:"repo,omitzero" jsonschema:"owner and name suffice if unique among visible repos"`
 	ItemTypes     []string        `json:"item_types,omitempty"`
 	IncludeDrafts bool            `json:"include_drafts,omitempty"`
 	IncludeClosed bool            `json:"include_closed,omitempty"`
@@ -42,8 +42,9 @@ type candidateActivity struct {
 }
 
 type candidateWorkspace struct {
-	Exists bool   `json:"exists"`
-	ID     string `json:"id,omitempty"`
+	AgentState *string `json:"agent_state,omitempty"`
+	Exists     bool    `json:"exists"`
+	ID         string  `json:"id,omitempty"`
 }
 
 type candidateStack struct {
@@ -97,8 +98,8 @@ type candidateGroup struct {
 	reasonsSeen map[string]bool
 }
 
-func (s *Server) registerCandidateTools() {
-	addTool(s.mcp, &mcp.Tool{
+func (s *Server) registerCandidateTools(server *mcp.Server) {
+	addTool(server, &mcp.Tool{
 		Name:        "kenn_forge_find_review_candidates",
 		Description: "Find recently active PRs and issues worth reviewing, with workspace and stack state.",
 	}, wrapTool(s.findReviewCandidates))
@@ -445,7 +446,7 @@ func workspaceFromRef(ref *WorkspaceRef) candidateWorkspace {
 	if ref == nil || ref.ID == "" {
 		return candidateWorkspace{}
 	}
-	return candidateWorkspace{Exists: true, ID: ref.ID}
+	return candidateWorkspace{Exists: true, ID: ref.ID, AgentState: ref.AgentState}
 }
 
 func reasonForActivity(activityType, author string) string {

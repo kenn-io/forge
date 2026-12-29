@@ -21,6 +21,8 @@ const (
 	maxKataReferenceLimit     = 200
 )
 
+var errTooManyKataMatches = errors.New("too many Kata issues match")
+
 type kataDaemonHealth struct {
 	State            string
 	APISchemaVersion string
@@ -105,10 +107,11 @@ func (c *kataDaemonClient) References(
 	}
 	requestedLimit = min(requestedLimit, maxKataReferenceLimit)
 	upstreamLimit := requestedLimit
+	values := make(url.Values)
 	if query.OpenOnly {
+		values.Set("status", "open")
 		upstreamLimit = maxKataReferenceLimit
 	}
-	values := make(url.Values)
 	if query.Text != "" {
 		values.Set("q", query.Text)
 	}
@@ -148,9 +151,7 @@ func (c *kataDaemonClient) References(
 		}
 	}
 	if len(payload.Issues) == maxKataReferenceLimit {
-		return nil, fmt.Errorf(
-			"kata daemon %q reference window cannot prove complete open results", c.daemon.ID,
-		)
+		return nil, errTooManyKataMatches
 	}
 	return openIssues, nil
 }

@@ -13,6 +13,9 @@ describe("palette semantic search", () => {
     expect(semanticQueryFor("meaning", parsePaletteQuery("pr: login"))).toEqual({ scope: "pr", query: "login" });
     expect(semanticQueryFor("meaning", parsePaletteQuery("ci"))).toBeNull();
     expect(semanticQueryFor("meaning", parsePaletteQuery(">settings"))).toBeNull();
+    expect(semanticQueryFor("meaning", parsePaletteQuery("1234"))).toBeNull();
+    expect(semanticQueryFor("meaning", parsePaletteQuery("#1234"))).toBeNull();
+    expect(semanticQueryFor("meaning", parsePaletteQuery("alpha#1234"))).toBeNull();
     expect(semanticQueryFor("text", parsePaletteQuery("flaky ci"))).toBeNull();
   });
 

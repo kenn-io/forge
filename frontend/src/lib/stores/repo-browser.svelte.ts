@@ -41,7 +41,7 @@ type RepoBrowserHistoryResponse = GeneratedRepoBrowserHistoryResponse;
 type RepoBrowserLastChangedResponse = GeneratedRepoBrowserLastChangedResponse;
 type RepoBrowserCommitResponse = GeneratedRepoBrowserCommitResponse;
 type MissingRequestedPathBehavior = "fallback" | "retain";
-type RepoBrowserPathKind = "file" | "directory" | "missing";
+type RepoBrowserPathKind = "file" | "directory" | "unavailable" | "missing";
 type RepoBrowserPathSnapshot = {
   selectedPath: string | null;
   blob: RepoBrowserBlob | null;
@@ -87,6 +87,7 @@ export function createRepoBrowserStore() {
   let selectedRef = $state<RepoBrowserRef | null>(null);
   let tree = $state.raw<RepoBrowserTreeEntry[]>([]);
   let treeTruncated = $state(false);
+  let webURL = $state<string | null>(null);
   let lastChanged = $state.raw<Record<string, RepoBrowserCommit>>({});
   let treePathSet = new Set<string>();
   let loadedLastChangedPaths = new Set<string>();
@@ -137,11 +138,54 @@ export function createRepoBrowserStore() {
 
   function setTreeEntries(entries: RepoBrowserTreeEntry[]): void {
     tree = entries;
-    treePathSet = new Set(entries.map((entry) => entry.path));
+    // The server rejects a whole last-changed batch that names an unavailable file.
+    treePathSet = new Set(entries.filter((entry) => entry.type !== "unavailable").map((entry) => entry.path));
     loadedLastChangedPaths = new Set();
     inFlightLastChangedPaths = new Set();
     lastChangedTreeVersion += 1;
     lastChanged = {};
+  }
+
+  function requestRefs(target: ProviderRouteRef) {
+    return executeGeneratedApiRequest("GET repository refs", (client, signal) =>
+      providerUsesHostRoute(target)
+        ? client.RepositoriesService.listRepoBrowserRefsOnHost(
+            { ...providerHostRouteParams(target) },
+            { repo_path: target.repoPath },
+            { signal },
+          )
+        : client.RepositoriesService.listRepoBrowserRefs(
+            { ...providerRouteParams(target) },
+            { repo_path: target.repoPath },
+            { signal },
+          ),
+    ).pipe(retryIdempotentRead);
+  }
+
+  // Lists branches and tags fetched since the page loaded. The shown ref, tree,
+  // and file stay as they are, and a failure keeps the list already there.
+  function reloadRefs(owner: RepoBrowserOwner) {
+    return Effect.gen(function* () {
+      const workflow = yield* RepoBrowserWorkflow;
+      yield* active(owner);
+      const target = repo;
+      if (!target || refsLoading) return;
+      yield* workflow.refs(
+        owner,
+        requestRefs(target).pipe(
+          Effect.match({
+            onFailure: (failure) => {
+              refsError = readErrorMessage(failure, "failed to load repository refs");
+            },
+            onSuccess: (response: RepoBrowserRefsResponse) => {
+              refs = response.refs ?? [];
+              defaultRef = response.default_ref;
+              refsError = null;
+            },
+          }),
+        ),
+      );
+    });
   }
 
   function loadRepo(
@@ -154,19 +198,7 @@ export function createRepoBrowserStore() {
       const explicitRef = initial?.ref;
       const canLoadTreeConcurrently =
         explicitRef !== undefined && (explicitRef.type === "commit" || Boolean(explicitRef.sha));
-      const refsRequest = executeGeneratedApiRequest("GET repository refs", (client, signal) =>
-        providerUsesHostRoute(nextRepo)
-          ? client.RepositoriesService.listRepoBrowserRefsOnHost(
-              { ...providerHostRouteParams(nextRepo) },
-              { repo_path: nextRepo.repoPath },
-              { signal },
-            )
-          : client.RepositoriesService.listRepoBrowserRefs(
-              { ...providerRouteParams(nextRepo) },
-              { repo_path: nextRepo.repoPath },
-              { signal },
-            ),
-      ).pipe(retryIdempotentRead);
+      const refsRequest = requestRefs(nextRepo);
       const treeRequest = loadTree(workflow, owner, initial?.path ?? null, initial?.path ? "retain" : "fallback").pipe(
         Effect.catch((failure) =>
           active(owner).pipe(
@@ -337,8 +369,9 @@ export function createRepoBrowserStore() {
               selectedRef = payload.ref ?? requestedRef;
               setTreeEntries(payload.entries ?? []);
               treeTruncated = payload.truncated;
+              webURL = payload.web_url;
               const requestedPathKind = requestedPath ? repoBrowserPathKind(requestedPath) : "missing";
-              const requestedPathExists = requestedPathKind === "file" || requestedPathKind === "directory";
+              const requestedPathExists = requestedPathKind !== "missing";
               return requestedPathExists || !requestedPath || missingPathBehavior === "fallback"
                 ? requestedPathExists
                   ? requestedPath
@@ -556,13 +589,17 @@ export function createRepoBrowserStore() {
           if (!ref || !requestedRef) return Effect.void;
           selectedPath = path;
           const pathKind = repoBrowserPathKind(path);
-          blobLoading = pathKind !== "directory";
+          blobLoading = pathKind !== "directory" && pathKind !== "unavailable";
           error = null;
           blob = null;
           fileHistory = [];
           selectedCommit = null;
           if (pathKind === "directory") {
             rememberUsablePathState();
+            return Effect.void;
+          }
+          if (pathKind === "unavailable") {
+            error = "File name is not valid UTF-8, so this file cannot be opened";
             return Effect.void;
           }
           const query = {
@@ -617,6 +654,7 @@ export function createRepoBrowserStore() {
     const normalized = normalizeRepoBrowserTreePath(path);
     if (!normalized) return "missing";
     const entry = tree.find((candidate) => normalizeRepoBrowserTreePath(candidate.path) === normalized);
+    if (entry?.type === "unavailable") return "unavailable";
     if (entry) return isRepoBrowserFileEntry(entry) ? "file" : "directory";
     if (tree.some((candidate) => normalizeRepoBrowserTreePath(candidate.path).startsWith(`${normalized}/`))) {
       return "directory";
@@ -696,6 +734,7 @@ export function createRepoBrowserStore() {
     refs = [];
     defaultRef = null;
     selectedRef = null;
+    webURL = null;
     lastUsablePathState = null;
     clearTreeData();
   }
@@ -735,6 +774,7 @@ export function createRepoBrowserStore() {
     getTree: () => tree,
     isTreeTruncated: () => treeTruncated,
     getLastChanged: () => lastChanged,
+    getWebURL: () => webURL,
     getSelectedPath: () => selectedPath,
     getBlob: () => blob,
     getFileHistory: () => fileHistory,
@@ -760,6 +800,7 @@ export function createRepoBrowserStore() {
       ...view,
       loadRepo: (nextRepo: ProviderRouteRef, initial?: { ref?: RepoBrowserRef; path?: string | null }) =>
         loadRepo(owner, nextRepo, initial),
+      reloadRefs: () => reloadRefs(owner),
       loadLastChanged: (paths: readonly string[]) => loadLastChanged(owner, paths),
       selectRef: (ref: RepoBrowserRef) => selectRef(owner, ref),
       selectPath: (path: string) => selectPath(owner, path),

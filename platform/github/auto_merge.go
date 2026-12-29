@@ -22,6 +22,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -36,6 +37,7 @@ mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod, $commitHeadl
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -50,6 +52,7 @@ mutation($pullRequestId: ID!) {
         enabledAt
         enabledBy {
           login
+          __typename
         }
       }
     }
@@ -69,7 +72,8 @@ type AutoMergeAPI interface {
 type graphQLAutoMergeRequest struct {
 	EnabledAt string `json:"enabledAt"`
 	EnabledBy *struct {
-		Login string `json:"login"`
+		TypeName string `json:"__typename"`
+		Login    string `json:"login"`
 	} `json:"enabledBy"`
 }
 
@@ -77,7 +81,7 @@ func (r *graphQLAutoMergeRequest) enabledByLogin() string {
 	if r == nil || r.EnabledBy == nil {
 		return ""
 	}
-	return strings.TrimSpace(r.EnabledBy.Login)
+	return BotLogin(strings.TrimSpace(r.EnabledBy.Login), r.EnabledBy.TypeName)
 }
 
 type pullRequestAutoMergeStateResponse struct {
@@ -108,10 +112,10 @@ func (c *Client) readPullRequestAutoMergeState(
 		return state, fmt.Errorf("reading auto-merge on %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if len(state.Errors) > 0 {
-		return state, fmt.Errorf(
-			"reading auto-merge on %s/%s#%d: %s",
+		return state, c.graphQLProblem(state.Errors, "auto_merge_mutation", fmt.Errorf(
+			"reading auto-merge on %s/%s#%d: %w",
 			owner, repo, number, joinGraphQLErrorMessages(state.Errors),
-		)
+		))
 	}
 	if state.Data.Repository == nil || state.Data.Repository.PullRequest == nil ||
 		state.Data.Repository.PullRequest.ID == "" {
@@ -206,20 +210,10 @@ func (c *Client) EnablePullRequestAutoMerge(
 		return enabled.PullRequest.AutoMergeRequest.enabledByLogin(), nil
 	}
 	if len(result.Errors) > 0 {
-		err := fmt.Errorf(
-			"enabling auto-merge on %s/%s#%d: %s",
+		return "", c.graphQLProblem(result.Errors, "auto_merge_mutation", fmt.Errorf(
+			"enabling auto-merge on %s/%s#%d: %w",
 			owner, repo, number, joinGraphQLErrorMessages(result.Errors),
-		)
-		if !graphQLRefusal(result.Errors) {
-			return "", err
-		}
-		return "", &platform.Error{
-			Code:         platform.ErrCodeConflict,
-			Provider:     platform.KindGitHub,
-			PlatformHost: c.platformHost,
-			Capability:   "auto_merge_mutation",
-			Err:          err,
-		}
+		))
 	}
 	return "", fmt.Errorf("enabling auto-merge on %s/%s#%d: GitHub's answer shows no auto-merge request", owner, repo, number)
 }
@@ -238,6 +232,17 @@ func graphQLRefusal(errs []graphQLError) bool {
 		}
 	}
 	return true
+}
+
+// graphQLProblem marks err as a conflict when GitHub refused the request.
+func (c *Client) graphQLProblem(errs []graphQLError, capability string, err error) error {
+	if !graphQLRefusal(errs) {
+		return err
+	}
+	return &platform.Error{
+		Code: platform.ErrCodeConflict, Provider: platform.KindGitHub,
+		PlatformHost: c.platformHost, Capability: capability, Err: err,
+	}
 }
 
 // DisablePullRequestAutoMerge turns off auto-merge as the write credential.
@@ -271,15 +276,8 @@ func (c *Client) DisablePullRequestAutoMerge(ctx context.Context, owner, repo st
 		return nil
 	}
 	if len(result.Errors) > 0 {
-		err := fmt.Errorf("disabling auto-merge on %s/%s#%d: %s", owner, repo, number, joinGraphQLErrorMessages(result.Errors))
-		if !graphQLRefusal(result.Errors) {
-			return err
-		}
-		return &platform.Error{
-			Code: platform.ErrCodeConflict, Provider: platform.KindGitHub,
-			PlatformHost: c.platformHost, Capability: "auto_merge_mutation",
-			Err: err,
-		}
+		return c.graphQLProblem(result.Errors, "auto_merge_mutation",
+			fmt.Errorf("disabling auto-merge on %s/%s#%d: %w", owner, repo, number, joinGraphQLErrorMessages(result.Errors)))
 	}
 	return fmt.Errorf("disabling auto-merge on %s/%s#%d: GitHub's answer does not confirm auto-merge is off", owner, repo, number)
 }
@@ -305,7 +303,7 @@ func (c *Client) postWriteGraphQL(ctx context.Context, payload graphQLRequest, d
 	defer resp.Body.Close()
 	c.trackWriteGraphQLRateHeaders(resp)
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("graphql status %s", resp.Status)
+		return graphQLStatusError(resp)
 	}
 	return json.UnmarshalRead(resp.Body, dest, json.MatchCaseInsensitiveNames(true))
 }

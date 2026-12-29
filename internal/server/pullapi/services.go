@@ -52,6 +52,7 @@ type ItemIdentity struct {
 	Owner        string `json:"owner"`
 	Name         string `json:"name"`
 	Number       int    `json:"number" minimum:"1"`
+	CacheOnly    bool   `json:"-"`
 }
 
 type StackContext struct {
@@ -237,6 +238,12 @@ func (s *Handler) RowsForItems(
 	return rows, nil
 }
 
+// GetCachedService skips viewer lookups and hot-view tracking, including on the hub.
+func (s *Handler) GetCachedService(ctx context.Context, item ItemIdentity) (MergeRequestDetailResponse, error) {
+	item.CacheOnly = true
+	return s.GetService(ctx, item)
+}
+
 func (s *Handler) GetService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
@@ -297,7 +304,7 @@ func (s *Handler) getProviderPulls(ctx context.Context, items []ItemIdentity) ([
 func (s *Handler) GetProviderService(
 	ctx context.Context, item ItemIdentity,
 ) (MergeRequestDetailResponse, error) {
-	output, err := s.getPullRouteCore(ctx, item.routeInput())
+	output, err := s.getPullRouteCore(ctx, item)
 	if err != nil {
 		return MergeRequestDetailResponse{}, err
 	}
@@ -434,29 +441,29 @@ func pullResponseIdentity(row MergeRequestResponse) providerplane.ItemIdentity {
 
 func (s *Handler) GetDiffService(
 	ctx context.Context, item ItemIdentity, query DiffQuery,
-) (httpapi.DiffResponse, error) {
-	output, err := s.getDiffRouteCore(ctx, &getDiffInput{
+) (httpapi.DiffResponse, db.DiffSHAs, error) {
+	output, shas, err := s.getDiffRouteCore(ctx, &getDiffInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 		Whitespace: query.Whitespace, Commit: query.Commit, From: query.From, To: query.To,
 	})
 	if err != nil {
-		return httpapi.DiffResponse{}, err
+		return httpapi.DiffResponse{}, db.DiffSHAs{}, err
 	}
-	return output.Body, nil
+	return output.Body, shas, nil
 }
 
 func (s *Handler) GetFilesService(
 	ctx context.Context, item ItemIdentity,
-) (httpapi.FilesResponse, error) {
-	output, err := s.getFilesRouteCore(ctx, &getFilesInput{
+) (httpapi.FilesResponse, db.DiffSHAs, error) {
+	output, shas, err := s.getFilesRouteCore(ctx, &getFilesInput{
 		Provider: item.Provider, PlatformHost: item.PlatformHost,
 		Owner: item.Owner, Name: item.Name, Number: item.Number,
 	})
 	if err != nil {
-		return httpapi.FilesResponse{}, err
+		return httpapi.FilesResponse{}, db.DiffSHAs{}, err
 	}
-	return output.Body, nil
+	return output.Body, shas, nil
 }
 
 func (s *Handler) GetStackService(
@@ -503,7 +510,8 @@ func (item ItemIdentity) routeInput() *repoNumberInput {
 func (s *Handler) listPullsByMeaning(
 	ctx context.Context, input *listPullsInput, items []db.RepoItemNumber,
 ) (*listPullsOutput, error) {
-	if err := httpapi.SemanticSearchAvailable(input.Q, s.semantic != nil); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input
@@ -512,7 +520,7 @@ func (s *Handler) listPullsByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	ranked, err := semantic.Rank(ctx, s.semantic, input.Q, "pr", output.Body,
+	ranked, err := semantic.Rank(ctx, index, input.Q, "pr", output.Body,
 		func(row MergeRequestResponse) db.RepoItemNumber {
 			return db.RepoItemNumber{RepoID: row.RepoID, Number: row.Number}
 		}, input.Offset, input.Limit)

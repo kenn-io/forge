@@ -56,12 +56,12 @@ func TestUpsertStackAndReplaceMembers(t *testing.T) {
 	require.NoError(err)
 
 	// Verify via ListStacksWithMembers
-	stacks, memberMap, err := d.ListStacksWithMembers(ctx, "")
+	stacks, memberMap, err := d.ListStacksWithMembers(ctx, nil)
 	require.NoError(err)
 	assert.Len(stacks, 1)
 	assert.Equal("feature", stacks[0].Name)
-	assert.Equal("org", stacks[0].RepoOwner)
-	assert.Equal("repo", stacks[0].RepoName)
+	assert.Equal("org", stacks[0].Repo.Owner)
+	assert.Equal("repo", stacks[0].Repo.Name)
 	assert.Len(memberMap[stackID], 2)
 	assert.Equal(1, memberMap[stackID][0].Position)
 	assert.Equal(2, memberMap[stackID][1].Position)
@@ -113,7 +113,7 @@ func TestStackMembersRenumberAfterRemovedMembersAreFiltered(t *testing.T) {
 			)
 			require.NoError(err)
 
-			_, memberMap, err := d.ListStacksWithMembers(ctx, "")
+			_, memberMap, err := d.ListStacksWithMembers(ctx, nil)
 			require.NoError(err)
 			require.Len(memberMap[stackID], 2)
 			for i, member := range memberMap[stackID] {
@@ -319,21 +319,6 @@ func TestDeleteStaleStacks(t *testing.T) {
 	).Scan(&count)
 	require.NoError(err)
 	assert.Equal(1, count) // only "keep" remains
-}
-
-func TestListStacksWithMembers_MalformedFilter(t *testing.T) {
-	t.Parallel()
-
-	d := openTestDB(t)
-	ctx := t.Context()
-
-	for _, bad := range []string{"noslash", "/bar", "foo/", "/", "foo/bar/baz"} {
-		_, _, err := d.ListStacksWithMembers(ctx, bad)
-		require.Error(t, err, "filter=%q should fail", bad)
-	}
-	// Empty string is valid (no filter).
-	_, _, err := d.ListStacksWithMembers(ctx, "")
-	require.NoError(t, err)
 }
 
 func TestReplaceStackMembersReassignsAcrossStacks(t *testing.T) {

@@ -14,6 +14,10 @@ import type { WorkspaceChatMessage } from "./workspaceChatMessage.ts";
 export interface WorkspaceChat {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  agentExit?: string;
+  agentExitOutput?: string;
+  agentNoRestart?: boolean;
+  agentTurn?: boolean;
   background?: boolean;
   blocked?: boolean;
   busy?: boolean;

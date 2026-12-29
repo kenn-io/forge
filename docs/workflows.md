@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Workflows"
+description: "Navigate Forge workflows for activity, reviews, repositories, and workspaces."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-14T18:24:36Z" }
+---
+
 # Workflows
 
 ## Scan recent activity
@@ -28,21 +35,56 @@ terminal has focus, press `Cmd/Ctrl+Shift+K` instead.
 
 Add a prefix in the palette to narrow results:
 
+- `#` for pull requests and issues (or type `1234`, `#1234`, or `repo#1234` directly)
+- `@` or `repo:` for repositories
+- `ws:` for workspaces
 - `>` for commands
 - `pr:` for pull requests
 - `issue:` for issues
 
-In **Title** mode, the palette searches pull request titles beyond the rows
-loaded in the pull list, applies the list's active filters, and shows up to 10
-matches.
+In **Title** mode, the palette searches open, closed, and merged pull requests
+and issues across tracked repositories—showing loaded matches immediately and
+merging server results up to 10 per kind. Choosing an item opens it without
+leaving the current view (for example, staying in **Activity**). Press
+`Cmd/Ctrl+Enter` to open the highlighted item in a new tab (or view repository
+source for a repository row), and `Cmd/Ctrl+C` to copy its link or reference.
 
 To find pull requests and issues by topic, such as "flaky CI" or "login
 redirect loops", switch the palette from **Title** to **Meaning**. Forge ranks
 titles, descriptions, and comments across open and closed items. Meaning
-requires [semantic search](configuration.md#semantic-search); when it is off,
-the palette offers **Set up** to open **Settings → Search by meaning**.
+requires [semantic search](configuration.md#semantic-search). If it's off or
+can't start, the palette shows keyword results and says why. When it's off,
+**Set up** opens **Settings → Search by meaning**.
 
 Press `?` to see keyboard shortcuts for the current view.
+
+### Browse without the mouse
+
+The same keys work in **Activity**, **PRs**, and **Issues**:
+
+| Key | In the list | In the detail |
+| --- | --- | --- |
+| `j` / `k` | Open the next or previous item | Move between comments and their replies, or between files in a diff |
+| `↓` / `↑` | Same as `j` / `k` | Scroll |
+| `l` | Move to the detail, or back to the comment you left | |
+| `h` | | Move to the list |
+| `c` | | Copy the comment you are on |
+| `m` | Merge the open pull request | Merge the open pull request |
+| `Escape` | Close the detail | Close the detail |
+
+A border shows whether the list, the detail, or a single comment has the
+keyboard. `Enter` in the list does the same as `l`, and `k` on the first comment
+returns to the description. After `Escape`, the next `j` or `k` continues from
+the item you closed.
+
+`m` opens the merge dialog with the action the merge button would take: merge,
+**Merge after CI**, or **Add to merge queue**. `Enter` confirms it and `Escape`
+cancels. When CI has failed, `Enter` does nothing until you move to the button
+with `Tab`. `m` does nothing while a pull request can't merge or is already
+waiting to.
+
+To turn these keys off in this browser, open **Settings → Keyboard**. The
+commands stay in the command palette.
 
 ## Review and merge
 
@@ -61,7 +103,7 @@ or issue in a description, comment, timeline, or chat to open a preview card
 with its state, review decision, CI checks, labels, and author across GitHub,
 GitLab, Forgejo, Gitea, and Bitbucket. PR list filters for state, Starred,
 labels, and PR condition and CI checks persist across reloads and new tabs in
-the same browser, while free-text search stays session-only.
+the same browser. So does the text you type in a list's search box.
 
 You can comment, react to GitHub comments with emoji, approve, mark ready,
 convert to draft, close, reopen, or merge when the provider and your credential
@@ -129,11 +171,12 @@ handled. See [Work through a worklist](workflows/worklists.md).
 2. Pick a manual workflow and a Git ref.
 3. Fill in any typed inputs and run the workflow.
 
-Recent runs show their status, jobs, and steps. Older runs load as you scroll,
-and retryable failures offer **Retry**. Follow the provider link on a run to
-inspect its full logs. You can also start available workflows from a pull
-request's **Actions** menu. Open same-repository pull requests start from the
-head branch, whereas fork and merged pull requests start from the target
+Recent runs show their status, jobs, and steps. While a run is unfinished, the
+newest 300 runs update every 30 seconds until an update fails. Older runs load
+as you scroll, and retryable failures offer **Retry**. Follow the provider link
+on a run to inspect its full logs. You can also start available workflows from a
+pull request's **Actions** menu. Open same-repository pull requests start from
+the head branch, whereas fork and merged pull requests start from the target
 branch.
 
 ## Work with issues

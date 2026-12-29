@@ -326,6 +326,8 @@
         </section>
       {:else if effectiveSummary?.status === "available"}
         <p class="security-modal__state">No open vulnerability alerts were reported by the latest sync.</p>
+      {:else if effectiveSummary?.status === "stale"}
+        <p class="security-modal__state">No open vulnerability alerts were reported by the last successful sync.</p>
       {:else if effectiveSummary?.status === "permission_denied"}
         <p class="security-modal__state">
           {effectiveSummary.status_reason || "Security alerts could not be read with the current credentials. Grant Dependabot alerts: read access and resync."}

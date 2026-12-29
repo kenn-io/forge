@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/internal/db"
-	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/internal/server/httpapi"
 )
 
 func (s *Handler) lookupRepoMap(ctx context.Context) (map[int64]db.Repo, error) {
@@ -31,8 +31,8 @@ func parseRepoFilter(repo string) (provider, platformHost, repoPath string) {
 	if !ok {
 		return "", "", ""
 	}
-	provider = strings.ToLower(strings.TrimSpace(providerPart))
-	if _, ok := platform.MetadataFor(platform.Kind(provider)); !ok {
+	provider, ok = httpapi.RepoFilterProvider(providerPart)
+	if !ok {
 		return "", "", ""
 	}
 	parts := strings.Split(strings.Trim(hostedPath, "/ "), "/")
@@ -69,10 +69,6 @@ func hasInvalidRepoFilter(value string) bool {
 }
 
 func formatUTCRFC3339(value time.Time) string { return value.UTC().Format(time.RFC3339) }
-
-func labelCatalogStale(freshness db.LabelCatalogFreshness, now time.Time) bool {
-	return freshness.CheckedAt == nil || freshness.CheckedAt.Before(now.Add(-10*time.Minute))
-}
 
 func emptyIfNil(values []string) []string {
 	if values == nil {

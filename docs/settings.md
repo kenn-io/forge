@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Change settings in the app"
+description: "Find and change everyday Forge settings in the app."
+generated: { by: human:rodboev, at: "2026-12-14T22:36:38Z" }
+---
+
 # Change settings in the app
 
 To change everyday Kenn Forge behavior, open the gear in the app header. The
@@ -15,6 +22,7 @@ category.
 | Category | What it controls |
 | --- | --- |
 | Appearance | Choose the color theme and contrast, and show the desktop PR sidebar as two-line rows or as the table Activity uses, with Repo, Author, Item, and When columns and each pull request's status at the end of its Item cell. Sidebars 560px or narrower hide When and shorten Repo and Author to leave room for titles. Narrower sidebars, focus lists, and phone lists use two-line rows. Switches under **Shown in the PR table** hide the repository, author, labels, CI counts, review state, stack position, star, or time from the table. These choices apply only to the browser you set them in. |
+| Keyboard | Turn off the `j`, `k`, `h`, `l`, and arrow keys that move through lists and details, the `c` key that copies a comment, and the `m` key that merges. This choice applies only to the browser you set it in. |
 | Visible modes | Choose which pages appear in the app header. |
 | Mobile app | Generate a QR code (`kenn://kenn-forge/connect`) for the Android app from suggested reachable server URLs or a custom address, with an opt-in auth token field (not needed when Tailscale Serve signs you in). |
 | Accounts | Connect GitHub, GitLab, Forgejo, and Gitea accounts with a token, add a token for one github.com organization, inspect account readiness, or replace a saved token. On a fleet spoke, this panel links to the hub's Accounts page. |
@@ -27,7 +35,7 @@ category.
 | Workspace agents | Enable agents and edit the command, arguments, and environment used to launch each one. |
 | Quick actions | Create one-click agent launches with preset prompts and optional ACP model, mode, or effort choices. Multiple quick actions can share a label when each targets a different agent. |
 | Fleet federation | Connect remote Forge hosts and control which sessions they share. |
-| Search by meaning | Turn on search by meaning, which finds pull requests and issues from a description. The panel shows the download size before anything downloads, and offers **Turn on** again if the local model goes missing. **Turn off** keeps it off after a restart without affecting other apps. Results are incomplete until Forge finishes indexing existing pull requests and issues. On a fleet spoke, the hub manages it. |
+| Search by meaning | Turn on search by meaning, which finds pull requests and issues from a description. The panel estimates the initial download size, and **Turn on** and **Turn off** take effect without a restart. If search by meaning can't start, the panel shows why. **Turn off** doesn't affect other apps. Results are incomplete until Forge finishes indexing existing pull requests and issues. On a fleet spoke, the hub manages it. |
 | MCP companion | Enable or disable the local MCP companion, configure its listener port and diff cache size, and inspect its endpoint. |
 
 Each form saves from its own panel, and you can switch between categories
@@ -48,10 +56,10 @@ configuration-file option, see [Airplane mode](configuration.md#airplane-mode).
 
 ## Settings that apply after a restart
 
-**Sync → Sync every**, **Activity → Notifications**, **Search by meaning**,
-**MCP companion**, and **Fleet federation** take effect when Forge restarts.
-After you save a change that needs a restart, the panel shows **Restart now**;
-Settings reconnects once Forge is back. If the saved settings fail to load or a configured port is
+**Sync → Sync every**, **Activity → Notifications**, **MCP companion**, and
+**Fleet federation** take effect when Forge restarts. After you save a change
+that needs a restart, the panel shows **Restart now**; Settings reconnects once
+Forge is back. If the saved settings fail to load or a configured port is
 already in use, Forge reports the error and keeps running. On a fleet spoke,
 Sync and Notifications belong to the hub, so the row says they apply after the
 hub restarts.
@@ -61,9 +69,9 @@ notifications. Notifications already saved stay in Activity, and marking one
 read or done still reaches the provider. **Slower** checks every 6 hours.
 **Hide notifications** under Activity only filters the feed.
 
-Branch history, branch names, idle session stop, and outside-agent adoption
-apply without a restart. The settings API reads branch history from
-`activity.default_branch_retention_days` and changes it through
+Search by meaning, branch history, branch names, idle session stop, and
+outside-agent adoption apply without a restart. The settings API reads branch
+history from `activity.default_branch_retention_days` and changes it through
 `sync.branch_retention_days`.
 
 ## ACP fonts

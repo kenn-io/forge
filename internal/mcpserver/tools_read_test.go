@@ -15,6 +15,7 @@ import (
 )
 
 func TestRepoFilterInputNormalize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		filter  repoFilterInput
@@ -83,6 +84,7 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := tt.filter.normalize("repo.")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
@@ -94,10 +96,43 @@ func TestRepoFilterInputNormalize(t *testing.T) {
 	}
 }
 
+func TestRepositoryFilterWithoutProvider(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	github := testRepository()
+	gitlab := RepositoryIdentity{
+		Provider: "gitlab", PlatformHost: "git.example.test", Key: platform.RepositoryIDKey(2001),
+		Owner: "Acme", Name: "Widget", RepoPath: "Acme/Widget",
+	}
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.False(opts.IncludeSummaries)
+		return []RepositorySummary{{Repository: github}, {Repository: gitlab}}, nil
+	}}
+	s := newMCPTestServer(t, backend)
+	filter := repoFilterInput{RepoPath: "acme/widget"}
+	_, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	var failure *Error
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("invalid_request", failure.Kind)
+	assert.ElementsMatch([]RepositoryIdentity{github, gitlab}, failure.Details["candidates"])
+
+	filter.PlatformHost = "GIT.EXAMPLE.TEST"
+	got, err := s.repositoryFilter(t.Context(), filter, "repo.")
+	require.NoError(t, err)
+	assert.Equal(gitlab, got)
+
+	filter.PlatformHost = "other.example.test"
+	_, err = s.repositoryFilter(t.Context(), filter, "repo.")
+	require.ErrorAs(t, err, &failure)
+	assert.Equal("repoNotFound", failure.Code)
+}
+
 func TestListReposUsesBackendSummaries(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(_ context.Context, opts RepositoryListOptions) ([]RepositorySummary, error) {
+		assert.True(opts.IncludeSummaries)
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3, OpenIssueCount: 2, LastSyncCompletedAt: "2026-07-01T10:00:00Z"},
 			{Repository: RepositoryIdentity{Provider: "gitlab", Key: platform.RepositoryIDKey(2001), PlatformHost: "git.example.test", RepoPath: "group/project", Owner: "group", Name: "project"}},
@@ -116,6 +151,7 @@ func TestListReposUsesBackendSummaries(t *testing.T) {
 }
 
 func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var pullQuery, issueQuery ItemListQuery
@@ -125,6 +161,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Pull{{
 				Number: 42, Title: "Retry budget", State: "open", Author: "alice",
 				URL:            "https://example.test/pulls/42",
+				Workspace:      &WorkspaceRef{ID: "ws-pr", Status: "ready", AgentState: new("working")},
 				LastActivityAt: time.Date(2026, 7, 1, 14, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -134,6 +171,7 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 			return []Issue{{
 				Number: 7, Title: "Retry docs", State: "open", Author: "bob",
 				URL:            "https://example.test/issues/7",
+				Workspace:      &WorkspaceRef{ID: "ws-issue", Status: "ready"},
 				LastActivityAt: time.Date(2026, 7, 1, 15, 0, 0, 0, time.UTC),
 				Repository:     testRepository(), Body: "must not be returned",
 			}}, nil
@@ -155,9 +193,56 @@ func TestSearchItemsForwardsTypedQueriesAndOrdersResults(t *testing.T) {
 	raw, err := json.Marshal(out)
 	require.NoError(err)
 	assert.NotContains(string(raw), "must not be returned")
+	var results struct {
+		Results []struct {
+			Workspace json.RawMessage `json:"workspace"`
+		} `json:"results"`
+	}
+	require.NoError(json.Unmarshal(raw, &results))
+	require.Len(results.Results, 2)
+	assert.JSONEq(`{"ID":"ws-issue","Status":"ready"}`, string(results.Results[0].Workspace))
+	assert.JSONEq(`{"ID":"ws-pr","Status":"ready","agent_state":"working"}`, string(results.Results[1].Workspace))
+}
+
+func TestSearchItemsKeepsBackendOrderWithinEachType(t *testing.T) {
+	t.Parallel()
+	at := func(hour int) time.Time { return time.Date(2026, 7, 1, hour, 0, 0, 0, time.UTC) }
+	// A hub orders rows by its own workspace activity and does not send that
+	// activity to a spoke, so pull request 1 leads without a visible reason.
+	backend := &fakeBackend{
+		listPullsFn: func(_ context.Context, query ItemListQuery) ([]Pull, error) {
+			rows := []Pull{
+				{Number: 1, Repository: testRepository(), LastActivityAt: at(12)},
+				{Number: 2, Repository: testRepository(), LastActivityAt: at(14)},
+				{Number: 3, Repository: testRepository(), LastActivityAt: at(10)},
+			}
+			return rows[:min(query.Limit, len(rows))], nil
+		},
+		listIssuesFn: func(_ context.Context, query ItemListQuery) ([]Issue, error) {
+			rows := []Issue{
+				{Number: 4, Repository: testRepository(), LastActivityAt: at(13)},
+				{Number: 5, Repository: testRepository(), LastActivityAt: at(11)},
+			}
+			return rows[:min(query.Limit, len(rows))], nil
+		},
+	}
+	s := newMCPTestServer(t, backend)
+	want := []int{4, 1, 2, 5, 3}
+
+	for limit := 1; limit <= len(want); limit++ {
+		out, err := s.searchItems(t.Context(), searchItemsInput{Query: "retry", Limit: limit})
+
+		require.NoError(t, err)
+		numbers := make([]int, len(out.Results))
+		for i, result := range out.Results {
+			numbers[i] = result.Item.Number
+		}
+		assert.Equal(t, want[:limit], numbers, "limit %d", limit)
+	}
 }
 
 func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var queries []ItemListQuery
@@ -201,8 +286,10 @@ func TestSearchItemsSemanticMergesPullsAndIssuesByScore(t *testing.T) {
 }
 
 func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
+	t.Parallel()
 	for state, listState := range map[string]string{"merged": "merged", "closed": "closed_unmerged"} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			assert := assert.New(t)
 			require := require.New(t)
 			var queries []ItemListQuery
@@ -231,6 +318,7 @@ func TestSearchItemsAsksForTheExactPullStateInOneRequest(t *testing.T) {
 }
 
 func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	var got ActivityQuery
@@ -266,8 +354,9 @@ func TestListActivityForwardsTypedFiltersAndAppliesOutputLimit(t *testing.T) {
 }
 
 func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
-	backend := &fakeBackend{listRepositoriesFn: func(context.Context) ([]RepositorySummary, error) {
+	backend := &fakeBackend{listRepositoriesFn: func(context.Context, RepositoryListOptions) ([]RepositorySummary, error) {
 		return []RepositorySummary{
 			{Repository: testRepository(), OpenPRCount: 3},
 			{Repository: RepositoryIdentity{
@@ -304,6 +393,7 @@ func TestListReposEncodesBitbucketCloudUUIDBesideIntegerIDs(t *testing.T) {
 }
 
 func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	integer := testItemIdentity("pr", 42)
 	cloud := integer
@@ -322,4 +412,38 @@ func TestItemIdentityJSONKeepsIntegerEncodingAndAddsBitbucketUUID(t *testing.T) 
 	var decoded ItemIdentity
 	require.NoError(json.Unmarshal(cloudJSON, &decoded))
 	assert.Equal(t, cloud, decoded)
+}
+
+func TestSearchItemsFallsBackForMissingModelOrOff(t *testing.T) {
+	problem := &Error{Details: map[string]any{"reason": "semanticSearchUnavailable"}, Message: "Ollama is unavailable."}
+	backend := &fakeBackend{
+		listPullsFn: func(_ context.Context, q ItemListQuery) ([]Pull, error) {
+			if q.Semantic {
+				return nil, nil
+			}
+			assert.Equal(t, "cache", q.Text)
+			return []Pull{{Number: 1, Repository: testRepository()}}, nil
+		},
+		listIssuesFn: func(_ context.Context, q ItemListQuery) ([]Issue, error) {
+			if q.Semantic {
+				return nil, problem
+			}
+			return nil, nil
+		},
+	}
+	s := newMCPTestServer(t, backend)
+	input := searchItemsInput{Query: "cache", Semantic: true}
+	out, err := s.searchItems(t.Context(), input)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, []resultHint{{Code: "keyword_results", Message: problem.Message}}, out.Hints)
+	problem.Details["reason"] = "semanticSearchOff"
+	problem.Message = "Search by meaning is off."
+	out, err = s.searchItems(t.Context(), input)
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	assert.Equal(t, []resultHint{{Code: "keyword_results", Message: problem.Message}}, out.Hints)
+	problem.Details["reason"] = "other"
+	_, err = s.searchItems(t.Context(), input)
+	require.ErrorIs(t, err, problem)
 }

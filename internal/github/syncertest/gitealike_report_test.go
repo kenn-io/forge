@@ -35,35 +35,39 @@ func (s staticGiteaLikeToken) Descriptor() tokenauth.Descriptor {
 	}
 }
 
+type giteaLikeClient interface {
+	platform.Provider
+	platform.MergeRequestReader
+}
+
+var giteaLikeClients = []struct {
+	name      string
+	kind      platform.Kind
+	host      string
+	newClient func(string, tokenauth.Source, string) (giteaLikeClient, error)
+}{
+	{
+		name: "gitea", kind: platform.KindGitea, host: "gitea.example.com",
+		newClient: func(host string, source tokenauth.Source, baseURL string) (giteaLikeClient, error) {
+			return gitea.NewClient(
+				host, source,
+				gitea.WithBaseURL(baseURL, true),
+				gitea.WithServerVersion("1.26.0"), gitea.WithTransport(http.DefaultTransport))
+		},
+	},
+	{
+		name: "forgejo", kind: platform.KindForgejo, host: "forgejo.example.com",
+		newClient: func(host string, source tokenauth.Source, baseURL string) (giteaLikeClient, error) {
+			return forgejo.NewClient(
+				host, source, forgejo.WithBaseURLForTesting(baseURL), forgejo.WithTransport(http.DefaultTransport))
+		},
+	},
+}
+
 func TestGiteaLikeProviderMergeMetricsReachArchiveReport(t *testing.T) {
 	t.Parallel()
 
-	type newClient func(string, tokenauth.Source, string) (platform.MergeRequestReader, error)
-	tests := []struct {
-		name      string
-		kind      platform.Kind
-		host      string
-		newClient newClient
-	}{
-		{
-			name: "gitea", kind: platform.KindGitea, host: "gitea.example.com",
-			newClient: func(host string, source tokenauth.Source, baseURL string) (platform.MergeRequestReader, error) {
-				return gitea.NewClient(
-					host, source,
-					gitea.WithBaseURL(baseURL, true),
-					gitea.WithServerVersion("1.26.0"), gitea.WithTransport(http.DefaultTransport))
-			},
-		},
-		{
-			name: "forgejo", kind: platform.KindForgejo, host: "forgejo.example.com",
-			newClient: func(host string, source tokenauth.Source, baseURL string) (platform.MergeRequestReader, error) {
-				return forgejo.NewClient(
-					host, source, forgejo.WithBaseURLForTesting(baseURL), forgejo.WithTransport(http.DefaultTransport))
-			},
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range giteaLikeClients {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert := assert.New(t)
@@ -71,6 +75,11 @@ func TestGiteaLikeProviderMergeMetricsReachArchiveReport(t *testing.T) {
 			ctx := t.Context()
 			database := openTestDB(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/repos/group/project/pulls/8/reviews" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte("[]"))
+					return
+				}
 				assert.Equal("/api/v1/repos/group/project/pulls/8", r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{

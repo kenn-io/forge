@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -63,6 +65,11 @@ func TestServerPtyOwnerHelperStopsWhenParentKilled(t *testing.T) {
 		}
 		return json.Unmarshal(data, &state) == nil && state.PID > 0
 	}, 5*time.Second, 20*time.Millisecond, "owner did not start: %s", output.String())
+	// State is published before Ensure releases the startup lock. Kill the
+	// parent only after startup completes, so cleanup can acquire that lock.
+	require.Eventually(func() bool {
+		return strings.Contains(output.String(), "pty owner ready")
+	}, 5*time.Second, 20*time.Millisecond, "parent did not finish startup: %s", output.String())
 
 	require.NoError(syscall.Kill(cmd.Process.Pid, syscall.SIGKILL))
 	require.Error(cmd.Wait())
@@ -99,6 +106,7 @@ func TestServerPtyOwnerParentHelperProcess(t *testing.T) { //nolint:paralleltest
 		Command: []string{"/bin/sh"},
 	}
 	require.NoError(t, client.Ensure(t.Context(), *session, os.TempDir()))
+	fmt.Println("pty owner ready")
 	serverfake.BlockServerRuntimeHelper()
 }
 

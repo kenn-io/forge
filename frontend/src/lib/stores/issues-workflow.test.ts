@@ -60,6 +60,51 @@ it.layer(IssuesWorkflowTest)("issue list reads", (it) => {
     }),
   );
 
+  it.effect("replaces an in-flight read of the same query when a fresh reload is requested", () =>
+    Effect.gen(function* () {
+      const workflow = yield* IssuesWorkflow;
+      const staleStarted = yield* Deferred.make<void>();
+      const staleInterrupted = yield* Ref.make(false);
+      const freshStarted = yield* Deferred.make<void>();
+      const releaseFresh = yield* Deferred.make<Issue[]>();
+      const calls = yield* Ref.make(0);
+
+      const staleFiber = yield* Effect.forkChild(
+        workflow.list(
+          "same",
+          Ref.update(calls, (count) => count + 1).pipe(
+            Effect.andThen(Deferred.succeed(staleStarted, undefined)),
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Ref.set(staleInterrupted, true)),
+          ),
+        ),
+      );
+      yield* Deferred.await(staleStarted);
+
+      const freshFiber = yield* Effect.forkChild(
+        workflow.list(
+          "same",
+          Ref.update(calls, (count) => count + 1).pipe(
+            Effect.andThen(Deferred.succeed(freshStarted, undefined)),
+            Effect.andThen(Deferred.await(releaseFresh)),
+          ),
+          { fresh: true },
+        ),
+      );
+      yield* Deferred.await(freshStarted);
+      // A poll arriving while the fresh reload is in flight still shares it.
+      const joinedFiber = yield* Effect.forkChild(workflow.list("same", Effect.die("unused")));
+      yield* Effect.yieldNow;
+
+      assert.strictEqual(yield* Ref.get(calls), 2);
+      yield* Deferred.succeed(releaseFresh, [issue(9)]);
+      assert.deepStrictEqual(yield* Fiber.join(freshFiber), [issue(9)]);
+      assert.deepStrictEqual(yield* Fiber.join(joinedFiber), [issue(9)]);
+      yield* Fiber.await(staleFiber);
+      assert.isTrue(yield* Ref.get(staleInterrupted));
+    }),
+  );
+
   it.effect("retries an event refresh superseded by a newer foreground query", () =>
     Effect.gen(function* () {
       const workflow = yield* IssuesWorkflow;

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { expect, it, vi } from "vitest";
+import { TransientTransportError } from "../../api/effect-errors.js";
 import type { WorkflowRunJobResponse } from "../../api/generated/models/workflowRunJobResponse.js";
 import type { WorkflowRunResponse } from "../../api/generated/models/workflowRunResponse.js";
 import WorkflowRunList from "./WorkflowRunList.svelte";
@@ -118,7 +119,28 @@ it("requests jobs only when a run expands and preserves provider order", async (
   expect(onexpand).toHaveBeenCalledTimes(2);
 
   await view.rerender({ runs, jobs, jobErrors: {}, loadingJobs: ["run-2"], onexpand });
+  expect(screen.getByRole("button", { name: /Verify/ })).toBeTruthy();
+  expect(screen.queryByText("Loading jobs…")).toBeNull();
+  await view.rerender({ runs, jobs: {}, jobErrors: {}, loadingJobs: ["run-2"], onexpand });
   expect(screen.getByText("Loading jobs…").getAttribute("role")).toBe("status");
+});
+
+it("keeps saved jobs below the error when reading them again fails", async () => {
+  const onexpand = vi.fn();
+  const jobErrors = {
+    "run-2": TransientTransportError.make({ operation: "GET workflow run jobs", cause: new Error("timed out") }),
+  };
+  const view = render(WorkflowRunList, { ...props, runs, jobs, jobErrors, onexpand });
+  await fireEvent.click(screen.getByRole("button", { name: /Run 42 Deploy/ }));
+
+  const alert = screen.getByRole("alert");
+  const job = screen.getByRole("button", { name: /Verify/ });
+  expect(alert.compareDocumentPosition(job) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await fireEvent.click(screen.getByRole("button", { name: "Retry jobs" }));
+  expect(onexpand).toHaveBeenCalledTimes(2);
+
+  await view.rerender({ runs, jobs: {}, jobErrors, loadingJobs: [], onexpand });
+  expect(screen.queryByText("No jobs available.")).toBeNull();
 });
 
 it("sorts runs from the column headers and returns to provider order", async () => {

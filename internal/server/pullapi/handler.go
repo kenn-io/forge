@@ -45,9 +45,8 @@ type Deps struct {
 	ResolveSearchTeams        func(context.Context, string) error
 	ProviderSource            ProviderSource
 	ProviderWriteGate         *providerplane.ProviderWriteGate
-	// Semantic is the provider owner's embedding index; nil disables
-	// semantic list ranking on this node.
-	Semantic *semantic.Indexer
+	// Semantic holds the provider owner's current index.
+	Semantic *semantic.Live
 
 	FleetSelfKey                  func(string) string
 	FilterRepos                   func([]db.Repo) []db.Repo
@@ -75,7 +74,7 @@ type Handler struct {
 	resolveSearchTeams     func(context.Context, string) error
 	providerSource         ProviderSource
 	providerWriteGate      *providerplane.ProviderWriteGate
-	semantic               *semantic.Indexer
+	semantic               *semantic.Live
 
 	fleetSelfKey                  func(string) string
 	filterRepos                   func([]db.Repo) []db.Repo
@@ -328,7 +327,9 @@ func registerPullMutationRoutes(api huma.API, pullPath, hostPullPath string, s *
 	register(api, "update-pr-labels", http.MethodPatch, pullPath+"/labels", "Add and remove pull request labels", s.updatePullLabels)
 	register(api, "update-pr-labels-on-host", http.MethodPatch, hostPullPath+"/labels", "Add and remove pull request labels", s.updatePullLabelsOnHost)
 	register(api, "update-pr-assignees", http.MethodPatch, pullPath+"/assignees", "Add and remove pull request assignees", s.updatePullAssignees)
+	register(api, "update-pr-reviewers", http.MethodPatch, pullPath+"/reviewers", "Add and remove pull request reviewers", s.updatePullReviewers)
 	register(api, "update-pr-assignees-on-host", http.MethodPatch, hostPullPath+"/assignees", "Add and remove pull request assignees", s.updatePullAssigneesOnHost)
+	register(api, "update-pr-reviewers-on-host", http.MethodPatch, hostPullPath+"/reviewers", "Add and remove pull request reviewers", s.updatePullReviewersOnHost)
 	register(api, "get-pr-reviewer-accounts", http.MethodGet, pullPath+"/reviewer-accounts", "List pull request reviewer accounts", s.getReviewerAccounts)
 	register(api, "get-pr-reviewer-accounts-on-host", http.MethodGet, hostPullPath+"/reviewer-accounts", "List pull request reviewer accounts", s.getReviewerAccountsOnHost)
 	register(api, "set-pr-reviewers", http.MethodPut, pullPath+"/reviewers", "Set pull request reviewers", s.setPullReviewers)

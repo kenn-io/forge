@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
+	"golang.org/x/sync/errgroup"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -37,6 +38,60 @@ func (s *Syncer) TriggerRunWithPriority(
 	priorityRepos []RepoRef,
 ) (FullSyncReceipt, bool) {
 	return s.triggerRun(ctx, slices.Clone(priorityRepos), nil)
+}
+
+// TriggerRunForAdded is TriggerRunWithPriority for repositories that were just
+// added. A running sync can take minutes, so they are also synced beside it.
+func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
+	busy := s.running.Load()
+	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {
+		return
+	}
+	s.startAddedReads(WithUserRefresh(ctx), added)
+}
+
+// Syncing reports whether a pass holds the run slot, even before its first status.
+func (s *Syncer) Syncing() bool {
+	return s != nil && s.running.Load()
+}
+
+// SyncConfigAdditions syncs newly added repositories without requesting
+// a user refresh or queuing a second pass over unchanged repositories.
+func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []RepoRef) {
+	// Unverified routes are distinct, and verification must retry the read.
+	known := make(map[string]bool, len(previous))
+	for _, repo := range previous {
+		known[gitAccessKey(repo)] = true
+	}
+	added := slices.DeleteFunc(slices.Clone(resolved), func(repo RepoRef) bool {
+		return known[gitAccessKey(repo)]
+	})
+	if s.AutomaticSyncEnabled() {
+		s.startAddedReads(ctx, added)
+	}
+}
+
+func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.stopped {
+		return
+	}
+	ctx, cancel := s.mergeWithRunCtx(ctx)
+	s.wg.Go(func() {
+		defer cancel()
+		var reads errgroup.Group
+		reads.SetLimit(max(int(s.parallelism.Load()), 1))
+		for _, repo := range added {
+			reads.Go(func() error {
+				if err := s.readAddedRepo(ctx, repo); err != nil {
+					slog.Warn("read added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+				}
+				return nil
+			})
+		}
+		_ = reads.Wait()
+	})
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -164,6 +219,7 @@ func (s *Syncer) launchClaimedRun(
 // worker pool. Extracted into a struct so runWorker can be a
 // directly testable method instead of an inline closure.
 type runState struct {
+	archived                []repoObservation // protected by errMu until workers finish
 	completed               *atomic.Int32
 	maxShown                *atomic.Int32
 	errMu                   *sync.Mutex
@@ -196,6 +252,8 @@ type runState struct {
 	// longWait excludes workers' long-wait skips from follow-on drains without
 	// excluding the bucket from its normal sync cadence.
 	longWait *sync.Map
+	// firstSyncs tracks the goroutines of syncs that can pause.
+	firstSyncs sync.WaitGroup
 }
 
 // repoWork pairs a repo with its index in the configured repo list
@@ -203,6 +261,59 @@ type runState struct {
 type repoWork struct {
 	index int
 	repo  RepoRef
+	// first is set for a new repository whose sync pauses after its pull
+	// request list. The pass hands it out twice: with start set to begin the
+	// sync, and again to continue it.
+	first *firstSync
+	start bool
+}
+
+// firstSync is the sync of a new repository, which pauses once its open pull
+// requests are stored. Reading one new repository in full can take minutes, so
+// the pass lists all of them first. The paused sync keeps its list and what it
+// decided from it, so continuing repeats no request.
+type firstSync struct {
+	paused  chan struct{}
+	proceed chan bool // buffered, so a sync that already ended takes no reader
+	done    chan struct{}
+}
+
+func newFirstSync() *firstSync {
+	return &firstSync{
+		paused: make(chan struct{}), proceed: make(chan bool, 1), done: make(chan struct{}),
+	}
+}
+
+// errSyncThrottled ends a paused sync that the rate limits no longer admit.
+var errSyncThrottled = errors.New("skipped: rate limit throttled")
+
+// pause returns when a worker continues the sync, or an error to end it.
+func (f *firstSync) pause(ctx context.Context) error {
+	close(f.paused)
+	select {
+	case proceed := <-f.proceed:
+		if !proceed {
+			return errSyncThrottled
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// listing reports whether the sync has reached neither its pause nor its end.
+func (f *firstSync) listing() bool {
+	if f == nil {
+		return false
+	}
+	select {
+	case <-f.paused:
+		return false
+	case <-f.done:
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *Syncer) recordRunError(
@@ -264,116 +375,164 @@ func (s *Syncer) runWorker(
 			state.canceled.Store(true)
 			return
 		}
-		bucket, bucketErr := s.bucketKeyForRepo(repo, false)
-		if bucketErr != nil {
-			errMessage := bucketErr.Error()
-			s.recordRunError(state, repo, bucketErr, errMessage)
-			s.recordRepoSync(repo, bucketErr)
-			state.results[item.index].Error = errMessage
+		if item.first != nil && !item.start {
+			select {
+			case <-item.first.paused:
+			case <-item.first.done:
+				// It ended before its list, and is already counted.
+				continue
+			}
+		}
+		if !s.admitRepo(ctx, repo, item.index, state) {
+			switch {
+			case item.start:
+				close(item.first.done)
+			case item.first != nil:
+				item.first.proceed <- false
+				<-item.first.done
+			}
 			continue
 		}
-		// Provider reserve first: this credential's own GitHub pool. The
-		// tracker backoff below is a separate signal (secondary limits and
-		// Retry-After), so both gates apply.
-		//
-		// Crossing the reserve mid-pass skips the repository rather than
-		// sleeping the worker until reset. Dispatch already reports the same
-		// result for buckets that were over their reserve before the pass
-		// began, and holding a worker for up to an hour would let one spent
-		// credential occupy the whole pool while repositories on healthy
-		// credentials wait behind it. The next pass re-admits this one.
-		exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
-		var backoff bool
-		var wait time.Duration
-		var providerReset bool
-		if rt := s.hosts().rateTrackers[bucket]; rt != nil {
-			backoff, wait, providerReset = rt.BackoffWithProviderReset()
-		}
-		longWait := backoff && providerReset && wait > maxWorkerRateWait && withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
-		if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
-			state.results[item.index].Error = "skipped: rate limit throttled"
-			// A pause skips only this repository: a user-refreshed one may share
-			// the bucket, and revokeExhaustedBuckets rechecks the pause.
-			if exhausted && state.exhausted != nil {
-				state.exhausted.Store(bucket, struct{}{})
-			}
-			if longWait && state.longWait != nil {
-				state.longWait.Store(bucket, struct{}{})
-			}
-			done := state.completed.Add(1)
-			s.publishMonotonicProgress(state, done)
-			continue
-		}
-		if backoff {
-			s.publishStatus(&SyncStatus{
-				Running:  true,
-				Progress: "rate limited, waiting " + formatRateLimitWait(wait),
+		switch {
+		case item.start:
+			state.firstSyncs.Go(func() {
+				defer close(item.first.done)
+				s.syncAdmittedRepo(ctx, item, state)
 			})
 			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				state.canceled.Store(true)
-				return
+			case <-item.first.paused:
+			case <-item.first.done:
 			}
+		case item.first != nil:
+			item.first.proceed <- true
+			<-item.first.done
+		default:
+			s.syncAdmittedRepo(ctx, item, state)
 		}
-		repoName := repo.Owner + "/" + repo.Name
-		slog.Info("syncing repo", "repo", repoName)
-		nativeResultKey := repoFailKey(repo)
-		s.nativeStackResults.Delete(nativeResultKey)
-		resolved := repo
-		repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
-		err := s.syncRepoResolving(repoCtx, repo, &resolved)
-		if nativeResult, ok := s.nativeStackResults.LoadAndDelete(nativeResultKey); ok {
-			state.results[item.index].GitHubNativeStacks = nativeResult.(*GitHubNativeStackSyncResult)
+	}
+}
+
+// admitRepo applies the rate limits before a worker spends requests on repo. It
+// waits out a short backoff, and records the skip when it returns false.
+func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *runState) bool {
+	bucket, bucketErr := s.bucketKeyForRepo(repo, false)
+	if bucketErr != nil {
+		errMessage := bucketErr.Error()
+		s.recordRunError(state, repo, bucketErr, errMessage)
+		s.recordRepoSync(repo, bucketErr)
+		state.results[index].Error = errMessage
+		return false
+	}
+	// Provider reserve first: this credential's own GitHub pool. The
+	// tracker backoff below is a separate signal (secondary limits and
+	// Retry-After), so both gates apply.
+	//
+	// Crossing the reserve mid-pass skips the repository rather than
+	// sleeping the worker until reset. Dispatch already reports the same
+	// result for buckets that were over their reserve before the pass
+	// began, and holding a worker for up to an hour would let one spent
+	// credential occupy the whole pool while repositories on healthy
+	// credentials wait behind it. The next pass re-admits this one.
+	exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
+	var backoff bool
+	var wait time.Duration
+	var providerReset bool
+	if rt := s.hosts().rateTrackers[bucket]; rt != nil {
+		backoff, wait, providerReset = rt.BackoffWithProviderReset()
+	}
+	longWait := backoff && providerReset && wait > maxWorkerRateWait && withUserRefreshForRepo(ctx, repo).Value(userRefreshKey{}) == nil
+	if exhausted || longWait || s.backgroundPaused(ctx, repo, bucket) {
+		state.results[index].Error = errSyncThrottled.Error()
+		// A pause skips only this repository: a user-refreshed one may share
+		// the bucket, and revokeExhaustedBuckets rechecks the pause.
+		if exhausted && state.exhausted != nil {
+			state.exhausted.Store(bucket, struct{}{})
 		}
-		if err != nil {
-			// Bail without counting this repo only when the
-			// *run* context itself is canceled and the error
-			// reflects that. Per-request timeouts also come
-			// back as wrapped context.DeadlineExceeded but
-			// must reach the normal error path so they're
-			// captured in lastErr instead of being silently
-			// dropped.
-			if ctx.Err() != nil &&
-				(errors.Is(err, context.Canceled) ||
-					errors.Is(err, context.DeadlineExceeded)) {
-				state.canceled.Store(true)
-				return
-			}
-			errStr := err.Error()
-			if syncBudgetWait(err) {
-				slog.Info("repo waits for sync budget", "repo", repoName, "err", err)
-			} else {
-				slog.Error("sync repo failed", "repo", repoName, "err", err)
-			}
-			s.recordRunError(state, repo, err, errStr)
-			recordWorkerTimeout(repoCtx, err)
-			// Each index is written by exactly one worker. The partial
-			// typing requires the whole error to be the partial failure:
-			// a partial joined with any other failure is hard.
-			state.results[item.index].Error = errStr
-			if partial, ok := ExclusivePartialSyncFailure(err); ok {
-				state.results[item.index].PartialFailure = partial
-			}
+		if longWait && state.longWait != nil {
+			state.longWait.Store(bucket, struct{}{})
 		}
-		// Latch the canceled flag if ctx was canceled during
-		// syncRepo. A misbehaving Client implementation can
-		// ignore ctx and return nil (or a non-context error)
-		// even after cancellation; without this check the run
-		// would fall through to the success path and fire
-		// onSyncCompleted for what the user asked to cancel.
-		if ctx.Err() != nil {
+		done := state.completed.Add(1)
+		s.publishMonotonicProgress(state, done)
+		return false
+	}
+	if backoff {
+		s.publishStatus(&SyncStatus{
+			Running:  true,
+			Progress: "rate limited, waiting " + formatRateLimitWait(wait),
+		})
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			state.canceled.Store(true)
+			return false
+		}
+	}
+	return true
+}
+
+// syncAdmittedRepo syncs one repository of the pass and records its result.
+func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *runState) {
+	repo := item.repo
+	repoName := repo.Owner + "/" + repo.Name
+	slog.Info("syncing repo", "repo", repoName)
+	observation := repoObservation{resolved: repo}
+	repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
+	var afterFirstList func(context.Context) error
+	if item.first != nil {
+		afterFirstList = item.first.pause
+	}
+	err := s.syncRepoResolving(repoCtx, repo, &observation, afterFirstList)
+	if errors.Is(err, errSyncThrottled) {
+		// admitRepo recorded the skip.
+		return
+	}
+	resolved := observation.resolved
+	state.results[item.index].GitHubNativeStacks = observation.nativeStacks
+	if err != nil {
+		// Bail without counting this repo only when the
+		// *run* context itself is canceled and the error
+		// reflects that. Per-request timeouts also come
+		// back as wrapped context.DeadlineExceeded but
+		// must reach the normal error path so they're
+		// captured in lastErr instead of being silently
+		// dropped.
+		if ctx.Err() != nil &&
+			(errors.Is(err, context.Canceled) ||
+				errors.Is(err, context.DeadlineExceeded)) {
 			state.canceled.Store(true)
 			return
 		}
-		s.recordRepoSync(resolved, err)
-		if err == nil {
-			s.saveListETags(ctx, resolved, observed)
+		errStr := err.Error()
+		if syncBudgetWait(err) {
+			slog.Info("repo waits for sync budget", "repo", repoName, "err", err)
+		} else {
+			slog.Error("sync repo failed", "repo", repoName, "err", err)
 		}
-		s.startRepoSyncedHook(state, item.index)
-		done := state.completed.Add(1)
-		s.publishMonotonicProgress(state, done)
+		s.recordRunError(state, repo, err, errStr)
+		recordWorkerTimeout(repoCtx, err)
+		state.results[item.index].setError(err)
+	} else if resolved.Archived {
+		state.errMu.Lock()
+		state.archived = append(state.archived, observation)
+		state.errMu.Unlock()
 	}
+	// Latch the canceled flag if ctx was canceled during
+	// syncRepo. A misbehaving Client implementation can
+	// ignore ctx and return nil (or a non-context error)
+	// even after cancellation; without this check the run
+	// would fall through to the success path and fire
+	// onSyncCompleted for what the user asked to cancel.
+	if ctx.Err() != nil {
+		state.canceled.Store(true)
+		return
+	}
+	s.recordRepoSync(resolved, err)
+	if err == nil {
+		s.saveListETags(ctx, resolved, observed)
+	}
+	s.startRepoSyncedHook(state, item.index)
+	done := state.completed.Add(1)
+	s.publishMonotonicProgress(state, done)
 }
 
 // startRepoSyncedHook hands a finished repository to onRepoSynced without
@@ -385,13 +544,21 @@ func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 	if s.onRepoSynced == nil || state.repoHooks == nil {
 		return
 	}
-	result := []RepoSyncResult{state.results[index]}
-	state.repoHooks.Go(func() {
-		s.RunUnderStackProjection(func() {
-			s.dropStaleNativeStackResults(result)
-			s.onRepoSynced(result)
-		})
+	result := state.results[index]
+	state.repoHooks.Go(func() { s.runRepoSyncedHook(result) })
+}
+
+func (s *Syncer) runRepoSyncedHook(result RepoSyncResult) {
+	results := []RepoSyncResult{result}
+	s.RunUnderStackProjection(func() {
+		s.dropStaleNativeStackResults(results)
+		s.onRepoSynced(results)
 	})
+}
+
+func (result *RepoSyncResult) setError(err error) {
+	result.Error = err.Error()
+	result.PartialFailure, _ = ExclusivePartialSyncFailure(err)
 }
 
 func syncErrorCodeFor(err error) SyncErrorCode {
@@ -549,8 +716,12 @@ func (s *Syncer) runOnceWithSlot(
 		}
 	}
 	s.startupRepoSyncTimes = nil
-	s.runMu.Unlock()
 	startedAt := time.Now()
+	if onlyRepos == nil && s.syncTicker != nil {
+		// The next tick must not precede the deadlines based on startedAt.
+		s.syncTicker.Reset(s.interval)
+	}
+	s.runMu.Unlock()
 	var terminalStatus *SyncStatus
 	defer func() {
 		// Serialize the terminal snapshot with slot release. A new run may
@@ -666,7 +837,7 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	ctx = withDrainTimeouts(ctx)
-	repos = s.reconcileArchivedRepos(
+	repos, archived := s.reconcileArchivedRepos(
 		ctx,
 		repos,
 		archivedEligibility,
@@ -740,6 +911,32 @@ func (s *Syncer) runOnceWithSlot(
 		})
 	}
 
+	admitted := func(bucket string, repo RepoRef) bool {
+		return cadenceEligibleBuckets[bucket] ||
+			repoMatchesAnyIntent(repo, bypassRepos) && bypassEligibleBuckets[bucket]
+	}
+	send := func(item repoWork) bool {
+		select {
+		case work <- item:
+			return true
+		case <-ctx.Done():
+			canceled.Store(true)
+			return false
+		}
+	}
+	// A few new repositories all get a worker at once, so only more of them
+	// are listed first.
+	var unlisted []int
+	for i, r := range repos {
+		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialClone(ctx, r) {
+			unlisted = append(unlisted, i)
+		}
+	}
+	if len(unlisted) <= workers {
+		unlisted = nil
+	}
+	started := make(map[int]*firstSync, len(unlisted))
+
 	var deferred []repoWork
 dispatch:
 	for i, r := range repos {
@@ -753,19 +950,13 @@ dispatch:
 			s.publishMonotonicProgress(state, done)
 			continue
 		}
-		eligible := cadenceEligibleBuckets[bucket]
-		if !eligible && repoMatchesAnyIntent(r, bypassRepos) {
-			eligible = bypassEligibleBuckets[bucket]
-			if eligible {
-				eligibleBuckets[bucket] = true
-			}
-		}
-		if !eligible {
-			results[i].Error = "skipped: rate limit throttled"
+		if !admitted(bucket, r) {
+			results[i].Error = errSyncThrottled.Error()
 			done := completed.Add(1)
 			s.publishMonotonicProgress(state, done)
 			continue
 		}
+		eligibleBuckets[bucket] = true
 		activeRepos = append(activeRepos, r)
 		// Check ctx before entering the select. Go's select picks
 		// pseudo-randomly when both branches are ready, so a naked
@@ -777,15 +968,25 @@ dispatch:
 			canceled.Store(true)
 			break dispatch
 		}
-		item := repoWork{index: i, repo: r}
-		if hostTimedOut(ctx, r) {
+		// Repositories before the first new one keep their turn.
+		if len(unlisted) > 0 && i == unlisted[0] {
+			for _, n := range unlisted {
+				if hostTimedOut(ctx, repos[n]) {
+					continue
+				}
+				first := newFirstSync()
+				if !send(repoWork{index: n, repo: repos[n], first: first, start: true}) {
+					break dispatch
+				}
+				started[n] = first
+			}
+		}
+		item := repoWork{index: i, repo: r, first: started[i]}
+		if hostTimedOut(ctx, r) || item.first.listing() {
 			deferred = append(deferred, item)
 			continue
 		}
-		select {
-		case work <- item:
-		case <-ctx.Done():
-			canceled.Store(true)
+		if !send(item) {
 			break dispatch
 		}
 	}
@@ -794,14 +995,18 @@ dispatch:
 			canceled.Store(true)
 			break
 		}
-		select {
-		case work <- item:
-		case <-ctx.Done():
-			canceled.Store(true)
-		}
+		send(item)
 	}
 	close(work)
 	wg.Wait()
+	// End a sync that lost its turn, such as when its credential was removed.
+	for _, first := range started {
+		select {
+		case first.proceed <- false:
+		default:
+		}
+	}
+	state.firstSyncs.Wait()
 	drainEligibleBuckets := maps.Clone(eligibleBuckets)
 	state.longWait.Range(func(key, _ any) bool {
 		bucket := key.(string)
@@ -845,6 +1050,10 @@ dispatch:
 	}
 	if !canceled.Load() && ctx.Err() == nil {
 		s.recordDrainTimeouts(ctx, state, results)
+		for _, repo := range append(archived, state.archived...) {
+			s.finishArchivedRepo(ctx, repo, state)
+		}
+		results = state.results
 		s.finishSyncPass(pass)
 	}
 
@@ -1053,6 +1262,9 @@ func prioritizeRepos(repos, priorityRepos []RepoRef) []RepoRef {
 	return out
 }
 
+// excludeArchivedRepos drops provider-archived repositories from a live sync
+// pass. Archived repos stay tracked in s.repos for archive collection and
+// API surfaces; only live polling skips them.
 func excludeArchivedRepos(repos []RepoRef) []RepoRef {
 	live := make([]RepoRef, 0, len(repos))
 	skipped := make([]string, 0)

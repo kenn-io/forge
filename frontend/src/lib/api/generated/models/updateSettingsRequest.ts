@@ -10,6 +10,7 @@ import type { KataProjectRepoMapping } from "./kataProjectRepoMapping.ts";
 import type { McpSettingsUpdate } from "./mcpSettingsUpdate.ts";
 import type { ModeVisibility } from "./modeVisibility.ts";
 import type { NotificationsSettingsUpdate } from "./notificationsSettingsUpdate.ts";
+import type { PinnedFilter } from "./pinnedFilter.ts";
 import type { PullRequests } from "./pullRequests.ts";
 import type { QuickAction } from "./quickAction.ts";
 import type { RoborevSettingsUpdate } from "./roborevSettingsUpdate.ts";
@@ -30,6 +31,7 @@ export interface UpdateSettingsRequest {
   mcp?: McpSettingsUpdate;
   modes?: ModeVisibility;
   notifications?: NotificationsSettingsUpdate;
+  pinned_filters?: PinnedFilter[];
   pull_requests?: PullRequests;
   quick_actions?: QuickAction[];
   roborev?: RoborevSettingsUpdate;

@@ -10,11 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/docs"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/kit/fsname"
 )
 
 const docsMaxBodyBytes = 4 << 20
@@ -130,6 +132,9 @@ type docsReadFileOutput struct {
 	Body struct {
 		RelPath string `json:"rel_path"`
 		Content string `json:"content"`
+		// ValidUTF8 is false when Content lost bytes to replacement characters.
+		ValidUTF8 bool   `json:"valid_utf8"`
+		Digest    string `json:"digest"`
 	}
 }
 
@@ -137,11 +142,13 @@ type docsWriteFileInput struct {
 	ID   string `path:"id"`
 	Path string `query:"path"`
 	Body struct {
-		Content string `json:"content" required:"false"`
+		BaseDigest string `json:"base_digest"`
+		Content    string `json:"content" required:"false"`
 	}
 }
 
 type docsFileWriteBody struct {
+	Digest  string `json:"digest"`
 	RelPath string `json:"rel_path"`
 	Size    int    `json:"size"`
 }
@@ -232,7 +239,8 @@ type docsBrowseOutput struct {
 type docsGitPublishInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Message string `json:"message" required:"false"`
+		Message         string   `json:"message" required:"false"`
+		ReviewedCommits []string `json:"reviewed_commits,omitempty" doc:"Unpushed commits from the preview that may be pushed too"`
 	}
 }
 
@@ -384,7 +392,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 	if s.saveFolders == nil {
 		return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
-	path := strings.TrimSpace(in.Body.Path)
+	path := fsname.UnquoteWindowsPath(strings.TrimSpace(in.Body.Path))
 	if strings.TrimSpace(path) == "" {
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, "path is required", map[string]any{"reason": "missingPath"})
 	}
@@ -414,7 +422,7 @@ func (s *Handler) createDocsFolder(_ context.Context, in *createDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	added, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -446,7 +454,7 @@ func (s *Handler) updateDocsFolder(_ context.Context, in *updateDocsFolderInput)
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	renamed, err := s.docsRegistry.Lookup(id)
 	if err != nil {
@@ -477,13 +485,13 @@ func (s *Handler) deleteDocsFolder(_ context.Context, in *docsFolderIDInput) (*d
 		if errors.Is(err, ErrSettingsUnavailable) {
 			return nil, httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 		}
-		return nil, httpapi.Internal("save config: " + err.Error())
+		return nil, httpapi.SaveConfigProblem(err)
 	}
 	return &docsNoContentOutput{Status: http.StatusNoContent}, nil
 }
 
 func (s *Handler) browseDocsFolders(_ context.Context, in *docsBrowseInput) (*docsBrowseOutput, error) {
-	path := in.Path
+	path := fsname.UnquoteWindowsPath(in.Path)
 	if path == "" {
 		path = "~"
 	}
@@ -560,7 +568,7 @@ func (s *Handler) publishDocsGit(ctx context.Context, in *docsGitPublishInput) (
 	}
 	defer s.docsPublishLocks.Release(folder.Path)
 
-	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message)
+	published, err := s.docsRegistry.GitPublish(ctx, in.ID, in.Body.Message, in.Body.ReviewedCommits)
 	if err != nil {
 		return nil, docsGitPublishProblem(err)
 	}
@@ -604,7 +612,8 @@ func (s *Handler) readDocsFile(_ context.Context, in *docsFolderPathInput) (*doc
 	}
 	out := &docsReadFileOutput{}
 	out.Body.RelPath = in.Path
-	out.Body.Content = string(body)
+	out.Body.Content, out.Body.ValidUTF8 = string(body), utf8.Valid(body)
+	out.Body.Digest = docs.FileDigest(body)
 	return out, nil
 }
 
@@ -612,11 +621,11 @@ func (s *Handler) writeDocsFile(_ context.Context, in *docsWriteFileInput) (*doc
 	if in.Path == "" {
 		return nil, docsMissingPathProblem()
 	}
-	if err := s.docsRegistry.WriteFile(in.ID, in.Path, []byte(in.Body.Content)); err != nil {
+	if err := s.docsRegistry.WriteFile(in.ID, in.Path, []byte(in.Body.Content), in.Body.BaseDigest); err != nil {
 		return nil, docsRegistryProblem(err)
 	}
 	return &docsWriteFileOutput{
-		Body: docsFileWriteBody{RelPath: in.Path, Size: len(in.Body.Content)},
+		Body: docsFileWriteBody{RelPath: in.Path, Size: len(in.Body.Content), Digest: docs.FileDigest([]byte(in.Body.Content))},
 	}, nil
 }
 
@@ -633,7 +642,7 @@ func (s *Handler) createDocsFile(_ context.Context, in *docsCreateFileInput) (*d
 	}
 	return &docsCreateFileOutput{
 		Status: http.StatusCreated,
-		Body:   docsFileWriteBody{RelPath: in.Path, Size: len(content)},
+		Body:   docsFileWriteBody{RelPath: in.Path, Size: len(content), Digest: docs.FileDigest([]byte(content))},
 	}, nil
 }
 
@@ -752,8 +761,12 @@ func docsRegistryProblem(err error) huma.StatusError {
 		return httpapi.Forbidden(err.Error(), map[string]any{"reason": "outsideFolder"})
 	case errors.Is(err, docs.ErrUnsupportedExtension):
 		return httpapi.NewProblem(http.StatusUnsupportedMediaType, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "unsupportedExtension"})
+	case errors.Is(err, docs.ErrFileChanged):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	case errors.Is(err, docs.ErrAlreadyExists):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "alreadyExists"})
+	case errors.Is(err, docs.ErrInvalidUTF8):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "invalidUTF8"})
 	case errors.Is(err, os.ErrNotExist):
 		return httpapi.NotFound(httpapi.CodeNotFound, err.Error(), map[string]any{"reason": "notFound"})
 	default:
@@ -789,6 +802,8 @@ func docsGitPublishProblem(err error) huma.StatusError {
 		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "notGitRepo"})
 	case errors.Is(err, docs.ErrIndexNotClean):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "indexNotClean"})
+	case errors.Is(err, docs.ErrUnreviewedCommits):
+		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "unreviewedCommits"})
 	case errors.Is(err, docs.ErrConflict):
 		return httpapi.Conflict(httpapi.CodeConflict, err.Error(), map[string]any{"reason": "conflict"})
 	default:

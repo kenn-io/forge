@@ -45,11 +45,12 @@ type user struct {
 	DisplayName string `json:"displayName"`
 }
 type repository struct {
-	ID          int64  `json:"id"`
-	Slug        string `json:"slug"`
-	Description string `json:"description"`
-	Public      *bool  `json:"public"`
-	Archived    bool   `json:"archived"`
+	Origin      *struct{} `json:"origin"`
+	ID          int64     `json:"id"`
+	Slug        string    `json:"slug"`
+	Description string    `json:"description"`
+	Public      *bool     `json:"public"`
+	Archived    bool      `json:"archived"`
 	Project     struct {
 		Key    string `json:"key"`
 		Public *bool  `json:"public"`
@@ -74,7 +75,7 @@ func (r repository) normalize(host string) (platform.Repository, error) {
 		return platform.Repository{}, platform.ProviderContract(platform.KindBitbucket, host, "repository", errors.New("missing repository identity"))
 	}
 	ref := platform.RepoRef{Platform: platform.KindBitbucket, Host: host, Owner: r.Project.Key, Name: r.Slug, RepoPath: r.Project.Key + "/" + r.Slug, Key: platform.RepositoryIDKey(r.ID), WebURL: r.Links.webURL(), CloneURL: r.Links.cloneURL()}
-	return platform.Repository{Ref: ref, Description: r.Description, Private: r.private(), Archived: r.Archived, WebURL: ref.WebURL, CloneURL: ref.CloneURL, Features: platform.RepositoryFeatures{IssuesEnabled: new(false), MergeRequestsEnabled: new(true)}}, nil
+	return platform.Repository{Ref: ref, Description: r.Description, Fork: r.Origin != nil, Private: r.private(), Archived: r.Archived, WebURL: ref.WebURL, CloneURL: ref.CloneURL, Features: platform.RepositoryFeatures{IssuesEnabled: new(false), MergeRequestsEnabled: new(true)}}, nil
 }
 
 type branch struct {
@@ -98,6 +99,7 @@ type pull struct {
 	Draft       bool          `json:"draft"`
 	Created     int64         `json:"createdDate"`
 	Updated     int64         `json:"updatedDate"`
+	Closed      int64         `json:"closedDate"`
 	From        branch        `json:"fromRef"`
 	To          branch        `json:"toRef"`
 	Author      participant   `json:"author"`
@@ -108,6 +110,14 @@ type pull struct {
 			ID string `json:"id"`
 		} `json:"mergeCommit"`
 	} `json:"properties"`
+}
+
+// optionalTime returns nil for a date the server left out.
+func optionalTime(millis int64) *time.Time {
+	if millis == 0 {
+		return nil
+	}
+	return new(time.UnixMilli(millis).UTC())
 }
 
 func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
@@ -122,6 +132,11 @@ func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
 	default:
 		return platform.MergeRequest{}, platform.ProviderContract(ref.Platform, ref.Host, "state", errors.New("unknown pull request state"))
 	}
+	closedAt := optionalTime(p.Closed)
+	var mergedAt *time.Time
+	if state == "merged" {
+		mergedAt = closedAt
+	}
 	reviewers := make([]string, 0, len(p.Reviewers))
 	decision := ""
 	for _, r := range p.Reviewers {
@@ -132,5 +147,5 @@ func (p pull) normalize(ref platform.RepoRef) (platform.MergeRequest, error) {
 			decision = "APPROVED"
 		}
 	}
-	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.webURL(), Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, Author: p.Author.User.Name, AuthorDisplayName: p.Author.User.DisplayName, HeadBranch: strings.TrimPrefix(p.From.ID, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.To.ID, "refs/heads/"), HeadSHA: p.From.LatestCommit, BaseSHA: p.To.LatestCommit, HeadRepoCloneURL: p.From.Repository.Links.cloneURL(), HeadRepoCloneURLUnknown: p.From.Repository.Links.cloneURL() == "", CreatedAt: time.UnixMilli(p.Created).UTC(), UpdatedAt: time.UnixMilli(p.Updated).UTC(), LastActivityAt: time.UnixMilli(p.Updated).UTC(), RequestedReviewers: reviewers, ReviewDecision: decision, MergeCommitSHA: p.Properties.MergeCommit.ID}, nil
+	return platform.MergeRequest{Repo: ref, PlatformID: int64(p.ID), PlatformExternalID: strconv.Itoa(p.ID), Number: p.ID, URL: p.Links.webURL(), Title: p.Title, Body: p.Description, State: state, IsDraft: p.Draft, Author: p.Author.User.Name, AuthorDisplayName: p.Author.User.DisplayName, HeadBranch: strings.TrimPrefix(p.From.ID, "refs/heads/"), BaseBranch: strings.TrimPrefix(p.To.ID, "refs/heads/"), HeadSHA: p.From.LatestCommit, BaseSHA: p.To.LatestCommit, HeadRepoCloneURL: p.From.Repository.Links.cloneURL(), HeadRepoCloneURLUnknown: p.From.Repository.Links.cloneURL() == "", CreatedAt: time.UnixMilli(p.Created).UTC(), UpdatedAt: time.UnixMilli(p.Updated).UTC(), LastActivityAt: time.UnixMilli(p.Updated).UTC(), MergedAt: mergedAt, ClosedAt: closedAt, RequestedReviewers: reviewers, ReviewDecision: decision, MergeCommitSHA: p.Properties.MergeCommit.ID}, nil
 }

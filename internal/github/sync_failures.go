@@ -119,6 +119,11 @@ func partialItemFailureError(message string, cause error) error {
 	return fmt.Errorf("%s: %w", message, cause)
 }
 
+func onlyCommentsFailed(err error) bool {
+	partial, ok := errors.AsType[*PartialSyncError](err)
+	return ok && partial.commentsOnly
+}
+
 func partialSyncFailureScope(err error) failScope {
 	partial, ok := errors.AsType[*PartialSyncError](err)
 	if !ok {

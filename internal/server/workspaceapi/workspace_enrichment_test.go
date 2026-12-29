@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,32 @@ func TestApplyWorktreeDivergenceReportsMissingConfiguredUpstream(t *testing.T) {
 	assert.Nil(resp.CommitsAhead)
 	assert.Nil(resp.CommitsBehind)
 	assert.Nil(resp.CommitsVsPRHead)
+}
+
+func TestApplyWorktreeDivergenceWithMainOnlyFetchMapping(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	work := gitfixture.DivergenceWorktree(t)
+	gitfixture.Run(t, work, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	gitfixture.Run(t, work, "commit", "--allow-empty", "-m", "local change")
+	summary := &db.WorkspaceSummary{WorktreePath: work}
+
+	stored := workspaceResponse{ID: "ws-stored"}
+	require.NoError(applyWorktreeDivergence(t.Context(), &stored, summary))
+	require.NotNil(stored.CommitsAhead)
+	require.NotNil(stored.CommitsBehind)
+	assert.Equal(1, *stored.CommitsAhead)
+	assert.Zero(*stored.CommitsBehind)
+	assert.Nil(stored.BranchUpstreamMissing)
+
+	gitfixture.Run(t, work, "update-ref", "-d", "refs/remotes/origin/feature")
+	missing := workspaceResponse{ID: "ws-missing"}
+	require.NoError(applyWorktreeDivergence(t.Context(), &missing, summary))
+	require.NotNil(missing.BranchUpstreamMissing)
+	assert.True(*missing.BranchUpstreamMissing)
+	assert.Nil(missing.CommitsAhead)
+	assert.Nil(missing.CommitsBehind)
 }
 
 func newEnrichmentTestHandler(t *testing.T, tmuxScript string) *Handler {
@@ -1100,47 +1127,50 @@ func TestWorkspaceRuntimeExitInvalidatesCachedTmuxEnrichment(t *testing.T) {
 
 func TestRuntimeExitForgetsSessionWithoutTmuxAfterWaitingForBusyWriter(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	ctx := t.Context()
-	srv := newEnrichmentTestHandler(t, "")
-	require.NoError(srv.db.InsertWorkspace(ctx, &db.Workspace{
-		ID: "ws-busy", Platform: "github", PlatformHost: "github.com",
-		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
-		ItemKey: db.AdHocWorkspaceItemKey("work/busy"), GitHeadRef: "work/busy",
-		WorkspaceBranch: "work/busy", WorktreePath: t.TempDir(), Status: "ready",
-	}))
-	createdAt := time.Date(2026, 11, 12, 3, 37, 1, 0, time.UTC)
-	require.NoError(srv.db.RecordWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
-		WorkspaceID: "ws-busy", SessionKey: "ws-busy_agent", TargetKey: "helper",
-		Label: "Helper", Kind: string(localruntime.LaunchTargetAgent), CreatedAt: createdAt,
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		ctx := t.Context()
+		srv := newEnrichmentTestHandler(t, "")
+		require.NoError(srv.db.InsertWorkspace(ctx, &db.Workspace{
+			ID: "ws-busy", Platform: "github", PlatformHost: "github.com",
+			RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeAdHoc,
+			ItemKey: db.AdHocWorkspaceItemKey("work/busy"), GitHeadRef: "work/busy",
+			WorkspaceBranch: "work/busy", WorktreePath: t.TempDir(), Status: "ready",
+		}))
+		createdAt := time.Date(2026, 11, 12, 3, 37, 1, 0, time.UTC)
+		require.NoError(srv.db.RecordWorkspaceRuntimeSession(ctx, &db.WorkspaceRuntimeSession{
+			WorkspaceID: "ws-busy", SessionKey: "ws-busy_agent", TargetKey: "helper",
+			Label: "Helper", Kind: string(localruntime.LaunchTargetAgent), CreatedAt: createdAt,
+		}))
 
-	// SQLite has one writer. Busy machines have kept it longer than the two
-	// seconds the exit handler once gave its delete, which left the row of a
-	// finished agent for recovery to resume. Hold it longer than that.
-	held := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
-	go func() {
-		holderDone <- srv.db.Tx(context.WithoutCancel(ctx), func(*sql.Tx) error {
-			close(held)
-			<-release
-			return nil
+		// SQLite has one writer. Busy machines have kept it longer than the two
+		// seconds the exit handler once gave its delete, which left the row of a
+		// finished agent for recovery to resume. Hold it longer than that.
+		held := make(chan struct{})
+		release := make(chan struct{})
+		holderDone := make(chan error, 1)
+		go func() {
+			holderDone <- srv.db.Tx(context.WithoutCancel(ctx), func(*sql.Tx) error {
+				close(held)
+				<-release
+				return nil
+			})
+		}()
+		<-held
+		// The synctest clock makes these three seconds pass at once.
+		releaseTimer := time.AfterFunc(3*time.Second, func() { close(release) })
+		defer releaseTimer.Stop()
+
+		srv.HandleRuntimeSessionExit(localruntime.SessionInfo{
+			WorkspaceID: "ws-busy", Key: "ws-busy_agent",
+			Kind: localruntime.LaunchTargetAgent, CreatedAt: createdAt,
 		})
-	}()
-	<-held
-	releaseTimer := time.AfterFunc(3*time.Second, func() { close(release) })
-	defer releaseTimer.Stop()
 
-	srv.HandleRuntimeSessionExit(localruntime.SessionInfo{
-		WorkspaceID: "ws-busy", Key: "ws-busy_agent",
-		Kind: localruntime.LaunchTargetAgent, CreatedAt: createdAt,
+		require.NoError(<-holderDone)
+		stored, err := srv.db.ListWorkspaceRuntimeSessions(ctx, "ws-busy")
+		require.NoError(err)
+		require.Empty(stored)
 	})
-
-	require.NoError(<-holderDone)
-	stored, err := srv.db.ListWorkspaceRuntimeSessions(ctx, "ws-busy")
-	require.NoError(err)
-	require.Empty(stored)
 }
 
 func TestWorkspaceEnrichmentCachesWorkingActivityDespiteSlowSession(t *testing.T) {

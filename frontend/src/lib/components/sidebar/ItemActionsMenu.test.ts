@@ -24,6 +24,17 @@ const mixed: ListItemTarget[] = [
   { kind: "pull", item: pullOnMirror },
 ];
 
+function serverError(): GeneratedProblemResponse {
+  const failure = {
+    type: "about:blank",
+    title: "Internal error",
+    status: 500,
+    code: "internalError" as const,
+    detail: "boom",
+  };
+  return new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 }));
+}
+
 describe("ItemActionsMenu with a mixed selection", () => {
   const originalFetch = globalThis.fetch;
   const mergePull = vi.fn();
@@ -33,6 +44,9 @@ describe("ItemActionsMenu with a mixed selection", () => {
   const getRepo = vi.fn();
   const getRepoOnHost = vi.fn();
   const listRepoLabels = vi.fn();
+  const getCommentAutocomplete = vi.fn();
+  const getCommentAutocompleteOnHost = vi.fn();
+  const getWorkspace = vi.fn();
 
   beforeEach(() => {
     globalThis.fetch = createMockApiFetch().fetch;
@@ -40,6 +54,7 @@ describe("ItemActionsMenu with a mixed selection", () => {
     mergePullOnHost.mockReset().mockResolvedValue({ merged: true, sha: "", message: "" });
     approvePullWorkflows.mockReset().mockResolvedValue({ status: "approved_workflows", approved_count: 1 });
     approvePullWorkflowsOnHost.mockReset().mockResolvedValue({ status: "approved_workflows", approved_count: 1 });
+    getWorkspace.mockReset();
     // The two repositories share only rebase merges.
     getRepo
       .mockReset()
@@ -59,7 +74,14 @@ describe("ItemActionsMenu with a mixed selection", () => {
       props: {
         client: makeGeneratedClient({
           PullRequestsService: { mergePull, mergePullOnHost, approvePullWorkflows, approvePullWorkflowsOnHost },
-          RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
+          RepositoriesService: {
+            getRepo,
+            getRepoOnHost,
+            listRepoLabels,
+            getCommentAutocomplete,
+            getCommentAutocompleteOnHost,
+          },
+          WorkspacesService: { getWorkspace },
         }),
         anchor: { x: 10, y: 10 },
         returnFocus: undefined,
@@ -138,15 +160,130 @@ describe("ItemActionsMenu with a mixed selection", () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 
-  it("says when a repository's merge settings could not load instead of loading forever", async () => {
-    const failure = {
-      type: "about:blank",
-      title: "Internal error",
-      status: 500,
-      code: "internalError" as const,
-      detail: "boom",
+  function pullWithWorkspace(number: number): ListItemTarget {
+    return {
+      kind: "pull",
+      item: { ...pullOnGitHub, Number: number, workspace: { id: `ws-${number}`, status: "ready" } },
     };
-    getRepo.mockRejectedValue(new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 })));
+  }
+
+  async function openBulkMerge(count: number) {
+    await fireEvent.click(screen.getByRole("menuitem", { name: `Merge ${count} PRs...` }));
+    const dialog = within(await screen.findByRole("dialog", { name: `Merge ${count} PRs?` }));
+    const confirm = dialog.getByRole("button", { name: `Merge ${count} PRs` });
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    return {
+      dialog,
+      confirm,
+      checkbox: dialog.getByRole<HTMLInputElement>("checkbox", { name: "Delete workspaces after merge" }),
+    };
+  }
+
+  const deletedWorkspaces = () =>
+    Object.fromEntries(mergePull.mock.calls.map((call) => [call[0].number, call[1].delete_workspace_id]));
+
+  it("deletes only the workspaces known to hold nothing their pull request lacks", async () => {
+    const notFound = { type: "about:blank", title: "Not found", status: 404, code: "notFound" as const };
+    getWorkspace.mockImplementation(({ id }: { id: string }) => {
+      if (id === "ws-42") return Promise.resolve({ commits_not_in_pr_head: 0 });
+      if (id === "ws-43") return Promise.resolve({ commits_not_in_pr_head: 2 });
+      // A workspace that is not ready reports no count.
+      if (id === "ws-44") return Promise.resolve({});
+      if (id === "ws-45") {
+        return Promise.reject(new GeneratedProblemResponse(notFound, Response.json(notFound, { status: 404 })));
+      }
+      return new Promise(() => {});
+    });
+    renderMenu([42, 43, 44, 45, 46].map(pullWithWorkspace));
+
+    const { dialog, confirm, checkbox } = await openBulkMerge(5);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+    await waitFor(() =>
+      expect(dialog.getAllByRole("status").map((note) => note.textContent?.trim())).toEqual([
+        "Keeps acme/widgets#43: 2 commits in this workspace aren't in the pull request",
+        "Keeps acme/widgets#44, acme/widgets#45, acme/widgets#46: commits not checked",
+      ]),
+    );
+    expect(getWorkspace.mock.calls[0]?.slice(0, 2)).toEqual([
+      { id: "ws-42" },
+      { pr_head: pullOnGitHub.platform_head_sha },
+    ]);
+    await fireEvent.click(confirm);
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(5));
+    expect(deletedWorkspaces()).toEqual({
+      42: "ws-42",
+      43: undefined,
+      44: undefined,
+      45: undefined,
+      46: undefined,
+    });
+  });
+
+  it("keeps every workspace when the counts arrive after the merge was confirmed", async () => {
+    const count = Promise.withResolvers<{ commits_not_in_pr_head: number }>();
+    getWorkspace.mockReturnValue(count.promise);
+    renderMenu([42, 43].map(pullWithWorkspace));
+
+    const { confirm, checkbox } = await openBulkMerge(2);
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.disabled).toBe(true);
+    await fireEvent.click(confirm);
+    count.resolve({ commits_not_in_pr_head: 0 });
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(2));
+    expect(deletedWorkspaces()).toEqual({ 42: undefined, 43: undefined });
+  });
+
+  it("keeps the workspaces the user unticked when another count arrives", async () => {
+    const late = Promise.withResolvers<{ commits_not_in_pr_head: number }>();
+    getWorkspace.mockImplementation(({ id }: { id: string }) =>
+      id === "ws-42" ? Promise.resolve({ commits_not_in_pr_head: 0 }) : late.promise,
+    );
+    renderMenu([42, 43].map(pullWithWorkspace));
+
+    const { dialog, confirm, checkbox } = await openBulkMerge(2);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+    await fireEvent.click(checkbox);
+    late.resolve({ commits_not_in_pr_head: 0 });
+    await waitFor(() => expect(dialog.queryByRole("status")).toBeNull());
+    expect(checkbox.checked).toBe(false);
+    await fireEvent.click(confirm);
+
+    await waitFor(() => expect(mergePull).toHaveBeenCalledTimes(2));
+    expect(deletedWorkspaces()).toEqual({ 42: undefined, 43: undefined });
+  });
+
+  // Forge ignores a second request while its own merge waits for CI, so the
+  // dialog could not keep a promise about that pull request's workspace.
+  it("leaves out a pull request that Forge already merges after CI", async () => {
+    getWorkspace.mockResolvedValue({ commits_not_in_pr_head: 2 });
+    const waiting = pullWithWorkspace(43);
+    Object.assign(waiting.item, { CIStatus: "pending", deferred_merge_pending: true });
+    renderMenu([pullWithWorkspace(42), waiting]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Merge 1 of 2 PRs..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Merge 1 PR?" });
+    await waitFor(() => expect(within(dialog).getByRole("status").textContent).toContain("2 commits"));
+    expect(dialog.textContent).not.toContain("#43");
+  });
+
+  it.each([
+    { state: "Forge's merge waits for CI", row: { CIStatus: "pending" }, reason: "Merges after CI" },
+    // The provider's auto-merge takes the workspace choice of a repeated request.
+    { state: "auto-merge is on", row: { CIStatus: "pending", auto_merge_enabled: true }, reason: null },
+    // With CI done the merge runs now and replaces the one that waited.
+    { state: "CI has finished", row: { CIStatus: "success", CIChecksJSON: "[]" }, reason: null },
+  ])("offers a merge again only when it takes effect: $state", ({ row, reason }) => {
+    renderMenu([{ kind: "pull", item: { ...pullOnGitHub, deferred_merge_pending: true, ...row } }]);
+
+    const merge = screen.getByRole("menuitem", { name: /^Merge PR/ });
+    expect(merge.getAttribute("aria-disabled") === "true" || merge.hasAttribute("disabled")).toBe(reason !== null);
+    if (reason) expect(merge.textContent).toContain(reason);
+  });
+
+  it("says when a repository's merge settings could not load instead of loading forever", async () => {
+    getRepo.mockRejectedValue(serverError());
     // A repository no earlier test loaded, so no cached methods hide the failure.
     const gadgets = { ...pullOnGitHub, repo: { ...pullOnGitHub.repo, name: "gadgets", repo_path: "acme/gadgets" } };
     renderMenu([{ kind: "pull", item: gadgets }]);
@@ -163,24 +300,55 @@ describe("ItemActionsMenu with a mixed selection", () => {
     expect(within(dialog).getByRole("button", { name: "Merge 1 PR" }).hasAttribute("disabled")).toBe(true);
   });
 
+  it("counts an item once when two of its labels share a name", async () => {
+    const bug = { name: "bug", color: "d73a4a", description: "", is_default: false };
+    listRepoLabels.mockReset().mockResolvedValue({ labels: [bug] });
+    const updateIssueLabels = vi.fn().mockResolvedValue({ labels: [bug] });
+    render(ItemActionsMenu, {
+      props: {
+        client: makeGeneratedClient({
+          IssuesService: { updateIssueLabels },
+          RepositoriesService: { getRepo, getRepoOnHost, listRepoLabels },
+        }),
+        anchor: { x: 10, y: 10 },
+        returnFocus: undefined,
+        targets: [
+          { kind: "issue", item: { ...issue, labels: [bug, { ...bug, color: "0075ca" }] } },
+          { kind: "issue", item: { ...issue, ID: issue.ID + 1, Number: 8, labels: [] } },
+        ],
+        selectionActive: true,
+        onClearSelection: () => {},
+        onChanged: () => {},
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: /^Edit labels/ }));
+    const dialog = await screen.findByRole("dialog");
+    const option = await within(dialog).findByRole("checkbox", { name: /bug/ });
+    expect(option.getAttribute("aria-checked")).toBe("mixed");
+    const apply = within(dialog).getByRole("button", { name: "Apply" });
+    await fireEvent.click(option);
+    expect(option.getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => expect(apply.hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(apply);
+
+    await waitFor(() => expect(updateIssueLabels).toHaveBeenCalled());
+    expect(updateIssueLabels.mock.calls[0]?.[1]).toEqual({ add: ["bug"], remove: [] });
+  });
+
   it("offers Retry when the label catalog fails, without calling the list empty", async () => {
-    const failure = {
-      type: "about:blank",
-      title: "Internal error",
-      status: 500,
-      code: "internalError" as const,
-      detail: "boom",
-    };
     listRepoLabels
       .mockReset()
-      .mockRejectedValueOnce(new GeneratedProblemResponse(failure, Response.json(failure, { status: 500 })))
+      .mockRejectedValueOnce(serverError())
       .mockResolvedValue({ labels: [{ name: "triage", color: "ededed", description: "" }] });
     renderMenu([{ kind: "issue", item: { ...issue, labels: [] } }]);
 
     await fireEvent.click(screen.getByRole("menuitem", { name: "Edit labels..." }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() =>
-      expect(within(dialog).getByRole("alert").textContent).toContain("Could not load repository labels"),
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Could not load some repository labels, so those repositories only get removals.",
+      ),
     );
     expect(dialog.textContent).not.toContain("No labels found");
     expect(within(dialog).queryByRole("group", { name: /^Labels for / })).toBeNull();
@@ -191,6 +359,42 @@ describe("ItemActionsMenu with a mixed selection", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("searchbox"));
     await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: /triage/ })).toBeTruthy());
     expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the people it found and names the repository it could not search", async () => {
+    getCommentAutocomplete.mockReset().mockResolvedValue({ users: ["alex"] });
+    getCommentAutocompleteOnHost
+      .mockReset()
+      .mockRejectedValueOnce(serverError())
+      .mockResolvedValue({ users: ["sam"] });
+    const repo = { ...pullOnGitHub.repo, capabilities: { ...pullOnGitHub.repo.capabilities, assignee_mutation: true } };
+    const mirror = { ...repo, platform_host: "git.example.com" };
+    renderMenu([
+      { kind: "pull", item: { ...pullOnGitHub, assignees: [], repo } },
+      { kind: "pull", item: { ...pullOnMirror, assignees: [], repo: mirror } },
+    ]);
+
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Edit assignees..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Assignees for 2 PRs" });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Could not search for people in git.example.com/acme/widgets, so some may be missing from this list.",
+      ),
+    );
+    expect(within(dialog).getByRole("checkbox", { name: "alex" })).toBeTruthy();
+
+    // A later search that reaches both repositories clears the error.
+    await fireEvent.input(within(dialog).getByRole("searchbox"), { target: { value: "a" } });
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    const sam = within(dialog).getByRole("checkbox", { name: "sam" });
+
+    // Someone already checked stays listed when their repository fails again.
+    await fireEvent.click(sam);
+    getCommentAutocompleteOnHost.mockRejectedValue(serverError());
+    await fireEvent.input(within(dialog).getByRole("searchbox"), { target: { value: "al" } });
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toBeTruthy());
+    await fireEvent.input(within(dialog).getByRole("searchbox"), { target: { value: "" } });
+    expect(within(dialog).getByRole("checkbox", { name: "sam" }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("explains why a pull request with failed CI cannot be merged from the list", () => {
@@ -470,6 +674,24 @@ describe("ItemActionsMenu quick actions with a default machine", () => {
       await waitFor(() => expect(getSnapshot).toHaveBeenCalled());
       await waitFor(() => expect(chat().getAttribute("aria-disabled")).not.toBe("true"));
       expect(chat().textContent).not.toContain("server is not running");
+    });
+
+    it("names the agent and why it cannot run on this machine", async () => {
+      renderWithDefault(withoutWorkspace(pullOnGitHub), "self", (settings) => {
+        settings.setLaunchTargets([
+          {
+            key: "t3code",
+            label: "T3 Code",
+            kind: "t3code",
+            source: "builtin",
+            available: false,
+            disabled_reason: "disabled by config",
+          },
+        ]);
+        settings.setQuickActions([{ label: "Chat", agent: "t3code", prompt: "Summarize this change" }]);
+      });
+      await waitFor(() => expect(chat().getAttribute("aria-disabled")).toBe("true"));
+      expect(chat().textContent).toContain("T3 Code · disabled by config");
     });
 
     it("offers it when the default names this machine", async () => {

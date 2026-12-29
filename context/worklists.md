@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Worklists"
+description: "A worklist is an ordered list of pull requests and issues, possibly across repositories and providers, that an agent builds for a maintainer to work through."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T11:22:54Z" }
+---
+
 # Worklists
 
 A worklist is an ordered list of pull requests and issues, possibly across
@@ -16,7 +23,9 @@ through.
 - Each worklist carries a recipe: plain-text criteria and the searches the
   agent ran. Forge stores and shows the recipe but never evaluates it.
 - Forge owns facts: it records each item's state when written and derives
-  changes since by comparing with the live synced row, without provider calls.
+  changes since from the live synced row and events newer than the recorded
+  activity, without provider calls. Both times are the provider's, never
+  Forge's clock.
 - Stored items use provider-verified stable repository identity, never
   owner/name alone (`context/platform-sync-invariants.md`); a link naming only
   owner/name is resolved to stable identity before writing.
@@ -213,8 +222,8 @@ internal/server/spokeapi                 spoke-to-hub forwarding (`HubProviderSo
 - An open list dismissed elsewhere is treated as missing, except while this
   view's undo for that list is showing.
 - When an agent rewrite drops the open item, selection moves (replacing the
-  URL) to the row now in its place, else the row before; with no rows left the
-  detail closes.
+  URL) to a row the rail shows afterward: the one now in its place, else the one
+  before, else the first; with no rows shown the detail closes.
 - The context strip's collapsed state applies to every item and is
   browser-local.
 - A list with no items left keeps its title, recipe, and Dismiss. Long notes,

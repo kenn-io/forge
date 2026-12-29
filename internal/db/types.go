@@ -683,6 +683,7 @@ type RepoIssueHeadline struct {
 }
 
 type MergeRequest struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	SnapshotRevision   int64 `json:"-"`
 	RepoID             int64
@@ -714,6 +715,9 @@ type MergeRequest struct {
 	// the upsert preserves the previously stored value instead of clearing
 	// it. An authoritative empty HeadRepoCloneURL leaves it false.
 	HeadRepoCloneURLUnknown bool `json:"-"`
+	// SkipUnchanged isn't a column. Lists that omit mergeability may keep
+	// the current revision when the indexed row and its labels are unchanged.
+	SkipUnchanged bool `json:"-"`
 	// HeadRepoIdentityStale marks a persisted clone URL observed before its
 	// repository row moved to a new provider identity. Best-effort snapshots
 	// that cannot observe the head repository leave it set.
@@ -772,8 +776,10 @@ type MergeRequest struct {
 	// records a provider-confirmed empty set.
 	AssigneesJSON      string   `json:"-"`
 	ReviewersJSON      string   `json:"-"`
+	RequestedTeamsJSON string   `json:"-"`
 	Assignees          []string `json:"assignees,omitzero"`
 	RequestedReviewers []string `json:"requested_reviewers,omitzero"`
+	RequestedTeams     []string `json:"requested_teams,omitzero"`
 }
 
 type MergeRequestState string
@@ -810,6 +816,7 @@ func (c CICheck) Compare(other CICheck) int {
 }
 
 type MREvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	MergeRequestID     int64
 	PlatformID         *int64
@@ -971,6 +978,7 @@ type WorkspaceSubjectMetadata struct {
 	Title        string
 	State        string
 	URL          string
+	AuthorID     string
 	Author       string
 	IsDraft      bool
 	// IsMergeQueued: open and in a merge queue, or with provider auto-merge on.
@@ -994,6 +1002,7 @@ type RepoFilter struct {
 }
 
 type Issue struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	SnapshotRevision   int64 `json:"-"`
 	RepoID             int64
@@ -1020,6 +1029,7 @@ type Issue struct {
 }
 
 type IssueEvent struct {
+	BitbucketNames     map[string]string `json:"-"`
 	ID                 int64
 	IssueID            int64
 	PlatformID         *int64
@@ -1060,6 +1070,7 @@ type ListIssuesOpts struct {
 	Starred           bool
 	Unassigned        bool
 	Search            string
+	TitleContains     string
 	Assignee          string
 	Limit             int
 	Offset            int
@@ -1204,6 +1215,7 @@ type ActivityItem struct {
 	RepoName     string
 	RepoPath     string
 	RepoPrivate  *bool
+	RepoWebURL   string
 	ItemType     string // pr, issue, or empty for repo-level activity
 	ItemNumber   int
 	ItemTitle    string
@@ -1271,11 +1283,10 @@ type StackMember struct {
 	Position       int
 }
 
-// StackWithRepo extends Stack with resolved repo owner/name.
+// StackWithRepo extends Stack with its repository's identity, default branch, and privacy.
 type StackWithRepo struct {
 	Stack
-	RepoOwner string
-	RepoName  string
+	Repo Repo
 }
 
 // StackMemberWithPR combines stack membership with PR fields needed for display.

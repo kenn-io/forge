@@ -33,6 +33,9 @@ const codexTranscriptFixture = `{"timestamp":"2026-01-02T03:04:05Z","type":"resp
 {"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning","id":"r1","summary_text":["Look at auth"]}}}
 {"timestamp":"2026-01-02T03:04:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["bash","-lc","go test ./auth"],"aggregated_output":"FAIL auth","exit_code":1,"status":"failed"}}}
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"m1","server":"forge","tool":"list_prs","arguments":{"state":"open"},"status":"completed","result":{"content":[]}}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e1","changes":{"/auth/login_test.go":{"type":"update","move_path":"/auth/session_test.go"},"/auth/login.go":{"type":"update","unified_diff":"@@ -1 +1 @@","move_path":null}},"status":"completed"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e2","changes":{"/auth/old.go":{"type":"delete","content":"package auth"}},"stderr":"Permission denied","status":"failed"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"e3","changes":{"/auth/session.go":{"type":"delete","content":"package auth"}},"status":"declined"}}}
 {"timestamp":"2026-01-02T03:04:09Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"Text","text":"Fixed."}]}}}
 `
 
@@ -108,10 +111,56 @@ func TestMirrorShowsWhatAClaudeSessionShowsItsUser(t *testing.T) {
 	assert.Equal("/review the diff", messages[4].Text, "a slash command reads as typed")
 }
 
+func TestMirrorClaudeQueuedPrompt(t *testing.T) {
+	const records = `{"type":"assistant","message":{"content":"working"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"look here"},{"type":"image","source":{"media_type":"image/png","data":"AQ=="}}]}}
+{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"side"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"task-notification"},"prompt":"internal"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"one more thing"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"prompt":"injected"}}
+{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"background"}}
+{"type":"assistant","message":{"content":"done"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 4)
+	assert.Equal(t, "one more thing", messages[2].Text)
+	assert.Equal(t, "user", messages[2].Role)
+	assert.Equal(t, "look here", messages[1].Text)
+	assert.Equal(t, "user", messages[1].Role)
+	assert.Equal(t, []ACPContent{{Type: "image", MimeType: "image/png", Data: "AQ=="}}, messages[1].Images)
+}
+
+func TestMirrorClaudeTaskNotification(t *testing.T) {
+	const records = `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}
+{"type":"user","message":{"content":"<task-notification>example</task-notification>"}}
+{"type":"user","origin":{"kind":"human"},"message":{"content":"<command-name>/review</command-name><command-args>changes</command-args>"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 2)
+	assert.Equal(t, "<task-notification>example</task-notification>", messages[0].Text)
+	assert.Equal(t, "/review changes", messages[1].Text)
+}
+
+func TestMirrorClaudeShellCommands(t *testing.T) {
+	const records = `{"type":"user","message":{"content":"<bash-input>echo hello</bash-input>"}}
+{"type":"user","message":{"content":"<bash-stdout>hello</bash-stdout><bash-stderr></bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>"}}
+{"type":"user","message":{"content":"<bash-stderr>Command failed: working directory missing</bash-stderr>"}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "claude", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Command failed: working directory missing", messages[2].Text)
+	assert.Equal(t, "!echo hello", messages[0].Text)
+	assert.Equal(t, "<bash-stdout>old</bash-stdout> compare with <bash-stderr>new</bash-stderr>", messages[1].Text)
+}
+
 func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.T) {
 	_, chat, _, _ := newMirrorFixture(t, "codex", codexTranscriptFixture, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 5)
+	require.Len(t, messages, 8)
 	assert := assert.New(t)
 	assert.Equal("user", messages[0].Role)
 	assert.Equal("Fix the login bug", messages[0].Text)
@@ -121,7 +170,16 @@ func TestMirrorShowsACodexSessionsConversationWithoutInjectedContext(t *testing.
 	assert.Equal("FAIL auth", messages[2].ToolContent[0].Content.Text)
 	assert.Equal("forge list_prs", messages[3].Text)
 	assert.Equal("completed", messages[3].Status)
-	assert.Equal("Fixed.", messages[4].Text)
+	assert.Equal("tool", messages[4].Role)
+	assert.Equal("edit", messages[4].Kind)
+	assert.Equal("e1", messages[4].ToolCallID)
+	assert.Equal("Edit /auth/login.go, /auth/login_test.go → /auth/session_test.go", messages[4].Text)
+	assert.Equal("completed", messages[4].Status)
+	assert.Equal("Edit /auth/old.go", messages[5].Text)
+	assert.Equal("failed", messages[5].Status)
+	assert.Equal("Permission denied", messages[5].ToolContent[0].Content.Text)
+	assert.Equal("failed", messages[6].Status)
+	assert.Equal("Fixed.", messages[7].Text)
 }
 
 func TestMirrorKeepsEntryIdentityAcrossReads(t *testing.T) {
@@ -280,17 +338,14 @@ func startRealMirror(t *testing.T, agent, transcriptText string) (*DormantACP, s
 
 func startRealMirrorWithStatus(t *testing.T, agent, transcriptText string, status ACPMirrorStatus) (*DormantACP, string) {
 	t.Helper()
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	owner := &ptyowner.Client{Root: filepath.Join(t.TempDir(), "pty-owner"), InProcess: true}
 	targetKey := agent + "-chat"
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir: filepath.Join(dir, "acp"), PtyOwnerRuntime: ptyownerruntime.New(owner, nil),
-		Targets: ResolveLaunchTargets([]config.Agent{{Key: targetKey, Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets: ResolveLaunchTargets([]config.Agent{{Key: targetKey, Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 	})
 	key, err := NewSessionKey("workspace")
 	require.NoError(t, err)
@@ -333,6 +388,7 @@ func awaitIdleMessages(t *testing.T, chat *DormantACP, count int) ACPState {
 // A mirrored chat never launched an agent, so the handoff runs on a real owner
 // and agent: nothing else proves the owner finds what it needs to load the session.
 func TestExitedMirrorLoadsItsSessionInARealAgent(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	chat, dir := startRealMirror(t, "claude", claudeTranscriptFixture)
 	mirrored := dormantState(t, chat).Messages
@@ -352,11 +408,13 @@ func TestExitedMirrorLoadsItsSessionInARealAgent(t *testing.T) {
 // When the chat read no transcript, the history the agent replays on load is the
 // only record of the earlier conversation.
 func TestExitedMirrorWithoutATranscriptShowsTheAgentsHistory(t *testing.T) {
+	t.Parallel()
 	for name, agent := range map[string]string{
 		"an agent Forge reads no transcript of": "gemini",
 		"a transcript with nothing in it":       "claude",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			chat, _ := startRealMirror(t, agent, "")
 			require.Empty(t, dormantState(t, chat).Messages)
 

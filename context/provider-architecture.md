@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "Provider Architecture"
+description: "Guidance for adding a provider or changing provider boundaries, capabilities, head binding, route policy, or landed-work evidence."
+generated: { by: human:rodboev, at: "2026-12-05T22:32:18Z" }
+---
+
 # Provider Architecture
 
 Use this document when adding a provider or changing provider boundaries,
@@ -21,7 +28,7 @@ cmd, internal/server, UI     -> neutral interfaces or DB rows only
   provider and `githubapp` packages never import server, SQLite, config, or
   credential discovery.
 - Wire a new provider in `platform/metadata.go`, `platform/<provider>`, and
-  `cmd/kenn-forge/provider_startup.go::defaultProviderFactories`. Implement
+  `internal/cli/providerstartup/startup.go::DefaultFactories`. Implement
   only supported optional interfaces so type assertions and `Capabilities()`
   agree (`interfacecheck`). Run shared Forgejo/Gitea contract tests in
   `internal/testutil/gitealiketest/contract.go`.

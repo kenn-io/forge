@@ -10,6 +10,7 @@
   } from "../../utils/ci-buckets-warn.js";
   import PullStatusTokens from "./PullStatusTokens.svelte";
   import WorkspaceIndicator from "./WorkspaceIndicator.svelte";
+  import { ciStatusIsPending } from "../detail/merge-policy.js";
   import { mergeQueueIndicatorLabel } from "../detail/merge-queue.js";
 
   // The pull request status icons every PR row shows: the workspace indicator
@@ -36,7 +37,7 @@
   const mergeQueueLabel = $derived(mergeQueueIndicatorLabel(pr.merge_queue, pr.merge_queue_removal));
 
   const parsed = $derived(parseCIChecks(pr.CIChecksJSON));
-  const bucketed = $derived(bucketCIChecks(parsed.checks));
+  const bucketed = $derived(bucketCIChecks(parsed.checks, ciStatusIsPending(pr.CIStatus)));
   const noChecks = bucketCIChecks([]);
 
   $effect(() => {

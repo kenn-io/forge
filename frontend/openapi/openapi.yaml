@@ -130,12 +130,22 @@ components:
       properties:
         id:
           type: string
+        locations:
+          items:
+            $ref: "#/components/schemas/ACPToolLocation"
+          type: array
         options:
           items:
             $ref: "#/components/schemas/ACPPermissionOption"
           type: array
+        rawInput:
+          type: string
         title:
           type: string
+        toolContent:
+          items:
+            $ref: "#/components/schemas/ACPToolContent"
+          type: array
       required:
         - id
         - title
@@ -249,6 +259,8 @@ components:
         exitCode:
           format: int64
           type: integer
+        kind:
+          type: string
         newText:
           type: string
         oldText:
@@ -363,6 +375,8 @@ components:
         approved_count:
           format: int64
           type: integer
+        reason:
+          type: string
         status:
           type: string
       required:
@@ -470,6 +484,10 @@ components:
           items:
             type: string
           type: array
+        display_names:
+          additionalProperties:
+            type: string
+          type: object
         use_workspace_activity_for_recency:
           type: boolean
       required:
@@ -1762,6 +1780,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         provider_settings_loaded:
           description: Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
           type: boolean
@@ -1786,9 +1808,6 @@ components:
           type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
-        search_by_meaning_restart_required:
-          description: Whether a search by meaning change waits for a restart.
-          type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
         terminal:
@@ -1801,6 +1820,7 @@ components:
         - airplane_mode
         - repos
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - sync
@@ -1859,6 +1879,28 @@ components:
         - commands
         - dependencies
         - features
+      type: object
+    ChangeObservation:
+      additionalProperties: false
+      properties:
+        branch:
+          description: Current local branch when known, even if paths are unavailable. Omitted for detached HEAD.
+          type: string
+        head:
+          type: string
+        observed_at:
+          format: date-time
+          type: string
+        paths:
+          description: Staged, unstaged and untracked names, excluding ignored files and submodules.
+          items:
+            type: string
+          type: array
+        reason:
+          description: "Why the checkout could not be observed: not_ready or unavailable."
+          type: string
+      required:
+        - observed_at
       type: object
     CheckDetail:
       additionalProperties: false
@@ -2637,6 +2679,17 @@ components:
         - status
         - pending_checks
       type: object
+    DeferredMergeFailure:
+      additionalProperties: false
+      properties:
+        head_sha:
+          type: string
+        message:
+          type: string
+      required:
+        - head_sha
+        - message
+      type: object
     DependencyCapabilities:
       additionalProperties: false
       properties:
@@ -3053,12 +3106,15 @@ components:
           format: uri
           readOnly: true
           type: string
+        digest:
+          type: string
         rel_path:
           type: string
         size:
           format: int64
           type: integer
       required:
+        - digest
         - rel_path
         - size
       type: object
@@ -3105,6 +3161,11 @@ components:
           type: string
         message:
           type: string
+        reviewed_commits:
+          description: Unpushed commits from the preview that may be pushed too
+          items:
+            type: string
+          type: array
       type: object
     DocsReadFileOutputBody:
       additionalProperties: false
@@ -3118,11 +3179,17 @@ components:
           type: string
         content:
           type: string
+        digest:
+          type: string
         rel_path:
           type: string
+        valid_utf8:
+          type: boolean
       required:
         - rel_path
         - content
+        - valid_utf8
+        - digest
       type: object
     DocsRenameFileInputBody:
       additionalProperties: false
@@ -3214,8 +3281,12 @@ components:
           format: uri
           readOnly: true
           type: string
+        base_digest:
+          type: string
         content:
           type: string
+      required:
+        - base_digest
       type: object
     EditCommentHostInputBody:
       additionalProperties: false
@@ -3325,6 +3396,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3339,6 +3412,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3355,6 +3430,8 @@ components:
           type: string
         body:
           type: string
+        expected_body:
+          type: string
         title:
           type: string
       type: object
@@ -3369,6 +3446,8 @@ components:
           readOnly: true
           type: string
         body:
+          type: string
+        expected_body:
           type: string
         title:
           type: string
@@ -3850,6 +3929,8 @@ components:
           type: string
         item_author:
           type: string
+        item_author_display_name:
+          type: string
         item_last_activity_at:
           type: string
         mr_additions:
@@ -4276,11 +4357,16 @@ components:
           type: boolean
         suggested_message:
           type: string
+        unpushed_commits:
+          items:
+            $ref: "#/components/schemas/UnpushedCommit"
+          type: array
         upstream:
           type: string
       required:
         - is_repo
         - changes
+        - unpushed_commits
         - ignored_non_markdown_count
       type: object
     GitHubRepositoryIDRequest:
@@ -4493,6 +4579,8 @@ components:
           type: string
         hook_event_name:
           type: string
+        message:
+          type: string
         notification_type:
           type: string
         reason:
@@ -4502,14 +4590,44 @@ components:
           type: string
         source:
           type: string
+        tool_input: {}
         tool_name:
           type: string
+        tool_response: {}
         transcript_path:
           type: string
       required:
         - session_id
         - cwd
         - hook_event_name
+      type: object
+    HostCapacity:
+      additionalProperties: false
+      properties:
+        load1:
+          description: One-minute load average.
+          format: double
+          type: number
+        logicalCPUs:
+          description: Logical processors reported by the host OS.
+          format: int64
+          type: integer
+        memoryAvailableBytes:
+          description: Estimated available physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        memoryTotalBytes:
+          description: Total physical memory in bytes.
+          format: int64
+          minimum: 0
+          type: integer
+        sampledAt:
+          description: UTC source time.
+          format: date-time
+          type: string
+      required:
+        - sampledAt
       type: object
     HostDiagnostic:
       additionalProperties: false
@@ -4587,6 +4705,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         configKey:
           type: string
         connectionState:
@@ -4916,6 +5036,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorAccountID:
           type: string
         Body:
           type: string
@@ -6420,6 +6542,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6479,6 +6605,8 @@ components:
           items:
             $ref: "#/components/schemas/CICheck"
           type: array
+        deferred_merge_failure:
+          $ref: "#/components/schemas/DeferredMergeFailure"
         deferred_merge_pending:
           type: boolean
         detail_fetched_at:
@@ -6564,6 +6692,8 @@ components:
           readOnly: true
           type: string
         Author:
+          type: string
+        AuthorDisplayName:
           type: string
         Body:
           type: string
@@ -6776,6 +6906,10 @@ components:
           items:
             type: string
           type: array
+        requested_teams:
+          items:
+            type: string
+          type: array
         review_decision_observed_at:
           format: date-time
           type:
@@ -6946,6 +7080,8 @@ components:
           type: string
         capabilities:
           $ref: "#/components/schemas/Capabilities"
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         error:
           type: string
         federationRole:
@@ -7045,6 +7181,10 @@ components:
         children:
           items:
             $ref: "#/components/schemas/Node"
+          type: array
+        images:
+          items:
+            type: string
           type: array
         is_dir:
           type: boolean
@@ -7374,6 +7514,26 @@ components:
         - additions
         - deletions
         - observed_at
+      type: object
+    PinnedFilter:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+        query:
+          type: string
+      required:
+        - query
+      type: object
+    PinnedFiltersSettingsUpdate:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
+      required:
+        - items
       type: object
     PlatformIdentityPayload:
       additionalProperties: false
@@ -7896,6 +8056,10 @@ components:
           $ref: "#/components/schemas/Issues"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         repo_presets:
@@ -7916,6 +8080,7 @@ components:
         - repos
         - repository_observations
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - pull_requests
@@ -7941,6 +8106,8 @@ components:
           $ref: "#/components/schemas/Issues"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsUpdate"
+        pinned_filters:
+          $ref: "#/components/schemas/PinnedFiltersSettingsUpdate"
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         sync:
@@ -8132,6 +8299,8 @@ components:
           type: string
         body:
           type: string
+        expected_head_sha:
+          type: string
       required:
         - action
       type: object
@@ -8148,6 +8317,8 @@ components:
         action:
           type: string
         body:
+          type: string
+        expected_head_sha:
           type: string
       required:
         - action
@@ -8391,6 +8562,8 @@ components:
     RawHost:
       additionalProperties: false
       properties:
+        capacity:
+          $ref: "#/components/schemas/HostCapacity"
         hostname:
           type: string
         lastSeenAt:
@@ -9245,8 +9418,12 @@ components:
           $ref: "#/components/schemas/RepoRefResponse"
         truncated:
           type: boolean
+        web_url:
+          description: Repository page on the provider, which links to its files extend.
+          type: string
       required:
         - repo
+        - web_url
         - ref
         - entries
         - truncated
@@ -9535,6 +9712,8 @@ components:
           type: boolean
         name:
           type: string
+        never_pushed:
+          type: boolean
         owner:
           type: string
         platform_host:
@@ -9559,6 +9738,7 @@ components:
         - private
         - fork
         - pushed_at
+        - never_pushed
         - already_configured
       type: object
     RepoRefResponse:
@@ -10540,7 +10720,7 @@ components:
           format: int64
           type: integer
         error:
-          description: What stopped the last Turn on.
+          description: Why setup failed or search by meaning is unavailable.
           type: string
         model:
           description: Model used for search by meaning when on.
@@ -10552,11 +10732,10 @@ components:
           description: Whether Turn on can download the unavailable model again.
           type: boolean
         state:
-          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
+          description: "Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off."
           enum:
             - hub
             - downloading
-            - restart
             - failed
             - unavailable
             - "on"
@@ -10856,6 +11035,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsResponse"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         provider_settings_loaded:
           description: Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
           type: boolean
@@ -10875,9 +11058,6 @@ components:
           type: array
         roborev:
           $ref: "#/components/schemas/RoborevSettingsResponse"
-        search_by_meaning_restart_required:
-          description: Whether a search by meaning change waits for a restart.
-          type: boolean
         sync:
           $ref: "#/components/schemas/SyncSettingsResponse"
         terminal:
@@ -10888,6 +11068,7 @@ components:
         - airplane_mode
         - repos
         - repo_presets
+        - pinned_filters
         - activity
         - detail
         - sync
@@ -11726,6 +11907,8 @@ components:
           type: array
         name:
           type: string
+        repo:
+          $ref: "#/components/schemas/RepoRefResponse"
         repo_name:
           type: string
         repo_owner:
@@ -11733,6 +11916,7 @@ components:
       required:
         - id
         - name
+        - repo
         - repo_owner
         - repo_name
         - health
@@ -11802,7 +11986,6 @@ components:
       required:
         - interval
         - restart_required
-        - budget_per_hour
       type: object
     SyncSettingsUpdate:
       additionalProperties: false
@@ -12172,7 +12355,7 @@ components:
           readOnly: true
           type: string
         shown_bytes:
-          description: The download size Settings showed; a clearly larger download stops before it starts.
+          description: The download size Settings showed.
           format: int64
           minimum: 0
           type: integer
@@ -12189,6 +12372,17 @@ components:
       required:
         - workspace
         - reason
+      type: object
+    UnpushedCommit:
+      additionalProperties: false
+      properties:
+        commit:
+          type: string
+        subject:
+          type: string
+      required:
+        - commit
+        - subject
       type: object
     UntrackedOpenInputBody:
       additionalProperties: false
@@ -12365,6 +12559,10 @@ components:
           $ref: "#/components/schemas/ModeVisibility"
         notifications:
           $ref: "#/components/schemas/NotificationsSettingsUpdate"
+        pinned_filters:
+          items:
+            $ref: "#/components/schemas/PinnedFilter"
+          type: array
         pull_requests:
           $ref: "#/components/schemas/PullRequests"
         quick_actions:
@@ -13475,6 +13673,14 @@ components:
           format: uri
           readOnly: true
           type: string
+        agentExit:
+          type: string
+        agentExitOutput:
+          type: string
+        agentNoRestart:
+          type: boolean
+        agentTurn:
+          type: boolean
         background:
           type: boolean
         blocked:
@@ -14026,6 +14232,9 @@ components:
         branch_upstream_missing:
           description: True when the current branch has an origin upstream configured but its local remote-tracking ref is absent; clients may offer Push so branch sync can verify or create the remote branch.
           type: boolean
+        changes:
+          $ref: "#/components/schemas/ChangeObservation"
+          description: Live Git observation, only when requested on workspace detail.
         commit_attribution:
           $ref: "#/components/schemas/Attribution"
         commits_ahead:
@@ -14138,6 +14347,9 @@ components:
           type: string
         tmux_working:
           type: boolean
+        workspace_branch:
+          description: Branch Forge checked out when it created the workspace, when recorded.
+          type: string
         worktree_dirty:
           description: True when the worktree has staged, unstaged, or untracked changes; false when clean; omitted until git-state enrichment completes.
           type: boolean
@@ -15919,6 +16131,13 @@ paths:
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query
@@ -23415,6 +23634,57 @@ paths:
       tags:
         - Pull Requests
   /host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}/reviewers:
+    patch:
+      operationId: update-pr-reviewers-on-host
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: platform_host
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: number
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMembershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemReviewersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Add and remove pull request reviewers
+      tags:
+        - Pull Requests
     put:
       operationId: set-pr-reviewers-on-host
       parameters:
@@ -24245,6 +24515,24 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Optional item the comment targets; requires item_number.
+          explode: false
+          in: query
+          name: item_type
+          schema:
+            description: Optional item the comment targets; requires item_number.
+            enum:
+              - pr
+              - issue
+            type: string
+        - description: Optional item number the comment targets; requires item_type.
+          explode: false
+          in: query
+          name: item_number
+          schema:
+            description: Optional item number the comment targets; requires item_type.
+            format: int64
+            type: integer
       responses:
         "200":
           content:
@@ -24910,6 +25198,13 @@ paths:
           in: query
           name: q
           schema:
+            type: string
+        - description: Only include issues whose titles contain this text, ignoring case.
+          explode: false
+          in: query
+          name: title_contains
+          schema:
+            description: Only include issues whose titles contain this text, ignoring case.
             type: string
         - description: Rank titles, descriptions, and comments by meaning. Requires q and semantic search on the Forge that syncs providers.
           explode: false
@@ -29089,6 +29384,52 @@ paths:
       tags:
         - Pull Requests
   /pulls/{provider}/{owner}/{name}/{number}/reviewers:
+    patch:
+      operationId: update-pr-reviewers
+      parameters:
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: owner
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: number
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMembershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemReviewersResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Add and remove pull request reviewers
+      tags:
+        - Pull Requests
     put:
       operationId: set-pr-reviewers
       parameters:
@@ -31297,10 +31638,12 @@ paths:
     get:
       operationId: list-stacks
       parameters:
-        - explode: false
+        - description: Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
+          explode: false
           in: query
           name: repo
           schema:
+            description: Repository filter. Accepts provider|platform_host/repo_path, with comma-separated values for multiple repositories, or a single owner/name, which matches that path on every host.
             type: string
       responses:
         "200":
@@ -32076,6 +32419,13 @@ paths:
           required: true
           schema:
             type: string
+        - description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+          explode: false
+          in: query
+          name: changes
+          schema:
+            description: Observe the current branch, HEAD and changed paths without scheduling a background refresh.
+            type: boolean
         - description: Full commit ID of a pull request head; when set on a ready workspace, the response counts the workspace commits it lacks
           explode: false
           in: query

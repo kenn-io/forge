@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/atomicfile"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -48,9 +50,13 @@ type Report struct {
 	// Continued marks an idle session that resumed or forked an earlier
 	// conversation, rather than one that started fresh. A compaction is not one:
 	// it can fire mid-turn.
-	Continued   bool      `json:"continued,omitempty"`
-	PendingWork bool      `json:"pending_work,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Continued   bool `json:"continued,omitempty"`
+	PendingWork bool `json:"pending_work,omitempty"`
+	// OpenRequests identifies the subagent permission requests still waiting
+	// for a tool result, and ResumeState is the state from before the first.
+	OpenRequests []string  `json:"open_requests,omitempty"`
+	ResumeState  State     `json:"resume_state,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type Snapshot struct {
@@ -66,13 +72,17 @@ type storedReport struct {
 // HookEvent is the agent-neutral lifecycle payload shared by hook integrations.
 // Agent-specific payload fields are ignored unless they affect activity or idle stop.
 type HookEvent struct {
-	SessionID        string `json:"session_id"`
-	CWD              string `json:"cwd"`
-	TranscriptPath   string `json:"transcript_path,omitempty"`
-	HookEventName    string `json:"hook_event_name"`
-	ToolName         string `json:"tool_name,omitempty"`
-	NotificationType string `json:"notification_type,omitempty"`
-	AgentID          string `json:"agent_id,omitempty"`
+	SessionID      string `json:"session_id"`
+	CWD            string `json:"cwd"`
+	TranscriptPath string `json:"transcript_path,omitempty"`
+	HookEventName  string `json:"hook_event_name"`
+	ToolName       string `json:"tool_name,omitempty"`
+	// ToolInput stays raw: decoding it would round large integers.
+	ToolInput        jsontext.Value `json:"tool_input,omitempty"`
+	ToolResponse     jsontext.Value `json:"tool_response,omitempty"`
+	NotificationType string         `json:"notification_type,omitempty"`
+	AgentID          string         `json:"agent_id,omitempty"`
+	Message          string         `json:"message,omitempty"`
 	// Source is how a SessionStart session began: startup, resume, clear, compact or fork.
 	Source string `json:"source,omitempty"`
 	// Reason is why a SessionEnd session ended, as the agent names it. Claude
@@ -87,6 +97,10 @@ type HookEvent struct {
 type Store struct {
 	root string
 	now  func() time.Time
+	// OnStateChange, when set before the store is used, runs with the reporting
+	// agent after a session's report is added, removed or changes state. A
+	// repeated state is silent. It must not call back into the store's writers.
+	OnStateChange func(agent string)
 
 	// reportLock is a one-token lock serializing each report's read, merge
 	// and write, so one event's merge can't overwrite another's concurrent
@@ -96,6 +110,8 @@ type Store struct {
 	cacheMu      sync.Mutex
 	cacheFiles   map[string]os.FileInfo
 	cacheReports []storedReport
+	// cacheComplete is false when a cached file could not be read as a report.
+	cacheComplete bool
 }
 
 func NewStore(root string) *Store {
@@ -125,9 +141,6 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
 	}
-	if hook.AgentID != "" {
-		return nil
-	}
 	agent = strings.ToLower(strings.TrimSpace(agent))
 	hook.SessionID = strings.TrimSpace(hook.SessionID)
 	runtimeSessionKey = strings.TrimSpace(runtimeSessionKey)
@@ -142,6 +155,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		return ctx.Err()
 	}
 	defer func() { <-s.reportLock }()
+	if hook.AgentID != "" {
+		return s.trackSubagentRequest(agent, *hook, runtimeSessionKey)
+	}
 	cwd, err := canonicalWorkspacePath(hook.CWD)
 	if err == nil {
 		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
@@ -179,6 +195,9 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			PendingWork:       pendingWork,
 		}
 		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+		if hook.HookEventName == "SessionStart" && hook.Source == "compact" && len(previous.OpenRequests) > 0 {
+			return nil
+		}
 		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
@@ -187,6 +206,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			// conversation to finish or resume.
 			return nil
 		}
+		report.keepOpenRequests(previous, hook)
 		report.UpdatedAt = s.now().UTC()
 		if ok {
 			if hook.HookEventName != "Stop" {
@@ -199,9 +219,111 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 				report.UpdatedAt = previous.UpdatedAt
 			}
 		}
-		return s.writeReport(report)
+		return s.writeReport(report, previous.State)
 	}
 	return nil
+}
+
+// keepOpenRequests carries previous's open subagent requests into r, the main
+// agent's next report. They survive the notice announcing one, any other hook
+// but a notice that leaves the state alone, and a move among working, waiting,
+// and input, which also becomes the state to restore. UserPromptSubmit and a
+// completed Agent tool return clear them. While Approval is showing for open
+// requests, working, waiting, input, a main PermissionRequest, or a Codex Stop
+// keeps Approval and updates the state to restore.
+func (r *Report) keepOpenRequests(previous Report, hook *HookEvent) {
+	busy := func(state State) bool { return state == StateWorking || state == StateWaiting || state == StateInput }
+	var response struct {
+		Status string `json:"status"`
+	}
+	if hook.HookEventName == "PostToolUse" && hook.ToolName == "Agent" {
+		_ = json.Unmarshal(hook.ToolResponse, &response)
+	}
+	if hook.HookEventName == "UserPromptSubmit" || response.Status == "completed" {
+		return
+	}
+	openApproval := previous.State == StateApproval && (busy(r.State) || hook.HookEventName == "PermissionRequest" || (r.Agent == string(agenthook.AgentCodex) && hook.HookEventName == "Stop"))
+	if len(previous.OpenRequests) > 0 && openApproval {
+		r.OpenRequests, r.ResumeState, r.State = previous.OpenRequests, r.State, StateApproval
+		return
+	}
+	announced := hook.HookEventName == "Notification" && strings.HasPrefix(hook.Message, "Claude needs your permission")
+	moved := r.State != previous.State && busy(r.State) && busy(previous.State)
+	unchanged := r.State == previous.State && hook.HookEventName != "Notification" && hook.HookEventName != "PermissionRequest"
+	if moved || announced || unchanged {
+		r.OpenRequests, r.ResumeState = previous.OpenRequests, previous.ResumeState
+	}
+	if moved {
+		r.ResumeState = r.State
+	}
+}
+
+// trackSubagentRequest records a subagent's permission request and, once every
+// open request has its tool result, restores the state from before the first.
+// Codex sends no permission Notification, so its request shows Approval at once
+// and restores Done directly. Other subagent hooks change nothing. A subagent
+// may run in its own worktree, so the session's report keeps its saved workspace.
+func (s *Store) trackSubagentRequest(agent string, hook HookEvent, runtimeSessionKey string) error {
+	switch hook.HookEventName {
+	case "PermissionRequest", "PostToolUse", "PostToolUseFailure":
+	default:
+		return nil
+	}
+	report, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+	if !ok {
+		return nil
+	}
+	key, err := requestKey(agent, hook)
+	if err != nil {
+		return err
+	}
+	previous := report.State
+	if hook.HookEventName == "PermissionRequest" {
+		if len(report.OpenRequests) == 0 {
+			report.ResumeState = report.State
+			if report.State == StateDone && agent != string(agenthook.AgentCodex) {
+				report.ResumeState = StateWaiting
+			}
+		}
+		report.OpenRequests = append(report.OpenRequests, key)
+		if agent == string(agenthook.AgentCodex) {
+			report.State, report.UpdatedAt = StateApproval, s.now().UTC()
+		}
+	} else {
+		i := slices.Index(report.OpenRequests, key)
+		if i < 0 {
+			return nil
+		}
+		report.OpenRequests = slices.Delete(report.OpenRequests, i, i+1)
+		if len(report.OpenRequests) == 0 && report.State != report.ResumeState {
+			report.State, report.UpdatedAt = report.ResumeState, s.now().UTC()
+		}
+	}
+	return s.writeReport(report, previous)
+}
+
+// requestKey identifies the tool call a subagent asked permission for. A
+// permission request carries no call ID, so the agent, tool and input stand in.
+// Codex sends extra permission fields on the request that are absent from its
+// result, so Codex tool calls with a command hash only the command. The digest
+// keeps a large input within the report's read limit.
+func requestKey(agent string, hook HookEvent) (string, error) {
+	input := hook.ToolInput
+	if agent == string(agenthook.AgentCodex) {
+		var toolInput struct {
+			Command jsontext.Value `json:"command"`
+		}
+		if err := json.Unmarshal(input, &toolInput); err == nil && toolInput.Command != nil {
+			input = toolInput.Command
+		}
+	}
+	// Sorting keys means their order in a hook doesn't matter.
+	call, err := json.Marshal([]any{hook.AgentID, hook.ToolName, input}, jsontext.ReorderRawObjects(true))
+	if err != nil {
+		return "", fmt.Errorf("encode subagent tool call: %w", err)
+	}
+	sum := sha256.Sum256(call)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Record stores state reported directly by a runtime protocol rather than by a
@@ -240,15 +362,13 @@ func (s *Store) record(agent, sessionID, runtimeSessionKey, cwd string, state St
 		Agent: agent, SessionID: sessionID, RuntimeSessionKey: runtimeSessionKey,
 		CWD: canonicalCWD, State: state, UpdatedAt: s.now().UTC(),
 	}
+	previous, _ := s.previousReport(agent, sessionID, runtimeSessionKey)
 	if !completedAt.IsZero() {
 		report.UpdatedAt = completedAt.UTC()
-	} else if state == StateDone {
-		previous, ok := s.previousReport(agent, sessionID, runtimeSessionKey)
-		if ok && previous.State == StateDone {
-			report.UpdatedAt = previous.UpdatedAt
-		}
+	} else if state == StateDone && previous.State == StateDone {
+		report.UpdatedAt = previous.UpdatedAt
 	}
-	return s.writeReport(report)
+	return s.writeReport(report, previous.State)
 }
 
 // ClearWorking removes a fallback working report once a hook reports the
@@ -322,8 +442,15 @@ func (s *Store) remove(agent, sessionID, runtimeSessionKey string) error {
 	}
 	if removed {
 		s.invalidateCache()
+		s.stateChanged(agent)
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Store) stateChanged(agent string) {
+	if s.OnStateChange != nil {
+		s.OnStateChange(agent)
+	}
 }
 
 // AwaitsPerson reports whether a hook leaves the agent waiting on a person: an
@@ -487,18 +614,40 @@ func (s *Store) RetainRuntimeSessions(keep map[string]struct{}) error {
 	return errors.Join(errs...)
 }
 
+// ReportsByRuntime takes one read-only snapshot and reports whether every
+// report could be read. A store nothing has reported to yet is complete.
+func (s *Store) ReportsByRuntime() (map[string][]Report, bool) {
+	if s == nil || strings.TrimSpace(s.root) == "" {
+		return nil, false
+	}
+	reports, complete := s.scanReports(false)
+	byKey := make(map[string][]Report)
+	for _, r := range reports {
+		if strings.TrimSpace(r.SessionID) == "" {
+			complete = false
+			continue
+		}
+		byKey[r.RuntimeSessionKey] = append(byKey[r.RuntimeSessionKey], r.Report)
+	}
+	return byKey, complete
+}
+
 func (s *Store) reports() []storedReport {
+	reports, _ := s.scanReports(true)
+	return reports
+}
+
+func (s *Store) scanReports(cleanup bool) ([]storedReport, bool) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		s.clearCacheLocked()
-		return nil
+		return nil, errors.Is(err, os.ErrNotExist)
 	}
 	files := make(map[string]os.FileInfo)
-	emptyFiles := make(map[string]bool)
-	metadataComplete := true
+	metadataComplete, emptyLeft := true, false
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -509,7 +658,10 @@ func (s *Store) reports() []storedReport {
 			continue
 		}
 		if info.Size() == 0 {
-			emptyFiles[entry.Name()] = true
+			if !cleanup {
+				emptyLeft = true
+				continue
+			}
 			// Empty reports have no activity; retry cleanup before reusing the remaining reports' cache.
 			_ = os.Remove(filepath.Join(s.root, entry.Name()))
 			continue
@@ -517,22 +669,27 @@ func (s *Store) reports() []storedReport {
 		files[entry.Name()] = info
 	}
 	if metadataComplete && sameReportFiles(files, s.cacheFiles) {
-		return slices.Clone(s.cacheReports)
+		return slices.Clone(s.cacheReports), s.cacheComplete && !emptyLeft
 	}
 
 	reports := make([]storedReport, 0, len(entries))
-	cleanupPending := false
+	allRead, cleanupPending := true, false
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" || emptyFiles[entry.Name()] {
+		if _, ok := files[entry.Name()]; !ok {
 			continue
 		}
 		path := filepath.Join(s.root, entry.Name())
 		report, err := s.readReport(path)
 		if err != nil {
+			allRead = false
 			continue
 		}
 		report.Agent = strings.ToLower(strings.TrimSpace(report.Agent))
 		if report.Agent == "" {
+			if !cleanup {
+				cleanupPending = true
+				continue
+			}
 			if removeErr := os.Remove(path); removeErr == nil ||
 				errors.Is(removeErr, os.ErrNotExist) {
 				delete(files, entry.Name())
@@ -548,7 +705,8 @@ func (s *Store) reports() []storedReport {
 		s.cacheFiles = nil
 	}
 	s.cacheReports = slices.Clone(reports)
-	return reports
+	s.cacheComplete = allRead
+	return reports, allRead && metadataComplete && !cleanupPending && !emptyLeft
 }
 
 func (s *Store) invalidateCache() {
@@ -643,7 +801,7 @@ func statePriority(state State) int {
 	}
 }
 
-func (s *Store) writeReport(report Report) error {
+func (s *Store) writeReport(report Report, previous State) error {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return err
 	}
@@ -658,6 +816,9 @@ func (s *Store) writeReport(report Report) error {
 		return err
 	}
 	s.invalidateCache()
+	if report.State != previous {
+		s.stateChanged(report.Agent)
+	}
 	return nil
 }
 

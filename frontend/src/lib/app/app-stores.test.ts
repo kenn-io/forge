@@ -291,6 +291,166 @@ describe("app store composition", () => {
     },
   );
 
+  it("shows the new comment without live updates when the opening refresh finishes before Sync's pull read", async () => {
+    vi.useFakeTimers();
+    const path = "/api/v1/pulls/github/acme/widgets/42";
+    const initial: PullDetail = await (await createMockApiFetch().fetch(path)).json();
+    const manual = Promise.withResolvers<Response>();
+    let posts = 0;
+    let saved: unknown = initial;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (url.pathname === "/api/v1/sync/status") return Response.json({ running: true, progress: "Syncing" });
+        if (method === "POST" && url.pathname === path + "/sync/async") {
+          posts++;
+          return new Response(null, { status: 202 });
+        }
+        if (method === "POST" && url.pathname === path + "/sync") {
+          posts++;
+          return manual.promise;
+        }
+        return method === "GET" && url.pathname === path ? Response.json(saved) : undefined;
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.settings.setAirplaneMode(true);
+    stores.sync.setSyncStatus({ running: false, last_run_at: "", last_error: "" });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: "background" });
+    await vi.waitFor(() => expect(posts).toBe(1));
+    stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+
+    stores.sync.triggerSync();
+    await vi.waitFor(() => expect(stores.sync.getSyncState()?.progress).toBe("Syncing"));
+    expect(posts).toBe(1);
+    stores.sync.setSyncStatus({ running: false, last_run_at: "2026-03-30T14:01:00Z", last_error: "" });
+    await vi.waitFor(() => expect(posts).toBe(2));
+    saved = { ...initial, detail_fetched_at: "2026-03-30T14:01:00Z" };
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(stores.detail.isDetailLoading()).toBe(false);
+    expect(stores.detail.isDetailSyncing()).toBe(true);
+    saved = {
+      ...initial,
+      detail_fetched_at: "2026-03-30T14:02:00Z",
+      events: [{ ID: 1, EventType: "issue_comment", Body: "New comment" }],
+    };
+    manual.resolve(Response.json(saved));
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(stores.detail.isDetailSyncing()).toBe(false);
+    expect(stores.detail.isDetailLoading()).toBe(false);
+    expect(stores.detail.getDetail()?.events?.[0]?.Body).toBe("New comment");
+    stores.detail.stopDetailPolling();
+  });
+
+  it("finishes the list refresh when the open pull disappears during catch-up", async () => {
+    const api = createMockApiFetch();
+    let missing = false;
+    let pullGone = () => {};
+    const pullRead = new Promise<void>((resolve) => (pullGone = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      if (missing && url.pathname.endsWith("/pulls/github/acme/widgets/42")) {
+        const headers = { "content-type": "application/problem+json" };
+        setTimeout(pullGone, 50);
+        return Response.json({ code: "notFound", title: "Not Found", status: 404 }, { status: 404, headers });
+      }
+      if (missing && url.pathname === "/api/v1/pulls") {
+        await pullRead;
+        return Response.json([]);
+      }
+      return api.fetch(input, init);
+    });
+    const ref = { provider: "github", platformHost: "github.com", repoPath: "acme/widgets" };
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.settings.setAirplaneMode(true);
+    stores.detail.loadDetail("acme", "widgets", 42, { ...ref, sync: false });
+    await vi.waitFor(() => expect(stores.detail.getDetail()?.merge_request.Number).toBe(42));
+    stores.detail.startDetailPolling("acme", "widgets", 42, ref);
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test stale reconnect events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    stores.pulls.loadPulls();
+    await vi.waitFor(() => expect(stores.pulls.getPulls().length).toBeGreaterThan(0));
+    missing = true;
+    emit(eventSources[0]!, "reconnect.stale", {});
+    await vi.waitFor(() => expect(stores.pulls.getPulls()).toEqual([]));
+    stores.detail.stopDetailPolling();
+  });
+
+  it("loads a failed diff on the next data_changed", async () => {
+    let cloning = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET" || !/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return undefined;
+        return cloning
+          ? Response.json({ code: "notFound", detail: "diff not available" }, { status: 404 })
+          : Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    await vi.waitFor(() => expect(stores.diff.getDiffError()).toBe("diff not available"));
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test diff retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    cloning = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+  });
+
+  it("retries a commit list that hit the repository download after the diff has loaded", async () => {
+    let downloading = true;
+    const api = createMockApiFetch([
+      ({ method, url }) => {
+        if (method !== "GET") return undefined;
+        if (/\/pulls\/github\/acme\/widgets\/42\/(diff|files)$/.test(url.pathname))
+          return Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+        if (!url.pathname.endsWith("/pulls/github/acme/widgets/42/commits")) return undefined;
+        return downloading
+          ? Response.json({ code: "notFound", details: { reason: "repositoryDownloading" } }, { status: 404 })
+          : Response.json({ commits: [{ sha: "abc123" }] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    stores.diff.loadCommits();
+    await vi.waitFor(() => expect(stores.diff.getCommitsError()).toBe("Repository is still downloading"));
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test commit retry events",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    downloading = false;
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.diff.getCommits()?.map((commit) => commit.sha)).toEqual(["abc123"]));
+  });
+
   it.each(["issues", "activity", "focus", "workspaces"])(
     "refreshes an open issue after data_changed on %s without waiting for the detail poll",
     async (page) => {
@@ -726,5 +886,98 @@ describe("app store composition", () => {
 
     expect(composition.stores.sync.getProviderAvailable()).toBe(false);
     expect(composition.stores.worklists.getDetailError()?.kind).toBe("failed");
+  });
+
+  it("composes active and excluded pinned filters with typed search across pulls, issues, activity, and activity thread reads", async () => {
+    localStorage.clear();
+    const repo = {
+      provider: "github",
+      platform_host: "github.com",
+      platform_repo_id: 1001,
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    };
+    const subject = {
+      activity_at: new Date().toISOString(),
+      item_number: 42,
+      item_state: "open",
+      item_title: "Example pull request",
+      item_type: "pr",
+      repo,
+      repo_owner: "acme",
+      repo_name: "widgets",
+    };
+    const api = createMockApiFetch([
+      ({ url }) => {
+        if (url.pathname === "/api/v1/activity") {
+          return Response.json({
+            items: [],
+            item_activity: [subject],
+            workspace_activity: [],
+            capped: false,
+            event_cursor: "cursor-1",
+          });
+        }
+        if (url.pathname === "/api/v1/activity/thread-events") {
+          return Response.json({ items: [], next_cursor: "" });
+        }
+        return undefined;
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    const pinnedFilters = stores.pinnedFilters;
+    if (!pinnedFilters) throw new Error("expected pinnedFilters store");
+    stores.settings.setPinnedFilters([{ query: "@acme" }, { query: "!@dependabot[bot]" }], true);
+
+    const lastParam = (pathname: string, param: string) =>
+      api.requests
+        .filter(({ url }) => url.pathname === pathname)
+        .at(-1)
+        ?.url.searchParams.get(param);
+
+    stores.pulls.setSearchQuery("sqlite");
+    stores.issues.setIssueSearchQuery("crash");
+    stores.activity.setActivitySearch("review");
+
+    // Activate include + exclude pins on pulls, include on issues, exclude on activity.
+    pinnedFilters.setState("pulls", "@acme", "require");
+    pinnedFilters.setState("pulls", "!@dependabot[bot]", "require");
+    pinnedFilters.setState("issues", "@acme", "exclude");
+    pinnedFilters.setState("activity", "@acme", "exclude");
+
+    stores.activity.setViewMode("threaded");
+    stores.activity.collapseAllThreads();
+    stores.pulls.loadPulls();
+    stores.issues.loadIssues();
+    stores.activity.loadActivity();
+    await vi.waitFor(() => {
+      expect(lastParam("/api/v1/pulls", "q")).toBe("@acme !@dependabot[bot] sqlite");
+      expect(lastParam("/api/v1/issues", "q")).toBe("!@acme crash");
+      expect(lastParam("/api/v1/activity", "search")).toBe("!@acme review");
+    });
+
+    // Activity thread reads also carry the composed pinned + typed search.
+    const threadKey = "github|github.com|id|1001:pr:42";
+    stores.activity.toggleThreadItem(threadKey);
+    await vi.waitFor(() => expect(lastParam("/api/v1/activity/thread-events", "search")).toBe("!@acme review"));
+
+    // Deactivating pins restores typed-only search across every list and thread request.
+    pinnedFilters.setState("pulls", "@acme", undefined);
+    pinnedFilters.setState("pulls", "!@dependabot[bot]", undefined);
+    pinnedFilters.setState("issues", "@acme", undefined);
+    pinnedFilters.setState("activity", "@acme", undefined);
+
+    stores.pulls.loadPulls();
+    stores.issues.loadIssues();
+    stores.activity.loadActivity();
+    await vi.waitFor(() => {
+      expect(lastParam("/api/v1/pulls", "q")).toBe("sqlite");
+      expect(lastParam("/api/v1/issues", "q")).toBe("crash");
+      expect(lastParam("/api/v1/activity", "search")).toBe("review");
+      expect(lastParam("/api/v1/activity/thread-events", "search")).toBe("review");
+    });
+    localStorage.clear();
   });
 });

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,10 +24,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	configpkg "go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -37,6 +40,7 @@ func TestDefaultServerComesFromForgeConfig(t *testing.T) {
 	require.NoError(os.WriteFile(configpkg.DefaultConfigPath(), []byte(`
 host = "127.0.0.1"
 port = 8123
+base_path = "/forge/"
 `), 0o600))
 	var got struct {
 		url string
@@ -53,7 +57,37 @@ port = 8123
 
 	require.NoError(cmd.Execute())
 
-	assert.Equal("http://127.0.0.1:8123/api/v1/repos", got.url)
+	assert.Equal("http://127.0.0.1:8123/forge/api/v1/repos", got.url)
+}
+
+func TestWorkspaceReads(t *testing.T) {
+	for _, tc := range []struct{ name, path, body string }{
+		{"get", "/workspaces/branch%2Fone", `{"id":"branch/one"}`},
+		{"targets", "/workspaces/branch%2Fone/targets", `{"targets":[{"type":"pr","number":42,"source":"owner"}]}`},
+		{"agent-sessions", "/workspaces/branch%2Fone/agent-sessions", `{"sessions":[{"agent":"codex","state":"input"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			var requests []string
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, args []string) ([]byte, error) {
+					requests = append(requests, method+" "+target)
+					assert.Empty(t, args)
+					return []byte(tc.body), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", "workspaces", tc.name, "branch/one", "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, []string{"GET http://forge.test/api/v1" + tc.path}, requests)
+			assert.JSONEq(t, tc.body, stdout.String())
+			for _, ids := range [][]string{nil, {"one", "two"}} {
+				cmd.SetArgs(append([]string{"--server", "http://forge.test", "workspaces", tc.name}, ids...))
+				require.Error(t, cmd.Execute())
+			}
+			assert.Len(t, requests, 1)
+		})
+	}
 }
 
 func TestActivityForwardsLimit(t *testing.T) {
@@ -72,6 +106,37 @@ func TestActivityForwardsLimit(t *testing.T) {
 
 	require.NoError(cmd.Execute())
 	assert.Equal("http://forge.test/api/v1/activity?limit=50", requestURL)
+}
+
+func TestControlFlagsStayOutOfRequestQuery(t *testing.T) {
+	t.Setenv("KENN_FORGE_HOME", t.TempDir())
+	var gotAuth, gotRawQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotRawQuery = r.URL.RawQuery
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+
+	cmd := newCommand(commandDeps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	cmd.SetArgs([]string{"--server", srv.URL, "activity", "--token", "secret-token", "--limit", "10"})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, "Bearer secret-token", gotAuth)
+	assert.Equal(t, "limit=10", gotRawQuery)
+
+	var localURL string
+	localCmd := newCommand(commandDeps{
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+		Request: func(_ context.Context, _ cliConfig, _ string, target string, _ []string) ([]byte, error) {
+			localURL = target
+			return []byte(`[]`), nil
+		},
+	})
+	require.NoError(t, os.WriteFile(configpkg.DefaultConfigPath(), []byte("host = \"127.0.0.1\"\nport = 8123\n"), 0o600))
+	localCmd.SetArgs([]string{"--local", "repos"})
+	require.NoError(t, localCmd.Execute())
+	assert.Equal(t, "http://127.0.0.1:8123/api/v1/repos", localURL)
 }
 
 func TestRootHelpPointsAgentsToQuickstartAndAPI(t *testing.T) {
@@ -539,12 +604,68 @@ func TestForgectlCommandsUseRealAPIAndSQLite(t *testing.T) {
 	assert.Contains(syncOut, `"generation"`)
 }
 
+func TestRepoFilterExamplesInHelpSelectTheirRepository(t *testing.T) {
+	database := dbtest.Open(t)
+	_, err := testutil.SeedFixtures(t.Context(), database)
+	require.NoError(t, err)
+	repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com:8443",
+		Owner: "group/subgroup", Name: "project", RepoPath: "group/subgroup/project",
+	})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repoID, PlatformID: 1, Number: 1, Title: "Nested merge request", State: "open",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	_, err = database.UpsertIssue(t.Context(), &db.Issue{
+		RepoID: repoID, PlatformID: 2, Number: 2, Title: "Nested issue", State: "open",
+		CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+	})
+	require.NoError(t, err)
+	ts := serveForgectlE2E(t, database)
+
+	quotedRepo := regexp.MustCompile(`--repo "([^"]+)"`)
+	for _, command := range []string{"pulls", "issues"} {
+		t.Run(command, func(t *testing.T) {
+			examples := quotedRepo.FindAllStringSubmatch(runForge(t, ts.URL, command, "--help"), -1)
+			var selected []string
+			for _, example := range examples {
+				var rows []struct {
+					Repo struct {
+						Provider     string `json:"provider"`
+						PlatformHost string `json:"platform_host"`
+						Owner        string `json:"owner"`
+						Name         string `json:"name"`
+					} `json:"repo"`
+				}
+				out := runForge(t, ts.URL, command, "--repo", example[1])
+				require.NoError(t, json.Unmarshal([]byte(out), &rows))
+				for _, row := range rows {
+					selected = append(selected, strings.Join([]string{
+						row.Repo.Provider, row.Repo.PlatformHost, row.Repo.Owner, row.Repo.Name,
+					}, " "))
+				}
+			}
+			assert.Equal(t, []string{
+				"github github.com acme widgets",
+				"gitlab gitlab.example.com:8443 group/subgroup project",
+			}, slices.Compact(selected))
+		})
+	}
+}
+
 func setupForgectlE2E(t *testing.T) *httptest.Server {
 	t.Helper()
 	database := dbtest.Open(t)
 	_, err := testutil.SeedFixtures(t.Context(), database)
 	require.NoError(t, err)
+	return serveForgectlE2E(t, database)
+}
 
+func serveForgectlE2E(t *testing.T, database *db.DB) *httptest.Server {
+	t.Helper()
 	syncer := ghclient.NewSyncer(nil, database, nil, nil, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 
@@ -613,7 +734,7 @@ func TestAPIRequesterFetchesCompleteJSON(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodGet, server.URL+"/api/v1/repos", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodGet, server.URL+"/api/v1/repos", nil)
 
 	require.NoError(err)
 	assert.JSONEq(fmt.Sprintf(`[{"name":%q}]`, longTitle), string(body))
@@ -630,7 +751,7 @@ func TestAPIRequesterSetsJSONContentTypeForMutations(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodPost, server.URL+"/api/v1/sync", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodPost, server.URL+"/api/v1/sync", nil)
 
 	require.NoError(err)
 	assert.Empty(body)
@@ -651,7 +772,7 @@ func TestAPIRequesterEncodesShorthandBodyArgs(t *testing.T) {
 
 	body, err := makeAPIRequest(
 		t.Context(),
-		cliConfig{timeout: 30 * time.Second},
+		cliConfig{client: server.Client()},
 		http.MethodPost,
 		server.URL+"/api/v1/pulls/gh/acme/widget/7/comments",
 		[]string{"body: LGTM"},
@@ -672,7 +793,7 @@ func TestAPIRequesterReturnsErrorResponseBody(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	body, err := makeAPIRequest(t.Context(), cliConfig{timeout: 30 * time.Second}, http.MethodGet, server.URL+"/api/v1/missing", nil)
+	body, err := makeAPIRequest(t.Context(), cliConfig{client: server.Client()}, http.MethodGet, server.URL+"/api/v1/missing", nil)
 
 	require.Error(err)
 	assert.Contains(err.Error(), "404 Not Found")
@@ -707,6 +828,34 @@ func TestWriteResponseFormatsJSONLines(t *testing.T) {
 	require.NoError(writeResponse(&objectOut, "jsonl", []byte(`{"version":"dev"}`)))
 	assert.JSONEq(`{"version":"dev"}`, strings.TrimSpace(objectOut.String()))
 	assert.NotContains(objectOut.String(), "\n\n")
+}
+
+func TestWriteResponsePreservesIntegers(t *testing.T) {
+	body := []byte(`[{"id":9007199254740992},{"id":9007199254740993},{"id":-9007199254740993},{"repo":{"id":9223372036854775807}},{"height":1.5}]`)
+	for _, tc := range []struct {
+		format string
+		want   string
+	}{
+		{format: "jsonl", want: `{"id":9007199254740992}
+{"id":9007199254740993}
+{"id":-9007199254740993}
+{"repo":{"id":9223372036854775807}}
+{"height":1.5}
+`},
+		{format: "yaml", want: `- id: 9007199254740992
+- id: 9007199254740993
+- id: -9007199254740993
+- repo:
+    id: 9223372036854775807
+- height: 1.5
+`},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			var out bytes.Buffer
+			require.NoError(t, writeResponse(&out, tc.format, body))
+			assert.Equal(t, tc.want, out.String())
+		})
+	}
 }
 
 func TestPullsAndIssuesPrintSummariesWithLimitHint(t *testing.T) {
@@ -826,6 +975,38 @@ func TestPullsAndIssuesPrintSummariesWithLimitHint(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
+
+func TestCompactListsKeepLinkedWorkspace(t *testing.T) {
+	for _, resource := range []string{"pulls", "issues"} {
+		t.Run(resource, func(t *testing.T) {
+			var stdout bytes.Buffer
+			cmd := newCommand(commandDeps{
+				Stdout: &stdout, Stderr: &bytes.Buffer{},
+				Request: func(_ context.Context, _ cliConfig, method, target string, _ []string) ([]byte, error) {
+					assert.Equal(t, http.MethodGet, method)
+					assert.Equal(t, "http://forge.test/api/v1/"+resource+"?limit=51", target)
+					return []byte(`[
+						{"number":1,"workspace":{"id":"ws-1","status":"ready","agent_state":"working"},"body":"long description"},
+						{"number":2,"workspace":{"id":"ws-2","status":"ready"}},
+						{"number":3}
+					]`), nil
+				},
+			})
+			cmd.SetArgs([]string{"--server", "http://forge.test", resource, "--output", "jsonl"})
+			require.NoError(t, cmd.Execute())
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			require.Len(t, lines, 3)
+			var rows [3]map[string]json.RawMessage
+			for i, line := range lines {
+				require.NoError(t, json.Unmarshal([]byte(line), &rows[i]))
+				assert.NotContains(t, rows[i], "body")
+			}
+			assert.JSONEq(t, `{"id":"ws-1","status":"ready","agent_state":"working"}`, string(rows[0]["workspace"]))
+			assert.JSONEq(t, `{"id":"ws-2","status":"ready"}`, string(rows[1]["workspace"]))
+			assert.NotContains(t, rows[2], "workspace")
 		})
 	}
 }

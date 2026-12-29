@@ -4,8 +4,10 @@ import { createRoborevClient } from "../../api/roborev/client.js";
 import { executeGeneratedApiRequest } from "../../api/generated-api.js";
 import { configuredRoborevBasePath } from "../../api/runtime-base.js";
 import type { AppExecution, AppRuntime } from "../../app/runtime.js";
+import { REVIEW_JOB_TYPES } from "../../components/roborev/pr-review-timeline.js";
 import type { StoreInstances } from "../../types.js";
 import { createDaemonStore } from "./daemon.svelte.js";
+import { followRoborevReviews } from "./follow-reviews.svelte.js";
 import { createJobsStore } from "./jobs.svelte.js";
 import { createLogStore } from "./log.svelte.js";
 import { resolveRoborevRepoRoot } from "./resolve-repo.js";
@@ -41,6 +43,7 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
   let unavailable = $state<LocalReviewsUnavailable | null>(null);
   // The open review is held by key so the drawer shows the comment's latest version.
   let openProviderKey = $state<string | null>(null);
+  let panelShown = $state(false);
   let execution: AppExecution<void, never> | null = null;
   let loadedWorkspaceId: string | null | undefined;
 
@@ -63,6 +66,21 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
     roborevDaemon: daemon,
   };
 
+  const getLocalJobs = (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []);
+  const rereadSelectedReview = followRoborevReviews({
+    runtime,
+    jobs,
+    review,
+    owner,
+    baseUrl,
+    // The reviews on screen: the panel's list, or only the open drawer's review once the panel closes.
+    listedJobs: () =>
+      getLocalJobs().filter(
+        (job) => REVIEW_JOB_TYPES.has(job.job_type) && (panelShown || job.id === jobs.getSelectedJobId()),
+      ),
+    isRefreshing: () => loading,
+  });
+
   const loadLocalJobs = (workspaceId: string) =>
     Effect.gen(function* () {
       yield* daemon.refreshEffect;
@@ -73,7 +91,9 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
       if (!workspace.worktree_path) return { kind: "unavailable", reason: "untracked" } as const;
       const rootPath = yield* resolveRoborevRepoRoot(client, workspace.worktree_path);
       if (!rootPath) return { kind: "unavailable", reason: "untracked" } as const;
-      yield* Effect.sync(() => jobs.setRepoBranchFilter(rootPath, workspace.git_head_ref));
+      yield* Effect.sync(() =>
+        jobs.setRepoBranchFilter(rootPath, workspace.workspace_branch ?? workspace.git_head_ref),
+      );
       // The jobs store records a failed listing in its error state.
       yield* jobs.loadJobsEffect();
       return jobs.getError() === null ? ({ kind: "jobs" } as const) : ({ kind: "failed" } as const);
@@ -95,15 +115,14 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
           loadError = null;
         });
         const result = yield* loadLocalJobs(workspaceId);
-        // The open review may have finished since it loaded; its row and the drawer must agree.
-        const selectedJobId = jobs.getSelectedJobId();
-        if (result.kind === "jobs" && selectedJobId !== undefined) yield* review.loadReviewEffect(selectedJobId);
         yield* Effect.sync(() => {
           if (result.kind === "failed") {
             loadError = "Failed to load local reviews";
             return;
           }
           localLoaded = result.kind === "jobs";
+          // The open review may have finished since it loaded; its row and the drawer must agree.
+          if (localLoaded) rereadSelectedReview();
           unavailable = result.kind === "unavailable" ? result.reason : null;
         });
       }).pipe(
@@ -168,7 +187,10 @@ export function createPRRoborevTimeline(opts: PRRoborevTimelineOptions) {
   return {
     stores,
     review,
-    getLocalJobs: (): ReviewJob[] => (localLoaded ? jobs.getJobs() : []),
+    getLocalJobs,
+    setPanelShown: (shown: boolean) => {
+      panelShown = shown;
+    },
     isLoading: () => loading,
     getLoadError: () => loadError,
     getUnavailable: () => unavailable,

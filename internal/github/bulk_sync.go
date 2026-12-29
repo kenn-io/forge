@@ -12,8 +12,11 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/telemetry"
 
+	gh "github.com/google/go-github/v93/github"
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // bulkPRRefreshTargets keeps unchanged, recently fetched PRs out of bulk detail reads.
@@ -155,6 +158,7 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 	listedOpen map[int]bool,
 ) error {
 	var failedScope failScope
+	commentsOnly := true
 	var failureCause error
 	stillOpen := make(map[int]bool, len(result.Issues))
 	maps.Copy(stillOpen, listedOpen)
@@ -181,6 +185,7 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 				"number", number,
 			)
 			failedScope |= failIssues
+			commentsOnly = commentsOnly && errors.Is(err, errIssueComments)
 		}
 		progress.record(i + 1)
 	}
@@ -211,11 +216,12 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 				"number", number,
 			)
 			failedScope |= failIssues
+			commentsOnly = false
 		}
 	}
 
 	if failedScope != 0 {
-		return partialItemFailureError("GraphQL issue sync had partial failures", failureCause)
+		return &PartialSyncError{Issues: true, Cause: failureCause, commentsOnly: commentsOnly}
 	}
 	progress.done()
 	return nil
@@ -390,7 +396,8 @@ func (s *Syncer) syncOpenMRFromBulk(
 		// CI is tied to the head SHA. If the head moved we must clear
 		// the previous values; otherwise an incomplete bulk CI fetch
 		// (CIComplete=false skips the UpdateMRCIStatus write below)
-		// would leave stale checks attached to the new commit.
+		// would leave stale checks attached to the new commit. The parent
+		// write replaces these values with what is stored by then.
 		if !headChanged {
 			normalized.CIStatus = existing.CIStatus
 			normalized.CIChecksJSON = existing.CIChecksJSON
@@ -487,20 +494,12 @@ func (s *Syncer) syncOpenMRFromBulk(
 		}
 	}
 
-	// UpsertMergeRequest preserves ci_had_pending across upserts, so
-	// the head-changed reset above doesn't actually persist that field
-	// without an explicit clear. Drop the stale CI state here so it
-	// doesn't outlive the old commit.
 	if headChanged {
-		ciCleared, err := s.db.ClearMRCISnapshot(
-			ctx, mrID, revision, normalized.PlatformHeadSHA,
-		)
+		applied, err := s.refreshCIHadPending(ctx, mrID, revision)
 		if err != nil {
-			return fmt.Errorf(
-				"clear stale CI for MR #%d: %w", number, err,
-			)
+			return fmt.Errorf("drop pending CI of the old head for MR #%d: %w", number, err)
 		}
-		if !ciCleared {
+		if !applied {
 			return nil
 		}
 	}
@@ -612,33 +611,42 @@ func (s *Syncer) syncOpenMRFromBulk(
 
 	// CI status — only write if complete (don't write
 	// truncated CI data that could hide failures).
-	var ciChecks []db.CICheck
-	var ciJSON []byte
+	var ci db.CIState
 	if bulk.CIComplete {
-		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
-		ciChecks = normalizeBulkCI(bulk)
-		if existing != nil && !headChanged {
-			ciChecks, err = carryBlockingChecks(existing.CIChecksJSON, ciChecks)
+		rollup, err := json.Marshal(normalizeBulkCI(bulk))
+		if err != nil {
+			return fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+		}
+		settle := s.applyCI(cistate.Read{ChecksJSON: string(rollup), At: requestedAt.Add(bulk.RequestedAfter)})
+		// The rollup does not say what the base branch requires, so only a direct
+		// read settles outstanding rules.
+		rulesUnread, settled := false, false
+		if cistate.RulesUnread(normalized) {
+			direct, err := s.fetchGitHubCIStatus(
+				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
+			)
 			if err != nil {
-				return fmt.Errorf("carry CI checks for MR #%d: %w", number, err)
+				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
+			}
+			settled = direct.Updated
+			if rulesUnread = !direct.Updated && !direct.Refused; rulesUnread {
+				settle = func(stored db.CIState) (db.CIState, error) { return cistate.AddFailures(stored, string(rollup)) }
+			} else if settled {
+				settle = s.applyCI(direct.read())
 			}
 		}
-		if ciChecks == nil {
-			ciChecks = []db.CICheck{}
+		if !rulesUnread && !settled {
+			s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
 		}
-		ciJSON, _ = json.Marshal(ciChecks)
-		ciStatus := deriveCIStatusFromChecks(ciChecks)
-		ciApplied, err := s.db.UpdateMergeRequestCISnapshot(
-			ctx, mrID, revision, ciStatus, string(ciJSON),
-			&requestedAt,
-		)
+		var ciApplied bool
+		ci, ciApplied, err = s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, settle)
 		if err != nil {
 			slog.Warn("update CI status failed",
 				"repo", repo.Owner+"/"+repo.Name,
 				"number", number, "err", err,
 			)
 		}
-		if !ciApplied {
+		if !ciApplied || rulesUnread {
 			return nil
 		}
 	}
@@ -649,7 +657,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 	// full REST fetch. Derived fields are committed atomically with
 	// their complete mirrored datasets above.
 	if allComplete {
-		pending := ciHasPending(string(ciJSON))
+		pending := cistate.HasPending(ci.ChecksJSON)
 		detailApplied, err := s.db.MarkMergeRequestDetailFetchedSnapshot(ctx, mrID, revision, pending, nil)
 		if err != nil {
 			slog.Warn("mark GraphQL detail fetched failed",
@@ -662,7 +670,7 @@ func (s *Syncer) syncOpenMRFromBulk(
 		}
 		// Bulk hydration marks the detail fresh, which postpones the
 		// scheduled detail refresh that would otherwise check queue state.
-		s.refreshMergeQueueAfterBulkDetail(ctx, repo, repoID, number)
+		s.refreshMergeQueueAfterBulkDetail(ctx, repo, repoID, number, normalized.BaseBranch)
 		// Refresh workflow approval state so the DB-only detail GET
 		// can render the Approve workflows button without a foreground
 		// sync. GraphQL doesn't return action_required runs, so this
@@ -699,40 +707,13 @@ func (s *Syncer) syncOpenMRFromBulk(
 	return nil
 }
 
-// deriveCIStatusFromChecks computes the overall CI status from
-// a []db.CICheck. Mirrors DeriveOverallCIStatus but works on the
-// normalized CICheck format produced by normalizeBulkCI.
-func deriveCIStatusFromChecks(checks []db.CICheck) string {
-	if len(checks) == 0 {
-		return ""
-	}
-	hasPending := false
-	hasFailed := false
-	for _, c := range checks {
-		if c.Status != "completed" {
-			hasPending = true
-			continue
-		}
-		switch c.Conclusion {
-		case "success", "neutral", "skipped":
-			// OK
-		default:
-			if c.Conclusion != "" {
-				hasFailed = true
-			}
-		}
-	}
-	if hasFailed {
-		return "failure"
-	}
-	if hasPending {
-		return "pending"
-	}
-	return "success"
-}
-
 // normalizeBulkCI converts GraphQL check runs and statuses to
 // the db.CICheck slice format used by the rest of the codebase.
 func normalizeBulkCI(bulk *BulkPR) []db.CICheck {
-	return normalizeCIChecks(bulk.CheckRuns, bulk.Statuses)
+	return dbCIChecks(platformgithub.NormalizeCIChecks(
+		platform.RepoRef{},
+		platformgithub.WithoutReplacedRuns(bulk.CheckRuns, bulk.WorkflowRuns),
+		&gh.CombinedStatus{Statuses: bulk.Statuses},
+		bulk.WorkflowRuns,
+	))
 }

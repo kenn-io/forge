@@ -766,6 +766,46 @@ func TestFallbackConfiguredRepoRefsGlobFiltersByProvider(t *testing.T) {
 	}}, got)
 }
 
+func TestFallbackConfiguredRepoRefsGlobKeepsGitLabSubgroups(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		platform platform.Kind
+		owner    string
+		want     []string
+	}{
+		{name: "group with subgroups", platform: platform.KindGitLab, owner: "demo", want: []string{"demo/lib-a", "Demo/Sub/lib-b"}},
+		{name: "subgroup", platform: platform.KindGitLab, owner: "demo/sub", want: []string{"Demo/Sub/lib-b"}},
+		{name: "provider without subgroups", platform: platform.KindGitea, owner: "demo", want: []string{"demo/lib-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var previous []RepoRef
+			for _, route := range [][2]string{
+				{"demo", "lib-a"},
+				{"Demo/Sub", "lib-b"},
+				{"demo/sub", "app"},
+				{"demo-other", "lib-c"},
+				{"other/demo", "lib-d"},
+			} {
+				previous = append(previous, RepoRef{
+					Platform: tc.platform, PlatformHost: "code.example.com",
+					Owner: route[0], Name: route[1], RepoPath: route[0] + "/" + route[1],
+				})
+			}
+			var got []string
+			for _, ref := range FallbackConfiguredRepoRefs(previous, config.Repo{
+				Platform: string(tc.platform), PlatformHost: "code.example.com",
+				Owner: tc.owner, Name: "lib-*",
+			}) {
+				got = append(got, ref.RepoPath)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestResolveConfiguredReposWithRegistryUsesNonGitHubProvider(t *testing.T) {
 	t.Parallel()
 

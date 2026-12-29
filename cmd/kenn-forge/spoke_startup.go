@@ -356,16 +356,9 @@ func maintainFederationSpokeActivation(
 	credentials *federationauth.Store,
 	httpClient *http.Client,
 ) {
-	timer := time.NewTimer(nextSpokeActivationRenewal(enrollments, time.Now().UTC()))
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-
-		delay := spokeActivationRenewalInterval
+	delay := nextSpokeActivationRenewal(enrollments, time.Now().UTC())
+	for waitForSpokeActivationRenewal(ctx, delay, time.Now) {
+		delay = spokeActivationRenewalInterval
 		if err := renewFederationSpokeActivation(
 			ctx, database, enrollments, credentials, spokeActivationHTTPClient(httpClient),
 		); err != nil {
@@ -377,8 +370,23 @@ func maintainFederationSpokeActivation(
 			delay = spokeActivationRetryInterval
 			slog.Warn("renew fleet spoke activation lease", "err", err)
 		}
-		timer.Reset(delay)
 	}
+}
+
+func waitForSpokeActivationRenewal(ctx context.Context, delay time.Duration, wallNow func() time.Time) bool {
+	// The monotonic clock can pause during sleep. Check the wall deadline
+	// every minute, but keep the original wait if the wall clock moves back.
+	due := time.Now().Add(delay)
+	wallDue := wallNow().UTC().Add(delay)
+	for delay > 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(delay, time.Minute)):
+			delay = min(time.Until(due), wallDue.Sub(wallNow().UTC()))
+		}
+	}
+	return true
 }
 
 func nextSpokeActivationRenewal(

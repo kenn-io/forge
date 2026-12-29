@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import type { LaunchTarget, ProblemError } from "../../src/lib/api/generated/models/index.js";
 import type { ResolveRepoOutputBody } from "../../src/lib/api/roborev/generated/models/index.js";
@@ -1200,6 +1201,119 @@ test("phone offers the durable workspace terminal when no runtime session is lau
 
   await page.getByRole("button", { name: "Terminal options" }).click();
   await expect(page.getByRole("button", { name: /Stop terminal/ })).toHaveCount(0);
+});
+
+const t3Embed = readFileSync(new URL("../../../internal/server/t3codeapi/embed.js", import.meta.url), "utf8");
+
+test("T3 Code routes only its own socket through the Kenn Desktop bridge", async ({ page }) => {
+  const sockets: string[] = [];
+  await page.routeWebSocket(/.*/, (socket) => {
+    sockets.push(socket.url());
+  });
+  await page.route("**/forge/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script>
+        window.__BASE_PATH__ = "/forge/";
+        window.__KENN_EMBEDDED_WEBSOCKET_BASE_URL__ = "ws://127.0.0.1:1234/bridge/";
+      </script><iframe src="/forge/api/t3code/env/one"></iframe>`,
+    }),
+  );
+  await page.route("**/forge/api/t3code/env/one", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<script data-proxy-base="/forge/api/t3code">${t3Embed}</script>
+      <script>
+        new WebSocket("ws://" + location.host + "/ws?ticket=example");
+        new WebSocket("wss://example.org/ws");
+      </script>`,
+    }),
+  );
+
+  await page.goto("/forge/");
+  await expect
+    .poll(() => sockets.toSorted())
+    .toEqual(["ws://127.0.0.1:1234/bridge/api/t3code/ws?ticket=example", "wss://example.org/ws"]);
+});
+
+test("a T3 Code reload stays inside the proxy before the chat finishes booting", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/*", (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname === "/") {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="/forge/api/t3code/env/one?forge-embed"></iframe>',
+      });
+    }
+    if (route.request().resourceType() !== "document") return route.abort();
+    requests.push(pathname + search);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1" data-proxy-base="/forge/api/t3code">${t3Embed}</script>
+      <body><script>
+        if (location.pathname === "/env/one") {
+          history.replaceState(null, "", "/env/two");
+          location.reload();
+        } else {
+          document.body.textContent = location.pathname + location.search;
+        }
+      </script>`,
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.frameLocator("iframe").locator("body")).toHaveText("/env/two");
+  expect(requests).toEqual(["/forge/api/t3code/env/one?forge-embed", "/forge/api/t3code/env/two?forge-embed"]);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("a blocked T3 Code reload reconnects through the proxy and stops if the proxy is also blocked", async ({
+  page,
+}) => {
+  const session = {
+    key: "ws-123:chat",
+    workspace_id: "ws-123",
+    label: "Workspace Chat",
+    status: "running" as const,
+    created_at: "2026-04-10T12:00:00Z",
+    kind: "t3code",
+    target_key: "t3code",
+    t3code_environment_id: "env-local",
+    t3code_thread_id: "thread-1",
+  };
+  await setupTerminalMocks(page, { runtime: { ...workspaceRuntime, sessions: [session] } });
+  const blocked = {
+    contentType: "text/html",
+    headers: { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" },
+    body: "<html>Forge</html>",
+  };
+  let loads = 0;
+  await page.route("**/env-local/thread-1", (route) => route.fulfill(blocked));
+  await page.route("**/api/t3code/env-local/thread-1?forge-embed", (route) => {
+    loads++;
+    if (loads === 3) return route.fulfill(blocked);
+    return route.fulfill({
+      contentType: "text/html",
+      body: `<script data-forge-t3-embed="1">history.replaceState(null, "", "/env-local/thread-1")</script>
+        <button onclick="location.reload()">Reload chat ${loads}</button>`,
+    });
+  });
+
+  await page.goto("/terminal/ws-123");
+  await page.getByRole("tab", { name: "Workspace Chat" }).click();
+  const chat = page.frameLocator(".t3code-shared-frame");
+  await chat.getByText("Reload chat 1").click({ noWaitAfter: true });
+  await chat.getByText("Reload chat 2").click({ noWaitAfter: true });
+  const error = page.locator(".t3code-error");
+  await expect(error).toContainText("blocked");
+  await error.getByText("Diagnostics").click();
+  await expect(error).toContainText("ERR_BLOCKED_BY_RESPONSE");
+  await expect(error).not.toContainText("server-runtime.json");
+  expect(loads).toBe(3);
+  await error.getByRole("button", { name: "Retry" }).click();
+  await expect(chat.getByText("Reload chat 4")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 const acpChatSession: RuntimeSession = {
@@ -2663,6 +2777,9 @@ test.describe("terminal state icons", () => {
 
     // The workspace shell beneath the modal is inert and unreachable.
     await expect(page.locator(".terminal-view")).toHaveAttribute("inert", "");
+
+    // The commit check disables Force delete until it finishes; Tab skips disabled buttons.
+    await expect(force).toBeEnabled();
 
     // Tab cycles within the dialog (Cancel -> Force delete -> Cancel).
     await page.keyboard.press("Tab");
@@ -7318,9 +7435,178 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator('.right-sidebar .daemon-status [title="Daemon version"]')).toHaveText("v0.52.0");
   });
 
+  for (const status of ["running", "done"]) {
+    test(`shows the job prompt when a ${status} job has no review prompt`, async ({ page }) => {
+      const prompt = "Review the new middleware for missing authentication checks.";
+      const job = { ...roborevJobs.jobs[0]!, status, verdict: status === "running" ? "" : "pass", prompt };
+      await setupTerminalMocks(page, { roborevJobs: { ...roborevJobs, jobs: [job] } });
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/review",
+        (route) =>
+          status === "running"
+            ? route.fulfill({ status: 404, json: { error: "Review not found" } })
+            : route.fulfill({ json: { ...roborevReview, prompt: "" } }),
+      );
+      await page.goto("/terminal/ws-123");
+      await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+      await page.locator(".right-sidebar .job-row").click();
+      const drawer = page.locator(".review-drawer");
+      await drawer.getByRole("button", { name: "Prompt", exact: true }).click();
+      await expect(drawer.getByText(prompt)).toBeVisible();
+    });
+  }
+
+  for (const { outcome, filter } of [
+    { outcome: "done", filter: "" },
+    { outcome: "failed", filter: "" },
+    { outcome: "done", filter: "Running" },
+  ]) {
+    const view = filter ? ` under the ${filter} filter` : "";
+    test(`updates a watched review when the running job is ${outcome}${view}, then stops listening`, async ({
+      page,
+    }) => {
+      const running = { ...roborevJobs.jobs[0]!, status: "running", verdict: "" };
+      let finished = false;
+      await setupTerminalMocks(page);
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/jobs",
+        (route) => {
+          const job = finished ? { ...running, status: outcome, verdict: "" } : running;
+          const status = new URL(route.request().url()).searchParams.get("status");
+          return route.fulfill({ json: { ...roborevJobs, jobs: !status || status === job.status ? [job] : [] } });
+        },
+      );
+      await page.route(
+        (url) => url.pathname === "/api/roborev/api/review",
+        (route) =>
+          finished && outcome === "done"
+            ? route.fulfill({ json: roborevReview })
+            : route.fulfill({ status: 404, json: { error: "Review not found" } }),
+      );
+      await page.route("**/api/roborev/api/status", (route) =>
+        route.fulfill({ json: { ...roborevStatus, active_workers: finished ? 0 : 1 } }),
+      );
+      let streams = 0;
+      let finish: () => void = () => {};
+      const release = new Promise<void>((resolve) => (finish = resolve));
+      await page.route("**/api/roborev/api/stream/events", async (route) => {
+        streams += 1;
+        await release;
+        finished = true;
+        await route.fulfill({
+          contentType: "application/x-ndjson",
+          body: `${JSON.stringify({ type: `review.${outcome === "done" ? "completed" : "failed"}`, ts: "2026-04-10T12:01:00Z", job_id: 1, repo: "/tmp/widgets", repo_name: "widgets", sha: "abc12345" })}\n`,
+        });
+      });
+      await page.clock.install();
+      await page.goto("/terminal/ws-123");
+      await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+      if (filter) {
+        await page.getByTitle("Filter reviews by status").click();
+        await page.getByRole("button", { name: filter, exact: true }).click();
+      }
+      await page.locator(".right-sidebar .job-row").click();
+      const drawer = page.locator(".review-drawer");
+      await expect(drawer.getByText("Review in progress...")).toBeVisible();
+      await expect(page.getByTitle("Active / max workers")).toHaveText(`Workers 1/${roborevStatus.max_workers}`);
+
+      finish();
+
+      await expect(drawer.getByText("Review in progress...")).toHaveCount(0);
+      await expect(
+        drawer.getByText(outcome === "done" ? roborevReview.output : "No review output available."),
+      ).toBeVisible();
+      await expect(page.getByTitle("Active / max workers")).toHaveText(`Workers 0/${roborevStatus.max_workers}`);
+      await expect(page.locator(".right-sidebar .job-row")).toHaveCount(filter ? 0 : 1);
+      await page.clock.fastForward("01:00");
+      expect(streams).toBe(1);
+    });
+  }
+
+  test("updates a watched panel member that reruns under a finished panel", async ({ page }) => {
+    const parent = {
+      ...roborevJobs.jobs[0]!,
+      panel_run_uuid: "run-1",
+      panel_role: "synthesis",
+      panel_summary: { members_total: 1, members_terminal: 0 },
+    };
+    const member = { ...roborevJobs.jobs[0]!, id: 2, panel_run_uuid: "run-1", panel_role: "member" };
+    let status = "running";
+    await setupTerminalMocks(page);
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/jobs",
+      (route) => {
+        const jobs = new URL(route.request().url()).searchParams.has("panel_run") ? [{ ...member, status }] : [parent];
+        return route.fulfill({ json: { ...roborevJobs, jobs } });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/review",
+      (route) =>
+        status === "done"
+          ? route.fulfill({ json: roborevReview })
+          : route.fulfill({ status: 404, json: { error: "Review not found" } }),
+    );
+    let finish: () => void = () => {};
+    const release = new Promise<void>((resolve) => (finish = resolve));
+    await page.route("**/api/roborev/api/stream/events", async (route) => {
+      await release;
+      status = "done";
+      await route.fulfill({
+        contentType: "application/x-ndjson",
+        body: `${JSON.stringify({ type: "review.completed", ts: "2026-04-10T12:01:00Z", job_id: 2, repo: "/tmp/widgets", repo_name: "widgets", sha: "abc12345" })}\n`,
+      });
+    });
+    await page.goto("/terminal/ws-123");
+    await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+    await page.locator(".right-sidebar").getByRole("button", { name: "Expand panel", exact: true }).click();
+    await page.locator(".right-sidebar .job-row.member").click();
+    const drawer = page.locator(".review-drawer");
+    await expect(drawer.getByText("Review in progress...")).toBeVisible();
+
+    finish();
+
+    await expect(drawer.getByText(roborevReview.output)).toBeVisible();
+  });
+
+  test("Refresh reads a selected review once when its status changed", async ({ page }) => {
+    let status = "running";
+    let reviewReads = 0;
+    await setupTerminalMocks(page);
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/jobs",
+      (route) => route.fulfill({ json: { ...roborevJobs, jobs: [{ ...roborevJobs.jobs[0]!, status }] } }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/roborev/api/review",
+      (route) => {
+        reviewReads += 1;
+        return route.fulfill({ json: roborevReview });
+      },
+    );
+    // A stream that never answers leaves Refresh as the only update.
+    await page.route("**/api/roborev/api/stream/events", () => {});
+    await page.goto("/terminal/ws-123");
+    await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
+    await page.locator(".right-sidebar .job-row").click();
+    await expect(page.locator(".review-drawer").getByText(roborevReview.output)).toBeVisible();
+
+    status = "done";
+    const readsBeforeRefresh = reviewReads;
+    const refresh = page.getByRole("button", { name: "Refresh local reviews" });
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    await page.waitForLoadState("networkidle");
+    expect(reviewReads).toBe(readsBeforeRefresh + 1);
+  });
+
   test("closing a local review refreshes the visible filtered job list", async ({ page }) => {
     await setupTerminalMocks(page);
     let closed = false;
+    let reviewReads = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/roborev/api/review") reviewReads += 1;
+    });
     await page.route("**/api/roborev/api/review/close", async (route) => {
       closed = true;
       await route.fulfill({ json: { success: true } });
@@ -7341,9 +7627,13 @@ test.describe("sidebar Reviews tab", () => {
     await page.locator(".panel-toggle-btn", { hasText: "Reviews" }).click();
     await page.getByRole("checkbox", { name: "Hide closed" }).check();
     await page.locator(".right-sidebar .job-row").click();
+    await expect(page.getByRole("button", { name: "Close Review", exact: true })).toBeVisible();
+    const readsBeforeClose = reviewReads;
     await page.getByRole("button", { name: "Close Review", exact: true }).click();
     await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
     await expect(page.locator(".right-sidebar .job-row")).toHaveCount(0);
+    // Closing reads the review once to confirm; the row leaving the list adds no reload.
+    expect(reviewReads).toBe(readsBeforeClose + 1);
   });
 
   test("local review comments remain accepted and show a warning when refresh fails", async ({ page }) => {
@@ -7455,8 +7745,40 @@ test.describe("sidebar Reviews tab", () => {
     await expect(page.locator(".right-sidebar .job-row")).toBeVisible();
   });
 
-  test("branch picker shows and clears branch filter", async ({ page }) => {
+  async function switchWhileSearching(page: Page, picker: Locator, branch: string) {
+    const search = page.locator(".right-sidebar").getByPlaceholder("Search by ref...");
+    await search.focus();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "switch" })));
+    await expect(picker).toContainText(branch);
+    await expect(search).toBeFocused();
+  }
+
+  test("branch picker follows checkout changes and allows clearing the filter", async ({ page }) => {
     await setupTerminalMocks(page);
+    await page.addInitScript(() => {
+      class WorkspaceEvents extends EventTarget {
+        constructor(url: string) {
+          super();
+          if (new URL(url, location.href).searchParams.get("workspace_id") === "ws-123") {
+            window.addEventListener("checkout", this.changed);
+          }
+        }
+
+        changed = (event: Event) => {
+          const data = JSON.stringify({ workspace_id: "ws-123", version: (event as CustomEvent).detail });
+          this.dispatchEvent(new MessageEvent("workspace_diff_changed", { data }));
+        };
+
+        close() {
+          window.removeEventListener("checkout", this.changed);
+        }
+      }
+      window.EventSource = WorkspaceEvents as unknown as typeof EventSource;
+    });
+    let branch: string | undefined = "local/auth";
+    await page.route("**/api/v1/workspaces/ws-123?changes=true", (route) =>
+      route.fulfill({ json: { ...testWorkspace, changes: { branch } } }),
+    );
     await page.goto("/terminal/ws-123");
 
     // Open Reviews tab
@@ -7465,6 +7787,11 @@ test.describe("sidebar Reviews tab", () => {
 
     // Branch filter should show workspace branch
     const picker = page.locator('.right-sidebar .picker-button[title="Filter by repository"]');
+    await expect(picker).toContainText(branch);
+    branch = "local/next";
+    await switchWhileSearching(page, picker, branch);
+    branch = undefined;
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("checkout", { detail: "detach" })));
     await expect(picker).toContainText("feature/auth");
 
     // Selecting All Repos clears the branch filter

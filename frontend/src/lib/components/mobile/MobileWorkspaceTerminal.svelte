@@ -148,7 +148,9 @@
   let workspaceReadinessGeneration = 0;
   let runtime = $state.raw<WorkspaceRuntimeState | null>(null);
   let selectedSessionKey = $state<string | null>(null);
-  let provisionalBaseSelection = false;
+  // Set while a fallback stands in for the wanted session, which the answer
+  // still loading may contain. A provisional choice is never saved.
+  let provisionalSelection = false;
   let ownedHostKeys: SessionHostKey[] = [];
   let runtimeErrorAttempt = $state(0);
   let loadError = $state<string | null>(null);
@@ -159,6 +161,8 @@
   let stopSession = $state.raw<RuntimeSession | null>(null);
   let deleteConfirmOpen = $state(false);
   let deleteForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteDetail = $state("");
   let deletingWorkspace = $state(false);
   let launchSheetOpen = $state(false);
   let quickActionsSheetOpen = $state(false);
@@ -308,16 +312,13 @@
 
   function applyVisibleSessions(
     nextSessions: readonly MobileTerminalSession[],
-    {
-      previousSelectedHostKey = selectedHostKey,
-      preferred = selectedSessionKey ?? loadMobileWorkspaceSession(workspaceId, hostKey),
-      persist = true,
-    }: {
+    { previousSelectedHostKey = selectedHostKey, launchedKey }: {
       previousSelectedHostKey?: SessionHostKey | null;
-      preferred?: string | null;
-      persist?: boolean;
+      launchedKey?: string | undefined;
     } = {},
   ): void {
+    const preferred = launchedKey ?? (provisionalSelection ? null : selectedSessionKey) ??
+      loadMobileWorkspaceSession(workspaceId, hostKey);
     reconcilePooledSessions(nextSessions);
     const nextSelectedSessionKey = selectMobileWorkspaceSession(nextSessions, preferred);
     const nextSelectedSession = nextSessions.find((session) => session.key === nextSelectedSessionKey);
@@ -329,26 +330,21 @@
       specialKeysOpen = false;
     }
     selectedSessionKey = nextSelectedSessionKey;
-    if (persist) saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
+    // The base shell comes with the workspace details, the rest with the runtime.
+    const sessionsComplete = runtime !== null && (hostKey !== undefined || workspace?.status === "ready");
+    provisionalSelection = !sessionsComplete && nextSelectedSessionKey !== preferred;
+    if (!provisionalSelection) saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
   }
 
   function applyWorkspace(next: WorkspaceDetail): void {
     workspace = next;
-    if (next.status === "ready" && hostKey === undefined) {
-      const nextSessions = mobileTerminalSessions(runtime, next);
-      if (runtime === null) {
-        applyVisibleSessions(nextSessions, {
-          preferred: loadMobileWorkspaceSession(workspaceId, hostKey),
-          persist: false,
-        });
-        provisionalBaseSelection = true;
-      } else {
-        applyVisibleSessions(nextSessions);
-      }
-    }
+    if (next.status === "ready" && hostKey === undefined) applyVisibleSessions(mobileTerminalSessions(runtime, next));
   }
 
-  function applyRuntime(next: WorkspaceRuntimeState, authoritative = true): void {
+  function applyRuntime(
+    next: WorkspaceRuntimeState,
+    { authoritative = true, launchedKey }: { authoritative?: boolean; launchedKey?: string } = {},
+  ): void {
     const previousSelectedHostKey = selectedHostKey;
     runtime = next;
     if (
@@ -359,14 +355,7 @@
     ) {
       stopSession = null;
     }
-    const preferred = provisionalBaseSelection
-      ? loadMobileWorkspaceSession(workspaceId, hostKey)
-      : selectedSessionKey ?? loadMobileWorkspaceSession(workspaceId, hostKey);
-    provisionalBaseSelection = false;
-    applyVisibleSessions(mobileTerminalSessions(next, workspace), {
-      previousSelectedHostKey,
-      preferred,
-    });
+    applyVisibleSessions(mobileTerminalSessions(next, workspace), { previousSelectedHostKey, launchedKey });
     runtimeError = null;
     if (authoritative) {
       for (const session of next.sessions) {
@@ -490,19 +479,14 @@
         else if (state.kind === "succeeded") {
           launchingTarget = null;
           launchSheetOpen = false;
-          selectedSessionKey = state.session.key;
-          const current = runtime;
-          if (current) {
-            applyRuntime(
-              {
-                ...current,
-                sessions: [...current.sessions.filter((session) => session.key !== state.session.key), state.session],
-              },
-              false,
-            );
-          } else {
-            saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
-          }
+          const current = runtime ?? { launch_targets: [], sessions: [] };
+          applyRuntime(
+            {
+              ...current,
+              sessions: [...current.sessions.filter((session) => session.key !== state.session.key), state.session],
+            },
+            { authoritative: false, launchedKey: state.session.key },
+          );
           requestRuntimeRefresh();
         } else if (state.kind === "failed" || state.kind === "uncertain") {
           launchingTarget = null;
@@ -590,13 +574,15 @@
   }
 
   function selectSession(sessionKey: string): void {
-    provisionalBaseSelection = false;
+    provisionalSelection = false;
     sessionSelectionExplicit = true;
+    if (sessionKey !== selectedSessionKey) {
+      composedInput = "";
+      inputError = null;
+      composerOpen = false;
+      specialKeysOpen = false;
+    }
     selectedSessionKey = sessionKey;
-    composedInput = "";
-    inputError = null;
-    composerOpen = false;
-    specialKeysOpen = false;
     quickActionsSheetOpen = false;
     terminalOptionsOpen = false;
     saveMobileWorkspaceSession(workspaceId, hostKey, selectedSessionKey);
@@ -850,9 +836,10 @@
   // A successful delete publishes the deletion, which replaces this route
   // with the workspace list.
   function confirmDeleteWorkspace(): void {
-    const current = usableWorkspace;
-    if (!current || deletingWorkspace) return;
     const force = deleteForce;
+    // A late refusal marks the workspace failed, which usableWorkspace leaves out.
+    const current = force ? workspace : usableWorkspace;
+    if (!current || deletingWorkspace) return;
     deletingWorkspace = true;
     appRuntime.runCommand(
       deleteMobileWorkspace(current, force).pipe(
@@ -875,6 +862,7 @@
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
           if (!force && problem?.code === ProblemCodes.worktreeDirty) {
             deleteForce = true;
+            deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
           deleteConfirmOpen = false;
@@ -904,9 +892,10 @@
       !session || workspace?.id !== workspaceId || workspace.fleet_host_key !== hostKey || workspace.status !== "ready"
     ) return;
     untrack(() => {
-      selectedSessionKey = session.key;
-      provisionalBaseSelection = false;
-      applyRuntime({ ...current, sessions: [...current.sessions.filter((candidate) => candidate.key !== session.key), session] }, false);
+      applyRuntime(
+        { ...current, sessions: [...current.sessions.filter((candidate) => candidate.key !== session.key), session] },
+        { authoritative: false, launchedKey: session.key },
+      );
       quickActionLaunches.delete(quickActionWorkspaceKey(workspaceId, hostKey));
       requestRuntimeRefresh();
     });
@@ -958,7 +947,7 @@
     runtime = null;
     launchingTarget = null;
     selectedSessionKey = loadMobileWorkspaceSession(activeWorkspaceId, activeHostKey);
-    provisionalBaseSelection = false;
+    provisionalSelection = false;
     loadError = null;
     runtimeError = null;
     composedInput = "";
@@ -1050,11 +1039,14 @@
     const stopExitListener = onSessionExited((exitedHostKey) => {
       const current = runtime;
       if (!current || !ownedHostKeys.includes(exitedHostKey)) return;
-      const nextSessions = current.sessions.filter(
-        (session) => sessionHostKey(workspaceId, hostKey, session.key, session.created_at) !== exitedHostKey,
+      const exited = current.sessions.find(
+        (session) => sessionHostKey(workspaceId, hostKey, session.key, session.created_at) === exitedHostKey,
       );
-      if (nextSessions.length === current.sessions.length) return;
-      applyRuntime({ ...current, sessions: nextSessions });
+      if (!exited) return;
+      // A chat whose agent died stays parked; the runtime read mounts it again.
+      if (exited.kind !== "acp") {
+        applyRuntime({ ...current, sessions: current.sessions.filter((session) => session !== exited) });
+      }
       requestRuntimeRefresh();
     });
     return () => {
@@ -1485,7 +1477,7 @@
     workspaceIds={workspace && hostKey === undefined ? [workspace.id] : []}
     open={deleteConfirmOpen}
     title={deleteForce ? "Force delete workspace?" : "Delete workspace?"}
-    message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?` : ""}
+    message={workspace ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
     hint={deleteForce
       ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
       : "This removes its managed worktree and runtime sessions."}

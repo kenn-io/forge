@@ -1,3 +1,10 @@
+---
+type: Guide
+title: "Configuration"
+description: "Configure repositories, credentials, modes, and advanced Kenn Forge options."
+generated: { by: antigravity/gemini-4-neon-high, at: "2026-12-16T23:38:52Z" }
+---
+
 # Configuration
 
 Kenn Forge reads its configuration from `~/.kenn/forge/config.toml`. To move
@@ -440,8 +447,9 @@ Changes take effect without restarting Forge.
 ## Sync budget
 
 `sync_budget_per_hour` limits how many API requests Forge spends on live
-background sync each hour, with a default of 500. For a large or active
-repository, raise **Hourly sync budget** under **Settings → Sync**, or set it
+background sync each hour. The default is 2,500 for GitHub, half of what GitHub
+grants a user, and 500 for other providers. To use one limit for all of them,
+change **Hourly sync budget** under **Settings → Sync**, or set it
 in `~/.kenn/forge/config.toml`:
 
 ```toml
@@ -454,8 +462,9 @@ applies without a restart and keeps the count of requests already spent this
 hour.
 
 The value must be between 50 and 15,000, the largest hourly quota GitHub grants
-a single account. Omitting it or setting it to `0` uses the 500-request
-default; zero does not disable the ceiling.
+a single account. Omitting it or setting it to `0` uses the defaults; zero does
+not disable the ceiling. If other tools share your GitHub token and need most of
+its quota, set a lower limit.
 
 The same configured limit applies to each budget. GitHub repositories share a
 budget when they use the same GitHub user or App installation on a host, while
@@ -543,6 +552,30 @@ requests of its own; notifications already saved stay in Activity, and marking
 one read or done still reaches the provider. Both keys apply after a restart.
 The older `enabled` key is ignored.
 
+## Pinned query filters
+
+Save reusable search tokens or expressions as clickable filter chips across
+Pulls, Issues, Activity, Workspaces, Worklists, Focus, and phone views:
+
+```toml
+[[pinned_filters]]
+query = "@acme"
+
+[[pinned_filters]]
+query = "!@dependabot[bot]"
+label = "No bots"
+```
+
+Each entry requires a non-empty `query` and accepts an optional display
+`label`. Queries must be unique case-insensitively and cannot contain unclosed
+quotes or trailing `!` or `NOT` operators. Single non-negated tokens cycle
+between off, required, and excluded; negated or multi-term queries toggle
+between off and required.
+
+In a fleet, `[[pinned_filters]]` lives on the hub and syncs to spokes with
+other hub-owned settings, while each view's active chip states stay in browser
+local storage. Changes apply without restarting Forge.
+
 ## App modes
 
 ```toml
@@ -614,44 +647,56 @@ agents can find work by meaning instead of keywords, for example when building
 a worklist about "flaky CI" or looking for duplicates of a bug. Code and diffs
 are never embedded.
 
-To enable local search, open **Settings → Search by meaning**, click
-**Turn on**, then **Restart now**. You can also run
-`kenn-forge embeddings local` and restart Forge. The built-in model is Granite
-30M; Intel Macs use Nomic through Ollama. Forge downloads missing shared assets
-once you approve.
-If the local model later goes missing, the same panel offers **Turn on**
-again. Run the command again if you want to switch from automatic discovery
-or a configured endpoint to the built-in server; a configured endpoint takes
-precedence over `local_embeddings = "builtin"`.
-An existing stock local Nomic configuration moves to Granite on the next start
-and rebuilds its index. Set `[embeddings] base_url` to keep using another server.
+To enable local search, open **Settings → Search by meaning** and click
+**Turn on**, or run `kenn-forge embeddings local`. Forge downloads the model if
+needed, then turns on search by meaning without a restart. A search by meaning
+in progress when you turn it off or switch models can fail; run it again.
 
-To turn search by meaning off, click **Turn off** in the same panel, then
-**Restart now**. Forge saves `search_by_meaning_off = true` and stays off on
-every later start, even with an `[embeddings]` endpoint, a listed shared server,
-or the shared choice. Other apps' search by meaning, the shared choice, and the
+The built-in model is Granite 30M; Intel Macs use Nomic through Ollama. Run the
+command again if you want to switch from automatic discovery or a configured
+endpoint to the built-in server, or to Ollama on an Intel Mac. A configured
+endpoint takes precedence over `local_embeddings = "builtin"`.
+
+If search by meaning is off or can't start, Meaning searches in the palette and
+semantic searches by agents return keyword results and say why. On an Intel Mac,
+start Ollama and add the model with `ollama pull nomic-embed-text`.
+
+An existing stock Nomic configuration moves to Granite on the next start and
+rebuilds its index, except on Intel Macs. This includes one whose `base_url` is
+Ollama's default address, `http://127.0.0.1:11434/v1` or
+`http://localhost:11434/v1`. To keep Nomic on Ollama there, change the stock
+configuration, for example by adding `batch_size = 32`. Configurations with
+another address stay as they are.
+
+To turn search by meaning off, click **Turn off** in the same panel. Forge saves
+`search_by_meaning_off = true`, turns it off without a restart, and keeps it off
+on every later start, even with an `[embeddings]` endpoint, a listed shared
+server, or the shared choice. Other apps' search by meaning, the shared choice, and the
 downloaded model are left as they are. **Turn on** or
 `kenn-forge embeddings local` clears the setting.
 
 Turning on the built-in server records a shared choice. When another Kenn app
-records that choice, the Forge that syncs providers enables the built-in server
-at its next launch if it has no embeddings configuration. Ollama setup stays
-local to Forge, and a saved built-in configuration enables Forge without
-recording shared consent. Forge has no setting or command to clear the shared
-choice; **Turn off** keeps only Forge off.
+records that choice and Forge has no embeddings configuration, the Forge that
+syncs providers enables the built-in server at its next launch or when you click
+**Turn on**. Ollama setup stays local to Forge, and a saved built-in
+configuration enables Forge without recording shared consent. Forge has no
+setting or command to clear the shared choice; **Turn off** keeps only Forge off.
 
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
 configuration, the Forge that syncs providers embeds through that server at its
-next launch, ahead of the built-in server, and rebuilds its index when the
-model changes. Forge sends `input_type` (`document` or `query`) with each
-request, so the server must accept that field. `kenn-forge embeddings local`
-asks before replacing a listed shared server and rebuilding the index.
+next launch or when you click **Turn on**, ahead of the built-in server, and
+rebuilds its index when the model changes. Forge sends `input_type` (`document`
+or `query`) with each request, so the server must accept that field. `kenn-forge embeddings local`
+replaces a listed shared server with the local model and rebuilds the index.
 If a new server uses different weights under the same model name and
 dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
 from its data directory, and restart Forge to rebuild it.
 
-To configure an endpoint yourself, for example Ollama:
+To configure an endpoint yourself, for example Ollama, edit `config.toml` or
+run `kenn-forge embeddings local` with `--embedding-server`,
+`--embedding-model`, and `--embedding-dimensions` (all three flags are required
+together; this also clears `search_by_meaning_off` if set):
 
 ```toml
 [embeddings]
@@ -660,9 +705,14 @@ model = "nomic-embed-text"
 dims = 768
 document_prefix = "search_document: "
 query_prefix = "search_query: "
+batch_size = 32 # keeps this setup from moving to the built-in model
 ```
 
-You must set `base_url`, `model`, and `dims` together. For a hosted provider,
+You must set `base_url`, `model`, and `dims` together. When configured through
+a shared embedding server choice or
+`kenn-forge embeddings local --embedding-server ...`, Forge sets `input_type`
+and supplies known models' query and document prefixes automatically (sending
+plain text for unknown models). For a hosted provider,
 set `api_key` to the key itself, `{ env = "NAME" }`, or `{ file = "PATH" }`.
 Forge accepts plaintext HTTP only for loopback unless
 `trust_private_network = true`. Optional `batch_size`, `timeout_seconds`,
@@ -676,11 +726,15 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
-`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` requires a
-restart. If you switch a compatible Granite 30M recipe (or a compatible
-non-stock Nomic recipe, or Nomic on an Intel Mac) to the built-in server, Forge
-keeps the existing index; an unchanged stock Nomic recipe on other platforms
-upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
+`[embeddings]` or `local_embeddings` in `config.toml` takes effect when you
+restart Forge or next click **Turn on**. If search by meaning is already on,
+click **Turn off** first. Changing `search_by_meaning_off` by hand takes effect
+only when you restart Forge, because **Turn on** and **Turn off** overwrite it.
+
+If you switch a compatible Granite 30M recipe (or a compatible non-stock
+Nomic recipe) to the built-in server, or rerun setup with Nomic on an Intel Mac,
+Forge keeps the existing index; an unchanged stock Nomic
+recipe on other platforms upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
 salt, or prefix rebuilds the index, and searches return partial results while
 the backfill runs. After you first turn on search by meaning, results are also
 incomplete until Forge finishes indexing existing pull requests and issues. The
@@ -987,7 +1041,8 @@ A workspace counts as in use while its page is open in a visible browser tab
 and whenever someone types into one of its terminals or chats from any client.
 An agent stops once it has finished its turn or is waiting on an approval or an
 answer, provided it can resume its conversation and has no pending background
-work or scheduled wakeups. Any pending approval or question is lost; ask again
+work or scheduled wakeups. Background commands from a Claude turn you interrupted
+with Esc don't count and may be stopped. Any pending approval or question is lost; ask again
 after it resumes. A working agent, a terminal agent that was never prompted, and chat agents started before you upgraded Forge keep running, as do
 command sessions and terminals in project worktrees. Shell tabs stop as well,
 along with anything running in them. The workspace terminal stops unless a
@@ -1059,6 +1114,72 @@ identity available in Settings. That repository can come from a configured
 pattern, a tracked repository, or a registered project, but the mapping itself
 cannot contain a glob.
 
+## Remote client
+
+Set `[remote]` to run API commands and `mcp serve` against another Forge
+daemon. You can [save or remove this table from the CLI](commands.md#save-a-remote-server).
+Daemon startup, service management and `mcp status` stay local.
+
+```toml
+[remote]
+url = "https://forge.example.test/forge"
+token_file = "forge.token"
+```
+
+Use the server's base URL, including its path prefix. Leave out `/api/v1`,
+`/mcp`, user information, queries and fragments. Forge refuses redirects.
+Plain HTTP requires a loopback address or `allow_insecure = true`. Anyone
+who can observe a plain HTTP connection can read the token.
+
+For a self-signed server or a private certificate authority, set `certificate`
+to the full PEM text of one or more X.509 certificates. In TOML, use a
+triple-quoted multiline string. In JSON, escape line breaks as `\n`.
+Forge trusts only those certificates for this HTTPS connection, checks the
+server name, and requires TLS 1.2 or later. Private keys are rejected.
+Omit `certificate` to use the system trust store.
+
+Choose at most one credential source.
+
+| Setting | Value |
+| --- | --- |
+| `token_env` | Name of an environment variable containing the bearer token. |
+| `token_file` | Private token file. Relative paths start at the config directory. |
+| `token` | Literal bearer token stored in plaintext in the config file. |
+| `credential_provider` | Argument array for an executable that issues tokens. |
+
+### Renewable credentials
+
+```toml
+[remote]
+url = "https://forge.example.test"
+credential_provider = ["forge-credential", "issue"]
+```
+
+Forge executes the argument array directly without shell expansion. The
+helper inherits your environment, including any secrets it contains. Use
+a trusted executable and keep secrets out of its arguments. Forge sends
+one JSON line on stdin with the configured server URL in `endpoint`.
+
+```json
+{"version":1,"endpoint":"https://forge.example.test"}
+```
+
+Exit with code 0 and write one JSON object to stdout. The optional
+`expires_at` is an RFC3339 timestamp.
+
+```json
+{"version":1,"token":"example-token","expires_at":"2030-01-01T12:00:00Z"}
+```
+
+Exit 1 signals a transient failure and exit 2 a configuration error.
+Forge limits stdout to 16 KiB and gives the helper up to 60 seconds.
+Concurrent requests share a renewal. Canceling a request or reaching its
+timeout stops only that request's wait. Forge renews shortly before
+expiry on the next request. Without an expiry the token lasts
+for the client session. A 401 discards only the rejected token lease. Forge
+returns that error and obtains a token for the next call without replaying
+the failed request.
+
 ## Server and storage
 
 ```toml
@@ -1076,7 +1197,10 @@ base_path = "/"
 - `host` and `port` set the listener address and port.
 - `base_path` adds a URL prefix behind a reverse proxy. It cannot start with
   `api`, `healthz`, or `livez`, which Forge serves at the root.
-- `data_dir` moves app data while leaving config under `KENN_FORGE_HOME`.
+- `data_dir` moves app data while leaving config under `KENN_FORGE_HOME`. `~` is
+  your home folder, and a relative path starts at the config file's real folder,
+  after following any links. Earlier versions resolved both from the folder Forge
+  started in. To keep that database, set `data_dir` to its full path there.
 
 For a trusted reverse proxy or a larger SSE replay window:
 
@@ -1156,8 +1280,8 @@ The sessionless Streamable HTTP endpoint is
 cache whose size `diff_cache_mb` defaults to 128 MiB. Changing the MCP listener
 or cache requires a daemon restart. When `host` is not loopback, the companion
 stays on `127.0.0.1`; clients on other machines use `/mcp` on the main port
-with the daemon bearer token instead. For details, see
-[Kenn Forge MCP](kenn-forge-mcp.md).
+with the daemon bearer token instead. For details, including a token that only
+reads pull requests and issues, see [Kenn Forge MCP](kenn-forge-mcp.md).
 
 ## Pull request stacks
 
@@ -1193,9 +1317,22 @@ Build a local image from the repository root:
 docker build -t kenn-forge:local .
 ```
 
-The image runs `kenn-forge serve` directly as uid and gid 1000, with git, tmux,
-OpenSSH client, curl, and CA certificates. An external release pipeline manages
-release image publication.
+The image runs `kenn-forge serve` directly as uid and gid 1000. It is built on
+[distroless](https://github.com/GoogleContainerTools/distroless) Debian 13 and
+has no package manager. For workspace terminals it includes Git, tmux, the
+OpenSSH client, Bash, and basic text and file tools such as `ls`, `grep`,
+`sed`, and `less`.
+
+Run `docker buildx bake --print oci` to inspect the release targets without
+building an image. The `oci-amd64` and `oci-arm64` targets inherit the same
+Dockerfile from `image`. Each writes a Linux archive named `<arch>.oci.tar`
+under `OCI_OUTPUT_DIR` (default `./dist`) when built.
+
+The external release pipeline handles publication. Before building, verify
+that the checkout matches the release tag in `VERSION` and its full 40-character
+commit SHA in `REVISION`. Set `COMMIT` to that SHA or its first eight characters.
+With a full `COMMIT`, you can omit `REVISION`. Use an RFC3339 `BUILD_DATE`
+and let `OCI_VERSION` default to the tag without its leading `v`.
 
 Persist `/home/forge` so configuration, repositories, and the automatically
 minted bearer token survive container replacement. Bind-mounted directories
@@ -1263,11 +1400,52 @@ file reloads and stay outside the saved TOML, so changing settings does not
 write deployment values into the file. Startup logs report the effective
 settings and where each one came from.
 
-The image probes `/healthz` on IPv4 loopback using `KENN_FORGE_PORT` and a
-matching forwarded `Host`, including in trusted-proxy mode. If you choose a
-specific host or an IPv6-only bind, or override the port with a flag or TOML,
-supply a matching Docker healthcheck. `/livez` reports process liveness, and
-`/healthz` reports application readiness.
+The image's health check runs `kenn-forge healthcheck`, which probes `/healthz`
+on IPv4 loopback using `KENN_FORGE_PORT` and a matching forwarded `Host`,
+including in trusted-proxy mode. If you choose a specific host or an IPv6-only
+bind, or override the port with a flag or TOML, pass the same address in your
+own Docker health check. The image has no `curl`:
 
-Run Roborev as a separate service and set its endpoint above. Install agent CLIs
-into the persistent `/home/forge/.local/bin`, or build a derived image with them.
+```yaml
+healthcheck:
+  test: ["CMD", "kenn-forge", "healthcheck", "--host", "::1", "--port", "9000"]
+```
+
+`/livez` reports process liveness, and `/healthz` reports application readiness.
+
+Run Roborev as a separate service and set its endpoint above.
+
+### Add agent CLIs to the container
+
+The image runs agent CLIs that are Linux binaries for glibc. It has no `curl`,
+`tar`, Node.js, or Python, so install them from another container or in a
+derived image.
+
+To install a CLI that ships as a single binary, run its installer in a Debian
+container that shares Forge's home volume. For example, for Claude Code:
+
+```sh
+docker run --rm -v forge-home:/home/forge -w /home/forge debian:trixie-slim sh -ec '
+  apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+  useradd --uid 1000 --home-dir /home/forge forge
+  su forge -c "curl -fsSL https://claude.ai/install.sh | bash"
+'
+```
+
+Forge finds it in `/home/forge/.local/bin` and keeps it when you replace the
+container.
+
+For a CLI that needs Node.js, build a derived image and copy both from a Node.js
+image based on Debian 13:
+
+```dockerfile
+FROM node:26-trixie-slim AS agents
+RUN npm install --global @openai/codex
+
+FROM kenn-forge:local
+COPY --from=agents /usr/local/ /usr/local/
+```
+
+To add Debian packages, install them in a Debian 13 image and copy
+`/usr/local/bin/kenn-forge` into it from the Forge image. Install `git`,
+`openssh-client`, and `tmux` there too.

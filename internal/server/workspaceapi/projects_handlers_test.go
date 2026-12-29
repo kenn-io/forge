@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -291,59 +292,62 @@ func TestWorktreeLifecycleProblemKeepsCauseWhenCleanupIsIncomplete(t *testing.T)
 
 func TestForgetProjectWorktreeRuntimeSessionIfExitedWaitsForBusyWriter(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	ctx := t.Context()
-	database := dbtest.Open(t)
-	runtime := localruntime.NewManager(localruntime.Options{})
-	t.Cleanup(runtime.Shutdown)
-	handler := New(Deps{DB: database, Runtime: runtime})
-	t.Cleanup(func() {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		require.NoError(handler.Shutdown(shutdownCtx))
-	})
-	project, err := database.CreateProject(ctx, db.CreateProjectInput{
-		LocalPath: t.TempDir(), DisplayName: "Example", DefaultBranch: "main",
-	})
-	require.NoError(err)
-	worktree, err := database.CreateProjectWorktree(ctx, db.CreateProjectWorktreeInput{
-		ProjectID: project.ID, Branch: "feature", Path: t.TempDir(),
-	})
-	require.NoError(err)
-	session := localruntime.SessionInfo{
-		Key: worktree.ID + "_helper", WorkspaceID: ProjectWorktreeRuntimeScope(worktree.ID),
-		TargetKey: "helper", TmuxSession: "project-runtime-exited",
-		CreatedAt: time.Date(2026, 11, 12, 3, 37, 1, 0, time.UTC),
-	}
-	require.NoError(database.UpsertProjectWorktreeTmuxSession(ctx, &db.ProjectWorktreeTmuxSession{
-		WorktreeID: worktree.ID, SessionKey: session.Key, SessionName: session.TmuxSession,
-		TargetKey: session.TargetKey, CreatedAt: session.CreatedAt,
-	}))
-
-	// SQLite has one writer. This cleanup once gave its delete two seconds,
-	// and nothing removes the row of a dead session later. Hold it longer.
-	held := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
-	go func() {
-		holderDone <- database.Tx(context.WithoutCancel(ctx), func(*sql.Tx) error {
-			close(held)
-			<-release
-			return nil
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		ctx := t.Context()
+		database := dbtest.Open(t)
+		runtime := localruntime.NewManager(localruntime.Options{})
+		t.Cleanup(runtime.Shutdown)
+		handler := New(Deps{DB: database, Runtime: runtime})
+		t.Cleanup(func() {
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			require.NoError(handler.Shutdown(shutdownCtx))
 		})
-	}()
-	<-held
-	releaseTimer := time.AfterFunc(3*time.Second, func() { close(release) })
-	defer releaseTimer.Stop()
+		project, err := database.CreateProject(ctx, db.CreateProjectInput{
+			LocalPath: t.TempDir(), DisplayName: "Example", DefaultBranch: "main",
+		})
+		require.NoError(err)
+		worktree, err := database.CreateProjectWorktree(ctx, db.CreateProjectWorktreeInput{
+			ProjectID: project.ID, Branch: "feature", Path: t.TempDir(),
+		})
+		require.NoError(err)
+		session := localruntime.SessionInfo{
+			Key: worktree.ID + "_helper", WorkspaceID: ProjectWorktreeRuntimeScope(worktree.ID),
+			TargetKey: "helper", TmuxSession: "project-runtime-exited",
+			CreatedAt: time.Date(2026, 11, 12, 3, 37, 1, 0, time.UTC),
+		}
+		require.NoError(database.UpsertProjectWorktreeTmuxSession(ctx, &db.ProjectWorktreeTmuxSession{
+			WorktreeID: worktree.ID, SessionKey: session.Key, SessionName: session.TmuxSession,
+			TargetKey: session.TargetKey, CreatedAt: session.CreatedAt,
+		}))
 
-	handler.forgetProjectWorktreeRuntimeSessionIfExited(
-		ctx, session.WorkspaceID, worktree.ID, session,
-	)
+		// SQLite has one writer. This cleanup once gave its delete two seconds,
+		// and nothing removes the row of a dead session later. Hold it longer.
+		held := make(chan struct{})
+		release := make(chan struct{})
+		holderDone := make(chan error, 1)
+		go func() {
+			holderDone <- database.Tx(context.WithoutCancel(ctx), func(*sql.Tx) error {
+				close(held)
+				<-release
+				return nil
+			})
+		}()
+		<-held
+		// The synctest clock makes these three seconds pass at once.
+		releaseTimer := time.AfterFunc(3*time.Second, func() { close(release) })
+		defer releaseTimer.Stop()
 
-	require.NoError(<-holderDone)
-	rows, err := database.ListProjectWorktreeTmuxSessions(ctx, worktree.ID)
-	require.NoError(err)
-	require.Empty(rows)
+		handler.forgetProjectWorktreeRuntimeSessionIfExited(
+			ctx, session.WorkspaceID, worktree.ID, session,
+		)
+
+		require.NoError(<-holderDone)
+		rows, err := database.ListProjectWorktreeTmuxSessions(ctx, worktree.ID)
+		require.NoError(err)
+		require.Empty(rows)
+	})
 }
 
 func TestCreateProjectWorkspaceRejectsMissingAndStaleProjects(t *testing.T) {

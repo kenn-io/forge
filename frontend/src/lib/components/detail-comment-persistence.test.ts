@@ -203,6 +203,17 @@ describe("comment draft persistence", () => {
     },
   );
 
+  it.each(["pull", "issue"] as const)("submits indented code in a %s comment as written", async (kind) => {
+    setCommentDraft(draftKey(kind, "octo", "repo", 1), "    # Enable tracing\n    trace = true");
+    const submitComment = vi.fn(async () => true);
+    renderCommentHarness({ kind, owner: "octo", name: "repo", number: 1, submitComment });
+
+    await waitForCommentButtonEnabled();
+    await fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+
+    expect(submitComment).toHaveBeenCalledWith("octo", "repo", 1, "    # Enable tracing\n    trace = true");
+  });
+
   it("keeps the pull request comment draft when the box remounts", async () => {
     const firstRender = renderPullCommentBox("octo", "repo", 1);
 

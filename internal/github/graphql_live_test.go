@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -34,7 +35,9 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 		"pageSize": githubv4.Int(topLevelPageSize),
 		"cursor":   (*githubv4.String)(nil),
 	}
-	err := client.Query(ctx, &prQuery, vars)
+	prVars := maps.Clone(vars)
+	prVars["workflowRuns"] = githubv4.Boolean(true)
+	err := client.Query(ctx, &prQuery, prVars)
 	require.NoError(err, "bulk PR GraphQL query should validate against GitHub")
 
 	type prDetailQuery struct {
@@ -44,9 +47,10 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 	}
 	var detailQuery prDetailQuery
 	err = client.Query(ctx, &detailQuery, map[string]any{
-		"owner":  githubv4.String("kenn-io"),
-		"name":   githubv4.String("forge"),
-		"number": githubv4.Int(830),
+		"owner":        githubv4.String("kenn-io"),
+		"name":         githubv4.String("forge"),
+		"number":       githubv4.Int(830),
+		"workflowRuns": githubv4.Boolean(true),
 	})
 	require.NoError(err, "combined PR detail GraphQL query should validate against GitHub")
 	require.NotNil(detailQuery.Repository.PullRequest, "live PR fixture should exist")
@@ -70,7 +74,7 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 	require.NoError(err, "bulk issue GraphQL query should validate against GitHub")
 
 	var prNodesQuery gqlNodesQuery[gqlPRNode[platformgithub.GraphQLPR]]
-	nodeVars := map[string]any{"ids": []string{}}
+	nodeVars := map[string]any{"ids": []string{}, "workflowRuns": githubv4.Boolean(true)}
 	err = client.Query(ctx, &prNodesQuery, nodeVars)
 	require.NoError(err, "selected PR GraphQL query should validate against GitHub")
 
@@ -85,9 +89,10 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 
 	var pullRequestQueueQuery gqlPullRequestMergeQueueQuery
 	err = client.Query(ctx, &pullRequestQueueQuery, map[string]any{
-		"owner":  githubv4.String("kenn-io"),
-		"name":   githubv4.String("forge"),
-		"number": githubv4.Int(830),
+		"owner":        githubv4.String("kenn-io"),
+		"name":         githubv4.String("forge"),
+		"number":       githubv4.Int(830),
+		"workflowRuns": githubv4.Boolean(false),
 	})
 	require.NoError(err, "pull request merge queue GraphQL query should validate against GitHub")
 	require.NotNil(pullRequestQueueQuery.Repository.PullRequest, "live PR fixture should exist")

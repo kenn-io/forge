@@ -1,3 +1,10 @@
+---
+type: Reference
+title: "GitHub Sync Invariants"
+description: "Guidance for internal/github/, GitHub adapter code, sync handlers, and GitHub-derived freshness."
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T12:40:27Z" }
+---
+
 # GitHub Sync Invariants
 
 Use this document for `internal/github/`, GitHub adapter code, sync handlers,
@@ -32,20 +39,27 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   dormant open items get daily checks; closed history stays out of routine
   polling. On conflicted (`dirty`) PRs, only queued/running checks keep CI due.
 - **ETags and 304s:**
-  - `304 Not Modified` does not spend sync budget, but child reads still do.
-  - Multi-page open lists use a single-item detector
+  - `304 Not Modified` does not spend sync budget.
+  - Read issues changed since the last successful sync, including its final second.
+    Attempt a full read every six hours for deletions and transfers. If it fails,
+    resume from the last successful update until the next attempt.
+    A full read whose only failures are comment lookups still saves progress;
+    the detail queue retries those issues.
+  - Multi-page open pull request lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only
     after an error-free repo sync (dropped on any later-page failure, never
     seeded when native stacks are preferred).
-  - CI and repo metadata reads revalidate transparently in
+  - CI, repo metadata, issue comments, PRs, reviews, and commits revalidate in
     `revalidatingTransport` (returning cached 200 with `Link` headers).
   - A parent 304 still refreshes children (comments, moderation, threads,
     pending CI) unless a batched 25-PR GraphQL freshness probe matches its
     baseline (`prFreshnessBaselines` / `drainDetailQueue`; full read every 30m
     for watched, 1d for drain; unknown mergeability or >100 comments/25 threads
     never vouch; incomplete reads clear the baseline).
-  - Explicit manual refreshes and closed/merged/missing-diff PRs bypass parent
-    ETags; after a changed issue page, list comments unconditionally.
+  - Explicit manual refreshes and closed/merged/missing-diff PRs request a full
+    parent body. After a changed issue page, read the complete comment list.
+    GitHub can confirm cached PR details and comment pages for free.
+    Full issue detail reads still spend quota.
 - **Mergeability and split-auth:** GraphQL mergeability comes from
   `mergeStateStatus` (preserves branch protection). Because GitHub computes
   `mergeStateStatus`/`viewerCanMergeAsAdmin` per credential, reads as the merge
@@ -66,9 +80,24 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Blocking checks (`required_checks.go`):** read both rulesets and classic
   branch protection (compare workflow paths by filename only, paginate combined
   status past 30). Collapse same-named check runs by newest `check_suite_id`
-  then attempt (not check run ID alone). Drop jobs of a cancelled run replaced
+  then attempt (not check run ID alone), but only within one workflow and
+  trigger, because workflows share job names. A check whose workflow run is
+  unknown collapses by app and name. Drop jobs of a cancelled run replaced
   on the same commit (`WithoutReplacedRuns`), keep failed runs and unresolved
-  required workflows, and preserve them across GraphQL rollups on the same head.
+  required workflows, and preserve them across GraphQL rollups on the same head
+  and base, along with any required check the rollup leaves out. After a new base
+  or a reopen, CI has no observation time and stays `pending`, or `failure` when a
+  stored check failed, until a direct read applies the rules
+  (`cistate.RulesUnread`); no rollup replaces it.
+  No check or status name satisfies a required workflow, and neither does the
+  repository's own workflow of the same path; a path required from two
+  repositories needs a run of two workflows. GitHub fails a whole
+  bulk query that asks for workflow runs without Actions read access, so a
+  refusal drops them for that repository.
+- **Overlapping CI reads (`internal/cistate`):** every CI write combines its
+  answer with the CI stored at that moment, in one transaction, ordered by when
+  each answer was requested (per GraphQL page). A pull request write keeps the CI
+  stored for its head, never CI its caller read earlier.
 - **SHA-sensitive rules:**
   - Never carry CI status or head-derived summaries across a head SHA change;
     workflow approvals bind to PR identity, not SHA alone.
@@ -95,8 +124,10 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - **Archive & tracked-repo identity:**
   - Deduplicate tracked repos by stable provider ID with exact-config
     provenance (`ExpandedRepoSet`); never cross conflicting stable IDs on route
-    recovery. Provider-archived repos are archive-only (live sync/notifications
-    skip them; flips apply without restart).
+    recovery. Live sync/notifications skip provider-archived repos (flips apply
+    without restart), except that each item still held open is reconciled once
+    per Forge run, after live repos, retrying only failed reads. A manual
+    Refresh always fetches a stored item; automatic detail reads don't.
   - Removal pausing (`configuration_removed`) defers completely if any config
     ref is unresolvable. Archive hydration runs canonical item sync bypassing
     parent ETags, fails on superseded races so missing history retries, and

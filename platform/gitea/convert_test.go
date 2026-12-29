@@ -51,6 +51,8 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 		CloneURL:      "https://gitea.com/gitea/tea.git",
 		DefaultBranch: "main",
 		Private:       true,
+		Fork:          true,
+		Empty:         true,
 		Archived:      true,
 		Description:   "cli",
 		AllowSquash:   true,
@@ -66,6 +68,8 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 	assert.Equal("gitea/tea", repo.FullName)
 	assert.Equal("main", repo.DefaultBranch)
 	assert.True(repo.Private)
+	assert.True(repo.Fork)
+	assert.True(repo.Empty)
 	assert.True(repo.Archived)
 	assert.True(repo.AllowSquash)
 	assert.True(repo.AllowMerge)
@@ -107,10 +111,12 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 			UserName: "merge-admin",
 			FullName: "Merge Admin",
 		},
+		MergedCommitID: new("cccccccccccccccccccccccccccccccccccccccc"),
 	}, &mergeable)
 	assert.Equal(4, pr.Index)
 	assert.Equal("alice", pr.User.UserName)
 	assert.Equal("merge-admin", pr.MergedBy.UserName)
+	assert.Equal("cccccccccccccccccccccccccccccccccccccccc", pr.MergeCommitSHA)
 	assert.Equal("open", pr.State)
 	assert.True(pr.IsLocked)
 	assert.True(pr.Draft)
@@ -131,6 +137,7 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 		Index: 5,
 	}, nil)
 	assert.Empty(unmergedPR.MergedBy.UserName)
+	assert.Empty(unmergedPR.MergeCommitSHA)
 
 	issue := convertIssue(&giteasdk.Issue{
 		ID:          7,
@@ -160,8 +167,9 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 	assert.Equal("carol", comment.User.UserName)
 	assert.Equal("comment", comment.Body)
 
-	review := convertReview(&giteasdk.PullReview{ID: 12, Reviewer: &giteasdk.User{UserName: "dave"}, State: giteasdk.ReviewStateType("APPROVED"), Body: "review", Submitted: created})
+	review := convertReview(&giteasdk.PullReview{ID: 12, Reviewer: &giteasdk.User{UserName: "dave"}, State: giteasdk.ReviewStateType("APPROVED"), Dismissed: true, Body: "review", Submitted: created})
 	assert.Equal("APPROVED", review.State)
+	assert.True(review.Dismissed)
 	assert.Equal("dave", review.User.UserName)
 
 	release := convertRelease(&giteasdk.Release{ID: 13, TagName: "v1", Title: "One", HTMLURL: "https://release", Target: "main", IsPrerelease: true, CreatedAt: created, PublishedAt: updated})

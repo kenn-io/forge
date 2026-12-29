@@ -3,11 +3,11 @@ package stacks
 import (
 	"context"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 type branchKey struct {
@@ -15,16 +15,24 @@ type branchKey struct {
 	branch string
 }
 
-func headKey(pr db.MergeRequest) branchKey {
-	return branchKey{repo: normalizeRepoKey(pr.HeadRepoCloneURL), branch: pr.HeadBranch}
+// repoKey identifies the repository a clone URL names, or "" when the URL does
+// not name one on the repository's provider. The provider reports head and base
+// clone URLs with its own address, which can differ from the configured host.
+func repoKey(repo db.Repo, cloneURL string) string {
+	return platform.CloneRepoIdentity(repo.Platform, platform.PlatformHostIdentity(repo.CloneURL), cloneURL)
 }
 
-func baseKey(pr db.MergeRequest, repoCloneURL string) branchKey {
-	return branchKey{repo: normalizeRepoKey(repoCloneURL), branch: pr.BaseBranch}
+func headKey(pr db.MergeRequest, repo db.Repo) branchKey {
+	return branchKey{repo: repoKey(repo, pr.HeadRepoCloneURL), branch: pr.HeadBranch}
 }
 
-func eligibleForChain(pr db.MergeRequest, repoCloneURL string) bool {
-	return strings.TrimSpace(pr.HeadRepoCloneURL) != "" && headKey(pr) != baseKey(pr, repoCloneURL)
+func baseKey(pr db.MergeRequest, repo db.Repo) branchKey {
+	return branchKey{repo: repoKey(repo, repo.CloneURL), branch: pr.BaseBranch}
+}
+
+func eligibleForChain(pr db.MergeRequest, repo db.Repo) bool {
+	head := headKey(pr, repo)
+	return head.repo != "" && head != baseKey(pr, repo)
 }
 
 type chainIndex struct {
@@ -33,7 +41,7 @@ type chainIndex struct {
 	childMap  map[branchKey][]db.MergeRequest
 }
 
-func newChainIndex(prs []db.MergeRequest, repoCloneURL string) chainIndex {
+func newChainIndex(prs []db.MergeRequest, repo db.Repo) chainIndex {
 	// Sort by number for deterministic tie-breaking.
 	sorted := slices.Clone(prs)
 	slices.SortFunc(sorted, db.MergeRequest.Compare)
@@ -41,13 +49,13 @@ func newChainIndex(prs []db.MergeRequest, repoCloneURL string) chainIndex {
 	// Stack edges require a known head repository and distinct repo-aware head
 	// and base keys. Fork PRs from fork:main to upstream:main remain eligible.
 	sorted = slices.DeleteFunc(sorted, func(pr db.MergeRequest) bool {
-		return !eligibleForChain(pr, repoCloneURL)
+		return !eligibleForChain(pr, repo)
 	})
 
 	// head repo+branch -> PR. Prefer open over merged; within same state, lowest number wins.
 	headMap := make(map[branchKey]db.MergeRequest, len(sorted))
 	for _, pr := range sorted {
-		key := headKey(pr)
+		key := headKey(pr, repo)
 		existing, exists := headMap[key]
 		if !exists {
 			headMap[key] = pr
@@ -61,7 +69,7 @@ func newChainIndex(prs []db.MergeRequest, repoCloneURL string) chainIndex {
 	// Keep only preferred PR per head repo+branch to avoid ambiguous chains.
 	preferred := make([]db.MergeRequest, 0, len(headMap))
 	for _, pr := range sorted {
-		if p, ok := headMap[headKey(pr)]; ok && p.ID == pr.ID {
+		if p, ok := headMap[headKey(pr, repo)]; ok && p.ID == pr.ID {
 			preferred = append(preferred, pr)
 		}
 	}
@@ -69,7 +77,7 @@ func newChainIndex(prs []db.MergeRequest, repoCloneURL string) chainIndex {
 	// base repo+branch -> []PR (children targeting that base).
 	childMap := make(map[branchKey][]db.MergeRequest)
 	for _, pr := range preferred {
-		key := baseKey(pr, repoCloneURL)
+		key := baseKey(pr, repo)
 		childMap[key] = append(childMap[key], pr)
 	}
 
@@ -78,12 +86,12 @@ func newChainIndex(prs []db.MergeRequest, repoCloneURL string) chainIndex {
 
 // DetectChains finds linear PR chains from branch metadata.
 // Returns chains of length >= 2, ordered base-to-tip.
-func DetectChains(prs []db.MergeRequest, repoCloneURL string) [][]db.MergeRequest {
-	index := newChainIndex(prs, repoCloneURL)
+func DetectChains(prs []db.MergeRequest, repo db.Repo) [][]db.MergeRequest {
+	index := newChainIndex(prs, repo)
 	// Find bases: PRs whose base_branch is NOT in headMap.
 	var bases []db.MergeRequest
 	for _, pr := range index.preferred {
-		if _, isHead := index.headMap[baseKey(pr, repoCloneURL)]; !isHead {
+		if _, isHead := index.headMap[baseKey(pr, repo)]; !isHead {
 			bases = append(bases, pr)
 		}
 	}
@@ -91,7 +99,7 @@ func DetectChains(prs []db.MergeRequest, repoCloneURL string) [][]db.MergeReques
 	// Walk chains from each base.
 	var chains [][]db.MergeRequest
 	for _, base := range bases {
-		chain := walkChain(base, index.childMap, headKey)
+		chain := walkChain(base, index.childMap, repo)
 		if len(chain) >= 2 {
 			chains = append(chains, chain)
 		}
@@ -100,19 +108,16 @@ func DetectChains(prs []db.MergeRequest, repoCloneURL string) [][]db.MergeReques
 	return chains
 }
 
-func cloneSpellings(key string) []string {
-	return []string{key, key + ".git", key + "/", key + ".git/"}
-}
-
 type detectionPRReader interface {
+	ListHeadCloneURLsForStackDetection(context.Context, int64) ([]string, error)
 	ListOpenPRsForStackDetection(context.Context, int64) ([]db.MergeRequest, error)
 	ListPRsForStackDetectionByHeads(context.Context, int64, []string, []string) ([]db.MergeRequest, error)
 	ListMergedPRsForStackDetectionByBase(context.Context, int64, string, int) ([]db.MergeRequest, error)
 }
 
 // loadDetectionPRs follows parents and preferred children from the open seeds.
-func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID int64, cloneURL string, claimed map[int64]bool) ([]db.MergeRequest, error) {
-	prs, err := database.ListOpenPRsForStackDetection(ctx, repoID)
+func loadDetectionPRs(ctx context.Context, database detectionPRReader, repo db.Repo, claimed map[int64]bool) ([]db.MergeRequest, error) {
+	prs, err := database.ListOpenPRsForStackDetection(ctx, repo.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -133,12 +138,21 @@ func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID in
 	for _, pr := range prs {
 		selected[pr.ID] = true
 	}
-	repoKey := normalizeRepoKey(cloneURL)
+	baseRepo := repoKey(repo, repo.CloneURL)
+	headURLs, err := database.ListHeadCloneURLsForStackDetection(ctx, repo.ID)
+	if err != nil {
+		return nil, err
+	}
+	spellings := make(map[string][]string)
+	for _, url := range headURLs {
+		key := repoKey(repo, url)
+		spellings[key] = append(spellings[key], url)
+	}
 	parents := make(map[string]bool)
 	children := make(map[branchKey]bool)
 	for {
 		before := len(loaded) + len(selected)
-		index := newChainIndex(loaded, cloneURL)
+		index := newChainIndex(loaded, repo)
 		var branches []string
 		for _, pr := range index.preferred {
 			if selected[pr.ID] && !parents[pr.BaseBranch] {
@@ -146,22 +160,22 @@ func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID in
 				branches = append(branches, pr.BaseBranch)
 			}
 		}
-		rows, err := database.ListPRsForStackDetectionByHeads(ctx, repoID, cloneSpellings(repoKey), branches)
+		rows, err := database.ListPRsForStackDetectionByHeads(ctx, repo.ID, spellings[baseRepo], branches)
 		if err != nil {
 			return nil, err
 		}
 		add(rows)
 		// Rebuild after every load so a seen candidate's winner check sees the
 		// rows that loaded it; a stale index probes one merged child per query.
-		index = newChainIndex(loaded, cloneURL)
+		index = newChainIndex(loaded, repo)
 		for _, pr := range index.preferred {
-			if parent, ok := index.headMap[baseKey(pr, cloneURL)]; ok && selected[pr.ID] {
+			if parent, ok := index.headMap[baseKey(pr, repo)]; ok && selected[pr.ID] {
 				selected[parent.ID] = true
 			}
 		}
 		for _, pr := range index.preferred {
-			key := headKey(pr)
-			if !selected[pr.ID] || key.repo != repoKey || children[key] {
+			key := headKey(pr, repo)
+			if !selected[pr.ID] || key.repo != baseRepo || children[key] {
 				continue
 			}
 			children[key] = true
@@ -169,7 +183,7 @@ func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID in
 				continue
 			}
 			for after := 0; ; {
-				candidates, err := database.ListMergedPRsForStackDetectionByBase(ctx, repoID, pr.HeadBranch, after)
+				candidates, err := database.ListMergedPRsForStackDetectionByBase(ctx, repo.ID, pr.HeadBranch, after)
 				if err != nil {
 					return nil, err
 				}
@@ -178,26 +192,26 @@ func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID in
 				}
 				candidate := candidates[0]
 				after = candidate.Number
-				if claimed[candidate.ID] || !eligibleForChain(candidate, cloneURL) {
+				if claimed[candidate.ID] || !eligibleForChain(candidate, repo) {
 					continue
 				}
 				if seen[candidate.ID] {
-					if index.headMap[headKey(candidate)].ID == candidate.ID {
+					if index.headMap[headKey(candidate, repo)].ID == candidate.ID {
 						selected[candidate.ID] = true
 						break
 					}
 					continue
 				}
-				group, err := database.ListPRsForStackDetectionByHeads(ctx, repoID,
-					cloneSpellings(headKey(candidate).repo), []string{candidate.HeadBranch})
+				group, err := database.ListPRsForStackDetectionByHeads(ctx, repo.ID,
+					spellings[headKey(candidate, repo).repo], []string{candidate.HeadBranch})
 				if err != nil {
 					return nil, err
 				}
-				parents[candidate.HeadBranch] = parents[candidate.HeadBranch] || headKey(candidate).repo == repoKey
+				parents[candidate.HeadBranch] = parents[candidate.HeadBranch] || headKey(candidate, repo).repo == baseRepo
 				add(group)
-				index = newChainIndex(loaded, cloneURL)
+				index = newChainIndex(loaded, repo)
 				group = slices.DeleteFunc(group, func(row db.MergeRequest) bool { return claimed[row.ID] })
-				if newChainIndex(group, cloneURL).headMap[headKey(candidate)].ID == candidate.ID {
+				if newChainIndex(group, repo).headMap[headKey(candidate, repo)].ID == candidate.ID {
 					selected[candidate.ID] = true
 					break
 				}
@@ -209,34 +223,17 @@ func loadDetectionPRs(ctx context.Context, database detectionPRReader, repoID in
 	}
 }
 
-func normalizeRepoKey(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err == nil && parsed.Scheme != "" && parsed.Host != "" {
-		parsed.Scheme = strings.ToLower(parsed.Scheme)
-		parsed.Host = strings.ToLower(parsed.Host)
-		parsed.Path = strings.TrimSuffix(strings.TrimRight(parsed.Path, "/"), ".git")
-		parsed.RawQuery = ""
-		parsed.Fragment = ""
-		return strings.TrimRight(parsed.String(), "/")
-	}
-	return strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git")
-}
-
 func walkChain(
 	start db.MergeRequest,
 	childMap map[branchKey][]db.MergeRequest,
-	headKey func(db.MergeRequest) branchKey,
+	repo db.Repo,
 ) []db.MergeRequest {
 	visited := make(map[branchKey]bool)
 	var chain []db.MergeRequest
 	current := start
 
 	for {
-		key := headKey(current)
+		key := headKey(current, repo)
 		if visited[key] {
 			return nil // cycle
 		}
@@ -455,11 +452,11 @@ func RunDetectionWithNativeStacks(
 		}
 	}
 
-	prs, err := loadDetectionPRs(ctx, database, repoID, repo.CloneURL, claimed)
+	prs, err := loadDetectionPRs(ctx, database, *repo, claimed)
 	if err != nil {
 		return err
 	}
-	chains := DetectChains(prs, repo.CloneURL)
+	chains := DetectChains(prs, *repo)
 	for _, chain := range chains {
 		// Skip fully-merged chains — no open PRs means the stack is done.
 		if !hasOpenMember(chain) {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, SearchInput, Tabs, Typeahead, type TypeaheadOption, foldText } from "@kenn-io/kit-ui";
   import { Effect, Exit } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -24,9 +24,10 @@
   import PierreFileContents from "./PierreFileContents.svelte";
   import { apiBaseURL } from "../../api/runtime.js";
   import { getGetRepoBrowserAssetOnHostUrl, getGetRepoBrowserAssetUrl } from "../../api/generated/repositories/repositories.js";
-  import type { FolderIndex } from "../../api/docs/folderLinks";
+  import { buildImageIndex, isAssetRef, type FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
+  import { chooseRepoBrowserInitialPath } from "../../utils/repo-browser-path.js";
 
   type RepoBrowserFeatureRoute = {
     page: "repo-browser";
@@ -104,10 +105,10 @@
   const viewMode = $derived(store.getViewMode());
   const canPreview = $derived(selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large);
   const shownFiles = $derived.by(() => {
-    const query = pathFilter.trim().toLowerCase();
+    const query = foldText(pathFilter.trim());
     const files = store.getVisibleFileEntries();
     if (!query) return files;
-    return files.filter((entry) => entry.path.toLowerCase().includes(query));
+    return files.filter((entry) => foldText(entry.path).includes(query));
   });
   const treeEntries = $derived(shownFiles.map((file): FileTreeEntry => ({ path: file.path })));
   const categoryCounts = $derived(store.getFileCategoryCounts());
@@ -115,15 +116,15 @@
     diffFileCategoryOptions.filter((option) => option.value === "all" || categoryCounts[option.value] > 0),
   );
   const markdownIndex = $derived(buildMarkdownIndex(store.getFileEntries()));
-  const forgeHref = $derived(buildForgeHref(route, selectedRef, selectedPath));
+  const forgeHref = $derived(buildForgeHref(route, store.getWebURL(), selectedRef, selectedPath));
   const branchRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "branch"));
   const tagRefs = $derived(store.getRefs().filter((ref) => refPickerRefType(ref) === "tag"));
   const refPickerFilteredRefs = $derived.by(() => {
-    const query = refPickerQuery.trim().toLowerCase();
+    const query = foldText(refPickerQuery.trim());
     const refs = refPickerType === "branch" ? branchRefs : tagRefs;
     if (!query) return refs;
     return refs.filter((ref) =>
-      [ref.type, ref.name, ref.sha].some((part) => part.toLowerCase().includes(query)),
+      [ref.type, ref.name, ref.sha].some((part) => foldText(part).includes(query)),
     );
   });
   const refPickerOptions = $derived<TypeaheadOption[]>(
@@ -331,7 +332,7 @@
       mounted.selectPath(path).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            selectedPathRevealKey += 1;
+            // No reveal: the path was picked in the tree, and a reveal would reopen a folder just closed there.
             pushRoute({ path }, options);
           }),
         ),
@@ -392,6 +393,16 @@
     }
     refPickerQuery = "";
     return true;
+  }
+
+  // Opening the picker moves focus into its search field.
+  function reloadRefsOnOpen(event: FocusEvent): void {
+    if (!(event.target instanceof HTMLInputElement)) return;
+    runtime.runCommand(mounted.reloadRefs(), {
+      operation: "reload repository browser refs",
+      safeContext: {},
+      onFailure: () => {},
+    });
   }
 
   function setRefPickerType(type: RefPickerType): void {
@@ -561,14 +572,17 @@
     const byPath = new SvelteMap<string, string>();
     const byBasename = new SvelteMap<string, string[]>();
     for (const file of files) {
-      if (!isRepoBrowserMarkdownPath(file.path)) continue;
+      // HTML attributes turn the NUL of an unavailable path into U+FFFD, which can
+      // name another file, so no rendered link may carry one.
+      if (file.path.includes("\0") || !isRepoBrowserMarkdownPath(file.path)) continue;
       const lowerPath = file.path.toLowerCase();
       byPath.set(lowerPath, file.path);
       byPath.set(lowerPath.replace(/\.(md|mdx)$/i, ""), file.path);
       const base = lowerPath.split("/").at(-1)?.replace(/\.(md|mdx)$/i, "") ?? lowerPath;
       byBasename.set(base, [...(byBasename.get(base) ?? []), file.path]);
     }
-    return { byPath, byBasename };
+    const images = files.map((file) => file.path).filter((path) => !path.includes("\0") && isAssetRef(path));
+    return { byPath, byBasename, images: buildImageIndex(images) };
   }
 
   function markdownOptions(path: string) {
@@ -591,6 +605,7 @@
       buildBlobURL: (_folderID: string, relPath: string) => assetURL(relPath),
       allowExternalImages: false,
       repoContext: repoRef(route),
+      documentURL: buildForgeHref(route, store.getWebURL(), selectedRef, path),
     };
   }
 
@@ -622,7 +637,14 @@
     }
   }
 
-  function openMarkdownDoc(path: string, anchor?: string): void {
+  function openMarkdownDoc(linkedPath: string, anchor?: string): void {
+    // A link to the repository root opens the file Source starts on.
+    const path = linkedPath || (chooseRepoBrowserInitialPath(store.getTree()) ?? "");
+    // The linked file or folder has to be in the tree to be shown there.
+    if (!shownFiles.some((file) => file.path === path || file.path.startsWith(`${path}/`))) {
+      pathFilter = "";
+      store.setFileCategoryFilter("all");
+    }
     const load = path === store.getSelectedPath() ? Effect.void : mounted.selectPath(path);
     runtime.runCommand(
       load.pipe(
@@ -681,7 +703,7 @@
       <span class="repo-browser__ref">{refLabel(selectedRef)}</span>
     </div>
     <div class="repo-browser__actions">
-      <div class="repo-browser__ref-picker">
+      <div class="repo-browser__ref-picker" onfocusin={reloadRefsOnOpen}>
         <Typeahead
           options={refPickerOptions}
           value={selectedRef && refPickerRefType(selectedRef) ? refKey(selectedRef) : ""}

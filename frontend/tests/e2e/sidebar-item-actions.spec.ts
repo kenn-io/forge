@@ -79,6 +79,7 @@ async function mockQuickActions(
     failingHandoffs?: { workspaceIds: string[]; release: Promise<void> };
     /** Status of #22's existing workspace. */
     pinWorkspaceStatus?: string;
+    secondRepo?: typeof repo;
   } = {},
 ): Promise<Recorded> {
   const recorded: Recorded = { creates: [], handoffs: [], mutations: [], retries: [] };
@@ -158,6 +159,7 @@ async function mockQuickActions(
         [
           pull(21, "Retry flaky upload", "2026-03-30T16:00:00Z", { labels: [bug], assignees: ["octo"] }),
           pull(22, "Pin parser version", "2026-03-30T15:00:00Z", {
+            ...(options.secondRepo && { repo: options.secondRepo, repo_name: options.secondRepo.name, RepoID: 2 }),
             IsDraft: true,
             workspace: { id: "ws-22", status: options.pinWorkspaceStatus ?? "ready" },
           }),
@@ -449,6 +451,79 @@ test("closes a selection of pull requests after one confirmation", async ({ page
   expect(mutation(recorded, "POST /api/v1/pulls/github/acme/widgets/24/github-state")).toEqual([]);
 });
 
+async function openCrossRepoLabels(page: Page, label = "docs") {
+  const rows = page.locator(".pr-list-row");
+  await page.goto("/pulls");
+  await rows.filter({ hasText: "Retry flaky upload" }).click({ modifiers: ["Shift"] });
+  await rows.filter({ hasText: "Pin parser version" }).click({ modifiers: ["Control"] });
+  await rows.filter({ hasText: "Retry flaky upload" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit labels..." }).click();
+  const dialog = page.getByRole("dialog", { name: "Labels for 2 PRs" });
+  await dialog.getByRole("checkbox", { name: new RegExp(label) }).click();
+  return dialog;
+}
+
+const secondRepo = { ...repo, name: "gadgets", repo_path: "acme/gadgets", platform_repo_id: 1002 };
+
+for (const failed of [false, true]) {
+  test(`counts skipped label edits when the write ${failed ? "fails" : "succeeds"}`, async ({ page }) => {
+    await mockQuickActions(page, { secondRepo });
+    await page.route("**/repo/github/acme/gadgets/labels", (route) => route.fulfill({ json: { labels: [] } }));
+    if (failed) {
+      await page.route("**/pulls/github/acme/widgets/21/labels", (route) =>
+        route.fulfill({ status: 403, json: { detail: "Access denied" } }),
+      );
+    }
+    const dialog = await openCrossRepoLabels(page);
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    const flash = page.locator(".kit-flash-stack");
+    await expect(flash).toContainText(failed ? "Could not update labels" : "Updated labels");
+    await expect(flash).toContainText("Skipped 1 PR.");
+    if (failed) await expect(flash).not.toContainText("Updated labels");
+    else await expect(flash).toContainText("Updated labels on 1 PR.");
+  });
+}
+
+test("sends a label addition even when the list row already shows it", async ({ page }) => {
+  const recorded = await mockQuickActions(page, { secondRepo });
+  await page.route("**/repo/github/acme/gadgets/labels", (route) => route.fulfill({ json: { labels: [] } }));
+  const dialog = await openCrossRepoLabels(page, "bug");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  const banner = page.locator(".kit-flash-banner");
+  await expect(banner).toContainText("Updated labels on 1 PR. Skipped 1 PR.");
+  expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
+    { add: ["bug"], remove: [] },
+  ]);
+});
+
+test("lets users clear a checked label after another repository fails to load", async ({ page }) => {
+  await mockQuickActions(page, { secondRepo });
+  const release = Promise.withResolvers<void>();
+  await page.route("**/repo/github/acme/gadgets/labels", async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 500, json: { detail: "Unavailable" } });
+  });
+  const dialog = await openCrossRepoLabels(page);
+  const bugRow = dialog.getByRole("checkbox", { name: /bug/ });
+  await bugRow.click();
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await bugRow.click();
+  await expect(bugRow).toHaveAttribute("aria-checked", "false");
+  await bugRow.click();
+  const docsRow = dialog.getByRole("checkbox", { name: /docs/ });
+  await expect(bugRow).toHaveAttribute("aria-checked", "mixed");
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
+  await expect(docsRow).toBeEnabled();
+  await docsRow.click();
+  await expect(docsRow).toHaveAttribute("aria-checked", "false");
+  await expect(docsRow).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await docsRow.click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 1 PR. Skipped 1 PR.");
+});
+
 test("sends only the label changes for a selection", async ({ page }) => {
   const recorded = await mockQuickActions(page);
   await page.goto("/pulls");
@@ -534,7 +609,7 @@ test("only removes labels when the label list refresh failed", async ({ page }) 
   await page.getByRole("menuitem", { name: "Edit labels..." }).click();
 
   const dialog = page.getByRole("dialog", { name: "Labels for 3 PRs" });
-  await expect(dialog).toContainText("Could not load repository labels, so labels can only be removed.");
+  await expect(dialog).toContainText("Could not load some repository labels, so those repositories only get removals.");
   await expect(dialog.getByRole("checkbox", { name: /docs/ })).toHaveCount(0);
   const bugRow = dialog.getByRole("checkbox", { name: /bug/ });
   await bugRow.click();
@@ -542,6 +617,51 @@ test("only removes labels when the label list refresh failed", async ({ page }) 
   await dialog.getByRole("button", { name: "Apply" }).click();
 
   await expect(page.locator(".kit-flash-stack")).toContainText("Updated labels on 3 PRs.");
+  expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
+    { add: [], remove: ["bug"] },
+  ]);
+});
+
+test("keeps a checked label clearable when its refresh reports a sync error", async ({ page }) => {
+  await mockQuickActions(page);
+  const release = Promise.withResolvers<void>();
+  await page.route("**/repo/github/acme/widgets/labels", async (route) => {
+    await release.promise;
+    await route.fulfill({ json: { labels: [], sync_error: "rate limited" } });
+  });
+  await page.route(
+    "**/repo/github/acme/widgets/labels",
+    (route) => route.fulfill({ json: { labels: [docs], stale: true } }),
+    { times: 1 },
+  );
+  const dialog = await openCrossRepoLabels(page);
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  const row = dialog.getByRole("checkbox", { name: /docs/ });
+  await expect(row).toHaveAttribute("aria-checked", "true");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-checked", "false");
+  await expect(row).toBeDisabled();
+});
+
+test("does not add labels from a stale list after its refresh request fails", async ({ page }) => {
+  const recorded = await mockQuickActions(page);
+  const release = Promise.withResolvers<void>();
+  await page.route("**/repo/github/acme/widgets/labels", async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+  });
+  await page.route(
+    "**/repo/github/acme/widgets/labels",
+    (route) => route.fulfill({ json: { labels: [bug, docs], stale: true } }),
+    { times: 1 },
+  );
+  const dialog = await openCrossRepoLabels(page);
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /bug/ }).click();
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toBeHidden();
   expect(mutation(recorded, "PATCH /api/v1/pulls/github/acme/widgets/21/labels")).toEqual([
     { add: [], remove: ["bug"] },
   ]);
@@ -563,7 +683,7 @@ test("only removes labels when the repository label list cannot load", async ({ 
   await page.getByRole("menuitem", { name: "Edit labels..." }).click();
 
   const dialog = page.getByRole("dialog", { name: "Labels for 3 PRs" });
-  await expect(dialog).toContainText("Could not load repository labels, so labels can only be removed.");
+  await expect(dialog).toContainText("Could not load some repository labels, so those repositories only get removals.");
   const bugRow = dialog.getByRole("checkbox", { name: /bug/ });
   await bugRow.click();
   await expect(bugRow).toHaveAttribute("aria-checked", "false");
@@ -917,6 +1037,25 @@ for (const list of focusListKinds) {
   }) => {
     const recorded = await mockQuickActions(page);
     await mockFocusList(page, recorded);
+    let holdReturnListRead = false;
+    const returnReadStarted = Promise.withResolvers<void>();
+    const releaseReturnRead = Promise.withResolvers<void>();
+    await page.route(`**${list.api}**`, async (route) => {
+      const url = new URL(route.request().url());
+      if (
+        !holdReturnListRead ||
+        route.request().method() !== "GET" ||
+        url.pathname !== list.api ||
+        url.searchParams.has("repo")
+      ) {
+        await route.fallback();
+        return;
+      }
+      holdReturnListRead = false;
+      returnReadStarted.resolve();
+      await releaseReturnRead.promise;
+      await route.fallback().catch(() => {});
+    });
     const held = Promise.withResolvers<void>();
     await page.route(`**${list.mutationPath.replace("POST ", "")}`, async (route) => {
       await held.promise;
@@ -928,29 +1067,39 @@ for (const list of focusListKinds) {
       if (request.method() === "GET" && url.pathname === list.api) listQueries.push(url.searchParams);
     });
 
-    await page.goto(list.listPage);
-    const rows = page.locator(list.row);
-    await expect(rows).toHaveCount(2);
-    // Open the focus list for one repository in-app, so Back returns to the list page.
-    await page.evaluate((path) => {
-      history.pushState(null, "", path);
-      dispatchEvent(new PopStateEvent("popstate"));
-    }, `${list.focusPage}?repo=acme/widgets`);
-    await expect.poll(() => listQueries.some((query) => query.get("repo") === "acme/widgets")).toBe(true);
+    try {
+      await page.goto(list.listPage);
+      const rows = page.locator(list.row);
+      await expect(rows).toHaveCount(2);
+      // Open the focus list for one repository in-app, so Back returns to the list page.
+      await page.evaluate((path) => {
+        history.pushState(null, "", path);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, `${list.focusPage}?repo=acme/widgets`);
+      await expect.poll(() => listQueries.some((query) => query.get("repo") === "acme/widgets")).toBe(true);
 
-    await rows.filter({ hasText: list.target.title }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: /^Close/ }).click();
-    await page.goBack();
-    await expect(page).toHaveURL(new RegExp(`${list.listPage}$`));
-    await expect(rows).toHaveCount(2);
+      await rows.filter({ hasText: list.target.title }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Close/ }).click();
+      holdReturnListRead = true;
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`${list.listPage}$`));
+      await expect(rows).toHaveCount(2);
+      // Hold the list page's initial read in flight while the mutation finishes
+      // so the post-action reload must replace an overlapping pre-mutation read.
+      await returnReadStarted.promise;
+      await expect.poll(() => listQueries.at(-1)?.get("repo")).toBeNull();
 
-    const before = listQueries.length;
-    held.resolve();
-    await expect(page.locator(".kit-flash-stack")).toContainText(list.closedFlash);
-    await expect.poll(() => listQueries.length).toBeGreaterThan(before);
-    // The reload keeps the list page's own query instead of the focus list's repository.
-    expect(listQueries.slice(before).map((query) => query.get("repo"))).not.toContain("acme/widgets");
-    await expect(rows).toHaveCount(1);
+      const before = listQueries.length;
+      held.resolve();
+      await expect(page.locator(".kit-flash-stack")).toContainText(list.closedFlash);
+      await expect.poll(() => listQueries.length).toBeGreaterThan(before);
+      // The reload keeps the list page's own query instead of the focus list's repository.
+      expect(listQueries.slice(before).map((query) => query.get("repo"))).not.toContain("acme/widgets");
+      await expect(rows).toHaveCount(1);
+    } finally {
+      releaseReturnRead.resolve();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
   });
 
   test(`a focus list action on ${list.kind} clears an earlier load error once the list reloads`, async ({ page }) => {

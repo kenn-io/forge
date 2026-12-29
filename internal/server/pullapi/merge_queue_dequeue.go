@@ -46,13 +46,13 @@ func (s *Handler) dequeuePR(ctx context.Context, input *repoNumberInput) (*actio
 	case err == nil:
 		if err := autoMerge.DisableAutoMerge(ctx, ref, input.Number); err != nil &&
 			!errors.Is(err, platform.ErrUnsupportedCapability) {
-			return nil, httpapi.ProviderMutationProblem(err, string(kind), host)
+			return nil, httpapi.ProviderMutationProblem(err, string(kind), host, "the auto-merge cancellation")
 		}
 	case !errors.Is(err, platform.ErrUnsupportedCapability):
-		return nil, httpapi.ProviderCallProblemWithDetail(err, string(kind), host, "turn auto-merge off: "+err.Error())
+		return nil, httpapi.ProviderActionProblem(err, string(kind), host, "the auto-merge cancellation")
 	}
 	if err := queue.DequeueMergeRequest(ctx, ref, input.Number); err != nil {
-		return nil, httpapi.ProviderMutationProblem(err, string(kind), host)
+		return nil, httpapi.ProviderMutationProblem(err, string(kind), host, "the merge queue removal")
 	}
 	s.supersedeDeferredMerge(deferredMergeKey(repo.Repo, input.Number))
 	// GitHub already removed it, so record that even if the caller is gone.

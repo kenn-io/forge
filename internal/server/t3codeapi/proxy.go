@@ -5,9 +5,11 @@ package t3codeapi
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,12 +147,12 @@ func (h *Handlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	resp, err := h.doUpstreamHTTP(r, session)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, session.Origin, "request", err)
 		return
 	}
 	// T3 Code answers a cookie it no longer accepts with 401, or with 200
@@ -166,12 +168,13 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 		resp.Body.Close()
 		retrySession, retryErr := h.Client.EnsureSession(r.Context(), true)
 		if retryErr != nil {
-			writeProxyError(w, retryErr)
+			h.writeProxyError(w, r, "", "renew", retryErr)
 			return
 		}
-		resp, err = h.doUpstreamHTTP(r, retrySession)
+		session = retrySession
+		resp, err = h.doUpstreamHTTP(r, session)
 		if err != nil {
-			writeProxyError(w, err)
+			h.writeProxyError(w, r, session.Origin, "request", err)
 			return
 		}
 	}
@@ -186,6 +189,16 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	// The policy alone identifies it: a 304 reply carries no Content-Type.
 	isAppShell := strings.TrimSpace(resp.Header.Get("Content-Security-Policy")) == t3AppShellFramePolicy
 	isHTML := isAppShell && strings.Contains(contentType, "text/html")
+	if isPanelRequest(r) && (resp.StatusCode >= http.StatusBadRequest || resp.StatusCode < http.StatusMultipleChoices && !isHTML) {
+		reason := "unexpectedPage"
+		if resp.StatusCode >= http.StatusBadRequest {
+			reason = "upstream"
+		} else if strings.Contains(contentType, "text/html") {
+			reason = "framePolicy"
+		}
+		h.writePanelError(w, r, http.StatusBadGateway, t3code.SessionError{Step: reason, Origin: session.Origin, Status: resp.StatusCode})
+		return
+	}
 	// Only T3 Code's own stylesheets point at its root; a stylesheet served
 	// as a preview or download keeps its bytes.
 	isCSS := strings.Contains(contentType, "text/css") && strings.HasPrefix(stripProxyPrefix(r.URL.Path), "/assets/")
@@ -200,11 +213,11 @@ func (h *Handlers) serveHTTPRequest(w http.ResponseWriter, r *http.Request) {
 	if rewriting {
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRewrittenBodyBytes+1))
 		if readErr != nil {
-			http.Error(w, "failed to read T3 Code response", http.StatusBadGateway)
+			h.writeProxyError(w, r, session.Origin, "read", errors.New("failed to read T3 Code response"))
 			return
 		}
 		if len(body) > maxRewrittenBodyBytes {
-			http.Error(w, "T3 Code response exceeded rewrite limit", http.StatusBadGateway)
+			h.writeProxyError(w, r, session.Origin, "tooLarge", errors.New("T3 Code response exceeded rewrite limit"))
 			return
 		}
 		proxyBase := h.effectiveProxyBase()
@@ -256,7 +269,9 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 	if r.URL.RawPath != "" {
 		upstreamURL.RawPath = stripProxyPrefix(r.URL.RawPath)
 	}
-	upstreamURL.RawQuery = r.URL.RawQuery
+	if !isPanelRequest(r) {
+		upstreamURL.RawQuery = r.URL.RawQuery
+	}
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
 	if err != nil {
@@ -295,7 +310,7 @@ func (h *Handlers) doUpstreamHTTP(r *http.Request, session *t3code.Session) (*ht
 func (h *Handlers) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	session, err := h.Client.EnsureSession(r.Context(), false)
 	if err != nil {
-		writeProxyError(w, err)
+		h.writeProxyError(w, r, "", "session", err)
 		return
 	}
 	upstreamConn, resp, err := h.dialUpstreamWS(r.Context(), r, session)
@@ -525,12 +540,50 @@ func applyEmbedFrameHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
 }
 
-func writeProxyError(w http.ResponseWriter, err error) {
+// Only the initial chat navigation asks for a panel. Previews, downloads
+// and API requests must keep their own responses and framing policies.
+func isPanelRequest(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.RawQuery == "forge-embed"
+}
+
+func (h *Handlers) writeProxyError(w http.ResponseWriter, r *http.Request, origin, stage string, err error) {
 	status := http.StatusBadGateway
 	if errors.Is(err, t3code.ErrServerUnavailable) || errors.Is(err, t3code.ErrCLIUnavailable) {
 		status = http.StatusServiceUnavailable
 	}
-	http.Error(w, err.Error(), status)
+	if !isPanelRequest(r) {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	failure := t3code.SessionError{Step: stage, Origin: origin}
+	if connection, ok := errors.AsType[*t3code.SessionError](err); ok {
+		failure = *connection
+	}
+	switch {
+	case errors.Is(err, t3code.ErrCLIUnavailable):
+		failure.Step = "cli"
+	case errors.Is(err, t3code.ErrUnsupportedProtocol):
+		failure.Step = "protocol"
+	case failure.Step == "request" && errors.Is(err, context.DeadlineExceeded):
+		failure.Step = "timeout"
+	}
+	h.writePanelError(w, r, status, failure)
+}
+
+// The frame's load event hides the response status. Share only discovery
+// metadata, never the request URL, cookie, pairing output or response body.
+func (h *Handlers) writePanelError(w http.ResponseWriter, r *http.Request, status int, failure t3code.SessionError) {
+	path := t3code.RuntimePath(h.Client.Home())
+	cli, searched := h.Client.ResolveBinary()
+	slog.WarnContext(r.Context(), "T3 Code panel failed",
+		"reason", failure.Step, "status", status, "upstream_status", failure.Status,
+		"runtime_file", path, "origin", failure.Origin, "cli", cli, "searched", searched)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	applyEmbedFrameHeaders(w.Header())
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html><meta name="forge-t3-error" content="%s" data-status="%d" data-runtime="%s" data-origin="%s" data-cli="%s" data-searched="%s">`,
+		html.EscapeString(failure.Step), failure.Status, html.EscapeString(path), html.EscapeString(failure.Origin), html.EscapeString(cli), html.EscapeString(strings.Join(searched, "\n")))
 }
 
 var (
@@ -587,191 +640,9 @@ func rewriteCSS(body []byte, proxyBase string) []byte {
 	})
 }
 
+//go:embed embed.js
+var embedScript string
+
 func buildEmbedShimScript(proxyBase string) string {
-	prefixJSON, _ := json.Marshal(proxyBase)
-	return `<script data-forge-t3-embed="1">(() => {
-const PREFIX = ` + string(prefixJSON) + `;
-const ORIGIN = window.location.origin;
-const WS_ORIGIN = ORIGIN.replace(/^http/, "ws");
-const hasPrefix = (p) => p === PREFIX || p.startsWith(PREFIX + "/");
-const rewritePath = (p) => (typeof p === "string" && p.startsWith("/") && !p.startsWith("//") && !hasPrefix(p)) ? PREFIX + p : p;
-const rewriteUrl = (raw) => {
-  if (typeof raw !== "string" || raw.length === 0) return raw;
-  if (raw.startsWith("/") && !raw.startsWith("//")) return rewritePath(raw);
-  try {
-    const u = new URL(raw, ORIGIN);
-    if (u.origin === ORIGIN || u.origin === WS_ORIGIN) {
-      const next = rewritePath(u.pathname);
-      if (next !== u.pathname) {
-        u.pathname = next;
-        return u.toString();
-      }
-    }
-  } catch {}
-  return raw;
-};
-
-if (hasPrefix(window.location.pathname)) {
-  const stripped = window.location.pathname.slice(PREFIX.length) || "/";
-  try {
-    window.history.replaceState(window.history.state, "", stripped + window.location.search + window.location.hash);
-  } catch {}
-}
-
-const origFetch = window.fetch.bind(window);
-window.fetch = (input, init) => {
-  if (typeof input === "string") return origFetch(rewriteUrl(input), init);
-  if (input instanceof URL) return origFetch(rewriteUrl(input.toString()), init);
-  if (typeof Request !== "undefined" && input instanceof Request) {
-    const nextUrl = rewriteUrl(input.url);
-    if (nextUrl !== input.url) return origFetch(new Request(nextUrl, input), init);
-  }
-  return origFetch(input, init);
-};
-
-const OrigWebSocket = window.WebSocket;
-if (typeof OrigWebSocket === "function") {
-  const PatchedWebSocket = function(url, protocols) {
-    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
-    return protocols === undefined ? new OrigWebSocket(next) : new OrigWebSocket(next, protocols);
-  };
-  PatchedWebSocket.prototype = OrigWebSocket.prototype;
-  Object.setPrototypeOf(PatchedWebSocket, OrigWebSocket);
-  window.WebSocket = PatchedWebSocket;
-}
-
-const OrigEventSource = window.EventSource;
-if (typeof OrigEventSource === "function") {
-  const PatchedEventSource = function(url, init) {
-    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
-    return init === undefined ? new OrigEventSource(next) : new OrigEventSource(next, init);
-  };
-  PatchedEventSource.prototype = OrigEventSource.prototype;
-  Object.setPrototypeOf(PatchedEventSource, OrigEventSource);
-  window.EventSource = PatchedEventSource;
-}
-
-const OrigWorker = window.Worker;
-if (typeof OrigWorker === "function") {
-  const PatchedWorker = function(url, options) {
-    const next = url instanceof URL ? rewriteUrl(url.toString()) : rewriteUrl(url);
-    return options === undefined ? new OrigWorker(next) : new OrigWorker(next, options);
-  };
-  PatchedWorker.prototype = OrigWorker.prototype;
-  Object.setPrototypeOf(PatchedWorker, OrigWorker);
-  window.Worker = PatchedWorker;
-}
-
-// Attachment uploads use XMLHttpRequest.
-if (typeof XMLHttpRequest === "function") {
-  const origOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    return origOpen.call(this, method, rewriteUrl(String(url)), ...rest);
-  };
-}
-
-// Microphone capture loads an audio worklet from a root-relative asset path.
-if (typeof Worklet === "function") {
-  const origAddModule = Worklet.prototype.addModule;
-  Worklet.prototype.addModule = function(url, options) {
-    return origAddModule.call(this, rewriteUrl(String(url)), options);
-  };
-}
-
-// Anchors are mostly router links that must keep T3 Code's own paths, so only
-// links to T3 Code's API, such as attachment downloads, are rewritten.
-const rewriteApiUrl = (raw) => {
-  try {
-    const u = new URL(String(raw), ORIGIN);
-    if (u.origin === ORIGIN && u.pathname.startsWith("/api/")) return rewriteUrl(String(raw));
-  } catch {}
-  return raw;
-};
-
-const origSetAttr = Element.prototype.setAttribute;
-const urlTags = new Set(["LINK", "SCRIPT", "IMG", "SOURCE", "VIDEO", "AUDIO", "IFRAME", "EMBED"]);
-Element.prototype.setAttribute = function(name, value) {
-  const lower = typeof name === "string" ? name.toLowerCase() : "";
-  if ((lower === "href" || lower === "src") && urlTags.has(this.tagName)) {
-    return origSetAttr.call(this, name, rewriteUrl(String(value)));
-  }
-  if (lower === "href" && this.tagName === "A") {
-    return origSetAttr.call(this, name, rewriteApiUrl(value));
-  }
-  return origSetAttr.call(this, name, value);
-};
-
-const patchProp = (ctor, prop, rewrite = rewriteUrl) => {
-  if (!ctor || !ctor.prototype) return;
-  const desc = Object.getOwnPropertyDescriptor(ctor.prototype, prop);
-  if (!desc || !desc.set) return;
-  Object.defineProperty(ctor.prototype, prop, {
-    configurable: true,
-    enumerable: desc.enumerable,
-    get: desc.get,
-    set(val) { return desc.set.call(this, rewrite(String(val))); },
-  });
-};
-patchProp(window.HTMLAnchorElement, "href", rewriteApiUrl);
-patchProp(window.HTMLLinkElement, "href");
-patchProp(window.HTMLScriptElement, "src");
-patchProp(window.HTMLImageElement, "src");
-patchProp(window.HTMLSourceElement, "src");
-patchProp(window.HTMLMediaElement, "src");
-patchProp(window.HTMLIFrameElement, "src");
-patchProp(window.HTMLEmbedElement, "src");
-
-try {
-  window.localStorage.setItem("chat_thread_sidebar_open", "false");
-} catch {}
-
-const installEmbedStyle = () => {
-  if (document.getElementById("forge-t3-embed-style")) return;
-  const style = document.createElement("style");
-  style.id = "forge-t3-embed-style";
-  style.textContent = [
-    '[data-slot="sidebar"],',
-    '[data-slot="sidebar-rail"],',
-    '[data-sidebar="trigger"],',
-    '[data-sidebar-control] {',
-    '  display: none !important;',
-    '}',
-  ].join("\n");
-  (document.head || document.documentElement).appendChild(style);
-};
-installEmbedStyle();
-document.addEventListener("DOMContentLoaded", installEmbedStyle, { once: true });
-
-const applyTheme = (mode) => {
-  if (mode !== "dark" && mode !== "light") return;
-  try {
-    window.localStorage.setItem("t3code:theme-appearance-mode", mode);
-    window.localStorage.setItem("t3code:theme-follow-system", "false");
-    window.localStorage.setItem("t3code:theme", mode);
-    document.documentElement.classList.toggle("dark", mode === "dark");
-    window.dispatchEvent(new StorageEvent("storage", {
-      key: "t3code:theme-appearance-mode",
-      newValue: mode,
-    }));
-  } catch {}
-};
-
-// Switch threads inside the loaded app so opening another thread never
-// reloads T3 Code. T3 Code's router hears replaceState too; replacing keeps
-// the browser's Back button following Forge instead of the frame's threads.
-const navigateTo = (path) => {
-  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return;
-  if (window.location.pathname === path) return;
-  const current = (window.history.state && typeof window.history.state === "object") ? window.history.state : {};
-  window.history.replaceState({ ...current }, "", path);
-};
-
-window.addEventListener("message", (event) => {
-  if (event.origin !== ORIGIN || event.source !== window.parent) return;
-  const data = event.data;
-  if (!data || typeof data !== "object") return;
-  if (data.type === "forge:t3-theme") applyTheme(data.mode);
-  if (data.type === "forge:t3-navigate") navigateTo(data.path);
-});
-})();</script>`
+	return `<script data-forge-t3-embed="1" data-proxy-base="` + html.EscapeString(proxyBase) + `">` + embedScript + `</script>`
 }

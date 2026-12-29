@@ -14,6 +14,7 @@ import type { McpSettingsResponse } from "./mcpSettingsResponse.ts";
 import type { MobileConnectionResponse } from "./mobileConnectionResponse.ts";
 import type { ModeVisibility } from "./modeVisibility.ts";
 import type { NotificationsSettingsResponse } from "./notificationsSettingsResponse.ts";
+import type { PinnedFilter } from "./pinnedFilter.ts";
 import type { PullRequests } from "./pullRequests.ts";
 import type { QuickAction } from "./quickAction.ts";
 import type { RepoPreset } from "./repoPreset.ts";
@@ -38,6 +39,7 @@ export interface SettingsResponse {
   mobile: MobileConnectionResponse;
   modes?: ModeVisibility;
   notifications: NotificationsSettingsResponse;
+  pinned_filters: PinnedFilter[];
   /** Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are. */
   provider_settings_loaded: boolean;
   pull_requests: PullRequests;
@@ -45,8 +47,6 @@ export interface SettingsResponse {
   repo_presets: RepoPreset[];
   repos: ConfiguredRepoStatus[];
   roborev: RoborevSettingsResponse;
-  /** Whether a search by meaning change waits for a restart. */
-  search_by_meaning_restart_required?: boolean;
   sync: SyncSettingsResponse;
   terminal: Terminal;
   workspaces: WorkspaceSettingsResponse;

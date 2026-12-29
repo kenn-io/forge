@@ -1,3 +1,10 @@
+---
+type: Explanation
+title: "ADR 0005: Global Roborev Filter Persistence"
+description: "Persists Roborev review filters as browser-wide preferences shared across review views."
+generated: { by: codex/gpt-5.6-sol, at: "2026-08-11T14:57:57Z" }
+---
+
 # ADR 0005: Global Roborev Filter Persistence
 
 Date: 2026-08-10

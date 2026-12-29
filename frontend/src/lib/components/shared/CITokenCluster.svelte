@@ -33,14 +33,14 @@
     <XIcon size={iconSize} strokeWidth={2.8} /><span class="ct">{bucketed.failed.length}</span>
   </span>
 {/if}
-{#if bucketed.pending.length > 0}
+{#if bucketed.pending.length > 0 || bucketed.pendingOverall}
   <span class="tok tok-amber" data-testid="ci-token-pending" aria-hidden="true">
     {#if pendingAnimated}
       <span class="spin"><LoaderCircleIcon size={iconSize} strokeWidth={2.5} /></span>
     {:else}
       <DotIcon size={dotSize} />
     {/if}
-    <span class="ct">{bucketed.pending.length}</span>
+    {#if bucketed.pending.length > 0}<span class="ct">{bucketed.pending.length}</span>{/if}
   </span>
 {/if}
 {#if bucketed.unknown.length > 0}

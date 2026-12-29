@@ -543,6 +543,12 @@ func TestProviderCallProblemMapsRuntimeMissingToken(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, pe.Status)
 	assert.Equal(CodeMissingCredential, pe.Code)
 	assert.Equal(map[string]any{"provider": "github", "platformHost": "github.com"}, pe.Details)
+
+	err := &platform.Error{Code: platform.ErrCodeTransient, Provider: "gitlab", PlatformHost: "gitlab.com", Err: tokenauth.ErrMissingToken}
+	pe = ProviderCallProblem(err, "gitlab", "gitlab.com").(*ProblemError)
+	assert.Equal(http.StatusBadRequest, pe.Status)
+	assert.Equal(CodeMissingCredential, pe.Code)
+	assert.Equal(map[string]any{"provider": "gitlab", "platformHost": "gitlab.com"}, pe.Details)
 }
 
 func TestProviderCallProblemDoesNotReturnNilForContextWrappedPlatformError(t *testing.T) {
@@ -592,4 +598,18 @@ func TestHumaNewErrorIsReplaced(t *testing.T) {
 	got = huma.Error502BadGateway("boom")
 	pe = got.(*ProblemError)
 	assert.Equal(CodeUpstreamError, pe.Code)
+}
+
+func TestJSONFormatInvalidUTF8(t *testing.T) {
+	format := huma.DefaultFormats["application/json"]
+	var body strings.Builder
+	require.NoError(t, format.Marshal(&body, []string{"café", "J\xf6rg"}))
+	assert.JSONEq(t, `["café","J�rg"]`, body.String())
+
+	body.Reset()
+	require.NoError(t, format.Marshal(&body, Internal("git: J\xf6rg")))
+	assert.Contains(t, body.String(), "git: J�rg")
+
+	var input string
+	require.Error(t, format.Unmarshal([]byte("\"J\xf6rg\""), &input))
 }

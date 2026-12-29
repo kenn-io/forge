@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 
@@ -84,6 +85,7 @@ func seedLaunchSpecRepository(
 }
 
 func TestWorkspaceLaunchSpecVisibilityLeaseBoundary(t *testing.T) {
+	t.Parallel()
 	spec := launchSpecForTest()
 	require.NoError(t, spec.Validate())
 	assert.NoError(t, spec.RequireVisible(spec.SourceVisibleUntil.Add(-time.Nanosecond)))
@@ -120,6 +122,7 @@ func TestWorkspaceLaunchSpecValidatesHeadRepositorySemantics(t *testing.T) {
 }
 
 func TestLaunchSpecLeaseExpiredHubUnavailableIsRetryable(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	database := openTestDB(t)
@@ -160,6 +163,7 @@ func TestLaunchSpecLeaseExpiredHubUnavailableIsRetryable(t *testing.T) {
 }
 
 func TestMissingWorkspaceLaunchSpecIsResolvedAndPersisted(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	spec := launchSpecForTest()
@@ -206,8 +210,8 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 	require.NoError(database.InsertWorkspace(t.Context(), workspace))
 	require.NoError(database.PutWorkspaceLaunchSpec(t.Context(), workspace.ID, spec))
 	fakeGitDir := t.TempDir()
-	require.NoError(os.WriteFile(
-		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"), 0o755,
+	require.NoError(gitfixture.WriteExecutable(
+		filepath.Join(fakeGitDir, "git"), []byte("#!/bin/sh\nexit 1\n"),
 	))
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	manager := newWorkspaceTestManager(t, database, t.TempDir())
@@ -221,6 +225,7 @@ func TestProviderBackedSetupDoesNotFallBackToAnonymousGit(t *testing.T) {
 }
 
 func TestRefreshWorkspaceLaunchSpecRenewsFreshProjection(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	current := launchSpecForTest()
@@ -257,6 +262,7 @@ func TestRefreshWorkspaceLaunchSpecRenewsFreshProjection(t *testing.T) {
 }
 
 func TestRefreshWorkspaceLaunchSpecAdoptsVerifiedRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -391,6 +397,7 @@ func TestRequireWorkspaceLaunchSpecRefreshesVerifiedRepositoryRename(t *testing.
 }
 
 func TestCreateFromLaunchSpecDedupesRenamedRepositoryByStableIdentity(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -439,11 +446,13 @@ func TestCreateFromLaunchSpecDedupesRenamedRepositoryByStableIdentity(t *testing
 }
 
 func TestProviderWorkspaceCreationKeepsDisplacedRouteOwner(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{
 		db.WorkspaceItemTypePullRequest,
 		db.WorkspaceItemTypeIssue,
 	} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			database := openTestDB(t)
 			original := launchSpecForTest()
@@ -529,6 +538,7 @@ func TestProviderWorkspaceCreationKeepsDisplacedRouteOwner(t *testing.T) {
 }
 
 func TestRequireWorkspaceLaunchSpecRefreshesCurrentRouteAfterRepositoryRename(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	database := openTestDB(t)
 	original := launchSpecForTest()
@@ -578,11 +588,13 @@ func TestRequireWorkspaceLaunchSpecRefreshesCurrentRouteAfterRepositoryRename(t 
 }
 
 func TestProviderWorkspaceCreationAllowsCurrentRepositoryOnReusedRoute(t *testing.T) {
+	t.Parallel()
 	for _, itemType := range []string{
 		db.WorkspaceItemTypePullRequest,
 		db.WorkspaceItemTypeIssue,
 	} {
 		t.Run(itemType, func(t *testing.T) {
+			t.Parallel()
 			require := require.New(t)
 			database := openTestDB(t)
 			spec := launchSpecForTest()
@@ -636,6 +648,7 @@ func TestProviderWorkspaceCreationAllowsCurrentRepositoryOnReusedRoute(t *testin
 }
 
 func TestRefreshWorkspaceLaunchSpecAcceptsVerifiedIdentityAtReusedRoute(t *testing.T) {
+	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
 	database := openTestDB(t)
@@ -710,6 +723,7 @@ func TestRefreshWorkspaceLaunchSpecAcceptsVerifiedIdentityAtReusedRoute(t *testi
 }
 
 func TestLaunchSpecSummaryPreservesSourceIdentity(t *testing.T) {
+	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	title := "Fix widget refresh"
@@ -731,4 +745,63 @@ func TestLaunchSpecSummaryPreservesSourceIdentity(t *testing.T) {
 	assert.Equal(title, *summary.SourceTitle)
 	assert.Equal(title, *summary.MRTitle)
 	assert.Equal(url, *summary.SourceURL)
+}
+
+func TestWorkspacePRMonitorEligible(t *testing.T) {
+	existing := 42
+	tests := []struct {
+		name string
+		ws   *db.Workspace
+		want bool
+	}{
+		{
+			name: "ready issue workspace without association",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeIssue,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+			want: true,
+		},
+		{
+			name: "ready kata task workspace without association",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeKataTask,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+			want: true,
+		},
+		{
+			name: "pull request workspace",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypePullRequest,
+				Status:       "ready",
+				WorktreePath: "/tmp/work",
+			},
+		},
+		{
+			name: "already associated",
+			ws: &db.Workspace{
+				ItemType:           db.WorkspaceItemTypeIssue,
+				Status:             "ready",
+				WorktreePath:       "/tmp/work",
+				AssociatedPRNumber: &existing,
+			},
+		},
+		{
+			name: "not ready",
+			ws: &db.Workspace{
+				ItemType:     db.WorkspaceItemTypeIssue,
+				Status:       "creating",
+				WorktreePath: "/tmp/work",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, PRMonitorEligible(tt.ws))
+		})
+	}
 }

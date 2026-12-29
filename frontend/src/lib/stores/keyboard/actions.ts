@@ -1,4 +1,4 @@
-import { getDetailTab, getSelectedPRFromRoute, navigate, replaceUrl } from "../router.svelte.js";
+import { getDetailTab, getRoute, getSelectedPRFromRoute, navigate, replaceUrl } from "../router.svelte.js";
 import { toggleSidebar } from "../sidebar.svelte.js";
 import { toggleTheme } from "../theme.svelte.js";
 import { toggleCheatsheet } from "./cheatsheet-state.svelte.js";
@@ -6,6 +6,7 @@ import { openNewWorkspaceDialog } from "../new-workspace.svelte.js";
 import { togglePalette } from "./palette-state.svelte.js";
 import { openLabelPickerFor, type OpenLabelPickerDetail } from "../../components/detail/labelPickerCommand.js";
 import {
+  buildIssueRoute,
   buildMergeQueuesRoute,
   buildPullRequestFilesRoute,
   buildPullRequestRoute,
@@ -19,10 +20,18 @@ import {
   type PaneRenderReport,
   type PaneSurfaceKey,
 } from "../paneLayout.svelte.js";
+import { sidebarListViewport } from "./list-detail-navigation.js";
 import { isSessionPaneKey } from "../session-pane-key.js";
 import { requestSessionFocus } from "../session-host.svelte.js";
-import { activeHostedSession, hostedSessionRegistryKey, hostedWorkspaceLauncher } from "../workspace-host.svelte.js";
+import {
+  activeHostedSession,
+  hostedSessionRegistryKey,
+  hostedWorkspaceLauncher,
+  hostedWorkspaceRepo,
+} from "../workspace-host.svelte.js";
 import type { StoreInstances } from "../../types.js";
+import type { PullSelection } from "../pulls.svelte.js";
+import type { IssueSelection } from "../issues.svelte.js";
 import type { Action, Context, PreviewBlock } from "./types.js";
 import { parseActivitySelection } from "../../utils/activitySelection.js";
 
@@ -41,9 +50,17 @@ function stores(): StoreInstances {
 
 const always = (): boolean => true;
 
-const onPullsList = (ctx: Context): boolean => ctx.page === "pulls" && !ctx.isDiffView;
+function detailHasKeyboard(surface: PaneSurfaceKey): boolean {
+  return (getPaneLayoutStore(surface).paneRender()?.activeInputTabKey ?? null) !== null;
+}
 
-const onIssuesList = (ctx: Context): boolean => ctx.page === "issues";
+// An open diff keeps j and k for its files until the list itself has focus.
+export const canStepPulls = (ctx: Context): boolean =>
+  ctx.page === "pulls" &&
+  !detailHasKeyboard("prs") &&
+  (!ctx.isDiffView || document.activeElement === (sidebarListViewport("pull-list") ?? undefined));
+
+export const canStepIssues = (ctx: Context): boolean => ctx.page === "issues" && !detailHasKeyboard("issues");
 
 function hasSidebarShortcutTarget(ctx: Context): boolean {
   if (!ctx.sidebarTargetAvailable) return false;
@@ -179,6 +196,8 @@ function routeRepoRef(ctx: Context): RepositoryRouteRef | null {
         name: ctx.route.name,
         repoPath: cleanRepoPath(ctx.route.repoPath),
       };
+    case "terminal":
+      return itemRepoRef(hostedWorkspaceRepo({ workspaceId: ctx.route.workspaceId, hostKey: ctx.route.hostKey }));
     default:
       return null;
   }
@@ -266,6 +285,42 @@ function navigateToSelectedPR(): void {
   } else {
     navigate(path);
   }
+}
+
+// The item Escape last closed, so stepping continues from it as Activity does.
+let closedPull: PullSelection | null = null;
+let closedIssue: IssueSelection | null = null;
+
+/** Opens the next or previous pull request and gives the list the keyboard. */
+export function stepPull(delta: 1 | -1): void {
+  const { pulls } = stores();
+  if (closedPull && pulls.getSelectedPR() === null) {
+    const { owner, name, number, provider, platformHost, repoPath } = closedPull;
+    pulls.selectPR(owner, name, number, provider, platformHost, repoPath);
+  }
+  closedPull = null;
+  if (delta === 1) pulls.selectNextPR(navigateToSelectedPR);
+  else pulls.selectPrevPR(navigateToSelectedPR);
+  sidebarListViewport("pull-list")?.focus({ preventScroll: true });
+}
+
+/** Opens the next or previous issue and gives the list the keyboard. */
+export function stepIssue(delta: 1 | -1): void {
+  const { issues } = stores();
+  if (closedIssue && issues.getSelectedIssue() === null) {
+    const { owner, name, number, provider, platformHost, repoPath } = closedIssue;
+    issues.selectIssue(owner, name, number, provider, platformHost, repoPath);
+  }
+  closedIssue = null;
+  if (delta === 1) issues.selectNextIssue();
+  else issues.selectPrevIssue();
+  const opened = issues.getSelectedIssue();
+  const route = getRoute();
+  if (opened && route.page === "issues") {
+    if (route.selected) replaceUrl(buildIssueRoute(opened));
+    else navigate(buildIssueRoute(opened));
+  }
+  sidebarListViewport("issue-list")?.focus({ preventScroll: true });
 }
 
 /**
@@ -384,10 +439,9 @@ export const defaultActions: Action[] = [
     scope: "view-pulls",
     binding: { key: "j" },
     priority: 0,
-    when: onPullsList,
-    handler: () => {
-      stores().pulls.selectNextPR(navigateToSelectedPR);
-    },
+    navigation: true,
+    when: canStepPulls,
+    handler: () => stepPull(1),
   },
   {
     id: "go.prev",
@@ -395,10 +449,9 @@ export const defaultActions: Action[] = [
     scope: "view-pulls",
     binding: { key: "k" },
     priority: 0,
-    when: onPullsList,
-    handler: () => {
-      stores().pulls.selectPrevPR(navigateToSelectedPR);
-    },
+    navigation: true,
+    when: canStepPulls,
+    handler: () => stepPull(-1),
   },
   {
     id: "go.next.issues",
@@ -406,10 +459,9 @@ export const defaultActions: Action[] = [
     scope: "view-issues",
     binding: { key: "j" },
     priority: 0,
-    when: onIssuesList,
-    handler: () => {
-      stores().issues.selectNextIssue();
-    },
+    navigation: true,
+    when: canStepIssues,
+    handler: () => stepIssue(1),
   },
   {
     id: "go.prev.issues",
@@ -417,10 +469,9 @@ export const defaultActions: Action[] = [
     scope: "view-issues",
     binding: { key: "k" },
     priority: 0,
-    when: onIssuesList,
-    handler: () => {
-      stores().issues.selectPrevIssue();
-    },
+    navigation: true,
+    when: canStepIssues,
+    handler: () => stepIssue(-1),
   },
   {
     id: "tab.toggle",
@@ -449,8 +500,10 @@ export const defaultActions: Action[] = [
     when: (ctx) => ctx.page === "pulls" || ctx.page === "issues",
     handler: (ctx) => {
       if (ctx.page === "issues") {
+        closedIssue = ctx.selectedIssue ?? closedIssue;
         navigate("/issues");
       } else {
+        closedPull = ctx.selectedPR ?? closedPull;
         navigate("/pulls");
       }
     },
@@ -484,11 +537,19 @@ export const defaultActions: Action[] = [
       { key: "k", ctrlOrMeta: true, shift: true },
       { key: "k", ctrlOrMeta: true },
       { key: "p", ctrlOrMeta: true },
-      { key: "p", ctrlOrMeta: true, shift: true },
     ],
     priority: 0,
     when: always,
     handler: () => togglePalette(),
+  },
+  {
+    id: "palette.commands",
+    label: "Run command",
+    scope: "global",
+    binding: { key: "p", ctrlOrMeta: true, shift: true },
+    priority: 0,
+    when: always,
+    handler: () => togglePalette(">"),
   },
   {
     id: "repo.browser.open",
@@ -654,6 +715,24 @@ export const defaultActions: Action[] = [
     priority: 0,
     when: always,
     handler: () => toggleTheme(),
+  },
+  {
+    id: "nav.activity",
+    label: "Activity",
+    scope: "global",
+    binding: null,
+    priority: 0,
+    when: always,
+    handler: () => navigate("/"),
+  },
+  {
+    id: "nav.issues",
+    label: "Issues",
+    scope: "global",
+    binding: null,
+    priority: 0,
+    when: always,
+    handler: () => navigate("/issues"),
   },
   {
     id: "nav.settings",

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/fleet"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
 	gitcmd "go.kenn.io/kit/git/cmd"
 )
@@ -182,6 +183,7 @@ func toWorkspaceResponse(summary *db.WorkspaceSummary) workspaceResponse {
 		ItemNumber:         summary.ItemNumber,
 		ItemKey:            summary.ItemKey,
 		GitHeadRef:         summary.GitHeadRef,
+		WorkspaceBranch:    workspace.RecordedBranch(summary.WorkspaceBranch),
 		WorktreePath:       summary.WorktreePath,
 		TmuxSession:        summary.TmuxSession,
 		TerminalBackend:    summary.TerminalBackend,

@@ -1296,6 +1296,79 @@ name = "*"
 		"archived repos stay tracked as archive-only")
 }
 
+func TestAddDuringSyncReadsOnlyNewRepositories(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	repo := map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "added"}
+	for _, tc := range []struct {
+		name, configured, path string
+		body                   any
+		status                 int
+	}{
+		{"refresh glob", "*", "/api/v1/repo/gh/acme/*/refresh", nil, http.StatusOK},
+		{"single add", "existing", "/api/v1/repos", repo, http.StatusCreated},
+		{"bulk add", "existing", "/api/v1/repos/bulk", map[string]any{"repos": []map[string]string{repo}}, http.StatusCreated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAddDuringSync(t, tc.configured, tc.path, tc.body, tc.status)
+		})
+	}
+}
+
+func checkAddDuringSync(t *testing.T, configured, path string, body any, status int) {
+	t.Helper()
+	require := require.New(t)
+	var expanded atomic.Bool
+	mock := &serverfake.MockGH{}
+	mock.ListReposByOwnerFn = func(ctx context.Context, owner string) ([]*gh.Repository, error) {
+		names := []string{"existing"}
+		if expanded.Load() {
+			names = append(names, "added")
+		}
+		var repos []*gh.Repository
+		for _, name := range names {
+			repo, err := mock.GetRepository(ctx, owner, name)
+			if err != nil {
+				return nil, err
+			}
+			repos = append(repos, repo)
+		}
+		return repos, nil
+	}
+	release := make(chan struct{})
+	var existing, added atomic.Int32
+	mock.ListOpenPullRequestsFn = func(ctx context.Context, _, name string) ([]*gh.PullRequest, error) {
+		switch name {
+		case "existing":
+			existing.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		case "added":
+			added.Add(1)
+		}
+		return nil, nil
+	}
+	srv, _, _, syncer := servertest.SetupTestServerWithConfigContent(t, fmt.Sprintf(`
+[[repos]]
+owner = "acme"
+name = %q
+`, configured), mock)
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	require.True(syncer.TriggerRun(t.Context()))
+	require.Eventually(func() bool { return existing.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+	expanded.Store(true)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, path, body)
+	require.Equal(status, rr.Code, rr.Body.String())
+	require.Eventually(func() bool { return added.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+	unblock()
+	require.Eventually(func() bool { return !syncer.Status().Running }, 10*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 2, existing.Load(), "only the original sync and the follow-up list the existing repository")
+	assert.EqualValues(t, 2, added.Load())
+}
+
 func TestHandleRefreshRepoPersistsExpandedReposBeforeAsyncSync(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	assert := assert.New(t)
@@ -2046,7 +2119,6 @@ func TestHandlePreviewReposFiltersAndMarksAlreadyConfigured(t *testing.T) {
 	pushedNewer := gh.Timestamp{Time: time.Date(2026, 4, 22, 10, 0, 0, 0, time.UTC)}
 	pushedOlder := gh.Timestamp{Time: time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC)}
 	privateRepo := true
-	publicRepo := false
 	regularRepo := false
 	forkRepo := true
 	mock := &serverfake.MockGH{
@@ -2065,10 +2137,10 @@ func TestHandlePreviewReposFiltersAndMarksAlreadyConfigured(t *testing.T) {
 					Name:        new("widget-api"),
 					Owner:       &gh.User{Login: new(owner)},
 					Description: new("api service"),
-					Private:     &publicRepo,
+					Private:     &privateRepo,
+					Visibility:  new("internal"),
 					Fork:        &forkRepo,
 					Archived:    new(false),
-					PushedAt:    &pushedNewer,
 				},
 				{
 					Name:     new("widget-archive"),
@@ -2123,6 +2195,7 @@ name = "widget-*"
 	assert.Equal("widget-api", resp.Repos[1].Name)
 	assert.False(resp.Repos[1].Private)
 	assert.True(resp.Repos[1].Fork)
+	assert.True(resp.Repos[1].NeverPushed)
 	assert.False(resp.Repos[1].AlreadyConfigured)
 	assert.NotContains(rr.Body.String(), "widget-archive")
 	assert.NotContains(rr.Body.String(), "other")
@@ -2400,8 +2473,7 @@ name = "Project"
 	assert.Equal("gitlab project", *resp.Repos[0].Description)
 	assert.True(resp.Repos[0].Private)
 	assert.True(resp.Repos[0].AlreadyConfigured)
-	require.NotNil(resp.Repos[0].PushedAt)
-	assert.Equal(updatedAt.Format(time.RFC3339), *resp.Repos[0].PushedAt)
+	assert.Nil(resp.Repos[0].PushedAt)
 	assert.NotContains(rr.Body.String(), "Project-Archived")
 	assert.NotContains(rr.Body.String(), "Other")
 }
@@ -2415,12 +2487,12 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"path_with_namespace":"group/other/team"}]`)
 		case "/api/v4/groups/group/team/projects":
 			fmt.Fprint(w, `[
-				{"id":2,"path_with_namespace":"group/team/alpha"},
-				{"id":3,"path_with_namespace":"group/team/beta"},
+				{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}},
+				{"id":3,"path_with_namespace":"group/team/beta","empty_repo":true},
 				{"id":4,"path_with_namespace":"group/team/sub/gamma"}
 			]`)
 		case "/api/v4/projects/group/team/alpha":
-			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha"}`)
+			fmt.Fprint(w, `{"id":2,"path_with_namespace":"group/team/alpha","forked_from_project":{"id":7}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -2451,6 +2523,8 @@ func TestHandlePreviewReposGitLabSubgroupPath(t *testing.T) {
 		var paths []string
 		for _, repo := range resp.JSON200.Repos {
 			paths = append(paths, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/alpha", repo.Fork, repo.RepoPath)
+			assert.Equal(t, repo.RepoPath == "group/team/beta", repo.NeverPushed, repo.RepoPath)
 		}
 		assert.ElementsMatch(t, tc.want, paths, "%s/%s", tc.owner, tc.pattern)
 	}
@@ -2574,8 +2648,6 @@ repo_path = "ForgeOrg/Widget"
 	assert.Equal("forgejo widget", *resp.Repos[0].Description)
 	assert.True(resp.Repos[0].Private)
 	assert.True(resp.Repos[0].AlreadyConfigured)
-	require.NotNil(resp.Repos[0].PushedAt)
-	assert.Equal(updatedAt.Format(time.RFC3339), *resp.Repos[0].PushedAt)
 	assert.NotContains(body, "Widget-Archived")
 	assert.NotContains(body, "Other")
 }

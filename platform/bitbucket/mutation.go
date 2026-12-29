@@ -43,7 +43,11 @@ func (c *Client) CreateMergeRequestComment(ctx context.Context, ref platform.Rep
 }
 
 func (c *Client) EditMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, id int64, body string) (platform.MergeRequestEvent, error) {
-	return c.writePullComment(ctx, ref, number, id, body, http.MethodPut, nil)
+	event, err := c.writePullComment(ctx, ref, number, id, body, http.MethodPut, nil)
+	// The response names only the immediate parent. Leave the thread unset so a
+	// nested reply keeps the root that sync stored.
+	event.ThreadID = ""
+	return event, err
 }
 
 func (c *Client) DeleteMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, id int64) error {
@@ -56,7 +60,18 @@ func (c *Client) ReplyToThread(ctx context.Context, ref platform.RepoRef, number
 	if err != nil || id <= 0 {
 		return platform.MergeRequestEvent{}, &platform.Error{Code: platform.ErrCodeInvalidArgument, Field: "thread_id"}
 	}
-	return c.writePullComment(ctx, ref, number, 0, body, http.MethodPost, &id)
+	event, err := c.writePullComment(ctx, ref, number, 0, body, http.MethodPost, &id)
+	if err != nil {
+		return platform.MergeRequestEvent{}, err
+	}
+	// Forge offers replies only on inline review threads, whose comments sync
+	// stores as review events without a numeric ID. Match that, or the next sync
+	// stores the reply a second time.
+	event.PlatformID = 0
+	event.EventType = "review_comment"
+	event.DedupeKey = "review_comment:" + event.PlatformExternalID
+	event.ThreadID = threadID
+	return event, nil
 }
 
 func (c *Client) writeIssueComment(ctx context.Context, ref platform.RepoRef, number int, id int64, body, method string) (platform.IssueEvent, error) {
@@ -146,7 +161,7 @@ func (c *Client) MergeMergeRequest(ctx context.Context, ref platform.RepoRef, nu
 	// Bitbucket can return 202 with a merge task. Do not report success or
 	// resubmit an uncertain write; the next sync will observe its outcome.
 	if row.State != "MERGED" {
-		return platform.MergeResult{}, &platform.Error{Code: platform.ErrCodeConflict, Provider: c.Platform(), Hint: "Bitbucket has not confirmed the merge. Refresh before retrying."}
+		return platform.MergeResult{}, &platform.Error{Code: platform.ErrCodeConflict, Provider: c.Platform(), Hint: "Refresh before retrying."}
 	}
 	return platform.MergeResult{Merged: true, SHA: row.MergeCommit.Hash}, nil
 }
@@ -197,7 +212,7 @@ func (c *Client) ApproveMergeRequest(ctx context.Context, ref platform.RepoRef, 
 		}
 	}
 	id := "approval:" + approval.User.UUID + ":" + approval.ParticipatedOn.Format(time.RFC3339Nano)
-	return platform.MergeRequestEvent{Repo: ref, MergeRequestNumber: number, PlatformExternalID: id, DedupeKey: id, EventType: "review", Author: approval.User.UUID, Summary: "approved", CreatedAt: approval.ParticipatedOn.UTC()}, nil
+	return platform.MergeRequestEvent{Repo: ref, MergeRequestNumber: number, PlatformExternalID: id, DedupeKey: id, EventType: "review", BitbucketNames: accountNames(approval.User), Author: approval.User.UUID, Summary: "approved", CreatedAt: approval.ParticipatedOn.UTC()}, nil
 }
 
 func (c *Client) RequestChanges(ctx context.Context, ref platform.RepoRef, number int, body, expectedSHA string) error {

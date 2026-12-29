@@ -17,7 +17,9 @@ func TestOpenAppliesConnectionPragmasToEveryPooledConnection(t *testing.T) {
 
 	assert := assert.New(t)
 	require := require.New(t)
-	d := openTestDB(t)
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(err)
+	t.Cleanup(func() { _ = d.Close() })
 	ctx := t.Context()
 
 	readPragmas := func(t *testing.T, conn *sql.Conn) map[string]int64 {

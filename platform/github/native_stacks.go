@@ -246,13 +246,17 @@ func ValidateNativeStack(stack NativeStack) error {
 	return nil
 }
 
-func NativeStackFingerprint(stack NativeStack) string {
+// NativeStackFingerprint returns a hash that changes when stack does.
+func NativeStackFingerprint(stack NativeStack) (string, error) {
 	canonical := stack
 	canonical.Members = slices.Clone(stack.Members)
 	slices.SortFunc(canonical.Members, func(a, b NativeStackMember) int {
 		return a.Position - b.Position
 	})
-	payload, _ := json.Marshal(canonical)
+	payload, err := json.Marshal(canonical)
+	if err != nil {
+		return "", fmt.Errorf("encode stack %d: %w", stack.Number, err)
+	}
 	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
 }

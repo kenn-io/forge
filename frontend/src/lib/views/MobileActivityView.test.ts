@@ -2,6 +2,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ActivityItem, ActivitySubject, WorkspaceActivitySubject } from "../api/types.js";
+import { createMockApiFetch } from "../../test/mockApiFetch.js";
 import MobileActivityView from "./MobileActivityViewRuntimeHarness.svelte";
 import { rememberMobileListPosition, takeMobileListPosition } from "../stores/mobile-list-return.js";
 
@@ -106,6 +107,7 @@ const setShowNotifications = vi.hoisted(() =>
 const markNotificationSeen = vi.hoisted(() => vi.fn(async (_item: ActivityItem) => undefined));
 const loadActivity = vi.hoisted(() => vi.fn(async () => undefined));
 const loadActivityAuthors = vi.hoisted(() => vi.fn());
+const activityAuthors = vi.hoisted(() => ({ value: ["Alice", "Bob"], names: {} as Record<string, string> }));
 const setFullEventProjectionRequired = vi.hoisted(() => vi.fn());
 const setActivityPageLimit = vi.hoisted(() => vi.fn());
 const loadOlderItems = vi.hoisted(() => vi.fn());
@@ -139,6 +141,8 @@ function stubIntersectionObserver(): Map<Element, IntersectionObserverCallback> 
 }
 
 const navigate = vi.hoisted(() => vi.fn());
+const setActivitySearchDraft = vi.hoisted(() => vi.fn());
+const setActivitySearch = vi.hoisted(() => vi.fn());
 const hasConfiguredRepos = vi.hoisted(() => ({ value: true }));
 
 vi.mock("../context.js", () => ({
@@ -153,7 +157,8 @@ vi.mock("../context.js", () => ({
       getActivitySearch: () => activitySearch.value,
       getActivityScopeKey: () => scrollScope.get("scope"),
       getActivityAuthor: () => selectedAuthor.value,
-      getActivityAuthors: () => ["Alice", "Bob"],
+      getActivityAuthors: () => activityAuthors.value,
+      authorLabel: (id: string) => activityAuthors.names[id] ?? id,
       loadActivityAuthors,
       isActivityAuthorsLoading: () => false,
       getActivityAuthorsError: () => null,
@@ -223,7 +228,8 @@ vi.mock("../context.js", () => ({
       isLoadingOlderItems: () => false,
       loadOlderItems,
       setActivityFilterTypes: vi.fn(),
-      setActivitySearch: vi.fn(),
+      setActivitySearchDraft,
+      setActivitySearch,
       setActivityAuthor,
       setTimeRange: vi.fn(),
       setEnabledEvents,
@@ -275,8 +281,21 @@ vi.mock("../context.js", () => ({
           ],
         },
       ],
+      getPinnedFilters: () => [],
+      isPinnedFiltersReady: () => true,
+      setPinnedFilters: vi.fn(),
       isSettingsLoaded: () => true,
       hasConfiguredRepos: () => hasConfiguredRepos.value,
+    },
+    pinnedFilters: {
+      getState: () => undefined,
+      setState: vi.fn(),
+      cycle: vi.fn(),
+      migrateQuery: vi.fn(),
+      removeQuery: vi.fn(),
+      getActiveQueries: () => [],
+      isSaving: () => false,
+      setSaving: vi.fn(),
     },
     sync: {
       subscribeSyncCompleteWithoutLiveUpdates: vi.fn(() => () => undefined),
@@ -291,6 +310,8 @@ vi.mock("../context.js", () => ({
 }));
 
 beforeEach(() => {
+  activityAuthors.value = ["Alice", "Bob"];
+  activityAuthors.names = {};
   hasConfiguredRepos.value = true;
   navigate.mockClear();
   scrollScope.set("scope", "initial");
@@ -364,6 +385,67 @@ describe("MobileActivityView with no cards", () => {
     render(MobileActivityView, { props: { onSelectItem } });
 
     expect(screen.getByText("No activity matches")).toBeTruthy();
+  });
+
+  it("persists drafts on input while debouncing fetch, and commits pending search on unmount", async () => {
+    activitySearch.value = "@acme";
+    setActivitySearchDraft.mockClear();
+    setActivitySearch.mockClear();
+    const view = render(MobileActivityView, { props: { onSelectItem } });
+    loadActivity.mockClear();
+
+    const search = screen.getByRole("searchbox", { name: "Search activity" });
+    await fireEvent.input(search, { target: { value: "External" } });
+    expect(setActivitySearchDraft).toHaveBeenCalledWith("External");
+    expect(setActivitySearch).not.toHaveBeenCalled();
+    expect(loadActivity).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(setActivitySearch).toHaveBeenCalledWith("External");
+    expect(loadActivity).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending debounced search when pinning the typed mobile activity search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      createMockApiFetch([
+        ({ method, url, bodyText }) => {
+          if (method !== "PUT" || url.pathname !== "/api/v1/settings") return undefined;
+          const body = JSON.parse(bodyText || "{}") as { pinned_filters?: unknown[] };
+          return Response.json({
+            pinned_filters: body.pinned_filters ?? [],
+            provider_settings_loaded: true,
+          });
+        },
+      ]).fetch,
+    );
+    activitySearch.value = "";
+    render(MobileActivityView, { props: { onSelectItem } });
+    setActivitySearch.mockClear();
+    loadActivity.mockClear();
+    vi.useFakeTimers();
+
+    try {
+      const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search activity" });
+      await fireEvent.input(search, { target: { value: "@acme" } });
+      expect(setActivitySearch).not.toHaveBeenCalled();
+
+      await fireEvent.click(screen.getByRole("button", { name: "Pin filter" }));
+      await fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(search.value).toBe("");
+      expect(setActivitySearch).toHaveBeenCalledWith(undefined);
+
+      setActivitySearch.mockClear();
+      loadActivity.mockClear();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(setActivitySearch).not.toHaveBeenCalled();
+      expect(loadActivity).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -725,6 +807,20 @@ describe("MobileActivityView branch activity", () => {
     await fireEvent.click(button);
 
     expect(setHideOrgName).toHaveBeenCalledWith(true);
+  });
+
+  it("tells apart two accounts sharing a name in the Author list", async () => {
+    const [first, second] = ["{1a2b3c4d-0000-4000-8000-000000000001}", "{9f8e7d6c-0000-4000-8000-000000000002}"];
+    activityAuthors.value = [first, second];
+    activityAuthors.names = { [first]: "Cat Ruiz", [second]: "Cat Ruiz" };
+    render(MobileActivityView, { props: { onSelectItem } });
+
+    await fireEvent.click(screen.getByRole("button", { name: /^Filter\b/ }));
+    await fireEvent.click(screen.getByRole("button", { name: /^Author/ }));
+    expect(screen.getByRole("button", { name: /^Cat Ruiz\s*1a2b3c4d$/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: /^Cat Ruiz\s*9f8e7d6c$/ }));
+
+    expect(setActivityAuthor).toHaveBeenCalledWith(second);
   });
 
   it("keeps author filtering in the collapsed filter panel and summarizes it without a chip row", async () => {

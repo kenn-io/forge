@@ -18,14 +18,102 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// indexSyncRepo performs the cheap index scan: list endpoints only,
-// upserting basic data without detail fetches. This runs every cycle.
-func (s *Syncer) indexSyncRepo(
-	ctx context.Context,
-	repo RepoRef,
-	repoID int64,
-	cloneFetchOK bool,
-) error {
+// publishInitialMRList saves new rows without waiting for author lookups or
+// Git. The regular index pass owns enrichment, retries, and failure reporting.
+func (s *Syncer) publishInitialMRList(ctx context.Context, repoID int64, mrs []platform.MergeRequest, requestedAt time.Time) {
+	rows := make([]*db.MergeRequest, 0, len(mrs))
+	for _, mr := range mrs {
+		row := platformdb.DBMergeRequest(repoID, mr)
+		row.MergeableStateObservedAt = &requestedAt
+		clearUnknownMergeableStateTime(row)
+		rows = append(rows, row)
+	}
+	inserted, err := s.db.InsertNewMergeRequests(ctx, rows)
+	if err == nil && inserted > 0 && s.onInitialMRList != nil {
+		s.onInitialMRList()
+	}
+}
+
+// fillListedTeams writes the pull list's team requests, which GraphQL omits.
+// It runs as soon as the list is read, and again with onlyUnset for rows the
+// bulk fetch created, so it never undoes a refresh that landed in between.
+func (s *Syncer) fillListedTeams(ctx context.Context, repoID int64, mrs []platform.MergeRequest, onlyUnset bool, failed *failScope, cause *error) {
+	for _, mr := range mrs {
+		if err := s.db.UpdateMergeRequestTeamsFromList(ctx, repoID, mr.Number, mr.RequestedTeams, mr.UpdatedAt, onlyUnset); err != nil {
+			*failed |= failMR
+			*cause = retainSyncFailureCause(*cause, err)
+			return
+		}
+	}
+}
+
+const issueFullReadInterval = 6 * time.Hour
+
+type githubIssueReader interface {
+	ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
+	LatestGitHubIssueUpdate(context.Context, platform.RepoRef) (time.Time, error)
+	ListGitHubIssuesSince(context.Context, platform.RepoRef, time.Time) ([]*gh.Issue, time.Time, error)
+}
+
+type githubIssueList struct {
+	open          []*gh.Issue
+	listedOpen    map[int]bool // Stored open numbers exempt from closure lookups; nil for a complete list.
+	since, newest time.Time
+	fullRead      *time.Time
+}
+
+func (s *Syncer) readGitHubIssues(ctx context.Context, reader githubIssueReader, ref platform.RepoRef, repoID int64) (githubIssueList, error) {
+	since, lastFull, err := s.db.RepoIssueSyncTimes(ctx, repoID)
+	if err != nil {
+		return githubIssueList{}, err
+	}
+	list := githubIssueList{since: since}
+	now := s.nowUTC()
+	if since.IsZero() || lastFull.IsZero() || now.Sub(lastFull) >= issueFullReadInterval {
+		// A full list may never fit the budget. Space out attempts without
+		// advancing the cursor so the next cycle can still pick up edits.
+		if !since.IsZero() {
+			if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, since, &now); err != nil {
+				return list, err
+			}
+		}
+		// Sample GitHub's clock first so edits during pagination replay next time.
+		list.newest, err = reader.LatestGitHubIssueUpdate(ctx, ref)
+		if err != nil {
+			return list, err
+		}
+		list.fullRead = &now
+		list.open, err = reader.ListOpenGitHubIssues(ctx, ref)
+		return list, err
+	}
+	rows, newest, err := reader.ListGitHubIssuesSince(ctx, ref, since)
+	if err != nil {
+		return list, err
+	}
+	list.newest = newest
+	storedOpen, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
+	if err != nil {
+		return list, err
+	}
+	list.listedOpen = make(map[int]bool, len(storedOpen))
+	for _, number := range storedOpen {
+		list.listedOpen[number] = true
+	}
+	for _, row := range rows {
+		if row.GetState() != "closed" {
+			list.open = append(list.open, row)
+		} else if list.listedOpen[row.GetNumber()] {
+			if err := s.saveClosedIssue(ctx, repoID, row); err != nil {
+				return list, err
+			}
+		}
+	}
+	return list, nil
+}
+
+// indexSyncRepoWithInitialList indexes open items and optionally publishes the first list before fetching details.
+func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, observation *repoObservation, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
+	repo, repoID := observation.resolved, observation.id
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
 	caps, err := s.clients.Capabilities(repoPlatform(repo), repoHost(repo))
@@ -156,9 +244,22 @@ func (s *Syncer) indexSyncRepo(
 			// already have indexed rows, keep the refresh incremental:
 			// the list phase updates timestamps and the detail drain
 			// conditionally fetches individual stale PRs.
+			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
 			graphQLDone := false
-			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
-				s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs)) {
+			fetcher := s.fetcherForContext(ctx, repo)
+			useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
+			// Decide bulk eligibility before publishing the first rows: they
+			// must not make a new repository look fully indexed.
+			if onList != nil {
+				cloneFetchOK, err = onList(openMRs, listRequestedAt)
+				if err != nil {
+					// Nothing read this list's details, so the next sync must
+					// not take the list as unchanged.
+					s.markRepoFailed(repo, failMR)
+					return err
+				}
+			}
+			if useBulk {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
 					stored, storedErr := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{RepoID: repoID, State: "open", ProviderState: true})
 					if storedErr != nil {
@@ -175,8 +276,8 @@ func (s *Syncer) indexSyncRepo(
 							listedOpen[mr.Number] = true
 						}
 					}
-					bulkRequestedAt := s.nowUTC()
 					priorRevisions, snapshotErr := s.db.SnapshotRevisions(ctx, repoID, db.ArchiveItemTypeMergeRequest)
+					bulkRequestedAt := s.nowUTC()
 					result, gqlErr := func() (*RepoBulkResult, error) {
 						if snapshotErr != nil {
 							return nil, snapshotErr
@@ -225,6 +326,7 @@ func (s *Syncer) indexSyncRepo(
 								partialCause = retainSyncFailureCause(partialCause, err)
 							}
 						}
+						s.fillListedTeams(detailCtx, repoID, openMRs, true, &failedScope, &partialCause)
 						for _, row := range unread {
 							s.queuePRCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}
@@ -256,10 +358,9 @@ func (s *Syncer) indexSyncRepo(
 		}
 	}
 	if preferNativeStacks && failedScope&failMR == 0 {
-		nativeResult := s.refreshGitHubNativeStackCache(
+		observation.nativeStacks = s.refreshGitHubNativeStackCache(
 			ctx, repo, repoID, nativeStackHints, prListUnchanged,
 		)
-		s.nativeStackResults.Store(repoFailKey(repo), nativeResult)
 	}
 	// The queue and merge rules reads do not depend on the pull list
 	// succeeding, so a partial pull failure still observes them. Both wait
@@ -273,7 +374,7 @@ func (s *Syncer) indexSyncRepo(
 	// Index issues — ETag-gated, with GraphQL when available.
 	// Same structure as PR sync: REST list first (ETag gate),
 	// then GraphQL if available, REST fallback if not.
-	issueListUnchanged := false
+	pollIssueComments := false
 	var issueProbe repositoryFeatureProbe
 	issueProbeDue := false
 	if caps.ReadIssues {
@@ -310,20 +411,12 @@ func (s *Syncer) indexSyncRepo(
 		issueProviderAttempted = true
 
 		var openIssues []platform.Issue
-		var ghIssues []*gh.Issue
-		_, useGitHubIssuePath := issueReader.(interface {
-			ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
-		})
+		var list githubIssueList
+		rawIssueReader, useGitHubIssuePath := issueReader.(githubIssueReader)
 		var issueListErr error
-		// Same essential-reserve treatment as the open-PR list.
 		issueListCtx := WithEssentialSyncBudget(ctx)
-		if rawIssueReader, ok := issueReader.(interface {
-			ListOpenGitHubIssues(context.Context, platform.RepoRef) ([]*gh.Issue, error)
-		}); ok && hasGitHubClient {
-			// Keep GitHub's ETag-gated bulk path so index sync retains the
-			// provider-only fields used by per-item detail refreshes. The raw
-			// reader performs the same contract checks before persistence.
-			ghIssues, issueListErr = rawIssueReader.ListOpenGitHubIssues(issueListCtx, platformRef)
+		if useGitHubIssuePath && hasGitHubClient {
+			list, issueListErr = s.readGitHubIssues(issueListCtx, rawIssueReader, platformRef, repoID)
 		} else {
 			openIssues, issueListErr = issueReader.ListOpenIssues(issueListCtx, platformRef)
 		}
@@ -331,9 +424,13 @@ func (s *Syncer) indexSyncRepo(
 		if issueListErr != nil {
 			if platformgithub.IsNotModified(issueListErr) {
 				// 304: open issue list unchanged, skip.
-				issueListUnchanged = true
+				pollIssueComments = true
 			} else if errors.Is(issueListErr, platform.ErrSyncBudgetExhausted) {
 				failedScope |= failIssues
+				if list.fullRead != nil && gitHubClient != nil {
+					// The newest-page validator cannot vouch for an open list we never read.
+					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
+				}
 				budgetRefusedScope |= failIssues
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			} else if s.recordRepositoryFeatureDisabled(
@@ -349,27 +446,38 @@ func (s *Syncer) indexSyncRepo(
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			}
 		} else {
+			var issueSyncErr error
 			graphQLIssuesDone := false
 			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
-				s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(ghIssues)) {
+				s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(list.open)) {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
-					listed := slices.Clone(openIssues)
-					for _, issue := range ghIssues {
-						listed = append(listed, platform.Issue{Number: issue.GetNumber(), PlatformExternalID: issue.GetNodeID(), UpdatedAt: issue.GetUpdatedAt().Time})
-					}
-					stored, storedErr := s.db.ListIssues(ctx, db.ListIssuesOpts{AllowedRepoIDs: []int64{repoID}, State: "open"})
-					if storedErr != nil {
-						slog.Warn("list existing issues before GraphQL bulk fetch failed",
-							"repo", repo.Owner+"/"+repo.Name,
-							"err", storedErr,
-						)
-					}
-					ids, unread, full := bulkIssueRefreshTargets(listed, stored, forceIssues || storedErr != nil, s.nowUTC())
-					var listedOpen map[int]bool
-					if !full {
-						listedOpen = make(map[int]bool, len(listed))
-						for _, issue := range listed {
-							listedOpen[issue.Number] = true
+					var ids []string
+					var unread []db.Issue
+					var full bool
+					listedOpen := list.listedOpen
+					if listedOpen != nil {
+						// Same-second edits may have identical updated_at values.
+						for _, issue := range list.open {
+							ids = append(ids, issue.GetNodeID())
+						}
+					} else {
+						listed := slices.Clone(openIssues)
+						for _, issue := range list.open {
+							listed = append(listed, platform.Issue{Number: issue.GetNumber(), PlatformExternalID: issue.GetNodeID(), UpdatedAt: issue.GetUpdatedAt().Time})
+						}
+						stored, storedErr := s.db.ListIssues(ctx, db.ListIssuesOpts{AllowedRepoIDs: []int64{repoID}, State: "open"})
+						if storedErr != nil {
+							slog.Warn("list existing issues before GraphQL bulk fetch failed",
+								"repo", repo.Owner+"/"+repo.Name,
+								"err", storedErr,
+							)
+						}
+						ids, unread, full = bulkIssueRefreshTargets(listed, stored, forceIssues || storedErr != nil, s.nowUTC())
+						if !full {
+							listedOpen = make(map[int]bool, len(listed))
+							for _, issue := range listed {
+								listedOpen[issue.Number] = true
+							}
 						}
 					}
 					priorRevisions, snapshotErr := s.db.SnapshotRevisions(ctx, repoID, db.ArchiveItemTypeIssue)
@@ -397,21 +505,9 @@ func (s *Syncer) indexSyncRepo(
 							)
 						}
 					} else {
-						if err := s.doSyncRepoGraphQLIssues(
+						issueSyncErr = s.doSyncRepoGraphQLIssues(
 							detailCtx, repo, repoID, priorRevisions, issueResult, listedOpen,
-						); err != nil {
-							if s.recordRepositoryFeatureDisabled(
-								repo, platform.RepositoryFeatureIssues, err,
-							) {
-								disabledScope |= failIssues
-								failedScope |= partialSyncFailureScope(err) & failIssues
-							} else {
-								failedScope |= failIssues
-							}
-							if failedScope&failIssues != 0 {
-								partialCause = retainSyncFailureCause(partialCause, err)
-							}
-						}
+						)
 						for _, row := range unread {
 							s.queueIssueCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}
@@ -422,43 +518,37 @@ func (s *Syncer) indexSyncRepo(
 
 			if !graphQLIssuesDone {
 				if useGitHubIssuePath && hasGitHubClient {
-					if err := s.syncIssuesFromList(
-						detailCtx, gitHubClient, repo, repoID, ghIssues, forceIssues,
-					); err != nil {
-						if s.recordRepositoryFeatureDisabled(
-							repo, platform.RepositoryFeatureIssues, err,
-						) {
-							disabledScope |= failIssues
-							failedScope |= partialSyncFailureScope(err) & failIssues
-						} else {
-							logSyncFailure(ctx, slog.LevelError, "REST issue sync failed", err,
-								"repo", repo.Owner+"/"+repo.Name,
-							)
-							failedScope |= failIssues
-						}
-						if failedScope&failIssues != 0 {
-							partialCause = retainSyncFailureCause(partialCause, err)
-						}
-					}
+					issueSyncErr = s.syncIssuesFromList(
+						detailCtx, gitHubClient, repo, repoID, list.open, list.listedOpen, forceIssues,
+					)
 				} else {
-					if err := s.syncPlatformIssuesFromList(
+					issueSyncErr = s.syncPlatformIssuesFromList(
 						detailCtx, issueReader, repo, repoID, openIssues, forceIssues,
-					); err != nil {
-						if s.recordRepositoryFeatureDisabled(
-							repo, platform.RepositoryFeatureIssues, err,
-						) {
-							disabledScope |= failIssues
-							failedScope |= partialSyncFailureScope(err) & failIssues
-						} else {
-							logSyncFailure(ctx, slog.LevelError, "issue sync failed", err,
-								"repo", repo.Owner+"/"+repo.Name,
-							)
-							failedScope |= failIssues
-						}
-						if failedScope&failIssues != 0 {
-							partialCause = retainSyncFailureCause(partialCause, err)
-						}
+					)
+				}
+			}
+			if issueSyncErr != nil {
+				if s.recordRepositoryFeatureDisabled(repo, platform.RepositoryFeatureIssues, issueSyncErr) {
+					disabledScope |= failIssues
+					failedScope |= partialSyncFailureScope(issueSyncErr) & failIssues
+				} else {
+					if !graphQLIssuesDone {
+						logSyncFailure(ctx, slog.LevelError, "issue sync failed", issueSyncErr, "repo", repo.Owner+"/"+repo.Name)
 					}
+					failedScope |= failIssues
+				}
+				if failedScope&failIssues != 0 {
+					partialCause = retainSyncFailureCause(partialCause, issueSyncErr)
+				}
+			}
+			pollIssueComments = list.listedOpen != nil
+			advanced := !list.newest.IsZero() && !list.newest.Equal(list.since)
+			if advanced && disabledScope&failIssues == 0 && (issueSyncErr == nil || list.fullRead != nil && onlyCommentsFailed(issueSyncErr)) {
+				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
+					failedScope |= failIssues
+					partialCause = retainSyncFailureCause(partialCause, err)
+				} else if !list.since.IsZero() && gitHubClient != nil {
+					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
 				}
 			}
 		}
@@ -488,7 +578,7 @@ func (s *Syncer) indexSyncRepo(
 		failedScope&failMR == 0 && disabledScope&failMR == 0 {
 		s.queueRepoPRComments(ctx, repo)
 	}
-	if caps.ReadIssues && issueListUnchanged &&
+	if caps.ReadIssues && pollIssueComments &&
 		failedScope&failIssues == 0 && disabledScope&failIssues == 0 {
 		s.queueRepoIssueComments(ctx, repo)
 	}
@@ -496,7 +586,7 @@ func (s *Syncer) indexSyncRepo(
 	if failedScope != 0 || partialCause != nil {
 		// Surface the partially-failed cycle to the caller so repo
 		// sync health (last_sync_error, sync status) records it;
-		// without this, per-item failures such as a transferred or
+		// without this, per-item failures such as an
 		// inaccessible item look like a clean sync from the API. The
 		// typed partial error lets consumers that depend only on an
 		// unaffected scope proceed.
@@ -588,7 +678,7 @@ func (s *Syncer) shouldUseBulkGraphQLForMRs(
 	repoID int64,
 	listCount int,
 ) bool {
-	localOpenCount, err := s.db.CountOpenMergeRequestsForRepo(ctx, repoID)
+	localOpenCount, err := s.db.CountIndexedOpenMergeRequestsForRepo(ctx, repoID)
 	if err != nil {
 		slog.Warn("count existing merge requests before GraphQL bulk fetch failed",
 			"repo", repo.Owner+"/"+repo.Name,
@@ -645,6 +735,7 @@ func (s *Syncer) indexUpsertMergeRequest(
 	cloneFetchOK bool,
 ) error {
 	normalized := platformdb.DBMergeRequest(repoID, mr)
+	normalized.SkipUnchanged = mr.MergeableState == ""
 	normalized.MergeableStateObservedAt = &requestedAt
 
 	if err := s.db.RecordLiveMergeRequestPresence(ctx, normalized); err != nil {
@@ -870,7 +961,7 @@ func (s *Syncer) indexUpsertMR(
 	if err != nil {
 		return fmt.Errorf("normalize MR #%d: %w", ghPR.GetNumber(), err)
 	}
-	normalized.MergeableStateObservedAt = &requestedAt
+	normalized.MergeableStateObservedAt, normalized.SkipUnchanged = &requestedAt, true
 
 	existing, err := s.db.GetMergeRequestByRepoIDAndNumber(
 		ctx, repoID, ghPR.GetNumber(),

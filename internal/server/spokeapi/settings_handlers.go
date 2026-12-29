@@ -18,6 +18,7 @@ type SettingsResponse struct {
 	AirplaneMode  bool                            `json:"airplane_mode"`
 	Repos         []ghclient.ConfiguredRepoStatus `json:"repos" nullable:"false"`
 	RepoPresets   []config.RepoPreset             `json:"repo_presets" nullable:"false"`
+	PinnedFilters []config.PinnedFilter           `json:"pinned_filters" nullable:"false"`
 	Activity      config.Activity                 `json:"activity"`
 	Detail        config.Detail                   `json:"detail"`
 	Sync          SyncSettingsResponse            `json:"sync"`
@@ -36,9 +37,6 @@ type SettingsResponse struct {
 	MCP           McpSettingsResponse             `json:"mcp"`
 	Mobile        MobileConnectionResponse        `json:"mobile"`
 	Roborev       RoborevSettingsResponse         `json:"roborev"`
-	// SearchByMeaningRestartRequired is true after a search by meaning change
-	// until Forge restarts.
-	SearchByMeaningRestartRequired bool `json:"search_by_meaning_restart_required,omitempty" doc:"Whether a search by meaning change waits for a restart."`
 	// ProviderSettingsLoaded is false on a spoke whose response lacks the hub's
 	// settings; its hub-owned fields then hold spoke-local values.
 	ProviderSettingsLoaded bool `json:"provider_settings_loaded" doc:"Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are."`
@@ -49,13 +47,13 @@ type WorkspaceSettingsResponse struct {
 	IssueBranchStyle string `json:"issue_branch_style" enum:"slug,bare"`
 }
 
-// SyncSettingsResponse reports the effective hourly sync ceiling. The schema
-// bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
+// SyncSettingsResponse reports the configured hourly sync ceiling, or none while
+// each provider uses its default. The schema bounds mirror config.MinSyncBudgetPerHour and config.MaxSyncBudgetPerHour so
 // the UI can reject an out-of-range value before sending it.
 type SyncSettingsResponse struct {
 	Interval        string `json:"interval"`
 	RestartRequired bool   `json:"restart_required"`
-	BudgetPerHour   int    `json:"budget_per_hour" minimum:"50" maximum:"15000"`
+	BudgetPerHour   int    `json:"budget_per_hour,omitzero" minimum:"50" maximum:"15000"`
 }
 
 type NotificationsSettingsResponse struct {
@@ -127,6 +125,7 @@ type RoborevSettingsResponse struct {
 
 type UpdateSettingsRequest struct {
 	AirplaneMode  *bool                            `json:"airplane_mode,omitempty"`
+	PinnedFilters *[]config.PinnedFilter           `json:"pinned_filters,omitzero"`
 	Activity      *config.Activity                 `json:"activity,omitempty"`
 	Detail        *config.Detail                   `json:"detail,omitempty"`
 	Notifications *NotificationsSettingsUpdate     `json:"notifications,omitempty"`
@@ -162,6 +161,10 @@ type WorkspaceSettingsUpdate struct {
 
 type NotificationsSettingsUpdate struct {
 	Mode *string `json:"mode,omitempty" enum:"on,slower,off"`
+}
+
+type PinnedFiltersSettingsUpdate struct {
+	Items []config.PinnedFilter `json:"items" nullable:"false"`
 }
 
 type SyncSettingsUpdate struct {
@@ -237,6 +240,7 @@ func (s *SettingsResponse) ApplyProviderSettings(provider SettingsResponse) {
 		}
 	}
 	s.RepoPresets = provider.RepoPresets
+	s.PinnedFilters = provider.PinnedFilters
 	s.Activity = provider.Activity
 	s.Detail = provider.Detail
 	s.Sync = provider.Sync

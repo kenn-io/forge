@@ -356,8 +356,9 @@ type WorkspaceActivitySubjectResponse struct {
 }
 
 type ActivityAuthorsResponse struct {
-	Authors                        []string `json:"authors"`
-	UseWorkspaceActivityForRecency bool     `json:"use_workspace_activity_for_recency"`
+	DisplayNames                   map[string]string `json:"display_names,omitempty"`
+	Authors                        []string          `json:"authors"`
+	UseWorkspaceActivityForRecency bool              `json:"use_workspace_activity_for_recency"`
 }
 
 type ActivityItemResponse struct {

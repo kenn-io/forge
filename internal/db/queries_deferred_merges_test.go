@@ -49,6 +49,18 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(1, count)
 
+	require.NoError(d.FailDeferredMerge(ctx, repoID, 42, first.ID, "approval required"))
+	require.NoError(d.DeleteDeferredMerge(ctx, repoID, 42, first.ID))
+	failure, err := d.GetDeferredMergeFailure(ctx, repoID, 42)
+	require.NoError(err)
+	assert.Equal(&DeferredMergeFailure{HeadSHA: first.HeadSHA, Message: "approval required"}, failure)
+	listed, err = d.ListDeferredMerges(ctx)
+	require.NoError(err)
+	assert.Empty(listed)
+	count, err = d.CountDeferredMerges(ctx)
+	require.NoError(err)
+	assert.Zero(count)
+
 	// Replacing the same PR updates the token and payload.
 	second := first
 	second.ID = "token-2"
@@ -56,6 +68,11 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	second.QueuedAt = queuedAt.Add(time.Minute)
 	second.ExpiresAt = second.QueuedAt.Add(24 * time.Hour)
 	require.NoError(d.SaveDeferredMerge(ctx, second))
+
+	require.NoError(d.FailDeferredMerge(ctx, repoID, 42, first.ID, "late failure"))
+	failure, err = d.GetDeferredMergeFailure(ctx, repoID, 42)
+	require.NoError(err)
+	assert.Nil(failure)
 
 	// A stale worker's compare-and-delete must not delete the newer token.
 	require.NoError(d.DeleteDeferredMerge(ctx, repoID, 42, "token-1"))
@@ -79,6 +96,20 @@ func TestDeferredMergePersistenceAndCompareDelete(t *testing.T) {
 	count, err = d.CountDeferredMerges(ctx)
 	require.NoError(err)
 	assert.Zero(count)
+
+	// Downgrading must not turn a failed merge back into a pending request.
+	require.NoError(d.SaveDeferredMerge(ctx, first))
+	require.NoError(d.FailDeferredMerge(ctx, repoID, first.Number, first.ID, "approval required"))
+	second.Number = 43
+	require.NoError(d.SaveDeferredMerge(ctx, second))
+
+	down, err := migrationFiles.ReadFile("migrations/000119_deferred_merge_failure.down.sql")
+	require.NoError(err)
+	_, err = d.rwExecContext(ctx, string(down))
+	require.NoError(err)
+	var ids string
+	require.NoError(d.roQueryRowContext(ctx, "SELECT group_concat(id) FROM forge_deferred_merges").Scan(&ids))
+	require.Equal(second.ID, ids)
 }
 
 func TestAutoMergeEnabledByPersistence(t *testing.T) {

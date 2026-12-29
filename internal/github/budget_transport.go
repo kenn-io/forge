@@ -23,7 +23,7 @@ type (
 	repoResponseTimeoutKey               struct{}
 )
 
-var backgroundResponseTimeout = 2 * time.Minute
+const backgroundResponseTimeout = 2 * time.Minute
 
 func withBackgroundResponseTimeout(ctx context.Context) context.Context {
 	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)
@@ -163,29 +163,30 @@ func reconcileArchiveProviderAttempt(
 	reservation archiveProviderAttemptReservation,
 	registry *QuotaRegistry,
 	header http.Header,
+	isolated bool,
 ) {
 	if reservation.allowance == nil {
 		return
 	}
 	actualCost := reservation.cost
 	if observed, ok := rateFromQuotaHeaders(header); ok {
-		// A response from the window the attempt was reserved against shows
-		// what the attempt cost. One from any other window does not: that
-		// window's spend belongs to every request it has served. Either way
-		// the provider has counted the attempt in the window that answered,
-		// and the registry has seen that count, so the reservation is done.
+		// Any response with valid quota headers means the provider answered
+		// this attempt, including same-window responses whose Remaining is
+		// higher than before.Remaining due to out-of-order delivery or counter
+		// lag under concurrent traffic. Keeping the reservation would leak it
+		// until the window resets.
+		registry.releaseArchiveReservation(reservation.quota)
 		sameWindow := compareQuotaWindow(
 			observed.Reset.UTC(), reservation.before.ResetAt,
 		) == 0
-		if !sameWindow || observed.Remaining <= reservation.before.Remaining {
-			registry.releaseArchiveReservation(reservation.quota)
-		}
-		if sameWindow && observed.Remaining < reservation.before.Remaining {
+		if isolated && sameWindow && observed.Remaining < reservation.before.Remaining {
 			actualCost = max(
 				actualCost,
 				reservation.before.Remaining-observed.Remaining,
 			)
 		}
+	} else {
+		registry.moveArchiveReservationToUnconfirmed(reservation.quota)
 	}
 	if actualCost > reservation.cost {
 		reservation.allowance.debit(actualCost - reservation.cost)

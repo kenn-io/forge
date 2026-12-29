@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
+	"go.kenn.io/forge/internal/cistate"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/telemetry"
 
@@ -32,11 +32,11 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, nil
 	}
 	if repoPlatform(repo) == platform.KindGitHub {
-		baseBranch, err := s.storedCIRulesBranch(ctx, repoID, number)
+		stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get MR #%d: %w", number, err)
 		}
-		result, err := s.fetchGitHubCIStatus(ctx, repo, number, baseBranch, headSHA)
+		result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -46,11 +46,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		if !result.Updated {
 			return nil, nil
 		}
-		return nil, s.db.UpdateMRCIStatusForHead(
-			ctx, repoID, number, headSHA,
-			result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-			&result.RequestedAt,
-		)
+		return nil, s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, stored, s.applyCI(result.read()))
 	}
 
 	ciReader, err := s.ciReaderFor(repo)
@@ -61,7 +57,7 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		return nil, fmt.Errorf("resolve CI reader for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	requestedAt := s.nowUTC()
-	checks, err := ciReader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
+	checks, err := listMergeRequestCIChecks(ctx, ciReader, repo, number, headSHA)
 	if err != nil {
 		if errors.Is(err, platform.ErrUnsupportedCapability) {
 			return nil, nil
@@ -76,16 +72,26 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 	if dbChecks == nil {
 		dbChecks = []db.CICheck{}
 	}
-	ciJSON, _ := json.Marshal(dbChecks)
-	ciStatus := deriveCIStatusFromChecks(dbChecks)
-	if err := s.db.UpdateMRCIStatusForHead(
-		ctx, repoID, number, headSHA,
-		ciStatus, string(ciJSON), ciHasPending(string(ciJSON)),
-		&requestedAt,
-	); err != nil {
+	ciJSON, err := json.Marshal(dbChecks)
+	if err != nil {
+		return nil, fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+	}
+	read := cistate.Read{Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: requestedAt, Full: true}
+	if err := s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, nil, s.applyCI(read)); err != nil {
 		return nil, fmt.Errorf("update CI status for MR #%d: %w", number, err)
 	}
 	return nil, nil
+}
+
+// listMergeRequestCIChecks asks for the merge request's own CI where the
+// provider can report it, and for the head commit's CI otherwise.
+func listMergeRequestCIChecks(
+	ctx context.Context, reader platform.CIReader, repo RepoRef, number int, headSHA string,
+) ([]platform.CICheck, error) {
+	if mrReader, ok := reader.(platform.MergeRequestCIReader); ok {
+		return mrReader.ListMergeRequestCIChecks(ctx, platformRepoRef(repo), number, headSHA)
+	}
+	return reader.ListCIChecks(ctx, platformRepoRef(repo), headSHA)
 }
 
 // RefreshMRCIStatusForRepository refreshes CI only while repo still owns its
@@ -113,48 +119,71 @@ func (s *Syncer) refreshCIStatus(
 	number int,
 	headSHA string,
 ) error {
-	baseBranch, err := s.storedCIRulesBranch(ctx, repoID, number)
+	stored, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
 	if err != nil {
-		return err
+		return fmt.Errorf("get MR #%d: %w", number, err)
 	}
-	result, err := s.fetchGitHubCIStatus(ctx, repo, number, baseBranch, headSHA)
+	result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
 	if err != nil {
 		return err
 	}
 	if !result.Updated {
 		return nil
 	}
-	return s.db.UpdateMRCIStatusForHead(
-		ctx, repoID, number, headSHA,
-		result.Status, result.ChecksJSON, ciHasPending(result.ChecksJSON),
-		&result.RequestedAt,
-	)
+	return s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, stored, s.applyCI(result.read()))
 }
 
-// refreshCIStatusSnapshot is the detail-sync variant of refreshCIStatus. It
-// rejects the write when another parent snapshot won while CI was in flight.
+// refreshCIStatusSnapshot is the detail-sync variant of refreshCIStatus for mr,
+// the parent stored at expectedRevision. It reports false, so the detail stays
+// due, when another parent snapshot won while CI was in flight or when the read
+// failed while the base branch's rules are outstanding.
 func (s *Syncer) refreshCIStatusSnapshot(
 	ctx context.Context,
 	repo RepoRef,
 	mrID int64,
 	expectedRevision int64,
-	number int,
-	baseBranch, headSHA string,
+	mr *db.MergeRequest,
 ) (bool, error) {
-	result, err := s.fetchGitHubCIStatus(ctx, repo, number, baseBranch, headSHA)
+	result, err := s.fetchGitHubCIStatus(ctx, repo, mr.Number, ciRulesBranch(mr), mr.PlatformHeadSHA)
 	if err != nil {
 		return false, err
 	}
+	settle := s.applyCI(result.read())
 	if !result.Updated {
-		return true, nil
+		if !cistate.RulesUnread(mr) {
+			return true, nil
+		}
+		if !result.Refused {
+			return false, nil
+		}
+		// This credential may not read the checks, so stop waiting for the rules.
+		// The observation time ends the wait even if the stored checks are pending.
+		settle = func(stored db.CIState) (db.CIState, error) {
+			if stored.ObservedAt == nil {
+				stored.Status, stored.ObservedAt = cistate.StatusOf(stored.ChecksJSON), &result.RequestedAt
+			}
+			return stored, nil
+		}
 	}
-	applied, err := s.db.UpdateMergeRequestCISnapshot(
-		ctx, mrID, expectedRevision, result.Status, result.ChecksJSON,
-		&result.RequestedAt,
-	)
+	_, applied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, expectedRevision, settle)
 	if errors.Is(err, db.ErrRepositoryIdentityChanged) {
 		return false, nil
 	}
+	return applied, err
+}
+
+// applyCI stores read unless the stored CI is newer (see cistate.Apply).
+func (s *Syncer) applyCI(read cistate.Read) db.SettleCI {
+	return func(stored db.CIState) (db.CIState, error) { return cistate.Apply(stored, read, s.nowUTC()) }
+}
+
+// refreshCIHadPending makes the pending flag follow the stored checks. The upsert
+// keeps the flag across heads, but a new head has none of the old one's checks.
+func (s *Syncer) refreshCIHadPending(ctx context.Context, mrID, revision int64) (bool, error) {
+	_, applied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, revision, func(stored db.CIState) (db.CIState, error) {
+		stored.HadPending = cistate.HasPending(stored.ChecksJSON)
+		return stored, nil
+	})
 	return applied, err
 }
 
@@ -169,8 +198,14 @@ type ciStatusFetchResult struct {
 	ChecksJSON string
 	Updated    bool
 	Warning    string
+	// Refused reports that the credential may not read the commit's checks.
+	Refused bool
 	// RequestedAt is when the check-runs request was sent.
 	RequestedAt time.Time
+}
+
+func (r ciStatusFetchResult) read() cistate.Read {
+	return cistate.Read{Status: r.Status, ChecksJSON: r.ChecksJSON, At: r.RequestedAt, Full: true}
 }
 
 // ciRulesBranch is the branch whose rules a CI read applies. Only an open PR
@@ -180,14 +215,6 @@ func ciRulesBranch(mr *db.MergeRequest) string {
 		return ""
 	}
 	return mr.BaseBranch
-}
-
-func (s *Syncer) storedCIRulesBranch(ctx context.Context, repoID int64, number int) (string, error) {
-	mr, err := s.db.GetMergeRequestByRepoIDAndNumber(ctx, repoID, number)
-	if err != nil {
-		return "", fmt.Errorf("get MR #%d: %w", number, err)
-	}
-	return ciRulesBranch(mr), nil
 }
 
 func (s *Syncer) fetchGitHubCIStatus(
@@ -214,7 +241,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 			"repo", repo.Owner+"/"+repo.Name,
 			"number", number,
 		)
-		return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
+		return ciStatusFetchResult{Warning: ciRefreshWarning, Refused: platformgithub.IsAccessRefusal(err), RequestedAt: requestedAt}, nil
 	}
 
 	combined, err := client.GetCombinedStatus(ctx, repo.Owner, repo.Name, headSHA)
@@ -224,7 +251,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 			"repo", repo.Owner+"/"+repo.Name,
 			"number", number,
 		)
-		return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
+		return ciStatusFetchResult{Warning: ciRefreshWarning, Refused: platformgithub.IsAccessRefusal(err), RequestedAt: requestedAt}, nil
 	}
 
 	var required platformgithub.RequiredChecks
@@ -257,7 +284,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 	s.observeSync(ctx, repo, telemetry.SyncSourceChecks, nil)
 	checkRuns = platformgithub.WithoutReplacedRuns(checkRuns, workflowRuns)
 	checks := platformgithub.WithBlockingChecks(
-		platformgithub.NormalizeCIChecks(platform.RepoRef{}, checkRuns, combined),
+		platformgithub.NormalizeCIChecks(platform.RepoRef{}, checkRuns, combined, workflowRuns),
 		checkRuns, required, workflowRuns,
 	)
 	checksJSON := ""
@@ -274,61 +301,6 @@ func (s *Syncer) fetchGitHubCIStatus(
 		Updated:     true,
 		RequestedAt: requestedAt,
 	}, nil
-}
-
-// carryBlockingChecks keeps what only the REST read knows across a GraphQL
-// rollup write for the same head: the rollup has no entry for a check that
-// never reported or a run that created no check, and no required flag. A
-// rollup entry of the same name replaces a never-reported placeholder. A failed
-// run stays until a REST read clears it, because a job's name says nothing
-// about which workflow it belongs to.
-func carryBlockingChecks(storedJSON string, rollup []db.CICheck) ([]db.CICheck, error) {
-	if storedJSON == "" {
-		return rollup, nil
-	}
-	var stored []db.CICheck
-	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {
-		return nil, fmt.Errorf("decode stored CI checks: %w", err)
-	}
-	required := make(map[string]bool, len(stored))
-	for _, check := range stored {
-		if check.Origin != platform.CICheckOriginWorkflowRun {
-			required[check.Name] = check.Required
-		}
-	}
-	reported := make(map[string]bool, len(rollup))
-	for i := range rollup {
-		reported[rollup[i].Name] = true
-		rollup[i].Required = required[rollup[i].Name]
-	}
-	for _, check := range stored {
-		switch check.Origin {
-		case platform.CICheckOriginWorkflowRun:
-			rollup = append(rollup, check)
-		case platform.CICheckOriginRequiredRule:
-			if !reported[check.Name] {
-				rollup = append(rollup, check)
-			}
-		}
-	}
-	slices.SortStableFunc(rollup, db.CICheck.Compare)
-	return rollup, nil
-}
-
-// ciHasWorkflowRunEntry reports a stored failed run that created no check. A
-// rerun on the same head changes neither the parent nor the pending state, so
-// only a CI read can clear the entry.
-func ciHasWorkflowRunEntry(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	return slices.ContainsFunc(checks, func(check db.CICheck) bool {
-		return check.Origin == platform.CICheckOriginWorkflowRun
-	})
 }
 
 // refreshWorkflowApproval fetches action_required workflow runs at the
@@ -413,41 +385,6 @@ func (s *Syncer) refreshWorkflowApproval(
 		)
 	}
 	return true, 1
-}
-
-// ciHasPending parses the CI checks JSON and returns true if any
-// check has a status other than "completed".
-func ciHasPending(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	for _, c := range checks {
-		if c.Status != "completed" {
-			return true
-		}
-	}
-	return false
-}
-
-// ciHasReportedPending is ciHasPending without the entries Forge adds for
-// required checks that have reported nothing: only a check that is queued
-// or running can still finish without the pull request changing.
-func ciHasReportedPending(ciChecksJSON string) bool {
-	if ciChecksJSON == "" {
-		return false
-	}
-	var checks []db.CICheck
-	if err := json.Unmarshal([]byte(ciChecksJSON), &checks); err != nil {
-		return false
-	}
-	return slices.ContainsFunc(checks, func(check db.CICheck) bool {
-		return check.Status != "completed" &&
-			check.Origin != platform.CICheckOriginRequiredRule
-	})
 }
 
 func (s *Syncer) canSpendWorkflowApprovalRefresh(repo RepoRef) bool {

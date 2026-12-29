@@ -5,6 +5,7 @@
   import { triChoice } from "../shared/list-filter-menus.js";
   import type { TriFilter } from "../../utils/tri-filter.js";
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
+  import PinnedFilterStrip from "../shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import {
@@ -38,7 +39,7 @@
   } from "../../stores/new-workspace.svelte.js";
   import { onDestroy, onMount, tick } from "svelte";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
-  import { Effect, Result, Stream } from "effect";
+  import { Effect, Result } from "effect";
   import { navigate } from "../../stores/router.svelte.ts";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
@@ -57,6 +58,7 @@
   import type { QuickAction } from "../../api/types.js";
   import { runQuickActionOnWorkspaces } from "../../stores/bulk-quick-action.js";
   import {
+    quickActionDetail,
     quickActionDisabledReason,
     quickActionKey,
     quickActionTarget,
@@ -69,11 +71,7 @@
   import PullStatusTokens from "../shared/PullStatusTokens.svelte";
   import SidebarTitlePopover from "../sidebar/SidebarTitlePopover.svelte";
   import type { WorkspaceItemIdentity } from "../../workspace-inline.js";
-  import {
-    createRepoLabelFormatter,
-    repoIdentityKey,
-    type RepoLabelIdentity,
-  } from "../../utils/repo-label.js";
+  import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import ProviderIcon from "../provider/ProviderIcon.svelte";
   import ConfirmDialog from "../shared/ConfirmDialog.svelte";
   import WorkspaceDeleteDialog from "./WorkspaceDeleteDialog.svelte";
@@ -100,17 +98,19 @@
   import {
     WorkspaceListWorkflow,
     makeWorkspaceRefreshHub,
+    publishWorkspaceListSnapshot,
     removeWorkspaceListEntry,
     workspaceListLifecycle,
     type WorkspaceListSnapshot,
   } from "./workspace-list-workflow.js";
-  import { workspaceEventStream } from "./workspace-event-stream.js";
+  import { workspaceListEventStream } from "./workspace-event-stream.js";
   import {
     decodeWorkspaceList,
     retainDegradedHostWorkspaces,
     type WorkspaceListItem,
   } from "./workspace-list-schema.js";
   import { parseRepoFilterValue } from "../../stores/filter.svelte.js";
+  import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import {
     isEmptySearchQuery,
     matchesSearchQuery,
@@ -128,6 +128,7 @@
   import { workspaceItemAccent, workspaceItemState, type WorkspaceItemState } from "./workspace-item-state.js";
   import { workspaceHoverDetails } from "./workspace-hover-details.js";
   import { workspacePullStatus } from "./workspace-pull-status.js";
+  import { workspaceGroupKey, workspaceRepoIdentity } from "./workspace-repository.js";
   import { isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
 
   type Workspace = WorkspaceListItem;
@@ -189,7 +190,7 @@
   }: Props = $props();
 
   const runtime = getAppRuntime();
-  const { events: eventsStore, detail, settings } = getStores();
+  const { events: eventsStore, detail, settings, pinnedFilters } = getStores();
   const launchTargets = $derived(settings.getLaunchTargets());
   const quickActions = $derived(sortQuickActionsByLabel(settings.getQuickActions(), launchTargets));
 
@@ -216,7 +217,7 @@
   let fleetError = $state<string | null>(null);
   let fleetPeerErrors = $state.raw<Record<string, string>>({});
   let collapsedGroups = $state<string[]>([]);
-  let searchQuery = $state("");
+  let searchQuery = $state(readSearchFilter("workspaces") ?? "");
   let author = $state("");
   let closedPullRequestsOnly = $state(false);
   // Required keeps workspaces started from a provider issue or Kata task;
@@ -246,6 +247,8 @@
   let selectionAnchorKey = $state<string | null>(null);
   let deleteConfirmWorkspace = $state<Workspace | null>(null);
   let deleteConfirmForce = $state(false);
+  // Why the last delete was refused, which the force prompt repeats.
+  let deleteConfirmDetail = $state<string | null | undefined>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
   let stopSessionsConfirm = $state.raw<Workspace[] | null>(null);
   let quickActionConfirm = $state.raw<{ action: QuickAction; targets: Workspace[] } | null>(null);
@@ -289,7 +292,10 @@
   const pinnedReorderGroup = "pinned";
   const workspaceDragType = "application/x-kenn-forge-workspace";
 
-  const parsedSearchQuery = $derived(parseSearchQuery(searchQuery));
+  const effectiveSearchQuery = $derived(
+    pinnedFilters?.activeQueryTokens("workspaces", settings.getPinnedFilters?.() ?? [], searchQuery) ?? searchQuery,
+  );
+  const parsedSearchQuery = $derived(parseSearchQuery(effectiveSearchQuery));
   const searchTeams = $derived(searchQueryTeams(parsedSearchQuery));
   const hasSearchQuery = $derived(!isEmptySearchQuery(parsedSearchQuery));
   $effect(() => syncSearchTeamMembers(runtime, searchTeams, { refreshTrigger: workspaces }));
@@ -368,7 +374,7 @@
   );
 
   const viewBadgeCount = $derived(
-    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(hasSearchQuery) +
+    Number(Boolean(author)) + Number(closedPullRequestsOnly) + Number(Boolean(searchQuery.trim())) +
     Number(createdFromIssue !== undefined) +
     Number(sortMode !== defaultWorkspaceListSort) +
       Number(
@@ -507,6 +513,7 @@
     closedPullRequestsOnly = false;
     createdFromIssue = undefined;
     searchQuery = "";
+    writeSearchFilter("workspaces", undefined);
     setSort(defaultWorkspaceListSort);
     displayOptions = { ...defaultWorkspaceListDisplayOptions };
     saveWorkspaceListDisplayOptions(displayOptions);
@@ -675,6 +682,11 @@
     ),
   );
 
+  // Messages always name the owner, since they appear away from the list.
+  const repoPathFormatter = $derived(
+    createRepoLabelFormatter(workspaces.map(workspaceRepoIdentity), { showOrgNames: true }),
+  );
+
   const showProviderIcons = $derived.by(() => {
     const providers: string[] = [];
     for (const ws of workspaces) {
@@ -713,8 +725,9 @@
           data.aggregateIncomplete ?? false,
         );
         yield* Effect.sync(() => {
-          workflow.snapshot = { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete };
-          applySnapshot(workflow.snapshot);
+          applySnapshot(
+            publishWorkspaceListSnapshot(workflow, { workspaces: nextWorkspaces, hosts: nextHosts, aggregateComplete }),
+          );
         });
       })),
     );
@@ -752,7 +765,10 @@
 
   function workspaceActionLabel(ws: Workspace): string {
     if (ws.project_id) return [ws.repo_name, ws.project_path, ws.git_head_ref].filter(Boolean).join(" · ");
-    return displayName(ws);
+    const number = itemBubbleNumber(ws);
+    return [repoPathFormatter.format(workspaceRepoIdentity(ws)), number ? `#${number}` : "", displayName(ws)]
+      .filter(Boolean)
+      .join(" ");
   }
 
   function workspaceActionFailure(ws: Workspace, message: string): string {
@@ -809,6 +825,7 @@
 
   function updateSearch(value: string): void {
     searchQuery = value;
+    writeSearchFilter("workspaces", value);
   }
 
   function workspaceMatchesSearch(
@@ -823,6 +840,7 @@
       ws.repo_owner,
       ws.repo_name,
       ws.repo?.repo_path,
+      ws.project_path,
       `${ws.repo_owner}/${ws.repo_name}`,
       `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`,
     ];
@@ -1036,20 +1054,6 @@
 
   function shortBranch(ref: string): string {
     return ref.replace(/^refs\/heads\//, "");
-  }
-
-  function workspaceRepoIdentity(ws: Workspace): RepoLabelIdentity {
-    return {
-      provider: ws.repo?.provider ?? "",
-      platformHost: ws.platform_host,
-      owner: ws.repo_owner,
-      name: ws.repo_name,
-      repoPath: ws.repo?.repo_path,
-    };
-  }
-
-  function workspaceGroupKey(ws: Workspace): string {
-    return ws.project_id ? `project:${ws.fleet_host_key ?? "self"}:${ws.project_id}` : repoIdentityKey(workspaceRepoIdentity(ws));
   }
 
   function workspaceRepoFilterIdentity(ws: Workspace): RepoFilterIdentity {
@@ -1520,9 +1524,10 @@
     );
   }
 
-  function openDeleteWorkspaceDialog(ws: Workspace, force = false): void {
+  function openDeleteWorkspaceDialog(ws: Workspace, force = false, detail = ws.error_message): void {
     deleteConfirmWorkspace = ws;
     deleteConfirmForce = force;
+    deleteConfirmDetail = detail;
     closeContextMenu();
   }
 
@@ -1628,7 +1633,7 @@
             stopSessionsConfirm === null &&
             quickActionConfirm === null
           ) {
-            openDeleteWorkspaceDialog(ws, true);
+            openDeleteWorkspaceDialog(ws, true, deleteFailureMessage(failure));
             return;
           }
           showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
@@ -1765,14 +1770,7 @@
   }
 
   onMount(() => {
-    const workspaceEvents = workspaceEventStream(eventsStore.subscribeWorkspaceEvents).pipe(
-      Stream.filter((signal) =>
-        signal._tag === "Status" ||
-        signal._tag === "Open" ||
-        signal._tag === "ReconnectStale" ||
-        signal._tag === "Associated"
-      ),
-    );
+    const workspaceEvents = workspaceListEventStream(eventsStore.subscribeWorkspaceEvents);
     const execution = runtime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {
@@ -1860,6 +1858,11 @@
     />
     <SearchTeamStatus teams={searchTeams} excludedTeams={parsedSearchQuery.excludeTeams} />
   </div>
+  <PinnedFilterStrip
+    surface="workspaces"
+    searchText={searchQuery}
+    onclearsearch={() => updateSearch("")}
+  />
   {#if fleetDegraded}
     <section class="fleet-status" aria-label="Fleet hosts">
       <div class="fleet-status-heading">
@@ -2227,7 +2230,7 @@
       {@const agent = quickActionAgentLabel(action)}
       <MenuItem disabled={reason !== ""} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action, eligible)}>
         {#snippet icon()}<ZapIcon size={14} />{/snippet}
-        {#snippet trailing()}{reason || agent}{/snippet}
+        {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
         {selectedCount === 1
           ? action.label
           : eligible.length === selectedCount
@@ -2379,7 +2382,7 @@
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={deleteConfirmForce ? "Force delete workspace?" : deleteConfirmWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
   message={deleteConfirmWorkspace
-    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?`
+    ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?${deleteConfirmForce && deleteConfirmDetail ? ` ${deleteConfirmDetail}` : ""}`
     : ""}
   hint={deleteConfirmForce
     ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."

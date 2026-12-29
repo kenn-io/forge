@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 )
 
 // roborevProxy returns an HTTP handler that reverse-proxies requests
@@ -31,6 +31,9 @@ func roborevProxy(target string, transport http.RoundTripper) http.Handler {
 			r.SetURL(targetURL)
 			r.Out.Header.Del("Authorization")
 			r.Out.Header.Del("Cookie")
+			// Forge has already checked the browser's Origin. It names Forge, so
+			// the daemon would refuse the request as cross-origin.
+			r.Out.Header.Del("Origin")
 			r.Out.Header.Del("Tailscale-User-Login")
 			r.Out.Header.Del("Tailscale-User-Name")
 			r.Out.Header.Del("Tailscale-User-Profile-Pic")
@@ -39,7 +42,7 @@ func roborevProxy(target string, transport http.RoundTripper) http.Handler {
 		ErrorHandler: func(
 			w http.ResponseWriter, _ *http.Request, _ error,
 		) {
-			authapi.WriteJSON(w, http.StatusBadGateway, map[string]string{
+			routepolicy.WriteJSON(w, http.StatusBadGateway, map[string]string{
 				"error": "roborev daemon is not reachable",
 			})
 		},

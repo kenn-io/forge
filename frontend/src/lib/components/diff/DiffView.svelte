@@ -1,16 +1,18 @@
 <script lang="ts">
   import { Button, Spinner } from "@kenn-io/kit-ui";
-  import { Virtualizer } from "@pierre/diffs";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import { getStores } from "../../context.js";
-  import type { DiffScrollTarget } from "../../stores/diff.svelte.js";
+  import { repositoryDownloadingMessage, type DiffScrollTarget } from "../../stores/diff.svelte.js";
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import type { ReviewThread } from "./review-thread-context.js";
   import { providerItemKey } from "../../stores/provider-key.js";
+  import { registerCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
+  import { navigationKeysEnabled } from "../../stores/keyboard/navigation-keys.svelte.js";
+  import type { CheatsheetEntry } from "../../stores/keyboard/types.js";
   import ErrorShown from "../shared/ErrorShown.svelte";
 
   const stores = getStores();
@@ -20,10 +22,12 @@
   import { ScrollBox } from "@kenn-io/kit-ui";
   import DiffFileComponent from "./DiffFile.svelte";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
+  import { DiffLineVirtualizer } from "./diff-line-virtualizer.js";
+  import { reviewSideFromValue } from "./review-thread-context.js";
   import DiffReviewDraftTray from "./DiffReviewDraftTray.svelte";
 
   import type { RepositoryKey } from "../../api/repository-key.js";
-  import { prDraftKey } from "../../stores/pr-drafts.svelte.js";
+  import { pendingEditField, prDraftKey } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     reportErrors?: boolean;
@@ -38,9 +42,12 @@
     provider: string;
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
+    itemURL?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
+    /** Newest known head of an open pull request; unset once it is closed. */
+    currentHeadSHA?: string | undefined;
     reviewDraftMutation?: boolean;
     canReplyToThreads?: boolean;
     /** Why review authoring is unavailable despite the provider
@@ -67,9 +74,11 @@
     provider,
     repositoryKey,
     platformHost,
+    itemURL,
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
+    currentHeadSHA = undefined,
     reviewDraftMutation = false,
     canReplyToThreads = false,
     reviewUnavailableReason = undefined,
@@ -82,7 +91,7 @@
 
   let diffArea: HTMLDivElement | undefined = $state();
   let diffContent: HTMLDivElement | undefined = $state();
-  let diffVirtualizer: Virtualizer | undefined = $state();
+  let diffVirtualizer: DiffLineVirtualizer | undefined = $state();
   let scrollClearExecution: AppExecution<void, never> | undefined;
   let scrollRestoreExecution: AppExecution<void, never> | undefined;
   let scrollTargetExecution: AppExecution<void, never> | undefined;
@@ -94,6 +103,8 @@
   const maxScrollTargetAttempts = 240;
   const requiredFileTargetVisibleFrames = 20;
   const requiredLineTargetVisibleFrames = 2;
+  // A line jump may open hidden lines, which fetches the whole file and can take a while.
+  const maxLineTargetAttempts = 1800;
 
   onMount(() => {
     if (loadOnMount) {
@@ -132,16 +143,34 @@
   const scopeKind = $derived(
     "getScope" in diffStore ? diffStore.getScope().kind : "head",
   );
+  // A pull request can move on while its diff is on screen. The review stays
+  // bound to the shown head, so that unsent text and the scroll position
+  // survive, and publishing names the code that the reviewer saw.
+  const reviewHeadSHA = $derived(diff?.diff_head_sha || diffHeadSHA);
+  // Once a pull request is closed, only a newer stored diff counts. Forge may
+  // never load a diff for a head that only the provider has moved.
+  const loadableHeadSHA = $derived(currentHeadSHA || diffHeadSHA);
+  const behindHead = $derived(
+    scopeKind === "head" &&
+      !!loadableHeadSHA &&
+      !!diff?.diff_head_sha &&
+      diff.diff_head_sha !== loadableHeadSHA,
+  );
+  const reloadBlockedReason = $derived.by(() => {
+    if (diffReviewDraft?.hasPendingCommentEdits()) return "Save or cancel draft comment edits before reloading";
+    if (diffReviewDraft?.hasUnsentText()) return "Submit or cancel unsent comments before reloading";
+    return undefined;
+  });
   const reviewEnabled = $derived(
     reviewMode === "enabled" &&
       reviewDraftMutation &&
       supportedReviewActions.length > 0 &&
       scopeKind === "head" &&
-      !!diffHeadSHA &&
+      !!reviewHeadSHA &&
       !diff?.stale,
   );
   const diffScrollScopeKey = $derived(
-    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${diffHeadSHA ?? ""}`,
+    `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${reviewHeadSHA ?? ""}`,
   );
   const nextContextPrefetchIdentity = $derived(
     `${provider}\0${platformHost ?? ""}\0${repoPath}\0${number}\0${filePreviewGeneration}`,
@@ -167,7 +196,7 @@
     const nextRef = { provider, platformHost, owner, name, repoPath };
     const nextNumber = number;
     const nextReviewEnabled = reviewEnabled;
-    const nextDiffHeadSHA = diffHeadSHA;
+    const nextDiffHeadSHA = reviewHeadSHA;
     untrack(() => {
       diffReviewDraft?.setContext(
         nextRef,
@@ -211,7 +240,7 @@
       return;
     }
 
-    const virtualizer = new Virtualizer();
+    const virtualizer = new DiffLineVirtualizer();
     virtualizer.setup(area, content);
     diffVirtualizer = virtualizer;
 
@@ -223,12 +252,14 @@
     };
   });
 
-  function scrollWithinDiffArea(el: Element, offset = 0): void {
+  function scrollViewportYWithinDiffArea(y: number, offset = 0): void {
     if (!diffArea) return;
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - offset;
+    diffArea.scrollTop += y - diffArea.getBoundingClientRect().top - offset;
     wakeDiffVirtualizer();
+  }
+
+  function scrollWithinDiffArea(el: Element, offset = 0): void {
+    scrollViewportYWithinDiffArea(el.getBoundingClientRect().top, offset);
   }
 
   function diffFileElement(path: string): HTMLElement | null {
@@ -305,36 +336,97 @@
     return null;
   }
 
+  function lineTargetElement(target: DiffScrollTarget): HTMLElement | null {
+    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
+    return queryDiffElement(
+      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
+    );
+  }
+
+  // A comment Pierre holds but hasn't slotted into a drawn line has no box.
+  function draftCommentElement(id: string): HTMLElement | null {
+    const el = queryDiffElement(`[data-draft-comment-id="${CSS.escape(id)}"]`);
+    return el && el.getClientRects().length > 0 ? el : null;
+  }
+
   function scrollToTarget(target: DiffScrollTarget): boolean {
     if (!diffArea) return false;
     if (target.line == null) return scrollToFile(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) {
-      void scrollToFile(target.path);
+    const commentEl = target.draftCommentID === undefined ? null : draftCommentElement(target.draftCommentID);
+    const targetEl = commentEl ?? lineTargetElement(target);
+    if (!targetEl) {
+      // Lines far from the viewport are not drawn; scroll to where this one will be.
+      const file = diffFileElement(target.path);
+      const lineTop = file ? diffVirtualizer?.lineTop(file, target.line, target.side) : undefined;
+      if (lineTop === undefined) {
+        void scrollToFile(target.path);
+      } else {
+        scrollViewportYWithinDiffArea(lineTop, 72);
+      }
       return false;
     }
 
-    scrollWithinDiffArea(lineEl, 72);
-    lineEl.focus({ preventScroll: true });
+    scrollWithinDiffArea(targetEl, 72);
+    targetEl.dispatchEvent(new CustomEvent("diff-line-reached", {
+      bubbles: true,
+      composed: true,
+      detail: { line: target.line, side: target.side ?? "right" },
+    }));
+    // Its line is on screen, but the draft comment itself is still to come.
+    if (target.draftCommentID !== undefined && !commentEl) return false;
+    targetEl.focus({ preventScroll: true });
     return true;
+  }
+
+  // Unchanged lines around the hunks sit under a bar; a shift-click on it opens them all.
+  // The bar below the last change is drawn only once the whole file is loaded, so for a
+  // line there, click the bar above it first to load the file, without opening all of its lines.
+  // Returns "line" once the line's own bar is clicked, and "file" while waiting on that load.
+  function openHiddenLines(
+    path: string,
+    line: number,
+    side: "left" | "right" = "right",
+    fileRequested = false,
+  ): "line" | "file" | null {
+    const hunks = visibleFiles.find((file) => file.path === path)?.hunks ?? [];
+    const starts = hunks.map((hunk) => (side === "left" ? hunk.old_start : hunk.new_start));
+    // A line inside a change section is under no bar, only not drawn yet.
+    if (hunks.some((hunk, i) => line >= starts[i]! && line < starts[i]! + (side === "left" ? hunk.old_count : hunk.new_count))) {
+      return null;
+    }
+    const next = starts.findIndex((start) => line < start);
+    const bar = next === -1 ? hunks.length : next;
+    // Until the diff has rendered, the bar's click handler is not attached.
+    const file = diffFileElement(path);
+    const root = file?.querySelector<HTMLElement>(
+      '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
+    )?.shadowRoot;
+    const buttons = [...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? [])];
+    const barIndex = (button: HTMLElement) => button.closest<HTMLElement>("[data-expand-index]")?.dataset.expandIndex;
+    let button = buttons.find((candidate) => barIndex(candidate) === String(bar));
+    const opensLine = button !== undefined;
+    // Another click would restart the load, so ask for the file only once. A line the virtualizer
+    // can place is already loaded, and the bar above it now holds unrelated lines.
+    const placed = file && diffVirtualizer?.lineTop(file, line, side) !== undefined;
+    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.findLast((candidate) => !candidate.hasAttribute("data-expand-all-button"));
+    const waiting = fileRequested ? "file" : null;
+    if (!button) return waiting;
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: opensLine }));
+    return opensLine ? "line" : "file";
   }
 
   function isScrollTargetVisible(target: DiffScrollTarget): boolean {
     if (!diffArea) return false;
     if (target.line == null) return isFileVisible(target.path);
 
-    const attr = target.side === "left" ? "data-diff-old-line" : "data-diff-new-line";
-    const lineEl = queryDiffElement(
-      `[data-diff-path="${CSS.escape(target.path)}"][${attr}="${CSS.escape(String(target.line))}"]`,
-    );
-    if (!lineEl) return false;
+    const targetEl = target.draftCommentID === undefined
+      ? lineTargetElement(target)
+      : draftCommentElement(target.draftCommentID);
+    if (!targetEl) return false;
 
     const areaRect = diffArea.getBoundingClientRect();
-    const elRect = lineEl.getBoundingClientRect();
+    const elRect = targetEl.getBoundingClientRect();
     return areaRect.height > 0 &&
       elRect.height > 0 &&
       elRect.bottom > areaRect.top &&
@@ -349,24 +441,17 @@
     const shell = el.querySelector(".kit-pierre-diff__shell");
     if (shell?.getAttribute("aria-busy") === "true") return false;
     const host = el.querySelector<HTMLElement>(".kit-pierre-diff__container");
-    return !host || host.shadowRoot?.querySelector("pre[data-diff]") != null;
+    return host ? host.shadowRoot?.querySelector("pre[data-diff]") != null : !el.querySelector(".text-diff");
   }
 
+  // Where no text diff is drawn, the jump ends at the file.
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
-    if (!diffArea) return;
-    const el = queryDiffElement(
-      `[data-draft-comment-id="${CSS.escape(comment.id)}"]`,
-    );
-    if (!el) {
-      void scrollToFile(comment.path);
-      return;
-    }
-    const areaRect = diffArea.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    diffArea.scrollTop += elRect.top - areaRect.top - 72;
-    wakeDiffVirtualizer();
-    el.focus({ preventScroll: true });
-    finishProgrammaticScroll();
+    const side = reviewSideFromValue(comment.side);
+    const drawable = draftCommentElement(comment.id) !== null ||
+      diffStore.isFileCollapsed(owner, name, number, comment.path) ||
+      diffFileElement(comment.path)?.querySelector(".text-diff") != null;
+    if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
+    else diffStore.requestScrollToFile(comment.path);
   }
 
   function wakeDiffVirtualizer(): void {
@@ -419,12 +504,19 @@
       !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
     ) return;
 
+    // A collapsed file has no lines to jump to.
+    if (target.line != null && diffStore.isFileCollapsed(owner, name, number, target.path)) {
+      diffStore.toggleFileCollapsed(owner, name, number, target.path);
+    }
+
     const requiredVisibleFrames = target.line == null
       ? requiredFileTargetVisibleFrames
       : requiredLineTargetVisibleFrames;
     let visibleFrames = 0;
     let targetReached = false;
-    for (let attempt = 0; attempt < maxScrollTargetAttempts; attempt += 1) {
+    let openedHiddenLines: "line" | "file" | null = null;
+    // Only a jump that clicked a bar is still waiting on the file.
+    for (let attempt = 0; attempt < (openedHiddenLines ? maxLineTargetAttempts : maxScrollTargetAttempts); attempt += 1) {
       yield* nextAnimationFrame;
       if (
         scrollTargetRun !== run ||
@@ -435,6 +527,12 @@
       }
       if (!targetReached) {
         visibleFrames = 0;
+        // After a failed file load the line is never drawn.
+        if (openedHiddenLines && diffFileElement(target.path)?.querySelector(".kit-pierre-diff__context-error")) break;
+        // Line 0 is a whole-file comment, which sits under no bar, and a drawn line only awaits its draft.
+        if (target.line && openedHiddenLines !== "line" && !lineTargetElement(target)) {
+          openedHiddenLines = openHiddenLines(target.path, target.line, target.side, openedHiddenLines === "file");
+        }
         continue;
       }
       if (isScrollTargetVisible(target) && isScrollTargetReady(target)) {
@@ -475,7 +573,8 @@
     return !!left &&
       left.path === right.path &&
       left.line === right.line &&
-      left.side === right.side;
+      left.side === right.side &&
+      left.draftCommentID === right.draftCommentID;
   }
 
   function normalizeScrollTarget(
@@ -491,21 +590,24 @@
     if (diffArea) {
       onScrollTopChange?.(diffArea.scrollTop);
     }
-    if (!diffArea || !diff) return;
+    if (!diffArea || !diffContent || !diff) return;
     if (diffStore.isScrolling()) return;
     const rect = diffArea.getBoundingClientRect();
     const threshold = rect.top + 60;
 
-    let current: string | null = null;
-    for (const file of visibleFiles) {
-      const el = diffFileElement(file.path);
-      if (!el) continue;
-      const elRect = el.getBoundingClientRect();
-      if (elRect.top <= threshold) {
-        current = file.path;
-      }
+    // Files are stacked in document order, so bisect for the last one that
+    // starts above the threshold instead of measuring all of them. A comment
+    // inside a file can carry the same attribute, so take direct children only.
+    const files = diffContent.querySelectorAll<HTMLElement>(":scope > [data-file-path]");
+    let start = 0;
+    let end = files.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (files[middle]!.getBoundingClientRect().top <= threshold) start = middle + 1;
+      else end = middle;
     }
-    if (current !== null) {
+    const current = files[start - 1]?.dataset.filePath;
+    if (current !== undefined) {
       diffStore.setActiveFile(current);
     }
   }
@@ -570,8 +672,10 @@
   function handleKeydown(e: KeyboardEvent): void {
     if (handlePageKeydown(e)) return;
     if (isTextEntryTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-    if (e.key === "j" || e.key === "k") {
+    // The list beside the diff takes j and k first while it has the keyboard.
+    if ((e.key === "j" || e.key === "k") && navigationKeysEnabled() && !e.defaultPrevented) {
       if (!diff || navigationFiles.length === 0) return;
       e.preventDefault();
       const paths = navigationFiles.map((f) => f.path);
@@ -587,7 +691,6 @@
     }
 
     if (e.key === "[" || e.key === "]") {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       e.preventDefault();
       if (e.key === "[") {
         diffStore.stepPrev();
@@ -616,8 +719,20 @@
 
   $effect(() => {
     if (!keyboardActive) return;
+    const entry = (id: string, label: string, key: string): CheatsheetEntry =>
+      ({ id: `diff-view.${id}`, label, binding: { key }, scope: "detail-pr" });
+    // A single commit's diff (number 0) has no commits to step through.
+    const unregister = registerCheatsheetEntries("diff-view", [
+      ...(navigationKeysEnabled()
+        ? [entry("next-file", "Next file", "j"), entry("prev-file", "Previous file", "k")]
+        : []),
+      ...(number ? [entry("prev-commit", "Previous commit", "["), entry("next-commit", "Next commit", "]")] : []),
+    ]);
     window.addEventListener("keydown", handleKeydown);
-    return () => window.removeEventListener("keydown", handleKeydown);
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", handleKeydown);
+    };
   });
 
   $effect(() => {
@@ -639,17 +754,27 @@
 </script>
 
 <div class="diff-view">
-  {#if diff?.stale}
+  {#if diff?.stale || behindHead}
     <div class="stale-banner" role="status">
       Diff may be outdated -- showing changes as of an earlier version of this PR.
+      {#if behindHead}
+        <Button
+          size="sm"
+          title={reloadBlockedReason}
+          disabled={reloadBlockedReason !== undefined}
+          onclick={() => diffStore.retryDiff()}
+        >Reload</Button>
+      {/if}
     </div>
   {/if}
 
   <div class="diff-body">
-    {#if loading && !diff}
+    {#if (loading && !diff) || error === repositoryDownloadingMessage}
+      {@const loadingLabel = error ?? "Loading diff"}
       <div class="diff-state">
-        <Spinner size={20} label="Loading diff" />
-        <p class="diff-state-msg">Loading diff</p>
+        <Spinner size={20} label={loadingLabel} />
+        <p class="diff-state-msg">{loadingLabel}</p>
+        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
       {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}
@@ -681,6 +806,8 @@
                 contextPrefetchIdentity={nextContextPrefetchIdentity}
                 {provider}
                 {platformHost}
+                {repositoryKey}
+                {itemURL}
                 {owner}
                 {name}
                 {repoPath}
@@ -689,7 +816,9 @@
                 {contextExpansionEnabled}
                 {reviewEnabled}
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
-                {diffHeadSHA}
+                diffHeadSHA={reviewHeadSHA}
+                diffBehindHead={behindHead}
+                lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}
@@ -699,7 +828,7 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} editDraftKey={(comment) => prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, pendingEditField(comment))} publishBlocked={behindHead} onjump={jumpToDraftComment} />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}
@@ -720,6 +849,9 @@
   }
 
   .stale-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     flex-shrink: 0;
     padding: 6px 16px;
     background: var(--diff-stale-bg);

@@ -29,9 +29,17 @@ import {
 } from "../utils/pull-attributes.js";
 import { readInvolvesMeFilter, writeInvolvesMeFilter } from "./involves-me-filter.js";
 import { readUnassignedFilter, writeUnassignedFilter } from "./unassigned-filter.js";
+import { readSearchFilter, writeSearchFilter } from "./search-filter.js";
+import { syncLastActivityRouteSearch } from "./router.svelte.js";
 import { repositoryKeyFromWire, repositoryKeyToWire } from "../api/repository-key.js";
 import { parseRepoFilterSelection, providerQualifiedRepoFilterValue } from "../utils/repo-filter-values.js";
-import { cycleLabelFilter as cycleLabel, labelFilterParams, type LabelFilters } from "../utils/label-filter.js";
+import {
+  cycleLabelFilter as cycleLabel,
+  labelFilterKey,
+  labelFilterParams,
+  type LabelFilterEntry,
+  type LabelFilters,
+} from "../utils/label-filter.js";
 
 export type TimeRange = "24h" | "7d" | "30d" | "90d";
 export type ViewMode = "flat" | "threaded";
@@ -198,6 +206,7 @@ type ActivityPollProjection =
 export interface ActivityStoreOptions {
   runtime: AppRuntime;
   getGlobalRepo?: () => string | undefined;
+  resolveSearchQuery?: (typed: string | undefined) => string | undefined;
   getBasePath?: () => string;
 }
 
@@ -248,6 +257,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let workspaceActivity = $state.raw<WorkspaceActivitySubject[]>([]);
   let loading = $state(false);
   let loadError = $state.raw<ActivityLoadError | null>(null);
+  // A background refresh of the parent rows doesn't fill gaps in expanded history.
+  let bulkError = $state.raw<ActivityLoadError | null>(null);
   let capped = $state(false);
   let itemActivityCapped = $state(false);
   let subjectCursor = $state("");
@@ -262,8 +273,11 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let failedThreadKeys = $state.raw<ReadonlySet<string>>(new Set());
   let threadLoadError = $state<string | null>(null);
   let filterTypes = $state<string[]>([]);
-  let searchQuery = $state<string | undefined>(undefined);
+  let searchQuery = $state<string | undefined>(readSearchFilter("activity"));
+  let hasPendingSearchDraft = false;
+  let pendingSearchDraft: string | undefined;
   let authorFilter = $state<string | undefined>(undefined);
+  let authorNames = $state.raw<Record<string, string>>({});
   let authorCandidates = $state.raw<string[] | null>(null);
   let authorsLoading = $state(false);
   let authorsError = $state<string | null>(null);
@@ -312,7 +326,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   let hideClosedMergedOverride: boolean | undefined;
   let hideBots = $state(false);
   let hideBotsOverride: boolean | undefined;
-  // Labels filter loaded rows in the browser, like the PR list's, so they are not saved.
+  // Label filters are shared in links but aren't saved as defaults.
   let labelFilters = $state.raw<LabelFilters>(new Map());
   let hideDrafts = $state(false);
   let hideDraftsOverride: boolean | undefined;
@@ -366,10 +380,10 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     return loading;
   }
   function getActivityError(): string | null {
-    return loadError?.message ?? null;
+    return getActivityLoadError()?.message ?? null;
   }
   function getActivityLoadError(): ActivityLoadError | null {
-    return loadError;
+    return loadError ?? bulkError;
   }
   function getThreadLoadError(): string | null {
     return threadLoadError;
@@ -424,6 +438,9 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   function getActivitySearch(): string | undefined {
     return searchQuery;
   }
+
+  const getEffectiveActivitySearch = (): string | undefined =>
+    opts.resolveSearchQuery ? opts.resolveSearchQuery(searchQuery) : searchQuery;
   function getActivityAuthor(): string | undefined {
     return authorFilter;
   }
@@ -485,6 +502,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   // The server applies label filters before its limit, so each change reloads.
   function cycleLabelFilter(name: string): void {
     labelFilters = cycleLabel(labelFilters, name);
+    syncToURL();
     invalidatePagedActivityRequests();
     loadActivity();
   }
@@ -492,6 +510,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
   function clearLabelFilters(): void {
     if (labelFilters.size === 0) return;
     labelFilters = new Map();
+    syncToURL();
     invalidatePagedActivityRequests();
     loadActivity();
   }
@@ -553,8 +572,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     filterTypes = types;
     invalidatePagedActivityRequests();
   }
+  function persistActivitySearch(q: string | undefined): void {
+    writeSearchFilter("activity", q);
+    syncLastActivityRouteSearch(q);
+  }
+  function setActivitySearchDraft(value: string): void {
+    const trimmed = value.trim() || undefined;
+    hasPendingSearchDraft = true;
+    pendingSearchDraft = trimmed;
+    deleteURLParam("search");
+    persistActivitySearch(trimmed);
+  }
   function setActivitySearch(q: string | undefined): void {
+    hasPendingSearchDraft = false;
+    pendingSearchDraft = undefined;
     searchQuery = q;
+    persistActivitySearch(q);
     invalidatePagedActivityRequests();
   }
   function setActivityAuthor(author: string | undefined): void {
@@ -736,7 +769,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       // drop the now-redundant collapsed param so a later default change is
       // not shadowed by a stale override.
       if (collapseThreads === collapseThreadsDefault) {
-        deleteCollapsedParam();
+        deleteURLParam("collapsed");
       }
     }
   }
@@ -774,7 +807,8 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     if (itemTypes.length < DEFAULT_ACTIVITY_ITEM_TYPES.length + 1) {
       p.item_types = itemTypes;
     }
-    if (searchQuery) p.search = searchQuery;
+    const effectiveSearch = getEffectiveActivitySearch();
+    if (effectiveSearch) p.search = effectiveSearch;
     if (authorFilter) p.author = authorFilter;
     if (involvesMe === "require") p.involves_me = true;
     if (involvesMe === "exclude") p.not_involves_me = true;
@@ -921,21 +955,25 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     failedThreadKeys = new Set();
     threadLoadError = null;
     bulkRequestToken = undefined;
+    bulkError = null;
   }
 
-  // The author list is read only once a picker asks for it. It gains a name only
+  const authorLabel = (id: string) => (Object.hasOwn(authorNames, id) ? (authorNames[id] ?? id) : id);
+
+  // The author list is read when a picker or selected author needs it. It gains a name only
   // when someone new authors an item in the scope, so it is then read once per
   // repository and time range: on the ask, a scope change, or a retry after a
   // failed read. Polls and provider events do not reread it.
   function loadActivityAuthorsEffect(force = false) {
     return Effect.suspend(() => {
-      if (!authorsRequested) return Effect.void;
+      if (!authorsRequested && !authorFilter) return Effect.void;
       const repo = getGlobalRepo();
       const scopeKey = `${repo ?? ""}\0${timeRange}`;
       if (!force && scopeKey === authorScopeKey) return Effect.void;
 
       // Refreshes and retries keep the picker usable until its repo or range changes.
       if (scopeKey !== authorCandidatesScopeKey) {
+        authorNames = {};
         authorCandidates = null;
         authorCandidatesScopeKey = scopeKey;
       }
@@ -951,6 +989,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
         Effect.tap((response) =>
           Effect.sync(() => {
             if (version !== authorRequestVersion) return;
+            authorNames = response.display_names ?? {};
             authorCandidates = response.authors ?? [];
             authorsLoading = false;
           }),
@@ -1057,28 +1096,20 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     });
   }
 
-  function projectOwnedNotificationStates(result: OwnedActivityResponse, completeSnapshot = true): ActivityItem[] {
-    const projected = (result.response.items ?? []).map((item) => {
+  function projectOwnedNotificationStates(result: OwnedActivityResponse): ActivityItem[] {
+    return (result.response.items ?? []).map((item) => {
       const owned = notificationStateOwnership.get(item.id);
       if (owned === undefined) return item;
       if (owned.tick > result.startedAt) return { ...item, item_state: owned.state };
-      notificationStateOwnership.delete(item.id);
       return item;
     });
-    if (completeSnapshot) {
-      const present = new Set(projected.map((item) => item.id));
-      for (const [id, owned] of notificationStateOwnership) {
-        if (owned.tick <= result.startedAt && !present.has(id)) notificationStateOwnership.delete(id);
-      }
-    }
-    return projected;
   }
 
   function projectOwnedActivityPages(results: readonly OwnedActivityResponse[]): ActivityItem[] {
     const seen = new Set<string>();
     const projected: ActivityItem[] = [];
     for (const result of results) {
-      for (const item of projectOwnedNotificationStates(result, false)) {
+      for (const item of projectOwnedNotificationStates(result)) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
         projected.push(item);
@@ -1211,7 +1242,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const newExpandedThreadKeys = new Set<string>();
     let restartBulkActivity = false;
     const parentFilterActive =
-      searchQuery !== undefined ||
+      getEffectiveActivitySearch() !== undefined ||
       authorFilter !== undefined ||
       involvesMe !== undefined ||
       unassigned !== undefined ||
@@ -1336,6 +1367,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     }
     if (noMatchingEvents) {
       bulkRequestToken = undefined;
+      bulkError = null;
       restartBulkActivity = false;
     }
     loading = bulkRequestToken !== undefined;
@@ -1555,6 +1587,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     failedThreadKeys = new Set([...failedThreadKeys].filter((candidate) => candidate !== key));
     if (failedThreadKeys.size === 0) threadLoadError = null;
     const snapshotCursor = activityEventCursor;
+    const effectiveSearch = getEffectiveActivitySearch();
     const baseQuery = {
       provider: subject.repo.provider,
       platform_host: subject.repo.platform_host,
@@ -1565,7 +1598,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       ...(snapshotCursor ? { at_or_before: snapshotCursor } : {}),
       limit: loadAllPages ? 100 : 10,
       ...(filterTypes.length > 0 ? { types: [...filterTypes] } : {}),
-      ...(searchQuery ? { search: searchQuery } : {}),
+      ...(effectiveSearch ? { search: effectiveSearch } : {}),
       ...(unassigned === "require" ? { unassigned: true } : {}),
       ...(hideClosedMerged ? { hide_closed_merged: true } : {}),
       ...(hideBots ? { hide_bots: true } : {}),
@@ -1677,7 +1710,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     const snapshotCursor = activityEventCursor;
     const baseParams = buildParams();
     baseParams.projection = "events";
-    baseParams.limit = 500;
+    baseParams.limit = ACTIVITY_SAFETY_CAP;
     baseParams.at_or_before = snapshotCursor;
     const isCurrentRequest = () =>
       requestGeneration === pagedActivityGeneration &&
@@ -1685,9 +1718,20 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       bulkRequestToken === requestToken;
     loading = true;
     loadError = null;
+    bulkError = null;
     const program = Effect.gen(function* () {
       let before = "";
       const pageResults: OwnedActivityResponse[] = [];
+      function projectPages(complete: boolean): void {
+        if (!isCurrentRequest()) return;
+        const replacement = projectOwnedActivityPages(pageResults);
+        const replacementIDs = new Set(replacement.map((item) => item.id));
+        items = [
+          ...items.filter((item) => !replacementIDs.has(item.id) && !(complete && initialItemIDs.has(item.id))),
+          ...replacement,
+        ];
+        reconcileItemsWithParentSubjects(itemActivity);
+      }
       while (true) {
         const params = { ...baseParams, ...(before !== "" ? { before } : {}) };
         const result = yield* activityRead(params);
@@ -1695,23 +1739,16 @@ export function createActivityStore(opts: ActivityStoreOptions) {
         pageResults.push(result);
         const next = result.response.next_cursor ?? "";
         if (next === "") break;
+        // An already expanded view can have the entire first page.
+        if (before === "" && result.response.items?.some((item) => !initialItemIDs.has(item.id))) projectPages(false);
         before = next;
       }
-      yield* Effect.sync(() => {
-        if (!isCurrentRequest()) return;
-        const replacement = projectOwnedActivityPages(pageResults);
-        const replacementIDs = new Set(replacement.map((item) => item.id));
-        items = [
-          ...items.filter((item) => !initialItemIDs.has(item.id) && !replacementIDs.has(item.id)),
-          ...replacement,
-        ];
-        reconcileItemsWithParentSubjects(itemActivity);
-      });
+      yield* Effect.sync(() => projectPages(true));
     }).pipe(
       Effect.tapError((failure) =>
         Effect.sync(() => {
           if (!isCurrentRequest()) return;
-          loadError = activityLoadError(failure, "could not load full activity");
+          bulkError = activityLoadError(failure, "could not load full activity");
         }),
       ),
       Effect.ensuring(
@@ -1879,7 +1916,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
             return projectReadSnapshot(result, authoritativeParams, true);
           }
           const existingIds = new Set(items.map((item) => item.id));
-          const newItems = projectOwnedNotificationStates(result, false).filter((item) => !existingIds.has(item.id));
+          const newItems = projectOwnedNotificationStates(result).filter((item) => !existingIds.has(item.id));
           activityEventCursor = result.response.event_cursor ?? activityEventCursor;
           const nextItems = liveActivityPage(newItems.length > 0 ? [...newItems, ...items] : items);
           if (newItems.length > 0 || nextItems.length !== items.length) items = nextItems;
@@ -1958,13 +1995,22 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     else if (v === "0") collapseThreads = false;
   }
 
-  function deleteCollapsedParam(): void {
-    const sp = new URLSearchParams(window.location.search);
-    if (!sp.has("collapsed")) return;
-    sp.delete("collapsed");
+  function replaceHistoryParams(sp: URLSearchParams): void {
     const qs = sp.toString();
     const path = window.location.pathname || getBasePath();
-    history.replaceState(null, "", path + (qs ? `?${qs}` : ""));
+    try {
+      history.replaceState(history.state, "", path + (qs ? `?${qs}` : ""));
+    } catch {
+      // Safari and iOS WebKit throw SecurityError if replaceState exceeds
+      // 100 calls per 30s; keep search and filter updates working regardless.
+    }
+  }
+
+  function deleteURLParam(param: string): void {
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has(param)) return;
+    sp.delete(param);
+    replaceHistoryParams(sp);
   }
 
   function syncFromURL(): void {
@@ -1976,7 +2022,13 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     enabledEvents = sp.has(ACTIVITY_EVENT_TYPES_PARAM)
       ? readSelectedFilters(sp.get(ACTIVITY_EVENT_TYPES_PARAM), DEFAULT_EVENT_TYPES)
       : (legacySelections?.events ?? new Set(eventTypesDefault));
-    if (sp.has("search")) searchQuery = sp.get("search") ?? undefined;
+    if (sp.has("search")) {
+      const param = sp.get("search")?.trim() || undefined;
+      hasPendingSearchDraft = false;
+      pendingSearchDraft = undefined;
+      searchQuery = param;
+      if (param === undefined) persistActivitySearch(undefined);
+    }
     authorFilter = sp.get("author")?.trim() || undefined;
     if (sp.has("range")) {
       const rangeParam = sp.get("range");
@@ -1989,12 +2041,57 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     rollUpCommits = sp.has("rollup_commits") ? sp.get("rollup_commits") === "1" : rollUpCommitsDefault;
     hideDefaultBranchActivity = sp.has("hide_branch") ? sp.get("hide_branch") === "1" : hideDefaultBranchDefault;
     showNotifications = sp.has("notif") ? sp.get("notif") !== "0" : showNotificationsDefault;
-    const hideClosedParam = sp.get("hide_closed");
-    hideClosedMergedOverride = hideClosedParam === "1" ? true : hideClosedParam === "0" ? false : undefined;
-    if (hideClosedMergedOverride !== undefined) hideClosedMerged = hideClosedMergedOverride;
-    const hideQueuedParam = sp.get("hide_merge_queued");
-    hideMergeQueuedOverride = hideQueuedParam === "1" ? true : hideQueuedParam === "0" ? false : undefined;
-    if (hideMergeQueuedOverride !== undefined) hideMergeQueued = hideMergeQueuedOverride;
+    if (["0", "1", "only"].includes(sp.get("hide_closed") ?? "")) {
+      const value = sp.get("hide_closed");
+      hideClosedMergedOverride = value === "1";
+      hideClosedMerged = hideClosedMergedOverride;
+      onlyClosedMergedChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_merge_queued") ?? "")) {
+      const value = sp.get("hide_merge_queued");
+      hideMergeQueuedOverride = value === "1";
+      hideMergeQueued = hideMergeQueuedOverride;
+      onlyMergeQueuedChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_bots") ?? "")) {
+      const value = sp.get("hide_bots");
+      hideBotsOverride = value === "1";
+      hideBots = hideBotsOverride;
+      onlyBotsChoice = value === "only";
+    }
+    if (["0", "1", "only"].includes(sp.get("hide_drafts") ?? "")) {
+      const value = sp.get("hide_drafts");
+      hideDraftsOverride = value === "1";
+      hideDrafts = hideDraftsOverride;
+      onlyDraftsChoice = value === "only";
+    }
+    if (sp.has("starred")) starred = sp.get("starred") === "1";
+    if (sp.has("hide_bot_authored_issues")) hideBotAuthoredIssues = sp.get("hide_bot_authored_issues") === "1";
+    const tri = (name: string): TriFilter => {
+      const value = sp.get(name);
+      return value === "require" || value === "exclude" ? value : undefined;
+    };
+    if (sp.has("referenced_by_pr")) referencedByPR = tri("referenced_by_pr");
+    if (sp.has("involves_me")) involvesMe = tri("involves_me");
+    if (sp.has("unassigned")) unassigned = tri("unassigned");
+    if (sp.has("labels") || sp.has("exclude_labels")) {
+      const labels = new Map<string, LabelFilterEntry>();
+      for (const [name, mode] of [
+        ["labels", "require"],
+        ["exclude_labels", "exclude"],
+      ] as const) {
+        for (const label of sp.getAll(name)) {
+          if (label) labels.set(labelFilterKey(label), { name: label, mode });
+        }
+      }
+      labelFilters = labels;
+    }
+    if (sp.has("attributes")) {
+      const attributes = sp.get("attributes")?.split(",") ?? [];
+      pullAttributeFilters = PULL_ATTRIBUTE_SECTIONS.flatMap((section) => {
+        return section.find((attribute) => attributes.includes(attribute)) ?? [];
+      });
+    }
     applyCollapsedFromURL();
     rebuildFilterTypes();
   }
@@ -2021,14 +2118,37 @@ export function createActivityStore(opts: ActivityStoreOptions) {
       eventTypesDefault,
       preserve(ACTIVITY_EVENT_TYPES_PARAM) || (!defaultsHydrated && legacySelections),
     );
-    if (searchQuery) sp.set("search", searchQuery);
+    const urlSearch = hasPendingSearchDraft ? pendingSearchDraft : searchQuery;
+    if (urlSearch) sp.set("search", urlSearch);
     else sp.delete("search");
     if (authorFilter) sp.set("author", authorFilter);
     else sp.delete("author");
-    if (hideClosedMergedOverride !== undefined) sp.set("hide_closed", hideClosedMergedOverride ? "1" : "0");
-    else sp.delete("hide_closed");
-    if (hideMergeQueuedOverride !== undefined) sp.set("hide_merge_queued", hideMergeQueuedOverride ? "1" : "0");
-    else sp.delete("hide_merge_queued");
+    for (const [name, hidden, only] of [
+      ["hide_closed", hideClosedMergedOverride, onlyClosedMerged],
+      ["hide_merge_queued", hideMergeQueuedOverride, onlyMergeQueued],
+      ["hide_bots", hideBotsOverride || undefined, onlyBots],
+      ["hide_drafts", hideDraftsOverride || undefined, onlyDrafts],
+    ] as const) {
+      if (only) sp.set(name, "only");
+      else if (hidden !== undefined) sp.set(name, hidden ? "1" : "0");
+      else sp.delete(name);
+    }
+    for (const [name, value] of [
+      ["starred", starred && "1"],
+      ["hide_bot_authored_issues", hideBotAuthoredIssues && "1"],
+      ["referenced_by_pr", referencedByPR],
+      ["involves_me", involvesMe],
+      ["unassigned", unassigned],
+      ["attributes", pullAttributeFilters.join(",")],
+    ] as const) {
+      if (value) sp.set(name, value);
+      else sp.delete(name);
+    }
+    const labels = labelFilterParams(labelFilters);
+    for (const name of ["labels", "exclude_labels"] as const) {
+      sp.delete(name);
+      for (const label of labels[name] ?? []) sp.append(name, label);
+    }
     if (timeRange !== timeRangeDefault || (!defaultsHydrated && (timeRangeSelected || sp.has("range"))))
       sp.set("range", timeRange);
     else sp.delete("range");
@@ -2048,10 +2168,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     } else {
       sp.delete("collapsed");
     }
-    const qs = sp.toString();
-    const path = window.location.pathname || getBasePath();
-    const url = path + (qs ? `?${qs}` : "");
-    history.replaceState(null, "", url);
+    replaceHistoryParams(sp);
   }
 
   return {
@@ -2090,6 +2207,7 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getActivitySearch,
     getActivityAuthor,
     getActivityAuthors,
+    authorLabel,
     isActivityAuthorsLoading,
     getActivityAuthorsError,
     getTimeRange,
@@ -2126,7 +2244,9 @@ export function createActivityStore(opts: ActivityStoreOptions) {
     getUnassigned,
     markActivityStale,
     setActivityFilterTypes,
+    setActivitySearchDraft,
     setActivitySearch,
+    getEffectiveActivitySearch,
     setActivityAuthor,
     setTimeRange,
     setViewMode,

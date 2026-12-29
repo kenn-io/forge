@@ -35,14 +35,7 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
     () =>
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        for (const testCase of [
-          "fleet",
-          "sync",
-          "notifications",
-          "search by meaning",
-          "lost response",
-          "read errors",
-        ] as const) {
+        for (const testCase of ["fleet", "sync", "notifications", "lost response", "read errors"] as const) {
           const settings = makeSettings();
           let posts = 0;
           let reads = 0;
@@ -66,7 +59,6 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
               },
               sync: { ...settings.sync, restart_required: testCase === "sync" && pending },
               notifications: { ...settings.notifications, restart_required: testCase === "notifications" && pending },
-              search_by_meaning_restart_required: testCase === "search by meaning" && pending,
             });
           });
           const result = yield* workflow.restart;
@@ -74,7 +66,6 @@ it.layer(SettingsTestLayer, { excludeTestServices: true })("restart", (it) => {
           assert.strictEqual(reads, testCase === "read errors" ? 5 : 2);
           assert.isFalse(result.fleet.restart_required);
           assert.isFalse(result.mcp.restart_required);
-          assert.isNotTrue(result.search_by_meaning_restart_required);
         }
       }),
     20000,
@@ -617,6 +608,39 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
       yield* workflow.removeRepo("acme", "api", { provider: "github", host: "github.com" });
 
       assert.deepStrictEqual(observedRequests, ["DELETE /api/v1/repo/github/acme/api"]);
+    }),
+  );
+
+  it.effect("reports a tracking glob the server still has after its removal fails", () =>
+    Effect.gen(function* () {
+      const glob = {
+        provider: "github",
+        platform_host: "github.com",
+        owner: "acme",
+        name: "lib-*",
+        repo_path: "acme/lib-*",
+        is_glob: true,
+        matched_repo_count: 2,
+        hidden_from_ui: false,
+        issue_pr_references: true,
+      };
+      const workflow = yield* SettingsWorkflow;
+      for (const testCase of [
+        { remaining: [glob], outcome: "Failure" },
+        { remaining: [], outcome: "Success" },
+      ]) {
+        vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = input instanceof Request ? input : new Request(input, init);
+          if (request.method === "DELETE") throw new TypeError("connection lost");
+          return Response.json(makeSettings(testCase.remaining));
+        });
+
+        const exit = yield* Effect.exit(
+          workflow.removeRepo("acme", "lib-*", { provider: "github", host: "github.com" }),
+        );
+
+        assert.strictEqual(exit._tag, testCase.outcome);
+      }
     }),
   );
 
@@ -1291,6 +1315,35 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
     }),
   );
 
+  it.effect("confirms a GitHub pattern the server saved in lower case after its response is lost", () =>
+    Effect.gen(function* () {
+      const configured = makeSettings([
+        {
+          provider: "github",
+          platform_host: "github.com",
+          owner: "acme",
+          name: "lib-*",
+          repo_path: "acme/lib-*",
+          is_glob: true,
+          issue_pr_references: false,
+          matched_repo_count: 0,
+          hidden_from_ui: false,
+        },
+      ]);
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        return request.method === "POST"
+          ? Promise.reject(new TypeError("response lost after commit"))
+          : Promise.resolve(Response.json(configured));
+      });
+
+      const workflow = yield* SettingsWorkflow;
+      const result = yield* workflow.addRepo("Acme", "Lib-*", { provider: "github", host: "github.com" });
+
+      assert.strictEqual(result.repos[0]?.name, "lib-*");
+    }),
+  );
+
   it.effect("returns the repositories a bulk add created next to the settings", () =>
     Effect.gen(function* () {
       const added = [
@@ -1374,6 +1427,45 @@ it.layer(SettingsTestLayer)("ordered settings writes", (it) => {
 
         assert.strictEqual(failure._tag, "TransientTransportError");
       }
+    }),
+  );
+
+  it.effect("reports an MCP companion change that did not take effect after a transport failure", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      const original = makeSettings();
+      original.mcp = { ...original.mcp, enabled: true, diff_cache_mb: 128 };
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT") throw new TypeError("request did not reach server");
+        return Response.json(original);
+      });
+
+      for (const change of [{ enabled: false }, { port: 9123 }, { diff_cache_mb: 256 }]) {
+        const failure = yield* Effect.flip(
+          workflow.persist(() => ({ mcp: { enabled: true, port: 0, diff_cache_mb: 128, ...change } })),
+        );
+
+        assert.strictEqual(failure._tag, "TransientTransportError");
+      }
+    }),
+  );
+
+  it.effect("accepts a committed MCP companion change after its response is lost", () =>
+    Effect.gen(function* () {
+      const workflow = yield* SettingsWorkflow;
+      // The server leaves a default port and cache size out of its answer.
+      const { port: _port, diff_cache_mb: _cache, ...mcp } = makeSettings().mcp;
+      const saved = { ...makeSettings(), mcp: { ...mcp, enabled: false } };
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        if (request.method === "PUT") throw new TypeError("response lost after commit");
+        return Response.json(saved);
+      });
+
+      const result = yield* workflow.persist(() => ({ mcp: { enabled: false, port: 0, diff_cache_mb: 0 } }));
+
+      assert.isFalse(result.mcp.enabled);
     }),
   );
 

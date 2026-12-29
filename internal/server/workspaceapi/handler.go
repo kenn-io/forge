@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/internal/workspace/localruntime"
+	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/kwt/worktree"
 	"golang.org/x/sync/singleflight"
@@ -116,7 +117,7 @@ type Deps struct {
 	) bool
 	ProviderWriteGate           providerplane.WriteAdmitter
 	LaunchSpecResolver          providerplane.WorkspaceLaunchSpecResolver
-	PullCandidates              workspace.PullCandidateSource
+	PullCandidates              prmonitor.PullCandidateSource
 	ProviderWorkspaceAutomation ProviderWorkspaceAutomation
 	MergeRequestWorktreeSource  MergeRequestWorktreeSource
 	WorkspaceTargetSource       WorkspaceTargetSource
@@ -157,14 +158,14 @@ type Handler struct {
 	enqueueDetailSync              func(string, []any, db.Repo, int, func(context.Context) error, func(context.Context)) bool
 	providerWriteGate              providerplane.WriteAdmitter
 	launchSpecResolver             providerplane.WorkspaceLaunchSpecResolver
-	pullCandidates                 workspace.PullCandidateSource
+	pullCandidates                 prmonitor.PullCandidateSource
 	providerWorkspaceAutomation    ProviderWorkspaceAutomation
 	mergeRequestWorktreeSource     MergeRequestWorktreeSource
 	workspaceTargetSource          WorkspaceTargetSource
 	kataTargets                    WorkspaceKataTargets
 	hub                            *eventHubAdapter
-	workspacePRMonitor             *workspace.PRMonitor
-	workspacePushedHeadObserver    *workspace.PushedHeadObserver
+	workspacePRMonitor             *prmonitor.Monitor
+	workspacePushedHeadObserver    *prmonitor.PushedHeadObserver
 	workspaceDiffCache             *workspaceDiffCache
 	tmuxActivity                   *tmuxActivityTracker
 	idle                           atomic.Pointer[idleRuntimes] // nil while idle stop is off
@@ -203,6 +204,10 @@ type Handler struct {
 	workspaceRuntimeLocks httpapi.KeyedLocks
 	// t3Launches joins overlapping identical T3 Code launches into one thread.
 	t3Launches singleflight.Group
+	// stoppedT3Threads holds, by workspace ID, the threads that deletion
+	// attempts stopped and that still need moving once the worktree is gone.
+	stoppedT3ThreadsMu sync.Mutex
+	stoppedT3Threads   map[string][]stoppedT3CodeThread
 	// runtimeRecoveryPassMu serializes recovery passes with each other. It
 	// guards runtimeRecoveryCursor and keeps the base-terminal bookkeeping a
 	// pass reads and rewrites around its I/O from interleaving.
@@ -307,25 +312,36 @@ func New(deps Deps) *Handler {
 		workspaceWarmWake:              make(chan struct{}, 1),
 		baseRestoreBudget:              10 * time.Second,
 		workspaceDeleting:              make(map[string]*workspaceDeletion),
+		stoppedT3Threads:               make(map[string][]stoppedT3CodeThread),
 		initialMessages:                make(map[initialMessageKey]initialMessageAttempt),
 		tmuxActivity:                   newTmuxActivityTracker(now),
 		lifecycleCtx:                   lifecycleCtx,
 		lifecycleCancel:                lifecycleCancel,
 		lifecycleDone:                  make(chan struct{}),
 	}
+	if deps.AgentActivity != nil {
+		deps.AgentActivity.OnStateChange = func(agent string) {
+			// Session lists leave out what T3 Code's thread inventory reports, and
+			// one inventory pass can change enough threads to overrun slow clients.
+			if agent == string(localruntime.LaunchTargetT3Code) {
+				return
+			}
+			h.hub.Broadcast(Event{Type: "agent_activity_changed", Data: struct{}{}})
+		}
+	}
 	if deps.ExecutionWorker.Enabled {
 		h.workerBroker = devbox.NewBrokerClient(deps.ExecutionWorker.BrokerSocket)
 	}
 	if deps.DB != nil && deps.Workspaces != nil && !deps.ExecutionWorker.Enabled {
-		monitorOptions := workspace.PRMonitorOptions{
+		monitorOptions := prmonitor.Options{
 			LaunchSpecs: deps.Workspaces, PullCandidates: deps.PullCandidates,
-			MissingWorktrees: &workspace.MissingWorktrees{},
+			MissingWorktrees: &prmonitor.MissingWorktrees{},
 			RetireUnresolvedWorkspace: func(_ context.Context, workspaceID string) error {
 				return h.queueWorkspaceRetirement(workspaceID)
 			},
 		}
-		h.workspacePRMonitor = workspace.NewPRMonitor(deps.DB, monitorOptions)
-		h.workspacePushedHeadObserver = workspace.NewPushedHeadObserver(
+		h.workspacePRMonitor = prmonitor.New(deps.DB, monitorOptions)
+		h.workspacePushedHeadObserver = prmonitor.NewPushedHeadObserver(
 			deps.DB, deps.Workspaces, monitorOptions,
 		)
 	}

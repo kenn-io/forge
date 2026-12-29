@@ -11,6 +11,7 @@
     Spinner,
     StatusDot,
     formatRelativeTime,
+    foldText,
   } from "@kenn-io/kit-ui";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleDashedIcon from "@lucide/svelte/icons/circle-dashed";
@@ -133,10 +134,10 @@
   );
   const syncState = $derived(stores.sync.getSyncState());
   const visibleRepositories = $derived.by(() => {
-    const query = repositoryFilter.trim().toLowerCase();
+    const query = foldText(repositoryFilter.trim());
     if (!query) return repositories;
     return repositories.filter((repository) =>
-      repository.name_with_owner.toLowerCase().includes(query),
+      foldText(repository.name_with_owner).includes(query),
     );
   });
   const selectedRepositoryRows = $derived(
@@ -449,6 +450,12 @@
     });
   }
 
+  function doThisLater(): void {
+    // Remember completion, but keep setup closed this session even without a repository.
+    onComplete();
+    onDismiss();
+  }
+
   function openPullView(pull: PullRequest): void {
     onDismiss();
     navigate(pullRoute(pull));
@@ -633,7 +640,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" disabled={local.busy} onclick={onDismiss}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={doThisLater}>
       I’ll do this later
     </button>
   </header>

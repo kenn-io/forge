@@ -34,6 +34,9 @@
   // The library drops menu nodes without telling us, so keep the one live
   // icon and unmount it when the next menu renders or the tree goes away.
   let menuIcon: ReturnType<typeof mount> | undefined;
+  // Deselecting one of several files reports the rest as a new selection,
+  // which must not open a file while the parent's choice is being cleared.
+  let clearingSelection = false;
 
   function unmountMenuIcon(): void {
     if (menuIcon) void unmount(menuIcon);
@@ -119,8 +122,13 @@
         [data-truncate-marker-cell] {
           display: none;
         }
+        /* Lets the search box keep its right gutter in a phone-width sidebar. */
+        [data-file-tree-search-input] {
+          min-width: 0;
+        }
       `,
       onSelectionChange: (paths) => {
+        if (clearingSelection) return;
         const candidate = paths[0];
         if (!candidate) {
           onSelect?.(null);
@@ -172,6 +180,15 @@
       // Active path not present after a tree update — ignore so the
       // user can still navigate.
     }
+  });
+
+  // With no file open, drop the selection: the tree only reports a change, so
+  // picking the file that was last open would otherwise do nothing.
+  $effect(() => {
+    if (!instance || activePath) return;
+    clearingSelection = true;
+    for (const path of instance.getSelectedPaths()) instance.getItem(path)?.deselect();
+    clearingSelection = false;
   });
 
   // Renders the right-click menu as a detached DOM element. The

@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -51,6 +52,7 @@ const (
 	defaultTimeRange                       = "7d"
 	defaultBasePath                        = "/"
 	defaultSyncBudgetPerHour               = 500
+	defaultGitHubSyncBudgetPerHour         = 2500 // half of what GitHub grants a user
 	defaultBranchActivityRetentionDays     = 90
 	defaultBranchActivityMaxCommits        = 5000
 	DefaultInitialTimelineEntryLimit       = 50
@@ -295,6 +297,80 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 	return nil
 }
 
+// PinnedFilter stores a reusable search query token or expression shown as a
+// quick-toggle chip across list views.
+type PinnedFilter struct {
+	Query string `toml:"query" json:"query"`
+	Label string `toml:"label,omitempty" json:"label,omitempty"`
+}
+
+func normalizePinnedFilters(filters []PinnedFilter) error {
+	seenQueries := make(map[string]struct{}, len(filters))
+	for i := range filters {
+		filter := &filters[i]
+		filter.Query = strings.TrimSpace(filter.Query)
+		filter.Label = strings.TrimSpace(filter.Label)
+		if filter.Query == "" {
+			return fmt.Errorf("pinned_filters[%d]: query is required", i)
+		}
+		if err := validatePinnedFilterQuery(filter.Query); err != nil {
+			return fmt.Errorf("pinned_filters[%d]: %w", i, err)
+		}
+		key := strings.ToLower(filter.Query)
+		if _, ok := seenQueries[key]; ok {
+			return fmt.Errorf("config: duplicate pinned filter query %q", filter.Query)
+		}
+		seenQueries[key] = struct{}{}
+	}
+	return nil
+}
+
+// validatePinnedFilterQuery rejects unclosed quotes and trailing negation
+// operators that would absorb or negate subsequent search terms when combined.
+func validatePinnedFilterQuery(query string) error {
+	var quote rune
+	var b strings.Builder
+	var quoted, bang, negateNext bool
+	flush := func() {
+		text := b.String()
+		if !quoted && (text == "NOT" && !bang || text == "" && bang) {
+			negateNext = true
+		} else if text != "" {
+			negateNext = false
+		}
+		b.Reset()
+		quoted, bang = false, false
+	}
+	for _, r := range query {
+		atStart := b.Len() == 0 && !quoted
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+				continue
+			}
+			b.WriteRune(r)
+		case r == '!' && atStart && !bang:
+			bang = true
+		case (r == '"' || r == '\'') && atStart:
+			quote = r
+			quoted = true
+		case unicode.IsSpace(r) || r == '\ufeff':
+			flush()
+		default:
+			b.WriteRune(r)
+		}
+	}
+	if quote != 0 {
+		return fmt.Errorf("query %q has an unclosed quote", query)
+	}
+	flush()
+	if negateNext {
+		return fmt.Errorf("query %q ends with an incomplete negation", query)
+	}
+	return nil
+}
+
 // DocFolder names a markdown folder registered for docs mode. Path
 // normalization and existence checks are handled by the docs registry
 // when the folder is used or edited.
@@ -462,11 +538,13 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		return err
 	}
 	r.Platform = platform
-
-	// Check if either field contains a full GitHub URL or SSH
-	// address. If so, extract owner/name from it.
-	for _, raw := range []string{r.Owner, r.Name} {
-		ref, err := parseRepoRef(raw, r.Platform)
+	// Extract owner and name from URLs or SSH addresses pasted into either field.
+	for i, raw := range []string{r.Owner, r.Name} {
+		var ownerHost *string
+		if i == 0 && r.Platform == string(platformpkg.KindGitLab) && (hadPlatformHost || strings.TrimSpace(r.Name) != "") {
+			ownerHost = &r.PlatformHost
+		}
+		ref, err := parseRepoRef(raw, r.Platform, ownerHost)
 		if err != nil {
 			return err
 		}
@@ -556,7 +634,7 @@ type parsedRepoRef struct {
 	name     string
 }
 
-func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
+func parseRepoRef(raw, configuredPlatform string, ownerHost *string) (parsedRepoRef, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return parsedRepoRef{}, nil
@@ -589,6 +667,16 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else if m := bareHostRepoRe.FindStringSubmatch(raw); m != nil {
+			// A dotted GitLab group can look like a host in a pasted path.
+			if ownerHost != nil && !strings.Contains(m[1], ":") {
+				expected, err := normalizePlatformHost(platform, *ownerHost)
+				if err != nil {
+					return parsedRepoRef{}, err
+				}
+				if !strings.EqualFold(hostNameForMatch(m[1]), hostNameForMatch(expected)) {
+					return parsedRepoRef{}, nil
+				}
+			}
 			host = strings.ToLower(m[1])
 			path = m[2]
 		} else {
@@ -605,9 +693,27 @@ func parseRepoRef(raw, configuredPlatform string) (parsedRepoRef, error) {
 	}
 
 	path = cleanPath(path)
-	if refPlatform == string(platformpkg.KindBitbucket) && host != platformpkg.DefaultBitbucketHost &&
+	if refPlatform == string(platformpkg.KindBitbucket) && normalizePublicHost(host) != platformpkg.DefaultBitbucketHost &&
 		(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://")) {
-		path = strings.TrimPrefix(path, "scm/")
+		parts := strings.SplitN(path, "/", 5)
+		if len(parts) >= 3 && parts[2] == "repos" && (parts[0] == "projects" || parts[0] == "users") {
+			if parts[1] == "" {
+				field := "project key"
+				if parts[0] == "users" {
+					field = "username"
+				}
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing %s", raw, field)
+			}
+			if len(parts) < 4 || parts[3] == "" {
+				return parsedRepoRef{}, fmt.Errorf("incomplete Bitbucket URL %q: missing repository slug", raw)
+			}
+			path = parts[1] + "/" + parts[3]
+			if parts[0] == "users" {
+				path = "~" + path
+			}
+		} else {
+			path = strings.TrimPrefix(path, "scm/")
+		}
 	}
 	if platformpkg.AllowsNestedOwner(platformpkg.Kind(refPlatform)) {
 		owner, name, err := splitGitLabPath(raw, path)
@@ -652,18 +758,16 @@ func splitGitLabPath(raw, path string) (string, string, error) {
 			"incomplete GitLab reference %q: expected namespace/repo", raw,
 		)
 	}
+	// GitLab reserves the top-level path "groups" for group pages.
+	if strings.EqualFold(parts[0], "groups") {
+		return "", "", fmt.Errorf("GitLab group page %q is not a project", path)
+	}
 	return strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1], nil
 }
 
 func stripGitLabWebUISuffix(parts []string) []string {
-	for i := 0; i+2 < len(parts); i++ {
-		if parts[i] != "-" {
-			continue
-		}
-		switch parts[i+1] {
-		case "merge_requests", "issues", "tree", "blob", "commit", "commits":
-			return parts[:i]
-		}
+	if i := slices.Index(parts, "-"); i >= 0 {
+		return parts[:i]
 	}
 	return parts
 }
@@ -1129,6 +1233,8 @@ type Fleet struct {
 	// DeclaredSpokes is operator-owned; Forge never writes it. Members holds
 	// the enrolled state Forge records for declared and CLI-enrolled spokes.
 	DeclaredSpokes []FleetDeclaredSpoke `toml:"declared_spokes,omitempty" json:"-"`
+	// ReportHostCapacity shares this daemon's OS readings with Fleet snapshot readers.
+	ReportHostCapacity bool `toml:"report_host_capacity,omitempty" json:"-"`
 }
 
 func (f *Fleet) RoleOrDefault() FleetRole {
@@ -1217,6 +1323,7 @@ type Config struct {
 	TrustReverseProxy bool                     `toml:"trust_reverse_proxy"`
 	Repos             []Repo                   `toml:"repos"`
 	RepoPresets       []RepoPreset             `toml:"repo_presets"`
+	PinnedFilters     []PinnedFilter           `toml:"pinned_filters"`
 	KataProjects      []KataProjectRepoMapping `toml:"kata_projects"`
 	Platforms         []PlatformConfig         `toml:"platforms"`
 	GitHubOwnerTokens []GitHubOwnerTokenConfig `toml:"github_owner_tokens"`
@@ -1241,6 +1348,7 @@ type Config struct {
 	Fleet             Fleet                    `toml:"fleet"`
 	API               API                      `toml:"api"`
 	MCP               MCP                      `toml:"mcp"`
+	Remote            *Remote                  `toml:"remote" json:"-"`
 	ExecutionWorker   ExecutionWorker          `toml:"execution_worker"`
 	Devboxes          Devboxes                 `toml:"devboxes"`
 	// Embeddings configures the optional embedding endpoint behind semantic
@@ -1265,7 +1373,70 @@ type Config struct {
 	upgradedRepositoryIDs bool
 	// upgradedRelay records that load converted a single [relay] table into
 	// [[relay]], so startup saves the file once.
-	upgradedRelay bool
+	upgradedRelay           bool
+	originalEmbeddings      *embedconfig.Embedder
+	originalLocalEmbeddings string
+	// file is the file content this config matches. Copies share it, so a save
+	// through any of them counts for all.
+	file *syncedFile
+}
+
+type syncedFile struct {
+	path string
+	sum  [sha256.Size]byte
+	// rejected says why the content with rejectedSum was not loaded.
+	rejected    string
+	rejectedSum [sha256.Size]byte
+	onRefused   func()
+}
+
+// UnloadedEditsError reports a save that would undo edits to the config file
+// that the running config never loaded.
+type UnloadedEditsError struct {
+	// Reason says why the edits were rejected. It is empty for valid edits that
+	// nothing has tried to load yet.
+	Reason string
+}
+
+func (e *UnloadedEditsError) Error() string {
+	if e.Reason == "" {
+		return "the config file was just edited and Forge has not loaded the edits yet; try again in a moment"
+	}
+	return "Forge could not load the latest edits to the config file, and saving would undo them. Fix and save the file, or restart Forge if it needs a new environment variable, then try again. Reason: " + e.Reason
+}
+
+// RejectEdits records why candidate, loaded from the same file, did not replace
+// c, for a later refused Save to report.
+func (c *Config) RejectEdits(candidate *Config, reason string) {
+	if c.file != nil && candidate != nil && candidate.file != nil {
+		c.file.rejected, c.file.rejectedSum = reason, candidate.file.sum
+	}
+}
+
+// OnRefusedSave sets what runs when Save returns an UnloadedEditsError. Save's
+// caller may hold locks, so fn must not block.
+func (c *Config) OnRefusedSave(fn func()) {
+	if c.file != nil {
+		c.file.onRefused = fn
+	}
+}
+
+// refuseSave reports the edits in data, which c was not loaded from.
+func (c *Config) refuseSave(data []byte) error {
+	if c.file.onRefused != nil {
+		c.file.onRefused()
+	}
+	if c.file.rejected != "" && c.file.rejectedSum == sha256.Sum256(data) {
+		return &UnloadedEditsError{Reason: c.file.rejected}
+	}
+	disk, err := decodeConfig(c.file.path, data, c.RuntimeOverrides())
+	if err == nil {
+		err = disk.validate()
+	}
+	if err != nil {
+		return &UnloadedEditsError{Reason: strings.ReplaceAll(err.Error(), c.file.path, filepath.Base(c.file.path))}
+	}
+	return &UnloadedEditsError{}
 }
 
 // API configures the HTTP API surface.
@@ -1520,6 +1691,12 @@ func Load(path string) (*Config, error) {
 	return LoadWithOverrides(path, Overrides{})
 }
 
+// LoadForLocalClient loads the settings needed for local daemon discovery.
+// A broken remote must not prevent a client from connecting locally.
+func LoadForLocalClient(path string) (*Config, error) {
+	return LoadWithOverrides(path, Overrides{localClient: true})
+}
+
 // LoadWithOverrides applies explicit listener flags above environment and file values.
 func LoadWithOverrides(path string, overrides Overrides) (*Config, error) {
 	cfg, err := load(path, overrides)
@@ -1538,7 +1715,11 @@ func load(path string, overrides Overrides) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
 	}
-	return decodeConfig(path, data, overrides)
+	cfg, err := decodeConfig(path, data, overrides)
+	if cfg != nil {
+		cfg.file = &syncedFile{path: path, sum: sha256.Sum256(data)}
+	}
+	return cfg, err
 }
 
 // decodeConfig normalizes data as the config at path without running validation.
@@ -1571,12 +1752,21 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
 	cfg.upgradedRelay = upgradedRelay
-	meta, err := toml.Decode(text, cfg)
+	var target any = cfg
+	if overrides.localClient {
+		// Defer the entire table so even a wrong TOML value type in
+		// [remote] cannot interfere with local settings.
+		target = &struct {
+			*Config
+			Remote toml.Primitive `toml:"remote"`
+		}{Config: cfg}
+	}
+	meta, err := toml.Decode(text, target)
 	if err != nil {
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
 	upgradeStockNomic(cfg)
-	if err := rejectUnsupportedConfigKeys(meta); err != nil {
+	if err := rejectUnsupportedConfigKeys(meta, overrides); err != nil {
 		// The decode succeeded, so return the populated config with the
 		// rejection: a reload must still see a rejected candidate's
 		// declared token env names to keep stripping them.
@@ -1602,10 +1792,17 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	cfg.Modes = cfg.Modes.WithDefaults()
 	cfg.Workspaces = cfg.Workspaces.withDefaults()
 
+	var writtenRelative bool
+	if cfg.runtime.sources["data_dir"] == "file" {
+		cfg.DataDir, writtenRelative, err = resolveFileDataDir(path, cfg.DataDir)
+		if err != nil {
+			return cfg, err
+		}
+	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir()
 	}
-	cfg.dataDirWasRelative = !filepath.IsAbs(cfg.DataDir)
+	cfg.dataDirWasRelative = writtenRelative || !filepath.IsAbs(cfg.DataDir)
 	canonicalDir, err := CanonicalDataDir(cfg.DataDir)
 	if err != nil {
 		// The decode succeeded; return the config with the error so a
@@ -1637,10 +1834,6 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 	}
 	if cfg.Notifications.BatchSize == 0 {
 		cfg.Notifications.BatchSize = 25
-	}
-
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 
 	if strings.TrimSpace(cfg.IssueWorkspaceBranchStyle) == "" {
@@ -1675,7 +1868,12 @@ func LoadForGitHubAppRepair(path string) (*Config, error) {
 	return cfg, cfg.validate()
 }
 
-func rejectUnsupportedConfigKeys(meta toml.MetaData) error {
+func rejectUnsupportedConfigKeys(meta toml.MetaData, overrides Overrides) error {
+	if !overrides.localClient {
+		if err := checkRemoteKeys(meta); err != nil {
+			return err
+		}
+	}
 	for _, key := range meta.Undecoded() {
 		if len(key) >= 1 && (key[0] == "notebooks" || key[0] == "vaults") {
 			return fmt.Errorf("[[%s]] is not supported; use [[doc_folders]]", key[0])
@@ -1705,6 +1903,11 @@ func (c *Config) DataDirWasRelative() bool {
 
 // validate runs every config rule.
 func (c *Config) validate() error {
+	if c.Remote != nil {
+		if err := c.Remote.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := c.validateDevboxes(); err != nil {
 		return err
 	}
@@ -1828,6 +2031,9 @@ func (c *Config) validate() error {
 		return err
 	}
 	if err := normalizeRepoPresets(c.RepoPresets); err != nil {
+		return err
+	}
+	if err := normalizePinnedFilters(c.PinnedFilters); err != nil {
 		return err
 	}
 
@@ -3813,6 +4019,9 @@ func (c *Config) TokenEnvNames() []string {
 	if c.GitHubTokenEnv != "" {
 		names = appendTokenEnvName(names, c.GitHubTokenEnv)
 	}
+	if c.Remote != nil {
+		names = appendTokenEnvName(names, c.Remote.TokenEnv)
+	}
 	for _, item := range c.GitHubOwnerTokens {
 		names = appendTokenEnvName(names, item.TokenEnv)
 	}
@@ -3986,14 +4195,18 @@ func isUnsupportedHostnameFlag(err error, stderr []byte) bool {
 		strings.Contains(text, "unknown shorthand flag")
 }
 
-// BudgetPerHour returns the effective hourly sync ceiling. Zero means unset,
-// including on a Config built without Load, so it resolves to the default
-// rather than a ceiling that refuses every request.
-func (c *Config) BudgetPerHour() int {
-	if c.SyncBudgetPerHour == 0 {
+// BudgetPerHour returns the effective hourly sync ceiling for one provider. Zero
+// means unset, so it resolves to the provider's default rather than a ceiling
+// that refuses every request.
+func (c *Config) BudgetPerHour(kind platformpkg.Kind) int {
+	switch {
+	case c.SyncBudgetPerHour != 0:
+		return c.SyncBudgetPerHour
+	case kind == platformpkg.KindGitHub:
+		return defaultGitHubSyncBudgetPerHour
+	default:
 		return defaultSyncBudgetPerHour
 	}
-	return c.SyncBudgetPerHour
 }
 
 func (c *Config) ListenAddr() string {
@@ -4284,6 +4497,7 @@ type configFile struct {
 	TrustReverseProxy           bool                     `toml:"trust_reverse_proxy,omitempty"`
 	Repos                       []Repo                   `toml:"repos"`
 	RepoPresets                 []RepoPreset             `toml:"repo_presets,omitempty"`
+	PinnedFilters               []PinnedFilter           `toml:"pinned_filters,omitempty"`
 	KataProjects                []KataProjectRepoMapping `toml:"kata_projects,omitempty"`
 	Platforms                   []PlatformConfig         `toml:"platforms,omitempty"`
 	GitHubOwnerTokens           []GitHubOwnerTokenConfig `toml:"github_owner_tokens,omitempty"`
@@ -4308,6 +4522,7 @@ type configFile struct {
 	Fleet                       Fleet                    `toml:"fleet,omitempty"`
 	API                         API                      `toml:"api,omitempty"`
 	MCP                         MCP                      `toml:"mcp,omitempty"`
+	Remote                      *Remote                  `toml:"remote,omitempty"`
 	ExecutionWorker             ExecutionWorker          `toml:"execution_worker,omitempty"`
 	Devboxes                    Devboxes                 `toml:"devboxes,omitempty"`
 	Embeddings                  *embedconfig.Embedder    `toml:"embeddings,omitempty"`
@@ -4346,21 +4561,73 @@ func createConfigReplacement(path string) (*atomicfile.File, error) {
 			return nil, fmt.Errorf("creating config directory: %w", err)
 		}
 	}
-	file, err := atomicfile.Create(savePath)
+	file, err := atomicfile.Create(savePath, atomicfile.WithPrivate())
 	if err != nil {
 		return nil, fmt.Errorf("creating temp config: %w", err)
 	}
 	return file, nil
 }
 
-// Save writes the current config to the given path.
+// Save writes the current config to the given path. It returns an
+// UnloadedEditsError, and writes nothing, when the file has edits that this
+// config was not loaded from.
 func (c *Config) Save(path string) error {
 	cfg := c.copyForSave()
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("validating config: %w", err)
 	}
-	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	synced := cfg.file != nil && cfg.file.path == path
+	if synced && err == nil && cfg.file.sum != sha256.Sum256(data) {
+		return cfg.refuseSave(data)
+	}
+	after, err := cfg.fileForm(path)
+	if err != nil {
+		return err
+	}
+	if len(data) != 0 {
+		data, err = editConfig(path, data, after, cfg.RuntimeOverrides())
+		if err != nil {
+			return fmt.Errorf("editing config: %w", err)
+		}
+	} else {
+		data, err = encodeConfig(after)
+		if err != nil {
+			return err
+		}
+	}
+	if err := publishConfig(path, data); err != nil {
+		return err
+	}
+	if synced {
+		cfg.file.sum = sha256.Sum256(data)
+	}
+	return nil
+}
+
+func publishConfig(path string, data []byte) error {
+	file, err := createConfigReplacement(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Abort() }()
+	if _, err := file.Write(data); err != nil {
+		return fmt.Errorf("writing config: %w", err)
+	}
+	// ErrPublished means the new config is already in place and only a
+	// later directory fsync failed; callers must not roll back.
+	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
+		return fmt.Errorf("renaming temp config: %w", err)
+	}
+	return nil
+}
+
+func (cfg *Config) fileForm(path string) (configFile, error) {
+	if err := cfg.restoreRuntimeFileValues(path); err != nil {
+		return configFile{}, err
 	}
 	f := configFile{
 		AirplaneMode:                cfg.AirplaneMode,
@@ -4377,6 +4644,7 @@ func (c *Config) Save(path string) error {
 		TrustReverseProxy:           cfg.TrustReverseProxy,
 		Repos:                       reposForSave(cfg.Repos, cfg.DefaultPlatformHost),
 		RepoPresets:                 cloneRepoPresets(cfg.RepoPresets),
+		PinnedFilters:               slices.Clone(cfg.PinnedFilters),
 		KataProjects:                slices.Clone(cfg.KataProjects),
 		Platforms:                   cfg.Platforms,
 		GitHubOwnerTokens:           cfg.GitHubOwnerTokens,
@@ -4401,10 +4669,12 @@ func (c *Config) Save(path string) error {
 		Fleet:                       cfg.Fleet,
 		API:                         cfg.API,
 		MCP:                         cfg.MCP,
+		Remote:                      cfg.Remote,
 		ExecutionWorker:             cfg.ExecutionWorker,
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,
 		SearchByMeaningOff:          cfg.SearchByMeaningOff,
+		SyncBudgetPerHour:           cfg.SyncBudgetPerHour,
 	}
 	if cfg.Embeddings != (embedconfig.Embedder{}) {
 		embeddings := cfg.Embeddings
@@ -4412,9 +4682,6 @@ func (c *Config) Save(path string) error {
 	}
 	if cfg.DefaultPlatformHost == defaultPlatformHost {
 		f.DefaultPlatformHost = ""
-	}
-	if cfg.SyncBudgetPerHour != defaultSyncBudgetPerHour {
-		f.SyncBudgetPerHour = cfg.SyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize != 0 && cfg.SSEBufferSize != defaultSSEBufferSize {
 		f.SSEBufferSize = cfg.SSEBufferSize
@@ -4429,20 +4696,7 @@ func (c *Config) Save(path string) error {
 		f.IssueWorkspaceBranchStyle = cfg.IssueWorkspaceBranchStyle
 	}
 
-	file, err := createConfigReplacement(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Abort() }()
-	if err := toml.NewEncoder(file).Encode(f); err != nil {
-		return fmt.Errorf("encoding config: %w", err)
-	}
-	// ErrPublished means the new config is already in place and only a
-	// later directory fsync failed; callers must not roll back.
-	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
-		return fmt.Errorf("renaming temp config: %w", err)
-	}
-	return nil
+	return f, nil
 }
 
 func (c *Config) copyForSave() Config {
@@ -4452,6 +4706,7 @@ func (c *Config) copyForSave() Config {
 	cfg := *c
 	cfg.Repos = slices.Clone(c.Repos)
 	cfg.RepoPresets = cloneRepoPresets(c.RepoPresets)
+	cfg.PinnedFilters = slices.Clone(c.PinnedFilters)
 	cfg.KataProjects = slices.Clone(c.KataProjects)
 	cfg.Platforms = slices.Clone(c.Platforms)
 	cfg.AllowedHosts = slices.Clone(c.AllowedHosts)
@@ -4514,9 +4769,6 @@ func (c *Config) copyForSave() Config {
 	}
 	if cfg.Activity.DefaultBranchMaxCommits == 0 {
 		cfg.Activity.DefaultBranchMaxCommits = defaultBranchActivityMaxCommits
-	}
-	if cfg.SyncBudgetPerHour == 0 {
-		cfg.SyncBudgetPerHour = defaultSyncBudgetPerHour
 	}
 	if cfg.SSEBufferSize == 0 {
 		cfg.SSEBufferSize = defaultSSEBufferSize

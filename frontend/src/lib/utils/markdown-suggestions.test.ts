@@ -76,6 +76,31 @@ describe("parseMarkdownSuggestions", () => {
     ]);
   });
 
+  test.each([
+    {
+      name: "removes the fence indent and keeps nested indentation",
+      body: "  ```suggestion\n  key:\n    child: value\n  ```",
+      want: "key:\n  child: value",
+    },
+    {
+      name: "removes only the spaces a shallower line has",
+      body: "   ```suggestion\n key:\n\nvalue\n   ```",
+      want: "key:\n\nvalue",
+    },
+    {
+      name: "splits a tab that crosses the fence indent",
+      body: "  ```suggestion\n\tone\n \ttwo\n  \tthree\n  ```",
+      want: "  one\n  two\n\tthree",
+    },
+    {
+      name: "keeps indentation under an unindented fence",
+      body: "```suggestion\n  key:\n\tchild  \n```",
+      want: "  key:\n\tchild  ",
+    },
+  ])("$name", ({ body, want }) => {
+    expect(parseMarkdownSuggestions(body)).toMatchObject([{ type: "suggestion", replacement: want }]);
+  });
+
   test("ignores suggestion-looking fences inside code blocks", () => {
     const blocks = parseMarkdownSuggestions(
       [

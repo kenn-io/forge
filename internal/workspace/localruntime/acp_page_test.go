@@ -147,15 +147,13 @@ func TestACPPageCountsOnlyPublishedMessages(t *testing.T) {
 
 // Pages cross the owner RPC like snapshots do.
 func TestACPPageReadsTheOwnersTranscript(t *testing.T) {
-	t.Setenv("KENN_FORGE_LOCALRUNTIME_HELPER", "1")
-	t.Setenv("KENN_FORGE_ACP_FIXTURE", "1")
+	t.Parallel()
 	dir := t.TempDir()
-	t.Setenv("KENN_FORGE_ACP_CONTINUE_DIR", dir)
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	manager := newACPTestManager(t, Options{
 		ACPSessionsDir: filepath.Join(dir, "acp"),
-		Targets:        ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
+		Targets:        ResolveLaunchTargets([]config.Agent{{Key: "chat", Protocol: "acp", Env: acpFixtureEnv(dir, nil), Command: []string{executable, "-test.run=^TestACPStdioHelper$"}}}, nil, nil),
 	})
 	info, err := manager.Launch(t.Context(), "workspace", dir, "chat")
 	require.NoError(t, err)

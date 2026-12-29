@@ -158,9 +158,10 @@
       stores: { detail },
       approveCommentBody: withComment && canComment ? submitted : "",
       ...(pinAtOpen !== "" && { expectedHeadSha: pinAtOpen }),
-      onHeadConflict: (...args) => {
-        callbacks.onHandledHeadConflict();
-        handleHeadConflict(...args);
+      onHeadConflict: (reason, context, headSha, ref, itemNumber, refusedByProvider) => {
+        // The head-conflict banner doesn't carry the provider's reason, so it still flashes.
+        if (!refusedByProvider) callbacks.onHandledHeadConflict();
+        handleHeadConflict(reason, context, headSha, ref, itemNumber);
       },
       onCompleted: callbacks.onCompleted,
       onError: callbacks.onError,
@@ -218,11 +219,12 @@
     );
   }
 
-  // The second click of a double-click approves without a comment,
-  // pinned to the head the first click captured when it opened the form.
+  // The second click of a double-click approves without a comment, pinned
+  // to the head captured when the form opened: by the first click, or
+  // earlier when the first click closed an open form.
   function handleQuickApprove(): void {
     if (disabled || submitting) return;
-    if (!expanded) openReviewForm();
+    if (!expanded && pinAtOpen === "") openReviewForm();
     expanded = false;
     handleApprove(false);
   }
@@ -247,14 +249,14 @@
       ref,
       number,
       {
-        body: submitted.trim(),
+        body: submitted,
         ...(pinAtOpen !== "" && { expected_head_sha: pinAtOpen }),
       },
       {
         onProblem: (problem) => {
           const reason = isProblem(problem) ? problemConflictReason(problem) : undefined;
           if (reason === "stale_state" || reason === "head_unknown") {
-            handledHeadConflict = true;
+            handledHeadConflict = problem.details?.["provider"] === undefined;
             handleHeadConflict(
               reason,
               isProblem(problem) ? problemConflictContext(problem) : undefined,

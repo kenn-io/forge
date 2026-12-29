@@ -61,7 +61,7 @@ func TestArchiveGitLabTemporaryFailureRetries(t *testing.T) {
 			now := archiveTestTime()
 			ref := archiveServiceRef(platform.KindGitLab, "gitlab.example.com", "repo")
 			repoID := archiveServiceSeedRepo(t, database, ref)
-			client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+			client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"), gitlabprovider.WithoutRetriesForTesting())
 			require.NoError(err)
 			registry, err := platform.NewRegistry(client)
 			require.NoError(err)
@@ -136,7 +136,7 @@ func TestArchiveGitLabMalformedNextLinkBlocksOnlyIssueScan(t *testing.T) {
 	database := dbtest.Open(t)
 	repoID := archiveServiceSeedRepo(t, database, ref)
 	otherRepoID := archiveServiceSeedRepo(t, database, otherRef)
-	client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"))
+	client, err := gitlabprovider.NewClient(ref.Host, tokenauthtest.Source("token"), gitlabprovider.WithTransport(http.DefaultTransport), gitlabprovider.WithBaseURLForTesting(server.URL+"/api/v4"), gitlabprovider.WithoutRetriesForTesting())
 	require.NoError(t, err)
 	registry, err := platform.NewRegistry(client)
 	require.NoError(t, err)
@@ -383,6 +383,42 @@ func TestArchiveServiceEnsureConfiguredSeedsFreshRepository(t *testing.T) {
 	require.Len(states, 1)
 	assert.Equal(db.ArchiveCollectionModeDiscovery, states[0].CollectionMode)
 	assert.Equal(db.ArchiveOperatorStateActive, states[0].OperatorState)
+}
+
+// barrierRepositoryReader answers once as many reads wait as the barrier counts.
+type barrierRepositoryReader struct {
+	*archiveServiceProvider
+	barrier *sync.WaitGroup
+}
+
+var _ platform.RepositoryReader = barrierRepositoryReader{}
+
+func (r barrierRepositoryReader) GetRepository(
+	ctx context.Context, ref platform.RepoRef,
+) (platform.Repository, error) {
+	r.barrier.Done()
+	r.barrier.Wait()
+	return r.archiveServiceProvider.GetRepository(ctx, ref)
+}
+
+func TestArchiveServiceEnsureConfiguredOverlapsReadsOfNewRepositories(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	refs := []platform.RepoRef{
+		archiveServiceRef(platform.KindGitHub, "github.test", "first"),
+		archiveServiceRef(platform.KindGitHub, "github.test", "second"),
+	}
+	reader := barrierRepositoryReader{newArchiveServiceProvider(platform.KindGitHub, "github.test"), new(sync.WaitGroup)}
+	reader.barrier.Add(len(refs))
+	registry, err := platform.NewRegistry(reader)
+	require.NoError(t, err)
+	service := newArchiveTestService(t, database, registry, refs, nil, archiveTestTime())
+
+	seeded, err := service.EnsureConfigured(t.Context(), append(refs, refs[0]))
+
+	require.NoError(t, err)
+	assert.Equal(t, refs, seeded)
+	assert.Len(t, reader.lookups, len(refs), "a repeated repository is read once")
 }
 
 func TestArchiveServiceEnsureConfiguredUsesStoredRowForPinnedID(t *testing.T) {

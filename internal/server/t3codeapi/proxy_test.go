@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,12 +34,61 @@ func TestRewriteHTMLAndCSS(t *testing.T) {
 	assert.Contains(t, got, `href="/api/t3code/favicon.ico"`)
 	assert.Contains(t, got, `src="/api/t3code/assets/index.js"`)
 	// The frontend counts a frame as loaded only when this marker is present.
-	assert.Contains(t, got, `<script data-forge-t3-embed="1">`)
+	assert.Contains(t, got, `<script data-forge-t3-embed="1" data-proxy-base="/api/t3code">`)
 
 	css := `@font-face{src:url(/assets/font.woff2);background:url("/api/t3code/already.png")}`
 	gotCSS := string(rewriteCSS([]byte(css), "/api/t3code"))
 	assert.Contains(t, gotCSS, `url(/api/t3code/assets/font.woff2)`)
 	assert.Contains(t, gotCSS, `url("/api/t3code/already.png")`)
+}
+
+func TestPanelSessionFailure(t *testing.T) { //nolint:paralleltest // captures the default logger
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	home := filepath.Join(t.TempDir(), "T3 & Demo")
+	client := t3code.NewClient("", t3code.WithT3Home(home))
+	h := NewHandlers(client, "/")
+	h.CheckOrigin = func(w http.ResponseWriter, r *http.Request) bool {
+		return streamapi.CheckOriginForAnyMethod(w, r, false)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/t3code/env/private-thread?forge-embed", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	assert.Contains(t, string(body), `name="forge-t3-error" content="missing"`)
+	assert.Contains(t, string(body), `data-runtime="`+html.EscapeString(t3code.RuntimePath(home))+`"`)
+	assert.NotContains(t, string(body), "private-thread")
+	assert.Contains(t, logs.String(), "T3 Code panel failed")
+	assert.Contains(t, logs.String(), "reason=missing")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/.well-known/t3/environment", r.URL.Path)
+		http.Error(w, "private-response", http.StatusForbidden)
+	}))
+	t.Cleanup(upstream.Close)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "userdata"), 0o755))
+	state := fmt.Sprintf(`{"pid":%d,"port":3773,"origin":%q}`, os.Getpid(), upstream.URL)
+	require.NoError(t, os.WriteFile(t3code.RuntimePath(home), []byte(state), 0o600))
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `content="environment" data-status="403"`)
+	assert.Contains(t, string(body), `data-origin="`+upstream.URL+`"`)
+	assert.NotContains(t, string(body), "private-response")
+	assert.Contains(t, logs.String(), "origin="+upstream.URL)
+	assert.NotContains(t, logs.String(), "private-")
 }
 
 func TestProxyHTTPAndWebSocket(t *testing.T) {
@@ -82,7 +133,10 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 		case "/old":
 			seenTailscale = r.Header.Get("Tailscale-User-Login")
 			http.Redirect(w, r, "/env-1/thread-9?from=old", http.StatusFound)
+		case "/env-1/error":
+			http.Error(w, "private response", http.StatusServiceUnavailable)
 		case "/env-1/thread-9":
+			assert.Empty(t, r.URL.RawQuery)
 			if r.Header.Get("If-None-Match") == `"v1"` {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
@@ -135,7 +189,7 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 	proxySrv := httptest.NewServer(proxyHandlers)
 	t.Cleanup(proxySrv.Close)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxySrv.URL+"/api/t3code/env-1/thread-9", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, proxySrv.URL+"/api/t3code/env-1/thread-9?forge-embed", nil)
 	require.NoError(t, err)
 	req.Header.Set("Cookie", "forge_auth=top-secret")
 	resp, err := http.DefaultClient.Do(req)
@@ -165,6 +219,18 @@ func TestProxyHTTPAndWebSocket(t *testing.T) {
 		require.NoError(t, err)
 		return resp.StatusCode, resp.Header, string(body)
 	}
+
+	status, _, failure := get("/api/t3code/env-1/error?forge-embed", nil)
+	assert.Equal(t, http.StatusBadGateway, status)
+	assert.Contains(t, failure, `content="upstream" data-status="503"`)
+	assert.NotContains(t, failure, "private response")
+
+	// An HTML response without the app shell policy must never get the shim.
+	status, _, failure = get("/api/t3code/preview.html?forge-embed", nil)
+	assert.Equal(t, http.StatusBadGateway, status)
+	assert.Contains(t, failure, `content="framePolicy" data-status="200"`)
+	assert.NotContains(t, failure, "agent output")
+	assert.NotContains(t, failure, "data-forge-t3-embed")
 
 	// A preview keeps T3's sandbox policy and gets no embed script.
 	_, preview, previewBody := get("/api/t3code/preview.html", nil)

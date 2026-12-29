@@ -85,6 +85,7 @@ async function mountAt(widthPx: number): Promise<{ unmount: () => Promise<void> 
             getReview: () => ({ id: 1, job_id: job.id, output: "", closed: false }),
             isLoading: () => false,
             isReviewNotFound: () => false,
+            getError: () => null,
             isClosed: () => false,
             addComment: vi.fn(),
             closeReview: vi.fn(),

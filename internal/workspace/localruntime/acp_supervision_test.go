@@ -195,7 +195,8 @@ func TestACPClaimAfterTakeoverNeedsTheCurrentGeneration(t *testing.T) {
 // The owner RPC carries every supervision failure as a code, and the claim
 // and the queue's senders survive a replacement owner through session.json.
 func TestACPSupervisionThroughTheOwner(t *testing.T) {
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, nil)
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "wait", ID: "running"}))
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "prompt", Text: "hello", ID: "queued"}))
 
@@ -250,8 +251,10 @@ func TestACPTakeoverRejectsStaleGenerations(t *testing.T) {
 }
 
 func TestACPSettingsWhileSupervised(t *testing.T) {
+	t.Parallel()
 	t.Run("person", func(t *testing.T) {
-		c := newInProcessChat(t)
+		t.Parallel()
+		c := newInProcessChat(t, nil)
 		agent := c.start(nil)
 		require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 		require.NoError(t, agent.Command(ACPCommand{Type: "config", ID: "model", Value: "deep"}))
@@ -260,7 +263,8 @@ func TestACPSettingsWhileSupervised(t *testing.T) {
 		assert.Equal(t, "deep", acpOptionValue(t, other, "model"))
 	})
 	t.Run("coordinator", func(t *testing.T) {
-		c := newInProcessChat(t)
+		t.Parallel()
+		c := newInProcessChat(t, nil)
 		first := c.start(nil)
 		require.NoError(t, first.Command(ACPCommand{Type: "config", ID: "effort", Value: "high"}))
 		require.NoError(t, first.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
@@ -275,7 +279,8 @@ func TestACPSettingsWhileSupervised(t *testing.T) {
 // A settings change waits for the turn lock. A takeover that lands while it
 // waits makes it stale: the supervisor that sent it no longer holds the chat.
 func TestACPSettingsChangeWaitingDuringTakeoverIsStale(t *testing.T) {
-	agent := newInProcessChat(t).start(nil)
+	t.Parallel()
+	agent := newInProcessChat(t, nil).start(nil)
 	require.NoError(t, agent.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))
 	generation := publishedACPState(t, agent).Supervision.Generation
 	before := acpOptionValue(t, agent, "model")
@@ -347,8 +352,8 @@ func TestACPSuperviseLeavesARunningTurnToItsSender(t *testing.T) {
 // reload the saved session: it continues in a new session like any person's
 // chat, instead of refusing every start.
 func TestACPTakenOverChatContinuesWhenTheAgentCannotReload(t *testing.T) {
-	t.Setenv("KENN_FORGE_ACP_NO_LOAD", "1")
-	c := launchRequestChat(t)
+	t.Parallel()
+	c := launchRequestChat(t, map[string]string{"KENN_FORGE_ACP_NO_LOAD": "1"})
 	require.NoError(t, c.chat.Prompt("earlier", ACPSender{Kind: ACPSenderUser}))
 	c.awaitIdle()
 	require.NoError(t, c.chat.Command(ACPCommand{Type: "supervise", Supervisor: "coordinator"}))

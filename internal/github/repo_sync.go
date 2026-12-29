@@ -63,8 +63,8 @@ func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
 }
 
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
-// When set, afterFirstList hands the sync to a download worker after the list
-// attempt, even if the provider returned no list. An error ends the sync.
+// Hand off to a download worker after a successful list or a skipped list.
+// Finish failures in place so a refused handoff can't mask the index error.
 func (s *Syncer) syncRepoResolving(
 	ctx context.Context, repo RepoRef, observation *repoObservation, afterFirstList func(context.Context) error,
 ) error {
@@ -111,10 +111,10 @@ func (s *Syncer) syncRepoResolving(
 			previousTip = tip
 		}
 	}
-	// A successful list needs the clone for indexing. If no list arrives,
-	// the same handoff and fetch still run before the overview.
+	var syncErr error
+	// Fetch once, either during indexing or before the overview if there was no list.
 	fetchClone := sync.OnceValues(func() (bool, error) {
-		if afterFirstList != nil {
+		if afterFirstList != nil && syncErr == nil {
 			if err := afterFirstList(ctx); err != nil {
 				return false, err
 			}
@@ -132,7 +132,6 @@ func (s *Syncer) syncRepoResolving(
 		return true, nil
 	})
 
-	var syncErr error
 	listFirst := afterFirstList != nil || s.needsInitialClone(ctx, repo)
 	if listFirst {
 		s.firstReads.Store(repoID, struct{}{})

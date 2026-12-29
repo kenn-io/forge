@@ -250,7 +250,7 @@ func holdFirstSync(t *testing.T) (func(), <-chan struct{}, func()) {
 }
 
 func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
-	for _, mode := range []string{"initial clone", "cached clone", "failed list"} {
+	for _, mode := range []string{"initial clone", "cached clone"} {
 		t.Run(mode, func(t *testing.T) { checkNextAdditionDuringDownload(t, mode) })
 	}
 }
@@ -259,16 +259,13 @@ func checkNextAdditionDuringDownload(t *testing.T, mode string) {
 	t.Helper()
 	f := newFirstSyncFixture(t, 3, 1)
 	repos := f.syncer.TrackedRepos()
-	switch mode {
-	case "cached clone":
+	if mode == "cached clone" {
 		root := t.TempDir()
 		f.syncer.clones = gitclone.New(root, nil)
 		repos[1].CloneURL = f.Remote
 		require.NoError(t, f.syncer.ensureClone(withCloneRepositoryIdentity(t.Context(), repos[1]), repos[1]))
 		f.syncer.clones = gitclone.New(root, f.routes)
 		require.False(t, f.syncer.needsInitialClone(t.Context(), repos[1]))
-	case "failed list":
-		f.provider.failList = repos[1].Name
 	}
 	f.syncer.SetRepos(repos[:1])
 	hold, started, release := holdFirstSync(t)
@@ -288,21 +285,13 @@ func checkNextAdditionDuringDownload(t *testing.T, mode string) {
 	awaitFirstSync(t, f.routes.started)
 	f.syncer.SetRepos(repos)
 	f.syncer.TriggerRunForAdded(t.Context(), repos[2:])
-	want := []string{"", ""}
-	if mode == "failed list" {
-		want = []string{""}
-	}
-	for range want {
+	for range repos[1:] {
 		awaitFirstSync(t, listed)
 	}
-	assert.Equal(t, want, f.mergeBases(t))
+	assert.Equal(t, []string{"", ""}, f.mergeBases(t))
 	unblock()
 	release()
 	f.syncer.wg.Wait()
-	if mode == "failed list" {
-		assert.Equal(t, []string{f.base, f.base}, f.mergeBases(t))
-		return
-	}
 	assert.Equal(t, []string{f.base, f.base, f.base}, f.mergeBases(t))
 	assert.EqualValues(t, 6, f.Provider.listMRCalls.Load())
 }
@@ -531,4 +520,43 @@ func TestBulkAdditionContinuesWhileOneListIsSlow(t *testing.T) {
 	release()
 	f.syncer.wg.Wait()
 	assert.EqualValues(t, 10, f.Provider.listMRCalls.Load())
+}
+
+func TestAddedRepoHonorsProviderReserve(t *testing.T) {
+	for _, phase := range []string{"list", "download"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newFirstSyncFixture(t, 1, 1)
+			close(f.routes.release)
+			reachReserve := func() {
+				f.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: RateReserveBuffer, Reset: time.Now().Add(time.Hour)})
+			}
+			if phase == "list" {
+				reachReserve()
+			} else {
+				f.syncer.SetOnInitialMRList(reachReserve)
+			}
+			repo := f.syncer.TrackedRepos()[0]
+			f.syncer.readAddedRepo(WithUserRefresh(t.Context()), repo, f.syncer.addedLists, f.syncer.addedDownloads)
+			if phase == "list" {
+				assert.Zero(t, f.Provider.listMRCalls.Load())
+			} else {
+				assert.Equal(t, []string{""}, f.mergeBases(t), "the list is stored but the download must wait")
+			}
+		})
+	}
+}
+
+func TestRunOnceReportsFailedFirstListDespitePause(t *testing.T) {
+	f := newFirstSyncFixture(t, 2, 1)
+	close(f.routes.release)
+	f.provider.failList = "project-0"
+	f.provider.beforeList = func(name string) {
+		if name == f.provider.failList {
+			f.tracker.Pause(time.Now().Add(time.Hour))
+		}
+	}
+	f.syncer.RunOnce(t.Context())
+	assert.Contains(t, f.syncer.Status().LastError, "list unavailable for project-0")
+	require.Len(t, f.syncer.Status().RepoErrors, 1)
+	assert.Contains(t, f.syncer.Status().RepoErrors[0].Error, "list unavailable for project-0")
 }

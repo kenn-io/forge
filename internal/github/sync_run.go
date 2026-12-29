@@ -161,7 +161,7 @@ func (s *Syncer) lockRunCompletion() {
 // Recheck tracking after each wait: the user may have removed the repository.
 func (s *Syncer) admitAddedRepo(ctx context.Context, repo RepoRef) bool {
 	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil || s.backgroundReserveExhausted(repo, QuotaResourceREST, false) || s.backgroundPaused(ctx, repo, bucket) {
+	if err != nil || s.backgroundPaused(ctx, repo, bucket) {
 		return false
 	}
 	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
@@ -173,7 +173,7 @@ func (s *Syncer) admitAddedRepo(ctx context.Context, repo RepoRef) bool {
 			return false
 		}
 	}
-	return ctx.Err() == nil && s.IsTrackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repo.PlatformHost)
+	return ctx.Err() == nil && s.IsTrackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repo.PlatformHost) && s.repoEligibility([]RepoRef{repo}, nil, true)[bucket]
 }
 
 // readAddedRepo lists repo in one slot and reads the rest in another, so

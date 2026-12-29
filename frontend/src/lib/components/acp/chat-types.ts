@@ -202,6 +202,9 @@ export type ChatCommand =
   | { type: "unqueue"; id: string }
   | { type: "move"; id: string; index: number }
   | { type: "start" }
+  // Stops an idle running agent and keeps its session; the chat then reads as
+  // dormant, and a start runs the installed agent version.
+  | { type: "reload" }
   | { type: "resume" }
   | { type: "dismiss_error" }
   | { type: "history"; beforeId: string; limit: number }

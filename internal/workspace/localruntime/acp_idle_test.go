@@ -197,3 +197,39 @@ func TestACPBindRefreshesIdleClock(t *testing.T) {
 	require.Error(t, rejectedService.Bind(ACPMCPBinding{URL: "not-a-url"}, &struct{}{}))
 	assert.True(t, rejected.parkIfIdle(time.Now(), time.Minute), "a failed bind must not postpone idle parking")
 }
+
+// Reloading an idle chat stops its agent even while a browser views it, and
+// the next start loads the same session with its transcript.
+func TestACPReloadRestartsAnIdleChatOnItsSession(t *testing.T) {
+	t.Parallel()
+	manager, info, dir, exits := idleACPChat(t)
+	chat, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
+	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "kept"}))
+	require.Eventually(t, func() bool { state := publishedACPState(t, chat); return !state.Busy && len(state.Messages) == 2 }, 5*time.Second, 10*time.Millisecond)
+	pid := agentPID(t, dir)
+
+	require.NoError(t, chat.Command(ACPCommand{Type: "reload"}))
+	unsubscribe()
+	select {
+	case parked := <-exits:
+		assert.Equal(t, SessionStatusParked, parked.Status)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the reloaded chat did not park")
+	}
+	require.Eventually(t, func() bool { return !processAlive(pid) }, 5*time.Second, 10*time.Millisecond, "reloading must stop the old agent")
+
+	manager.acpIdleTimeout = 0
+	require.NoError(t, restoreACPChat(manager, info, dir))
+	resumed, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	assert.NotEqual(t, pid, agentPID(t, dir))
+	state := publishedACPState(t, resumed)
+	require.Len(t, state.Messages, 2)
+	assert.Equal(t, "kept", state.Messages[0].SubmissionID)
+	sessions, err := os.ReadFile(filepath.Join(dir, "sessions"))
+	require.NoError(t, err)
+	assert.Equal(t, "session/new\nsession/load\n", string(sessions))
+}

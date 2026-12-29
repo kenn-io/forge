@@ -1645,6 +1645,53 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("reloads a running agent, then starts it once the host serves the chat as dormant", async () => {
+    const onExit = vi.fn();
+    const { rerender } = render(ACPWorkspace, {
+      context: new Map([[STORES_KEY, { settings }]]),
+      props: { websocketPath: "/ws/chat", status: "running", onExit },
+    });
+    await waitFor(() => expect(socket.options).toBeDefined());
+    socket.options!.onOpen?.();
+    await push({});
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    expect(sentCommands()).toEqual([{ type: "reload" }]);
+    expect(statusText()).toBe("Reloading agent…");
+
+    // The agent stops. An exit would unmount the pane and lose the restart.
+    await push({ connected: false });
+    expect(onExit).not.toHaveBeenCalled();
+    expect(sentCommands()).toHaveLength(1);
+
+    const first = socket.options;
+    await rerender({ status: "parked" });
+    await waitFor(() => expect(socket.options).not.toBe(first));
+    socket.options!.onOpen?.();
+    await push({ connected: false, dormant: true });
+    expect(sentCommands()).toEqual([{ type: "reload" }, { type: "start" }]);
+    // Later dormant updates do not start it again.
+    await push({ connected: false, dormant: true, starting: true });
+    expect(sentCommands()).toHaveLength(2);
+  });
+
+  it("starts a sleeping agent on reload", async () => {
+    await openChat({ connected: false, dormant: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    expect(sentCommands()).toEqual([{ type: "start" }]);
+  });
+
+  it("shows why a reload was refused and allows another", async () => {
+    await openChat({});
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    socket.options!.onMessage(
+      JSON.stringify({ commandError: "the agent is still working", command: "reload", id: "" }),
+    );
+    await waitFor(() => expect(screen.queryByText("the agent is still working")).not.toBeNull());
+    expect((screen.getByRole("button", { name: "Reload agent" }) as HTMLButtonElement).disabled).toBe(false);
+    await push({ busy: true });
+    expect(screen.queryByRole("button", { name: "Reload agent" })).toBeNull();
+  });
+
   it("disables queue and retry actions on a chat that cannot restart", async () => {
     await openChat({ busy: true });
     await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Never delivered" } });

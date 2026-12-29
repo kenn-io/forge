@@ -14,6 +14,7 @@
   import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
   import X from "@lucide/svelte/icons/x";
   import ListPlus from "@lucide/svelte/icons/list-plus";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import ChatOptionMenu from "./ChatOptionMenu.svelte";
   import ChatSessionOptions from "./ChatSessionOptions.svelte";
   import { Button, Card, overlayScrollbars, Spinner, Tooltip, isComposingKey } from "@kenn-io/kit-ui";
@@ -81,6 +82,9 @@
   let follow = $state(true);
   let settingsOpen = $state(false);
   let settingPending = $state(false);
+  // A reload stopped the agent or is about to; the chat starts it again once
+  // the host serves the chat as dormant.
+  let reloading = $state(false);
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let section = $state<HTMLElement | null>(null);
   let caret = $state(0);
@@ -106,6 +110,7 @@
   const primaryOptions = $derived(chatState?.configOptions.filter(option => !option.category || option.category === "model" || option.category === "thought_level") ?? []);
   const otherOptions = $derived(chatState?.configOptions.filter(option => option.category && option.category !== "model" && option.category !== "thought_level") ?? []);
   const optionsDisabled = $derived(!connected || !accepting || !!chatState?.configuring || settingPending || disabled);
+  const reloadDisabled = $derived(optionsDisabled || reloading || !!chatState?.starting || !!chatState?.permissions.length || elicitations.length > 0);
   let resyncPending = false;
   let historyLoading = $state(false);
   // Transcript index of the first loaded message; earlier pages load on demand.
@@ -140,6 +145,7 @@
   const canSend = $derived(accepting && !stopped && !disabled && (draft.trim().length > 0 || images.length > 0) && images.every(image => image.content));
   const running = $derived(!!chatState?.busy || !!chatState?.steering);
   const stopping = $derived(!!chatState?.stopping);
+  const working = $derived(running || stopping || !!chatState?.background || !!chatState?.agentTurn);
   const steeringSupported = $derived(!!chatState?.steeringSupported);
   const busyMode = $derived<PromptMode>(steeringSupported ? "steer" : "queue");
   const queue = $derived(chatState?.queue ?? []);
@@ -196,6 +202,7 @@
     // A mirrored agent running outside Forge reads as dormant while it replies.
     if (chatState?.dormant && chatState.externalAwaitingInput) return { text: "Needs your answer in the terminal" };
     if (chatState?.dormant) return running ? { text: "Replying…", spinner: true, hidden: true } : { text: "", hidden: true };
+    if (reloading) return { text: "Reloading agent…" };
     if (!chatState?.connected) return { text: "Agent disconnected" };
     if (stopping) return { text: "Stopping…" };
     if (chatState.permissions.length || elicitations.length) return { text: "Needs your answer" };
@@ -233,7 +240,13 @@
           const exited = !next.connected && !next.dormant && (!chatState || chatState.connected || !!chatState.dormant);
           chatState = next;
           settingPending = false;
-          if (exited) onExit?.(-1);
+          if (reloading && next.dormant) {
+            reloading = false;
+            session.send({ type: "start" });
+          }
+          // An exit unmounts this pane. A reload keeps it, so it reconnects once
+          // the runtime reads as parked and can start the agent again.
+          if (exited && !reloading) onExit?.(-1);
           const accepted = (id: string) =>
             next.messages.some((message) => message.submissionId === id) ||
             !!next.queue?.some((queued) => queued.id === id) || !!next.steers?.some((steer) => steer.id === id);
@@ -271,6 +284,7 @@
           }
           error = message;
           if (failed?.command === "config") settingPending = false;
+          if (failed?.command === "reload") reloading = false;
         },
         onConnection: (value) => {
           connected = value;
@@ -503,6 +517,11 @@
   function configure(id: string, value: string) {
     error = "";
     settingPending = connection?.send({ type: "config", id, value }) ?? false;
+  }
+  function reloadAgent() {
+    error = "";
+    if (chatState?.dormant) connection?.send({ type: "start" });
+    else reloading = connection?.send({ type: "reload" }) ?? false;
   }
   function syncCaret() {
     caret = textarea?.selectionStart ?? draft.length;
@@ -837,6 +856,9 @@
           {#if otherOptions.length}
             <button type="button" class="tb-chip" aria-label="Agent settings" aria-expanded={settingsOpen} title="Agent settings" onclick={() => settingsOpen = !settingsOpen}><Settings size={14} /></button>
           {/if}
+          <!-- Hidden while the agent works: it cannot reload then, and the turn
+               controls need the room on a phone. -->
+          {#if !working}<button type="button" class="tb-chip" aria-label="Reload agent" title="Reload agent" disabled={reloadDisabled} onclick={reloadAgent}><RefreshCw size={14} aria-hidden="true" /></button>{/if}
         </div>
         <span class={turnStatus.hidden ? "kit-sr-only" : "turn-status"} role="status">{turnStatus.text}</span>
         <!-- A degraded start stays quiet here: the chat works, so it is not an

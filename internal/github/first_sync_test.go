@@ -572,3 +572,46 @@ func TestRunOnceReportsFailedFirstListDespitePause(t *testing.T) {
 	require.Len(t, f.syncer.Status().RepoErrors, 1)
 	assert.Contains(t, f.syncer.Status().RepoErrors[0].Error, "list unavailable for project-0")
 }
+
+func TestUnchangedPullListReleasesSlotBeforeIssues(t *testing.T) {
+	repos := []RepoRef{
+		{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
+		{Owner: "owner", Name: "cached", PlatformHost: "github.com"},
+		{Owner: "owner", Name: "added", PlatformHost: "github.com"},
+	}
+	client := &partialFailureMock{}
+	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos[:1], time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	syncer.SetParallelism(1)
+	hold, started, release := holdFirstSync(t)
+	holdIssues, readingIssues, resume := holdFirstSync(t)
+	listed := make(chan string, 2)
+	client.listOpenPRsFn = func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+		switch name {
+		case "existing":
+			hold()
+		case "cached":
+			return nil, notModifiedErr()
+		case "added":
+			listed <- name
+		}
+		return nil, nil
+	}
+	client.listOpenIssuesFn = func(_ context.Context, _, name string) ([]*gh.Issue, error) {
+		if name == "cached" {
+			holdIssues()
+		}
+		return nil, nil
+	}
+	require.True(t, syncer.TriggerRun(t.Context()))
+	awaitFirstSync(t, started)
+	syncer.SetRepos(repos[:2])
+	syncer.TriggerRunForAdded(t.Context(), repos[1:2])
+	awaitFirstSync(t, readingIssues)
+	syncer.SetRepos(repos)
+	syncer.TriggerRunForAdded(t.Context(), repos[2:])
+	assert.Equal(t, "added", awaitFirstSync(t, listed))
+	resume()
+	release()
+	syncer.wg.Wait()
+}

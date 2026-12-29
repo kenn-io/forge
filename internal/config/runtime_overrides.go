@@ -15,10 +15,12 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 )
 
-// Overrides contains explicitly supplied foreground listener flags.
+// Overrides contains explicitly supplied runtime flags.
 type Overrides struct {
 	Host *string
 	Port *int
+
+	localClient bool
 }
 
 func (o Overrides) clone() Overrides {

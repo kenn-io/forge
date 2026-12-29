@@ -1,6 +1,5 @@
-// Package daemonclient discovers the local kenn-forge daemon and returns an
-// HTTP client bound to its advertised address and base path. Every local
-// thin client uses it, so they all resolve the daemon the same way.
+// Package daemonclient builds HTTP clients for a discovered local daemon
+// or a configured remote Forge server.
 package daemonclient
 
 import (
@@ -19,7 +18,7 @@ import (
 // ErrNotRunning also covers a daemon that has not published its address yet.
 var ErrNotRunning = errors.New("no kenn-forge daemon is running")
 
-// Client reaches a discovered daemon.
+// Client reaches one Forge daemon.
 type Client struct {
 	BaseURL    string
 	Client     *http.Client
@@ -40,7 +39,7 @@ func (c Client) MatchesConfig(path string) bool {
 // returns a client for it. The runtime record's base path wins; the config's
 // base_path applies only when the record does not carry one.
 func Discover(configPath string, timeout time.Duration) (Client, error) {
-	cfg, err := config.Load(configPath)
+	cfg, err := config.LoadForLocalClient(configPath)
 	if err != nil {
 		return Client{}, fmt.Errorf("load config: %w", err)
 	}
@@ -92,7 +91,7 @@ func (t daemonOriginTransport) RoundTrip(req *http.Request) (*http.Response, err
 	request.Header = req.Header.Clone()
 	requestOrigin := request.URL.Scheme + "://" + request.URL.Host
 	if strings.EqualFold(requestOrigin, t.origin) {
-		if t.token != "" {
+		if t.token != "" && !hasAuthorization(request.Header) {
 			request.Header.Set("Authorization", "Bearer "+t.token)
 		}
 	} else {

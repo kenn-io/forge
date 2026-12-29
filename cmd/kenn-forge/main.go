@@ -193,9 +193,9 @@ func runMain() int {
 		if exit, ok := errors.AsType[*ghcli.ExitError](err); ok {
 			return exit.Code
 		}
-		if _, ok := errors.AsType[*apiVerbError](err); ok {
+		if exit, ok := errors.AsType[*cliExitError](err); ok {
 			_, _ = fmt.Fprintln(os.Stderr, err)
-			return exitCodeForAPIVerb(err)
+			return exit.code
 		}
 		return reportFatal(os.Stderr, err)
 	}

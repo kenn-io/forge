@@ -1114,6 +1114,72 @@ identity available in Settings. That repository can come from a configured
 pattern, a tracked repository, or a registered project, but the mapping itself
 cannot contain a glob.
 
+## Remote client
+
+Set `[remote]` to run API commands and `mcp serve` against another Forge
+daemon. You can [save or remove this table from the CLI](commands.md#save-a-remote-server).
+Daemon startup, service management and `mcp status` stay local.
+
+```toml
+[remote]
+url = "https://forge.example.test/forge"
+token_file = "forge.token"
+```
+
+Use the server's base URL, including its path prefix. Leave out `/api/v1`,
+`/mcp`, user information, queries and fragments. Forge refuses redirects.
+Plain HTTP requires a loopback address or `allow_insecure = true`. Anyone
+who can observe a plain HTTP connection can read the token.
+
+For a self-signed server or a private certificate authority, set `certificate`
+to the full PEM text of one or more X.509 certificates. In TOML, use a
+triple-quoted multiline string. In JSON, escape line breaks as `\n`.
+Forge trusts only those certificates for this HTTPS connection, checks the
+server name, and requires TLS 1.2 or later. Private keys are rejected.
+Omit `certificate` to use the system trust store.
+
+Choose at most one credential source.
+
+| Setting | Value |
+| --- | --- |
+| `token_env` | Name of an environment variable containing the bearer token. |
+| `token_file` | Private token file. Relative paths start at the config directory. |
+| `token` | Literal bearer token stored in plaintext in the config file. |
+| `credential_provider` | Argument array for an executable that issues tokens. |
+
+### Renewable credentials
+
+```toml
+[remote]
+url = "https://forge.example.test"
+credential_provider = ["forge-credential", "issue"]
+```
+
+Forge executes the argument array directly without shell expansion. The
+helper inherits your environment, including any secrets it contains. Use
+a trusted executable and keep secrets out of its arguments. Forge sends
+one JSON line on stdin with the configured server URL in `endpoint`.
+
+```json
+{"version":1,"endpoint":"https://forge.example.test"}
+```
+
+Exit with code 0 and write one JSON object to stdout. The optional
+`expires_at` is an RFC3339 timestamp.
+
+```json
+{"version":1,"token":"example-token","expires_at":"2030-01-01T12:00:00Z"}
+```
+
+Exit 1 signals a transient failure and exit 2 a configuration error.
+Forge limits stdout to 16 KiB and gives the helper up to 60 seconds.
+Concurrent requests share a renewal. Canceling a request or reaching its
+timeout stops only that request's wait. Forge renews shortly before
+expiry on the next request. Without an expiry the token lasts
+for the client session. A 401 discards only the rejected token lease. Forge
+returns that error and obtains a token for the next call without replaying
+the failed request.
+
 ## Server and storage
 
 ```toml

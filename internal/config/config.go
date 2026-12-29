@@ -1348,6 +1348,7 @@ type Config struct {
 	Fleet             Fleet                    `toml:"fleet"`
 	API               API                      `toml:"api"`
 	MCP               MCP                      `toml:"mcp"`
+	Remote            *Remote                  `toml:"remote" json:"-"`
 	ExecutionWorker   ExecutionWorker          `toml:"execution_worker"`
 	Devboxes          Devboxes                 `toml:"devboxes"`
 	// Embeddings configures the optional embedding endpoint behind semantic
@@ -1690,6 +1691,12 @@ func Load(path string) (*Config, error) {
 	return LoadWithOverrides(path, Overrides{})
 }
 
+// LoadForLocalClient loads the settings needed for local daemon discovery.
+// A broken remote must not prevent a client from connecting locally.
+func LoadForLocalClient(path string) (*Config, error) {
+	return LoadWithOverrides(path, Overrides{localClient: true})
+}
+
 // LoadWithOverrides applies explicit listener flags above environment and file values.
 func LoadWithOverrides(path string, overrides Overrides) (*Config, error) {
 	cfg, err := load(path, overrides)
@@ -1745,12 +1752,21 @@ func decodeConfig(path string, data []byte, overrides Overrides) (*Config, error
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
 	cfg.upgradedRelay = upgradedRelay
-	meta, err := toml.Decode(text, cfg)
+	var target any = cfg
+	if overrides.localClient {
+		// Defer the entire table so even a wrong TOML value type in
+		// [remote] cannot interfere with local settings.
+		target = &struct {
+			*Config
+			Remote toml.Primitive `toml:"remote"`
+		}{Config: cfg}
+	}
+	meta, err := toml.Decode(text, target)
 	if err != nil {
 		return nil, fmt.Errorf("parsing config %s: %w", path, err)
 	}
 	upgradeStockNomic(cfg)
-	if err := rejectUnsupportedConfigKeys(meta); err != nil {
+	if err := rejectUnsupportedConfigKeys(meta, overrides); err != nil {
 		// The decode succeeded, so return the populated config with the
 		// rejection: a reload must still see a rejected candidate's
 		// declared token env names to keep stripping them.
@@ -1852,7 +1868,12 @@ func LoadForGitHubAppRepair(path string) (*Config, error) {
 	return cfg, cfg.validate()
 }
 
-func rejectUnsupportedConfigKeys(meta toml.MetaData) error {
+func rejectUnsupportedConfigKeys(meta toml.MetaData, overrides Overrides) error {
+	if !overrides.localClient {
+		if err := checkRemoteKeys(meta); err != nil {
+			return err
+		}
+	}
 	for _, key := range meta.Undecoded() {
 		if len(key) >= 1 && (key[0] == "notebooks" || key[0] == "vaults") {
 			return fmt.Errorf("[[%s]] is not supported; use [[doc_folders]]", key[0])
@@ -1882,6 +1903,11 @@ func (c *Config) DataDirWasRelative() bool {
 
 // validate runs every config rule.
 func (c *Config) validate() error {
+	if c.Remote != nil {
+		if err := c.Remote.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := c.validateDevboxes(); err != nil {
 		return err
 	}
@@ -3993,6 +4019,9 @@ func (c *Config) TokenEnvNames() []string {
 	if c.GitHubTokenEnv != "" {
 		names = appendTokenEnvName(names, c.GitHubTokenEnv)
 	}
+	if c.Remote != nil {
+		names = appendTokenEnvName(names, c.Remote.TokenEnv)
+	}
 	for _, item := range c.GitHubOwnerTokens {
 		names = appendTokenEnvName(names, item.TokenEnv)
 	}
@@ -4493,6 +4522,7 @@ type configFile struct {
 	Fleet                       Fleet                    `toml:"fleet,omitempty"`
 	API                         API                      `toml:"api,omitempty"`
 	MCP                         MCP                      `toml:"mcp,omitempty"`
+	Remote                      *Remote                  `toml:"remote,omitempty"`
 	ExecutionWorker             ExecutionWorker          `toml:"execution_worker,omitempty"`
 	Devboxes                    Devboxes                 `toml:"devboxes,omitempty"`
 	Embeddings                  *embedconfig.Embedder    `toml:"embeddings,omitempty"`
@@ -4531,7 +4561,7 @@ func createConfigReplacement(path string) (*atomicfile.File, error) {
 			return nil, fmt.Errorf("creating config directory: %w", err)
 		}
 	}
-	file, err := atomicfile.Create(savePath)
+	file, err := atomicfile.Create(savePath, atomicfile.WithPrivate())
 	if err != nil {
 		return nil, fmt.Errorf("creating temp config: %w", err)
 	}
@@ -4569,6 +4599,16 @@ func (c *Config) Save(path string) error {
 			return err
 		}
 	}
+	if err := publishConfig(path, data); err != nil {
+		return err
+	}
+	if synced {
+		cfg.file.sum = sha256.Sum256(data)
+	}
+	return nil
+}
+
+func publishConfig(path string, data []byte) error {
 	file, err := createConfigReplacement(path)
 	if err != nil {
 		return err
@@ -4581,9 +4621,6 @@ func (c *Config) Save(path string) error {
 	// later directory fsync failed; callers must not roll back.
 	if err := file.Commit(); err != nil && !errors.Is(err, atomicfile.ErrPublished) {
 		return fmt.Errorf("renaming temp config: %w", err)
-	}
-	if synced {
-		cfg.file.sum = sha256.Sum256(data)
 	}
 	return nil
 }
@@ -4632,6 +4669,7 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 		Fleet:                       cfg.Fleet,
 		API:                         cfg.API,
 		MCP:                         cfg.MCP,
+		Remote:                      cfg.Remote,
 		ExecutionWorker:             cfg.ExecutionWorker,
 		Devboxes:                    cfg.Devboxes,
 		LocalEmbeddings:             cfg.LocalEmbeddings,

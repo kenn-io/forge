@@ -16,6 +16,13 @@ import (
 	"go.kenn.io/kit/cliargs"
 )
 
+type cliExitError struct {
+	code int
+	err  error
+}
+
+func (e *cliExitError) Error() string { return e.err.Error() }
+
 type cliOptions struct {
 	Stdin                 io.Reader
 	Stdout                io.Writer
@@ -78,6 +85,7 @@ func newRootCommand(opts cliOptions) *cobra.Command {
 		newEmbeddingsCommand(opts.Stdin, opts.Stdout, opts.Stderr, defaultLocalEmbeddingDeps()),
 		newVersionCommand(opts.Stdout),
 		newConfigCommand(opts.Stdout),
+		newRemoteCommand(),
 		newDocsCommand(opts.Stdout),
 		newArchiveCommand(opts.Stdout, time.Now),
 		newAgentCommand(loadMCPQuickstart, opts.DaemonRunner),

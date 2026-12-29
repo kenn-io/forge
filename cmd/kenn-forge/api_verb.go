@@ -35,15 +35,6 @@ const (
 	apiVerbExitNoRequest = 2
 )
 
-// apiVerbError carries the exit code for failures that never reached
-// a response.
-type apiVerbError struct {
-	code int
-	err  error
-}
-
-func (e *apiVerbError) Error() string { return e.err.Error() }
-
 type apiVerbOptions struct {
 	configPath    string
 	data          string
@@ -64,7 +55,7 @@ func newAPIVerbCommand(
 			"to discover available operations.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 2 {
-				return &apiVerbError{apiVerbExitNoRequest, errors.New("usage: kenn-forge api [flags] METHOD PATH")}
+				return &cliExitError{apiVerbExitNoRequest, errors.New("usage: kenn-forge api [flags] METHOD PATH")}
 			}
 			return nil
 		},
@@ -75,11 +66,22 @@ func newAPIVerbCommand(
 				}
 				return controlRequest(cmd.Context(), args[0], args[1], nil, args[2:])
 			}
-			return runAPIVerb(cmd.Context(), args[0], args[1], opts, stdout, stdin)
+			remote, err := ctl.RemoteClient(cmd.Flags(), opts.configPath, opts.timeout)
+			if err != nil {
+				return &cliExitError{apiVerbExitNoRequest, err}
+			}
+			if remote == nil {
+				local, err := daemonclient.Discover(opts.configPath, opts.timeout)
+				if err != nil {
+					return &cliExitError{apiVerbExitNoRequest, err}
+				}
+				remote = &local
+			}
+			return runAPIVerb(cmd.Context(), remote, args[0], args[1], opts, stdout, stdin)
 		},
 	}
 	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
-		return &apiVerbError{apiVerbExitNoRequest, err}
+		return &cliExitError{apiVerbExitNoRequest, err}
 	})
 	cmd.Flags().StringVar(&opts.configPath, "config", config.DefaultConfigPath(), "path to config file")
 	cmd.Flags().StringVarP(&opts.data, "data", "d", "", "request body; use @- to read the body from stdin")
@@ -97,7 +99,7 @@ func newAPIVerbCommand(
 func rejectRelayFlagsInControlMode(cmd *cobra.Command) error {
 	for _, name := range []string{"config", "data", "include", "timeout"} {
 		if cmd.Flags().Changed(name) {
-			return &apiVerbError{
+			return &cliExitError{
 				code: apiVerbExitNoRequest,
 				err:  fmt.Errorf("--%s cannot be used with API control mode", name),
 			}
@@ -114,16 +116,11 @@ func useControlAPIMode(cmd *cobra.Command, args []string) bool {
 	return flags.Changed("server") || flags.Changed("output") || flags.Changed("timeout")
 }
 
-func runAPIVerb(ctx context.Context, method, requestPath string, opts apiVerbOptions, stdout io.Writer, stdin io.Reader) error {
+func runAPIVerb(ctx context.Context, daemon *daemonclient.Client, method, requestPath string, opts apiVerbOptions, stdout io.Writer, stdin io.Reader) error {
 	method = strings.ToUpper(method)
-	daemon, err := daemonclient.Discover(opts.configPath, opts.timeout)
-	if err != nil {
-		return &apiVerbError{apiVerbExitNoRequest, err}
-	}
-
 	requestURL, err := ctl.APIURL(daemon.BaseURL, requestPath, nil)
 	if err != nil {
-		return &apiVerbError{apiVerbExitNoRequest, err}
+		return &cliExitError{apiVerbExitNoRequest, err}
 	}
 
 	var body io.Reader
@@ -141,7 +138,7 @@ func runAPIVerb(ctx context.Context, method, requestPath string, opts apiVerbOpt
 	}
 	req, err := http.NewRequestWithContext(ctx, method, requestURL, body)
 	if err != nil {
-		return &apiVerbError{
+		return &cliExitError{
 			apiVerbExitNoRequest,
 			fmt.Errorf("build request: %w", err),
 		}
@@ -154,7 +151,7 @@ func runAPIVerb(ctx context.Context, method, requestPath string, opts apiVerbOpt
 	}
 	resp, err := daemon.Client.Do(req)
 	if err != nil {
-		return &apiVerbError{
+		return &cliExitError{
 			apiVerbExitNoRequest,
 			fmt.Errorf("request failed: %w", err),
 		}
@@ -164,30 +161,22 @@ func runAPIVerb(ctx context.Context, method, requestPath string, opts apiVerbOpt
 		if _, err := fmt.Fprintf(
 			stdout, "%s %s\r\n\r\n", resp.Proto, resp.Status,
 		); err != nil {
-			return &apiVerbError{
+			return &cliExitError{
 				apiVerbExitNoRequest,
 				fmt.Errorf("write status line: %w", err),
 			}
 		}
 	}
 	if _, err := io.Copy(stdout, resp.Body); err != nil {
-		return &apiVerbError{
+		return &cliExitError{
 			apiVerbExitNoRequest,
 			fmt.Errorf("read response: %w", err),
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &apiVerbError{apiVerbExitHTTPError, fmt.Errorf(
+		return &cliExitError{apiVerbExitHTTPError, fmt.Errorf(
 			"%s %s returned %s", method, requestPath, resp.Status,
 		)}
 	}
 	return nil
-}
-
-// exitCodeForAPIVerb maps a runAPICLI error to its process exit code.
-func exitCodeForAPIVerb(err error) int {
-	if verr, ok := errors.AsType[*apiVerbError](err); ok {
-		return verr.code
-	}
-	return apiVerbExitNoRequest
 }

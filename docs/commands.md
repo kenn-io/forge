@@ -101,10 +101,9 @@ kenn-forge workspaces agent-sessions ID
 kenn-forge sync --help
 ```
 
-These commands find the running local daemon and use its address, base path,
-and sign-in token. To query another Forge server, pass its URL with
-`--server`, including any base path. Forge never sends the local token to
-another server.
+These commands use your [saved remote](#save-a-remote-server) when one is
+configured. Otherwise they find the local daemon and use its address, base
+path, and sign-in token. Pass `--local` to use the local daemon for one call.
 
 `workspaces get ID` reads one workspace, `workspaces targets ID` lists its
 owning item and tracked targets, and `workspaces agent-sessions ID` lists live
@@ -157,6 +156,40 @@ either one for `observed_overlap`, the peer for `planned_overlap`. The unread
 side has a `reason`. Matches do not change the exit status. The command
 reserves nothing, so edits can happen after each observation.
 
+## Save a remote server
+
+To use a running Forge server for API commands and `mcp serve`, save its
+base URL and a credential source. This example reads the token from
+`FORGE_BEARER` when you connect.
+
+```sh
+echo '{"version":1,"url":"https://forge.example.test","token_env":"FORGE_BEARER"}' | kenn-forge remote configure
+kenn-forge remote show --json
+kenn-forge repos
+kenn-forge --local repos
+kenn-forge remote remove
+```
+
+- `remote configure` reads one JSON object of at most 16 KiB from stdin.
+  Include `version` set to `1` and the [remote settings](configuration.md#remote-client).
+  It replaces the whole `[remote]` table atomically and preserves other
+  settings. Invalid input exits with status 2 and leaves the file untouched.
+- `remote show` prints the saved settings. Both commands accept `--json` and
+  redact inline tokens. File and variable names, certificates and helper
+  arguments are visible. Neither command fetches credentials.
+- `remote remove` clears the table and succeeds even when absent.
+  With no saved remote, `remote show --json` prints `null`. All three
+  commands accept `--config PATH`.
+
+For a single connection, use `--server URL` or `KENN_FORGE_SERVER`. Include
+any base path. A different base URL uses none of the saved credentials,
+certificates or HTTP permissions. To override authentication, use
+`KENN_FORGE_TOKEN` or `--token` (visible in process arguments). Flags take
+precedence over environment variables. If you set both environment variables,
+changing the server with `--server` also drops the environment token.
+`--local` ignores both environment overrides and the saved remote.
+A failed remote request never falls back to the local daemon.
+
 ## Relay an API request
 
 Send authenticated HTTP requests to the selected daemon:
@@ -168,7 +201,7 @@ kenn-forge api POST /api/v1/sync
 kenn-forge api -i GET /api/v1/pulls
 ```
 
-`kenn-forge api` finds the selected daemon and attaches its local credential.
+`kenn-forge api` uses the selected daemon's credential.
 To read a request body from stdin, pass `--data @-`. The command exits with
 status `0` for a 2xx response, `1` for any other HTTP status, and `2` if no
 request was made.
@@ -277,9 +310,8 @@ and asks whether to trust them in Codex. The default is no. If you decline, or
 setup doesn't ask, review new or changed hooks in Codex's `/hooks`.
 
 `mcp serve` relays newline-delimited JSON-RPC over stdin and stdout to the
-running Forge daemon's `/mcp` endpoint. It discovers the active listener and
-token file on its own, recovers after daemon restarts or token rotation, and
-accepts `--config` and `--timeout` without starting a daemon or opening SQLite.
+selected Forge daemon's `/mcp` endpoint. It accepts `--server`, `--token`,
+`--local`, `--config` and `--timeout` without starting a daemon or opening SQLite.
 For client configuration and HTTP details, see
 [Kenn Forge MCP](kenn-forge-mcp.md).
 

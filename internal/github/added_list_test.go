@@ -116,11 +116,12 @@ func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
-	t.Run("early read finished", func(t *testing.T) { checkAddedMergeBases(t, false) })
-	t.Run("still listing issues", func(t *testing.T) { checkAddedMergeBases(t, true) })
+	for _, mode := range []string{"early read finished", "still listing issues", "overlapping pull lists"} {
+		t.Run(mode, func(t *testing.T) { checkAddedMergeBases(t, mode) })
+	}
 }
 
-func checkAddedMergeBases(t *testing.T, slowIssues bool) {
+func checkAddedMergeBases(t *testing.T, mode string) {
 	t.Helper()
 	require := require.New(t)
 	f := setupSyncBranchActivityFixture(t, "main")
@@ -164,7 +165,7 @@ func checkAddedMergeBases(t *testing.T, slowIssues bool) {
 	resume := sync.OnceFunc(func() { close(issues) })
 	var readingIssues atomic.Bool
 	client.listOpenIssuesFn = func(context.Context, string, string) ([]*gh.Issue, error) {
-		if slowIssues && readingIssues.CompareAndSwap(false, true) {
+		if mode == "still listing issues" && readingIssues.CompareAndSwap(false, true) {
 			<-issues
 		}
 		return nil, notModifiedErr()
@@ -185,7 +186,15 @@ func checkAddedMergeBases(t *testing.T, slowIssues bool) {
 	release := sync.OnceFunc(func() { close(routes.release) })
 	t.Cleanup(release)
 	var published atomic.Int32
-	syncer.SetOnInitialMRList(func() { published.Add(1) })
+	earlyDone := make(chan struct{})
+	syncer.SetOnInitialMRList(func() {
+		if published.Add(1) == 2 {
+			close(earlyDone)
+		}
+	})
+	if mode == "overlapping pull lists" {
+		client.listOpenPRsFn = overlappingPullLists(t, prs, release, earlyDone)
+	}
 	require.True(syncer.TriggerRun(t.Context()))
 	<-routes.started
 	syncer.SetRepos(repos)
@@ -194,8 +203,10 @@ func checkAddedMergeBases(t *testing.T, slowIssues bool) {
 	rows, err := f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
 	require.NoError(err)
 	require.Len(rows, 2)
-	for _, row := range rows {
-		require.Empty(row.MergeBaseSHA)
+	if mode != "overlapping pull lists" {
+		for _, row := range rows {
+			require.Empty(row.MergeBaseSHA)
+		}
 	}
 	release()
 	require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
@@ -206,5 +217,43 @@ func checkAddedMergeBases(t *testing.T, slowIssues bool) {
 	require.Len(rows, 2)
 	for _, row := range rows {
 		assert.Equal(t, base, row.MergeBaseSHA)
+	}
+}
+
+// Let the early response populate the ETag cache after the follow-up has
+// invalidated it, but before the follow-up sends its request.
+func overlappingPullLists(t *testing.T, prs []*gh.PullRequest, release func(), earlyDone <-chan struct{}) func(context.Context, string, string) ([]*gh.PullRequest, error) {
+	t.Helper()
+	followUp := make(chan struct{})
+	proceed := sync.OnceFunc(func() { close(followUp) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		release()
+		select {
+		case <-followUp:
+		case <-r.Context().Done():
+			return
+		}
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"pulls"`)
+		assert.NoError(t, json.NewEncoder(w).Encode(prs))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(proceed)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(t, err)
+	var started atomic.Bool
+	return func(ctx context.Context, owner, repo string) ([]*gh.PullRequest, error) {
+		if started.Swap(true) {
+			proceed()
+			select {
+			case <-earlyDone:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return client.ListOpenPullRequests(ctx, owner, repo)
 	}
 }

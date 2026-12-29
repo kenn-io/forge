@@ -101,12 +101,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 	gitHubClient, hasGitHubClient := s.optionalGitHubClientFor(repo)
 	platformRef := platformRepoRef(repo)
 
-	// If the previous sync of this repo partially failed after the
-	// ETag cache was populated by a 200 list response, a naive next
-	// cycle would see 304 and skip the per-item upserts that failed
-	// last time, leaving the DB stale until the TTL expired. Evict
-	// the repo's list ETags so the following calls are
-	// unconditional, forcing a fresh 200 that we can re-apply.
+	// Evict failed lists so a 304 cannot hide unfinished item updates.
 	priorFail := s.consumeRepoFailed(repo)
 	forceMR := priorFail&failMR != 0
 	forceIssues := priorFail&failIssues != 0
@@ -168,6 +163,10 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		// Discovery of new and closed PRs rides the essential budget
 		// reserve so optional background spend cannot starve it.
 		listCtx := WithEssentialSyncBudget(ctx)
+		if forceMR {
+			// An overlapping read can repopulate the ETag after eviction.
+			listCtx = platformgithub.WithUnconditionalRead(listCtx)
+		}
 		listRequestedAt := s.nowUTC()
 		if nativeReader, ok := mrReader.(interface {
 			ListOpenMergeRequestsWithNativeStackHints(

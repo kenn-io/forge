@@ -1155,12 +1155,13 @@ url = "https://forge.example.test"
 credential_provider = ["forge-credential", "issue"]
 ```
 
-Forge executes the argument array directly without shell expansion. Use a
-trusted executable and keep secrets out of its arguments. The helper receives
-no inherited environment secrets. Forge sends one JSON line on stdin.
+Forge executes the argument array directly without shell expansion. The
+helper inherits your environment, including any secrets it contains. Use
+a trusted executable and keep secrets out of its arguments. Forge sends
+one JSON line on stdin with the configured server URL in `endpoint`.
 
 ```json
-{"version":1,"url":"https://forge.example.test"}
+{"version":1,"endpoint":"https://forge.example.test"}
 ```
 
 Exit with code 0 and write one JSON object to stdout. The optional
@@ -1171,9 +1172,10 @@ Exit with code 0 and write one JSON object to stdout. The optional
 ```
 
 Exit 1 signals a transient failure and exit 2 a configuration error.
-Forge limits stdout to 16 KiB and waits up to 60 seconds, or less if the
-request times out first. Concurrent requests share a renewal. Forge renews
-shortly before expiry on the next request. Without an expiry the token lasts
+Forge limits stdout to 16 KiB and gives the helper up to 60 seconds.
+Concurrent requests share a renewal. Canceling a request or reaching its
+timeout stops only that request's wait. Forge renews shortly before
+expiry on the next request. Without an expiry the token lasts
 for the client session. A 401 discards only the rejected token lease. Forge
 returns that error and obtains a token for the next call without replaying
 the failed request.

@@ -42,31 +42,37 @@ type credentialProvider struct {
 }
 
 func (p *credentialProvider) get(ctx context.Context) (*credentialLease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	if lease := p.lease; lease.current(time.Now()) {
 		p.mu.Unlock()
 		return lease, nil
 	}
-	if pending := p.flight; pending != nil {
-		p.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-pending.done:
-			return pending.lease, pending.err
-		}
+	pending := p.flight
+	if pending == nil {
+		pending = &credentialFlight{done: make(chan struct{})}
+		p.flight = pending
+		// Renewal has its own deadline. Even the first request can stop
+		// waiting without canceling the helper for the other callers.
+		go func() {
+			pending.lease, pending.err = p.renew(context.WithoutCancel(ctx))
+			p.mu.Lock()
+			p.lease = pending.lease
+			p.flight = nil
+			close(pending.done)
+			p.mu.Unlock()
+		}()
 	}
-	pending := &credentialFlight{done: make(chan struct{})}
-	p.flight = pending
 	p.mu.Unlock()
 
-	pending.lease, pending.err = p.renew(ctx)
-	p.mu.Lock()
-	p.lease = pending.lease
-	p.flight = nil
-	close(pending.done)
-	p.mu.Unlock()
-	return pending.lease, pending.err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-pending.done:
+		return pending.lease, pending.err
+	}
 }
 
 func (p *credentialProvider) invalidate(lease *credentialLease) {
@@ -128,7 +134,7 @@ func (out *credentialOutput) Write(data []byte) (int, error) {
 }
 
 func runProvider(ctx context.Context, remote config.Remote) ([]byte, error) {
-	input, err := json.Marshal(map[string]any{"version": 1, "url": remote.URL})
+	input, err := json.Marshal(map[string]any{"version": 1, "endpoint": remote.URL})
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +147,6 @@ func runProvider(ctx context.Context, remote config.Remote) ([]byte, error) {
 	if len(cmd.Args) != len(argv) {
 		return nil, errors.New("credential_provider: expected a directly executable program")
 	}
-	cmd.Env = []string{}
 	cmd.Stdin = bytes.NewReader(append(input, '\n'))
 	cmd.Stdout = out
 	err = procutil.RunTree(ctx, cmd, "remote credential provider", processtree.Options{})

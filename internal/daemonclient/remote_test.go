@@ -111,6 +111,15 @@ func TestCredentialProviderRenewal(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		}}
+		// Start one renewal, then join it from independent callers before
+		// canceling the request that started it.
+		first, cancelFirst := context.WithCancel(t.Context())
+		firstDone := make(chan error, 1)
+		go func() {
+			_, err := p.get(first)
+			firstDone <- err
+		}()
+		synctest.Wait()
 		results := make(chan string, 4)
 		for range cap(results) {
 			go func() {
@@ -124,6 +133,8 @@ func TestCredentialProviderRenewal(t *testing.T) {
 		}
 		synctest.Wait()
 		assert.Equal(t, int32(1), calls.Load())
+		cancelFirst()
+		require.ErrorIs(t, <-firstDone, context.Canceled)
 		canceled, cancel := context.WithCancel(t.Context())
 		cancel()
 		_, err := p.get(canceled)
@@ -234,8 +245,8 @@ func TestCredentialHelper(t *testing.T) {
 		return
 	}
 	input, err := io.ReadAll(os.Stdin)
-	if err != nil || !assert.JSONEq(t, `{"version":1,"url":"https://forge.example.test"}`, string(input)) ||
-		os.Getenv("FORGE_TEST_SECRET") != "" || os.Getenv("KENN_FORGE_API_TOKEN") != "" {
+	if err != nil || !assert.JSONEq(t, `{"version":1,"endpoint":"https://forge.example.test"}`, string(input)) ||
+		os.Getenv("FORGE_TEST_HELPER_HOME") != "custom-home" {
 		os.Exit(2)
 	}
 	_, _ = fmt.Fprintln(os.Stderr, "sensitive helper output")
@@ -255,8 +266,7 @@ func TestCredentialHelper(t *testing.T) {
 func TestCredentialHelperProtocol(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	t.Setenv("FORGE_TEST_SECRET", "sensitive")
-	t.Setenv("KENN_FORGE_API_TOKEN", "sensitive")
+	t.Setenv("FORGE_TEST_HELPER_HOME", "custom-home")
 	for arg, problem := range map[string]string{
 		"one literal $argument": "", "transient": "transient", "permanent": "configuration error", "oversized": "16 KiB",
 	} {

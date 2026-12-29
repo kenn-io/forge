@@ -700,11 +700,8 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, synci
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
 			return reject(fmt.Errorf("apply archive repository lifecycle: %w", err))
 		}
-		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		// A pass can start or finish while this reload applies the edit.
-		if syncing || (*s.Syncer).Syncing() {
-			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
-		}
+		syncing = syncing || (*s.Syncer).Syncing()
 	}
 
 	s.CfgMu.Lock()
@@ -735,13 +732,9 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, synci
 	s.ApplyPullConfigLocked()
 	s.ApplyIssueConfigLocked()
 	s.CfgMu.Unlock()
-	s.scheduleReloadPauseRetry(pauseUntil)
-	if tmuxGraphicsChanged {
-		s.ApplyTmuxGraphics(ctx)
-	}
-	s.ApplyTmuxMouse(ctx)
 
 	if (*s.Syncer) != nil {
+		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		(*s.Syncer).SetBranchActivityLimits(
 			newCfg.BranchActivityRetention(),
 			newCfg.Activity.DefaultBranchMaxCommits,
@@ -749,7 +742,16 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, synci
 		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
 		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
 		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())
+		if syncing {
+			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
+		}
 	}
+
+	s.scheduleReloadPauseRetry(pauseUntil)
+	if tmuxGraphicsChanged {
+		s.ApplyTmuxGraphics(ctx)
+	}
+	s.ApplyTmuxMouse(ctx)
 
 	if (*s.DocsAPI) != nil {
 		(*s.DocsAPI).ReplaceFolders(newCfg.DocFolders)

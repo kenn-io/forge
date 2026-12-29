@@ -2107,7 +2107,7 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 	}{
 		{name: "sync ends during pause retry", slowRetry: true},
 		{name: "startup retry finishes first", startupRetry: true},
-		{name: "raise exhausted budget before slow settings update", slowSettings: true},
+		{name: "apply new budget and activity limit before slow settings update", slowSettings: true},
 		{name: "sync ends while a refused save holds the reload lock", refusedSave: true},
 		{name: "sync ends during provider startup", slowHost: true},
 		{name: "sync starts during lookup", startDuringLookup: true},
@@ -2124,6 +2124,7 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 			unblock := sync.OnceFunc(func() { close(release) })
 			lookedUp := make(chan struct{})
 			var lookupStarted atomic.Bool
+			var syncer *ghclient.Syncer
 			srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{
 				GetRepositoryFn: func(ctx context.Context, owner, repo string) (*gh.Repository, error) {
 					if repo == "engine" && (paused || tc.resave) && !recovered.Load() {
@@ -2159,7 +2160,9 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 							return nil, ctx.Err()
 						}
 					case "engine":
-						if budget != nil {
+						if tc.slowSettings {
+							_, maxCommits := syncer.BranchActivityLimits()
+							assert.Equal(t, 25, maxCommits)
 							if _, ok := budget.TrySpendEssential(1); !ok {
 								return nil, platform.ErrSyncBudgetExhausted
 							}
@@ -2212,7 +2215,7 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 				if tc.slowSettings {
 					_, ok := budget.TrySpendEssential(budget.Limit())
 					require.True(ok)
-					content = "sync_budget_per_hour = 2400\n" + content
+					content = "sync_budget_per_hour = 2400\n" + content + "\n[activity]\ndefault_branch_max_commits = 25\n"
 				}
 				if tc.slowHost {
 					content += `

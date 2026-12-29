@@ -4195,12 +4195,13 @@ func (d *DB) GetPreviouslyOpenIssueNumbers(
 	return closed, rows.Err()
 }
 
-func (d *DB) CountOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
+// CountIndexedOpenIssuesForRepo excludes issues stored only by the initial list.
+func (d *DB) CountIndexedOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_issues
-		WHERE repo_id = ? AND state = 'open'`,
-		repoID,
+		WHERE repo_id = ? AND state = 'open'
+		  AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`, repoID,
 	).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count open issues for repo: %w", err)

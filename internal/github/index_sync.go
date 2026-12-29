@@ -465,7 +465,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		} else {
 			graphQLIssuesDone := false
 			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
-				(forceIssues || s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(ghIssues))) {
+				s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(ghIssues)) {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
 					listed := slices.Clone(openIssues)
 					for _, issue := range ghIssues {
@@ -729,7 +729,7 @@ func (s *Syncer) shouldUseBulkGraphQLForIssues(
 	repoID int64,
 	listCount int,
 ) bool {
-	localOpenCount, err := s.db.CountOpenIssuesForRepo(ctx, repoID)
+	localOpenCount, err := s.db.CountIndexedOpenIssuesForRepo(ctx, repoID)
 	if err != nil {
 		slog.Warn("count existing issues before GraphQL bulk fetch failed",
 			"repo", repo.Owner+"/"+repo.Name,

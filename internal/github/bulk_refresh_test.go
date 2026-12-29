@@ -37,8 +37,9 @@ func bulkRefreshTestNode(number int, at time.Time, issue bool) map[string]any {
 func TestRunOnceBulkRefreshTargets(t *testing.T) {
 	t.Parallel()
 	for _, issue := range []bool{false, true} {
-		for _, mode := range []string{"changed", "unchanged", "stale", "cold", "recovery", "closed", "empty", "transferred", "added"} {
-			if (mode == "transferred" || mode == "added") && !issue {
+		for _, mode := range []string{"changed", "unchanged", "stale", "cold", "recovery", "closed", "empty", "transferred", "added", "restarted"} {
+			added := mode == "added" || mode == "restarted"
+			if (mode == "transferred" || added) && !issue {
 				continue
 			}
 			t.Run(fmt.Sprintf("issue=%t/%s", issue, mode), func(t *testing.T) {
@@ -54,7 +55,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 				old := now.Add(-2 * time.Hour)
 				mc := &detailTrackingClient{}
 				count := 12
-				if mode == "added" {
+				if added {
 					count = largeRepoBulkGraphQLThreshold
 				}
 				if mode == "empty" {
@@ -85,7 +86,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 							mc.openPRs = append(mc.openPRs, listed)
 						}
 					}
-					if mode == "cold" || mode == "added" || (mode == "transferred" && number == 1) {
+					if mode == "cold" || added || (mode == "transferred" && number == 1) {
 						continue
 					}
 					fetched := now
@@ -202,14 +203,23 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 					assert.NoError(json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{connection: map[string]any{"nodes": nodes, "totalCount": total, "pageInfo": map[string]any{"hasNextPage": end < total, "endCursor": strconv.Itoa(end)}}}}}))
 				}))
 				t.Cleanup(server.Close)
-				syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{repo}, time.Minute, nil, testBudget(10000))
-				syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
-				if mode == "added" {
-					require.NoError(syncer.listAddedIssues(ctx, repo, repoID))
-					listed, err := d.CountOpenIssuesForRepo(ctx, repoID)
-					require.NoError(err)
-					require.Equal(count, listed)
+				newSyncer := func() *Syncer {
+					s := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{repo}, time.Minute, nil, testBudget(10000))
+					s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
+					return s
 				}
+				syncer := newSyncer()
+				if added {
+					require.NoError(syncer.listAddedIssues(ctx, repo, repoID))
+					listed, err := d.ListIssues(ctx, db.ListIssuesOpts{AllowedRepoIDs: []int64{repoID}, State: "open"})
+					require.NoError(err)
+					require.Len(listed, count)
+					if mode == "restarted" {
+						syncer.Stop()
+						syncer = newSyncer()
+					}
+				}
+				t.Cleanup(syncer.Stop)
 				if mode == "recovery" {
 					scope := failMR
 					if issue {
@@ -225,7 +235,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 					assert.ElementsMatch([]int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, commentPolls, "only unread items refresh comments separately")
 				}
 				switch {
-				case mode == "added":
+				case added:
 					require.NotEmpty(queries)
 					assert.Contains(queries[0], "issues(first:")
 					assert.Empty(selected)

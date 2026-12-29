@@ -308,6 +308,20 @@ func TestExitedMirrorHandsTheSessionToAForgeRunAgent(t *testing.T) {
 	assert.Equal(t, before[0].ID, saved.State.Messages[0].ID)
 }
 
+// Reloading a chat whose outside agent exited hands its session off like a
+// prompt does, and one still running there is left alone.
+func TestReloadHandsOffOnlyAnExitedMirror(t *testing.T) {
+	_, chat, fixture, _ := newMirrorFixture(t, "claude", claudeTranscriptFixture, ACPMirrorStatus{Running: true, Writable: true})
+	require.ErrorContains(t, chat.Command(ACPCommand{Type: "reload"}), "runs outside Forge")
+	assert.Zero(t, fixture.starts)
+
+	fixture.setStatus(ACPMirrorStatus{})
+	chat.pollMirror()
+	require.NoError(t, chat.Command(ACPCommand{Type: "reload"}))
+	assert.Equal(t, 1, fixture.starts)
+	assert.Empty(t, fixture.live.commands, "the new agent needs no reload")
+}
+
 // A browser that lost the acknowledgment of a prompt resends it on reconnect.
 // When the agent has the prompt but exited meanwhile, the resend is accepted
 // and starts nothing, so the agent that continues the session never runs it again.

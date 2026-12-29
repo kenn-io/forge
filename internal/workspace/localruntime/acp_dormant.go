@@ -121,8 +121,9 @@ func (d *DormantACP) Command(command ACPCommand) error {
 		return nil
 	case "reload":
 		// A reload promises the same session; an agent that cannot load it
-		// would start an empty one under the old transcript.
-		if !d.saved.loadSession {
+		// would start an empty one under the old transcript. A mirror's own
+		// handoff loads its session or fails.
+		if d.mirror == nil && !d.saved.loadSession {
 			return ErrACPCannotReload
 		}
 	}

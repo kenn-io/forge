@@ -103,15 +103,15 @@
   const slash = $derived(slashToken(draft, caret));
   // A chat whose agent is not running takes input too: the host starts the
   // agent for the first command that needs it.
-  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart);
+  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart && !reloading);
   const commandMatches = $derived(slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : []);
   const activeCommand = $derived(Math.min(commandHighlight, commandMatches.length - 1));
   const inputHint = $derived(pendingInputHint(commands, draft));
   const primaryOptions = $derived(chatState?.configOptions.filter(option => !option.category || option.category === "model" || option.category === "thought_level") ?? []);
   const otherOptions = $derived(chatState?.configOptions.filter(option => option.category && option.category !== "model" && option.category !== "thought_level") ?? []);
   const optionsDisabled = $derived(!connected || !accepting || !!chatState?.configuring || settingPending || disabled);
-  // A reload mounts the chat again, which keeps the draft but not pasted images.
-  const reloadDisabled = $derived(optionsDisabled || reloading || images.length > 0 || !!chatState?.starting || !!chatState?.permissions.length || elicitations.length > 0);
+  // A reload mounts the chat again, which keeps the draft but nothing else unsent.
+  const reloadDisabled = $derived(optionsDisabled || images.length > 0 || outbox.length > 0 || editing.length > 0 || !!chatState?.starting || !!chatState?.permissions.length || elicitations.length > 0);
   let resyncPending = false;
   let historyLoading = $state(false);
   // Transcript index of the first loaded message; earlier pages load on demand.

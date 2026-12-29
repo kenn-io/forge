@@ -3580,8 +3580,17 @@ func (s *Handler) DeleteWorkspace(
 	if problem := workspaceDeletionLifecycleProblem(ws.Status); problem != nil {
 		return nil, problem
 	}
+	// Stopping the workspace can disconnect the caller. Honor request
+	// cancellation during preflight, then let the workspace service own teardown.
+	deleteCtx, cancel := context.WithCancel(s.lifecycleCtx)
+	defer cancel()
+	stopOnDisconnect := context.AfterFunc(ctx, cancel)
+	defer stopOnDisconnect()
 	admitted := false
-	err = s.runWorkspaceDeletion(ctx, input.ID, nil, workspace.DeleteOptions{Force: input.Force}, func(admitCtx context.Context) error {
+	err = s.runWorkspaceDeletion(deleteCtx, input.ID, nil, workspace.DeleteOptions{Force: input.Force}, func(admitCtx context.Context) error {
+		if !stopOnDisconnect() {
+			return ctx.Err()
+		}
 		started, err := s.db.BeginWorkspaceDeletion(admitCtx, input.ID)
 		if err != nil {
 			return err

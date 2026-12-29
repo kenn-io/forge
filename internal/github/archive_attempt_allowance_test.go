@@ -1160,3 +1160,141 @@ func TestIgnoredSnapshotReconcilesUnconfirmedReservationsForItsWindow(t *testing
 	assert.Equal(3500, pool.Remaining)
 	assert.Equal(0, pool.Reserved)
 }
+
+// When an earlier-resetting window expires and a fresh-window snapshot returns
+// to the still-active original window, completed unconfirmed reservations for
+// that window must clear while in-flight requests remain reserved.
+func TestFreshWindowSnapshotReconcilesUnconfirmedForReturnedWindow(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 7, 28, 18, 30, 0, 0, time.UTC)
+	windowA := now.Add(45 * time.Minute)
+	windowB := now.Add(10 * time.Minute)
+	registry := ghclient.NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	identity := ghclient.IdentityKey{Host: "github.com", Principal: "installation:7"}
+	resources := []ghclient.QuotaResource{ghclient.QuotaResourceREST, ghclient.QuotaResourceGraphQL}
+	for _, resource := range resources {
+		registry.UpdateSnapshot(identity, resource, ghclient.Rate{
+			Limit: 5000, Remaining: 4000, Reset: windowA,
+		})
+	}
+
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	var step atomic.Int32
+	base := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if step.Add(1) == 1 {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     http.Header{},
+				Request:    req,
+			}, nil
+		}
+		close(inFlightStarted)
+		<-releaseInFlight
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("{}")),
+			Header:     quotaTestHeaders(5000, 3997, windowA),
+			Request:    req,
+		}, nil
+	})
+	transport := ghclient.WrapQuotaTransportForTest(
+		ghclient.WrapSyncBudgetTransport(base, ghclient.NewSyncBudget(100000)), registry, identity, ghclient.QuotaResourceREST,
+	)
+	doArchive := func() error {
+		ctx := ghclient.WithArchiveProviderAttemptAllowance(
+			ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := transport.RoundTrip(req)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+
+	require.NoError(doArchive())
+	errCh := make(chan error, 1)
+	go func() { errCh <- doArchive() }()
+	<-inFlightStarted
+
+	// Switch to tighter windowB, then let windowB expire while windowA is still active.
+	registry.ObserveHeaders(identity, ghclient.QuotaResourceREST, quotaTestHeaders(5000, 3500, windowB))
+	now = windowB.Add(time.Second)
+
+	// Fresh-window snapshot returns to windowA: unconfirmed clears, in-flight stays.
+	registry.UpdateSnapshot(identity, ghclient.QuotaResourceREST, ghclient.Rate{
+		Limit: 5000, Remaining: 3998, Reset: windowA,
+	})
+	pool, ok := registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3998, pool.Remaining)
+	assert.Equal(1, pool.Reserved)
+
+	close(releaseInFlight)
+	require.NoError(<-errCh)
+	pool, ok = registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(0, pool.Reserved)
+}
+
+// After switching away from a window and returning with a 1-second reset
+// difference, subsequent Remaining drops must still consume unconfirmed
+// reservations recorded under the equivalent reset time.
+func TestConsumeUnconfirmedMatchesEquivalentResetAcrossWindowSwitch(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	assert := assert.New(t)
+	now := time.Date(2026, 7, 28, 18, 30, 0, 0, time.UTC)
+	windowA := now.Add(45 * time.Minute)
+	windowB := now.Add(15 * time.Minute)
+	registry := ghclient.NewQuotaRegistry()
+	registry.SetClock(func() time.Time { return now })
+	identity := ghclient.IdentityKey{Host: "github.com", Principal: "installation:7"}
+	resources := []ghclient.QuotaResource{ghclient.QuotaResourceREST, ghclient.QuotaResourceGraphQL}
+	for _, resource := range resources {
+		registry.UpdateSnapshot(identity, resource, ghclient.Rate{
+			Limit: 5000, Remaining: 4000, Reset: windowA,
+		})
+	}
+
+	base := platform.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     http.Header{},
+			Request:    req,
+		}, nil
+	})
+	transport := ghclient.WrapQuotaTransportForTest(
+		ghclient.WrapSyncBudgetTransport(base, ghclient.NewSyncBudget(100000)), registry, identity, ghclient.QuotaResourceREST,
+	)
+	ctx := ghclient.WithArchiveProviderAttemptAllowance(
+		ghclient.WithArchiveSyncBudget(t.Context()), 2, identity, resources,
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/repos/o/r", nil)
+	require.NoError(err)
+	resp, err := transport.RoundTrip(req)
+	require.NoError(err)
+	resp.Body.Close()
+
+	// Switch to tighter windowB, then back to tighter windowA shifted by 1s.
+	registry.ObserveHeaders(identity, ghclient.QuotaResourceREST, quotaTestHeaders(5000, 3900, windowB))
+	registry.ObserveHeaders(identity, ghclient.QuotaResourceREST, quotaTestHeaders(5000, 3800, windowA.Add(time.Second)))
+	// Next drop on the shifted windowA must consume the earlier unconfirmed entry.
+	registry.ObserveHeaders(identity, ghclient.QuotaResourceREST, quotaTestHeaders(5000, 3799, windowA.Add(time.Second)))
+
+	pool, ok := registry.Get(identity, ghclient.QuotaResourceREST)
+	require.True(ok)
+	assert.Equal(3799, pool.Remaining)
+	assert.Equal(0, pool.Reserved)
+}

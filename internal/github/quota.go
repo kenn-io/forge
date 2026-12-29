@@ -355,6 +355,9 @@ func (r *QuotaRegistry) UpdateSnapshot(
 		delete(r.unobservedSinceObs, key)
 	case quotaReadingFreshWindow:
 		r.clearEndedReservationsLocked(key, now)
+		if known && reset.After(now) {
+			r.clearUnconfirmedWindowLocked(key, reset)
+		}
 		delete(r.unobservedSinceObs, key)
 		pool.AttemptCost = 1
 		pool.ResetAt = reset
@@ -719,12 +722,30 @@ func (r *QuotaRegistry) consumeUnconfirmedLocked(key quotaKey, resetAt time.Time
 	if delta <= 0 || resetAt.IsZero() {
 		return
 	}
-	resKey := quotaReservationKey{quotaKey: key, resetAt: resetAt.UTC()}
-	remaining := r.unconfirmed[resKey] - delta
-	if remaining > 0 {
-		r.unconfirmed[resKey] = remaining
-	} else {
-		delete(r.unconfirmed, resKey)
+	var matches []quotaReservationKey
+	for resKey := range r.unconfirmed {
+		if resKey.quotaKey == key && compareQuotaWindow(resetAt, resKey.resetAt) == 0 {
+			matches = append(matches, resKey)
+		}
+	}
+	if len(matches) == 0 {
+		return
+	}
+	slices.SortFunc(matches, func(a, b quotaReservationKey) int {
+		return a.resetAt.Compare(b.resetAt)
+	})
+	for _, resKey := range matches {
+		if delta <= 0 {
+			break
+		}
+		cost := r.unconfirmed[resKey]
+		if cost <= delta {
+			delete(r.unconfirmed, resKey)
+			delta -= cost
+		} else {
+			r.unconfirmed[resKey] = cost - delta
+			delta = 0
+		}
 	}
 }
 

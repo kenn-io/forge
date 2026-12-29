@@ -105,10 +105,6 @@ type Syncer struct {
 	status                   atomic.Value         // stores *SyncStatus
 	stopCh                   chan struct{}
 	relayReposCh             chan struct{}
-	addedReads               int           // guarded by runMu
-	addedReadsDone           *sync.Cond    // on runMu
-	addedLists               chan struct{} // slots for listing added repositories
-	addedDownloads           chan struct{} // slots for reading them in full
 	notificationSyncMu       sync.RWMutex
 	notificationSync         NotificationSyncStatus
 	// notificationValidators holds the Last-Modified validator of the last
@@ -421,8 +417,7 @@ func NewSyncerWithRegistry(
 		return s.clients
 	}))
 	s.securityRegistry = secReg
-	s.SetParallelism(defaultParallelism)
-	s.addedReadsDone = sync.NewCond(&s.runMu)
+	s.parallelism.Store(defaultParallelism)
 	s.fullSync.InstanceID = uuid.New()
 	initialFullSync := s.fullSync
 	s.status.Store(&SyncStatus{FullSync: &initialFullSync})

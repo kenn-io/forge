@@ -64,8 +64,10 @@ func TestDrainTimeoutFollowsRenamedRepository(t *testing.T) {
 	}
 }
 
-func syncerWithReleaseTimeout(t *testing.T) (*Syncer, RepoRef) {
-	t.Helper()
+// A sync ignores a failed releases read, but a timeout there still has to
+// reach the repository's status.
+func TestSyncRepoReportsTimeoutFromIgnoredReleasesRead(t *testing.T) {
+	database := openTestDB(t)
 	repo := RepoRef{Owner: "acme", Name: "widget", PlatformHost: "github.com"}
 	client := &mockClient{
 		listReleasesFn: func(ctx context.Context, _, _ string, _ int) ([]*gh.RepositoryRelease, bool, error) {
@@ -73,26 +75,12 @@ func syncerWithReleaseTimeout(t *testing.T) (*Syncer, RepoRef) {
 			return nil, false, context.DeadlineExceeded
 		},
 	}
-	syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
+	syncer := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Minute, nil, testBudget(1000))
 	t.Cleanup(syncer.Stop)
-	return syncer, repo
-}
-
-// A sync ignores a failed releases read, but a timeout there still has to
-// reach the repository's status.
-func TestSyncRepoReportsTimeoutFromIgnoredReleasesRead(t *testing.T) {
-	syncer, repo := syncerWithReleaseTimeout(t)
 	ctx := withDrainRepoTimeout(withDrainTimeouts(t.Context()), repo)
 	err := syncer.syncRepo(ctx, repo)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Len(t, syncer.Status().RepoErrors, 1)
-}
-
-func TestAddedRepoReportsTimeoutFromIgnoredReleasesRead(t *testing.T) {
-	syncer, repo := syncerWithReleaseTimeout(t)
-	syncer.readAddedRepo(WithUserRefresh(t.Context()), repo, syncer.addedLists, syncer.addedDownloads)
-	require.Len(t, syncer.Status().RepoErrors, 1)
-	require.Contains(t, syncer.Status().RepoErrors[0].Error, context.DeadlineExceeded.Error())
 }
 
 // One silent host must not hold the sync workers that a healthy host needs.

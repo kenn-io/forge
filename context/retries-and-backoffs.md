@@ -112,8 +112,8 @@ GitLab 429 responses pause background requests and repository discovery, never u
 - Provider-index sync keeps at most one coalesced follow-up: bursts neither drop
   accepted work nor build an unbounded queue, and nil-versus-empty scope is preserved
   (`internal/github/sync_run.go::triggerRunWithCadence`).
-- Added repositories sync alongside the running pass. They share one set of slots for
-  listing pull requests and another for downloads. The follow-up waits for both.
+- Repositories added during a pass have their open pull requests and issues listed
+  beside it. The follow-up reads them in full.
 - Coalesced scoped user bypasses stay bound to stable repository identity; ad-hoc
   triggers return after admission while provider execution stays asynchronous.
 - Public sync status stays running across follow-up handoffs, and a stale idle

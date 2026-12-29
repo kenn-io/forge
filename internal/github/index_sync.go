@@ -58,6 +58,73 @@ func (s *Syncer) indexSyncRepo(
 	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
 }
 
+// listAddedRepo stores the open pull requests and issues of a repository added
+// during a sync. It adds rows only, and reads past the list validators so the
+// follow-up sync still sees both lists as changed.
+func (s *Syncer) listAddedRepo(ctx context.Context, repo RepoRef) error {
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil {
+		return err
+	}
+	// The user may have removed the repository or exhausted the reserve while it waited.
+	if !s.IsTrackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repo.PlatformHost) ||
+		!s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+		return nil
+	}
+	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDiscovery)
+	ctx = WithEssentialSyncBudget(platformgithub.WithUnconditionalRead(ctx))
+	repo, repoID, resolved, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
+	if err != nil || repo.Archived {
+		return err
+	}
+	if err := s.refreshRepoSettings(ctx, repo, repoID, resolved); err != nil {
+		return err
+	}
+	// The follow-up reads the new rows together, so nothing else should read
+	// them one by one before it.
+	s.firstReads.Store(repoID, struct{}{})
+	return errors.Join(s.listAddedMRs(ctx, repo, repoID), s.listAddedIssues(ctx, repo, repoID))
+}
+
+func (s *Syncer) listAddedMRs(ctx context.Context, repo RepoRef, repoID int64) error {
+	reader, err := s.mergeRequestReaderFor(repo)
+	if err != nil {
+		return err
+	}
+	requestedAt := s.nowUTC()
+	mrs, err := reader.ListOpenMergeRequests(ctx, platformRepoRef(repo))
+	if err != nil {
+		return err
+	}
+	s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
+	return nil
+}
+
+func (s *Syncer) listAddedIssues(ctx context.Context, repo RepoRef, repoID int64) error {
+	reader, err := s.issueReaderFor(repo)
+	if err != nil {
+		return err
+	}
+	issues, err := reader.ListOpenIssues(ctx, platformRepoRef(repo))
+	if err != nil {
+		return err
+	}
+	rows := make([]*db.Issue, 0, len(issues))
+	for _, issue := range issues {
+		rows = append(rows, platformdb.DBIssue(repoID, issue))
+	}
+	inserted, err := s.db.InsertNewIssues(ctx, rows)
+	if err != nil || inserted == 0 {
+		return err
+	}
+	// Force the follow-up to fetch timelines even if the issue timestamps still match.
+	s.markRepoFailed(repo, failIssues)
+	if s.onInitialMRList != nil {
+		s.onInitialMRList()
+	}
+	return nil
+}
+
 func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
@@ -148,10 +215,13 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		s.observeSync(ctx, repo, telemetry.SyncSourceMergeRequests, err)
 		mrListBlocked := false
 		if err != nil {
+			// 304 Not Modified means the open-PR list is byte-identical
+			// to the previous fetch. No PR opened, no PR closed, no
+			// metadata on any open PR changed. Skip per-PR upserts and
+			// closure detection — both ran on the previous sync that
+			// produced the cached etag.
 			if platformgithub.IsNotModified(err) {
-				// Keep the cached rows; a 304 has no new list to publish.
 				prListUnchanged = true
-				openMRs = nil
 			} else if errors.Is(err, platform.ErrSyncBudgetExhausted) {
 				// The local budget refused the request before any wire
 				// attempt, so the cached list validators are still
@@ -173,27 +243,34 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			}
 		}
 
-		// Decide bulk eligibility before publishing the first rows: they
-		// must not make a new repository look fully indexed.
-		var fetcher *GraphQLFetcher
-		if !prListUnchanged && !mrListBlocked {
-			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
-			fetcher = s.fetcherForContext(ctx, repo)
-		}
-		useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
-		// Release the listing slot even on a 304, before repair and issue reads.
-		if onList != nil && !mrListBlocked {
-			cloneFetchOK, err = onList(openMRs, listRequestedAt)
-			if err != nil {
-				// Retry the list next time because its details were skipped.
-				s.markRepoFailed(repo, failMR)
-				return err
-			}
-		}
 		if prListUnchanged {
+			// The open list is unchanged, but repair work is independent
+			// of that ETag and must continue advancing on every healthy MR
+			// sync cycle. The detail drain handles CI updates for PRs with
+			// pending checks via priority scoring.
 			s.reconcileMergedActorEvents(detailCtx, repo, repoID)
 		} else if !mrListBlocked {
+			// GraphQL path: if fetcher available and not rate-limited,
+			// do a bulk fetch that replaces both index upsert and
+			// detail drain for complete PRs. For large repos that
+			// already have indexed rows, keep the refresh incremental:
+			// the list phase updates timestamps and the detail drain
+			// conditionally fetches individual stale PRs.
+			s.fillListedTeams(detailCtx, repoID, openMRs, false, &failedScope, &partialCause)
 			graphQLDone := false
+			fetcher := s.fetcherForContext(ctx, repo)
+			useBulk := fetcher != nil && s.shouldUseBulkGraphQLForMRs(ctx, repo, repoID, len(openMRs))
+			// Decide bulk eligibility before publishing the first rows: they
+			// must not make a new repository look fully indexed.
+			if onList != nil {
+				cloneFetchOK, err = onList(openMRs, listRequestedAt)
+				if err != nil {
+					// Nothing read this list's details, so the next sync must
+					// not take the list as unchanged.
+					s.markRepoFailed(repo, failMR)
+					return err
+				}
+			}
 			if useBulk {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
 					stored, storedErr := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{RepoID: repoID, State: "open", ProviderState: true})
@@ -388,7 +465,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		} else {
 			graphQLIssuesDone := false
 			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
-				s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(ghIssues)) {
+				(forceIssues || s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(ghIssues))) {
 				if s.graphQLReadAllowed(ctx, repo, fetcher) {
 					listed := slices.Clone(openIssues)
 					for _, issue := range ghIssues {

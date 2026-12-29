@@ -97,8 +97,10 @@ func (s *Syncer) SetWatchedMRs(mrs []WatchedMR) {
 // SetOnMRSynced registers a callback invoked after each MR
 // is upserted during a sync pass.
 //
-// Both RunOnce and added repository reads invoke the callback concurrently.
-// Implementations must be safe for concurrent use. The callback also runs on the
+// Concurrency: RunOnce processes repos in parallel (see
+// SetParallelism), so the callback may be invoked from up to
+// `parallelism` goroutines concurrently. Implementations must
+// be safe for concurrent use. The callback also runs on the
 // goroutine that is mid-sync for a repo, so it must not block
 // indefinitely or it will stall sync progress.
 //
@@ -190,17 +192,14 @@ func (s *Syncer) SetOnMergeRequestTerminal(
 	s.onMergeRequestTerminal = fn
 }
 
-// SetParallelism limits the main workers, added lists, and added downloads
-// separately. Values <= 0 are clamped to 1.
+// SetParallelism sets the maximum number of repos synced
+// concurrently in RunOnce. Values <= 0 are clamped to 1
+// (sequential).
 func (s *Syncer) SetParallelism(n int) {
 	if n < 1 {
 		n = 1
 	}
-	s.runMu.Lock()
-	defer s.runMu.Unlock()
 	s.parallelism.Store(int32(n))
-	s.addedLists = make(chan struct{}, n)
-	s.addedDownloads = make(chan struct{}, n)
 }
 
 // SetBranchActivityLimits configures how much default-branch commit

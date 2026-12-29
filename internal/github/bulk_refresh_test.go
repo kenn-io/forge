@@ -37,8 +37,8 @@ func bulkRefreshTestNode(number int, at time.Time, issue bool) map[string]any {
 func TestRunOnceBulkRefreshTargets(t *testing.T) {
 	t.Parallel()
 	for _, issue := range []bool{false, true} {
-		for _, mode := range []string{"changed", "unchanged", "stale", "cold", "recovery", "closed", "empty", "transferred"} {
-			if mode == "transferred" && !issue {
+		for _, mode := range []string{"changed", "unchanged", "stale", "cold", "recovery", "closed", "empty", "transferred", "added"} {
+			if (mode == "transferred" || mode == "added") && !issue {
 				continue
 			}
 			t.Run(fmt.Sprintf("issue=%t/%s", issue, mode), func(t *testing.T) {
@@ -54,6 +54,9 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 				old := now.Add(-2 * time.Hour)
 				mc := &detailTrackingClient{}
 				count := 12
+				if mode == "added" {
+					count = largeRepoBulkGraphQLThreshold
+				}
 				if mode == "empty" {
 					count = 1
 				}
@@ -82,7 +85,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 							mc.openPRs = append(mc.openPRs, listed)
 						}
 					}
-					if mode == "cold" || (mode == "transferred" && number == 1) {
+					if mode == "cold" || mode == "added" || (mode == "transferred" && number == 1) {
 						continue
 					}
 					fetched := now
@@ -201,6 +204,12 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 				t.Cleanup(server.Close)
 				syncer := NewSyncer(map[string]Client{"github.com": mc}, d, nil, []RepoRef{repo}, time.Minute, nil, testBudget(10000))
 				syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
+				if mode == "added" {
+					require.NoError(syncer.listAddedIssues(ctx, repo, repoID))
+					listed, err := d.CountOpenIssuesForRepo(ctx, repoID)
+					require.NoError(err)
+					require.Equal(count, listed)
+				}
 				if mode == "recovery" {
 					scope := failMR
 					if issue {
@@ -216,6 +225,10 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 					assert.ElementsMatch([]int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, commentPolls, "only unread items refresh comments separately")
 				}
 				switch {
+				case mode == "added":
+					require.NotEmpty(queries)
+					assert.Contains(queries[0], "issues(first:")
+					assert.Empty(selected)
 				case mode == "empty" && !issue:
 					require.Len(queries, 1)
 					assert.Empty(selected)

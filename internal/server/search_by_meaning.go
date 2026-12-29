@@ -208,12 +208,12 @@ func (s *Server) turnOffSearchByMeaning(
 	defer s.configReloadMu.Unlock()
 	m := s.searchByMeaning
 	m.mu.Lock()
-	downloading := m.job == "downloading"
+	job := m.job
 	m.mu.Unlock()
-	if downloading {
+	if job == "downloading" {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning is downloading. Try again when it finishes.", nil)
 	}
-	if index, failed := s.options.SemanticSearch.Current(); index == nil && !failed {
+	if index, failed := s.options.SemanticSearch.Current(); job == "failed" && index == nil && !failed {
 		return nil, httpapi.Conflict(httpapi.CodeConflict, "Search by meaning can't be turned off from its current state.", nil)
 	}
 	if err := s.applySearchByMeaning(ctx, true, SearchByMeaningSelection{}, ""); err != nil {

@@ -367,10 +367,6 @@ func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
 			close(fake.release)
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 
-			// A Forge that was never turned on has nothing to turn off.
-			if tt.code == http.StatusConflict {
-				deleteSearchByMeaning(t, srv, tt.code)
-			}
 			postSearchByMeaning(t, srv, tt.shown)
 			status := waitSearchByMeaningState(t, srv, tt.state)
 			assert.Equal(t, tt.code == http.StatusOK, status.Repairable)
@@ -469,6 +465,17 @@ func deleteSearchByMeaning(t *testing.T, srv *Server, code int) {
 	t.Helper()
 	rr := testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/settings/search-by-meaning", nil)
 	require.Equal(t, code, rr.Code, rr.Body.String())
+}
+
+func TestSearchByMeaningTurnOffBeforeSetup(t *testing.T) {
+	srv, cfgPath := setupSearchByMeaningServer(t, newFakeSearchByMeaning().options(SearchByMeaningSelection{}), nil)
+	deleteSearchByMeaning(t, srv, http.StatusOK)
+	assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
+
+	require.NoError(t, embedlocal.RecordChoice())
+	saved, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	assert.True(t, saved.SearchByMeaningOff)
 }
 
 func TestSearchByMeaningTurnOffSaves(t *testing.T) {

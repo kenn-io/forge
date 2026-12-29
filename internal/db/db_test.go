@@ -2475,6 +2475,13 @@ func TestOpenRepairsTimestampsAfterInterrupted60(t *testing.T) {
 	openAtVersionForTest(t, dbPath, 59, func(raw *sql.DB) {
 		_, err := raw.ExecContext(t.Context(), `INSERT INTO forge_repos (owner, name, owner_key, name_key, repo_path, repo_path_key, platform_repo_id, created_at) VALUES ('acme', 'widgets', 'acme', 'widgets', 'acme/widgets', 'acme/widgets', '123', '2020-01-02 03:04:05 -0400 EDT'); UPDATE schema_migrations SET version = 60, dirty = true`)
 		require.NoError(err)
+		_, err = raw.ExecContext(t.Context(), `
+			CREATE TABLE repair_sync (mode INTEGER NOT NULL);
+			CREATE TRIGGER record_repair_sync AFTER UPDATE OF created_at ON forge_repos
+			BEGIN
+				INSERT INTO repair_sync SELECT synchronous FROM pragma_synchronous;
+			END;`)
+		require.NoError(err)
 	})
 	database, err := Open(dbPath)
 	require.NoError(err)
@@ -2482,6 +2489,9 @@ func TestOpenRepairsTimestampsAfterInterrupted60(t *testing.T) {
 	var timestamp string
 	require.NoError(database.ReadDB().QueryRowContext(t.Context(), `SELECT CAST(created_at AS TEXT) FROM forge_repos WHERE owner = 'acme'`).Scan(&timestamp))
 	require.Equal("2020-01-02 07:04:05 +0000 UTC", timestamp)
+	var mode int
+	require.NoError(database.ReadDB().QueryRowContext(t.Context(), "SELECT mode FROM repair_sync").Scan(&mode))
+	require.Equal(2, mode, "repair timestamps at FULL")
 }
 
 type pauseMigrationDriver struct {

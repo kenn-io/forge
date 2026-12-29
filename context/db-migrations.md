@@ -84,8 +84,9 @@ schema migrations in `internal/db/migrations/` (`NNNNNN_description.{up,down}.sq
 - Package queries go through the `*DB` helpers or the pool-specific `stmtCache`, never
   `d.ro`/`d.rw` directly outside `BeginTx`; direct calls recompile every time
   (`internal/db/stmt_cache.go::stmtCache`).
-- Per-connection pragmas live only in `connectionDSN`; idle limits equal open limits
-  so compiled statements persist (`internal/db/db.go::openPool`).
+- Keep per-connection pragmas in `connectionDSN`. In WAL mode, `DB.init` switches
+  the writer from FULL to NORMAL only during `runMigrations`.
+- Keep idle limits equal to open limits so compiled statements persist (`internal/db/db.go::openPool`).
 - Migrations must never drop or rebuild `sqlite_stat1`; a query-plan assertion needs
   seeded rows plus `DB.Optimize` first (`internal/db/db.go::Optimize`).
 - Never expand an unbounded ID list into `IN (?, ...)`: SQLite caps a statement at

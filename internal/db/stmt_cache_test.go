@@ -63,6 +63,34 @@ func TestOpenAppliesConnectionPragmasToEveryPooledConnection(t *testing.T) {
 	assert.Zero(d.ReadDB().Stats().MaxIdleClosed, "read pool must not close idle connections")
 }
 
+func TestOpenUpgradesWithoutFlushingEveryStep(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	openAtVersionForTest(t, path, 113, func(raw *sql.DB) {
+		_, err := raw.ExecContext(ctx, `
+			CREATE TABLE migration_sync (mode INTEGER NOT NULL);
+			CREATE TRIGGER record_migration_sync AFTER INSERT ON schema_migrations
+			BEGIN
+				INSERT INTO migration_sync SELECT synchronous FROM pragma_synchronous;
+			END;`)
+		require.NoError(err)
+	})
+
+	d, err := Open(path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(d.Close()) })
+
+	var total, normal, writerMode int
+	require.NoError(d.ReadDB().QueryRowContext(ctx, "SELECT count(*), count(*) FILTER (WHERE mode = 1) FROM migration_sync").Scan(&total, &normal))
+	require.Positive(total)
+	require.Equal(total, normal, "all migration commits should use NORMAL")
+	require.NoError(d.WriteDB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&writerMode))
+	require.Equal(2, writerMode, "restore FULL after migrations")
+}
+
 func TestOpenEphemeralDisablesSynchronousWritesOnEveryPooledConnection(t *testing.T) {
 	t.Parallel()
 

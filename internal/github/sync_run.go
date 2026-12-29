@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/forge/platform"
-	"golang.org/x/sync/semaphore"
+	"golang.org/x/sync/errgroup"
 )
 
 // TriggerRun kicks off a non-blocking ad-hoc sync on the Syncer's
@@ -41,10 +41,33 @@ func (s *Syncer) TriggerRunWithPriority(
 }
 
 // TriggerRunForAdded is TriggerRunWithPriority for repositories that were just
-// added. A running sync can take minutes, so their open pull requests and
-// issues are listed beside it. The follow-up sync reads them in full.
+// added. A running sync can take minutes, so their pull requests and issues are
+// read beside it. The follow-up sync downloads them.
 func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
-	s.triggerRunWithCadence(WithUserRefresh(ctx), true, slices.Clone(added), nil, true)
+	busy := s.running.Load()
+	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {
+		return
+	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.stopped {
+		return
+	}
+	ctx, cancel := s.mergeWithRunCtx(WithUserRefresh(ctx))
+	s.wg.Go(func() {
+		defer cancel()
+		var reads errgroup.Group
+		reads.SetLimit(max(int(s.parallelism.Load()), 1))
+		for _, repo := range added {
+			reads.Go(func() error {
+				if err := s.readAddedRepo(ctx, repo); err != nil {
+					slog.Warn("read added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+				}
+				return nil
+			})
+		}
+		_ = reads.Wait()
+	})
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -59,7 +82,7 @@ func (s *Syncer) triggerRun(
 	priorityRepos []RepoRef,
 	onlyRepos []RepoRef,
 ) (FullSyncReceipt, bool) {
-	return s.triggerRunWithCadence(WithUserRefresh(ctx), true, priorityRepos, onlyRepos, false)
+	return s.triggerRunWithCadence(WithUserRefresh(ctx), true, priorityRepos, onlyRepos)
 }
 
 type userRefreshReposKey struct{}
@@ -76,7 +99,6 @@ func (s *Syncer) triggerRunWithCadence(
 	bypassNextSyncAfter bool,
 	priorityRepos []RepoRef,
 	onlyRepos []RepoRef,
-	added bool,
 ) (FullSyncReceipt, bool) {
 	if !s.SyncEnabled() {
 		return FullSyncReceipt{}, false
@@ -105,9 +127,6 @@ func (s *Syncer) triggerRunWithCadence(
 			if receipt.Generation > 0 {
 				s.pendingRun.fullGeneration = receipt.Generation
 			}
-			if added {
-				s.startAddedLists(ctx, priorityRepos)
-			}
 		}
 		s.runMu.Unlock()
 		s.lifecycleMu.Unlock()
@@ -122,48 +141,6 @@ func (s *Syncer) triggerRunWithCadence(
 	)
 	s.lifecycleMu.Unlock()
 	return receipt, true
-}
-
-// startAddedLists lists each added repository beside the running sync. The
-// caller holds lifecycleMu and runMu.
-func (s *Syncer) startAddedLists(ctx context.Context, repos []RepoRef) {
-	slots := semaphore.NewWeighted(max(int64(s.parallelism.Load()), 1))
-	for _, repo := range excludeArchivedRepos(repos) {
-		listCtx, cancel := s.mergeWithRunCtx(ctx)
-		s.wg.Go(func() {
-			defer cancel()
-			if !s.waitForAddedList(listCtx, repo) || slots.Acquire(listCtx, 1) != nil {
-				return
-			}
-			defer slots.Release(1)
-			if err := s.listAddedRepo(listCtx, repo); err != nil {
-				slog.Warn("list added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
-			}
-		})
-	}
-}
-
-// waitForAddedList waits out a brief limit, and returns false to leave repo to
-// the follow-up sync.
-func (s *Syncer) waitForAddedList(ctx context.Context, repo RepoRef) bool {
-	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil {
-		return false
-	}
-	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
-		backoff, wait, providerReset := tracker.BackoffWithProviderReset()
-		if backoff {
-			if providerReset && wait > maxWorkerRateWait {
-				return false
-			}
-			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // startClaimedRunLocked registers and starts work whose single-flight slot is
@@ -784,7 +761,10 @@ func (s *Syncer) runOnceWithSlot(
 			pendingCtx = context.WithValue(pendingCtx, userRefreshReposKey{}, pending.bypassRepos)
 		}
 		launched := s.launchClaimedRun(
-			pendingCtx, pending.bypassNextSyncAfter, pending.priorityRepos, only,
+			pendingCtx,
+			pending.bypassNextSyncAfter,
+			pending.priorityRepos,
+			only,
 			appendUniqueRepoRefs(pending.bypassRepos, pending.startupRetryRepos),
 			pending.fullGeneration,
 		)

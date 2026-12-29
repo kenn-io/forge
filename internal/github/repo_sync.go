@@ -72,7 +72,6 @@ func (s *Syncer) syncRepoResolving(
 	if err != nil {
 		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
 	}
-	defer s.firstReads.Delete(repoID)
 	*observation = repoObservation{tracked: repo, resolved: resolvedRef, id: repoID}
 	repo = resolvedRef
 	if repo.Archived {
@@ -127,6 +126,7 @@ func (s *Syncer) syncRepoResolving(
 	var syncErr error
 	if initialClone {
 		s.firstReads.Store(repoID, struct{}{})
+		defer s.firstReads.Delete(repoID)
 		listed := false
 		var pauseErr error
 		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {

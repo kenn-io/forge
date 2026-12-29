@@ -3596,35 +3596,6 @@ func (d *DB) UpdateMRDraftState(
 	return nil
 }
 
-// InsertNewIssues stores the issues that have no row yet, in one transaction,
-// and returns their number. It leaves existing rows alone.
-func (d *DB) InsertNewIssues(ctx context.Context, issues []*Issue) (int, error) {
-	inserted := 0
-	err := d.Tx(ctx, func(tx *sql.Tx) error {
-		for _, issue := range issues {
-			var exists bool
-			if err := tx.QueryRowContext(ctx,
-				`SELECT EXISTS (SELECT 1 FROM forge_issues WHERE repo_id = ? AND number = ?)`,
-				issue.RepoID, issue.Number,
-			).Scan(&exists); err != nil {
-				return fmt.Errorf("find issue #%d: %w", issue.Number, err)
-			}
-			if exists {
-				continue
-			}
-			if _, _, _, err := commitIssueParentSnapshotTx(ctx, tx, issue, issue.Labels); err != nil {
-				return err
-			}
-			inserted++
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return inserted, nil
-}
-
 // --- Issues ---
 
 // UpsertIssue inserts or updates an issue, returning its internal ID. Before
@@ -4195,13 +4166,12 @@ func (d *DB) GetPreviouslyOpenIssueNumbers(
 	return closed, rows.Err()
 }
 
-// CountIndexedOpenIssuesForRepo excludes issues stored only by the initial list.
-func (d *DB) CountIndexedOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
+func (d *DB) CountOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_issues
-		WHERE repo_id = ? AND state = 'open'
-		  AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`, repoID,
+		WHERE repo_id = ? AND state = 'open'`,
+		repoID,
 	).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count open issues for repo: %w", err)

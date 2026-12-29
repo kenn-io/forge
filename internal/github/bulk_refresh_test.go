@@ -210,7 +210,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 				}
 				syncer := newSyncer()
 				if added {
-					require.NoError(syncer.listAddedIssues(ctx, repo, repoID))
+					require.NoError(syncer.readAddedRepo(ctx, repo))
 					listed, err := d.ListIssues(ctx, db.ListIssuesOpts{AllowedRepoIDs: []int64{repoID}, State: "open"})
 					require.NoError(err)
 					require.Len(listed, count)
@@ -236,6 +236,7 @@ func TestRunOnceBulkRefreshTargets(t *testing.T) {
 				}
 				switch {
 				case added:
+					assert.Empty(commentPolls)
 					require.NotEmpty(queries)
 					assert.Contains(queries[0], "issues(first:")
 					assert.Empty(selected)

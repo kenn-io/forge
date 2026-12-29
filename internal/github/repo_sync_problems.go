@@ -37,9 +37,11 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 	}
 	// The pass snapshotted the repository before sync could resolve its
 	// provider identity, so key the result by the ref tracked now.
-	if current, ok := s.currentTrackedRepo(repo); ok {
-		repo = current
+	s.reposMu.Lock()
+	if i, ok := s.trackedRepoSlotLocked(repo, repo); ok {
+		repo = s.repos[i]
 	}
+	s.reposMu.Unlock()
 	key := gitAccessKey(repo)
 	routeKey := expandedRepoRouteKey(repo)
 	s.repoSyncMu.Lock()

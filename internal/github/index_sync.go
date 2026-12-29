@@ -58,20 +58,18 @@ func (s *Syncer) indexSyncRepo(
 	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
 }
 
-// listAddedRepo stores the open pull requests and issues of a repository added
-// during a sync. It adds rows only, and reads past the list validators so the
-// follow-up sync still sees both lists as changed.
-func (s *Syncer) listAddedRepo(ctx context.Context, repo RepoRef) error {
-	repo, ok := s.currentTrackedRepo(repo)
-	if !ok {
-		return nil
-	}
+// readAddedRepo indexes a repository added during a sync without downloading it.
+func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	bucket, err := s.bucketKeyForRepo(repo, false)
 	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
 		return err
 	}
+	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
+		if backoff, _ := tracker.ShouldBackoff(); backoff {
+			return nil
+		}
+	}
 	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDiscovery)
-	ctx = WithEssentialSyncBudget(platformgithub.WithUnconditionalRead(ctx))
 	repo, repoID, resolved, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil || repo.Archived {
 		return err
@@ -79,49 +77,16 @@ func (s *Syncer) listAddedRepo(ctx context.Context, repo RepoRef) error {
 	if err := s.refreshRepoSettings(ctx, repo, repoID, resolved); err != nil {
 		return err
 	}
-	// The follow-up reads the new rows together, so nothing else should read
-	// them one by one before it.
-	s.firstReads.Store(repoID, struct{}{})
-	return errors.Join(s.listAddedMRs(ctx, repo, repoID), s.listAddedIssues(ctx, repo, repoID))
-}
-
-func (s *Syncer) listAddedMRs(ctx context.Context, repo RepoRef, repoID int64) error {
-	reader, err := s.mergeRequestReaderFor(repo)
-	if err != nil {
-		return err
-	}
-	requestedAt := s.nowUTC()
-	mrs, err := reader.ListOpenMergeRequests(ctx, platformRepoRef(repo))
-	if err != nil {
-		return err
-	}
-	s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
-	return nil
-}
-
-func (s *Syncer) listAddedIssues(ctx context.Context, repo RepoRef, repoID int64) error {
-	reader, err := s.issueReaderFor(repo)
-	if err != nil {
-		return err
-	}
-	issues, err := reader.ListOpenIssues(ctx, platformRepoRef(repo))
-	if err != nil {
-		return err
-	}
-	rows := make([]*db.Issue, 0, len(issues))
-	for _, issue := range issues {
-		rows = append(rows, platformdb.DBIssue(repoID, issue))
-	}
-	inserted, err := s.db.InsertNewIssues(ctx, rows)
-	if err != nil || inserted == 0 {
-		return err
-	}
-	// Force the follow-up to fetch timelines even if the issue timestamps still match.
-	s.markRepoFailed(repo, failIssues)
+	// Diffs need the download, so the follow-up must not skip unchanged pull requests.
+	defer s.markRepoFailed(repo, failMR)
+	err = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
+		s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
+		return false, nil
+	})
 	if s.onInitialMRList != nil {
 		s.onInitialMRList()
 	}
-	return nil
+	return err
 }
 
 func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
@@ -728,7 +693,7 @@ func (s *Syncer) shouldUseBulkGraphQLForIssues(
 	repoID int64,
 	listCount int,
 ) bool {
-	localOpenCount, err := s.db.CountIndexedOpenIssuesForRepo(ctx, repoID)
+	localOpenCount, err := s.db.CountOpenIssuesForRepo(ctx, repoID)
 	if err != nil {
 		slog.Warn("count existing issues before GraphQL bulk fetch failed",
 			"repo", repo.Owner+"/"+repo.Name,

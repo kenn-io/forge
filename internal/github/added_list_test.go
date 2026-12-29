@@ -2,13 +2,17 @@ package github
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
@@ -38,7 +42,6 @@ func TestAddedReposAreAllListedWhileNothingDownloads(t *testing.T) {
 	}
 	require.Eventually(func() bool { return len(f.mergeBases(t)) == 7 }, 10*time.Second, 5*time.Millisecond)
 	assert.Equal(make([]string, 7), f.mergeBases(t))
-	assert.Empty(f.syncer.watchedMRsForFastSync(t.Context(), time.Now()))
 	release()
 	f.syncer.wg.Wait()
 	for _, base := range f.mergeBases(t) {
@@ -49,44 +52,23 @@ func TestAddedReposAreAllListedWhileNothingDownloads(t *testing.T) {
 	assert.Empty(f.syncer.Status().LastError)
 }
 
-func TestAddedRepoLimits(t *testing.T) {
-	for _, mode := range []string{"reserve", "removed", "brief backoff"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newFirstSyncFixture(t, 2, 1)
-			repos := f.syncer.TrackedRepos()
-			f.syncer.SetRepos(repos[:1])
-			release := sync.OnceFunc(func() { close(f.routes.release) })
-			t.Cleanup(release)
-			require.True(t, f.syncer.TriggerRun(t.Context()))
-			<-f.routes.started
-			switch mode {
-			case "reserve":
-				f.syncer.SetRepos(repos)
-				f.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: RateReserveBuffer, Reset: time.Now().Add(time.Hour)})
-			case "brief backoff":
-				f.syncer.SetRepos(repos)
-				f.tracker.UpdateFromRate(Rate{Limit: 100, Remaining: 0, Reset: time.Now().Add(time.Second)})
-			}
-			f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
-			if mode == "brief backoff" {
-				require.Eventually(t, func() bool { return len(f.mergeBases(t)) == 2 }, 10*time.Second, 5*time.Millisecond)
-			}
-			release()
-			f.syncer.wg.Wait()
-			if mode != "brief backoff" {
-				assert.Len(t, f.mergeBases(t), 1)
-			}
-		})
-	}
+func TestAddedRepoHonorsReserve(t *testing.T) {
+	f := newFirstSyncFixture(t, 2, 1)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	release := sync.OnceFunc(func() { close(f.routes.release) })
+	t.Cleanup(release)
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	<-f.routes.started
+	f.syncer.SetRepos(repos)
+	f.tracker.UpdateFromRate(Rate{Limit: 5000, Remaining: RateReserveBuffer, Reset: time.Now().Add(time.Hour)})
+	f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+	release()
+	f.syncer.wg.Wait()
+	assert.Len(t, f.mergeBases(t), 1)
 }
 
-func TestAddedRepoShowsIssuesThenReadsTheirComments(t *testing.T) {
-	t.Run("both lists", func(t *testing.T) { checkAddedIssues(t, false) })
-	t.Run("pull requests unavailable", func(t *testing.T) { checkAddedIssues(t, true) })
-}
-
-func checkAddedIssues(t *testing.T, failPRs bool) {
-	t.Helper()
+func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 	require := require.New(t)
 	repos := []RepoRef{
 		{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
@@ -104,10 +86,6 @@ func checkAddedIssues(t *testing.T, failPRs bool) {
 	client.listOpenPRsFn = func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
 		if name == "existing" {
 			hold()
-			return nil, nil
-		}
-		if failPRs {
-			return nil, errors.New("list unavailable")
 		}
 		return nil, nil
 	}
@@ -132,48 +110,83 @@ func checkAddedIssues(t *testing.T, failPRs bool) {
 	rows, err := d.ListIssues(t.Context(), db.ListIssuesOpts{State: "open"})
 	require.NoError(err)
 	require.Len(rows, 1)
-	assert.Zero(t, comments.Load())
 	unblock()
 	syncer.wg.Wait()
-	if failPRs {
-		assert.Contains(t, syncer.Status().LastError, "list unavailable")
-		return
-	}
 	assert.EqualValues(t, 1, comments.Load())
 }
 
-func TestQueuedAddedListFollowsRename(t *testing.T) {
-	f := newFirstSyncFixture(t, 3, 1)
-	repos := f.syncer.TrackedRepos()
-	f.syncer.SetRepos(repos[:1])
-	release := sync.OnceFunc(func() { close(f.routes.release) })
+func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
+	require := require.New(t)
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	base := syncActivityCommitAndPush(t, f.Work, "file", "base\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "change\n", "change", "topic")
+	now := time.Now().UTC().Truncate(time.Second)
+	var prs []*gh.PullRequest
+	var nodes []map[string]any
+	for _, number := range []int{1, 2} {
+		pr := buildOpenPRWithSHA(number, now, head)
+		pr.Base.SHA = &base
+		prs = append(prs, pr)
+		node := bulkRefreshTestNode(number, now, false)
+		node["headRefOid"], node["baseRefOid"] = head, base
+		nodes = append(nodes, node)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Query string }
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			return
+		}
+		repository := map[string]any{"pullRequest": nil}
+		if strings.Contains(request.Query, "pullRequests(first:") {
+			repository = map[string]any{"pullRequests": map[string]any{"nodes": nodes, "totalCount": len(nodes)}}
+		}
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": repository}}))
+	}))
+	t.Cleanup(server.Close)
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote}, nil
+		},
+		listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+			if name == "added" {
+				return prs, nil
+			}
+			return nil, notModifiedErr()
+		},
+		listOpenIssuesErr: notModifiedErr(),
+	}
+	repos := []RepoRef{
+		{Owner: "owner", Name: "existing", PlatformHost: "github.com", CloneURL: f.Remote},
+		{Owner: "owner", Name: "added", PlatformHost: "github.com", CloneURL: f.Remote},
+	}
+	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
+	clones := gitclone.New(t.TempDir(), routes)
+	t.Cleanup(clones.Wait)
+	syncer := NewSyncer(map[string]Client{"github.com": client}, f.DB, clones, repos[:1], time.Minute, nil, testBudget(1000))
+	t.Cleanup(syncer.Stop)
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
+	release := sync.OnceFunc(func() { close(routes.release) })
 	t.Cleanup(release)
-	blocked := make(chan struct{})
-	resume := sync.OnceFunc(func() { close(blocked) })
-	t.Cleanup(resume)
-	listed := make(chan string, 5)
-	f.provider.beforeList = func(name string) {
-		if name != "project-0" {
-			listed <- name
-			<-blocked
-		}
+	var published atomic.Int32
+	syncer.SetOnInitialMRList(func() { published.Add(1) })
+	require.True(syncer.TriggerRun(t.Context()))
+	<-routes.started
+	syncer.SetRepos(repos)
+	syncer.TriggerRunForAdded(t.Context(), repos[1:])
+	require.Eventually(func() bool { return published.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+	rows, err := f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
+	require.NoError(err)
+	require.Len(rows, 2)
+	for _, row := range rows {
+		require.Empty(row.MergeBaseSHA)
 	}
-	require.True(t, f.syncer.TriggerRun(t.Context()))
-	<-f.routes.started
-	f.syncer.SetRepos(repos)
-	f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
-
-	// One list owns the only slot. Rename the other repository while it waits.
-	first := <-listed
-	for i := 1; i < len(repos); i++ {
-		if repos[i].Name != first {
-			repos[i].Name, repos[i].RepoPath = "renamed", "group/renamed"
-		}
-	}
-	f.syncer.SetRepos(repos)
-	resume()
-	require.Eventually(t, func() bool { return len(listed) > 0 }, 10*time.Second, 5*time.Millisecond)
-	assert.Equal(t, "renamed", <-listed)
 	release()
-	f.syncer.wg.Wait()
+	syncer.wg.Wait()
+	rows, err = f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
+	require.NoError(err)
+	require.Len(rows, 2)
+	for _, row := range rows {
+		assert.Equal(t, base, row.MergeBaseSHA)
+	}
 }

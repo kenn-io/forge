@@ -15180,17 +15180,16 @@ func TestBulkGraphQLGateUsesLocalIssueCount(t *testing.T) {
 	now := time.Date(2024, 6, 1, 10, 0, 0, 0, time.UTC)
 	for number := 1; number <= largeRepoBulkGraphQLThreshold; number++ {
 		_, err := d.UpsertIssue(ctx, &db.Issue{
-			RepoID:          repoID,
-			PlatformID:      int64(number * 1000),
-			Number:          number,
-			URL:             fmt.Sprintf("https://github.com/owner/repo/issues/%d", number),
-			Title:           fmt.Sprintf("test issue %d", number),
-			Author:          "alice",
-			State:           "open",
-			CreatedAt:       now,
-			UpdatedAt:       now,
-			LastActivityAt:  now,
-			DetailFetchedAt: &now,
+			RepoID:         repoID,
+			PlatformID:     int64(number * 1000),
+			Number:         number,
+			URL:            fmt.Sprintf("https://github.com/owner/repo/issues/%d", number),
+			Title:          fmt.Sprintf("test issue %d", number),
+			Author:         "alice",
+			State:          "open",
+			CreatedAt:      now,
+			UpdatedAt:      now,
+			LastActivityAt: now,
 		})
 		require.NoError(err)
 	}

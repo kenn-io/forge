@@ -141,3 +141,39 @@ func checkAddedIssues(t *testing.T, failPRs bool) {
 	}
 	assert.EqualValues(t, 1, comments.Load())
 }
+
+func TestQueuedAddedListFollowsRename(t *testing.T) {
+	f := newFirstSyncFixture(t, 3, 1)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	release := sync.OnceFunc(func() { close(f.routes.release) })
+	t.Cleanup(release)
+	blocked := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(blocked) })
+	t.Cleanup(resume)
+	listed := make(chan string, 5)
+	f.provider.beforeList = func(name string) {
+		if name != "project-0" {
+			listed <- name
+			<-blocked
+		}
+	}
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	<-f.routes.started
+	f.syncer.SetRepos(repos)
+	f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+
+	// One list owns the only slot. Rename the other repository while it waits.
+	first := <-listed
+	for i := 1; i < len(repos); i++ {
+		if repos[i].Name != first {
+			repos[i].Name, repos[i].RepoPath = "renamed", "group/renamed"
+		}
+	}
+	f.syncer.SetRepos(repos)
+	resume()
+	require.Eventually(t, func() bool { return len(listed) > 0 }, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, "renamed", <-listed)
+	release()
+	f.syncer.wg.Wait()
+}

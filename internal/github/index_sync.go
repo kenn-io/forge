@@ -62,14 +62,13 @@ func (s *Syncer) indexSyncRepo(
 // during a sync. It adds rows only, and reads past the list validators so the
 // follow-up sync still sees both lists as changed.
 func (s *Syncer) listAddedRepo(ctx context.Context, repo RepoRef) error {
-	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil {
-		return err
-	}
-	// The user may have removed the repository or exhausted the reserve while it waited.
-	if !s.IsTrackedRepoByIdentity(repoPlatform(repo), repo.Owner, repo.Name, repo.PlatformHost) ||
-		!s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+	repo, ok := s.currentTrackedRepo(repo)
+	if !ok {
 		return nil
+	}
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+		return err
 	}
 	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDiscovery)
 	ctx = WithEssentialSyncBudget(platformgithub.WithUnconditionalRead(ctx))

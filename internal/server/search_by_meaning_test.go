@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -518,8 +519,9 @@ func TestSearchByMeaningTurnOffDuringOverlappingRepair(t *testing.T) {
 	options := fake.options(selectedLocal)
 	selectModel := options.Select
 	selecting, proceed := make(chan struct{}), make(chan struct{})
+	signalSelecting := sync.OnceFunc(func() { close(selecting) })
 	options.Select = func(cfg *config.Config) (SearchByMeaningSelection, error) {
-		close(selecting)
+		signalSelecting()
 		<-proceed
 		return selectModel(cfg)
 	}

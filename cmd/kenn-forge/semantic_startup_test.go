@@ -296,10 +296,11 @@ func TestResolveSemanticCanceledDiscoveryIsNotModelUnavailable(t *testing.T) {
 
 func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		off, local bool
+		name                      string
+		off, local, duringInstall bool
 	}{
 		{name: "new server"},
+		{name: "new server during install", duringInstall: true},
 		{name: "new server after Turn off", off: true},
 		{name: "local model", local: true},
 	} {
@@ -346,13 +347,23 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 			require.Nil(t, index)
 			options.Selection = selection
 			live := semantic.NewLive(t.Context(), index, false)
+			pickServer := func(ctx context.Context) error {
+				return embedlocal.RecordServer(ctx, embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}})
+			}
+			if tc.duringInstall {
+				options.Install = func(ctx context.Context, _ server.SearchByMeaningSelection, _ func(context.Context, int64) (bool, error), _ func(int64, int64)) (string, error) {
+					return "http://127.0.0.1:43210/v1", pickServer(ctx)
+				}
+			}
 			srv := servertest.NewWithConfig(t, database, syncer, nil, nil, cfg, path, server.ServerOptions{SemanticSearch: live, SearchByMeaning: options, HostCheckAllowLoopbackAnyPort: true})
 			t.Cleanup(func() { assert.NoError(t, live.Close()) })
 			if tc.local {
 				require.NoError(t, embedlocal.RecordChoice())
 			} else {
 				recipe = endpoint.Embedder("picked-server")
-				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: recipe.BaseURL, Model: recipe.Model, Dimensions: recipe.Dims, Apps: []string{sharedServerApp}}))
+				if !tc.duringInstall {
+					require.NoError(t, pickServer(t.Context()))
+				}
 			}
 			const route = "/api/v1/settings/search-by-meaning"
 			get := func() server.SearchByMeaningStatus {
@@ -364,8 +375,8 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 			}
 			before := get()
 			require.Equal(t, "off", before.State)
-			assert.Zero(t, before.DownloadBytes)
-			rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]int64{"shown_bytes": 0})
+			assert.Equal(t, tc.duringInstall, before.DownloadBytes > 0)
+			rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]int64{"shown_bytes": before.DownloadBytes})
 			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 			require.Eventually(t, func() bool {
 				if get().State != "on" {
@@ -374,6 +385,7 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 				result := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
 				return result.Code == http.StatusOK && strings.Contains(result.Body.String(), "Test PR #42")
 			}, 5*time.Second, 10*time.Millisecond)
+			assert.Equal(t, recipe.Model, get().Model)
 			assert.Equal(t, recipe.Model, endpoint.LastModel())
 			saved, err := config.Load(path)
 			require.NoError(t, err)
@@ -383,6 +395,10 @@ func TestSearchByMeaningChoiceAfterStartup(t *testing.T) {
 				assert.Equal(t, "builtin", saved.LocalEmbeddings)
 			} else {
 				assert.False(t, saved.Embeddings.Enabled())
+				assert.Empty(t, saved.LocalEmbeddings)
+				recorded, err := embedlocal.ChoiceRecorded()
+				require.NoError(t, err)
+				assert.False(t, recorded)
 			}
 			// A command can write a new endpoint before the config watcher runs.
 			next := embedfake.New(t, "test")

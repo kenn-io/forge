@@ -311,10 +311,15 @@ func (s *Server) installSearchByMeaning(ctx context.Context, selection SearchByM
 	var message string
 	if err != nil {
 		message = searchByMeaningFailure(err)
-	} else if err = s.applySearchByMeaning(ctx, false, selection, endpoint); err != nil {
-		message = "Couldn't save the search by meaning settings. Check Forge's log, then try again."
 	} else {
-		return
+		// A server may have been picked while the local model downloaded.
+		if choice, err := s.searchByMeaningChoice(); err == nil && choice.Selected && !choice.Local {
+			selection, endpoint = choice, ""
+		}
+		if err = s.applySearchByMeaning(ctx, false, selection, endpoint); err == nil {
+			return
+		}
+		message = "Couldn't save the search by meaning settings. Check Forge's log, then try again."
 	}
 	slog.Warn("turn on search by meaning", "err", err)
 	m.mu.Lock()

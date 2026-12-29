@@ -250,7 +250,7 @@ func holdFirstSync(t *testing.T) (func(), <-chan struct{}, func()) {
 }
 
 func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
-	for _, mode := range []string{"initial clone", "cached clone"} {
+	for _, mode := range []string{"initial clone", "cached clone", "failed list"} {
 		t.Run(mode, func(t *testing.T) { checkNextAdditionDuringDownload(t, mode) })
 	}
 }
@@ -259,13 +259,16 @@ func checkNextAdditionDuringDownload(t *testing.T, mode string) {
 	t.Helper()
 	f := newFirstSyncFixture(t, 3, 1)
 	repos := f.syncer.TrackedRepos()
-	if mode == "cached clone" {
+	switch mode {
+	case "cached clone":
 		root := t.TempDir()
 		f.syncer.clones = gitclone.New(root, nil)
 		repos[1].CloneURL = f.Remote
 		require.NoError(t, f.syncer.ensureClone(withCloneRepositoryIdentity(t.Context(), repos[1]), repos[1]))
 		f.syncer.clones = gitclone.New(root, f.routes)
 		require.False(t, f.syncer.needsInitialClone(t.Context(), repos[1]))
+	case "failed list":
+		f.provider.failList = repos[1].Name
 	}
 	f.syncer.SetRepos(repos[:1])
 	hold, started, release := holdFirstSync(t)
@@ -285,13 +288,21 @@ func checkNextAdditionDuringDownload(t *testing.T, mode string) {
 	awaitFirstSync(t, f.routes.started)
 	f.syncer.SetRepos(repos)
 	f.syncer.TriggerRunForAdded(t.Context(), repos[2:])
-	for range repos[1:] {
+	want := []string{"", ""}
+	if mode == "failed list" {
+		want = []string{""}
+	}
+	for range want {
 		awaitFirstSync(t, listed)
 	}
-	assert.Equal(t, []string{"", ""}, f.mergeBases(t))
+	assert.Equal(t, want, f.mergeBases(t))
 	unblock()
 	release()
 	f.syncer.wg.Wait()
+	if mode == "failed list" {
+		assert.Equal(t, []string{f.base, f.base}, f.mergeBases(t))
+		return
+	}
 	assert.Equal(t, []string{f.base, f.base, f.base}, f.mergeBases(t))
 	assert.EqualValues(t, 6, f.Provider.listMRCalls.Load())
 }
@@ -556,6 +567,7 @@ func TestRunOnceReportsFailedFirstListDespitePause(t *testing.T) {
 		}
 	}
 	f.syncer.RunOnce(t.Context())
+	assert.Empty(t, f.syncer.existingRepoClonePath(t.Context(), f.syncer.TrackedRepos()[0]))
 	assert.Contains(t, f.syncer.Status().LastError, "list unavailable for project-0")
 	require.Len(t, f.syncer.Status().RepoErrors, 1)
 	assert.Contains(t, f.syncer.Status().RepoErrors[0].Error, "list unavailable for project-0")

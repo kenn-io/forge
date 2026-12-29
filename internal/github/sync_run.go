@@ -416,7 +416,6 @@ func (s *Syncer) runWorker(
 	state *runState,
 ) {
 	for item := range work {
-		repo := item.repo
 		// Defense-in-depth against the dispatch race: the
 		// dispatch loop pre-checks ctx before its select, but
 		// a cancel can still land in the micro-window between
@@ -439,7 +438,7 @@ func (s *Syncer) runWorker(
 				continue
 			}
 		}
-		if !s.admitRepo(ctx, repo, item.index, state) {
+		if !s.admitRepo(ctx, item, state) {
 			switch {
 			case item.start:
 				close(item.first.done)
@@ -470,7 +469,8 @@ func (s *Syncer) runWorker(
 
 // admitRepo applies the rate limits before a worker spends requests on repo. It
 // waits out a short backoff, and records the skip when it returns false.
-func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *runState) bool {
+func (s *Syncer) admitRepo(ctx context.Context, item repoWork, state *runState) bool {
+	repo, index := item.repo, item.index
 	bucket, bucketErr := s.bucketKeyForRepo(repo, false)
 	if bucketErr != nil {
 		errMessage := bucketErr.Error()
@@ -479,9 +479,7 @@ func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *
 		state.results[index].Error = errMessage
 		return false
 	}
-	// Provider reserve first: this credential's own GitHub pool. The
-	// tracker backoff below is a separate signal (secondary limits and
-	// Retry-After), so both gates apply.
+	// Check the credential's reserve and the tracker's separate backoff.
 	//
 	// Crossing the reserve mid-pass skips the repository rather than
 	// sleeping the worker until reset. Dispatch already reports the same
@@ -490,9 +488,8 @@ func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *
 	// credential occupy the whole pool while repositories on healthy
 	// credentials wait behind it. The next pass re-admits this one.
 	exhausted := s.backgroundReserveExhausted(repo, QuotaResourceREST, false)
-	var backoff bool
+	var backoff, providerReset bool
 	var wait time.Duration
-	var providerReset bool
 	if rt := s.hosts().rateTrackers[bucket]; rt != nil {
 		backoff, wait, providerReset = rt.BackoffWithProviderReset()
 	}
@@ -507,8 +504,10 @@ func (s *Syncer) admitRepo(ctx context.Context, repo RepoRef, index int, state *
 		if longWait && state.longWait != nil {
 			state.longWait.Store(bucket, struct{}{})
 		}
-		done := state.completed.Add(1)
-		s.publishMonotonicProgress(state, done)
+		// A paused sync counts itself when it resumes, including a failed list.
+		if item.first == nil || item.start {
+			s.publishMonotonicProgress(state, state.completed.Add(1))
+		}
 		return false
 	}
 	if backoff {
@@ -548,7 +547,7 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 	}
 	err := s.syncRepoResolving(repoCtx, repo, &observation, afterFirstList)
 	if errors.Is(err, errSyncThrottled) {
-		// admitRepo recorded the skip.
+		s.publishMonotonicProgress(state, state.completed.Add(1))
 		return
 	}
 	resolved := observation.resolved

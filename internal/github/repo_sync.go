@@ -63,8 +63,7 @@ func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
 }
 
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
-// Hand off to a download worker after a successful list or a skipped list.
-// Finish failures in place so a refused handoff can't mask the index error.
+// Hand off to a download worker after the list attempt, even if it failed.
 func (s *Syncer) syncRepoResolving(
 	ctx context.Context, repo RepoRef, observation *repoObservation, afterFirstList func(context.Context) error,
 ) error {
@@ -111,10 +110,9 @@ func (s *Syncer) syncRepoResolving(
 			previousTip = tip
 		}
 	}
-	var syncErr error
 	// Fetch once, either during indexing or before the overview if there was no list.
 	fetchClone := sync.OnceValues(func() (bool, error) {
-		if afterFirstList != nil && syncErr == nil {
+		if afterFirstList != nil {
 			if err := afterFirstList(ctx); err != nil {
 				return false, err
 			}
@@ -132,6 +130,7 @@ func (s *Syncer) syncRepoResolving(
 		return true, nil
 	})
 
+	var syncErr error
 	listFirst := afterFirstList != nil || s.needsInitialClone(ctx, repo)
 	if listFirst {
 		s.firstReads.Store(repoID, struct{}{})
@@ -143,6 +142,10 @@ func (s *Syncer) syncRepoResolving(
 	}
 	cloneFetchOK, err := fetchClone()
 	if err != nil {
+		// A refused fallback download must not hide the earlier list failure.
+		if errors.Is(err, errSyncThrottled) && syncErr != nil && !errors.Is(syncErr, errSyncThrottled) {
+			return s.finishRepoSync(ctx, repo, repoID, syncErr)
+		}
 		return err
 	}
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
@@ -171,6 +174,10 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 
+	return s.finishRepoSync(ctx, repo, repoID, syncErr)
+}
+
+func (s *Syncer) finishRepoSync(ctx context.Context, repo RepoRef, repoID int64, syncErr error) error {
 	// A refused cycle has not completed a new health observation. Keep the
 	// previous completed result, including a real failure, until work resumes.
 	if syncBudgetWait(syncErr) {

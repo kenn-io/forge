@@ -348,26 +348,31 @@ func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
 	}
 }
 
-func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
+func TestSearchByMeaningTurnOffWithoutIndex(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		selection  SearchByMeaningSelection
+		turnOn     bool
 		repairable bool
 	}{
-		{name: "repair failed", selection: selectedLocal, repairable: true},
-		{name: "first Turn on failed", repairable: false},
+		{name: "never set up"},
+		{name: "first Turn on failed", turnOn: true},
+		{name: "repair failed", selection: selectedLocal, turnOn: true, repairable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
-			fake.err = errors.New("install failed")
-			close(fake.release)
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 
-			postSearchByMeaning(t, srv, searchByMeaningTestSize)
-			status := waitSearchByMeaningState(t, srv, "failed")
-			assert.Equal(t, tt.repairable, status.Repairable)
+			if tt.turnOn {
+				fake.err = errors.New("install failed")
+				close(fake.release)
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+				status := waitSearchByMeaningState(t, srv, "failed")
+				assert.Equal(t, tt.repairable, status.Repairable)
+			}
 
 			deleteSearchByMeaning(t, srv, http.StatusOK)
+			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
 
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
@@ -461,16 +466,6 @@ func deleteSearchByMeaning(t *testing.T, srv *Server, code int) {
 	t.Helper()
 	rr := testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/settings/search-by-meaning", nil)
 	require.Equal(t, code, rr.Code, rr.Body.String())
-}
-
-func TestSearchByMeaningTurnOffBeforeSetup(t *testing.T) {
-	srv, cfgPath := setupSearchByMeaningServer(t, newFakeSearchByMeaning().options(SearchByMeaningSelection{}), nil)
-	deleteSearchByMeaning(t, srv, http.StatusOK)
-	assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
-
-	saved, err := config.Load(cfgPath)
-	require.NoError(t, err)
-	assert.True(t, saved.SearchByMeaningOff)
 }
 
 func TestSearchByMeaningTurnOffSaves(t *testing.T) {

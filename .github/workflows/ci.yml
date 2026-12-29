@@ -324,7 +324,7 @@ jobs:
       GOLANGCI_LINT_CACHE: ${{ github.workspace }}/.golangci-cache
     steps:
       - id: lint-start
-        run: date -u +'date=%Y-%m-%d' >> "$GITHUB_OUTPUT"
+        run: date -u +'hour=%Y-%m-%dT%H' >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7.0.1
         with:
@@ -379,6 +379,7 @@ jobs:
             | jq -e '(.target | keys) == ["gitlab-fixture", "gitlab-fixture-runtime"]'
 
       - uses: actions/setup-go@v7.0.0
+        id: setup-go
         with:
           go-version-file: go.mod
           cache: false
@@ -419,16 +420,8 @@ jobs:
         if: matrix.lane == 'frontend'
         run: ./node_modules/.bin/vp run -w check
 
-      # MISE_ENV matches the Go test jobs so both restore the same tool cache.
-      - uses: jdx/mise-action@v5.2.7
-        if: matrix.lane != 'frontend'
-        with:
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
-        env:
-          MISE_ENV: ci
-
-      # Only main saves these caches, once a day per key. The module cache is the
-      # one the race jobs save.
+      # Only main saves these caches, at most once an hour: every package merged since
+      # the last save is linted again. The module cache is the one the race jobs save.
       - name: Restore Go module cache
         if: matrix.lane != 'frontend'
         uses: actions/cache/restore@v6.1.0
@@ -446,7 +439,7 @@ jobs:
         timeout-minutes: 2
         with:
           path: ~/.cache/go-build
-          key: go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.lint-start.outputs.date }}
+          key: go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ steps.lint-start.outputs.hour }}
           restore-keys: |
             go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-
             go-build-lint-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-
@@ -459,7 +452,7 @@ jobs:
         timeout-minutes: 2
         with:
           path: custom-gcl
-          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', 'Makefile', 'go.mod') }}
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('.custom-gcl.yml', 'Makefile') }}
 
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
@@ -487,7 +480,7 @@ jobs:
         timeout-minutes: 2
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
-          key: golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.lint-start.outputs.date }}
+          key: golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.lint-start.outputs.hour }}
           restore-keys: |
             golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-
 

@@ -113,7 +113,7 @@ test.describe("container-aware layout", () => {
     const metrics = await page.evaluate(() => {
       const headerRect = document.querySelector(".app-top-bar")?.getBoundingClientRect();
       const syncRect = document.querySelector(".sync-btn")?.getBoundingClientRect();
-      const themeRect = document.querySelector("button[title='Toggle theme']")?.getBoundingClientRect();
+      const themeRect = document.querySelector("button[title^='Change theme']")?.getBoundingClientRect();
       const repoRect = document.querySelector(".kit-top-bar__left .typeahead")?.getBoundingClientRect();
       const navRect = document.querySelector(".kit-top-bar__nav-select")?.getBoundingClientRect();
       return {
@@ -185,7 +185,7 @@ test.describe("container-aware layout", () => {
 
     const metrics = await page.evaluate(() => {
       const syncRect = document.querySelector(".sync-btn")?.getBoundingClientRect();
-      const themeRect = document.querySelector("button[title='Toggle theme']")?.getBoundingClientRect();
+      const themeRect = document.querySelector("button[title^='Change theme']")?.getBoundingClientRect();
       return {
         syncHeight: syncRect?.height ?? 0,
         themeHeight: themeRect?.height ?? 0,

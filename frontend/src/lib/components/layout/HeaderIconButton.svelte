@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import "./header-button.css";
 
   interface Props {
     title: string;
@@ -20,6 +21,7 @@
 
 <button
   type="button"
+  class="header-button"
   {title}
   aria-label={title}
   {disabled}
@@ -30,43 +32,3 @@
     {@render children()}
   {/if}
 </button>
-
-<style>
-  button {
-    box-sizing: border-box;
-    min-width: 34px;
-    min-height: 28px;
-    padding: 5px 10px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-3);
-    line-height: 0;
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
-  }
-
-  button:hover:not(:disabled) {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-    border-color: var(--border-muted);
-  }
-
-  button:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-  }
-
-  button[data-active="true"] {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-    border-color: var(--border-muted);
-  }
-
-  button :global(svg) {
-    flex-shrink: 0;
-  }
-</style>

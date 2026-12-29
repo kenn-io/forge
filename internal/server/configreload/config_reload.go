@@ -517,16 +517,12 @@ func (s *Handlers) StartConfigWatcher() {
 	}
 }
 
-func (s *Handlers) syncing() bool {
-	return s.Syncer != nil && (*s.Syncer).Syncing()
-}
-
 // reloadAfterRefusedSave loads edits the watcher missed, such as one to the
 // target of a symlinked config, so that trying the save again works or reports
 // why they were rejected. The refused save still holds the config locks, so the
 // reload waits for them in the background.
 func (s *Handlers) reloadAfterRefusedSave() {
-	syncing := s.syncing()
+	syncing := (*s.Syncer).Syncing()
 	s.RunBackground(func(ctx context.Context) {
 		s.ConfigReloadMu.Lock()
 		defer s.ConfigReloadMu.Unlock()
@@ -543,7 +539,7 @@ func (s *Handlers) reloadAfterRefusedSave() {
 // event. The daemon stays running on the previous in-memory config when
 // the reload fails so an editor mid-save cannot crash the process.
 func (s *Handlers) HandleConfigFileChanged() {
-	syncing := s.syncing()
+	syncing := (*s.Syncer).Syncing()
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
 	s.handleConfigFileChangedLocked(false, syncing)
@@ -602,7 +598,6 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, synci
 	}
 	overrides := (*s.Cfg).RuntimeOverrides()
 	s.CfgMu.Unlock()
-	syncing = syncing || s.syncing()
 	newCfg, err := config.LoadWithOverrides((*s.CfgPath), overrides)
 	// Accumulate the candidate's token env names from any parseable
 	// candidate — config.Load returns the parsed config alongside
@@ -707,7 +702,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, synci
 		}
 		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		// A pass can start or finish while this reload applies the edit.
-		if syncing || s.syncing() {
+		if syncing || (*s.Syncer).Syncing() {
 			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
 		}
 	}
@@ -1164,7 +1159,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
-	syncing := s.syncing()
+	syncing := (*s.Syncer).Syncing()
 	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
@@ -1186,7 +1181,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	if err := (*s.Syncer).SetReposWithContext(ctx, repos, false); err != nil {
 		return err
 	}
-	if syncing || s.syncing() {
+	if syncing || (*s.Syncer).Syncing() {
 		(*s.Syncer).SyncConfigAdditions(ctx, previous, repos)
 	}
 	return nil

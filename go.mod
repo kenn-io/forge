@@ -42,11 +42,11 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.44.0
 	github.com/testcontainers/testcontainers-go/modules/compose v0.44.0
-	github.com/yuin/goldmark/v2 v2.2.0
+	github.com/yuin/goldmark/v2 v2.2.1
 	gitlab.com/gitlab-org/api/client-go/v3 v3.40.2
 	go.kenn.io/kata v0.28.0
-	go.kenn.io/kit v0.74.1
-	go.kenn.io/kwt v0.12.1-0.20261228101919-c01d959b9d4a
+	go.kenn.io/kit v0.75.1
+	go.kenn.io/kwt v0.12.1-0.20261228192627-5225e0728c33
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -60,7 +60,7 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
-	hegel.dev/go/hegel v0.11.2
+	hegel.dev/go/hegel v0.11.5
 	modernc.org/sqlite v1.64.0
 )
 

@@ -47,12 +47,37 @@ func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
 	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {
 		return
 	}
+	s.startAddedReads(WithUserRefresh(ctx), added)
+}
+
+// Syncing reports whether a pass holds the run slot, even before its first status.
+func (s *Syncer) Syncing() bool {
+	return s != nil && s.running.Load()
+}
+
+// SyncConfigAdditions syncs newly added repositories without requesting
+// a user refresh or queuing a second pass over unchanged repositories.
+func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []RepoRef) {
+	// Unverified routes are distinct, and verification must retry the read.
+	known := make(map[string]bool, len(previous))
+	for _, repo := range previous {
+		known[gitAccessKey(repo)] = true
+	}
+	added := slices.DeleteFunc(slices.Clone(resolved), func(repo RepoRef) bool {
+		return known[gitAccessKey(repo)]
+	})
+	if s.AutomaticSyncEnabled() {
+		s.startAddedReads(ctx, added)
+	}
+}
+
+func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.stopped {
 		return
 	}
-	ctx, cancel := s.mergeWithRunCtx(WithUserRefresh(ctx))
+	ctx, cancel := s.mergeWithRunCtx(ctx)
 	s.wg.Go(func() {
 		defer cancel()
 		var reads errgroup.Group

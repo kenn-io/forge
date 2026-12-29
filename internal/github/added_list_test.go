@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
@@ -64,6 +65,33 @@ func TestAddedRepoHonorsReserve(t *testing.T) {
 	release()
 	f.syncer.wg.Wait()
 	assert.Len(t, f.mergeBases(t), 1)
+}
+
+func TestAddedRepoDuringGitLabPause(t *testing.T) {
+	for _, source := range []string{"config", "settings"} {
+		t.Run(source, func(t *testing.T) {
+			f := newFirstSyncFixture(t, 2, 1)
+			repos := f.syncer.TrackedRepos()
+			f.syncer.SetRepos(repos[:1])
+			release := sync.OnceFunc(func() { close(f.routes.release) })
+			t.Cleanup(release)
+			require.True(t, f.syncer.TriggerRun(t.Context()))
+			<-f.routes.started
+			f.tracker.Pause(time.Now().Add(time.Hour))
+			f.syncer.SetRepos(repos)
+			if source == "settings" {
+				f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+				require.Eventually(t, func() bool { return len(f.mergeBases(t)) == 2 }, 10*time.Second, 5*time.Millisecond)
+			} else {
+				f.syncer.SyncConfigAdditions(t.Context(), repos[:1], repos)
+			}
+			release()
+			f.syncer.wg.Wait()
+			if source == "config" {
+				assert.EqualValues(t, 1, f.Provider.listMRCalls.Load())
+			}
+		})
+	}
 }
 
 func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
@@ -317,4 +345,45 @@ func TestQueuedAdditionSkipsRemovedRepository(t *testing.T) {
 		assert.NotEqual(t, repos[2].Name, name, "the removed repository should not be listed")
 	}
 	assert.Empty(t, f.syncer.existingRepoClonePath(t.Context(), repos[2]))
+}
+
+func TestPendingConfigReadDoesNotBlockUnrelatedRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		repos := []RepoRef{
+			{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
+			{Owner: "owner", Name: "added", PlatformHost: "github.com"},
+		}
+		client := &partialFailureMock{}
+		var existing, added atomic.Int32
+		release := make(chan struct{})
+		client.listOpenPRsFn = func(ctx context.Context, _, name string) ([]*gh.PullRequest, error) {
+			if name == "added" {
+				added.Add(1)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			} else {
+				existing.Add(1)
+			}
+			return nil, nil
+		}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
+		t.Cleanup(syncer.Stop)
+		defer close(release)
+		syncer.SetAirplaneMode(true)
+		syncer.SyncConfigAdditions(ctx, repos[:1], repos)
+		synctest.Wait()
+		require.Zero(t, added.Load(), "airplane mode must suppress config reads")
+
+		syncer.SetAirplaneMode(false)
+		syncer.SyncConfigAdditions(ctx, repos[:1], repos)
+		synctest.Wait()
+		require.EqualValues(t, 1, added.Load())
+		require.True(t, syncer.TriggerRunForRepos(ctx, repos[:1]))
+		synctest.Wait()
+		assert.EqualValues(t, 1, existing.Load())
+	})
 }

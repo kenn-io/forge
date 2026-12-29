@@ -388,11 +388,11 @@ func (s *Syncer) buildDetailQueueItems(
 		prCountsByRepoID[pr.RepoID]++
 	}
 	for _, pr := range prs {
+		if s.firstReadPending(pr) {
+			continue
+		}
 		repo := reposByID[pr.RepoID]
-		watchKey := detailRepoKey(
-			platform.Kind(repo.Platform), repo.PlatformHost,
-			repo.Owner, repo.Name,
-		) + fmt.Sprintf("#%d", pr.Number)
+		watchKey := detailRepoKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Owner, repo.Name) + fmt.Sprintf("#%d", pr.Number)
 		// A stored failed run clears only on a CI read, and a same-head rerun
 		// changes neither the parent nor the pending state.
 		ciHadPending := pr.CIHadPending || cistate.HasPending(pr.CIChecksJSON) ||

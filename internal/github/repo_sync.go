@@ -64,6 +64,8 @@ func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
 // A new repository calls afterFirstList, if set, once its open pull requests are
 // stored. An error from it ends the sync, and the next one reads the list again.
+// Only the first reader clears firstReads: an overlapping pass may finish
+// earlier on a 304 while the first reader is still loading details.
 func (s *Syncer) syncRepoResolving(
 	ctx context.Context, repo RepoRef, observation *repoObservation, afterFirstList func(context.Context) error,
 ) error {
@@ -123,12 +125,12 @@ func (s *Syncer) syncRepoResolving(
 		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
-	var syncErr error
+	var syncErr, pauseErr error
 	if initialClone {
-		s.firstReads.Store(repoID, struct{}{})
-		defer s.firstReads.Delete(repoID)
+		if _, held := s.firstReads.LoadOrStore(repoID, struct{}{}); !held {
+			defer s.firstReads.Delete(repoID)
+		}
 		listed := false
-		var pauseErr error
 		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
 			listed = true
 			s.publishInitialMRList(ctx, repoID, mrs, requestedAt)

@@ -2102,12 +2102,13 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	for _, tc := range []struct {
 		name                                              string
-		startupRetry, slowRetry, unresolved               bool
+		startupRetry, slowRetry, unresolved, refusedSave  bool
 		startDuringLookup, resave, slowSettings, slowHost bool
 	}{
 		{name: "sync ends during pause retry", slowRetry: true},
 		{name: "startup retry finishes first", startupRetry: true},
 		{name: "raise exhausted budget before slow settings update", slowSettings: true},
+		{name: "sync ends while a refused save holds the reload lock", refusedSave: true},
 		{name: "sync ends during provider startup", slowHost: true},
 		{name: "sync starts during lookup", startDuringLookup: true},
 		{name: "two unresolved routes on one host", unresolved: true},
@@ -2202,6 +2203,13 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 				srv.configReloadMu.Unlock()
 			}
 			waitForConfigWatcher(t, srv, 2*time.Second)
+			if tc.refusedSave {
+				// Edit an unwatched file so only the refused save requests a reload.
+				cfgPath = filepath.Join(t.TempDir(), "reload.toml")
+				writeConfigToml(t, cfgPath, validReloadConfig)
+				srv.cfgPath = cfgPath
+				require.True(srv.configreload.ApplyConfigChange(t.Context()).Valid)
+			}
 			stream := streamConfigEvents(t, srv)
 			defer stream.Close()
 			const unavailable = "\n[[repos]]\nowner = \"acme\"\nname = \"unavailable\"\n"
@@ -2239,6 +2247,24 @@ token_env = "TEST_GITLAB_TOKEN"
 				close(lookedUp)
 			} else {
 				edit()
+			}
+			if tc.refusedSave {
+				var reload func(context.Context)
+				func() {
+					srv.configReloadMu.Lock()
+					defer srv.configReloadMu.Unlock()
+					run := srv.configreload.RunBackground
+					defer func() { srv.configreload.RunBackground = run }()
+					srv.configreload.RunBackground = func(fn func(context.Context)) bool {
+						reload = fn
+						return true
+					}
+					require.ErrorAs(srv.cfg.Save(cfgPath), new(*config.UnloadedEditsError))
+					unblock()
+					require.Eventually(func() bool { return !syncer.Syncing() }, 5*time.Second, 10*time.Millisecond)
+				}()
+				require.NotNil(reload)
+				reload(t.Context())
 			}
 			finishLookup := func() {
 				require.Eventually(func() bool { return !syncer.Status().Running }, 5*time.Second, 10*time.Millisecond)

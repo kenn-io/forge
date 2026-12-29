@@ -517,17 +517,22 @@ func (s *Handlers) StartConfigWatcher() {
 	}
 }
 
+func (s *Handlers) syncing() bool {
+	return s.Syncer != nil && (*s.Syncer).Syncing()
+}
+
 // reloadAfterRefusedSave loads edits the watcher missed, such as one to the
 // target of a symlinked config, so that trying the save again works or reports
 // why they were rejected. The refused save still holds the config locks, so the
 // reload waits for them in the background.
 func (s *Handlers) reloadAfterRefusedSave() {
+	syncing := s.syncing()
 	s.RunBackground(func(ctx context.Context) {
 		s.ConfigReloadMu.Lock()
 		defer s.ConfigReloadMu.Unlock()
 		// The server may have started to shut down during the wait.
 		if ctx.Err() == nil {
-			s.handleConfigFileChangedLocked(false)
+			s.handleConfigFileChangedLocked(false, syncing)
 		}
 	})
 }
@@ -538,9 +543,10 @@ func (s *Handlers) reloadAfterRefusedSave() {
 // event. The daemon stays running on the previous in-memory config when
 // the reload fails so an editor mid-save cannot crash the process.
 func (s *Handlers) HandleConfigFileChanged() {
+	syncing := s.syncing()
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
-	s.handleConfigFileChangedLocked(false)
+	s.handleConfigFileChangedLocked(false, syncing)
 }
 
 // HandleAccountSavedLocked applies a config written by an account save while
@@ -551,17 +557,17 @@ func (s *Handlers) HandleConfigFileChanged() {
 // valid:false for another broken credential. The config is already applied,
 // and the frontend ignores that event.
 func (s *Handlers) HandleAccountSavedLocked() ConfigChangedEvent {
-	return s.handleConfigFileChangedLocked(true)
+	return s.handleConfigFileChangedLocked(true, false)
 }
 
-func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigChangedEvent {
+func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes, syncing bool) ConfigChangedEvent {
 	// Checked under the reload lock: cfgPath is settled at construction,
 	// but tests swap it to exercise persistence failures.
 	if (*s.CfgPath) == "" {
 		return ConfigChangedEvent{}
 	}
 
-	event := s.applyConfigChange(s.BgCtx, skipTokenProbes)
+	event := s.applyConfigChange(s.BgCtx, skipTokenProbes, syncing)
 	(*s.Hub).Broadcast(syncevents.Event{
 		Type: "config.changed",
 		Data: event,
@@ -582,10 +588,10 @@ func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigCha
 // The SSE broadcast is intentionally moved out of this function (to
 // handleConfigFileChanged) so a slow subscriber cannot stall the daemon.
 func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
-	return s.applyConfigChange(ctx, false)
+	return s.applyConfigChange(ctx, false, false)
 }
 
-func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) ConfigChangedEvent {
+func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, syncing bool) ConfigChangedEvent {
 	s.CfgMu.Lock()
 	if (*s.Cfg) == nil {
 		s.CfgMu.Unlock()
@@ -596,7 +602,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 	}
 	overrides := (*s.Cfg).RuntimeOverrides()
 	s.CfgMu.Unlock()
-	syncing := (*s.Syncer).Syncing()
+	syncing = syncing || s.syncing()
 	newCfg, err := config.LoadWithOverrides((*s.CfgPath), overrides)
 	// Accumulate the candidate's token env names from any parseable
 	// candidate — config.Load returns the parsed config alongside
@@ -701,7 +707,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 		}
 		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		// A pass can start or finish while this reload applies the edit.
-		if syncing || (*s.Syncer).Syncing() {
+		if syncing || s.syncing() {
 			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
 		}
 	}
@@ -1158,7 +1164,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
-	syncing := (*s.Syncer).Syncing()
+	syncing := s.syncing()
 	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
@@ -1180,7 +1186,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	if err := (*s.Syncer).SetReposWithContext(ctx, repos, false); err != nil {
 		return err
 	}
-	if syncing || (*s.Syncer).Syncing() {
+	if syncing || s.syncing() {
 		(*s.Syncer).SyncConfigAdditions(ctx, previous, repos)
 	}
 	return nil

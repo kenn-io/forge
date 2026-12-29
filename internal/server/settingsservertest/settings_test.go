@@ -1337,14 +1337,15 @@ func checkAddDuringSync(t *testing.T, configured, path string, body any, status 
 	release := make(chan struct{})
 	var existing, added atomic.Int32
 	mock.ListOpenPullRequestsFn = func(ctx context.Context, _, name string) ([]*gh.PullRequest, error) {
-		if name == "existing" {
+		switch name {
+		case "existing":
 			existing.Add(1)
 			select {
 			case <-release:
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		} else if name == "added" {
+		case "added":
 			added.Add(1)
 		}
 		return nil, nil

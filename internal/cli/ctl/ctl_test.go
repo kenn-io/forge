@@ -108,6 +108,37 @@ func TestActivityForwardsLimit(t *testing.T) {
 	assert.Equal("http://forge.test/api/v1/activity?limit=50", requestURL)
 }
 
+func TestControlFlagsStayOutOfRequestQuery(t *testing.T) {
+	t.Setenv("KENN_FORGE_HOME", t.TempDir())
+	var gotAuth, gotRawQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotRawQuery = r.URL.RawQuery
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+
+	cmd := newCommand(commandDeps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	cmd.SetArgs([]string{"--server", srv.URL, "activity", "--token", "secret-token", "--limit", "10"})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, "Bearer secret-token", gotAuth)
+	assert.Equal(t, "limit=10", gotRawQuery)
+
+	var localURL string
+	localCmd := newCommand(commandDeps{
+		Stdout: &bytes.Buffer{},
+		Stderr: &bytes.Buffer{},
+		Request: func(_ context.Context, _ cliConfig, _ string, target string, _ []string) ([]byte, error) {
+			localURL = target
+			return []byte(`[]`), nil
+		},
+	})
+	require.NoError(t, os.WriteFile(configpkg.DefaultConfigPath(), []byte("host = \"127.0.0.1\"\nport = 8123\n"), 0o600))
+	localCmd.SetArgs([]string{"--local", "repos"})
+	require.NoError(t, localCmd.Execute())
+	assert.Equal(t, "http://127.0.0.1:8123/api/v1/repos", localURL)
+}
+
 func TestRootHelpPointsAgentsToQuickstartAndAPI(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

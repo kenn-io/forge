@@ -718,7 +718,7 @@ func collectChangedQuery(cmd *cobra.Command, _ []string) url.Values {
 	query := url.Values{}
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		switch flag.Name {
-		case "server", "output", "timeout", "full":
+		case "server", "local", "token", "output", "timeout", "full":
 			return
 		}
 		query.Set(flag.Name, flag.Value.String())

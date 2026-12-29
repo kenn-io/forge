@@ -553,9 +553,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			}
 			pollIssueComments = list.listedOpen != nil
 			advanced := !list.newest.IsZero() && !list.newest.Equal(list.since)
-			// Retry failed changes immediately, but let a complete list bound the replay window.
-			_, itemFailures := ExclusivePartialSyncFailure(issueSyncErr)
-			if advanced && disabledScope&failIssues == 0 && (issueSyncErr == nil || list.fullRead != nil && itemFailures) {
+			if advanced && disabledScope&failIssues == 0 && issueSyncErr == nil {
 				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
 					failedScope |= failIssues
 					partialCause = retainSyncFailureCause(partialCause, err)

@@ -3,6 +3,7 @@ package localruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -81,14 +82,47 @@ func (a *ACP) parkIfIdle(now time.Time, timeout time.Duration) bool {
 	if a.expireWakeupsLocked(now); !a.idleLocked() || a.viewers > 0 || now.Sub(a.usedAt) < timeout || now.Sub(a.viewedAt) < timeout {
 		return false
 	}
-	if err := a.persistWithLocksHeld(); err != nil {
+	if err := a.parkLocked(); err != nil {
 		slog.Warn("save idle ACP chat before parking", "err", err)
 		return false
+	}
+	return true
+}
+
+// parkLocked saves the chat, then disconnects it. A failed save leaves the
+// chat running. The caller holds turnMu, persistMu, and mu.
+func (a *ACP) parkLocked() error {
+	if err := a.persistWithLocksHeld(); err != nil {
+		return err
 	}
 	a.state.Connected = false
 	a.parked = true
 	a.changedLocked()
-	return true
+	return nil
+}
+
+var errACPReloadBusy = errors.New("the agent is working, or has queued prompts or questions; reload it when they are done")
+
+// parkForReload claims the chat for a reload someone asked for. Like
+// parkIfIdle it decides under turnMu, so a prompt either starts first and
+// refuses the reload, or is refused unsent. Viewers do not hold it back.
+func (a *ACP) parkForReload() error {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	a.persistMu.Lock()
+	defer a.persistMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.loadSession {
+		return ErrACPCannotReload
+	}
+	if a.expireWakeupsLocked(time.Now()); !a.idleLocked() {
+		return errACPReloadBusy
+	}
+	if err := a.parkLocked(); err != nil {
+		return fmt.Errorf("save chat before reloading its agent: %w", err)
+	}
+	return nil
 }
 
 // reapACPOwner parks the chat once it has been idle and unviewed for timeout.

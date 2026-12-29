@@ -494,6 +494,9 @@ func (h *Handler) HandleRuntimeSessionExit(info localruntime.SessionInfo) {
 		// The owner records its own activity, which can change as it parks,
 		// such as from Done to idle when its agent dies.
 		h.broadcastWorkspaceStatus(info.WorkspaceID)
+		if info.Reloading {
+			h.runBackground(func(ctx context.Context) { h.finishChatReload(ctx, info) })
+		}
 		return
 	}
 	h.runtimeRecoveryMu.Lock()

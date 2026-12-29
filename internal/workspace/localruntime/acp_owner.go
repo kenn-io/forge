@@ -644,10 +644,7 @@ func recordedACPStartError(dir string) error {
 
 func (m *Manager) acpAttachment(ctx context.Context, info SessionInfo, conn net.Conn) (*session, error) {
 	client := rpc.NewClient(conn)
-	remote := &acpAttachment{
-		client: client, done: make(chan struct{}), subscribers: make(map[chan struct{}]struct{}), workspaceID: info.WorkspaceID, key: info.Key,
-		reloadable: func() bool { return m.ACPReloadable(info.Key) },
-	}
+	remote := &acpAttachment{client: client, done: make(chan struct{}), subscribers: make(map[chan struct{}]struct{}), workspaceID: info.WorkspaceID, key: info.Key}
 	var snapshot ACPUpdate
 	if err := remote.call(ctx, "ACP.Snapshot", struct{}{}, &snapshot); err != nil {
 		_ = client.Close()

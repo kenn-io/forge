@@ -44,7 +44,9 @@ func (m *Manager) DormantACP(workspaceID, key string, start func() (ACPChat, err
 	if err != nil {
 		return nil, fmt.Errorf("read saved ACP session: %w", err)
 	}
-	return newDormantACP(saved.State, start), nil
+	chat := newDormantACP(saved.State, start)
+	chat.saved.loadSession = saved.LoadSession
+	return chat, nil
 }
 
 // newDormantACP shows saved as a reload would, without requests the stopped
@@ -117,9 +119,15 @@ func (d *DormantACP) Command(command ACPCommand) error {
 	case "dismiss_error":
 		d.update(func(state *ACP) { state.setErrorLocked(nil) })
 		return nil
+	case "reload":
+		// A reload promises the same session; an agent that cannot load it
+		// would start an empty one under the old transcript.
+		if !d.saved.loadSession {
+			return ErrACPCannotReload
+		}
 	}
 	live, err := d.ensureStarted()
-	if err != nil || command.Type == "start" {
+	if err != nil || command.Type == "start" || command.Type == "reload" {
 		return err
 	}
 	return live.Command(command)

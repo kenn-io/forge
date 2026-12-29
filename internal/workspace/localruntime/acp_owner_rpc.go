@@ -169,7 +169,15 @@ func (o *acpOwnerRPC) Page(request ACPPageRequest, reply *[]byte) error {
 }
 
 func (o *acpOwnerRPC) Command(command ACPCommand, reply *ACPCommandReply) error {
-	err := o.agent.Command(command)
+	var err error
+	if command.Type == "reload" {
+		// Only the owner can stop its process, once the chat is parked.
+		if err = o.agent.parkForReload(); err == nil {
+			_ = o.shutdown(true)
+		}
+	} else {
+		err = o.agent.Command(command)
+	}
 	if errors.Is(err, ErrACPAgentUnavailable) {
 		reply.Unavailable = true
 		return nil
@@ -211,21 +219,18 @@ func (o *acpOwnerRPC) shutdown(park bool) error {
 	return o.stopErr
 }
 
-var errACPReloadBusy = errors.New("the agent is still working; reload it when it finishes")
-
 type acpAttachment struct {
 	// workspaceID and key name the chat in the daemon log.
 	workspaceID string
 	key         string
 	client      *rpc.Client
-	// reloadable reports whether the agent can load the saved session back.
-	reloadable  func() bool
 	done        chan struct{}
 	doneOnce    sync.Once
 	mu          sync.Mutex
 	exitCode    int
 	exited      bool
 	parked      bool
+	reloading   bool
 	stopping    bool
 	pending     int
 	subscribers map[chan struct{}]struct{}
@@ -256,32 +261,35 @@ func (a *acpAttachment) Snapshot() ([]byte, error) {
 	return reply.State, err
 }
 
-// reload parks an idle chat, so its next start runs the agent's current
-// version. It goes through ACP.Park rather than an owner command because
-// owners outlive daemon upgrades and every one of them already parks.
-func (a *acpAttachment) reload() error {
-	data, err := a.Snapshot()
+// reload asks the owner to park its idle chat. The runtime then reports the
+// chat parked with Reloading set, and the daemon starts it again.
+func (a *acpAttachment) reload(command ACPCommand) error {
+	// The exit can be seen before the reply, so the request is marked first.
+	a.setReloading(true)
+	err := a.send(command)
 	if err != nil {
-		return err
+		a.setReloading(false)
 	}
-	var state ACPState
-	if err := json.Unmarshal(data, &state); err != nil {
-		return fmt.Errorf("read chat before reloading its agent: %w", err)
-	}
-	if state.Busy || state.Stopping || state.Configuring || state.Steering || state.Sending != nil ||
-		state.Background || state.AgentTurn || len(state.Permissions) != 0 || len(state.Elicitations) != 0 {
-		return errACPReloadBusy
-	}
-	if !a.reloadable() {
-		return ErrACPCannotReload
-	}
-	return a.call(context.Background(), "ACP.Park", struct{}{}, &struct{}{})
+	return err
 }
+
+func (a *acpAttachment) setReloading(reloading bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reloading = reloading
+}
+
+// Reloading reports that the chat parked because someone reloaded its agent.
+func (a *acpAttachment) Reloading() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.reloading }
 
 func (a *acpAttachment) Command(command ACPCommand) error {
 	if command.Type == "reload" {
-		return a.reload()
+		return a.reload(command)
 	}
+	return a.send(command)
+}
+
+func (a *acpAttachment) send(command ACPCommand) error {
 	var reply ACPCommandReply
 	if err := a.call(context.Background(), "ACP.Command", command, &reply); err != nil {
 		return err

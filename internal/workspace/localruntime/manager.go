@@ -92,6 +92,9 @@ type SessionInfo struct {
 	// RexRestarted reports that an exited agent's program ended because its
 	// Rex server restarted. The agent was lost, not finished.
 	RexRestarted bool `json:"-"`
+	// Reloading reports that a parked chat stopped for a reload someone asked
+	// for, so it starts again at once.
+	Reloading bool `json:"-"`
 	// T3CodeEnvironmentID and T3CodeThreadID locate the thread when T3 Code
 	// runs the session in an embedded chat view.
 	T3CodeEnvironmentID string `json:"t3code_environment_id,omitempty"`
@@ -2588,6 +2591,9 @@ func (s *session) watch() SessionInfo {
 		s.info.Status = SessionStatusExited
 		if s.acp.Parked() {
 			s.info.Status = SessionStatusParked
+			if attachment, ok := s.acp.(*acpAttachment); ok {
+				s.info.Reloading = attachment.Reloading()
+			}
 		}
 		s.info.ExitedAt = new(time.Now().UTC())
 		s.info.ExitCode = &exitCode

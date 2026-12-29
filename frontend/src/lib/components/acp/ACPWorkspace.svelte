@@ -82,8 +82,8 @@
   let follow = $state(true);
   let settingsOpen = $state(false);
   let settingPending = $state(false);
-  // A reload stopped the agent or is about to; the chat starts it again once
-  // the host serves the chat as dormant.
+  // The running agent was asked to reload. The host restarts it, and the chat
+  // reconnects to the new one.
   let reloading = $state(false);
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let section = $state<HTMLElement | null>(null);
@@ -110,7 +110,8 @@
   const primaryOptions = $derived(chatState?.configOptions.filter(option => !option.category || option.category === "model" || option.category === "thought_level") ?? []);
   const otherOptions = $derived(chatState?.configOptions.filter(option => option.category && option.category !== "model" && option.category !== "thought_level") ?? []);
   const optionsDisabled = $derived(!connected || !accepting || !!chatState?.configuring || settingPending || disabled);
-  const reloadDisabled = $derived(optionsDisabled || reloading || !!chatState?.starting || !!chatState?.permissions.length || elicitations.length > 0);
+  // A reload mounts the chat again, which keeps the draft but not pasted images.
+  const reloadDisabled = $derived(optionsDisabled || reloading || images.length > 0 || !!chatState?.starting || !!chatState?.permissions.length || elicitations.length > 0);
   let resyncPending = false;
   let historyLoading = $state(false);
   // Transcript index of the first loaded message; earlier pages load on demand.
@@ -240,13 +241,7 @@
           const exited = !next.connected && !next.dormant && (!chatState || chatState.connected || !!chatState.dormant);
           chatState = next;
           settingPending = false;
-          if (reloading && next.dormant) {
-            reloading = false;
-            session.send({ type: "start" });
-          }
-          // An exit unmounts this pane. A reload keeps it, so it reconnects once
-          // the runtime reads as parked and can start the agent again.
-          if (exited && !reloading) onExit?.(-1);
+          if (exited) onExit?.(-1);
           const accepted = (id: string) =>
             next.messages.some((message) => message.submissionId === id) ||
             !!next.queue?.some((queued) => queued.id === id) || !!next.steers?.some((steer) => steer.id === id);
@@ -290,6 +285,7 @@
           connected = value;
           if (value) {
             resyncPending = true;
+            reloading = false;
             // A new socket starts without details; open tool calls ask again.
             detailsRequested.clear();
           }
@@ -520,8 +516,9 @@
   }
   function reloadAgent() {
     error = "";
-    if (chatState?.dormant) connection?.send({ type: "start" });
-    else reloading = connection?.send({ type: "reload" }) ?? false;
+    const sent = connection?.send({ type: "reload" }) ?? false;
+    // A chat with no running agent shows it starting instead.
+    reloading = sent && !chatState?.dormant;
   }
   function syncCaret() {
     caret = textarea?.selectionStart ?? draft.length;

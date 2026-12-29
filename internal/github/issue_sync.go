@@ -90,7 +90,7 @@ func (s *Syncer) syncIssuesFromList(
 	}
 
 	if hadItemFailure {
-		return partialItemFailureError("one or more issue sync items failed", failureCause)
+		return &PartialSyncError{Issues: true, Cause: failureCause}
 	}
 	progress.done()
 	return nil

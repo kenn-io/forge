@@ -456,6 +456,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 				partialCause = retainSyncFailureCause(partialCause, issueListErr)
 			}
 		} else {
+			var issueSyncErr error
 			graphQLIssuesDone := false
 			if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil &&
 				s.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, len(openIssues)+len(list.open)) {
@@ -514,21 +515,9 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 							)
 						}
 					} else {
-						if err := s.doSyncRepoGraphQLIssues(
+						issueSyncErr = s.doSyncRepoGraphQLIssues(
 							detailCtx, repo, repoID, priorRevisions, issueResult, listedOpen,
-						); err != nil {
-							if s.recordRepositoryFeatureDisabled(
-								repo, platform.RepositoryFeatureIssues, err,
-							) {
-								disabledScope |= failIssues
-								failedScope |= partialSyncFailureScope(err) & failIssues
-							} else {
-								failedScope |= failIssues
-							}
-							if failedScope&failIssues != 0 {
-								partialCause = retainSyncFailureCause(partialCause, err)
-							}
-						}
+						)
 						for _, row := range unread {
 							s.queueIssueCommentSync(repo, row.RepoID, row.Number, row.DetailFetchedAt)
 						}
@@ -539,48 +528,34 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 
 			if !graphQLIssuesDone {
 				if useGitHubIssuePath && hasGitHubClient {
-					if err := s.syncIssuesFromList(
+					issueSyncErr = s.syncIssuesFromList(
 						detailCtx, gitHubClient, repo, repoID, list.open, list.listedOpen, forceIssues,
-					); err != nil {
-						if s.recordRepositoryFeatureDisabled(
-							repo, platform.RepositoryFeatureIssues, err,
-						) {
-							disabledScope |= failIssues
-							failedScope |= partialSyncFailureScope(err) & failIssues
-						} else {
-							logSyncFailure(ctx, slog.LevelError, "REST issue sync failed", err,
-								"repo", repo.Owner+"/"+repo.Name,
-							)
-							failedScope |= failIssues
-						}
-						if failedScope&failIssues != 0 {
-							partialCause = retainSyncFailureCause(partialCause, err)
-						}
-					}
+					)
 				} else {
-					if err := s.syncPlatformIssuesFromList(
+					issueSyncErr = s.syncPlatformIssuesFromList(
 						detailCtx, issueReader, repo, repoID, openIssues, forceIssues,
-					); err != nil {
-						if s.recordRepositoryFeatureDisabled(
-							repo, platform.RepositoryFeatureIssues, err,
-						) {
-							disabledScope |= failIssues
-							failedScope |= partialSyncFailureScope(err) & failIssues
-						} else {
-							logSyncFailure(ctx, slog.LevelError, "issue sync failed", err,
-								"repo", repo.Owner+"/"+repo.Name,
-							)
-							failedScope |= failIssues
-						}
-						if failedScope&failIssues != 0 {
-							partialCause = retainSyncFailureCause(partialCause, err)
-						}
+					)
+				}
+			}
+			if issueSyncErr != nil {
+				if s.recordRepositoryFeatureDisabled(repo, platform.RepositoryFeatureIssues, issueSyncErr) {
+					disabledScope |= failIssues
+					failedScope |= partialSyncFailureScope(issueSyncErr) & failIssues
+				} else {
+					if !graphQLIssuesDone {
+						logSyncFailure(ctx, slog.LevelError, "issue sync failed", issueSyncErr, "repo", repo.Owner+"/"+repo.Name)
 					}
+					failedScope |= failIssues
+				}
+				if failedScope&failIssues != 0 {
+					partialCause = retainSyncFailureCause(partialCause, issueSyncErr)
 				}
 			}
 			pollIssueComments = list.listedOpen != nil
 			advanced := !list.newest.IsZero() && !list.newest.Equal(list.since)
-			if advanced && (failedScope|disabledScope)&failIssues == 0 {
+			// Retry failed changes immediately, but let a complete list bound the replay window.
+			_, itemFailures := ExclusivePartialSyncFailure(issueSyncErr)
+			if advanced && disabledScope&failIssues == 0 && (issueSyncErr == nil || list.fullRead != nil && itemFailures) {
 				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
 					failedScope |= failIssues
 					partialCause = retainSyncFailureCause(partialCause, err)

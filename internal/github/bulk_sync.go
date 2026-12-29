@@ -218,7 +218,7 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 	}
 
 	if failedScope != 0 {
-		return partialItemFailureError("GraphQL issue sync had partial failures", failureCause)
+		return &PartialSyncError{Issues: true, Cause: failureCause}
 	}
 	progress.done()
 	return nil

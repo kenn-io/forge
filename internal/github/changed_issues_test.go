@@ -180,6 +180,30 @@ func TestChangedIssues(t *testing.T) {
 	}
 }
 
+func TestChangedIssuesAdvanceAfterFullListWithFailedClosure(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC().Truncate(time.Second)
+	mc := &mockClient{openIssues: []*gh.Issue{buildOpenIssue(1, now)}}
+	var since time.Time
+	mc.listIssuesPageFn = func(_ context.Context, _, _, _ string, _ int, from time.Time) ([]*gh.Issue, bool, error) {
+		since = from
+		return mc.openIssues, false, nil
+	}
+	unavailable := errors.New("closure unavailable")
+	mc.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) {
+		return nil, unavailable
+	}
+	s, repo := issueIndex(t, openTestDB(t), mc)
+	s.SetClock(func() time.Time { return now })
+	run := func() error { return s.indexSyncRepo(t.Context(), repo, repo.RepoID, false) }
+	require.NoError(t, run())
+	now = now.Add(issueFullReadInterval)
+	mc.openIssues = []*gh.Issue{buildOpenIssue(2, now)}
+	require.ErrorIs(t, run(), unavailable)
+	require.NoError(t, run())
+	assert.Equal(t, now.Add(-time.Second), since)
+}
+
 func TestChangedIssuesReconcileRemovals(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

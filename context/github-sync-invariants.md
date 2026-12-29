@@ -53,7 +53,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
     never vouch; incomplete reads clear the baseline).
   - Explicit manual refreshes and closed/merged/missing-diff PRs request a full
     parent body. After a changed issue page, read the complete comment list.
-    Both reads are free when GitHub confirms the cached body is current.
+    GitHub can confirm cached PR details and comment pages for free.
+    Full issue detail reads still spend quota.
 - **Mergeability and split-auth:** GraphQL mergeability comes from
   `mergeStateStatus` (preserves branch protection). Because GitHub computes
   `mergeStateStatus`/`viewerCanMergeAsAdmin` per credential, reads as the merge

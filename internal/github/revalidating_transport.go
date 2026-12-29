@@ -17,9 +17,9 @@ var revalidatedPathPattern = regexp.MustCompile(
 )
 
 const (
-	// revalidatedEntryLimit bounds the cache at about four metadata pages per
-	// tracked repository plus CI pages. Superseded heads age out as new heads are polled.
-	revalidatedEntryLimit = 2048
+	// Allow about four pages per PR (details, comments, reviews, and commits)
+	// plus CI and repository metadata. Additional pages share the same limit.
+	revalidatedEntryLimit = 8192
 	// revalidatedBodyLimit skips caching an unusually large page.
 	revalidatedBodyLimit = 1 << 20
 )

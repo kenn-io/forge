@@ -296,10 +296,6 @@ func (s *Syncer) drainDetailQueue(
 			}
 			if batched[target.key] {
 				providerCalls = 1
-			} else if !budget.CanSpendPaced(1) {
-				probe.abandon()
-				exhausted[bucket] = true
-				continue
 			} else {
 				providerCalls, err = s.fetchIssueDetail(itemCtx, repo, repoID, qi.Number)
 			}

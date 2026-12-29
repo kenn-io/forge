@@ -206,8 +206,8 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 		{"missing", 3, []int{3}, []int{2}},
 		{"failed query", 3, []int{3, 3}, []int{1, 2, 3}},
 		{"concurrent write", 3, []int{3}, []int{2}},
-		{"truncated", 2, []int{2}, nil},
-		{"missing first", 2, []int{2}, nil},
+		{"truncated", 3, []int{3, 2, 1}, []int{1, 2, 3}},
+		{"missing first", 2, []int{2}, []int{1}},
 		{"no fetcher", 2, nil, []int{1, 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -332,9 +332,10 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 							row.Title, row.UpdatedAt = "Newer title", now.Add(time.Minute)
 							_, err = d.UpsertIssue(ctx, row)
 							assert.NoError(t, err)
-						case "truncated":
-							node["comments"] = map[string]any{"totalCount": 101, "pageInfo": map[string]any{"hasNextPage": true}}
 						}
+					}
+					if tc.name == "truncated" {
+						node["comments"] = map[string]any{"totalCount": 101, "pageInfo": map[string]any{"hasNextPage": true}}
 					}
 					nodes = append(nodes, node)
 				}
@@ -346,17 +347,25 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 			}
 			bucket, err := s.bucketKeyForRepo(repos[0], false)
 			require.NoError(t, err)
-			if tc.name == "truncated" || tc.name == "missing first" {
-				budget.now = func() time.Time { return budget.windowStart }
-				for budget.CanSpendPaced(2) {
-					budget.Spend(1)
-				}
-				require.True(t, budget.CanSpendPaced(1))
-			}
 			eligible := map[string]bool{bucket: true}
-			failed := s.drainDetailQueue(ctx, eligible, s.TrackedRepos())
-			s.drainPendingCommentSyncs(ctx, eligible)
-			assert.Empty(t, failed)
+			cycles := 1
+			if tc.name == "truncated" {
+				cycles = tc.count
+			}
+			for range cycles {
+				if tc.name == "truncated" || tc.name == "missing first" {
+					// One paced request must let the oldest issue finish even if the batch can't save it.
+					budget.now = func() time.Time { return budget.windowStart }
+					budget.Reset()
+					for budget.CanSpendPaced(2) {
+						budget.Spend(1)
+					}
+					require.True(t, budget.CanSpendPaced(1))
+				}
+				failed := s.drainDetailQueue(ctx, eligible, s.TrackedRepos())
+				s.drainPendingCommentSyncs(ctx, eligible)
+				assert.Empty(t, failed)
+			}
 			assert.Equal(t, tc.batches, batches)
 			assert.Equal(t, tc.singles, singles)
 			if len(tc.singles) == 0 {
@@ -368,11 +377,6 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, row)
 					require.NotNil(t, row.DetailFetchedAt)
-					if n == 2 && tc.name == "truncated" || n == 1 && tc.name == "missing first" {
-						assert.True(t, row.DetailFetchedAt.Before(now))
-						assert.Equal(t, "Stored", row.Title)
-						continue
-					}
 					assert.False(t, row.DetailFetchedAt.Before(now))
 					if tc.name == "interleaved repos" {
 						assert.Equal(t, name, row.Title)

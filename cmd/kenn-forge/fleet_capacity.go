@@ -8,10 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"text/tabwriter"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/forge/internal/apiclient"
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -150,30 +151,33 @@ func capacityValue[T any](v *T) string {
 }
 
 func writeCapacityTable(w io.Writer, report capacityReport) error {
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintf(tw, "Read %s\n", report.ReadAt.Format(time.RFC3339))
+	rows := [][]string{{"Read " + report.ReadAt.Format(time.RFC3339)}}
 	if report.AggregateIncomplete {
-		fmt.Fprintln(tw, "Warning: fleet snapshot incomplete")
+		rows = append(rows, []string{"Warning: fleet snapshot incomplete"})
 	}
-	fmt.Fprintln(tw, "NODE\tKIND\tROLE\tOS\tUP\tBACKEND\tWRITE\tCREATE\tENSURE\tRUNNING/STARTING")
+	rows = append(rows, []string{"NODE", "KIND", "ROLE", "OS", "UP", "BACKEND", "WRITE", "CREATE", "ENSURE", "RUNNING/STARTING"})
 	for _, h := range report.Hosts {
 		work := "?"
 		if h.Workload != nil {
 			work = fmt.Sprintf("%d/%d", h.Workload.Running, h.Workload.Starting)
 		}
 		ops := h.OperationAvailability
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%t\t%t\t%t\t%s\n",
-			h.NodeID, h.Kind, h.FederationRole, cmp.Or(h.Platform, "?"), h.Reachable, capacityValue(h.TerminalBackend),
-			ops[fleet.OpWorkspaceWrite].Available, ops[fleet.OpWorktreeCreate].Available, ops[fleet.OpSessionEnsure].Available, work)
+		rows = append(rows, []string{
+			h.NodeID, h.Kind, h.FederationRole, cmp.Or(h.Platform, "?"), strconv.FormatBool(h.Reachable), capacityValue(h.TerminalBackend),
+			strconv.FormatBool(ops[fleet.OpWorkspaceWrite].Available), strconv.FormatBool(ops[fleet.OpWorktreeCreate].Available),
+			strconv.FormatBool(ops[fleet.OpSessionEnsure].Available), work,
+		})
 	}
-	fmt.Fprintln(tw, "\nNODE\tCPUS\tLOAD1\tAVAILABLE/TOTAL (BYTES)\tSAMPLE\tSAMPLED AT")
+	rows = append(rows, []string{}, []string{"NODE", "CPUS", "LOAD1", "AVAILABLE/TOTAL (BYTES)", "SAMPLE", "SAMPLED AT"})
 	for _, h := range report.Hosts {
 		c, at := capacityReading{State: "not reported"}, "?"
 		if h.Capacity != nil {
 			c, at = *h.Capacity, h.Capacity.SampledAt.UTC().Format(time.RFC3339)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s/%s\t%s\t%s\n", h.NodeID, capacityValue(c.LogicalCPUs), capacityValue(c.Load1),
-			capacityValue(c.MemoryAvailableBytes), capacityValue(c.MemoryTotalBytes), c.State, at)
+		rows = append(rows, []string{
+			h.NodeID, capacityValue(c.LogicalCPUs), capacityValue(c.Load1),
+			capacityValue(c.MemoryAvailableBytes) + "/" + capacityValue(c.MemoryTotalBytes), c.State, at,
+		})
 	}
-	return tw.Flush()
+	return termtext.WriteTable(w, rows)
 }

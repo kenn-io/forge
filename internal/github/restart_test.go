@@ -19,8 +19,10 @@ func TestStartupRestoresCadenceAndRetries(t *testing.T) {
 		lastError      string
 		manual         bool
 		startupFetches []string
+		probeDeadlines bool
 		poll           bool
 	}{
+		{name: "two credentials restore independent deadlines", secondAge: 65 * time.Minute, startupFetches: []string{"second"}, probeDeadlines: true},
 		{name: "two credentials keep polling", secondAge: 65 * time.Minute, startupFetches: []string{"second"}, poll: true},
 		{name: "future completion is ignored", secondAge: -2 * time.Minute, startupFetches: []string{"second"}},
 		{name: "oldest healthy repository sets shared cadence", sameCredential: true, secondAge: 65 * time.Minute, startupFetches: []string{"first", "second"}},
@@ -86,6 +88,12 @@ func TestStartupRestoresCadenceAndRetries(t *testing.T) {
 				}
 				require.ElementsMatch(t, tc.startupFetches, fetched)
 				if tc.poll {
+					time.Sleep(time.Hour)
+					synctest.Wait()
+					require.Len(t, listed, 2)
+					require.ElementsMatch(t, names, []string{<-listed, <-listed})
+				}
+				if tc.probeDeadlines {
 					time.Sleep(55*time.Minute - time.Second)
 					s.RunOnce(t.Context())
 					synctest.Wait()
@@ -96,6 +104,7 @@ func TestStartupRestoresCadenceAndRetries(t *testing.T) {
 					require.Len(t, listed, 1, "first credential is due at the restored deadline")
 					require.Equal(t, "first", <-listed)
 					time.Sleep(5 * time.Minute)
+					s.RunOnce(t.Context())
 					synctest.Wait()
 					require.Len(t, listed, 1, "second credential polls an hour after its startup fetch")
 					require.Equal(t, "second", <-listed)

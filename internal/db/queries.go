@@ -1385,6 +1385,23 @@ func (d *DB) UpdateRepoSyncCompleted(ctx context.Context, id int64, t time.Time,
 	return nil
 }
 
+func (d *DB) RepoIssueSyncTimes(ctx context.Context, id int64) (through, fullRead time.Time, err error) {
+	var synced, full sql.NullTime
+	err = d.roQueryRowContext(ctx, `SELECT issues_synced_through, issues_full_read_at FROM forge_repos WHERE id = ?`, id).Scan(&synced, &full)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("read issue sync times: %w", err)
+	}
+	return synced.Time, full.Time, nil
+}
+
+func (d *DB) UpdateRepoIssueSyncTimes(ctx context.Context, id int64, through time.Time, fullRead *time.Time) error {
+	_, err := d.execContext(ctx, `UPDATE forge_repos SET issues_synced_through = ?, issues_full_read_at = COALESCE(?, issues_full_read_at) WHERE id = ?`, canonicalUTCTime(through), fullRead, id)
+	if err != nil {
+		return fmt.Errorf("update issue sync times: %w", err)
+	}
+	return nil
+}
+
 // GetRepoByIdentity returns the active repo for identity, or nil if not
 // found. A provider ID, when present, decides the repository; otherwise the
 // owner/name route is resolved to its current occupant.

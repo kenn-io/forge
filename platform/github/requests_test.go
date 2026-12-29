@@ -1239,13 +1239,13 @@ func TestListRepositoriesByOwnerUsesAuthenticatedEndpointForViewer(t *testing.T)
 		authenticatedAffiliation = r.URL.Query().Get("affiliation")
 		authenticatedType = r.URL.Query().Get("type")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":     "dotfiles2026",
 			"private":  true,
 			"fork":     false,
 			"owner":    map[string]string{"login": "mariusvniekerk"},
 			"archived": false,
-		}})
+		}}))
 	})
 	mux.HandleFunc("/api/v3/users/mariusvniekerk/repos", func(w http.ResponseWriter, r *http.Request) {
 		publicUserEndpointUsed = true
@@ -1289,7 +1289,7 @@ func TestListRepositoriesByOwnerUsesInstallationReposWithAppToken(t *testing.T) 
 		paths = append(paths, r.URL.String())
 		installationEndpointUsed = true
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"repositories": []map[string]any{
 				{
 					"name":     "private-repo",
@@ -1306,7 +1306,7 @@ func TestListRepositoriesByOwnerUsesInstallationReposWithAppToken(t *testing.T) 
 					"archived": false,
 				},
 			},
-		})
+		}))
 	})
 	mux.HandleFunc("/api/v3/users/mariusvniekerk/repos", func(w http.ResponseWriter, r *http.Request) {
 		publicUserEndpointUsed = true
@@ -1495,10 +1495,10 @@ func TestListRepositoriesByOwnerSkipsInstallationReposForUnmatchedOwner(t *testi
 	mux.HandleFunc("/api/v3/orgs/acme/repos", func(w http.ResponseWriter, _ *http.Request) {
 		orgEndpointUsed = true
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":  "infra",
 			"owner": map[string]string{"login": "acme"},
-		}})
+		}}))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -1541,10 +1541,10 @@ func TestListRepositoriesByOwnerUsesPublicUserEndpointForOtherUsers(t *testing.T
 		paths = append(paths, r.URL.String())
 		userRepoType = r.URL.Query().Get("type")
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode([]map[string]any{{
+		assert.NoError(t, json.NewEncoder(w).Encode([]map[string]any{{
 			"name":  "public-repo",
 			"owner": map[string]string{"login": "acme"},
-		}})
+		}}))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

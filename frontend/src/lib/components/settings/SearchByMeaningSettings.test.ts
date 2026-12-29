@@ -17,8 +17,6 @@ function status(overrides: Partial<SearchByMeaningStatus>): SearchByMeaningStatu
   };
 }
 
-const restarting = "Restarting Forge to apply this. Running workspaces keep running.";
-
 type Call = { method: string; body?: unknown };
 
 function stubStatus(reads: SearchByMeaningStatus[], turnOn?: SearchByMeaningStatus): Call[] {
@@ -38,7 +36,7 @@ function stubStatus(reads: SearchByMeaningStatus[], turnOn?: SearchByMeaningStat
 }
 
 function renderSettings(): void {
-  renderWithAppRuntime(SearchByMeaningSettings, { onRestarted: vi.fn() });
+  renderWithAppRuntime(SearchByMeaningSettings, {});
 }
 
 // Polling and retries run on fake timers so the tests don't wait on real seconds.
@@ -54,13 +52,12 @@ describe("SearchByMeaningSettings", () => {
     for (const item of flash.getFlashes()) flash.dismissFlash(item.id);
   });
 
-  it("shows the download size, then progress, then the restart", async () => {
+  it("shows the download size, then progress, then On", async () => {
     vi.useFakeTimers();
     const calls = stubStatus(
       [
         status({ download_bytes: 295_000_000 }),
         status({ state: "downloading", downloaded: 120_000_000, total: 295_000_000 }),
-        status({ state: "restart" }),
         status({ state: "on" }),
       ],
       status({ state: "downloading", downloaded: 0, total: 295_000_000 }),
@@ -76,26 +73,10 @@ describe("SearchByMeaningSettings", () => {
     await tick(1000);
     expect(screen.getByText("Downloading 120 MB of 295 MB")).toBeTruthy();
     await tick(1000);
-    expect(screen.getByText(restarting)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
-    await tick(1000);
     expect(screen.getByText("On")).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([
       { method: "POST", body: { shown_bytes: 295_000_000 } },
     ]);
-  });
-
-  it("offers Restart now with the reason when Forge can't restart itself", async () => {
-    vi.useFakeTimers();
-    const calls = stubStatus([status({ state: "restart", error: "Port 8091 is already in use." })]);
-    renderSettings();
-    await tick(0);
-
-    expect(screen.getByRole("alert").textContent).toBe("Port 8091 is already in use.");
-    expect(screen.getByRole("button", { name: "Restart now" })).toBeTruthy();
-    expect(screen.queryByText(restarting)).toBeNull();
-    await tick(5000);
-    expect(calls).toHaveLength(1);
   });
 
   it("says why Ollama can't serve the model, with only Turn off", async () => {
@@ -137,14 +118,14 @@ describe("SearchByMeaningSettings", () => {
   it("says Ollama serves it", async () => {
     const calls = stubStatus(
       [status({ download_bytes: 295_000_000, ollama_available: true })],
-      status({ state: "restart" }),
+      status({ state: "on" }),
     );
     renderSettings();
 
     expect(await screen.findByText("Uses Ollama on this computer")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
 
-    expect(await screen.findByText(restarting)).toBeTruthy();
+    expect(await screen.findByText("On")).toBeTruthy();
     expect(calls.filter((call) => call.method === "POST")).toEqual([{ method: "POST", body: { shown_bytes: 0 } }]);
   });
 
@@ -171,21 +152,25 @@ describe("SearchByMeaningSettings", () => {
 
   it.each([
     ["on", status({ state: "on" })],
-    ["a model that couldn't start", status({ state: "unavailable" })],
+    ["a model that couldn't start", status({ state: "unavailable", error: "Search by meaning couldn't start." })],
     ["a repair that failed", status({ state: "failed", repairable: true, error: "Couldn't turn on." })],
   ])("offers Turn off for %s", async (_name, current) => {
+    vi.useFakeTimers();
     const methods: string[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);
       methods.push(request.method);
-      return Response.json(request.method === "DELETE" ? status({ state: "restart" }) : current);
+      return Response.json(request.method === "DELETE" ? status({ state: "off" }) : current);
     });
     renderSettings();
+    await tick(0);
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await tick(0);
 
-    expect(await screen.findByText(restarting)).toBeTruthy();
-    expect(methods.filter((method) => method !== "GET")).toEqual(["DELETE"]);
+    expect(screen.getByRole("button", { name: "Turn on" })).toBeTruthy();
+    await tick(5000);
+    expect(methods).toEqual(["GET", "DELETE"]);
   });
 
   // The palette's Set up opens this panel on a spoke too; the panel has to lead
@@ -283,29 +268,44 @@ describe("SearchByMeaningSettings", () => {
     expect(calls).toBe(finished);
   });
 
-  it("says when search by meaning couldn't start", async () => {
-    stubStatus([status({ state: "unavailable" })]);
+  it("keeps Turn on's download when a status read from window focus would answer late", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let answerLate = (): void => {};
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (request.method === "POST") return Response.json(status({ state: "downloading", total: 295_000_000 }));
+      reads += 1;
+      if (reads === 1) return Response.json(status({ download_bytes: 295_000_000 }));
+      return new Promise<Response>((resolve) => {
+        answerLate = () => resolve(Response.json(status({ download_bytes: 295_000_000 })));
+      });
+    });
     renderSettings();
+    await tick(0);
 
-    expect(
-      await screen.findByText("Search by meaning couldn't start. Restart Forge to try again, or check Forge's log."),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    window.dispatchEvent(new Event("focus"));
+    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await tick(0);
+    answerLate();
+    await tick(0);
+
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
   });
 
-  it.each([
-    ["the settings' restart flag changes", [{ restartRequired: true }, { restartRequired: false }]],
-    ["a restart from another section", [{ restarting: false }, { restarting: true }, { restarting: false }]],
-  ])("reloads when %s", async (_trigger, props) => {
-    const reads = [status({ state: "restart", error: "Port in use." }), status({ state: "on" })];
+  it("reloads after a restart from another section", async () => {
+    const reads = [
+      status({ state: "unavailable", error: "Search by meaning couldn't start." }),
+      status({ state: "on" }),
+    ];
     vi.stubGlobal("fetch", async () => Response.json(reads.length > 1 ? reads.shift()! : reads[0]!));
-    const onRestarted = vi.fn();
-    const [first, ...rest] = props;
-    const view = renderWithAppRuntime(SearchByMeaningSettings, { onRestarted, ...first });
+    const view = renderWithAppRuntime(SearchByMeaningSettings, { restarting: false });
 
-    expect(await screen.findByText("Restart Forge to apply search by meaning changes.")).toBeTruthy();
-    for (const next of rest) {
-      await view.rerender({ component: SearchByMeaningSettings, componentProps: { onRestarted, ...next } });
+    expect(await screen.findByText("Search by meaning couldn't start.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+    for (const restarting of [true, false]) {
+      await view.rerender({ component: SearchByMeaningSettings, componentProps: { restarting } });
     }
     expect(await screen.findByText("On")).toBeTruthy();
   });
@@ -320,7 +320,7 @@ describe("SearchByMeaningSettings", () => {
       }
       return new Promise<Response>(() => {});
     });
-    renderWithAppRuntime(SearchByMeaningSettings, { onRestarted: vi.fn() });
+    renderSettings();
 
     await tick(5000);
     expect(reads).toBe(2);

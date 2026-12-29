@@ -21,12 +21,11 @@ func TestSemanticSearchFailureHidesEndpoint(t *testing.T) {
 }
 
 func TestSemanticSearchOffCarriesReason(t *testing.T) {
-	err := SemanticSearchAvailable("search", false)
+	_, err := SemanticSearchIndex("search", nil)
 	var problem *ProblemError
 	require.ErrorAs(t, err, &problem)
 	assert.Equal(t, http.StatusServiceUnavailable, problem.Status)
 	assert.Equal(t, SemanticSearchOffReason, problem.Details["reason"])
-	require.NoError(t, SemanticSearchAvailable("search", true))
 }
 
 func TestSemanticSearchMissingModelReportsUnavailable(t *testing.T) {

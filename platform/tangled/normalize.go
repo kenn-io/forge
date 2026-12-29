@@ -1,7 +1,6 @@
 package tangled
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/url"
@@ -320,11 +319,10 @@ func (e ticketEvent) normalize(uri, actor string, pull bool) (timelineEvent, boo
 	case eventTitleChanged:
 		out.eventType = "renamed_title"
 		out.summary = fmt.Sprintf("%q -> %q", e.From.Text, e.To.Text)
-		metadata, _ := json.Marshal(struct {
+		out.metadata = platform.EventMetadataJSON(struct {
 			PreviousTitle string `json:"previous_title"`
 			CurrentTitle  string `json:"current_title"`
 		}{e.From.Text, e.To.Text})
-		out.metadata = string(metadata)
 	default:
 		return timelineEvent{}, false
 	}

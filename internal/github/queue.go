@@ -40,6 +40,7 @@ type QueueItem struct {
 	// FinalReadDue marks a closed item not read since it closed.
 	FinalReadDue bool
 	dailyDue     bool
+	nodeID       string
 }
 
 // WorstCaseCost returns the maximum wire attempts this item's

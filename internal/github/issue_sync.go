@@ -22,6 +22,8 @@ import (
 
 var errIssueTimelineUnavailable = errors.New("issue timeline unavailable")
 
+var errIssueComments = errors.New("list comments")
+
 // syncIssuesFromList processes a pre-fetched list of open issues
 // via the REST path. Handles per-issue upsert and closure detection.
 func (s *Syncer) syncIssuesFromList(
@@ -30,14 +32,17 @@ func (s *Syncer) syncIssuesFromList(
 	repo RepoRef,
 	repoID int64,
 	ghIssues []*gh.Issue,
+	listedOpen map[int]bool,
 	forceRefresh bool,
 ) error {
 	stillOpen := make(map[int]bool, len(ghIssues))
+	maps.Copy(stillOpen, listedOpen)
 	for _, issue := range ghIssues {
 		stillOpen[issue.GetNumber()] = true
 	}
 
 	var hadItemFailure bool
+	commentsOnly := true
 	var failureCause error
 	progress := newIssueSyncProgressLogger(repo, "rest", len(ghIssues))
 	for i, ghIssue := range ghIssues {
@@ -55,6 +60,7 @@ func (s *Syncer) syncIssuesFromList(
 				"number", ghIssue.GetNumber(),
 			)
 			hadItemFailure = true
+			commentsOnly = commentsOnly && errors.Is(err, errIssueComments)
 		}
 		progress.record(i + 1)
 	}
@@ -84,11 +90,12 @@ func (s *Syncer) syncIssuesFromList(
 				"number", number,
 			)
 			hadItemFailure = true
+			commentsOnly = false
 		}
 	}
 
 	if hadItemFailure {
-		return partialItemFailureError("one or more issue sync items failed", failureCause)
+		return &PartialSyncError{Issues: true, Cause: failureCause, commentsOnly: commentsOnly}
 	}
 	progress.done()
 	return nil
@@ -302,7 +309,7 @@ func (s *Syncer) refreshIssueTimeline(
 		ctx, repo.Owner, repo.Name, number,
 	)
 	if err != nil {
-		return fmt.Errorf("list comments for issue #%d: %w", number, err)
+		return fmt.Errorf("%w for issue #%d: %w", errIssueComments, number, err)
 	}
 	if visibility == nil {
 		visibility, err = s.storedIssueCommentVisibility(ctx, issueID)
@@ -436,7 +443,11 @@ func (s *Syncer) fetchAndUpdateClosedIssue(
 	if ghIssue == nil {
 		return fmt.Errorf("get closed issue #%d: client returned nil issue", number)
 	}
+	return s.saveClosedIssue(ctx, repoID, ghIssue)
+}
 
+func (s *Syncer) saveClosedIssue(ctx context.Context, repoID int64, ghIssue *gh.Issue) error {
+	number := ghIssue.GetNumber()
 	normalized, err := NormalizeIssue(repoID, ghIssue)
 	if err != nil {
 		return fmt.Errorf("normalize closed issue #%d: %w", number, err)

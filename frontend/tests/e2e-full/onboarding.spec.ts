@@ -119,6 +119,23 @@ async function configureWidgetRepository(page: Page, baseURL: string): Promise<v
   await expect(page.getByRole("heading", { name: "Open a pull request" })).toBeVisible({ timeout: 30_000 });
 }
 
+async function dismissAndReopen(page: Page, baseURL: string, { waitForProjects = false } = {}) {
+  const context = page.context();
+  await page.getByRole("button", { name: "I’ll do this later" }).click();
+  await expect(page.locator(".activity-feed")).toBeVisible();
+  await page.close();
+
+  const next = await context.newPage();
+  const projects = waitForProjects ? next.waitForResponse("**/api/v1/projects") : null;
+  await next.goto(baseURL);
+  if (projects) {
+    const response = await projects;
+    expect(response.ok()).toBe(true);
+    await response.finished();
+  }
+  await expect(next.locator(".activity-feed")).toBeVisible();
+}
+
 for (const recovery of [false, true])
   test(`registers a discovered local repository${recovery ? " after GitHub recovery" : ""}`, async ({ page }) => {
     const home = mkdtempSync(path.join(os.tmpdir(), "forge-onboarding-home-"));
@@ -173,6 +190,7 @@ for (const recovery of [false, true])
       const body = (await response.json()) as { projects: { local_path: string }[] };
       expect(body.projects).toHaveLength(1);
       expect(body.projects[0]?.local_path).toBe(realpathSync(projectPath));
+      if (recovery) await dismissAndReopen(page, server.info.base_url, { waitForProjects: true });
     } finally {
       await server?.stop();
       if (previousHome === undefined) delete process.env.HOME;
@@ -265,7 +283,7 @@ test("shows the Enterprise sign-in command on its own row", async ({ page }) => 
   }
 });
 
-test("shows the empty pull list when repository sync is deferred", async ({ page }) => {
+test("resumes setup after opening the empty pull list when sync is deferred", async ({ page, context }) => {
   let server: IsolatedE2EServer | null = null;
   try {
     server = await startIsolatedE2EServerWithOptions();
@@ -295,6 +313,14 @@ test("shows the empty pull list when repository sync is deferred", async ({ page
     await page.route("**/api/v1/pulls?**", (route) => route.fulfill({ json: [] }));
     await configureWidgetRepository(page, server.info.base_url);
     await expect(page.getByText("No open pull requests yet")).toBeVisible();
+    await page.getByRole("button", { name: "Open pull request view" }).click();
+    await expect(page).toHaveURL(/\/pulls$/);
+    await expect(page.getByRole("button", { name: "I’ll do this later" })).toBeHidden();
+    await page.close();
+
+    const next = await context.newPage();
+    await next.goto(server.info.base_url);
+    await expect(next.getByRole("heading", { name: "Open a pull request" })).toBeVisible();
   } finally {
     await server?.stop();
   }
@@ -354,6 +380,18 @@ test("offers retry when accepted sync status is forbidden", async ({ page }) => 
     await expect(page.getByRole("button", { name: "Retry sync" })).toBeVisible();
   } finally {
     await server?.stop();
+  }
+});
+
+test("keeps setup closed in a new session after choosing later with a code host repository", async ({ page }) => {
+  const server = await startIsolatedE2EServerWithOptions();
+  try {
+    await removeConfiguredRepositories(page, server.info.base_url);
+    await prepareGitHubOnboarding(page, defaultPlatformHost);
+    await configureWidgetRepository(page, server.info.base_url);
+    await dismissAndReopen(page, server.info.base_url);
+  } finally {
+    await server.stop();
   }
 });
 

@@ -292,7 +292,8 @@ func issueResponseIdentity(row IssueResponse) providerplane.ItemIdentity {
 func (s *Handler) listIssuesByMeaning(
 	ctx context.Context, input *listIssuesInput, items []db.RepoItemNumber,
 ) (*listIssuesOutput, error) {
-	if err := httpapi.SemanticSearchAvailable(input.Q, s.semantic != nil); err != nil {
+	index, err := httpapi.SemanticSearchIndex(input.Q, s.semantic)
+	if err != nil {
 		return nil, err
 	}
 	filtered := *input
@@ -301,7 +302,7 @@ func (s *Handler) listIssuesByMeaning(
 	if err != nil {
 		return nil, err
 	}
-	ranked, err := semantic.Rank(ctx, s.semantic, input.Q, "issue", output.Body,
+	ranked, err := semantic.Rank(ctx, index, input.Q, "issue", output.Body,
 		func(row IssueResponse) db.RepoItemNumber {
 			return db.RepoItemNumber{RepoID: row.RepoID, Number: row.Number}
 		}, input.Offset, input.Limit)

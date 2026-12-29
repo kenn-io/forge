@@ -84,6 +84,18 @@ func (s *Syncer) trackedRepoOnHostUnique(
 	return matched, true, nil
 }
 
+// currentTrackedRepo follows a rename without accepting a different repository
+// that took over the old route.
+func (s *Syncer) currentTrackedRepo(repo RepoRef) (RepoRef, bool) {
+	s.reposMu.Lock()
+	defer s.reposMu.Unlock()
+	i, ok := s.trackedRepoSlotLocked(repo, repo)
+	if !ok {
+		return RepoRef{}, false
+	}
+	return s.repos[i], true
+}
+
 func (s *Syncer) trackedRepoByIdentity(
 	kind platform.Kind,
 	owner, name, host string,

@@ -631,7 +631,10 @@ func (s *Syncer) syncProviderMRDetailExtras(
 	if dbChecks == nil {
 		dbChecks = []db.CICheck{}
 	}
-	ciJSON, _ := json.Marshal(dbChecks)
+	ciJSON, err := json.Marshal(dbChecks)
+	if err != nil {
+		return calls, false, fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+	}
 	ci, ciApplied, err := s.db.UpdateMergeRequestCISnapshot(ctx, mrID, expectedRevision, s.applyCI(cistate.Read{
 		Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: ciRequestedAt, Full: true,
 	}))

@@ -44,6 +44,7 @@ import (
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/hostapi"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/stacks"
@@ -3076,9 +3077,7 @@ func buildAppState(
 		if r.Method == http.MethodGet &&
 			strings.HasSuffix(r.URL.Path, "/browser/tree") &&
 			failNextRepoBrowserTree.CompareAndSwap(true, false) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.MarshalWrite(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "tree failed", nil))
+			routepolicy.WriteProblemResponse(w, httpapi.NewProblem(http.StatusInternalServerError, httpapi.CodeInternalError, "tree failed", nil))
 			return
 		}
 		if r.Method == http.MethodPost &&
@@ -3696,32 +3695,21 @@ func (s *e2eFederationSwitch) Set(handler http.Handler) {
 
 func (s *e2eFederationSwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.offline.Load() {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.MarshalWrite(w, map[string]any{
-			"status": http.StatusServiceUnavailable,
-			"code":   "hubUnavailable",
-			"detail": "the federated e2e hub is offline",
-		})
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
+			http.StatusServiceUnavailable, httpapi.CodeHubUnavailable, "the federated e2e hub is offline", nil))
 		return
 	}
 	if s.readsTimeOut.Load() &&
 		r.URL.Path != "/api/v1/federation/events" && r.URL.Path != "/api/v1/federation/tunnel" {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.MarshalWrite(w, map[string]any{
-			"status": http.StatusServiceUnavailable,
-			"code":   "hubUnavailable",
-			"detail": "the federated e2e hub read timed out",
-		})
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
+			http.StatusServiceUnavailable, httpapi.CodeHubUnavailable, "the federated e2e hub read timed out", nil))
 		return
 	}
 	s.current.Load().handler.ServeHTTP(w, r)
 }
 
 func writeFederatedE2EControlResponse(w http.ResponseWriter, status string) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, map[string]string{"status": status})
+	routepolicy.WriteJSON(w, http.StatusOK, map[string]string{"status": status})
 }
 
 func runFederatedForgesE2E(

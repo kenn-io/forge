@@ -97,7 +97,7 @@
   let loaded = $state(false);
   let loadError = $state<string | null>(null);
   let filters = $state.raw<MergeQueueFilters>(loadMergeQueueFilters());
-  let refresh: (() => void) | null = null;
+  let refresh: ((fresh?: boolean) => void) | null = null;
 
   const visiblePulls = $derived(filterMergeQueuePulls(pulls, filters));
   const groups = $derived(groupMergeQueues(visiblePulls));
@@ -275,7 +275,7 @@
   // Menu actions change items on the provider; the open PR reloads too, in
   // case it was one of them.
   function reloadAfterItemAction(): void {
-    refresh?.();
+    refresh?.(true);
     if (selectedPR !== null) {
       detail.refreshDetailOnly(selectedPR.owner, selectedPR.name, selectedPR.number, {
         provider: selectedPR.provider,
@@ -316,25 +316,30 @@
       Effect.scoped(
         Effect.gen(function* () {
           const reads = yield* makeLatestSharedRead<PullRequest[], ReadError, AppServices>();
-          const readOnce = Effect.suspend(() => {
-            const repo = getGlobalRepo();
-            return reads.read(JSON.stringify(repo ?? null), listQueuedPulls(repo));
-          }).pipe(
-            Effect.match({
-              onSuccess: (result) => {
-                pulls = result;
-                loadError = null;
-                loaded = true;
-              },
-              onFailure: (failure) => {
-                loadError = readErrorMessage(failure);
-              },
-            }),
-          );
+          const readOnce = (fresh = false) =>
+            Effect.suspend(() => {
+              const repo = getGlobalRepo();
+              return reads.read(
+                JSON.stringify(repo ?? null),
+                listQueuedPulls(repo),
+                fresh ? { fresh: true } : undefined,
+              );
+            }).pipe(
+              Effect.match({
+                onSuccess: (result) => {
+                  pulls = result;
+                  loadError = null;
+                  loaded = true;
+                },
+                onFailure: (failure) => {
+                  loadError = readErrorMessage(failure);
+                },
+              }),
+            );
           yield* Effect.acquireRelease(
             Effect.sync(() => {
-              refresh = () => {
-                runtime.runCommand(readOnce, {
+              refresh = (fresh = false) => {
+                runtime.runCommand(readOnce(fresh), {
                   operation: "merge-queues.read",
                   safeContext: { surface: "merge-queues" },
                   onFailure: () => undefined,

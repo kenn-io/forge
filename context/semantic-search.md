@@ -15,8 +15,10 @@ semantic ranking of the pull request and issue lists.
 - `[embeddings]` is kit's `embedconfig.Embedder`; the zero value disables
   semantic search and is omitted on save. Put Forge-specific settings beside
   it, never inside it (`internal/config/config.go::Config`).
-- `local_embeddings = "builtin"` selects the built-in server. A configured endpoint takes precedence. `local_embeddings = "auto"` prefers Ollama. Local discovery runs per request and per index pass; its recipe and API key are startup-bound.
-- `[embeddings]` is startup-bound: the encoder and its API key are resolved once
+- `local_embeddings = "builtin"` selects the built-in server. A configured endpoint takes precedence. `local_embeddings = "auto"` prefers Ollama. Local discovery runs per request and per index pass; its recipe and API key stay fixed while the index is open.
+- The encoder and its API key are resolved when the index opens, at startup or on
+  Turn on. A hand edit to `[embeddings]` while the index is open needs a
+  restart, or Turn off and then Turn on
   (`internal/server/configreload/config_reload.go::StartupConfigSnapshot`).
 - A stock Nomic recipe upgrades to Granite at load, including one saved at
   Ollama's default address, except on Intel Macs
@@ -24,7 +26,7 @@ semantic ranking of the pull request and issue lists.
 - On Intel Macs, `nomic-embed-text` at Ollama's default address counts as local,
   so discovery can explain when Ollama cannot serve it
   (`cmd/kenn-forge/embeddings_cli.go::localEmbeddingDeps.useOllama`).
-- Built-in setup shares consent across Kenn apps; Ollama and saved config do not record it. An unconfigured provider owner reads that choice at launch without saving a recipe (`cmd/kenn-forge/semantic.go`). A shared server that lists `kenn-forge` comes before that choice.
+- Built-in setup shares consent across Kenn apps; Ollama and saved config do not record it. An unconfigured provider owner reads that choice at launch and on Turn on (`cmd/kenn-forge/semantic.go`). Launch saves no recipe. A shared server that lists `kenn-forge` comes before that choice.
 - Only the provider owner builds an index; spokes forward list requests with
   `semantic` to the hub like any other list request (`cmd/kenn-forge/main.go`).
 - Semantic search is a ranking mode of the existing list routes and
@@ -74,23 +76,29 @@ semantic ranking of the pull request and issue lists.
   list's `merged` and `closed_unmerged` states
   (`internal/mcpserver/tools_read.go::Server.searchPulls`).
 - The command palette's Meaning mode ranks through the same list routes; it
-  keeps commands and docs local, offers **Set up** when the problem's
-  `details.reason` is `semanticSearchOff`, shows keyword results with the reason
-  when it is `semanticSearchUnavailable`, and otherwise shows its detail
+  keeps commands and docs local, shows keyword results with the reason when the
+  problem's `details.reason` is `semanticSearchOff` or
+  `semanticSearchUnavailable`, and otherwise shows its detail. Only
+  `semanticSearchOff` offers **Set up**
   (`frontend/src/lib/stores/keyboard/palette-semantic.ts::rankByMeaning`).
-- `kenn_forge_search_items` also falls back to keywords on
-  `semanticSearchUnavailable`, with a `keyword_results` hint. The list routes
+- `kenn_forge_search_items` also falls back to keywords on both reasons, with a `keyword_results` hint. The list routes
   return the 503, since a bare array has nowhere to say why. A chosen server
   that is down stays an error everywhere.
-- Settings status reads the startup selection, the running index, and its last
-  model error. Turn on saves the default local recipe when none is configured.
+- Settings status reads the current selection, the running index, and its last
+  model error. While off, it checks what Turn on would use, so a server recorded
+  since startup counts. Turn on saves no recipe when that is a server address,
+  so the recorded server stays the source. Otherwise it saves the default local
+  recipe when none is configured.
   A failed local install can be retried from Settings.
-- Turn on and Turn off restart Forge 2 seconds after saving. A blocked restart
-  stays in `restart` with the reason (`internal/server/search_by_meaning.go`).
+- Turn on and Turn off save first, then close the old index before opening the
+  new one, because opening with another model deletes `semantic.db`. Closing
+  stops indexing and waits only for SQLite readers. A search still embedding
+  its query can fail when it reaches the closed index
+  (`internal/semantic/live.go::Live.Replace`).
 - `kenn-forge embeddings local` asks for consent only with
   `--embedding-server`, which can send text off the computer
   (`cmd/kenn-forge/embeddings_cli.go`).
-- Turn off saves only `search_by_meaning_off`. Startup
+- Turn off saves only `search_by_meaning_off`. Forge
   then opens no index, outranking a configured model, a listed shared server,
   and the shared choice, none of which it changes. Turn on or
   `kenn-forge embeddings local` clears the key

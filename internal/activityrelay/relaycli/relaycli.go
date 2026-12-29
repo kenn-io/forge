@@ -101,6 +101,10 @@ func run(ctx context.Context, path string, ready io.Writer, broadcaster *activit
 		return errors.New("could not bind feed listener")
 	}
 	defer func() { _ = feed.Close() }()
+	addresses, err := json.Marshal(map[string]string{"webhook": webhook.Addr().String(), "feed": feed.Addr().String()})
+	if err != nil {
+		return fmt.Errorf("encode listener addresses: %w", err)
+	}
 	defer broadcaster.Close()
 	ingress, private := activityrelay.Handlers(broadcaster, sources)
 	// Subscriptions outlive any request timeout, so graceful shutdown must end
@@ -117,7 +121,6 @@ func run(ctx context.Context, path string, ready io.Writer, broadcaster *activit
 	finished := make(chan error, 2)
 	go func() { finished <- servers[0].Serve(webhook) }()
 	go func() { finished <- servers[1].Serve(feed) }()
-	addresses, _ := json.Marshal(map[string]string{"webhook": webhook.Addr().String(), "feed": feed.Addr().String()})
 	fmt.Fprintln(ready, string(addresses))
 	var serveErr error
 	completed := 0

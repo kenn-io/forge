@@ -158,6 +158,7 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 	listedOpen map[int]bool,
 ) error {
 	var failedScope failScope
+	commentsOnly := true
 	var failureCause error
 	stillOpen := make(map[int]bool, len(result.Issues))
 	maps.Copy(stillOpen, listedOpen)
@@ -184,6 +185,7 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 				"number", number,
 			)
 			failedScope |= failIssues
+			commentsOnly = commentsOnly && errors.Is(err, errIssueComments)
 		}
 		progress.record(i + 1)
 	}
@@ -214,11 +216,12 @@ func (s *Syncer) doSyncRepoGraphQLIssues(
 				"number", number,
 			)
 			failedScope |= failIssues
+			commentsOnly = false
 		}
 	}
 
 	if failedScope != 0 {
-		return partialItemFailureError("GraphQL issue sync had partial failures", failureCause)
+		return &PartialSyncError{Issues: true, Cause: failureCause, commentsOnly: commentsOnly}
 	}
 	progress.done()
 	return nil

@@ -85,6 +85,15 @@ func mergeRequestSnapshotRevision(t *testing.T, database *db.DB, repoID int64, n
 	return mr.SnapshotRevision
 }
 
+func (s *Syncer) indexSyncRepo(
+	ctx context.Context,
+	repo RepoRef,
+	repoID int64,
+	cloneFetchOK bool,
+) error {
+	return s.indexSyncRepoWithInitialList(ctx, &repoObservation{resolved: repo, id: repoID}, cloneFetchOK, nil)
+}
+
 func TestCommitIssueParentSnapshotRejectsStaleLabels(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -1067,7 +1076,7 @@ type mockClient struct {
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
 	listOpenPRsFn                   func(context.Context, string, string) ([]*gh.PullRequest, error)
 	listPullRequestsPageFn          func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error)
-	listIssuesPageFn                func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
+	listIssuesPageFn                func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error)
 	listNotificationsFn             func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error)
 	bypassNotificationReadReserve   bool
 	getNotificationThreadFn         func(context.Context, string) (NotificationThread, error)
@@ -2226,11 +2235,11 @@ func (m *mockClient) ListPullRequestsPage(
 }
 
 func (m *mockClient) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	m.trackCall()
 	if m.listIssuesPageFn != nil {
-		return m.listIssuesPageFn(ctx, owner, repo, state, page)
+		return m.listIssuesPageFn(ctx, owner, repo, state, page, since)
 	}
 	return nil, false, nil
 }
@@ -11557,7 +11566,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 		{"open_issue", SyncSpendDetail, 2},
 		{"watched", SyncSpendWatchedPRRefresh, 9},
 		{"archived", SyncSpendDiscovery, 1},
-		{"regular", SyncSpendDiscovery, 7}, // Includes Dependabot security alert discovery.
+		{"regular", SyncSpendDiscovery, 8}, // Includes the newest issue update and Dependabot alert discovery.
 		{"bulk", SyncSpendDetail, 1},       // The empty issue list needs no GraphQL read.
 		{"closed", SyncSpendDetail, 1},
 		{"closed_issue", SyncSpendDetail, 1},
@@ -11573,7 +11582,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v3/repos/acme/app", "/api/v3/repositories/100":
-					_ = json.NewEncoder(w).Encode(&gh.Repository{ID: new(int64(100)), Name: new("app"), Owner: &gh.User{Login: new("acme")}, HasIssues: new(true), DefaultBranch: new("main"), Archived: new(mode == "archived")})
+					assert.NoError(t, json.NewEncoder(w).Encode(&gh.Repository{ID: new(int64(100)), Name: new("app"), Owner: &gh.User{Login: new("acme")}, HasIssues: new(true), DefaultBranch: new("main"), Archived: new(mode == "archived")}))
 				case "/api/v3/repos/acme/app/pulls":
 					if mode == "closed" || mode == "merged" || mode == "regular" {
 						_, _ = io.WriteString(w, `[]`)
@@ -11582,17 +11591,17 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 						if mode == "rest_author" {
 							pr.User = &gh.User{Login: new("ada")}
 						}
-						_ = json.NewEncoder(w).Encode([]*gh.PullRequest{pr})
+						assert.NoError(t, json.NewEncoder(w).Encode([]*gh.PullRequest{pr}))
 					}
 				case "/api/v3/users/ada":
 					_, _ = io.WriteString(w, `{"login":"ada","name":"Ada"}`)
 				case "/api/v3/repos/acme/app/pulls/5":
-					_ = json.NewEncoder(w).Encode(buildOpenPR(5, time.Now().UTC()))
+					assert.NoError(t, json.NewEncoder(w).Encode(buildOpenPR(5, time.Now().UTC())))
 				case "/api/v3/repos/acme/app/issues/5":
-					_ = json.NewEncoder(w).Encode(buildOpenIssue(5, time.Now().UTC()))
+					assert.NoError(t, json.NewEncoder(w).Encode(buildOpenIssue(5, time.Now().UTC())))
 				case "/api/v3/repos/acme/app/issues":
 					if mode == "open_issue" {
-						_ = json.NewEncoder(w).Encode([]*gh.Issue{buildOpenIssue(5, time.Now().UTC())})
+						assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{buildOpenIssue(5, time.Now().UTC())}))
 					} else {
 						_, _ = io.WriteString(w, `[]`)
 					}
@@ -17839,7 +17848,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledResponse(t *testing.T) {
 		[]RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
 	assert.Equal(int32(1), commentCalls.Load())
 }
@@ -17870,7 +17879,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledTimelineResponse(t *testi
 
 	err = syncer.syncIssuesFromList(
 		ctx, client, repo, repoID,
-		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, false,
+		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, nil, false,
 	)
 
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
@@ -17909,7 +17918,7 @@ func TestIssueSyncTimelineFailureStaysPending(t *testing.T) {
 			t.Cleanup(syncer.Stop)
 			issue := buildOpenIssue(1, now)
 			if source == "list" {
-				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 			} else {
 				err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: issue, CommentsComplete: true})
 			}
@@ -17951,12 +17960,12 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 	client.notModified = true
 	client.beforeReturn = func() {
-		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 		require.NoError(err)
 		require.Nil(stored.DetailFetchedAt)
-		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		require.Equal(int32(1), client.timelineCalls.Load())
 	}
@@ -18434,21 +18443,21 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 			}
 			if isPR {
 				prOK.Add(1)
-				_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)})
+				assert.NoError(json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)}))
 			} else {
 				issueOK.Add(1)
 				issues := []*gh.Issue{}
 				if withIssues {
 					issues = append(issues, buildOpenIssue(2, now))
 				}
-				_ = json.NewEncoder(w).Encode(issues)
+				assert.NoError(json.NewEncoder(w).Encode(issues))
 			}
 		case "/api/v3/repos/owner/repo/issues/3":
 			closureCalls.Add(1)
-			issue := buildOpenIssue(3, now)
+			issue := buildOpenIssue(3, now.Add(-time.Minute))
 			issue.State = new("closed")
-			issue.ClosedAt = &gh.Timestamp{Time: now}
-			_ = json.NewEncoder(w).Encode(issue)
+			issue.ClosedAt = issue.UpdatedAt
+			assert.NoError(json.NewEncoder(w).Encode(issue))
 		case "/api/graphql":
 			gqlRequests.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"issues":{"nodes":[{"databaseId":2000,"number":2,"title":"Hydrated issue","state":"OPEN","url":"https://github.com/owner/repo/issues/2","author":{"login":"alice"},"createdAt":%q,"updatedAt":%q,"comments":{"nodes":[]},"timelineItems":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}}`, now.Format(time.RFC3339), now.Format(time.RFC3339))
@@ -18477,7 +18486,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	})
 	require.NoError(err)
 	if withIssues {
-		missing, err := NormalizeIssue(repoID, buildOpenIssue(3, now))
+		missing, err := NormalizeIssue(repoID, buildOpenIssue(3, now.Add(-time.Hour)))
 		require.NoError(err)
 		_, err = database.UpsertIssue(ctx, missing)
 		require.NoError(err)
@@ -18509,12 +18518,15 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	listsStarted.Store(false)
 	syncer.RunOnce(ctx)
 	if withIssues {
-		assert.Equal(int64(2), issueOK.Load())
+		since, _, err := database.RepoIssueSyncTimes(ctx, repoID)
+		require.NoError(err)
+		assert.True(since.IsZero(), "pending closure must keep the first full read incomplete")
+		assert.Equal(int64(4), issueOK.Load())
 		assert.Zero(issueConditional.Load())
 	} else {
 		assert.Equal(int64(1), prOK.Load())
 		assert.Equal(int64(1), prNotModified.Load())
-		assert.Equal(int64(1), issueOK.Load())
+		assert.Equal(int64(2), issueOK.Load())
 		assert.Equal(int64(1), issueConditional.Load())
 	}
 	assert.Zero(closureCalls.Load())
@@ -18543,7 +18555,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	refill.Store(true)
 	budget.Reset()
 	syncer.RunOnce(ctx)
-	assert.Equal(int64(3), issueOK.Load())
+	assert.Equal(int64(6), issueOK.Load())
 	assert.Zero(issueConditional.Load())
 	assert.Equal(int64(1), closureCalls.Load())
 	missing, err := database.GetIssue(ctx, "github", "github.com", "owner", "repo", 3)
@@ -19375,7 +19387,8 @@ func currentCommentVisibilityServer(
 		state := states[index]
 		reasonJSON := "null"
 		if state.Reason != "" {
-			encoded, _ := json.Marshal(state.Reason)
+			encoded, err := json.Marshal(state.Reason)
+			assert.NoError(t, err)
 			reasonJSON = string(encoded)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -20509,7 +20522,7 @@ func TestSyncIssuesFromListLogsProgressForLargeIssueSets(t *testing.T) {
 		d, nil, []RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.NoError(err)
 
 	output := logs.String()

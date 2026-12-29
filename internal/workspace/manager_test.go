@@ -1887,21 +1887,21 @@ fi
 				}
 				switch tt.response {
 				case "registered":
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 						"repos":       []map[string]string{{"root_path": ws.WorktreePath}},
 						"total_count": 1,
-					})
+					}))
 				case "malformed":
 					_, _ = w.Write([]byte("{"))
 				case "missing total count":
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 						"repos": []map[string]string{{"root_path": ws.WorktreePath}},
-					})
+					}))
 				case "absent":
-					_ = json.NewEncoder(w).Encode(map[string]any{
+					assert.NoError(json.NewEncoder(w).Encode(map[string]any{
 						"repos":       []map[string]string{},
 						"total_count": 0,
-					})
+					}))
 				case "unavailable":
 					http.Error(w, "daemon unavailable", http.StatusServiceUnavailable)
 				}
@@ -2038,10 +2038,10 @@ chmod +x "$hooks/post-commit" "$hooks/post-rewrite"
 			close(confirmationStarted)
 			<-releaseConfirmation
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"repos":       []map[string]string{{"root_path": worktreePath}},
 			"total_count": 1,
-		})
+		}))
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)

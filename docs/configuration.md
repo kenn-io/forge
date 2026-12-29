@@ -681,15 +681,17 @@ are never embedded.
 
 To enable local search, open **Settings → Search by meaning** and click
 **Turn on**, or run `kenn-forge embeddings local`. Forge downloads the model if
-needed, then restarts itself to apply the change. Workspaces stay active.
+needed, then turns on search by meaning without a restart. A search by meaning
+in progress when you turn it off or switch models can fail; run it again.
+
 The built-in model is Granite 30M; Intel Macs use Nomic through Ollama. Run the
 command again if you want to switch from automatic discovery or a configured
 endpoint to the built-in server, or to Ollama on an Intel Mac. A configured
 endpoint takes precedence over `local_embeddings = "builtin"`.
 
-If the local model can't start, Meaning searches in the palette and semantic
-searches by agents return keyword results and say why. On an Intel Mac, start Ollama
-and add the model with `ollama pull nomic-embed-text`.
+If search by meaning is off or can't start, Meaning searches in the palette and
+semantic searches by agents return keyword results and say why. On an Intel Mac,
+start Ollama and add the model with `ollama pull nomic-embed-text`.
 
 An existing stock Nomic configuration moves to Granite on the next start and
 rebuilds its index, except on Intel Macs. This includes one whose `base_url` is
@@ -699,25 +701,25 @@ configuration, for example by adding `batch_size = 32`. Configurations with
 another address stay as they are.
 
 To turn search by meaning off, click **Turn off** in the same panel. Forge saves
-`search_by_meaning_off = true`, restarts itself, and stays off on
-every later start, even with an `[embeddings]` endpoint, a listed shared server,
-or the shared choice. Other apps' search by meaning, the shared choice, and the
+`search_by_meaning_off = true`, turns it off without a restart, and keeps it off
+on every later start, even with an `[embeddings]` endpoint, a listed shared
+server, or the shared choice. Other apps' search by meaning, the shared choice, and the
 downloaded model are left as they are. **Turn on** or
 `kenn-forge embeddings local` clears the setting.
 
 Turning on the built-in server records a shared choice. When another Kenn app
-records that choice, the Forge that syncs providers enables the built-in server
-at its next launch if it has no embeddings configuration. Ollama setup stays
-local to Forge, and a saved built-in configuration enables Forge without
-recording shared consent. Forge has no setting or command to clear the shared
-choice; **Turn off** keeps only Forge off.
+records that choice and Forge has no embeddings configuration, the Forge that
+syncs providers enables the built-in server at its next launch or when you click
+**Turn on**. Ollama setup stays local to Forge, and a saved built-in
+configuration enables Forge without recording shared consent. Forge has no
+setting or command to clear the shared choice; **Turn off** keeps only Forge off.
 
 The shared choice can also name an embedding server and the apps allowed to
 send text there. When it lists `kenn-forge` and Forge has no embeddings
 configuration, the Forge that syncs providers embeds through that server at its
-next launch, ahead of the built-in server, and rebuilds its index when the
-model changes. Forge sends `input_type` (`document` or `query`) with each
-request, so the server must accept that field. `kenn-forge embeddings local`
+next launch or when you click **Turn on**, ahead of the built-in server, and
+rebuilds its index when the model changes. Forge sends `input_type` (`document`
+or `query`) with each request, so the server must accept that field. `kenn-forge embeddings local`
 replaces a listed shared server with the local model and rebuilds the index.
 If a new server uses different weights under the same model name and
 dimensions, Forge keeps the existing index; stop Forge, remove `semantic.db`
@@ -756,10 +758,14 @@ endpoints and discovered Ollama default to 32 inputs and a 30-second timeout.
 
 The Forge that syncs providers builds the index in `semantic.db` under
 `data_dir` after each sync and serves searches for its whole fleet. Changing
-`[embeddings]`, `local_embeddings`, or `search_by_meaning_off` in `config.toml`
-requires a restart. If you switch a compatible Granite 30M recipe (or a
-compatible non-stock Nomic recipe) to the built-in server, or rerun setup with
-Nomic on an Intel Mac, Forge keeps the existing index; an unchanged stock Nomic
+`[embeddings]` or `local_embeddings` in `config.toml` takes effect when you
+restart Forge or next click **Turn on**. If search by meaning is already on,
+click **Turn off** first. Changing `search_by_meaning_off` by hand takes effect
+only when you restart Forge, because **Turn on** and **Turn off** overwrite it.
+
+If you switch a compatible Granite 30M recipe (or a compatible non-stock
+Nomic recipe) to the built-in server, or rerun setup with Nomic on an Intel Mac,
+Forge keeps the existing index; an unchanged stock Nomic
 recipe on other platforms upgrades to Granite 30M and rebuilds it. Changing the model, width, fingerprint
 salt, or prefix rebuilds the index, and searches return partial results while
 the backfill runs. After you first turn on search by meaning, results are also

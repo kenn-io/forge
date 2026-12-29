@@ -96,7 +96,7 @@ type StartupConfigSnapshot struct {
 	TailscaleServe  config.TailscaleServeAPI
 
 	// Embeddings builds the semantic index's encoder and resolves its API
-	// key once at startup, unless search by meaning is off.
+	// key each time the index opens.
 	Embeddings         embedconfig.Embedder
 	LocalEmbeddings    string
 	SearchByMeaningOff bool
@@ -436,6 +436,11 @@ func (s *StartupConfigSnapshot) ProviderHostRestartRequired(cfg *config.Config, 
 	)
 }
 
+// AdoptEmbeddings records the settings applied to the running index.
+func (s *StartupConfigSnapshot) AdoptEmbeddings(cfg *config.Config) {
+	s.Embeddings, s.LocalEmbeddings, s.SearchByMeaningOff = cfg.Embeddings, cfg.LocalEmbeddings, cfg.SearchByMeaningOff
+}
+
 // AdoptProviderHost updates the startup binding for a host started at runtime.
 // A change to GitHub App topology still requires a restart.
 func (s *StartupConfigSnapshot) AdoptProviderHost(cfg *config.Config, platformName, host string) bool {
@@ -517,12 +522,13 @@ func (s *Handlers) StartConfigWatcher() {
 // why they were rejected. The refused save still holds the config locks, so the
 // reload waits for them in the background.
 func (s *Handlers) reloadAfterRefusedSave() {
+	syncing := (*s.Syncer).Syncing()
 	s.RunBackground(func(ctx context.Context) {
 		s.ConfigReloadMu.Lock()
 		defer s.ConfigReloadMu.Unlock()
 		// The server may have started to shut down during the wait.
 		if ctx.Err() == nil {
-			s.handleConfigFileChangedLocked(false)
+			s.handleConfigFileChangedLocked(false, syncing)
 		}
 	})
 }
@@ -533,9 +539,10 @@ func (s *Handlers) reloadAfterRefusedSave() {
 // event. The daemon stays running on the previous in-memory config when
 // the reload fails so an editor mid-save cannot crash the process.
 func (s *Handlers) HandleConfigFileChanged() {
+	syncing := (*s.Syncer).Syncing()
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
-	s.handleConfigFileChangedLocked(false)
+	s.handleConfigFileChangedLocked(false, syncing)
 }
 
 // HandleAccountSavedLocked applies a config written by an account save while
@@ -546,17 +553,17 @@ func (s *Handlers) HandleConfigFileChanged() {
 // valid:false for another broken credential. The config is already applied,
 // and the frontend ignores that event.
 func (s *Handlers) HandleAccountSavedLocked() ConfigChangedEvent {
-	return s.handleConfigFileChangedLocked(true)
+	return s.handleConfigFileChangedLocked(true, false)
 }
 
-func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigChangedEvent {
+func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes, syncing bool) ConfigChangedEvent {
 	// Checked under the reload lock: cfgPath is settled at construction,
 	// but tests swap it to exercise persistence failures.
 	if (*s.CfgPath) == "" {
 		return ConfigChangedEvent{}
 	}
 
-	event := s.applyConfigChange(s.BgCtx, skipTokenProbes)
+	event := s.applyConfigChange(s.BgCtx, skipTokenProbes, syncing)
 	(*s.Hub).Broadcast(syncevents.Event{
 		Type: "config.changed",
 		Data: event,
@@ -577,10 +584,10 @@ func (s *Handlers) handleConfigFileChangedLocked(skipTokenProbes bool) ConfigCha
 // The SSE broadcast is intentionally moved out of this function (to
 // handleConfigFileChanged) so a slow subscriber cannot stall the daemon.
 func (s *Handlers) ApplyConfigChange(ctx context.Context) ConfigChangedEvent {
-	return s.applyConfigChange(ctx, false)
+	return s.applyConfigChange(ctx, false, false)
 }
 
-func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) ConfigChangedEvent {
+func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes, syncing bool) ConfigChangedEvent {
 	s.CfgMu.Lock()
 	if (*s.Cfg) == nil {
 		s.CfgMu.Unlock()
@@ -693,6 +700,8 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
 			return reject(fmt.Errorf("apply archive repository lifecycle: %w", err))
 		}
+		// A pass can start or finish while this reload applies the edit.
+		syncing = syncing || (*s.Syncer).Syncing()
 	}
 
 	s.CfgMu.Lock()
@@ -723,22 +732,26 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 	s.ApplyPullConfigLocked()
 	s.ApplyIssueConfigLocked()
 	s.CfgMu.Unlock()
+
+	if (*s.Syncer) != nil {
+		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
+		(*s.Syncer).SetBranchActivityLimits(
+			newCfg.BranchActivityRetention(),
+			newCfg.Activity.DefaultBranchMaxCommits,
+		)
+		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
+		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
+		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())
+		if syncing {
+			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
+		}
+	}
+
 	s.scheduleReloadPauseRetry(pauseUntil)
 	if tmuxGraphicsChanged {
 		s.ApplyTmuxGraphics(ctx)
 	}
 	s.ApplyTmuxMouse(ctx)
-
-	if (*s.Syncer) != nil {
-		(*s.Syncer).SetBranchActivityLimits(
-			newCfg.BranchActivityRetention(),
-			newCfg.Activity.DefaultBranchMaxCommits,
-		)
-		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
-		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
-		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
-		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())
-	}
 
 	if (*s.DocsAPI) != nil {
 		(*s.DocsAPI).ReplaceFolders(newCfg.DocFolders)
@@ -1148,6 +1161,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
+	syncing := (*s.Syncer).Syncing()
 	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
@@ -1165,5 +1179,12 @@ func (s *Handlers) InitializeProviderRepositories(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return (*s.Syncer).SetReposWithContext(ctx, repos, false)
+	previous := (*s.Syncer).TrackedRepos()
+	if err := (*s.Syncer).SetReposWithContext(ctx, repos, false); err != nil {
+		return err
+	}
+	if syncing || (*s.Syncer).Syncing() {
+		(*s.Syncer).SyncConfigAdditions(ctx, previous, repos)
+	}
+	return nil
 }

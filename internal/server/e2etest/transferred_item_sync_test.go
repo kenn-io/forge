@@ -35,6 +35,10 @@ type transferSyncMockGH struct {
 	getIssueCalls atomic.Int32
 }
 
+func (m *transferSyncMockGH) ListIssuesPage(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
+	return m.openIssues, false, nil
+}
+
 func (m *transferSyncMockGH) ListOpenIssues(
 	context.Context, string, string,
 ) ([]*gh.Issue, error) {
@@ -191,6 +195,8 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 	client, err := apiclient.NewWithHTTPClient(ts.URL, ts.Client())
 	require.NoError(err)
 
+	clock := now
+	syncer.SetClock(func() time.Time { return clock })
 	// Seed cycle: the issue is open in the source repo.
 	syncer.RunOnce(ctx)
 
@@ -218,6 +224,7 @@ func TestTransferredIssueObservableViaAPIE2E(t *testing.T) {
 		CreatedAt:     &gh.Timestamp{Time: now},
 		UpdatedAt:     &gh.Timestamp{Time: now.Add(time.Hour)},
 	}
+	clock = clock.Add(6 * time.Hour)
 	syncer.RunOnce(ctx)
 
 	// Keep the original issue and link to its new location.

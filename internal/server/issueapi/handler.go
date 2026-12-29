@@ -40,9 +40,8 @@ type Deps struct {
 	ProviderSource     ProviderSource
 	ViewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
 	ResolveSearchTeams func(context.Context, string) error
-	// Semantic is the provider owner's embedding index; nil disables
-	// semantic list ranking on this node.
-	Semantic *semantic.Indexer
+	// Semantic holds the provider owner's current index.
+	Semantic *semantic.Live
 
 	FilterRepos                       func([]db.Repo) []db.Repo
 	RepoOperations                    func(db.Repo) httpapi.RepoOperations
@@ -58,7 +57,7 @@ type Handler struct {
 	providerSource     ProviderSource
 	viewerLogins       func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
 	resolveSearchTeams func(context.Context, string) error
-	semantic           *semantic.Indexer
+	semantic           *semantic.Live
 
 	filterRepos             func([]db.Repo) []db.Repo
 	repoOperations          func(db.Repo) httpapi.RepoOperations

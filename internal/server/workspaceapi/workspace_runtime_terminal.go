@@ -591,10 +591,7 @@ func writeRuntimeExit(
 	if info.ExitCode != nil {
 		exitCode = *info.ExitCode
 	}
-	exitMsg, _ := json.Marshal(map[string]any{
-		"type": "exited",
-		"code": exitCode,
-	})
+	exitMsg := fmt.Appendf(nil, `{"type":"exited","code":%d}`, exitCode)
 	// The exit frame is written as the bridge shuts down, so it gets its own
 	// deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

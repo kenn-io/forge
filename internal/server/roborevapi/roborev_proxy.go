@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 )
 
 // roborevProxy returns an HTTP handler that reverse-proxies requests
@@ -42,7 +42,7 @@ func roborevProxy(target string, transport http.RoundTripper) http.Handler {
 		ErrorHandler: func(
 			w http.ResponseWriter, _ *http.Request, _ error,
 		) {
-			authapi.WriteJSON(w, http.StatusBadGateway, map[string]string{
+			routepolicy.WriteJSON(w, http.StatusBadGateway, map[string]string{
 				"error": "roborev daemon is not reachable",
 			})
 		},

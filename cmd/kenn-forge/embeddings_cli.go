@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/forge/internal/apiclient"
 	"go.kenn.io/forge/internal/apiclient/generated"
 	"go.kenn.io/forge/internal/config"
 	"go.kenn.io/forge/internal/daemonclient"
@@ -199,25 +199,41 @@ func applyEmbeddings(ctx context.Context, path string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	req, err := generated.NewRestartServerRequest(ctx, daemon.BaseURL+"/api/v1")
+	return turnOnEmbeddings(ctx, daemon, stdout)
+}
+
+func turnOnEmbeddings(ctx context.Context, daemon daemonclient.Client, stdout io.Writer) error {
+	client, err := apiclient.NewWithHTTPClient(daemon.BaseURL, daemon.Client)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := daemon.Client.Do(req)
+	result, err := client.HTTP.TurnOnSearchByMeaningWithResponse(ctx, &generated.TurnOnSearchByMeaningRequestOptions{Body: &generated.TurnOnSearchByMeaningBody{}})
+	const failure = "embedding settings saved, but search by meaning didn't turn on: %s"
 	if err != nil {
-		return fmt.Errorf("restart Forge: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		detail := resp.Status
-		var problem generated.ProblemError
-		if err := json.UnmarshalRead(io.LimitReader(resp.Body, 8<<10), &problem); err == nil && problem.Detail != nil && *problem.Detail != "" {
-			detail = *problem.Detail
+		detail := err.Error()
+		if result != nil {
+			if result.Error != nil && result.Error.Detail != nil && *result.Error.Detail != "" {
+				detail = *result.Error.Detail
+			}
+			if result.StatusCode == http.StatusConflict {
+				detail += " Restart Forge to apply the settings."
+			}
 		}
-		return fmt.Errorf("embedding settings saved, but Forge couldn't restart: %s", detail)
+		return fmt.Errorf(failure, detail)
 	}
-	_, err = fmt.Fprintln(stdout, "Local embeddings configured. Forge is restarting.")
+	status := result.JSON200
+	switch status.State {
+	case "on":
+		_, err = fmt.Fprintln(stdout, "Local embeddings configured.")
+	case "downloading", "restart":
+		_, err = fmt.Fprintln(stdout, "Embedding settings saved. Forge is applying them. If setup fails, choose Try again in Settings.")
+	default:
+		detail := "check Forge's log"
+		if status.ErrorData != nil && *status.ErrorData != "" {
+			detail = *status.ErrorData
+		}
+		return fmt.Errorf(failure, detail)
+	}
 	return err
 }
 

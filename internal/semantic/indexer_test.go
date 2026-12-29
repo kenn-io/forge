@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/embedfake"
+	"go.kenn.io/kit/stacktest"
 )
 
 type fakeSources struct {
@@ -241,6 +242,64 @@ func TestModelChangeRebuildsTheIndex(t *testing.T) {
 	require.NoError(t, second.Refresh(t.Context()))
 	assert.Equal("model-b", f.endpoint.LastModel())
 	assert.Equal([]db.RepoItemNumber{item(10, 101)}, rank(t, second, "cache", "pr", 0, 0, item(10, 101)))
+}
+
+func TestLiveReplaceWaitsForRankingRows(t *testing.T) {
+	assert := assert.New(t)
+	f := newFixture(t)
+	f.sources.set(pull(1, 10, 101, "Cache fix", "cache"))
+	first := f.open(t, "model-a")
+	require.NoError(t, first.Refresh(t.Context()))
+	encoder, err := NewEncoder(f.endpoint.Embedder("model-b"), nil)
+	require.NoError(t, err)
+
+	// Pause rank at its first SQLite query before starting the refresh loop.
+	first.db.SetMaxOpenConns(1)
+	conn, err := first.db.Conn(t.Context())
+	require.NoError(t, err)
+	waits := first.db.Stats().WaitCount
+	ranked := make(chan error, 1)
+	keys := []string{itemKey("pr", item(10, 101))}
+	go func() {
+		_, err := first.rank(t.Context(), "cache", keys)
+		ranked <- err
+	}()
+	if !assert.Eventually(func() bool {
+		return first.db.Stats().WaitCount > waits
+	}, 5*time.Second, 10*time.Millisecond) {
+		stacktest.Dump(t)
+		_ = conn.Close()
+		<-ranked
+		return
+	}
+
+	live := NewLive(t.Context(), first, false)
+	t.Cleanup(func() { assert.NoError(live.Close()) })
+	done := make(chan error, 1)
+	go func() {
+		done <- live.Replace(func() (*Indexer, error) {
+			return Open(t.Context(), f.path, encoder, f.sources, time.Hour)
+		})
+	}()
+	assert.Eventually(func() bool {
+		if !first.rowsMu.TryRLock() {
+			return true
+		}
+		first.rowsMu.RUnlock()
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.NoError(conn.Close())
+	assert.NoError(<-ranked)
+	require.NoError(t, <-done)
+	next, failed := live.Current()
+	require.False(t, failed)
+	require.NotNil(t, next)
+	assert.Eventually(func() bool {
+		return f.endpoint.LastModel() == "model-b"
+	}, 5*time.Second, 10*time.Millisecond)
+
+	_, err = first.rank(t.Context(), "cache", keys)
+	require.ErrorContains(t, err, "database is closed")
 }
 
 func TestEndpointSwitchKeepsIndex(t *testing.T) {

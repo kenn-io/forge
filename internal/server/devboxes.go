@@ -324,10 +324,8 @@ func (s *Server) registerDevboxProxy(api huma.API, route devboxapi.DevboxProxyRo
 			if state := workspace.PushState; state != nil && state.Pushed && state.Repository == workspace.RepoOwner+"/"+workspace.RepoName {
 				workspace.CommitAttribution = new(connections.CheckAttribution(r.Context(), r.PathValue("connection_id"), *state, s.devboxapi.DevboxAttributionSource(workspace)))
 			}
-			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(response.StatusCode)
-			_ = json.MarshalWrite(w, workspace)
+			routepolicy.WriteJSON(w, response.StatusCode, workspace)
 			return
 		}
 		fleetapi.CopyProxyResponseHeaders(w.Header(), response.Header)

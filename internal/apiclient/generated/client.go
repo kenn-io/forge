@@ -62020,7 +62020,7 @@ const (
 	RexStatusStateUnsupportedVersion RexStatusState = "unsupported_version"
 )
 
-// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+// SearchByMeaningStatusState Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
 type SearchByMeaningStatusState string
 
 const (
@@ -62029,7 +62029,6 @@ const (
 	SearchByMeaningStatusStateHub         SearchByMeaningStatusState = "hub"
 	SearchByMeaningStatusStateOff         SearchByMeaningStatusState = "off"
 	SearchByMeaningStatusStateOn          SearchByMeaningStatusState = "on"
-	SearchByMeaningStatusStateRestart     SearchByMeaningStatusState = "restart"
 	SearchByMeaningStatusStateUnavailable SearchByMeaningStatusState = "unavailable"
 )
 
@@ -72545,14 +72544,11 @@ type BulkAddReposResult struct {
 	Repos                  []ConfiguredRepoStatus `json:"repos"`
 
 	// Resolved Provider-resolved repositories, including those already configured.
-	Resolved []AddedRepo             `json:"resolved"`
-	Roborev  RoborevSettingsResponse `json:"roborev"`
-
-	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
-	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
-	Sync                           SyncSettingsResponse      `json:"sync"`
-	Terminal                       Terminal                  `json:"terminal"`
-	Workspaces                     WorkspaceSettingsResponse `json:"workspaces"`
+	Resolved   []AddedRepo               `json:"resolved"`
+	Roborev    RoborevSettingsResponse   `json:"roborev"`
+	Sync       SyncSettingsResponse      `json:"sync"`
+	Terminal   Terminal                  `json:"terminal"`
+	Workspaces WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type CICheck struct {
@@ -76206,7 +76202,7 @@ type SearchByMeaningStatus struct {
 	// Downloaded Bytes downloaded so far while downloading.
 	Downloaded int64 `json:"downloaded"`
 
-	// ErrorData Why setup, restart, or search by meaning is unavailable.
+	// ErrorData Why setup failed or search by meaning is unavailable.
 	ErrorData *string `json:"error,omitempty"`
 
 	// Model Model used for search by meaning when on.
@@ -76218,7 +76214,7 @@ type SearchByMeaningStatus struct {
 	// Repairable Whether Turn on can download the unavailable model again.
 	Repairable bool `json:"repairable"`
 
-	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, restart when a restart would apply Turn on or Turn off, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
+	// State Search by meaning on this Forge, first match: hub when a fleet hub manages it, downloading, failed when the last Turn on failed, unavailable when the selected model couldn't start or is missing, on, off.
 	State SearchByMeaningStatusState `json:"state"`
 
 	// Total Total bytes to download while downloading; zero when unknown.
@@ -76335,18 +76331,15 @@ type SettingsResponse struct {
 	PinnedFilters []PinnedFilter                `json:"pinned_filters"`
 
 	// ProviderSettingsLoaded Whether hub-owned fields (repositories, presets, activity, detail, sync, pull requests, issues, notifications) hold the effective values. False on a spoke when the hub's settings were not loaded; those fields cannot be edited until they are.
-	ProviderSettingsLoaded bool                    `json:"provider_settings_loaded"`
-	PullRequests           PullRequests            `json:"pull_requests"`
-	QuickActions           []QuickAction           `json:"quick_actions"`
-	RepoPresets            []RepoPreset            `json:"repo_presets"`
-	Repos                  []ConfiguredRepoStatus  `json:"repos"`
-	Roborev                RoborevSettingsResponse `json:"roborev"`
-
-	// SearchByMeaningRestartRequired Whether a search by meaning change waits for a restart.
-	SearchByMeaningRestartRequired *bool                     `json:"search_by_meaning_restart_required,omitempty"`
-	Sync                           SyncSettingsResponse      `json:"sync"`
-	Terminal                       Terminal                  `json:"terminal"`
-	Workspaces                     WorkspaceSettingsResponse `json:"workspaces"`
+	ProviderSettingsLoaded bool                      `json:"provider_settings_loaded"`
+	PullRequests           PullRequests              `json:"pull_requests"`
+	QuickActions           []QuickAction             `json:"quick_actions"`
+	RepoPresets            []RepoPreset              `json:"repo_presets"`
+	Repos                  []ConfiguredRepoStatus    `json:"repos"`
+	Roborev                RoborevSettingsResponse   `json:"roborev"`
+	Sync                   SyncSettingsResponse      `json:"sync"`
+	Terminal               Terminal                  `json:"terminal"`
+	Workspaces             WorkspaceSettingsResponse `json:"workspaces"`
 }
 
 type SiblingBrowserLoginTicketBody struct {

@@ -375,6 +375,15 @@ func TestListReportsInstallationAndRateBudget(t *testing.T) {
 	// Rate numbers come from a freshly minted installation token; the
 	// fake mints with zero usage unless configured otherwise.
 	assert.Equal(5000, statuses[0].RateRemaining)
+
+	env, out = newTestEnv(t, fake, configPath)
+	require.NoError(t, runCLI(t.Context(), []string{"list"}, env))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 2)
+	assert.Equal("HOST ROLE APP ID SLUG OWNER INSTALLATION ACCOUNT RATE (CORE) STATUS", strings.Join(strings.Fields(lines[0]), " "))
+	s := statuses[0]
+	assert.Regexp(fmt.Sprintf(`^%s %s %d kenn-forge-list fake-owner %d kenn-io 5000/5000 resets [^ ]+ ok$`,
+		regexp.QuoteMeta(s.Host), s.Role, s.AppID, s.InstallationID), strings.Join(strings.Fields(lines[1]), " "))
 }
 
 func TestListStopsWhenInterrupted(t *testing.T) {

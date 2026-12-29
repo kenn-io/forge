@@ -3,7 +3,6 @@ package github
 import (
 	"crypto/sha1"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"slices"
@@ -276,8 +275,7 @@ func NormalizeCommitEvent(
 		Summary:            sha,
 	}
 	if author != "" {
-		metadata, _ := json.Marshal(commitEventMetadata{CommitAuthor: author})
-		event.MetadataJSON = string(metadata)
+		event.MetadataJSON = platform.EventMetadataJSON(commitEventMetadata{CommitAuthor: author})
 	}
 	event.MetadataJSON = WithActorAccountType(event.MetadataJSON, actorType)
 	if commit != nil {
@@ -296,7 +294,7 @@ func NormalizeForcePushEvent(
 	mrNumber int,
 	fp ForcePushEvent,
 ) platform.MergeRequestEvent {
-	metadata, _ := json.Marshal(forcePushMetadata{
+	metadata := platform.EventMetadataJSON(forcePushMetadata{
 		BeforeSHA: fp.BeforeSHA,
 		AfterSHA:  fp.AfterSHA,
 		Ref:       fp.Ref,
@@ -308,7 +306,7 @@ func NormalizeForcePushEvent(
 		EventType:          "force_push",
 		Author:             fp.Actor,
 		Summary:            shortSHA(fp.BeforeSHA) + " -> " + shortSHA(fp.AfterSHA),
-		MetadataJSON:       string(metadata),
+		MetadataJSON:       metadata,
 		CreatedAt:          fp.CreatedAt,
 		DedupeKey:          fmt.Sprintf("force-push-%s-%s", fp.BeforeSHA, fp.AfterSHA),
 	}
@@ -321,7 +319,7 @@ func NormalizeTimelineEvent(
 ) *platform.MergeRequestEvent {
 	switch event.EventType {
 	case "comment_deleted":
-		metadata, _ := json.Marshal(commentDeletedMetadata{
+		metadata := platform.EventMetadataJSON(commentDeletedMetadata{
 			DeletedCommentAuthor: event.DeletedCommentAuthor,
 		})
 		return &platform.MergeRequestEvent{
@@ -330,7 +328,7 @@ func NormalizeTimelineEvent(
 			EventType:          "comment_deleted",
 			Author:             event.Actor,
 			Summary:            deletedCommentSummary(event.DeletedCommentAuthor),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
@@ -359,7 +357,7 @@ func NormalizeTimelineEvent(
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "renamed_title":
-		metadata, _ := json.Marshal(renamedTitleMetadata{
+		metadata := platform.EventMetadataJSON(renamedTitleMetadata{
 			PreviousTitle: event.PreviousTitle,
 			CurrentTitle:  event.CurrentTitle,
 		})
@@ -369,12 +367,12 @@ func NormalizeTimelineEvent(
 			EventType:          "renamed_title",
 			Author:             event.Actor,
 			Summary:            fmt.Sprintf("%q -> %q", event.PreviousTitle, event.CurrentTitle),
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "base_ref_changed":
-		metadata, _ := json.Marshal(baseRefChangedMetadata{
+		metadata := platform.EventMetadataJSON(baseRefChangedMetadata{
 			PreviousRefName: event.PreviousRefName,
 			CurrentRefName:  event.CurrentRefName,
 		})
@@ -384,12 +382,12 @@ func NormalizeTimelineEvent(
 			EventType:          "base_ref_changed",
 			Author:             event.Actor,
 			Summary:            event.PreviousRefName + " -> " + event.CurrentRefName,
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
 	case "assigned", "unassigned":
-		metadata, _ := json.Marshal(assignmentMetadata{
+		metadata := platform.EventMetadataJSON(assignmentMetadata{
 			Assignee: event.Assignee,
 		})
 		return &platform.MergeRequestEvent{
@@ -398,7 +396,7 @@ func NormalizeTimelineEvent(
 			EventType:          event.EventType,
 			Author:             event.Actor,
 			Summary:            assignmentSummary(event.EventType, event.Actor, event.Assignee),
-			MetadataJSON:       WithActorAccountType(string(metadata), event.ActorAccountType),
+			MetadataJSON:       WithActorAccountType(metadata, event.ActorAccountType),
 			CreatedAt:          event.CreatedAt,
 			DedupeKey:          timelineDedupeKey(event),
 		}
@@ -440,7 +438,7 @@ func NormalizeIssueTimelineEvent(
 ) *platform.IssueEvent {
 	switch event.EventType {
 	case "assigned", "unassigned":
-		metadata, _ := json.Marshal(assignmentMetadata{
+		metadata := platform.EventMetadataJSON(assignmentMetadata{
 			Assignee: event.Assignee,
 		})
 		return &platform.IssueEvent{
@@ -449,7 +447,7 @@ func NormalizeIssueTimelineEvent(
 			EventType:    event.EventType,
 			Author:       event.Actor,
 			Summary:      assignmentSummary(event.EventType, event.Actor, event.Assignee),
-			MetadataJSON: string(metadata),
+			MetadataJSON: metadata,
 			CreatedAt:    event.CreatedAt,
 			DedupeKey:    timelineDedupeKey(event),
 		}
@@ -543,7 +541,7 @@ type commentDeletedMetadata struct {
 }
 
 func CrossReferenceMetadataJSON(event PullRequestTimelineEvent) string {
-	metadata, _ := json.Marshal(crossReferenceMetadata{
+	return platform.EventMetadataJSON(crossReferenceMetadata{
 		SourceType:        event.SourceType,
 		SourceOwner:       event.SourceOwner,
 		SourceRepo:        event.SourceRepo,
@@ -554,7 +552,6 @@ func CrossReferenceMetadataJSON(event PullRequestTimelineEvent) string {
 		IsCrossRepository: event.IsCrossRepository,
 		WillCloseTarget:   event.WillCloseTarget,
 	})
-	return string(metadata)
 }
 
 type crossReferenceMetadata struct {

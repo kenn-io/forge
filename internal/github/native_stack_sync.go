@@ -266,7 +266,11 @@ func (s *Syncer) refreshGitHubNativeStackCache(
 				complete = false
 				continue
 			}
-			if err := s.db.ReplaceGitHubNativeStack(ctx, dbGitHubNativeStack(repoID, stack, s.now().UTC())); err != nil {
+			row, err := dbGitHubNativeStack(repoID, stack, s.now().UTC())
+			if err == nil {
+				err = s.db.ReplaceGitHubNativeStack(ctx, row)
+			}
+			if err != nil {
 				slog.Warn("persist github native stack failed",
 					"platform", repoPlatform(repo), "host", repoHost(repo),
 					"repo", repo.Owner+"/"+repo.Name,
@@ -432,12 +436,16 @@ func sortedStackNumbers(numbers map[int]bool) []int {
 	return result
 }
 
-func dbGitHubNativeStack(repoID int64, stack platformgithub.NativeStack, observedAt time.Time) db.GitHubNativeStack {
+func dbGitHubNativeStack(repoID int64, stack platformgithub.NativeStack, observedAt time.Time) (db.GitHubNativeStack, error) {
+	fingerprint, err := platformgithub.NativeStackFingerprint(stack)
+	if err != nil {
+		return db.GitHubNativeStack{}, err
+	}
 	result := db.GitHubNativeStack{
 		RepoID: repoID, GitHubID: stack.ID, Number: stack.Number,
 		Size: len(stack.Members), BaseRef: stack.BaseRef, IsOpen: stack.Open,
 		GitHubCreatedAt:    stack.CreatedAt.UTC(),
-		ContentFingerprint: platformgithub.NativeStackFingerprint(stack),
+		ContentFingerprint: fingerprint,
 		LastObservedAt:     observedAt,
 		Members:            make([]db.GitHubNativeStackMember, 0, len(stack.Members)),
 	}
@@ -453,5 +461,5 @@ func dbGitHubNativeStack(repoID int64, stack platformgithub.NativeStack, observe
 			HeadRef: member.HeadRef, HeadSHA: member.HeadSHA,
 		})
 	}
-	return result
+	return result, nil
 }

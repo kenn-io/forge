@@ -46,7 +46,7 @@ require (
 	gitlab.com/gitlab-org/api/client-go/v3 v3.40.2
 	go.kenn.io/kata v0.28.0
 	go.kenn.io/kit v0.74.1
-	go.kenn.io/kwt v0.12.1-0.20261228092113-120118b68129
+	go.kenn.io/kwt v0.12.1-0.20261228101919-c01d959b9d4a
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -60,6 +60,7 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	google.golang.org/protobuf v1.36.12
+	hegel.dev/go/hegel v0.11.2
 	modernc.org/sqlite v1.64.0
 )
 

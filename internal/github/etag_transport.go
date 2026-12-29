@@ -24,7 +24,7 @@ var etagEligibleListPath = regexp.MustCompile(
 )
 
 var etagEligibleCommentPath = regexp.MustCompile(
-	`^(?:/api/v3)?/repos/[^/]+/[^/]+/issues/[0-9]+/comments$`,
+	`^(?:/api/v3)?/repos/([^/]+)/([^/]+)/issues/[0-9]+/comments$`,
 )
 
 type etagEntry struct {
@@ -58,7 +58,7 @@ func (t *etagTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(req)
 	}
 
-	// Later pages are read unconditionally. A failed one, such as a page
+	// Later pages need a complete body. A failed one, such as a page
 	// the sync budget refused, leaves the list incomplete, so the list's
 	// validators must not vouch for it on the next read.
 	if page := req.URL.Query().Get("page"); page != "" && page != "1" {
@@ -68,6 +68,8 @@ func (t *etagTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				kind, _, _ := strings.Cut(resource, "?")
 				t.invalidateRepo(owner, name, kind)
 				observeIncompleteList(req.Context(), req.URL)
+			} else if match := etagEligibleCommentPath.FindStringSubmatch(req.URL.Path); match != nil {
+				t.invalidateRepo(match[1], match[2], "comments")
 			}
 		}
 		return resp, err
@@ -207,10 +209,10 @@ func listResource(u *urlpkg.URL) (owner, name, resource string, ok bool) {
 }
 
 // detectorEligible reports whether a paginated list uses the newest-item detector.
-// A deleted or transferred non-top issue may remain until the detector expires.
+// A deleted or transferred non-top pull request may remain until the detector expires.
 func detectorEligible(u *urlpkg.URL) bool {
 	_, _, resource, ok := listResource(u)
-	return ok && (strings.HasPrefix(resource, "pulls?") || strings.HasPrefix(resource, "issues?"))
+	return ok && strings.HasPrefix(resource, "pulls?")
 }
 
 // claimSeed moves a saved validator for this list into the cache.

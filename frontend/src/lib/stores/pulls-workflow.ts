@@ -1,7 +1,7 @@
 import { Cache, Context, Effect, Fiber, FiberMap, Layer, Ref, Semaphore } from "effect";
 import { TransientTransportError, type ApiProblemError } from "../api/effect-errors.js";
 import { GeneratedApi } from "../api/generated-api.js";
-import { makeLatestSharedRead } from "../effect/latest-shared-read.js";
+import { makeLatestSharedRead, type LatestSharedReadOptions } from "../effect/latest-shared-read.js";
 import type { PullRequest } from "../api/types.js";
 
 export type FetchPullResult =
@@ -13,6 +13,7 @@ interface PullsWorkflowShape {
   readonly list: (
     key: string,
     read: Effect.Effect<PullRequest[], ApiProblemError | TransientTransportError, GeneratedApi>,
+    options?: LatestSharedReadOptions,
   ) => Effect.Effect<PullRequest[], ApiProblemError | TransientTransportError>;
   readonly reconcile: <E, R, ProjectError, ProjectRequirements>(
     read: Effect.Effect<readonly PullRequest[], E, R>,
@@ -49,10 +50,12 @@ export const PullsWorkflowLive = Layer.effect(PullsWorkflow)(
     function list(
       key: string,
       read: Effect.Effect<PullRequest[], ApiProblemError | TransientTransportError, GeneratedApi>,
+      options?: LatestSharedReadOptions,
     ) {
       return listReads.read(
         key,
         projection.withPermit(Ref.update(listGeneration, (generation) => generation + 1)).pipe(Effect.andThen(read)),
+        options,
       );
     }
 

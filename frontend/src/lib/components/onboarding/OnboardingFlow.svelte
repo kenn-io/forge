@@ -450,6 +450,12 @@
     });
   }
 
+  function doThisLater(): void {
+    // Remember completion, but keep setup closed this session even without a repository.
+    onComplete();
+    onDismiss();
+  }
+
   function openPullView(pull: PullRequest): void {
     onDismiss();
     navigate(pullRoute(pull));
@@ -634,7 +640,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" disabled={local.busy} onclick={onDismiss}>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={doThisLater}>
       I’ll do this later
     </button>
   </header>

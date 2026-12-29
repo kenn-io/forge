@@ -115,7 +115,7 @@ func TestFailedRepoSyncDoesNotSaveListValidators(t *testing.T) {
 	require.NoError(syncer.syncRepo(ctx, repo))
 	saved, err = d.ListRepoListETags(ctx, "github")
 	require.NoError(err)
-	assert.Len(saved, 2, "a successful sync saves its open pull request and issue validators")
+	assert.Len(saved, 3, "a successful sync saves the pull list, newest issue update, and open issue list validators")
 }
 
 func TestOverlappingSyncSavesOnlyTheValidatorItRead(t *testing.T) {

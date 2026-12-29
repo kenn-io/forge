@@ -28,6 +28,8 @@ export interface SemanticMatches {
   issues: Issue[];
   // Why these are keyword matches instead of a ranking by meaning.
   notice?: string;
+  // Search by meaning is off, so the palette offers to set it up.
+  off?: boolean;
 }
 
 type ListParams = { q: string; state: string; limit: number; semantic?: boolean };
@@ -76,14 +78,19 @@ const listMatches = Effect.fn("Palette.listMatches")(function* (scope: SemanticQ
 });
 
 // rankByMeaning reads the best matches in every state, since related or
-// duplicate work is often already closed. While the model is missing it
-// returns keyword matches with the server's reason.
+// duplicate work is often already closed. While search by meaning is off or its
+// model is missing, it returns keyword matches and says why.
 export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query: SemanticQuery) {
   const params = { q: query.query, state: "all", limit: SEMANTIC_RESULT_LIMIT };
   return yield* listMatches(query.scope, { ...params, semantic: true }).pipe(
-    Effect.catchIf(semanticSearchUnavailable, (failure) =>
+    Effect.catchIf(semanticSearchNotRanking, (failure) =>
       listMatches(query.scope, params).pipe(
-        Effect.map((matches): SemanticMatches => ({ ...matches, notice: semanticFailureMessage(failure) })),
+        Effect.map((matches): SemanticMatches => {
+          if (failure.problem.details?.["reason"] === "semanticSearchOff") {
+            return { ...matches, notice: "Search by meaning is off.", off: true };
+          }
+          return { ...matches, notice: semanticFailureMessage(failure) };
+        }),
       ),
     ),
   );
@@ -92,14 +99,10 @@ export const rankByMeaning = Effect.fn("Palette.rankByMeaning")(function* (query
 // SEARCH_BY_MEANING_SETTINGS opens the Settings section that turns it on.
 export const SEARCH_BY_MEANING_SETTINGS = "/settings?section=settings-search-by-meaning";
 
-// semanticSearchOff reports that search by meaning is off on the Forge that
-// syncs providers, as opposed to failing.
-export function semanticSearchOff(failure: ApiProblemError | TransientTransportError): boolean {
-  return failure._tag === "ApiProblemError" && failure.problem.details?.["reason"] === "semanticSearchOff";
-}
-
-function semanticSearchUnavailable(failure: unknown): failure is ApiProblemError {
-  return failure instanceof ApiProblemError && failure.problem.details?.["reason"] === "semanticSearchUnavailable";
+function semanticSearchNotRanking(failure: unknown): failure is ApiProblemError {
+  if (!(failure instanceof ApiProblemError)) return false;
+  const reason = failure.problem.details?.["reason"];
+  return reason === "semanticSearchOff" || reason === "semanticSearchUnavailable";
 }
 
 // semanticFailureMessage shows the server's explanation.

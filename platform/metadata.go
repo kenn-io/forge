@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"regexp"
 	"strings"
@@ -125,6 +127,18 @@ func IsFullCommitID(value string) bool {
 func FetchesHeadByCommit(kind Kind) bool {
 	normalized, err := NormalizeKind(string(kind))
 	return err == nil && normalized == KindTangled
+}
+
+// EventMetadataJSON encodes the metadata of a timeline event. The metadata must
+// hold only strings, numbers, booleans, and lists, maps, or structs of them, so
+// encoding cannot fail: text that is not valid UTF-8 gets replacement characters
+// instead of losing the metadata. It panics on any other type.
+func EventMetadataJSON(metadata any) string {
+	encoded, err := json.Marshal(metadata, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		panic(fmt.Sprintf("encode event metadata %T: %v", metadata, err))
+	}
+	return string(encoded)
 }
 
 // MergeRequestHeadRef returns the ref used to store a merge request's

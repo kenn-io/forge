@@ -123,7 +123,7 @@ func insertTestRepo(t *testing.T, d *DB, owner, name string) int64 {
 	return id
 }
 
-// insertTestRepoBeforeTangledDID seeds a schema older than migration 122,
+// insertTestRepoBeforeTangledDID seeds a schema older than migration 123,
 // which ObserveRepository can no longer write.
 func insertTestRepoBeforeTangledDID(t *testing.T, d *DB, owner, name string) int64 {
 	t.Helper()

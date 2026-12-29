@@ -1374,7 +1374,7 @@ func (c *FixtureClient) ListPullRequestsPage(
 
 // ListIssuesPage returns nil (read-only stub).
 func (c *FixtureClient) ListIssuesPage(
-	_ context.Context, _, _, _ string, _ int,
+	_ context.Context, _, _, _ string, _ int, _ time.Time,
 ) ([]*gh.Issue, bool, error) {
 	return nil, false, nil
 }

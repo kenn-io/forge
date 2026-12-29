@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,7 +24,6 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/semantic"
 	"go.kenn.io/forge/internal/server/configreload"
-	"go.kenn.io/forge/internal/server/spokeapi"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/embedfake"
@@ -39,8 +40,6 @@ type fakeSearchByMeaning struct {
 	release    chan struct{}
 	err        error
 	inspectErr error
-	// builtin is the last builtin Install received.
-	builtin atomic.Bool
 	// onInstall runs after progress and before release.
 	onInstall func()
 	// canceled holds a canceled install until it is closed.
@@ -64,11 +63,13 @@ func newFakeSearchByMeaning() *fakeSearchByMeaning {
 func (f *fakeSearchByMeaning) options(selection SearchByMeaningSelection) *SearchByMeaningOptions {
 	return &SearchByMeaningOptions{
 		Selection: selection,
-		Inspect: func(context.Context, bool) (embedlocal.Status, error) {
+		Select: func(cfg *config.Config) (SearchByMeaningSelection, error) {
+			return SearchByMeaningSelection{Selected: cfg.Embeddings.BaseURL != "", Builtin: selection.Builtin}, nil
+		},
+		Inspect: func(context.Context, SearchByMeaningSelection) (embedlocal.Status, error) {
 			return f.inspect, f.inspectErr
 		},
-		Install: func(ctx context.Context, builtin bool, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
-			f.builtin.Store(builtin)
+		Install: func(ctx context.Context, _ SearchByMeaningSelection, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 			if ok, err := confirm(ctx, searchByMeaningTestSize); err != nil || !ok {
 				return "", errors.New("download declined")
 			}
@@ -127,14 +128,33 @@ func failMeaningSearch(t *testing.T, index *semantic.Indexer) {
 
 func setupSearchByMeaningServer(t *testing.T, options *SearchByMeaningOptions, index *semantic.Indexer) (*Server, string) {
 	t.Helper()
+	srv, path, _ := setupSearchByMeaningEndpoint(t, options, index)
+	return srv, path
+}
+
+func setupSearchByMeaningEndpoint(t *testing.T, options *SearchByMeaningOptions, index *semantic.Indexer) (*Server, string, *embedfake.Server) {
+	t.Helper()
+	var endpoint *embedfake.Server
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	live := semantic.NewLive(t.Context(), index, options != nil && options.Selection.Selected && index == nil)
 	srv, _, cfgPath, _ := setupTestServerWithConfigContentAndOptions(
 		t, serverfake.DefaultTestConfigContent, &serverfake.MockGH{},
-		ServerOptions{HostCheckAllowLoopbackAnyPort: true, SearchByMeaning: options, SemanticSearch: index},
+		ServerOptions{HostCheckAllowLoopbackAnyPort: true, SearchByMeaning: options, SemanticSearch: live},
 	)
-	return srv, cfgPath
+	if options != nil && options.Open == nil {
+		endpoint = embedfake.New(t, "test")
+		encoder, err := semantic.NewEncoder(endpoint.Embedder("test-model"), nil)
+		require.NoError(t, err)
+		path := filepath.Join(home, semantic.SidecarFile)
+		srv.searchByMeaning.options.Open = func(ctx context.Context, cfg *config.Config) (*semantic.Indexer, SearchByMeaningSelection, error) {
+			index, err := semantic.Open(ctx, path, encoder, srv.db, time.Hour)
+			return index, selectedLocal, err
+		}
+	}
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
+	return srv, cfgPath, endpoint
 }
 
 func getSearchByMeaningStatus(t *testing.T, srv *Server) SearchByMeaningStatus {
@@ -163,15 +183,6 @@ func waitSearchByMeaningState(t *testing.T, srv *Server, state string) SearchByM
 		return status.State == state
 	}, 5*time.Second, 10*time.Millisecond, "last status %+v", status)
 	return status
-}
-
-func settingsSearchByMeaningRestart(t *testing.T, srv *Server) bool {
-	t.Helper()
-	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings/local", nil)
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	var resp spokeapi.SettingsResponse
-	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
-	return resp.SearchByMeaningRestartRequired
 }
 
 func TestSearchByMeaningStatus(t *testing.T) {
@@ -215,16 +226,6 @@ func TestSearchByMeaningStatus(t *testing.T) {
 		},
 		{name: "index open", selection: SearchByMeaningSelection{Selected: true, Name: "model-a"}, index: true, want: SearchByMeaningStatus{State: "on", Model: "model-a"}},
 		{name: "spoke", spoke: true, want: SearchByMeaningStatus{State: "hub"}},
-		{
-			name: "recorded local choice couldn't start", selection: SearchByMeaningSelection{Selected: true, Local: true, Builtin: true},
-			inspect: embedlocal.Status{DownloadBytes: searchByMeaningTestSize},
-			want:    SearchByMeaningStatus{State: "unavailable", Repairable: true, DownloadBytes: searchByMeaningTestSize},
-		},
-		{name: "shared server couldn't start", selection: selectedShared, want: SearchByMeaningStatus{State: "unavailable"}},
-		{
-			name: "local index couldn't open with the model in place", selection: selectedLocal,
-			want: SearchByMeaningStatus{State: "unavailable"},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -243,42 +244,18 @@ func TestSearchByMeaningStatus(t *testing.T) {
 			}
 			srv, _ := setupSearchByMeaningServer(t, options, index)
 			assert.Equal(t, tt.want, getSearchByMeaningStatus(t, srv))
-			if tt.want.State != "off" && !tt.want.Repairable {
+			if tt.spoke {
 				rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": 0})
-				want := http.StatusConflict
-				if tt.spoke {
-					want = http.StatusServiceUnavailable
-				}
-				assert.Equal(t, want, rr.Code, rr.Body.String())
+				assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
 				assert.Zero(t, fake.installs.Load())
 			}
 		})
 	}
 }
 
-func expectSearchRestart(t *testing.T, srv *Server, path string, off bool) func() {
-	t.Helper()
-	srv.options.OwnedAddrs = []string{srv.cfg.ListenAddr()}
-	var calls atomic.Int32
-	srv.options.Restart = func() {
-		saved, err := config.Load(path)
-		if assert.NoError(t, err) {
-			assert.Equal(t, off, saved.SearchByMeaningOff)
-			assert.True(t, saved.Embeddings.Enabled())
-		}
-		calls.Add(1)
-	}
-	return func() {
-		t.Helper()
-		require.Eventually(t, func() bool { return calls.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
-	}
-}
-
-func TestSearchByMeaningTurnOnDownloadsThenAsksForRestart(t *testing.T) {
+func TestSearchByMeaningTurnOnDownloads(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	srv, cfgPath := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
-	waitRestart := expectSearchRestart(t, srv, cfgPath, false)
-	assert.False(t, settingsSearchByMeaningRestart(t, srv))
 
 	assert.Equal(t, "downloading", postSearchByMeaning(t, srv, 0).State)
 	var progress SearchByMeaningStatus
@@ -291,9 +268,8 @@ func TestSearchByMeaningTurnOnDownloadsThenAsksForRestart(t *testing.T) {
 	assert.Equal(t, "downloading", postSearchByMeaning(t, srv, searchByMeaningTestSize).State)
 	close(fake.release)
 
-	waitSearchByMeaningState(t, srv, "restart")
+	waitSearchByMeaningState(t, srv, "on")
 	assert.Equal(t, int32(1), fake.installs.Load())
-	assert.True(t, settingsSearchByMeaningRestart(t, srv))
 	saved, err := config.Load(cfgPath)
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultLocalEmbeddingRecipe(), saved.Embeddings)
@@ -301,10 +277,30 @@ func TestSearchByMeaningTurnOnDownloadsThenAsksForRestart(t *testing.T) {
 	recorded, err := embedlocal.ChoiceRecorded()
 	require.NoError(t, err)
 	assert.True(t, recorded)
+}
 
-	assert.Equal(t, "restart", postSearchByMeaning(t, srv, searchByMeaningTestSize).State)
-	assert.Equal(t, int32(1), fake.installs.Load())
-	waitRestart()
+func TestSearchByMeaningRepairEstimateFollowsServerChoice(t *testing.T) {
+	for _, state := range []string{"unavailable", "failed"} {
+		t.Run(state, func(t *testing.T) {
+			index := testSemanticIndex(t)
+			failMeaningSearch(t, index)
+			fake := newFakeSearchByMeaning()
+			options := fake.options(selectedLocal)
+			choice := selectedLocal
+			options.Select = func(*config.Config) (SearchByMeaningSelection, error) { return choice, nil }
+			srv, _ := setupSearchByMeaningServer(t, options, index)
+			if state == "failed" {
+				fake.err = errors.New("install failed")
+				close(fake.release)
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+			}
+			status := waitSearchByMeaningState(t, srv, state)
+			require.Equal(t, int64(searchByMeaningTestSize), status.DownloadBytes)
+			choice = selectedShared
+			status.DownloadBytes = 0
+			assert.Equal(t, status, getSearchByMeaningStatus(t, srv))
+		})
+	}
 }
 
 func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
@@ -335,7 +331,6 @@ func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
 			postSearchByMeaning(t, srv, searchByMeaningTestSize)
 			failed := waitSearchByMeaningState(t, srv, "failed")
 			assert.Contains(t, failed.Error, tt.want)
-			assert.False(t, settingsSearchByMeaningRestart(t, srv))
 			if tt.installErr != nil {
 				assert.Equal(t, int64(searchByMeaningTestSize), failed.DownloadBytes)
 				after, err := os.ReadFile(path)
@@ -347,44 +342,41 @@ func TestSearchByMeaningFailedTurnOnCanRetry(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, before, 0o600))
 			}
 			postSearchByMeaning(t, srv, searchByMeaningTestSize)
-			waitSearchByMeaningState(t, srv, "restart")
+			waitSearchByMeaningState(t, srv, "on")
 			assert.Equal(t, int32(2), fake.installs.Load())
 		})
 	}
 }
 
-// A repair that didn't finish leaves the model missing, so Turn off stays
-// available. A first Turn on that failed has nothing to turn off.
-func TestSearchByMeaningTurnOffAfterTurnOnStops(t *testing.T) {
+func TestSearchByMeaningTurnOffWithoutIndex(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		selection SearchByMeaningSelection
-		shown     int64
-		state     string
-		code      int
+		name       string
+		selection  SearchByMeaningSelection
+		turnOn     bool
+		repairable bool
 	}{
-		{name: "repair failed", selection: selectedLocal, shown: searchByMeaningTestSize, state: "failed", code: http.StatusOK},
-		{name: "first Turn on failed", shown: searchByMeaningTestSize, state: "failed", code: http.StatusConflict},
+		{name: "never set up"},
+		{name: "first Turn on failed", turnOn: true},
+		{name: "repair failed", selection: selectedLocal, turnOn: true, repairable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := newFakeSearchByMeaning()
-			fake.err = errors.New("install failed")
-			close(fake.release)
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 
-			// A Forge that was never turned on has nothing to turn off.
-			if tt.code == http.StatusConflict {
-				deleteSearchByMeaning(t, srv, tt.code)
+			if tt.turnOn {
+				fake.err = errors.New("install failed")
+				close(fake.release)
+				postSearchByMeaning(t, srv, searchByMeaningTestSize)
+				status := waitSearchByMeaningState(t, srv, "failed")
+				assert.Equal(t, tt.repairable, status.Repairable)
 			}
-			postSearchByMeaning(t, srv, tt.shown)
-			status := waitSearchByMeaningState(t, srv, tt.state)
-			assert.Equal(t, tt.code == http.StatusOK, status.Repairable)
 
-			deleteSearchByMeaning(t, srv, tt.code)
+			deleteSearchByMeaning(t, srv, http.StatusOK)
+			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
 
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
-			assert.Equal(t, tt.code == http.StatusOK, saved.SearchByMeaningOff)
+			assert.True(t, saved.SearchByMeaningOff)
 		})
 	}
 }
@@ -433,7 +425,7 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 				}
 				postSearchByMeaning(t, srv, searchByMeaningTestSize)
 				close(fake.release)
-				waitSearchByMeaningState(t, srv, "restart")
+				waitSearchByMeaningState(t, srv, "on")
 				after, err := os.ReadFile(cfgPath)
 				require.NoError(t, err)
 				assert.Contains(t, string(after), replacement)
@@ -459,9 +451,9 @@ func TestSearchByMeaningKeepsConfiguredModel(t *testing.T) {
 
 			postSearchByMeaning(t, srv, searchByMeaningTestSize)
 			close(fake.release)
-			waitSearchByMeaningState(t, srv, "restart")
+			waitSearchByMeaningState(t, srv, "on")
 			require.NoError(t, saveErr)
-			assert.Equal(t, tc.selection.Builtin, fake.builtin.Load())
+			assert.Equal(t, tc.meanwhile, fake.installs.Load() == 1)
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
 			assert.Equal(t, configured, saved.Embeddings)
@@ -476,7 +468,7 @@ func deleteSearchByMeaning(t *testing.T, srv *Server, code int) {
 	require.Equal(t, code, rr.Code, rr.Body.String())
 }
 
-func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
+func TestSearchByMeaningTurnOffSaves(t *testing.T) {
 	for _, tt := range []struct {
 		state     string
 		selection SearchByMeaningSelection
@@ -501,14 +493,11 @@ func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
 			require.NoError(t, srv.cfg.Save(cfgPath))
 			srv.cfgMu.Unlock()
 			require.NoError(t, embedlocal.RecordChoice())
-			if tt.index {
-				defer expectSearchRestart(t, srv, cfgPath, true)()
-			}
-			require.Equal(t, SearchByMeaningStatus{State: tt.state}, getSearchByMeaningStatus(t, srv))
+
+			require.Equal(t, tt.state, getSearchByMeaningStatus(t, srv).State)
 
 			deleteSearchByMeaning(t, srv, http.StatusOK)
-			assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
-			assert.True(t, settingsSearchByMeaningRestart(t, srv))
+			assert.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
 			assert.True(t, saved.SearchByMeaningOff)
@@ -522,76 +511,40 @@ func TestSearchByMeaningTurnOffSavesAndAsksForRestart(t *testing.T) {
 	}
 }
 
-// A choice made while a restart is pending replaces the pending one.
-func TestSearchByMeaningChangeBeforeRestart(t *testing.T) {
-	for _, tt := range []struct {
-		name      string
-		selection SearchByMeaningSelection
-		index     bool
-		first     string
-		second    string
-		wantOff   bool
-		installs  int32
-	}{
-		{name: "Turn off after Turn on", first: http.MethodPost, second: http.MethodDelete, wantOff: true, installs: 1},
-		{name: "Turn on after Turn off", selection: selectedLocal, index: true, first: http.MethodDelete, second: http.MethodPost},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			fake := newFakeSearchByMeaning()
-			close(fake.release)
-			var index *semantic.Indexer
-			if tt.index {
-				index = testSemanticIndex(t)
-			}
-			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), index)
-
-			for _, method := range []string{tt.first, tt.second} {
-				if method == http.MethodPost {
-					postSearchByMeaning(t, srv, searchByMeaningTestSize)
-					waitSearchByMeaningState(t, srv, "restart")
-				} else {
-					deleteSearchByMeaning(t, srv, http.StatusOK)
-				}
-			}
-
-			assert.Equal(t, "restart", getSearchByMeaningStatus(t, srv).State)
-			saved, err := config.Load(cfgPath)
-			require.NoError(t, err)
-			assert.Equal(t, tt.wantOff, saved.SearchByMeaningOff)
-			assert.Equal(t, tt.installs, fake.installs.Load())
-		})
-	}
-}
-
-// A repair that starts after Turn off read the status saves the model later, so
-// Turn off conflicts instead of confirming a choice the repair would undo.
 func TestSearchByMeaningTurnOffDuringOverlappingRepair(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	options := fake.options(selectedLocal)
-	inspect := options.Inspect
-	var srv *Server
-	var overlap atomic.Bool
-	var repairErr error
-	options.Inspect = func(ctx context.Context, skipOllama bool) (embedlocal.Status, error) {
-		if overlap.CompareAndSwap(true, false) {
-			input := &TurnOnSearchByMeaningInput{}
-			input.Body.ShownBytes = searchByMeaningTestSize
-			_, repairErr = srv.turnOnSearchByMeaning(ctx, input)
-		}
-		return inspect(ctx, skipOllama)
+	selectModel := options.Select
+	selecting, proceed := make(chan struct{}), make(chan struct{})
+	signalSelecting := sync.OnceFunc(func() { close(selecting) })
+	options.Select = func(cfg *config.Config) (SearchByMeaningSelection, error) {
+		signalSelecting()
+		<-proceed
+		return selectModel(cfg)
 	}
-	var cfgPath string
-	srv, cfgPath = setupSearchByMeaningServer(t, options, nil)
-
-	overlap.Store(true)
-	deleteSearchByMeaning(t, srv, http.StatusConflict)
-	require.NoError(t, repairErr)
+	index := testSemanticIndex(t)
+	failMeaningSearch(t, index)
+	srv, cfgPath := setupSearchByMeaningServer(t, options, index)
+	repair := make(chan error, 1)
+	go func() {
+		_, err := srv.turnOnSearchByMeaning(t.Context(), &TurnOnSearchByMeaningInput{})
+		repair <- err
+	}()
+	<-selecting
+	// Turn off races with the repair before the download has started.
+	off := make(chan int, 1)
+	go func() {
+		off <- testutil.DoJSON(t, srv, http.MethodDelete, "/api/v1/settings/search-by-meaning", nil).Code
+	}()
+	close(proceed)
+	assert.Equal(t, http.StatusConflict, <-off)
+	require.NoError(t, <-repair)
 	saved, err := config.Load(cfgPath)
 	require.NoError(t, err)
 	assert.False(t, saved.SearchByMeaningOff)
 
 	close(fake.release)
-	waitSearchByMeaningState(t, srv, "restart")
+	waitSearchByMeaningState(t, srv, "on")
 }
 
 // Turn on after Turn off only clears the saved choice while there is a model to
@@ -609,8 +562,7 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 		wantModel embedconfig.Embedder
 		wantLocal string
 	}{
-		{name: "model to return to", selection: selectedShared, model: configured, wantModel: configured},
-		{name: "model configured since start", model: configured, download: searchByMeaningTestSize, installs: 1, wantModel: configured},
+		{name: "model configured since start", model: configured, wantModel: configured},
 		{
 			name: "built-in server without a model", selection: SearchByMeaningSelection{Builtin: true},
 			download: searchByMeaningTestSize, installs: 1,
@@ -623,14 +575,14 @@ func TestSearchByMeaningTurnOnAfterTurnOff(t *testing.T) {
 			srv, cfgPath := setupSearchByMeaningServer(t, fake.options(tt.selection), nil)
 			srv.cfgMu.Lock()
 			srv.cfg.SearchByMeaningOff = true
-			srv.bootCfgSnapshot = configreload.SnapshotStartupConfig(srv.cfg)
+
 			srv.cfg.Embeddings = tt.model
 			require.NoError(t, srv.cfg.Save(cfgPath))
 			srv.cfgMu.Unlock()
 			assert.Equal(t, SearchByMeaningStatus{State: "off", DownloadBytes: tt.download}, getSearchByMeaningStatus(t, srv))
 
 			postSearchByMeaning(t, srv, searchByMeaningTestSize)
-			waitSearchByMeaningState(t, srv, "restart")
+			waitSearchByMeaningState(t, srv, "on")
 			assert.Equal(t, tt.installs, fake.installs.Load())
 			saved, err := config.Load(cfgPath)
 			require.NoError(t, err)
@@ -657,7 +609,11 @@ func TestSearchByMeaningShutdownWaitsForInstall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Channels made inside the bubble count as durably blocking.
 		fake := newFakeSearchByMeaning()
-		srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+		options := fake.options(SearchByMeaningSelection{})
+		options.Open = func(context.Context, *config.Config) (*semantic.Indexer, SearchByMeaningSelection, error) {
+			return nil, SearchByMeaningSelection{}, nil
+		}
+		srv, _ := setupSearchByMeaningServer(t, options, nil)
 		input := &TurnOnSearchByMeaningInput{}
 		input.Body.ShownBytes = searchByMeaningTestSize
 		_, err := srv.turnOnSearchByMeaning(t.Context(), input)
@@ -684,8 +640,6 @@ func TestSearchByMeaningShutdownWaitsForInstall(t *testing.T) {
 	})
 }
 
-// The encoder resolves the endpoint on every request, so repairing a missing
-// model on a running index needs no restart.
 func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
 	fake := newFakeSearchByMeaning()
 	close(fake.release)
@@ -700,6 +654,14 @@ func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
 	failMeaningSearch(t, index)
 	require.True(t, getSearchByMeaningStatus(t, srv).Repairable)
 
+	open := srv.searchByMeaning.options.Open
+	srv.searchByMeaning.options.Open = func(ctx context.Context, cfg *config.Config) (*semantic.Indexer, SearchByMeaningSelection, error) {
+		if !cfg.SearchByMeaningOff {
+			rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/issues?q=test&semantic=true", nil)
+			assert.NotContains(t, rr.Body.String(), "semanticSearchOff")
+		}
+		return open(ctx, cfg)
+	}
 	postSearchByMeaning(t, srv, searchByMeaningTestSize)
 	require.Eventually(t, func() bool { return fake.installs.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 	var state string
@@ -708,7 +670,6 @@ func TestSearchByMeaningRepairWithRunningIndexNeedsNoRestart(t *testing.T) {
 		return state != "downloading"
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, "on", state)
-	assert.False(t, settingsSearchByMeaningRestart(t, srv))
 }
 
 // With no config path, explain why the selection cannot be saved.
@@ -721,25 +682,150 @@ func TestSearchByMeaningNoConfigPathDoesNotBlameHub(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "Forge started without a config file")
 }
 
-func TestSearchByMeaningBlockedRestart(t *testing.T) {
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
+func TestSearchByMeaningLive(t *testing.T) {
 	fake := newFakeSearchByMeaning()
-	srv, path := setupSearchByMeaningServer(t, fake.options(selectedShared), nil)
-	restarted := make(chan struct{})
-	srv.options.Restart = func() { close(restarted) }
-	srv.cfg.Port = listener.Addr().(*net.TCPAddr).Port
-	require.NoError(t, srv.cfg.Save(path))
-	deleteSearchByMeaning(t, srv, http.StatusOK)
-	require.Eventually(t, func() bool {
-		status := getSearchByMeaningStatus(t, srv)
-		return status.State == "restart" && strings.Contains(status.Error, "Cannot listen")
-	}, 5*time.Second, 10*time.Millisecond)
-	// Keep the server alive past the two-second restart delay.
-	select {
-	case <-restarted:
-		assert.Fail(t, "unexpected restart")
-	case <-time.After(3 * time.Second):
+	close(fake.release)
+	srv, path, endpoint := setupSearchByMeaningEndpoint(t, fake.options(SearchByMeaningSelection{}), nil)
+	serverfake.SeedPR(t, srv.db, "acme", "widget", 42)
+	var restarts atomic.Int32
+	srv.options.Restart = func() { restarts.Add(1) }
+	session := connectForgeMCP(t, srv)
+	search := func(meaning bool) string {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kenn_forge_search_items", Arguments: map[string]any{"query": "test", "semantic": meaning}})
+		require.NoError(t, err)
+		require.False(t, result.IsError, result.Content)
+		return result.Content[0].(*mcp.TextContent).Text
 	}
+	turnOn := func() {
+		postSearchByMeaning(t, srv, 0)
+		waitSearchByMeaningState(t, srv, "on")
+		require.Eventually(t, func() bool {
+			result := search(true)
+			return strings.Contains(result, "Test PR #42") && !strings.Contains(result, "keyword_results")
+		}, 5*time.Second, 20*time.Millisecond)
+	}
+	turnOn()
+	assert.False(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
+	endpoint.ResetInputs()
+	deleteSearchByMeaning(t, srv, http.StatusOK)
+	rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	assert.Contains(t, rr.Body.String(), "semanticSearchOff")
+	assert.False(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
+	assert.Contains(t, search(false), "Test PR #42")
+	assert.Contains(t, search(true), "keyword_results")
+	turnOn()
+	assert.Zero(t, restarts.Load())
+	assert.NotContains(t, strings.Join(endpoint.Inputs(), " "), "Test PR #42")
+	assert.False(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	cfg.Embeddings.Model = "different-model"
+	require.NoError(t, cfg.Save(path))
+	assert.True(t, srv.configreload.ApplyConfigChange(t.Context()).RestartRequired)
+}
+
+func TestSearchByMeaningTurnOffDuringEmbedding(t *testing.T) {
+	for _, query := range []bool{false, true} {
+		t.Run(map[bool]string{false: "document", true: "query"}[query], func(t *testing.T) {
+			endpoint := embedfake.New(t, "test")
+			recipe := endpoint.Embedder("test-model")
+			started, release, canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var block atomic.Bool
+			encoder, err := semantic.NewEncoder(recipe, func(ctx context.Context) (string, bool, error) {
+				if block.CompareAndSwap(true, false) {
+					close(started)
+					select {
+					case <-ctx.Done():
+						close(canceled)
+						return "", false, ctx.Err()
+					case <-release:
+					}
+				}
+				return recipe.BaseURL, false, nil
+			})
+			require.NoError(t, err)
+			database := dbtest.Open(t)
+			serverfake.SeedPR(t, database, "acme", "widget", 42)
+			index, err := semantic.Open(t.Context(), filepath.Join(t.TempDir(), semantic.SidecarFile), encoder, database, time.Hour)
+			require.NoError(t, err)
+			if query {
+				require.NoError(t, index.Refresh(t.Context()))
+			}
+			block.Store(true)
+			srv, _ := setupSearchByMeaningServer(t, newFakeSearchByMeaning().options(selectedLocal), index)
+			response := make(chan string, 1)
+			if query {
+				serverfake.SeedPR(t, srv.db, "acme", "widget", 42)
+				go func() {
+					rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls?q=test&semantic=true", nil)
+					response <- rr.Body.String()
+				}()
+			}
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "embedding did not start")
+			}
+			done := make(chan error, 1)
+			go func() { _, err := srv.turnOffSearchByMeaning(t.Context(), nil); done <- err }()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				close(release)
+				require.FailNow(t, "Turn off waited for embedding")
+			}
+			if query {
+				close(release)
+				assert.Contains(t, <-response, "Search by meaning failed")
+			} else {
+				select {
+				case <-canceled:
+				default:
+					assert.Fail(t, "indexing was not canceled")
+				}
+				assert.Empty(t, endpoint.Inputs())
+			}
+		})
+	}
+}
+
+func TestSearchByMeaningFailedOpen(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	close(fake.release)
+	srv, _ := setupSearchByMeaningServer(t, fake.options(SearchByMeaningSelection{}), nil)
+	open := srv.searchByMeaning.options.Open
+	var fail atomic.Bool
+	fail.Store(true)
+	srv.searchByMeaning.options.Open = func(ctx context.Context, cfg *config.Config) (*semantic.Indexer, SearchByMeaningSelection, error) {
+		if !cfg.SearchByMeaningOff && fail.CompareAndSwap(true, false) {
+			return nil, selectedLocal, errors.New("cannot open index")
+		}
+		return open(ctx, cfg)
+	}
+	postSearchByMeaning(t, srv, 0)
+	status := waitSearchByMeaningState(t, srv, "unavailable")
+	assert.Contains(t, status.Error, "couldn't start")
+	for _, route := range []string{"issues", "pulls"} {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/"+route+"?q=test&semantic=true", nil)
+		require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+		assert.Contains(t, rr.Body.String(), "semanticSearchUnavailable")
+	}
+	deleteSearchByMeaning(t, srv, http.StatusOK)
+	postSearchByMeaning(t, srv, 0)
+	waitSearchByMeaningState(t, srv, "on")
+}
+
+func TestSearchByMeaningFailedCheckDoesNotInstall(t *testing.T) {
+	fake := newFakeSearchByMeaning()
+	options := fake.options(SearchByMeaningSelection{})
+	options.Select = func(*config.Config) (SearchByMeaningSelection, error) {
+		return SearchByMeaningSelection{}, errors.New("cannot read shared server")
+	}
+	srv, _ := setupSearchByMeaningServer(t, options, nil)
+	require.Equal(t, "off", getSearchByMeaningStatus(t, srv).State)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/settings/search-by-meaning", map[string]int64{"shown_bytes": 0})
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Zero(t, fake.installs.Load())
 }

@@ -276,6 +276,20 @@ describe("router basic routes", () => {
     });
   });
 
+  it.each(["pulls", "issues"])("resolves the Bitbucket Cloud host on %s and focus routes", (page) => {
+    const path = `/${page}/bitbucket/acme/widgets/42`;
+    navigate(path);
+    expect(getRoute()).toMatchObject({ page, selected: { platformHost: "bitbucket.org" } });
+
+    navigate(`/focus${path}`);
+    expect(getRoute()).toMatchObject({ page: "focus", platformHost: "bitbucket.org" });
+  });
+
+  it("resolves the Bitbucket Cloud host in the repository browser", () => {
+    navigate("/repo/browser?provider=bitbucket&repo_path=acme%2Fwidgets");
+    expect(getRoute()).toMatchObject({ page: "repo-browser", platformHost: "bitbucket.org" });
+  });
+
   it("uses public Forgejo and Gitea hosts for provider pull routes", () => {
     navigate("/pulls/forgejo/forgejo/forgejo/12/files");
     expect(getRoute()).toEqual({

@@ -538,7 +538,10 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     return paging.isLoadingMore();
   }
 
-  function loadIssuesEffect(params: IssuesParams | undefined = activeListParams, options?: { submitted?: boolean }) {
+  function loadIssuesEffect(
+    params: IssuesParams | undefined = activeListParams,
+    options?: { submitted?: boolean; fresh?: boolean },
+  ) {
     const query = listQuery(params);
     const reportEmpty = options?.submitted ? emptySearch.submission(query.q) : undefined;
     const read = executeGeneratedApiRequest("GET /issues", (client, signal) =>
@@ -553,7 +556,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       Effect.andThen(
         Effect.gen(function* () {
           const workflow = yield* IssuesWorkflow;
-          return yield* workflow.list(JSON.stringify(query), read);
+          return yield* workflow.list(JSON.stringify(query), read, options?.fresh ? { fresh: true } : undefined);
         }),
       ),
       Effect.tap((result) =>
@@ -593,7 +596,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
     });
   }
 
-  function loadIssues(params?: IssuesParams, options?: { submitted?: boolean }): void {
+  function loadIssues(params?: IssuesParams, options?: { submitted?: boolean; fresh?: boolean }): void {
     activeListParams = params;
     runtime.runCommand(loadIssuesEffect(params, options), {
       operation: "load issues",
@@ -2103,7 +2106,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       mutationSettled = true;
       yield* Effect.all(
         [
-          loadIssuesEffect(),
+          loadIssuesEffect(undefined, { fresh: true }),
           isIssueDetailShowingRef(detailRef)
             ? refreshIssueDetailProgram(detailRef, issueSyncGeneration).pipe(Effect.catch(() => Effect.succeed(false)))
             : Effect.void,
@@ -2198,7 +2201,7 @@ export function createIssuesStore(opts: IssuesStoreOptions) {
       // skip its loading cleanup, so its exit is re-raised afterwards.
       const [, detailExit] = yield* Effect.all(
         [
-          loadIssuesEffect(),
+          loadIssuesEffect(undefined, { fresh: true }),
           Effect.exit(isIssueDetailShowingRef(ref) ? refreshIssueDetailProgram(ref, issueSyncGeneration) : Effect.void),
         ],
         { concurrency: "unbounded" },

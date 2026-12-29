@@ -1048,7 +1048,7 @@ func TestGraphQLFetcherFetchRepoIssuesLogsFetchProgressForPaginatedIssueSet(t *t
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"repository": map[string]any{"issues": map[string]any{
 				"totalCount": 2,
 				"nodes":      testGQLIssueNodes(calls),
@@ -1057,7 +1057,7 @@ func TestGraphQLFetcherFetchRepoIssuesLogsFetchProgressForPaginatedIssueSet(t *t
 					"endCursor":   fmt.Sprintf("cursor-%d", calls),
 				},
 			}}},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -1091,7 +1091,7 @@ func TestGraphQLFetcherFetchRepoPRsLogsFetchProgressForPaginatedPullRequestSet(t
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"repository": map[string]any{"pullRequests": map[string]any{
 				"totalCount": 2,
 				"nodes":      testGQLPRNodes(calls),
@@ -1100,7 +1100,7 @@ func TestGraphQLFetcherFetchRepoPRsLogsFetchProgressForPaginatedPullRequestSet(t
 					"endCursor":   fmt.Sprintf("cursor-%d", calls),
 				},
 			}}},
-		})
+		}))
 	}))
 	defer srv.Close()
 

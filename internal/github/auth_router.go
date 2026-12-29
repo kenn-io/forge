@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v93/github"
 	"go.kenn.io/forge/internal/tokenauth"
@@ -1328,12 +1329,12 @@ func (c *RoutedClient) ListPullRequestsPage(ctx context.Context, owner, repo, st
 	return client.ListPullRequestsPage(ctx, owner, repo, state, page)
 }
 
-func (c *RoutedClient) ListIssuesPage(ctx context.Context, owner, repo, state string, page int) ([]*gh.Issue, bool, error) {
+func (c *RoutedClient) ListIssuesPage(ctx context.Context, owner, repo, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
 	client, err := c.routeForRepoContext(ctx, owner, repo)
 	if err != nil {
 		return nil, false, err
 	}
-	return client.ListIssuesPage(ctx, owner, repo, state, page)
+	return client.ListIssuesPage(ctx, owner, repo, state, page, since)
 }
 
 func (c *RoutedClient) InvalidateListETagsForRepo(owner, repo string, endpoints ...string) {

@@ -265,7 +265,14 @@ func (a *acpAttachment) Snapshot() ([]byte, error) {
 // chat parked with Reloading set, and the daemon starts it again.
 func (a *acpAttachment) reload(command ACPCommand) error {
 	// The exit can be seen before the reply, so the request is marked first.
-	a.setReloading(true)
+	// Only the request that set the mark may clear it.
+	a.mu.Lock()
+	overlapping := a.reloading
+	a.reloading = true
+	a.mu.Unlock()
+	if overlapping {
+		return errors.New("the agent is already reloading")
+	}
 	err := a.send(command)
 	if err != nil {
 		a.setReloading(false)

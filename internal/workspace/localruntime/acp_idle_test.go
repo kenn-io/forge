@@ -291,3 +291,22 @@ func TestDormantACPReloadNeedsALoadableSession(t *testing.T) {
 	require.NoError(t, chat.Command(ACPCommand{Type: "reload"}))
 	assert.Equal(t, 1, starts)
 }
+
+// A second browser's reload is refused without cancelling the restart the
+// first one was promised.
+func TestACPReloadRefusesAnOverlappingReload(t *testing.T) {
+	t.Parallel()
+	manager, info, _, _ := idleACPChat(t)
+	chat, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
+	attachment := chat.(observedACP).ACPChat.(*acpAttachment)
+	attachment.setReloading(true)
+	// The owner refuses this one, as it does once the first reload parked it.
+	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "permission", ID: "asks"}))
+	require.Eventually(t, func() bool { return len(publishedACPState(t, chat).Permissions) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	require.Error(t, chat.Command(ACPCommand{Type: "reload"}))
+	assert.True(t, attachment.Reloading())
+}

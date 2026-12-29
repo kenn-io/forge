@@ -38,6 +38,7 @@ type QueueItem struct {
 	IsOpen              bool
 	LargeRepo           bool
 	dailyDue            bool
+	nodeID              string
 }
 
 // WorstCaseCost returns the maximum wire attempts this item's

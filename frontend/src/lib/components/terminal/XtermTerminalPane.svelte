@@ -8,7 +8,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getHostThemeVersion, isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
   import { terminalAppearance } from "./terminal-appearance.js";
-  import { getHighContrast } from "@kenn-io/kit-ui";
+  import { getHighContrast, isComposingKey } from "@kenn-io/kit-ui";
   import { Terminal } from "@xterm/xterm";
   import type { ILinkHandler } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -444,7 +444,7 @@
   });
 
   function handleTerminalKeyDown(event: KeyboardEvent): void {
-    if (disposed || disabled || event.isComposing || !event.isTrusted) return;
+    if (disposed || disabled || isComposingKey(event) || !event.isTrusted) return;
     claimTerminalResize();
     clipboardWriter?.authorizeKeyboardGesture();
   }

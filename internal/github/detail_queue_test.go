@@ -207,6 +207,7 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 		{"failed query", 3, []int{3, 3}, []int{1, 2, 3}},
 		{"concurrent write", 3, []int{3}, []int{2}},
 		{"truncated", 2, []int{2}, nil},
+		{"missing first", 2, []int{2}, nil},
 		{"no fetcher", 2, nil, []int{1, 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -279,11 +280,21 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 				}
 				ids := request.Variables.IDs
 				if len(ids) == 0 {
-					assert.NotEqual(t, "comments", tc.name, "unexpected comment visibility query")
+					assert.NotEmpty(t, tc.singles, "unexpected comment visibility query")
 					_, _ = w.Write([]byte(`{"data":{"repository":{"issue":{"comments":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}`))
 					return
 				}
 				batches = append(batches, len(ids))
+				if tc.name == "comments" && len(batches) == 1 {
+					// The next batch should accept a write made while this one was in flight.
+					row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs["repo"], 11)
+					if !assert.NoError(t, err) || !assert.NotNil(t, row) {
+						return
+					}
+					row.Title = "Changed before the second batch"
+					_, err = d.UpsertIssue(ctx, row)
+					assert.NoError(t, err)
+				}
 				if tc.name == "failed query" {
 					_, _ = w.Write([]byte(`{"errors":[{"message":"query failed"}]}`))
 					return
@@ -295,6 +306,10 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 					assert.Equal(t, name, repo)
 					n, err := strconv.Atoi(num)
 					assert.NoError(t, err)
+					if n == 1 && tc.name == "missing first" {
+						nodes = append(nodes, nil)
+						continue
+					}
 					node := bulkRefreshTestNode(n, now, true)
 					node["repository"] = map[string]any{"databaseId": testRepoID("owner", repo)}
 					node["id"], node["title"] = id, repo
@@ -331,7 +346,7 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 			}
 			bucket, err := s.bucketKeyForRepo(repos[0], false)
 			require.NoError(t, err)
-			if tc.name == "truncated" {
+			if tc.name == "truncated" || tc.name == "missing first" {
 				budget.now = func() time.Time { return budget.windowStart }
 				for budget.CanSpendPaced(2) {
 					budget.Spend(1)
@@ -353,7 +368,7 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 					require.NoError(t, err)
 					require.NotNil(t, row)
 					require.NotNil(t, row.DetailFetchedAt)
-					if n == 2 && tc.name == "truncated" {
+					if n == 2 && tc.name == "truncated" || n == 1 && tc.name == "missing first" {
 						assert.True(t, row.DetailFetchedAt.Before(now))
 						assert.Equal(t, "Stored", row.Title)
 						continue

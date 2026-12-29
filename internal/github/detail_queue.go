@@ -296,6 +296,10 @@ func (s *Syncer) drainDetailQueue(
 			}
 			if batched[target.key] {
 				providerCalls = 1
+			} else if !budget.CanSpendPaced(1) {
+				probe.abandon()
+				exhausted[bucket] = true
+				continue
 			} else {
 				providerCalls, err = s.fetchIssueDetail(itemCtx, repo, repoID, qi.Number)
 			}
@@ -363,9 +367,13 @@ func (s *Syncer) readDailyIssueBatch(
 		if err != nil || removed {
 			continue
 		}
+		issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, repoID, qi.Number)
+		if err != nil || issue == nil {
+			continue
+		}
 		ids = append(ids, qi.nodeID)
 		qi.nodeID = "" // Don't batch this issue again if the query fails.
-		revisions[qi.Number] = qi.snapshotRevision
+		revisions[qi.Number] = issue.SnapshotRevision
 		targets[qi.Number] = detailFreshnessTarget(*qi)
 		if len(ids) == topLevelPageSize {
 			break
@@ -376,7 +384,7 @@ func (s *Syncer) readDailyIssueBatch(
 	}
 
 	started := time.Now()
-	result, err := fetcher.FetchRepoIssuesByID(ctx, repo.Owner, repo.Name, repo.Key, ids)
+	result, err := fetcher.fetchRepoIssues(ctx, repo.Owner, repo.Name, repo.Key, ids, dailyIssuesByID)
 	if err != nil {
 		logSyncFailure(ctx, slog.LevelWarn, "detail drain: fetch daily issues failed", err, "repo", repo.Owner+"/"+repo.Name)
 		return
@@ -513,19 +521,18 @@ func (s *Syncer) buildDetailQueueItems(
 	for _, issue := range issues {
 		repo := reposByID[issue.RepoID]
 		items = append(items, QueueItem{
-			Type:             QueueItemIssue,
-			Platform:         platform.Kind(repo.Platform),
-			RepoOwner:        repo.Owner,
-			RepoName:         repo.Name,
-			Number:           issue.Number,
-			nodeID:           issue.PlatformExternalID,
-			snapshotRevision: issue.SnapshotRevision,
-			PlatformHost:     repo.PlatformHost,
-			UpdatedAt:        issue.UpdatedAt,
-			DetailFetchedAt:  issue.DetailFetchedAt,
-			Starred:          issue.Starred,
-			IsOpen:           true,
-			LargeRepo:        issueCountsByRepoID[issue.RepoID] >= largeRepoBulkGraphQLThreshold,
+			Type:            QueueItemIssue,
+			Platform:        platform.Kind(repo.Platform),
+			RepoOwner:       repo.Owner,
+			RepoName:        repo.Name,
+			Number:          issue.Number,
+			nodeID:          issue.PlatformExternalID,
+			PlatformHost:    repo.PlatformHost,
+			UpdatedAt:       issue.UpdatedAt,
+			DetailFetchedAt: issue.DetailFetchedAt,
+			Starred:         issue.Starred,
+			IsOpen:          true,
+			LargeRepo:       issueCountsByRepoID[issue.RepoID] >= largeRepoBulkGraphQLThreshold,
 		})
 	}
 

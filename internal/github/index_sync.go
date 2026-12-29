@@ -58,19 +58,26 @@ func (s *Syncer) indexSyncRepo(
 	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
 }
 
+func (s *Syncer) canReadAddedRepo(repo RepoRef) (bool, error) {
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+		return false, err
+	}
+	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
+		backoff, _ := tracker.ShouldBackoff()
+		return !backoff, nil
+	}
+	return true, nil
+}
+
 // readAddedRepo indexes a repository added during a sync without downloading it.
 // Mark pulls for a retry before an overlapping follow-up can reuse the list ETag,
 // and again on return because a successful index clears the mark. Diffs need the clone.
 func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
-	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+	if ok, err := s.canReadAddedRepo(repo); !ok {
 		return err
 	}
-	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
-		if backoff, _ := tracker.ShouldBackoff(); backoff {
-			return nil
-		}
-	}
+	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
 	ctx = WithSyncSpendKind(WithSyncBudget(withBackgroundResponseTimeout(ctx)), SyncSpendDiscovery)
 	repo, repoID, resolved, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil || repo.Archived {
@@ -78,6 +85,10 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	}
 	if err := s.refreshRepoSettings(ctx, repo, repoID, resolved); err != nil {
 		return err
+	}
+	if s.needsInitialClone(ctx, repo) {
+		// The follow-up clears this after downloading the repository.
+		s.firstReads.Store(repoID, struct{}{})
 	}
 	s.markRepoFailed(repo, failMR)
 	defer s.markRepoFailed(repo, failMR)
@@ -245,7 +256,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 							"err", storedErr,
 						)
 					}
-					ids, unread, full := bulkPRRefreshTargets(openMRs, stored, forceMR || storedErr != nil, s.nowUTC())
+					ids, unread, full := bulkPRRefreshTargets(openMRs, stored, forceMR || onList != nil || storedErr != nil, s.nowUTC())
 					var listedOpen map[int]bool
 					if !full {
 						listedOpen = make(map[int]bool, len(openMRs))

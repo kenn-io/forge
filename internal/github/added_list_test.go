@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/platform"
 )
 
 // No download finishes before the assertions, and project-1 is already cloned.
@@ -42,6 +44,9 @@ func TestAddedReposAreAllListedWhileNothingDownloads(t *testing.T) {
 	}
 	require.Eventually(func() bool { return len(f.mergeBases(t)) == 7 }, 10*time.Second, 5*time.Millisecond)
 	assert.Equal(make([]string, 7), f.mergeBases(t))
+	watched := f.syncer.watchedMRsForFastSync(t.Context(), time.Now())
+	require.Len(watched, 1, "only the repository with an existing clone can refresh individually")
+	assert.Equal(repos[1].Name, watched[0].Name)
 	release()
 	f.syncer.wg.Wait()
 	for _, base := range f.mergeBases(t) {
@@ -69,6 +74,12 @@ func TestAddedRepoHonorsReserve(t *testing.T) {
 }
 
 func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
+	t.Run("new", func(t *testing.T) { checkAddedIssues(t, false) })
+	t.Run("issues re-enabled", func(t *testing.T) { checkAddedIssues(t, true) })
+}
+
+func checkAddedIssues(t *testing.T, readded bool) {
+	t.Helper()
 	require := require.New(t)
 	repos := []RepoRef{
 		{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
@@ -78,6 +89,13 @@ func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 	d := openTestDB(t)
 	syncer := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos[:1], time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
+	if readded {
+		syncer.SetRepos(repos[1:])
+		client.listOpenIssuesErr = platform.RepositoryFeatureDisabled(platform.KindGitHub, "github.com", platform.RepositoryFeatureIssues, errors.New("issues disabled"))
+		syncer.RunOnce(t.Context())
+		syncer.SetRepos(repos[:1])
+		client.listOpenIssuesErr = nil
+	}
 	started, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
@@ -116,7 +134,7 @@ func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
-	for _, mode := range []string{"early read finished", "still listing issues", "overlapping pull lists"} {
+	for _, mode := range []string{"early read finished", "still listing issues", "overlapping pull lists", "restart before download"} {
 		t.Run(mode, func(t *testing.T) { checkAddedMergeBases(t, mode) })
 	}
 }
@@ -208,10 +226,24 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 			require.Empty(row.MergeBaseSHA)
 		}
 	}
-	release()
-	require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
-	resume()
-	syncer.wg.Wait()
+	if mode == "restart before download" {
+		go func() {
+			<-syncer.stopCh
+			release()
+		}()
+		syncer.Stop()
+		restarted := NewSyncer(map[string]Client{"github.com": &mockClient{
+			getRepositoryFn: existing.getRepositoryFn, openPRs: prs, listOpenIssuesErr: notModifiedErr(),
+		}}, f.DB, clones, repos[1:], time.Minute, nil, testBudget(1000))
+		t.Cleanup(restarted.Stop)
+		restarted.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
+		restarted.RunOnce(t.Context())
+	} else {
+		release()
+		require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+		resume()
+		syncer.wg.Wait()
+	}
 	rows, err = f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})
 	require.NoError(err)
 	require.Len(rows, 2)

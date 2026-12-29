@@ -792,9 +792,6 @@ func (p *Provider) LatestGitHubIssueUpdate(ctx context.Context, ref platform.Rep
 	if err != nil {
 		return time.Time{}, p.issueListError(err)
 	}
-	if err := p.validateOpenIssuesContract(ref, rows); err != nil {
-		return time.Time{}, err
-	}
 	if len(rows) == 0 {
 		return time.Time{}, nil
 	}

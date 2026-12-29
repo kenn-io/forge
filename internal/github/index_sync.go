@@ -580,11 +580,11 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 			}
 			pollIssueComments = list.listedOpen != nil
 			advanced := !list.newest.IsZero() && !list.newest.Equal(list.since)
-			if (failedScope|disabledScope)&failIssues == 0 && (list.fullRead != nil || advanced) {
+			if advanced && (failedScope|disabledScope)&failIssues == 0 {
 				if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, list.newest, list.fullRead); err != nil {
 					failedScope |= failIssues
 					partialCause = retainSyncFailureCause(partialCause, err)
-				} else if advanced && !list.since.IsZero() {
+				} else if !list.since.IsZero() {
 					gitHubClient.InvalidateListETagsForRepo(repo.Owner, repo.Name, "issues")
 				}
 			}

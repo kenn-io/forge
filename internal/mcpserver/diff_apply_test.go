@@ -35,6 +35,8 @@ func (b cloneDiffBackend) GetPullDiff(
 	return mcpserver.Diff{Files: mcpapi.McpDiffFiles(result.Files, true)}, nil
 }
 
+func (cloneDiffBackend) WorkspacesDisabled() bool { return false }
+
 func (cloneDiffBackend) KataTargetsAvailable() bool { return false }
 
 type emittedDiff struct {

@@ -37,6 +37,15 @@ func TestAirplaneModeRoundTrip(t *testing.T) {
 	assert.True(t, saved.AirplaneMode)
 }
 
+func TestWorkspacePolicyRoundTrip(t *testing.T) {
+	cfg, saved := roundTripConfigString(t, "[workspaces]\nenabled = false\n")
+	assert.True(t, cfg.Workspaces.Disabled())
+	assert.True(t, saved.Workspaces.Disabled())
+	cfg, err := Load(writeConfig(t, ""))
+	require.NoError(t, err)
+	assert.False(t, cfg.Workspaces.Disabled())
+}
+
 func TestWorkspaceListAgentStatus(t *testing.T) {
 	assert := assert.New(t)
 	cfg, saved := roundTripConfigString(t, "[workspaces]\nshow_agent_status_in_lists = true\n")

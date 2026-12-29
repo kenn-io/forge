@@ -796,7 +796,7 @@ func (s *Handlers) ListActivityService(
 		keepLocalWorkspaceRows(&response, workspaceAttributes)
 		return response, nil
 	}
-	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest || (*s.FleetAPI) == nil {
+	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest || (*s.FleetAPI) == nil || (*s.WorkspaceAPI) == nil {
 		output, err := s.listActivityRouteCore(ctx, input)
 		if err != nil {
 			return itemapi.ActivityResponse{}, err

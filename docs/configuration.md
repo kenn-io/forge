@@ -898,6 +898,27 @@ These choices apply only to chats started by the quick action and never change
 your remembered choices. If the agent no longer offers a configured choice, the
 chat starts without it and lets you know.
 
+## Disable workspaces
+
+Workspaces are enabled by default. To disable them on this Forge, set
+`enabled = false` in the existing `[workspaces]` section of `config.toml`, or
+add the section if it is missing. Restart Forge for the change to take effect.
+
+```toml
+[workspaces]
+enabled = false
+```
+
+Forge hides workspace actions and settings, stops offering workspace and
+agent tools over MCP, and cannot launch or reconnect to agents or terminals
+locally or through a fleet host or devbox. The [app mode](#app-modes)
+preference only controls visibility and cannot override this setting.
+
+Existing worktrees, agent definitions, and quick actions are preserved.
+Detached sessions can keep running outside Forge. Stop those separately if
+needed. To restore workspace access, remove the setting or set it to
+`true` in the file and restart Forge.
+
 ## Where new workspaces run
 
 `workspaces.default_execution_target` names the machine where workspaces

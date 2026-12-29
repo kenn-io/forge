@@ -1038,7 +1038,7 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 	}
 
 	var devboxConnections *devbox.Connections
-	if !cfg.ExecutionWorker.Enabled && cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
+	if !cfg.Workspaces.Disabled() && !cfg.ExecutionWorker.Enabled && cfg.Fleet.RoleOrDefault() != config.FleetRoleSpoke {
 		devboxConnections, err = devbox.OpenConnections(cfg.DataDir)
 		if err != nil {
 			return err

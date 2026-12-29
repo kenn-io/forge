@@ -10,6 +10,8 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func (b mcpBackend) WorkspacesDisabled() bool { return b.server.bootCfgSnapshot.WorkspacesDisabled }
+
 func (b mcpBackend) KataTargetsAvailable() bool {
 	return b.server.workspaceAPI != nil && b.server.workspaceAPI.KataTargetsAvailable()
 }

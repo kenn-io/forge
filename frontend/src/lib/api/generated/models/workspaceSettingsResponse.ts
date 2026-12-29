@@ -11,6 +11,7 @@ export interface WorkspaceSettingsResponse {
   default_execution_target?: string;
   default_sidebar_view: WorkspaceSettingsResponseDefaultSidebarView;
   detail_session_placement: WorkspaceSettingsResponseDetailSessionPlacement;
+  enabled?: boolean;
   idle_runtime_stop_hours: number;
   issue_branch_style: WorkspaceSettingsResponseIssueBranchStyle;
   show_agent_status_in_lists: boolean;

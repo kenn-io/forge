@@ -758,7 +758,7 @@ export const defaultActions: Action[] = [
     scope: "global",
     binding: null,
     priority: 0,
-    when: always,
+    when: () => !stores().settings.workspacesDisabled,
     handler: () => openNewWorkspaceDialog(),
     preview: () => ({
       title: "New workspace",
@@ -780,7 +780,7 @@ export const defaultActions: Action[] = [
     scope: "global",
     binding: null,
     priority: 0,
-    when: always,
+    when: () => !stores().settings.workspacesDisabled,
     handler: () => navigate("/workspaces"),
   },
   {

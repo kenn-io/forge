@@ -7,6 +7,7 @@
   import { fleetBrowserLoginFailureMessage, resolveFleetHostDestination } from "../../api/fleet-browser-login.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
+  import { getStores } from "../../context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { isPlainPrimaryClick } from "../../stores/router.svelte.js";
   import { currentInAppPath, navigateToURL } from "../../utils/pageNavigation.js";
@@ -18,6 +19,8 @@
 
   let { compact = false, fallbackLabel = "" }: Props = $props();
   const runtime = getAppRuntime();
+  const settings = getStores()?.settings;
+  const snapshotAvailable = $derived(settings?.isSettingsLoaded?.() !== false && !settings?.workspacesDisabled);
   let hosts = $state.raw<HostSummary[]>([]);
   let loadExecution: AppExecution<void, never> | undefined;
   let refreshing = false;
@@ -62,7 +65,7 @@
   }
 
   function refresh(): void {
-    if (refreshing) return;
+    if (refreshing || !snapshotAvailable) return;
     refreshing = true;
     loadExecution = runtime.runCommand(
       loadSnapshotHosts().pipe(
@@ -133,6 +136,7 @@
   }
 
   $effect(() => {
+    if (!snapshotAvailable) return;
     untrack(refresh);
     return () => {
       loadExecution?.interrupt();

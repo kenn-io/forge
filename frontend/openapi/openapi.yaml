@@ -14418,6 +14418,8 @@ components:
             - top
             - tab
           type: string
+        enabled:
+          type: boolean
         idle_runtime_stop_hours:
           format: int64
           type: integer

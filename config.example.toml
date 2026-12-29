@@ -33,6 +33,11 @@ port = 8091
 # Set to "bare" to keep the legacy kenn-forge/issue-<n> form.
 # issue_workspace_branch_style = "slug"
 
+# Disable workspaces, agent launches, and terminals on this Forge.
+# Enabled by default. Changes require a restart.
+# [workspaces]
+# enabled = false
+
 [terminal]
 
 [activity]

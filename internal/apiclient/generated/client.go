@@ -77542,6 +77542,7 @@ type WorkspaceSettingsResponse struct {
 	DefaultExecutionTarget *string                                         `json:"default_execution_target,omitempty"`
 	DefaultSidebarView     WorkspaceSettingsResponseDefaultSidebarView     `json:"default_sidebar_view"`
 	DetailSessionPlacement WorkspaceSettingsResponseDetailSessionPlacement `json:"detail_session_placement"`
+	Enabled                *bool                                           `json:"enabled,omitempty"`
 	IdleRuntimeStopHours   int64                                           `json:"idle_runtime_stop_hours"`
 	IssueBranchStyle       WorkspaceSettingsResponseIssueBranchStyle       `json:"issue_branch_style"`
 	ShowAgentStatusInLists bool                                            `json:"show_agent_status_in_lists"`

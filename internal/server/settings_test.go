@@ -1850,3 +1850,82 @@ func TestOverlapsOwnedListener(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspacesDisabled(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	srv, _, path, _ := setupTestServerWithConfigContentAndOptions(t, serverfake.DefaultTestConfigContent+`
+[workspaces]
+enabled = false
+[[agents]]
+key = "sample"
+label = "Example"
+command = ["example-agent"]
+[[quick_actions]]
+label = "Review"
+agent = "sample"
+prompt = "Review this change"
+`, &serverfake.MockGH{}, ServerOptions{WorktreeDir: t.TempDir()})
+	require.Nil(t, srv.runtime)
+	require.Nil(t, srv.workspaces)
+	for _, route := range []string{
+		"/api/v1/workspaces", "/api/v1/runtime/sessions", "/api/v1/kata/workspaces",
+		"/api/v1/repo/github/acme/widget/workspaces", "/api/v1/issues/github/acme/widget/1/workspace",
+		"/api/v1/fleet/hosts/remote/workspaces", "/api/v1/devboxes/remote/workspaces",
+		"/api/v1/settings/agents/test-acp", "/api/v1/settings/agents/acp-options",
+	} {
+		rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]any{})
+		assert.Equal(t, http.StatusNotFound, rr.Code, "%s: %s", route, rr.Body.String())
+	}
+	for _, route := range []string{"/api/v1/workspaces", "/ws/v1/workspaces/example/terminal", "/api/t3code/"} {
+		rr := testutil.DoJSON(t, srv, http.MethodGet, route, nil)
+		assert.Equal(t, http.StatusNotFound, rr.Code, "%s: %s", route, rr.Body.String())
+	}
+	for _, route := range []string{"/api/v1/pulls/github/acme/widget/1/merge", "/api/v1/pulls/github/acme/widget/1/merge/deferred"} {
+		rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]any{
+			"method": "squash", "commit_title": "", "commit_message": "", "delete_workspace_id": "example",
+		})
+		assert.Equal(t, http.StatusForbidden, rr.Code, "%s: %s", route, rr.Body.String())
+	}
+	enable := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{
+		"workspaces": map[string]any{"enabled": true},
+	})
+	assert.Equal(t, http.StatusUnprocessableEntity, enable.Code, enable.Body.String())
+	for key, value := range map[string]any{
+		"agents": []any{}, "quick_actions": []any{}, "acp": map[string]any{"font_size": 15},
+		"workspaces": map[string]any{"adopt_external_agents": true}, "terminal": srv.cfg.Terminal,
+	} {
+		rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", map[string]any{key: value, "airplane_mode": true})
+		assert.Equal(t, http.StatusForbidden, rr.Code, "%s: %s", key, rr.Body.String())
+	}
+	modes := config.DefaultModeVisibility()
+	modes.Actions = new(true)
+	rr := testutil.DoJSON(t, srv, http.MethodPut, "/api/v1/settings", spokeapi.UpdateSettingsRequest{Modes: &modes})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var settings spokeapi.SettingsResponse
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&settings))
+	assert.False(t, settings.AirplaneMode)
+	assert.True(t, *settings.Modes.Actions)
+	assert.False(t, *settings.Modes.Workspaces)
+	assert.True(t, settings.Workspaces.Disabled())
+	assert.Empty(t, settings.Agents)
+	assert.Empty(t, settings.QuickActions)
+	assert.Empty(t, settings.LaunchTargets)
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	require.True(t, cfg.Workspaces.Disabled())
+	require.Len(t, cfg.Agents, 1)
+	assert.Equal(t, []string{"example-agent"}, cfg.Agents[0].Command)
+	require.Len(t, cfg.QuickActions, 1)
+	assert.Equal(t, "Review this change", cfg.QuickActions[0].Prompt)
+
+	cfg.Workspaces.Enabled = new(true)
+	require.NoError(t, cfg.Save(path))
+	change := srv.configreload.ApplyConfigChange(t.Context())
+	require.True(t, change.Valid)
+	require.True(t, change.RestartRequired)
+	rr = testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/settings/local", nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var pending spokeapi.SettingsResponse
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&pending))
+	assert.True(t, pending.Workspaces.Disabled())
+}

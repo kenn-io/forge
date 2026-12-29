@@ -24,6 +24,9 @@ func (s *Server) registerProviderStateHandoffAPI(api huma.API) {
 		Summary:     "Import one review draft while preparing a Forge spoke",
 		Tags:        []string{"Fleet"},
 	}, s.providerapi.FederationImportReviewDraft)
+	if s.bootCfgSnapshot.WorkspacesDisabled {
+		return
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "federation-resolve-workspace-launch-spec",
 		Method:      http.MethodPost,

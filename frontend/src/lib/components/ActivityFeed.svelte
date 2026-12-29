@@ -626,12 +626,17 @@
   {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
       <div class="table-container">
-        <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
+        <EmptyState
+          title="{NO_CODE_HOST_REPOS_TITLE}."
+          description={!settings.workspacesDisabled ? START_WORKSPACE_GUIDANCE : ""}
+        >
           <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>
             Add one in Settings
           </button>
-          <span class="settings-link-separator" aria-hidden="true">&middot;</span>
-          <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
+          {#if !settings.workspacesDisabled}
+            <span class="settings-link-separator" aria-hidden="true">&middot;</span>
+            <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
+          {/if}
         </EmptyState>
       </div>
     </ScrollBox>

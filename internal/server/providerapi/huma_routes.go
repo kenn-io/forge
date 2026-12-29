@@ -7,7 +7,7 @@ import (
 	"go.kenn.io/forge/internal/server/httpapi"
 )
 
-func (s *Handlers) RegisterProviderRepoAPI(api huma.API) {
+func (s *Handlers) RegisterProviderRepoAPI(api huma.API, workspacesEnabled bool) {
 	repoPath := "/repo/{provider}/{owner}/{name}"
 	hostRepoPath := "/host/{platform_host}/repo/{provider}/{owner}/{name}"
 	pullRepoPath := "/pulls/{provider}/{owner}/{name}"
@@ -23,8 +23,10 @@ func (s *Handlers) RegisterProviderRepoAPI(api huma.API) {
 		httpapi.DocumentOperation("resolve-repo-item", "Resolve repository item", "Repositories"))
 	huma.Post(api, hostRepoPath+"/resolve/{number}", s.resolveItemOnHost,
 		httpapi.DocumentOperation("resolve-repo-item-on-host", "Resolve repository item", "Repositories"))
-	huma.Register(api, huma.Operation{OperationID: "create-repo-workspace", Method: http.MethodPost, Path: repoPath + "/workspaces", DefaultStatus: http.StatusAccepted, Summary: "Create workspace for new work", Tags: []string{"Workspaces"}}, (*s.WorkspaceAPI).CreateAdHocWorkspace)
-	huma.Register(api, huma.Operation{OperationID: "create-repo-workspace-on-host", Method: http.MethodPost, Path: hostRepoPath + "/workspaces", DefaultStatus: http.StatusAccepted, Summary: "Create workspace for new work", Tags: []string{"Workspaces"}}, s.createAdHocWorkspaceOnHost)
+	if workspacesEnabled {
+		huma.Register(api, huma.Operation{OperationID: "create-repo-workspace", Method: http.MethodPost, Path: repoPath + "/workspaces", DefaultStatus: http.StatusAccepted, Summary: "Create workspace for new work", Tags: []string{"Workspaces"}}, (*s.WorkspaceAPI).CreateAdHocWorkspace)
+		huma.Register(api, huma.Operation{OperationID: "create-repo-workspace-on-host", Method: http.MethodPost, Path: hostRepoPath + "/workspaces", DefaultStatus: http.StatusAccepted, Summary: "Create workspace for new work", Tags: []string{"Workspaces"}}, s.createAdHocWorkspaceOnHost)
+	}
 	huma.Get(api, repoPath, s.GetRepo,
 		httpapi.DocumentOperation("get-repo", "Get repository", "Repositories"))
 	huma.Get(api, hostRepoPath, s.getRepoOnHost,
@@ -82,6 +84,8 @@ func (s *Handlers) RegisterProviderRepoAPI(api huma.API) {
 		httpapi.DocumentOperation("sync-issue-on-host", "Sync issue", "Issues"))
 	huma.Register(api, huma.Operation{OperationID: "enqueue-issue-sync", Method: http.MethodPost, Path: issuePath + "/sync/async", DefaultStatus: http.StatusAccepted, Summary: "Enqueue issue sync", Tags: []string{"Issues"}}, s.EnqueueIssueSync)
 	huma.Register(api, huma.Operation{OperationID: "enqueue-issue-sync-on-host", Method: http.MethodPost, Path: hostIssuePath + "/sync/async", DefaultStatus: http.StatusAccepted, Summary: "Enqueue issue sync", Tags: []string{"Issues"}}, s.enqueueIssueSyncOnHost)
-	huma.Register(api, huma.Operation{OperationID: "create-issue-workspace", Method: http.MethodPost, Path: issuePath + "/workspace", DefaultStatus: http.StatusAccepted, Summary: "Create issue workspace", Tags: []string{"Issues"}}, (*s.WorkspaceAPI).CreateIssueWorkspace)
-	huma.Register(api, huma.Operation{OperationID: "create-issue-workspace-on-host", Method: http.MethodPost, Path: hostIssuePath + "/workspace", DefaultStatus: http.StatusAccepted, Summary: "Create issue workspace", Tags: []string{"Issues"}}, s.createIssueWorkspaceOnHost)
+	if workspacesEnabled {
+		huma.Register(api, huma.Operation{OperationID: "create-issue-workspace", Method: http.MethodPost, Path: issuePath + "/workspace", DefaultStatus: http.StatusAccepted, Summary: "Create issue workspace", Tags: []string{"Issues"}}, (*s.WorkspaceAPI).CreateIssueWorkspace)
+		huma.Register(api, huma.Operation{OperationID: "create-issue-workspace-on-host", Method: http.MethodPost, Path: hostIssuePath + "/workspace", DefaultStatus: http.StatusAccepted, Summary: "Create issue workspace", Tags: []string{"Issues"}}, s.createIssueWorkspaceOnHost)
+	}
 }

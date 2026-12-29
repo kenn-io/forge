@@ -277,6 +277,10 @@ func (h *Handler) hydrateKataDaemonLinks(
 		link.Reference = reference.QualifiedID
 		link.Title = reference.Title
 		link.Status = reference.Status
+		if h.workspaceAPI == nil {
+			response.Links = append(response.Links, link)
+			continue
+		}
 		workspace, err := h.kataWorkspaceTargetForMetadata(ctx, db.WorkspaceKataMetadata{
 			DaemonID: daemonID, ProjectUID: reference.ProjectUID,
 			ProjectName: reference.ProjectName, IssueUID: reference.UID,

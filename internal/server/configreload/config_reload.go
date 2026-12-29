@@ -46,6 +46,7 @@ type ConfigChangedEvent struct {
 // startup. It is taken once in newServer and compared in applyConfigChange
 // to detect drift that the watcher cannot fix without a restart.
 type StartupConfigSnapshot struct {
+	WorkspacesDisabled              bool
 	ExecutionWorker                 config.ExecutionWorker
 	Devboxes                        config.Devboxes
 	Relays                          []config.Relay
@@ -119,6 +120,7 @@ func SnapshotStartupConfig(cfg *config.Config) StartupConfigSnapshot {
 		return StartupConfigSnapshot{}
 	}
 	snap := StartupConfigSnapshot{
+		WorkspacesDisabled:              cfg.Workspaces.Disabled(),
 		ExecutionWorker:                 cfg.ExecutionWorker,
 		Devboxes:                        cfg.Devboxes,
 		Relays:                          config.CloneRelays(cfg.Relays),

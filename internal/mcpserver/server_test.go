@@ -321,3 +321,18 @@ func connectMCPTestSession(t *testing.T, s *Server) *mcp.ClientSession {
 	t.Cleanup(func() { require.NoError(t, clientSession.Close()) })
 	return clientSession
 }
+
+func TestWorkspacesDisabled(t *testing.T) {
+	t.Parallel()
+	s := newMCPTestServer(t, &fakeBackend{workspacesDisabled: true, kataTargetsAvailableFn: func() bool { return true }})
+	cs := connectMCPTestSession(t, s)
+	tools, err := cs.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+		assert.NotContains(t, tool.Name, "workspace")
+		assert.NotContains(t, tool.Name, "agent")
+	}
+	assert.Contains(t, names, "kenn_forge_list_repos")
+}

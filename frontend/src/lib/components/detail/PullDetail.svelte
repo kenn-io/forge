@@ -362,7 +362,7 @@
     repositoryKey,
     repoPath,
     hideTabs = false,
-    hideWorkspaceAction = false,
+    hideWorkspaceAction: hideWorkspace = false,
     mergeShortcut = false,
     phonePresentation = false,
     hideStaleWhileLoading = false,
@@ -1893,7 +1893,8 @@
   // request on another machine comes from the fleet snapshot.
   const fleetWorkspaceItem = $derived.by((): FleetItemWorkspaceItem | null => {
     const detail = detailStore.getDetail();
-    if (!detail || detail.workspace || !detailMatchesIdentity(detail, itemIdentity)) return null;
+    if (settings.workspacesDisabled || !detail || detail.workspace || !detailMatchesIdentity(detail, itemIdentity))
+      return null;
     return {
       kind: "pull",
       repo: {
@@ -1953,6 +1954,7 @@
   });
 
   let wsCreating = $state(false);
+  const hideWorkspaceAction = $derived(hideWorkspace || settings.workspacesDisabled);
   const workspaceTarget = createDefaultWorkspaceTarget(
     runtime,
     events.subscribeWorkspaceEvents,
@@ -4189,7 +4191,7 @@
               {/snippet}
 
               <!-- Approve / Merge / Close / Reopen actions -->
-              {#if !workspace}
+              {#if !settings.workspacesDisabled && !workspace}
                 <span id={createWorkspaceDescriptionId} class="kit-sr-only">
                   {stalePR
                     ? "Refresh details before creating a workspace."

@@ -34,7 +34,7 @@ type aggregateSnapshotInput struct {
 
 // Register registers Fleet snapshot, proxy, project, and terminal operations.
 func (s *Handler) Register(api huma.API) {
-	s.registerEnrollmentRoutes(api)
+	s.RegisterManagement(api)
 	s.RegisterWorkspaceCleanup(api, true)
 	huma.Get(api, "/snapshot", s.getSnapshot,
 		httpapi.DocumentOperation("get-snapshot", "Read the workspace snapshot", "Fleet"))
@@ -48,6 +48,11 @@ func (s *Handler) Register(api huma.API) {
 			"Refresh all worktree git stats", "Fleet"))
 	s.registerFleetOperationRoutes(api)
 	s.registerFleetProjectRoutes(api)
+}
+
+// RegisterManagement keeps enrollment and browser login available without workspace access.
+func (s *Handler) RegisterManagement(api huma.API) {
+	s.registerEnrollmentRoutes(api)
 	s.registerBrowserLoginRoute(api)
 }
 

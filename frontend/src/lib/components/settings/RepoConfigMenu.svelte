@@ -7,7 +7,7 @@
     repoLabel: string;
     hidden: boolean;
     visibilityPending: boolean;
-    onEditLocalClone: () => void;
+    onEditLocalClone: (() => void) | undefined;
     onToggleVisibility: () => void;
   }
 
@@ -51,7 +51,7 @@
 
   function editLocalClone(): void {
     close();
-    onEditLocalClone();
+    onEditLocalClone?.();
   }
 
   function toggleVisibility(): void {
@@ -94,9 +94,11 @@
       aria-label={`Configure ${repoLabel}`}
       {@attach overlayScrollbars({ axis: "y" })}
     >
-      <li>
-        <button type="button" role="menuitem" onclick={editLocalClone}>Edit local clone path…</button>
-      </li>
+      {#if onEditLocalClone}
+        <li>
+          <button type="button" role="menuitem" onclick={editLocalClone}>Edit local clone path…</button>
+        </li>
+      {/if}
       <li>
         <button type="button" role="menuitem" disabled={visibilityPending} onclick={toggleVisibility}>
           {hidden ? "Show in UI" : "Hide from UI"}

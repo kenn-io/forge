@@ -133,11 +133,17 @@ func New(deps Deps) *Handler {
 
 // Register registers all documented and passthrough Kata routes.
 func (h *Handler) Register(api huma.API) {
+	h.RegisterTasks(api)
+	registerKataWorkspaceLinks(api, h)
+	registerKataWorkspaceAPI(api, h)
+}
+
+// RegisterTasks registers the Kata operations independent of workspaces.
+func (h *Handler) RegisterTasks(api huma.API) {
 	huma.Get(api, "/kata/daemons", h.listKataDaemons,
 		httpapi.DocumentOperation("list-kata-daemons", "List Kata daemons", "Kata"))
 	registerKataLinkAPI(api, h)
 	registerKataReadAPI(api, h)
-	registerKataWorkspaceAPI(api, h)
 }
 
 func (h *Handler) repoRefFromParts(

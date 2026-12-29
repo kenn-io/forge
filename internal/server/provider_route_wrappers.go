@@ -13,9 +13,11 @@ func (s *Server) registerProviderFederationAPI(api huma.API) {
 	s.providerapi.RegisterProviderDescriptorAPI(api)
 	s.registerProviderStateHandoffAPI(api)
 	s.registerFederationProviderSettingsAPI(api)
-	s.syncevents.RegisterFederationProviderWorkspaceAPI(api)
 	s.providerapi.RegisterProviderActivitySubjectAPI(api)
-	s.registerProviderWorkspaceStateAPI(api)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		s.syncevents.RegisterFederationProviderWorkspaceAPI(api)
+		s.registerProviderWorkspaceStateAPI(api)
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "federation-put-worklist",
 		Method:      http.MethodPut,

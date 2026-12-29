@@ -94,9 +94,11 @@ func (s *Server) registerTools() {
 	s.registerProviderReadTools(s.mcp)
 	s.registerDiffTools()
 	s.registerWorklistTools()
-	s.registerAgentTools()
-	s.registerWorkspaceTargetTools()
-	s.syncKataTargetTool()
+	if !s.backend.WorkspacesDisabled() {
+		s.registerAgentTools()
+		s.registerWorkspaceTargetTools()
+		s.syncKataTargetTool()
+	}
 	s.registerGuidance()
 	s.registerAppTools()
 	s.registerMediaTools()

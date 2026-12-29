@@ -64,7 +64,7 @@ func (s *Server) registerWorkspaceTargetTools() {
 func (s *Server) syncKataTargetTool() {
 	s.kataToolMu.Lock()
 	defer s.kataToolMu.Unlock()
-	available := s.backend.KataTargetsAvailable()
+	available := !s.backend.WorkspacesDisabled() && s.backend.KataTargetsAvailable()
 	if available == s.kataToolEnabled {
 		return
 	}

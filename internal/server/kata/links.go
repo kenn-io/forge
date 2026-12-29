@@ -102,6 +102,9 @@ func registerKataLinkAPI(api huma.API, h *Handler) {
 		"/pulls/{provider}/{owner}/{name}/{number}",
 		"/host/{platform_host}/pulls/{provider}/{owner}/{name}/{number}",
 		"pull-request")
+}
+
+func registerKataWorkspaceLinks(api huma.API, h *Handler) {
 	workspacePath := "/workspaces/{id}/kata-links"
 	huma.Get(api, workspacePath, h.listWorkspaceKataLinks,
 		httpapi.DocumentOperation("list-workspace-kata-links", "List effective Kata links", "Kata"))

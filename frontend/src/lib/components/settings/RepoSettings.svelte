@@ -31,7 +31,7 @@
   import type { SettingsOwner } from "./settingsOwnership.js";
 
   const runtime = getAppRuntime();
-  const { sync } = getStores();
+  const { sync, settings } = getStores();
 
   interface Props {
     repos: ConfigRepo[];
@@ -504,9 +504,13 @@
                 repoLabel={repoDisplayLabel(repo)}
                 hidden={repo.hidden_from_ui}
                 visibilityPending={Boolean(savingVisibilityByKey[key])}
-                onEditLocalClone={() => {
-                  cloneEditorOpen = { ...cloneEditorOpen, [key]: !cloneEditorOpen[key] };
-                }}
+                onEditLocalClone={
+                  !settings?.workspacesDisabled
+                    ? () => {
+                        cloneEditorOpen = { ...cloneEditorOpen, [key]: !cloneEditorOpen[key] };
+                      }
+                    : undefined
+                }
                 onToggleVisibility={() => handleToggleVisibility(repo)}
               />
             {/if}

@@ -1076,7 +1076,7 @@ type mockClient struct {
 	listTagsFn                      func(context.Context, string, string, int) ([]*gh.RepositoryTag, error)
 	listOpenPRsFn                   func(context.Context, string, string) ([]*gh.PullRequest, error)
 	listPullRequestsPageFn          func(context.Context, string, string, string, int) ([]*gh.PullRequest, bool, error)
-	listIssuesPageFn                func(context.Context, string, string, string, int) ([]*gh.Issue, bool, error)
+	listIssuesPageFn                func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error)
 	listNotificationsFn             func(context.Context, NotificationListOptions) ([]NotificationThread, bool, error)
 	bypassNotificationReadReserve   bool
 	getNotificationThreadFn         func(context.Context, string) (NotificationThread, error)
@@ -2235,11 +2235,11 @@ func (m *mockClient) ListPullRequestsPage(
 }
 
 func (m *mockClient) ListIssuesPage(
-	ctx context.Context, owner, repo, state string, page int,
+	ctx context.Context, owner, repo, state string, page int, since time.Time,
 ) ([]*gh.Issue, bool, error) {
 	m.trackCall()
 	if m.listIssuesPageFn != nil {
-		return m.listIssuesPageFn(ctx, owner, repo, state, page)
+		return m.listIssuesPageFn(ctx, owner, repo, state, page, since)
 	}
 	return nil, false, nil
 }
@@ -11566,7 +11566,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 		{"open_issue", SyncSpendDetail, 2},
 		{"watched", SyncSpendWatchedPRRefresh, 9},
 		{"archived", SyncSpendDiscovery, 1},
-		{"regular", SyncSpendDiscovery, 7}, // Includes Dependabot security alert discovery.
+		{"regular", SyncSpendDiscovery, 8}, // Includes the newest issue update and Dependabot alert discovery.
 		{"bulk", SyncSpendDetail, 1},       // The empty issue list needs no GraphQL read.
 		{"closed", SyncSpendDetail, 1},
 		{"closed_issue", SyncSpendDetail, 1},
@@ -17848,7 +17848,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledResponse(t *testing.T) {
 		[]RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
 	assert.Equal(int32(1), commentCalls.Load())
 }
@@ -17879,7 +17879,7 @@ func TestSyncIssuesFromListStopsAfterWrappedRawDisabledTimelineResponse(t *testi
 
 	err = syncer.syncIssuesFromList(
 		ctx, client, repo, repoID,
-		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, false,
+		[]*gh.Issue{buildOpenIssue(1, now), buildOpenIssue(2, now)}, nil, false,
 	)
 
 	require.ErrorIs(err, platform.ErrRepositoryFeatureDisabled)
@@ -17918,7 +17918,7 @@ func TestIssueSyncTimelineFailureStaysPending(t *testing.T) {
 			t.Cleanup(syncer.Stop)
 			issue := buildOpenIssue(1, now)
 			if source == "list" {
-				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+				err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 			} else {
 				err = syncer.syncOpenIssueFromBulk(ctx, repo, repoID, snapshotRevisions(t, database, repoID, db.ArchiveItemTypeIssue), &BulkIssue{Issue: issue, CommentsComplete: true})
 			}
@@ -17960,12 +17960,12 @@ func TestDrainRetriesUnchangedIssueTimeline(t *testing.T) {
 	t.Cleanup(syncer.Stop)
 	client.notModified = true
 	client.beforeReturn = func() {
-		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err := syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		stored, err := database.GetIssueByRepoIDAndNumber(ctx, repoID, 1)
 		require.NoError(err)
 		require.Nil(stored.DetailFetchedAt)
-		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, false)
+		err = syncer.syncIssuesFromList(ctx, client, repo, repoID, []*gh.Issue{issue}, nil, false)
 		require.NoError(err)
 		require.Equal(int32(1), client.timelineCalls.Load())
 	}
@@ -18454,9 +18454,9 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 			}
 		case "/api/v3/repos/owner/repo/issues/3":
 			closureCalls.Add(1)
-			issue := buildOpenIssue(3, now)
+			issue := buildOpenIssue(3, now.Add(-time.Minute))
 			issue.State = new("closed")
-			issue.ClosedAt = &gh.Timestamp{Time: now}
+			issue.ClosedAt = issue.UpdatedAt
 			assert.NoError(json.NewEncoder(w).Encode(issue))
 		case "/api/graphql":
 			gqlRequests.Add(1)
@@ -18486,7 +18486,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	})
 	require.NoError(err)
 	if withIssues {
-		missing, err := NormalizeIssue(repoID, buildOpenIssue(3, now))
+		missing, err := NormalizeIssue(repoID, buildOpenIssue(3, now.Add(-time.Hour)))
 		require.NoError(err)
 		_, err = database.UpsertIssue(ctx, missing)
 		require.NoError(err)
@@ -18518,12 +18518,15 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	listsStarted.Store(false)
 	syncer.RunOnce(ctx)
 	if withIssues {
-		assert.Equal(int64(2), issueOK.Load())
+		since, _, err := database.RepoIssueSyncTimes(ctx, repoID)
+		require.NoError(err)
+		assert.True(since.IsZero(), "pending closure must keep the first full read incomplete")
+		assert.Equal(int64(4), issueOK.Load())
 		assert.Zero(issueConditional.Load())
 	} else {
 		assert.Equal(int64(1), prOK.Load())
 		assert.Equal(int64(1), prNotModified.Load())
-		assert.Equal(int64(1), issueOK.Load())
+		assert.Equal(int64(2), issueOK.Load())
 		assert.Equal(int64(1), issueConditional.Load())
 	}
 	assert.Zero(closureCalls.Load())
@@ -18552,7 +18555,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	refill.Store(true)
 	budget.Reset()
 	syncer.RunOnce(ctx)
-	assert.Equal(int64(3), issueOK.Load())
+	assert.Equal(int64(6), issueOK.Load())
 	assert.Zero(issueConditional.Load())
 	assert.Equal(int64(1), closureCalls.Load())
 	missing, err := database.GetIssue(ctx, "github", "github.com", "owner", "repo", 3)
@@ -20519,7 +20522,7 @@ func TestSyncIssuesFromListLogsProgressForLargeIssueSets(t *testing.T) {
 		d, nil, []RepoRef{repo}, time.Minute, nil, nil,
 	)
 
-	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, false)
+	err = syncer.syncIssuesFromList(ctx, client, repo, repoID, issues, nil, false)
 	require.NoError(err)
 
 	output := logs.String()

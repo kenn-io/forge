@@ -192,6 +192,7 @@ type PartialSyncError struct {
 	MergeRequests bool
 	Issues        bool
 	Cause         error
+	commentsOnly  bool // issues saved and closed; only comment lookups failed
 }
 
 func (e *PartialSyncError) Error() string {

@@ -461,7 +461,7 @@ func (m *mockGH) ListPullRequestsPage(context.Context, string, string, string, i
 	return nil, false, nil
 }
 
-func (m *mockGH) ListIssuesPage(context.Context, string, string, string, int) ([]*gh.Issue, bool, error) {
+func (m *mockGH) ListIssuesPage(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
 	return nil, false, nil
 }
 func (m *mockGH) InvalidateListETagsForRepo(string, string, ...string) {}

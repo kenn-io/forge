@@ -256,7 +256,7 @@ func (m *mockClient) ListPullRequestsPage(context.Context, string, string, strin
 	return nil, false, nil
 }
 
-func (m *mockClient) ListIssuesPage(context.Context, string, string, string, int) ([]*gh.Issue, bool, error) {
+func (m *mockClient) ListIssuesPage(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
 	return nil, false, nil
 }
 

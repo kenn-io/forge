@@ -890,19 +890,27 @@ func fetchGraphQLPullRequestPages[T any](
 	}, progress.recordPage)
 }
 
+type issueFetchMode int
+
+const (
+	allOpenIssues issueFetchMode = iota
+	indexedIssuesByID
+	dailyIssuesByID
+)
+
 func (g *GraphQLFetcher) FetchRepoIssues(
 	ctx context.Context, owner, name string,
 ) (*RepoBulkResult, error) {
-	return g.fetchRepoIssues(ctx, owner, name, platform.RepositoryKey{}, nil, true)
+	return g.fetchRepoIssues(ctx, owner, name, platform.RepositoryKey{}, nil, allOpenIssues)
 }
 
 func (g *GraphQLFetcher) FetchRepoIssuesByID(ctx context.Context, owner, name string, repoKey platform.RepositoryKey, nodeIDs []string) (*RepoBulkResult, error) {
-	return g.fetchRepoIssues(ctx, owner, name, repoKey, nodeIDs, false)
+	return g.fetchRepoIssues(ctx, owner, name, repoKey, nodeIDs, indexedIssuesByID)
 }
 
-func (g *GraphQLFetcher) fetchRepoIssues(ctx context.Context, owner, name string, repoKey platform.RepositoryKey, nodeIDs []string, full bool) (*RepoBulkResult, error) {
+func (g *GraphQLFetcher) fetchRepoIssues(ctx context.Context, owner, name string, repoKey platform.RepositoryKey, nodeIDs []string, mode issueFetchMode) (*RepoBulkResult, error) {
 	result, err := g.fetchRepoIssuesWithPageSize(
-		ctx, owner, name, repoKey, topLevelPageSize, nodeIDs, full,
+		ctx, owner, name, repoKey, topLevelPageSize, nodeIDs, mode,
 	)
 	if errors.Is(err, platform.ErrSyncBudgetExhausted) || errors.Is(err, platform.ErrRateLimited) {
 		return nil, err
@@ -913,14 +921,14 @@ func (g *GraphQLFetcher) fetchRepoIssues(ctx context.Context, owner, name string
 			"err", err, "retryPageSize", retryPageSize,
 		)
 		result, err = g.fetchRepoIssuesWithPageSize(
-			ctx, owner, name, repoKey, retryPageSize, nodeIDs, full,
+			ctx, owner, name, repoKey, retryPageSize, nodeIDs, mode,
 		)
 	}
 	return result, err
 }
 
 func (g *GraphQLFetcher) fetchRepoIssuesWithPageSize(
-	ctx context.Context, owner, name string, repoKey platform.RepositoryKey, pageSize int, nodeIDs []string, full bool,
+	ctx context.Context, owner, name string, repoKey platform.RepositoryKey, pageSize int, nodeIDs []string, mode issueFetchMode,
 ) (*RepoBulkResult, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
 	progress := newIssueListFetchProgressLogger(RepoRef{
@@ -930,7 +938,7 @@ func (g *GraphQLFetcher) fetchRepoIssuesWithPageSize(
 	}, "graphql")
 	var gqlIssues []platformgithub.GraphQLIssue
 	var err error
-	if !full {
+	if mode != allOpenIssues {
 		nodes, fetchErr := fetchGraphQLNodes[gqlIssueNode](ctx, g.client, nodeIDs, pageSize, nil)
 		err = fetchErr
 		for _, node := range nodes {
@@ -968,8 +976,11 @@ func (g *GraphQLFetcher) fetchRepoIssuesWithPageSize(
 	}
 	for i := range gqlIssues {
 		bulk := convertGQLIssue(&gqlIssues[i])
-		if err := g.completeIssueCommentVisibility(ctx, owner, name, &gqlIssues[i], &bulk); err != nil {
-			return nil, err
+		// Daily reads leave truncated issues for an individual refresh.
+		if mode != dailyIssuesByID {
+			if err := g.completeIssueCommentVisibility(ctx, owner, name, &gqlIssues[i], &bulk); err != nil {
+				return nil, err
+			}
 		}
 		result.Issues = append(result.Issues, bulk)
 	}

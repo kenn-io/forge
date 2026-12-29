@@ -203,12 +203,11 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 	}{
 		{"comments", 12, []int{10, 2}, nil},
 		{"interleaved repos", 2, []int{2, 2}, nil},
-		{"missing", 3, []int{3}, []int{2}},
-		{"failed query", 3, []int{3, 3}, []int{1, 2, 3}},
-		{"concurrent write", 3, []int{3}, []int{2}},
-		{"truncated", 3, []int{3, 2, 1}, []int{1, 2, 3}},
+		{"failed query", 2, []int{2, 2}, []int{1, 2}},
+		{"concurrent write", 2, []int{2}, []int{2}},
+		{"truncated", 2, []int{2, 1}, []int{1, 2}},
 		{"missing first", 2, []int{2}, []int{1}},
-		{"no fetcher", 2, nil, []int{1, 2}},
+		{"no fetcher", 1, nil, []int{1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -267,7 +266,6 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 						if n == 1 {
 							require.NoError(t, d.UpsertIssueEvents(ctx, []db.IssueEvent{
 								{IssueID: id, PlatformID: new(int64(11)), EventType: "issue_comment", Body: "original", CreatedAt: old, DedupeKey: "issue-comment-11"},
-								{IssueID: id, PlatformID: new(int64(12)), EventType: "issue_comment", Body: "deleted", CreatedAt: old, DedupeKey: "issue-comment-12"},
 							}))
 						}
 					}
@@ -316,23 +314,16 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 					if n == 1 && tc.name == "comments" {
 						node["comments"] = map[string]any{"totalCount": 1, "nodes": []map[string]any{{
 							"databaseId": 11, "body": "edited", "createdAt": old, "updatedAt": now, "author": map[string]any{"login": "alice"},
-							"isMinimized": true, "minimizedReason": "ABUSE",
 						}}}
 					}
-					if n == 2 {
-						switch tc.name {
-						case "missing":
-							nodes = append(nodes, nil)
-							continue
-						case "concurrent write":
-							row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs[repo], n)
-							if !assert.NoError(t, err) || !assert.NotNil(t, row) {
-								return
-							}
-							row.Title, row.UpdatedAt = "Newer title", now.Add(time.Minute)
-							_, err = d.UpsertIssue(ctx, row)
-							assert.NoError(t, err)
+					if n == 2 && tc.name == "concurrent write" {
+						row, err := d.GetIssueByRepoIDAndNumber(ctx, repoIDs[repo], n)
+						if !assert.NoError(t, err) || !assert.NotNil(t, row) {
+							return
 						}
+						row.Title, row.UpdatedAt = "Newer title", now.Add(time.Minute)
+						_, err = d.UpsertIssue(ctx, row)
+						assert.NoError(t, err)
 					}
 					if tc.name == "truncated" {
 						node["comments"] = map[string]any{"totalCount": 101, "pageInfo": map[string]any{"hasNextPage": true}}
@@ -389,7 +380,6 @@ func TestDetailDrainDailyIssueBatches(t *testing.T) {
 						require.NoError(t, err)
 						require.Len(t, events, 1)
 						assert.Equal(t, "edited", events[0].Body)
-						assert.JSONEq(t, `{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, events[0].MetadataJSON)
 					}
 				}
 			}

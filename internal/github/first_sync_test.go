@@ -22,6 +22,7 @@ import (
 type firstSyncProvider struct {
 	*syncTestRepositoryReadProvider
 	beforeList func(name string)
+	failList   string
 }
 
 var _ platform.MergeRequestReader = (*firstSyncProvider)(nil)
@@ -29,6 +30,9 @@ var _ platform.MergeRequestReader = (*firstSyncProvider)(nil)
 func (p *firstSyncProvider) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef) ([]platform.MergeRequest, error) {
 	if p.beforeList != nil {
 		p.beforeList(ref.Name)
+	}
+	if ref.Name == p.failList {
+		return nil, fmt.Errorf("list unavailable for %s", ref.Name)
 	}
 	return p.syncTestRepositoryReadProvider.ListOpenMergeRequests(ctx, ref)
 }
@@ -246,8 +250,26 @@ func holdFirstSync(t *testing.T) (func(), <-chan struct{}, func()) {
 }
 
 func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
+	for _, mode := range []string{"initial clone", "cached clone", "failed list"} {
+		t.Run(mode, func(t *testing.T) { checkNextAdditionDuringDownload(t, mode) })
+	}
+}
+
+func checkNextAdditionDuringDownload(t *testing.T, mode string) {
+	t.Helper()
 	f := newFirstSyncFixture(t, 3, 1)
 	repos := f.syncer.TrackedRepos()
+	switch mode {
+	case "cached clone":
+		root := t.TempDir()
+		f.syncer.clones = gitclone.New(root, nil)
+		repos[1].CloneURL = f.Remote
+		require.NoError(t, f.syncer.ensureClone(withCloneRepositoryIdentity(t.Context(), repos[1]), repos[1]))
+		f.syncer.clones = gitclone.New(root, f.routes)
+		require.False(t, f.syncer.needsInitialClone(t.Context(), repos[1]))
+	case "failed list":
+		f.provider.failList = repos[1].Name
+	}
 	f.syncer.SetRepos(repos[:1])
 	hold, started, release := holdFirstSync(t)
 	f.provider.beforeList = func(name string) {
@@ -264,14 +286,23 @@ func TestSyncReadsNextAdditionWhileAllEarlierWorkersAreBusy(t *testing.T) {
 	f.syncer.SetRepos(repos[:2])
 	f.syncer.TriggerRunForAdded(t.Context(), repos[1:2])
 	awaitFirstSync(t, f.routes.started)
-	awaitFirstSync(t, listed)
 	f.syncer.SetRepos(repos)
 	f.syncer.TriggerRunForAdded(t.Context(), repos[2:])
-	awaitFirstSync(t, listed)
-	assert.Equal(t, []string{"", ""}, f.mergeBases(t))
+	want := []string{"", ""}
+	if mode == "failed list" {
+		want = []string{""}
+	}
+	for range want {
+		awaitFirstSync(t, listed)
+	}
+	assert.Equal(t, want, f.mergeBases(t))
 	unblock()
 	release()
 	f.syncer.wg.Wait()
+	if mode == "failed list" {
+		assert.Equal(t, []string{f.base, f.base}, f.mergeBases(t))
+		return
+	}
 	assert.Equal(t, []string{f.base, f.base, f.base}, f.mergeBases(t))
 	assert.EqualValues(t, 6, f.Provider.listMRCalls.Load())
 }

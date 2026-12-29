@@ -408,7 +408,7 @@ func testRunOnceGraphQLWait(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/pulls") || strings.HasSuffix(r.URL.Path, "/issues") {
 			if strings.HasSuffix(r.URL.Path, "/pulls") {
-				_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)})
+				assert.NoError(t, json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)}))
 			} else {
 				_, _ = w.Write([]byte(`[]`))
 			}

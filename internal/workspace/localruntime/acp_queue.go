@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -451,7 +452,11 @@ func (a *ACP) setErrorLocked(err error) {
 		a.state.Error = requestErr.Message
 		a.state.ErrorCode = &requestErr.Code
 		if requestErr.Data != nil {
-			data, _ := json.Marshal(requestErr.Data, jsontext.WithIndent("  "))
+			// Details can quote raw output, so accept text that is not UTF-8.
+			data, err := json.Marshal(requestErr.Data, jsontext.WithIndent("  "), jsontext.AllowInvalidUTF8(true))
+			if err != nil {
+				data = fmt.Appendf(nil, "cannot show error details: %v", err)
+			}
 			a.state.ErrorData = string(data)
 		}
 	}

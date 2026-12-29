@@ -49,7 +49,7 @@ func TestKataEffectiveLinkHydrationBatchesPerDaemon(t *testing.T) {
 				Title: "Task " + uid, Status: "open",
 			})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"issues": issues})
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
 	}))
 	t.Cleanup(daemon.Close)
 	configureKataLinkTestDaemon(t, daemon.URL)
@@ -122,7 +122,7 @@ func TestKataEffectiveLinkHydrationLimitsAcrossConcurrentRequests(t *testing.T) 
 						Title: "Task " + uid, Status: "open",
 					})
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"issues": issues})
+				assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": issues}))
 				mu.Lock()
 				active--
 				mu.Unlock()
@@ -214,10 +214,10 @@ func TestKataEffectiveLinkHydrationAcceptsCurrentSchema(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"issues": []kataIssueReference{{
+		assert.NoError(json.NewEncoder(w).Encode(map[string]any{"issues": []kataIssueReference{{
 			UID: "issue-a", ProjectUID: "project-a", QualifiedID: "project-a:issue-a",
 			Title: "Task issue-a", Status: "open",
-		}}})
+		}}}))
 	}))
 	t.Cleanup(current.Close)
 	configureKataLinkTestDaemon(t, current.URL)

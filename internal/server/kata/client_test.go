@@ -49,7 +49,7 @@ func TestKataDaemonClientRejectsUnsafeLaunchTargets(t *testing.T) {
 		t.Run(targetURL, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(kataLaunchTarget{Available: true, URL: targetURL})
+				assert.NoError(t, json.NewEncoder(w).Encode(kataLaunchTarget{Available: true, URL: targetURL}))
 			}))
 			defer upstream.Close()
 
@@ -71,7 +71,7 @@ func TestKataDaemonClientAcceptsHTTPLaunchTargets(t *testing.T) {
 		t.Run(targetURL, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(kataLaunchTarget{Available: true, URL: targetURL})
+				assert.NoError(t, json.NewEncoder(w).Encode(kataLaunchTarget{Available: true, URL: targetURL}))
 			}))
 			defer upstream.Close()
 

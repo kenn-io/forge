@@ -315,7 +315,7 @@ func (o *owner) handleConn(conn net.Conn) {
 		return
 	}
 	if first.Token != o.state.Token {
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseError, Error: "invalid pty owner token",
 		})
 		return
@@ -325,33 +325,43 @@ func (o *owner) handleConn(conn net.Conn) {
 	switch first.Type {
 	case RequestStatus:
 		status := o.snapshotStatus()
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseOK, OK: true, Output: status.Output,
 			Title: status.Title,
 		})
 	case RequestStop:
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 		go o.stop()
 	case RequestInput:
 		if len(first.Data) > maxOwnerInputSize {
-			_ = json.MarshalEncode(enc, Response{
+			sendResponse(conn, enc, Response{
 				Type: ResponseError, Error: "pty owner input frame too large",
 			})
 			return
 		}
 		_, _ = o.pty.Write(first.Data)
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 	case RequestResize:
 		if first.Cols > 0 && first.Rows > 0 {
 			_ = resizeOwnerPTY(o.pty, first.geometry())
 		}
-		_ = json.MarshalEncode(enc, Response{Type: ResponseOK, OK: true})
+		sendResponse(conn, enc, Response{Type: ResponseOK, OK: true})
 	case RequestAttach:
 		o.handleAttach(conn, reader, enc, first.Request())
 	default:
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseError, Error: "unknown pty owner request",
 		})
+	}
+}
+
+// sendResponse sends resp, or closes conn so that the client does not wait for
+// it. The owner must not log the error: nothing reads its stderr once the daemon
+// that started it is gone, and writing to that broken pipe would kill the owner
+// and its terminal.
+func sendResponse(conn net.Conn, enc *jsontext.Encoder, resp Response) {
+	if err := json.MarshalEncode(enc, resp); err != nil {
+		_ = conn.Close()
 	}
 }
 
@@ -390,11 +400,9 @@ func (o *owner) handleAttach(
 			}
 		}
 		if sub.dropped {
-			// The client logs this. The owner must not: nothing reads its stderr
-			// once the daemon that started it is gone, and writing to that broken
-			// pipe would kill the owner and its terminal.
+			// The client logs this. The owner must not, as sendResponse explains.
 			writeMu.Lock()
-			_ = json.MarshalEncode(enc, Response{
+			sendResponse(conn, enc, Response{
 				Type:  ResponseError,
 				Error: fmt.Sprintf("output queue full: %d chunks queued", cap(sub.output)),
 			})
@@ -405,7 +413,7 @@ func (o *owner) handleAttach(
 			return
 		}
 		writeMu.Lock()
-		_ = json.MarshalEncode(enc, Response{
+		sendResponse(conn, enc, Response{
 			Type: ResponseExit, OK: true, ExitCode: &code,
 		})
 		writeMu.Unlock()
@@ -848,7 +856,8 @@ func parseTerminalTitle(data []byte) (string, bool, int) {
 		payload := string(data[payloadStart:terminatorStart])
 		code, value, found := strings.Cut(payload, ";")
 		if found && (code == "0" || code == "1" || code == "2") {
-			title = strings.TrimSpace(value)
+			// Programs can send any bytes, but the status response is JSON.
+			title = strings.TrimSpace(strings.ToValidUTF8(value, "\uFFFD"))
 			ok = true
 		}
 		consumed = terminatorEnd

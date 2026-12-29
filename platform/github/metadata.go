@@ -2,6 +2,8 @@ package github
 
 import (
 	"encoding/json/v2"
+
+	"go.kenn.io/forge/platform"
 )
 
 func WithCommitOrderMetadata(metadataJSON string, listOrder int, stableOrder int) string {
@@ -29,8 +31,7 @@ func NormalizeCommentVisibilityMetadata(visibility CommentVisibility) string {
 	if visibility.Reason != "" {
 		metadata["provider_hidden_reason"] = visibility.Reason
 	}
-	encoded, _ := json.Marshal(metadata, json.Deterministic(true))
-	return string(encoded)
+	return platform.EventMetadataJSON(metadata)
 }
 
 // CommentVisibility carries GitHub GraphQL-only moderation state alongside

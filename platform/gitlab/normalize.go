@@ -439,7 +439,7 @@ func NormalizeIssueRelatedMergeRequests(
 		}
 		owner := path.Dir(sourcePath)
 		name := path.Base(sourcePath)
-		metadata, _ := json.Marshal(issueCrossReferenceMetadata{
+		metadata := platform.EventMetadataJSON(issueCrossReferenceMetadata{
 			SourceType:        "PullRequest",
 			SourceOwner:       owner,
 			SourceRepo:        name,
@@ -461,7 +461,7 @@ func NormalizeIssueRelatedMergeRequests(
 			IssueNumber:        issueNumber,
 			EventType:          "cross_referenced",
 			Summary:            "Referenced from " + reference,
-			MetadataJSON:       string(metadata),
+			MetadataJSON:       metadata,
 			CreatedAt:          observedAt,
 			DirectURL:          mr.WebURL,
 			DedupeKey: noteDedupeKey(

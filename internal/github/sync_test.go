@@ -18412,6 +18412,9 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	var prOK, prNotModified, issueOK, issueConditional, closureCalls atomic.Int64
 	var gqlRequests, requestsAfterLists atomic.Int64
 	now := time.Now().UTC().Truncate(time.Second)
+	closed := buildOpenIssue(3, now)
+	closed.State = new("closed")
+	closed.ClosedAt = &gh.Timestamp{Time: now}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if !refill.Load() && listsStarted.Load() && !strings.HasSuffix(r.URL.Path, "/pulls") && !strings.HasSuffix(r.URL.Path, "/issues") {
@@ -18440,15 +18443,15 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 				issues := []*gh.Issue{}
 				if withIssues {
 					issues = append(issues, buildOpenIssue(2, now))
+					if r.URL.Query().Get("state") == "all" {
+						issues = append(issues, closed)
+					}
 				}
 				_ = json.NewEncoder(w).Encode(issues)
 			}
 		case "/api/v3/repos/owner/repo/issues/3":
 			closureCalls.Add(1)
-			issue := buildOpenIssue(3, now)
-			issue.State = new("closed")
-			issue.ClosedAt = &gh.Timestamp{Time: now}
-			_ = json.NewEncoder(w).Encode(issue)
+			_ = json.NewEncoder(w).Encode(closed)
 		case "/api/graphql":
 			gqlRequests.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"issues":{"nodes":[{"databaseId":2000,"number":2,"title":"Hydrated issue","state":"OPEN","url":"https://github.com/owner/repo/issues/2","author":{"login":"alice"},"createdAt":%q,"updatedAt":%q,"comments":{"nodes":[]},"timelineItems":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}}`, now.Format(time.RFC3339), now.Format(time.RFC3339))
@@ -18509,7 +18512,8 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	listsStarted.Store(false)
 	syncer.RunOnce(ctx)
 	if withIssues {
-		assert.Equal(int64(4), issueOK.Load())
+		// The initial full read takes two requests; each retry lists only changes.
+		assert.Equal(int64(3), issueOK.Load())
 		assert.Zero(issueConditional.Load())
 	} else {
 		assert.Equal(int64(1), prOK.Load())
@@ -18543,7 +18547,7 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 	refill.Store(true)
 	budget.Reset()
 	syncer.RunOnce(ctx)
-	assert.Equal(int64(6), issueOK.Load())
+	assert.Equal(int64(4), issueOK.Load())
 	assert.Zero(issueConditional.Load())
 	assert.Equal(int64(1), closureCalls.Load())
 	missing, err := database.GetIssue(ctx, "github", "github.com", "owner", "repo", 3)

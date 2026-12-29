@@ -274,3 +274,28 @@ func overlappingPullLists(t *testing.T, prs []*gh.PullRequest, release func(), e
 		return client.ListOpenPullRequests(ctx, owner, repo)
 	}
 }
+
+func TestQueuedAdditionSkipsRemovedRepository(t *testing.T) {
+	f := newFirstSyncFixture(t, 3, 1)
+	repos := f.syncer.TrackedRepos()
+	f.syncer.SetRepos(repos[:1])
+	release := sync.OnceFunc(func() { close(f.routes.release) })
+	t.Cleanup(release)
+	listed := make(chan string, 5)
+	f.provider.beforeList = func(name string) { listed <- name }
+	require.True(t, f.syncer.TriggerRun(t.Context()))
+	<-f.routes.started
+	require.Equal(t, repos[0].Name, <-listed)
+	f.syncer.SetRepos(repos)
+	f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+	// The first addition occupies the only worker until its clone finishes.
+	require.Equal(t, repos[1].Name, <-listed)
+	f.syncer.SetRepos(repos[:2])
+	release()
+	f.syncer.wg.Wait()
+	close(listed)
+	for name := range listed {
+		assert.NotEqual(t, repos[2].Name, name, "the removed repository should not be listed")
+	}
+	assert.Empty(t, f.syncer.existingRepoClonePath(t.Context(), repos[2]))
+}

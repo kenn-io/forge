@@ -289,3 +289,27 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 		require.Empty(t, results[1].Error)
 	})
 }
+
+func TestAddedRepoReportsSilentProvider(t *testing.T) { //nolint:paralleltest // swaps http.DefaultTransport
+	synctest.Test(t, func(t *testing.T) {
+		require := require.New(t)
+		server := newMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * backgroundResponseTimeout):
+				http.Error(w, "late response", http.StatusBadRequest)
+			}
+		}))
+		client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+		require.NoError(err)
+		repo := RepoRef{Owner: "acme", Name: "silent", PlatformHost: "github.com"}
+		syncer := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, []RepoRef{repo}, time.Minute, nil, nil)
+		t.Cleanup(syncer.Stop)
+		var results []RepoSyncResult
+		syncer.SetOnRepoSynced(func(got []RepoSyncResult) { results = got })
+		err = syncer.readAddedRepo(WithUserRefresh(t.Context()), repo)
+		require.ErrorIs(err, context.DeadlineExceeded)
+		require.Len(results, 1)
+		require.Contains(results[0].Error, "no provider response headers")
+	})
+}

@@ -403,21 +403,32 @@ func (s *Syncer) SyncRepoOnProvider(
 	), repo)
 }
 
+func (s *Syncer) canReadAddedRepo(repo RepoRef) (bool, error) {
+	bucket, err := s.bucketKeyForRepo(repo, false)
+	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+		return false, err
+	}
+	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
+		backoff, _ := tracker.ShouldBackoff()
+		return !backoff, nil
+	}
+	return true, nil
+}
+
 // readAddedRepo syncs a repository added during a sync, beside it. The follow-up
 // sync reads one the rate limits refuse here.
 func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
-	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+	repo, tracked := s.currentTrackedRepo(repo)
+	if !tracked {
+		return nil
+	}
+	if ok, err := s.canReadAddedRepo(repo); !ok {
 		return err
 	}
-	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
-		if backoff, _ := tracker.ShouldBackoff(); backoff {
-			return nil
-		}
-	}
-	ctx = withRepositoryFeatureCooldownBypass(WithSyncBudget(ctx), s.featureCooldowns.currentGeneration())
+	ctx = WithSyncBudget(withBackgroundResponseTimeout(ctx))
+	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
 	s.nativeStackResults.Delete(repoFailKey(repo))
-	err = s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
+	err := s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
 	s.finishAddedRepo(ctx, repo, err)
 	return err
 }

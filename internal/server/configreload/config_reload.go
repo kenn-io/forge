@@ -596,6 +596,7 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 	}
 	overrides := (*s.Cfg).RuntimeOverrides()
 	s.CfgMu.Unlock()
+	syncing := (*s.Syncer).Syncing()
 	newCfg, err := config.LoadWithOverrides((*s.CfgPath), overrides)
 	// Accumulate the candidate's token env names from any parseable
 	// candidate — config.Load returns the parsed config alongside
@@ -698,6 +699,11 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			(*s.Syncer).SetAirplaneMode(previousAirplaneMode)
 			return reject(fmt.Errorf("apply archive repository lifecycle: %w", err))
 		}
+		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
+		// A pass can start or finish while this reload applies the edit.
+		if syncing || (*s.Syncer).Syncing() {
+			(*s.Syncer).SyncConfigAdditions(ctx, previous, resolved)
+		}
 	}
 
 	s.CfgMu.Lock()
@@ -739,7 +745,6 @@ func (s *Handlers) applyConfigChange(ctx context.Context, skipTokenProbes bool) 
 			newCfg.BranchActivityRetention(),
 			newCfg.Activity.DefaultBranchMaxCommits,
 		)
-		(*s.Syncer).SetBudgetLimit(newCfg.BudgetPerHour)
 		(*s.Syncer).SetWatchInterval(newCfg.ActivePRRefreshDuration())
 		(*s.Syncer).SetActiveMRWindow(newCfg.ActivePRWindowDuration())
 		(*s.Syncer).SetActiveMRRefreshPolicy(newCfg.ActivePRHotWindowDuration(), newCfg.ActivePRWarmRefreshDuration())
@@ -1153,6 +1158,7 @@ func (s *Handlers) InitializeProviderRepositories(
 	ctx context.Context,
 	resolve func(context.Context, *config.Config) []ghclient.RepoRef,
 ) error {
+	syncing := (*s.Syncer).Syncing()
 	ctx = ghclient.WithBackgroundDiscovery(ctx)
 	s.ConfigReloadMu.Lock()
 	defer s.ConfigReloadMu.Unlock()
@@ -1170,5 +1176,12 @@ func (s *Handlers) InitializeProviderRepositories(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return (*s.Syncer).SetReposWithContext(ctx, repos, false)
+	previous := (*s.Syncer).TrackedRepos()
+	if err := (*s.Syncer).SetReposWithContext(ctx, repos, false); err != nil {
+		return err
+	}
+	if syncing || (*s.Syncer).Syncing() {
+		(*s.Syncer).SyncConfigAdditions(ctx, previous, repos)
+	}
+	return nil
 }

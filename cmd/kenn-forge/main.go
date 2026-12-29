@@ -1195,8 +1195,8 @@ func runServe(parent context.Context, opts serve.Options, deps serveRuntimeDeps,
 
 // resolveStartedProviderHost resolves the configured repositories again now
 // that a provider host started late, so its globs expand and its credential
-// aliases register. The next scheduled pass syncs them, which keeps airplane
-// mode in force.
+// aliases register. If a sync is running and airplane mode is off, Forge syncs
+// new repositories immediately. Otherwise they wait for the next scheduled pass.
 func resolveStartedProviderHost(
 	ctx context.Context,
 	srv *server.Server,

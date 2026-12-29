@@ -155,7 +155,7 @@ func checkAddedIssues(t *testing.T, readded bool) {
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
-	for _, mode := range []string{"downloading", "overlapping pull lists", "restart before download"} {
+	for _, mode := range []string{"downloading", "overlapping pull lists", "restart before download", "follow-up during first read"} {
 		t.Run(mode, func(t *testing.T) { checkAddedMergeBases(t, mode) })
 	}
 }
@@ -217,10 +217,25 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)})
 	release := sync.OnceFunc(func() { close(routes.release) })
 	t.Cleanup(release)
-	var published atomic.Int32
+	var published, detailRequests atomic.Int32
 	earlyDone := make(chan struct{})
+	hold := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(resume)
+	if mode == "follow-up during first read" {
+		client.getPullRequestFn = func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			detailRequests.Add(1)
+			return prs[number-1], nil
+		}
+	}
 	syncer.SetOnInitialMRList(func() {
-		if published.Add(1) == 2 {
+		switch published.Add(1) {
+		case 1:
+			if mode == "follow-up during first read" {
+				// The list is cached, but the first read hasn't fetched details yet.
+				<-hold
+			}
+		case 2:
 			close(earlyDone)
 		}
 	})
@@ -255,6 +270,10 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 	} else {
 		release()
 		require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
+		if mode == "follow-up during first read" {
+			assert.EqualValues(t, len(prs), detailRequests.Load(), "the follow-up must fetch missing details before the first read finishes")
+		}
+		resume()
 		syncer.wg.Wait()
 	}
 	rows, err = f.DB.ListMergeRequests(t.Context(), db.ListMergeRequestsOpts{State: "open"})

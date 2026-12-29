@@ -475,8 +475,6 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 	repo := item.repo
 	repoName := repo.Owner + "/" + repo.Name
 	slog.Info("syncing repo", "repo", repoName)
-	nativeResultKey := repoFailKey(repo)
-	s.nativeStackResults.Delete(nativeResultKey)
 	observation := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo), repo))
 	var afterFirstList func(context.Context) error
@@ -489,7 +487,7 @@ func (s *Syncer) syncAdmittedRepo(ctx context.Context, item repoWork, state *run
 		return
 	}
 	resolved := observation.resolved
-	state.results[item.index].GitHubNativeStacks = s.takeNativeStackResult(nativeResultKey)
+	state.results[item.index].GitHubNativeStacks = observation.nativeStacks
 	if err != nil {
 		// Bail without counting this repo only when the
 		// *run* context itself is canceled and the error
@@ -548,13 +546,6 @@ func (s *Syncer) startRepoSyncedHook(state *runState, index int) {
 	}
 	result := state.results[index]
 	state.repoHooks.Go(func() { s.runRepoSyncedHook(result) })
-}
-
-func (s *Syncer) takeNativeStackResult(key string) *GitHubNativeStackSyncResult {
-	if native, ok := s.nativeStackResults.LoadAndDelete(key); ok {
-		return native.(*GitHubNativeStackSyncResult)
-	}
-	return nil
 }
 
 func (s *Syncer) runRepoSyncedHook(result RepoSyncResult) {

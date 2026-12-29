@@ -19,6 +19,7 @@ import (
 type repoObservation struct {
 	tracked, resolved RepoRef
 	id                int64
+	nativeStacks      *GitHubNativeStackSyncResult
 }
 
 // reconcileArchivedRepos refreshes provider metadata for archived

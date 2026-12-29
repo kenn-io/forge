@@ -37,7 +37,15 @@ type nativeStackSyncTestClient struct {
 	listCalls  atomic.Int32
 	// onPage runs before each stacks page is served so a test can model state
 	// changing while the sync is in flight.
-	onPage func()
+	onPage   func()
+	onIssues func()
+}
+
+func (c *nativeStackSyncTestClient) ListOpenIssues(ctx context.Context, owner, repo string) ([]*gh.Issue, error) {
+	if c.onIssues != nil {
+		c.onIssues()
+	}
+	return c.mockClient.ListOpenIssues(ctx, owner, repo)
 }
 
 func (c *nativeStackSyncTestClient) ListOpenPullRequestsWithNativeStackHints(
@@ -854,6 +862,16 @@ func checkConfirmedNativeStackNumbers(t *testing.T, added bool) {
 	syncer.SetOnRepoSynced(func(got []RepoSyncResult) { results = got })
 
 	if added {
+		// Finish the follow-up after the early read has confirmed its stack
+		// but before it publishes the result.
+		client.onIssues = func() {
+			client.onIssues = nil
+			syncer.RunOnce(t.Context())
+			require.Len(results, 1)
+			require.NotNil(results[0].GitHubNativeStacks)
+			assert.Equal([]int{42}, results[0].GitHubNativeStacks.ConfirmedNumbers)
+			results = nil
+		}
 		require.NoError(syncer.readAddedRepo(WithUserRefresh(t.Context()), repo))
 	} else {
 		syncer.RunOnce(t.Context())

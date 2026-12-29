@@ -243,7 +243,7 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 		release()
 		require.Eventually(func() bool { return completed.Load() == 2 }, 10*time.Second, 5*time.Millisecond)
 		if mode == "follow-up during first read" {
-			assert.Zero(t, detailRequests.Load(), "the follow-up must leave the listed pulls to the first read")
+			assert.EqualValues(t, len(prs), detailRequests.Load(), "the follow-up must fetch missing details before the first read finishes")
 		}
 		resume()
 		syncer.wg.Wait()

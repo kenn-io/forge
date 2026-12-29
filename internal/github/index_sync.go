@@ -47,18 +47,9 @@ func (s *Syncer) fillListedTeams(ctx context.Context, repoID int64, mrs []platfo
 	}
 }
 
-// indexSyncRepo performs the cheap index scan: list endpoints only,
-// upserting basic data without detail fetches. This runs every cycle.
-func (s *Syncer) indexSyncRepo(
-	ctx context.Context,
-	repo RepoRef,
-	repoID int64,
-	cloneFetchOK bool,
-) error {
-	return s.indexSyncRepoWithInitialList(ctx, repo, repoID, cloneFetchOK, nil)
-}
-
-func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef, repoID int64, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
+// indexSyncRepoWithInitialList indexes open items and optionally publishes the first list before fetching details.
+func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, observation *repoObservation, cloneFetchOK bool, onList func([]platform.MergeRequest, time.Time) (bool, error)) error {
+	repo, repoID := observation.resolved, observation.id
 	// List fetches count as discovery; item work after them counts as detail.
 	detailCtx := WithSyncSpendKind(ctx, SyncSpendDetail)
 	caps, err := s.clients.Capabilities(repoPlatform(repo), repoHost(repo))
@@ -303,10 +294,9 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, repo RepoRef,
 		}
 	}
 	if preferNativeStacks && failedScope&failMR == 0 {
-		nativeResult := s.refreshGitHubNativeStackCache(
+		observation.nativeStacks = s.refreshGitHubNativeStackCache(
 			ctx, repo, repoID, nativeStackHints, prListUnchanged,
 		)
-		s.nativeStackResults.Store(repoFailKey(repo), nativeResult)
 	}
 	// The queue and merge rules reads do not depend on the pull list
 	// succeeding, so a partial pull failure still observes them. Both wait

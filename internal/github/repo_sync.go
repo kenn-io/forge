@@ -44,6 +44,11 @@ func (s *Syncer) markClosedLinkedIssueNotificationsDone(ctx context.Context, rep
 // stale closures. Manual and relay refreshes record the outcome like a pass
 // does, so a direct success clears a failure warning while sync is paused.
 func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
+	_, err := s.syncRepoWithObservation(ctx, repo)
+	return err
+}
+
+func (s *Syncer) syncRepoWithObservation(ctx context.Context, repo RepoRef) (repoObservation, error) {
 	observedRepo := repoObservation{resolved: repo}
 	repoCtx, observed := withListETagObservations(ctx)
 	err := s.syncRepoResolving(repoCtx, repo, &observedRepo, nil)
@@ -53,7 +58,7 @@ func (s *Syncer) syncRepo(ctx context.Context, repo RepoRef) error {
 			s.saveListETags(ctx, observedRepo.resolved, observed)
 		}
 	}
-	return err
+	return observedRepo, err
 }
 
 // needsInitialClone reports whether the next sync of repo downloads it first.
@@ -131,7 +136,7 @@ func (s *Syncer) syncRepoResolving(
 			defer s.firstReads.Delete(repoID)
 		}
 		listed := false
-		syncErr = s.indexSyncRepoWithInitialList(ctx, repo, repoID, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
+		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, false, func(mrs []platform.MergeRequest, requestedAt time.Time) (bool, error) {
 			listed = true
 			s.publishInitialMRList(ctx, repoID, mrs, requestedAt)
 			if afterFirstList != nil {
@@ -162,7 +167,7 @@ func (s *Syncer) syncRepoResolving(
 	s.syncRepoSecurity(ctx, repo, repoID)
 
 	if !initialClone {
-		syncErr = s.indexSyncRepo(ctx, repo, repoID, cloneFetchOK)
+		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, cloneFetchOK, nil)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {
 		if timeout := first.Load(); timeout != nil && !errors.Is(syncErr, *timeout) {
@@ -429,18 +434,12 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	}
 	ctx = WithSyncBudget(withBackgroundResponseTimeout(ctx))
 	ctx = withRepositoryFeatureCooldownBypass(ctx, s.featureCooldowns.currentGeneration())
-	s.nativeStackResults.Delete(repoFailKey(repo))
-	err := s.syncRepo(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
-	s.finishAddedRepo(ctx, repo, err)
-	return err
-}
-
-func (s *Syncer) finishAddedRepo(ctx context.Context, repo RepoRef, err error) {
-	result := repoResult(repo)
-	result.GitHubNativeStacks = s.takeNativeStackResult(repoFailKey(repo))
+	observation, err := s.syncRepoWithObservation(withDrainRepoTimeout(withDrainTimeouts(ctx), repo), repo)
 	if ctx.Err() != nil {
-		return
+		return err
 	}
+	result := repoResult(repo)
+	result.GitHubNativeStacks = observation.nativeStacks
 	if err != nil {
 		result.setError(err)
 	}
@@ -449,6 +448,7 @@ func (s *Syncer) finishAddedRepo(ctx context.Context, repo RepoRef, err error) {
 	} else if s.onInitialMRList != nil {
 		s.onInitialMRList()
 	}
+	return err
 }
 
 type archivedItems struct {

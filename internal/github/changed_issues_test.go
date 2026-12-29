@@ -128,9 +128,8 @@ func TestChangedIssues(t *testing.T) {
 				changed.ClosedAt = changed.UpdatedAt
 			}
 			mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
-				require.Equal(t, 2, n)
-				require.Equal(t, "closed", changed.GetState())
-				return changed, nil
+				t.Errorf("unexpected lookup of listed issue #%d", n)
+				return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}
 			}
 			var seen []time.Time
 			mc.listIssuesPageFn = func(ctx context.Context, _, _, state string, page int, since time.Time) ([]*gh.Issue, bool, error) {
@@ -163,6 +162,9 @@ func TestChangedIssues(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, row)
 			assert.Equal(t, changed.GetState(), row.State)
+			through, _, err := d.RepoIssueSyncTimes(ctx, repo.RepoID)
+			require.NoError(t, err)
+			assert.True(t, through.Equal(changed.GetUpdatedAt().Time))
 			if len(mc.comments) > 0 {
 				events, err := d.ListIssueEvents(ctx, row.ID)
 				require.NoError(t, err)

@@ -439,7 +439,11 @@ func (s *Syncer) fetchAndUpdateClosedIssue(
 	if ghIssue == nil {
 		return fmt.Errorf("get closed issue #%d: client returned nil issue", number)
 	}
+	return s.saveClosedIssue(ctx, repoID, ghIssue)
+}
 
+func (s *Syncer) saveClosedIssue(ctx context.Context, repoID int64, ghIssue *gh.Issue) error {
+	number := ghIssue.GetNumber()
 	normalized, err := NormalizeIssue(repoID, ghIssue)
 	if err != nil {
 		return fmt.Errorf("normalize closed issue #%d: %w", number, err)

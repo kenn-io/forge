@@ -57,7 +57,7 @@ type githubIssueReader interface {
 
 type githubIssueList struct {
 	open          []*gh.Issue
-	listedOpen    map[int]bool // nil for a complete list
+	listedOpen    map[int]bool // Stored open numbers exempt from closure lookups; nil for a complete list.
 	since, newest time.Time
 	fullRead      *time.Time
 }
@@ -91,22 +91,22 @@ func (s *Syncer) readGitHubIssues(ctx context.Context, reader githubIssueReader,
 		return list, err
 	}
 	list.newest = newest
-	closed := make(map[int]bool)
-	for _, row := range rows {
-		if row.GetState() == "closed" {
-			closed[row.GetNumber()] = true
-		} else {
-			list.open = append(list.open, row)
-		}
-	}
-	// Only explicit closures can displace stored open issues on a partial read.
-	unchanged, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, closed)
+	storedOpen, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
 	if err != nil {
 		return list, err
 	}
-	list.listedOpen = make(map[int]bool, len(unchanged))
-	for _, number := range unchanged {
+	list.listedOpen = make(map[int]bool, len(storedOpen))
+	for _, number := range storedOpen {
 		list.listedOpen[number] = true
+	}
+	for _, row := range rows {
+		if row.GetState() != "closed" {
+			list.open = append(list.open, row)
+		} else if list.listedOpen[row.GetNumber()] {
+			if err := s.saveClosedIssue(ctx, repoID, row); err != nil {
+				return list, err
+			}
+		}
 	}
 	return list, nil
 }

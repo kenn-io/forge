@@ -2,7 +2,6 @@ package gitealike
 
 import (
 	"cmp"
-	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"path"
@@ -379,7 +378,7 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 		if err != nil || (repo.Host != "" && !strings.EqualFold(parsedSourceURL.Host, repo.Host)) {
 			return "", "", "", false
 		}
-		metadata, _ := json.Marshal(crossReferenceMetadata{
+		metadata := platform.EventMetadataJSON(crossReferenceMetadata{
 			SourceType:        "PullRequest",
 			SourceOwner:       ref.Owner,
 			SourceRepo:        ref.Repo,
@@ -389,7 +388,7 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 			IsCrossRepository: path.Join(ref.Owner, ref.Repo) != repo.RepoPath,
 			WillCloseTarget:   strings.EqualFold(strings.TrimSpace(item.RefAction), "closes"),
 		})
-		return "cross_referenced", fmt.Sprintf("Referenced from %s/%s#%d", ref.Owner, ref.Repo, ref.Number), string(metadata), true
+		return "cross_referenced", fmt.Sprintf("Referenced from %s/%s#%d", ref.Owner, ref.Repo, ref.Number), metadata, true
 	}
 
 	eventType, ok = normalizeAssignmentEventType(item.Type)
@@ -405,11 +404,11 @@ func normalizeTimelineEvent(repo platform.RepoRef, item TimelineEventDTO) (event
 	if !isTitleChangeEvent(item.Type) {
 		return "", "", "", false
 	}
-	metadata, _ := json.Marshal(renamedTitleMetadata{
+	metadata := platform.EventMetadataJSON(renamedTitleMetadata{
 		PreviousTitle: item.PreviousTitle,
 		CurrentTitle:  item.CurrentTitle,
 	})
-	return "renamed_title", fmt.Sprintf("%q -> %q", item.PreviousTitle, item.CurrentTitle), string(metadata), true
+	return "renamed_title", fmt.Sprintf("%q -> %q", item.PreviousTitle, item.CurrentTitle), metadata, true
 }
 
 func normalizeAssignmentEventType(value string) (string, bool) {

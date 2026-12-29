@@ -72,7 +72,10 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 	if dbChecks == nil {
 		dbChecks = []db.CICheck{}
 	}
-	ciJSON, _ := json.Marshal(dbChecks)
+	ciJSON, err := json.Marshal(dbChecks)
+	if err != nil {
+		return nil, fmt.Errorf("encode CI checks for MR #%d: %w", number, err)
+	}
 	read := cistate.Read{Status: cistate.Status(dbChecks), ChecksJSON: string(ciJSON), At: requestedAt, Full: true}
 	if err := s.db.UpdateMRCIStatusForHead(ctx, repoID, number, headSHA, nil, s.applyCI(read)); err != nil {
 		return nil, fmt.Errorf("update CI status for MR #%d: %w", number, err)

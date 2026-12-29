@@ -106,7 +106,7 @@ func TestListOpenIssuesLogsFetchProgressForPaginatedIssueSet(t *testing.T) { //n
 			))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(testIssuePage(page))
+		assert.NoError(t, json.NewEncoder(w).Encode(testIssuePage(page)))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -153,7 +153,7 @@ func TestListOpenPullRequestsLogsFetchProgressForPaginatedPullRequestSet(t *test
 			))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(testPullRequestPage(page))
+		assert.NoError(t, json.NewEncoder(w).Encode(testPullRequestPage(page)))
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

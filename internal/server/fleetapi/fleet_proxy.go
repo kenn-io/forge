@@ -3,7 +3,6 @@ package fleetapi
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/federation"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/server/workspaceapi"
 	"go.kenn.io/forge/internal/terminalpaste"
 	"go.kenn.io/forge/internal/terminalwebsocket"
@@ -842,7 +842,7 @@ func fleetProxyRequestBody() *huma.RequestBody {
 // raw requests, so Huma's MaxBodyBytes metadata is not enforced automatically.
 func BufferProxyRequestBody(w http.ResponseWriter, r *http.Request, maxBodyBytes int64) bool {
 	if r.ContentLength > maxBodyBytes {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusRequestEntityTooLarge,
 			httpapi.CodePayloadTooLarge,
 			"fleet proxy request body is too large",
@@ -853,7 +853,7 @@ func BufferProxyRequestBody(w http.ResponseWriter, r *http.Request, maxBodyBytes
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusBadRequest,
 			httpapi.CodeBadRequest,
 			"could not read fleet proxy request body",
@@ -862,7 +862,7 @@ func BufferProxyRequestBody(w http.ResponseWriter, r *http.Request, maxBodyBytes
 		return false
 	}
 	if int64(len(body)) > maxBodyBytes {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusRequestEntityTooLarge,
 			httpapi.CodePayloadTooLarge,
 			"fleet proxy request body is too large",
@@ -917,7 +917,7 @@ func (s *Handler) serveFleetRESTProxy(
 ) {
 	target, targetPath, ok := s.resolveFleetRouteTarget(r, targetPath)
 	if !ok {
-		writeProblemResponse(w, fleetHostNotFoundProblem(r.PathValue("host_key")))
+		routepolicy.WriteProblemResponse(w, fleetHostNotFoundProblem(r.PathValue("host_key")))
 		return
 	}
 	if target.self {
@@ -933,7 +933,7 @@ func (s *Handler) serveLocalFleetRESTProxy(
 	targetPath string,
 ) {
 	if s.localHandler == nil || s.localHandler() == nil {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusServiceUnavailable,
 			httpapi.CodeServiceUnavailable,
 			"server handler not configured",
@@ -958,7 +958,7 @@ func (s *Handler) serveRemoteFleetRESTProxy(
 		r.Body,
 	)
 	if err != nil {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusBadGateway,
 			httpapi.CodeUpstreamError,
 			"build fleet peer request: "+err.Error(),
@@ -971,7 +971,7 @@ func (s *Handler) serveRemoteFleetRESTProxy(
 
 	resp, err := target.clients.proxy.Do(req)
 	if err != nil {
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusBadGateway,
 			httpapi.CodeUpstreamError,
 			"fleet peer request failed: "+err.Error(),
@@ -1000,12 +1000,12 @@ func (s *Handler) serveFleetWebSocketProxy(
 ) {
 	target, targetPath, ok := s.resolveFleetRouteTarget(r, targetPath)
 	if !ok {
-		writeProblemResponse(w, fleetHostNotFoundProblem(r.PathValue("host_key")))
+		routepolicy.WriteProblemResponse(w, fleetHostNotFoundProblem(r.PathValue("host_key")))
 		return
 	}
 	if target.self {
 		if s.localHandler == nil || s.localHandler() == nil {
-			writeProblemResponse(w, httpapi.NewProblem(
+			routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 				http.StatusServiceUnavailable,
 				httpapi.CodeServiceUnavailable,
 				"server handler not configured",
@@ -1035,7 +1035,7 @@ func (s *Handler) serveFleetWebSocketProxy(
 			_ = peerResp.Body.Close()
 		}
 		attachSpan.SetAttributes(attribute.Bool("error", true))
-		writeProblemResponse(w, httpapi.NewProblem(
+		routepolicy.WriteProblemResponse(w, httpapi.NewProblem(
 			http.StatusBadGateway,
 			httpapi.CodeUpstreamError,
 			"fleet peer websocket failed: "+err.Error(),
@@ -1437,18 +1437,4 @@ func fleetHostNotFoundProblem(hostKey string) *httpapi.ProblemError {
 		"fleet host not found",
 		map[string]any{"hostKey": hostKey},
 	)
-}
-
-func writeProblemResponse(w http.ResponseWriter, problem *httpapi.ProblemError) {
-	if problem == nil {
-		problem = httpapi.NewProblem(
-			http.StatusInternalServerError,
-			httpapi.CodeInternalError,
-			"internal error",
-			nil,
-		)
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(problem.Status)
-	_ = json.MarshalWrite(w, problem)
 }

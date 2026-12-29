@@ -557,7 +557,10 @@ func TestACPDaemonHelper(t *testing.T) {
 		return err == nil && json.Unmarshal(data, &state) == nil && len(state.Permissions) == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	manager.Shutdown()
-	data, _ := json.Marshal(info)
+	data, err := json.Marshal(info)
+	if err != nil {
+		os.Exit(3)
+	}
 	if err := os.WriteFile(filepath.Join(cfg.Root, "runtime.json"), data, 0o600); err != nil {
 		os.Exit(3)
 	}

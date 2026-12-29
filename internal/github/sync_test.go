@@ -11582,7 +11582,7 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v3/repos/acme/app", "/api/v3/repositories/100":
-					_ = json.NewEncoder(w).Encode(&gh.Repository{ID: new(int64(100)), Name: new("app"), Owner: &gh.User{Login: new("acme")}, HasIssues: new(true), DefaultBranch: new("main"), Archived: new(mode == "archived")})
+					assert.NoError(t, json.NewEncoder(w).Encode(&gh.Repository{ID: new(int64(100)), Name: new("app"), Owner: &gh.User{Login: new("acme")}, HasIssues: new(true), DefaultBranch: new("main"), Archived: new(mode == "archived")}))
 				case "/api/v3/repos/acme/app/pulls":
 					if mode == "closed" || mode == "merged" || mode == "regular" {
 						_, _ = io.WriteString(w, `[]`)
@@ -11591,17 +11591,17 @@ func TestSyncWorkflowsReportSpendThroughTransport(t *testing.T) {
 						if mode == "rest_author" {
 							pr.User = &gh.User{Login: new("ada")}
 						}
-						_ = json.NewEncoder(w).Encode([]*gh.PullRequest{pr})
+						assert.NoError(t, json.NewEncoder(w).Encode([]*gh.PullRequest{pr}))
 					}
 				case "/api/v3/users/ada":
 					_, _ = io.WriteString(w, `{"login":"ada","name":"Ada"}`)
 				case "/api/v3/repos/acme/app/pulls/5":
-					_ = json.NewEncoder(w).Encode(buildOpenPR(5, time.Now().UTC()))
+					assert.NoError(t, json.NewEncoder(w).Encode(buildOpenPR(5, time.Now().UTC())))
 				case "/api/v3/repos/acme/app/issues/5":
-					_ = json.NewEncoder(w).Encode(buildOpenIssue(5, time.Now().UTC()))
+					assert.NoError(t, json.NewEncoder(w).Encode(buildOpenIssue(5, time.Now().UTC())))
 				case "/api/v3/repos/acme/app/issues":
 					if mode == "open_issue" {
-						_ = json.NewEncoder(w).Encode([]*gh.Issue{buildOpenIssue(5, time.Now().UTC())})
+						assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{buildOpenIssue(5, time.Now().UTC())}))
 					} else {
 						_, _ = io.WriteString(w, `[]`)
 					}
@@ -18443,21 +18443,21 @@ func testSyncerBudgetWaitLogsOneLinePerRepo(t *testing.T, withIssues bool) {
 			}
 			if isPR {
 				prOK.Add(1)
-				_ = json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)})
+				assert.NoError(json.NewEncoder(w).Encode([]*gh.PullRequest{buildOpenPR(1, now)}))
 			} else {
 				issueOK.Add(1)
 				issues := []*gh.Issue{}
 				if withIssues {
 					issues = append(issues, buildOpenIssue(2, now))
 				}
-				_ = json.NewEncoder(w).Encode(issues)
+				assert.NoError(json.NewEncoder(w).Encode(issues))
 			}
 		case "/api/v3/repos/owner/repo/issues/3":
 			closureCalls.Add(1)
 			issue := buildOpenIssue(3, now.Add(-time.Minute))
 			issue.State = new("closed")
 			issue.ClosedAt = issue.UpdatedAt
-			_ = json.NewEncoder(w).Encode(issue)
+			assert.NoError(json.NewEncoder(w).Encode(issue))
 		case "/api/graphql":
 			gqlRequests.Add(1)
 			_, _ = fmt.Fprintf(w, `{"data":{"repository":{"issues":{"nodes":[{"databaseId":2000,"number":2,"title":"Hydrated issue","state":"OPEN","url":"https://github.com/owner/repo/issues/2","author":{"login":"alice"},"createdAt":%q,"updatedAt":%q,"comments":{"nodes":[]},"timelineItems":{"nodes":[]}}],"pageInfo":{"hasNextPage":false}}}}}`, now.Format(time.RFC3339), now.Format(time.RFC3339))
@@ -19387,7 +19387,8 @@ func currentCommentVisibilityServer(
 		state := states[index]
 		reasonJSON := "null"
 		if state.Reason != "" {
-			encoded, _ := json.Marshal(state.Reason)
+			encoded, err := json.Marshal(state.Reason)
+			assert.NoError(t, err)
 			reasonJSON = string(encoded)
 		}
 		w.Header().Set("Content-Type", "application/json")

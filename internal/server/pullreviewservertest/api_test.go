@@ -34,11 +34,11 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
-	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/operationapi"
 	"go.kenn.io/forge/internal/server/pullapi"
+	"go.kenn.io/forge/internal/server/routepolicy"
 	"go.kenn.io/forge/internal/stacks"
 	"go.kenn.io/forge/internal/testutil"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -1731,11 +1731,11 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "create-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note", "line_code": "abc_0_41"})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 55, "note": "inline note", "line_code": "abc_0_41"})
 		case "/api/v4/projects/4242/merge_requests/7/draft_notes/55/publish":
 			assert.Equal(http.MethodPut, r.Method)
 			order = append(order, "publish-draft")
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{})
 		case "/api/v4/projects/4242/merge_requests/7/notes":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "summary-note")
@@ -1747,11 +1747,11 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 				return
 			}
 			assert.Equal("review summary from ui", body.Body)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
 		case "/api/v4/projects/4242/merge_requests/7/approve":
 			assert.Equal(http.MethodPost, r.Method)
 			order = append(order, "approve")
-			authapi.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "400 approval failed"})
+			routepolicy.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "400 approval failed"})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			assert.Equal(http.MethodGet, r.Method)
 			writeRawJSONForTest(w, `[
@@ -1781,7 +1781,7 @@ func TestAPIGitLabPublishReviewDraftKeepsSummaryUnsentWhenApprovalFails(t *testi
 			]`)
 		case "/api/v4/projects/4242/merge_requests/7":
 			assert.Equal(http.MethodGet, r.Method)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{
 				"id": 7001, "iid": 7,
 				"updated_at": providerUpdatedAt.Format(time.RFC3339),
 			})
@@ -1879,7 +1879,7 @@ func TestAPIGitLabPublishReviewDraftKeepsDraftWithoutReviewedLine(t *testing.T) 
 						return
 					}
 					positions = append(positions, body.Position)
-					authapi.WriteJSON(w, http.StatusCreated, map[string]any{"id": 55, "line_code": tt.lineCode})
+					routepolicy.WriteJSON(w, http.StatusCreated, map[string]any{"id": 55, "line_code": tt.lineCode})
 				case "PUT /api/v4/projects/4242/merge_requests/7/draft_notes/55/publish",
 					"DELETE /api/v4/projects/4242/merge_requests/7/draft_notes/55":
 					w.WriteHeader(http.StatusNoContent)
@@ -2125,7 +2125,7 @@ func TestAPIGitLabPublishReviewDraftSummaryWithoutDraft(t *testing.T) {
 				return
 			}
 			summaries = append(summaries, body.Body)
-			authapi.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
+			routepolicy.WriteJSON(w, http.StatusOK, map[string]any{"id": 77, "body": body.Body})
 		case "/api/v4/projects/4242/merge_requests/7/discussions":
 			writeRawJSONForTest(w, `[]`)
 		default:

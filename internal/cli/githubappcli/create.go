@@ -329,8 +329,13 @@ func (f *flowServer) handleFlowJSON(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no app creation in progress", http.StatusNotFound)
 		return
 	}
+	body, err := json.Marshal(flow)
+	if err != nil {
+		http.Error(w, "encode app creation: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.MarshalWrite(w, flow)
+	_, _ = w.Write(body)
 }
 
 func (f *flowServer) handleCallback(w http.ResponseWriter, r *http.Request) {

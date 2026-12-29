@@ -699,7 +699,7 @@ func Run(t *testing.T, adapter Adapter) {
 			if r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/owner/repo/pulls/7/merge" {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusConflict)
-				_ = json.MarshalWrite(w, map[string]any{"message": message})
+				assert.NoError(t, json.MarshalWrite(w, map[string]any{"message": message}))
 				return
 			}
 			http.NotFound(w, r)

@@ -75,7 +75,7 @@ func TestGHShimSpokeUsesLocalDataThenExistingHubRead(t *testing.T) {
 		payload["head_repo_kind"] = string(pullapi.HeadRepoKindUnknown)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(rec.Code)
-		_ = json.NewEncoder(w).Encode(payload)
+		assert.NoError(json.NewEncoder(w).Encode(payload))
 	}))
 	t.Cleanup(hubHTTP.Close)
 	spoke, localDB := newFederatedProviderNodeForTest(t, proxyTestNodeID, hubHTTP.URL, hubHTTP.Client())
@@ -238,7 +238,7 @@ func TestGHShimKeepsDiffStatsTogetherAfterReadyForReview(t *testing.T) {
 			data = map[string]any{"markPullRequestReadyForReview": map[string]any{"pullRequest": pull}}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": data}))
 	}))
 	t.Cleanup(graphQL.Close)
 	client, err := platformgithub.NewClient(platformgithub.ClientConfig{

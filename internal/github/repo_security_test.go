@@ -162,14 +162,14 @@ func TestSyncerPassesExistingClonePathAndPreservesLocalScansOnBudgetWait(t *test
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/repos/acme/widgets"),
 			strings.HasSuffix(r.URL.Path, "/repositories/102"):
-			_ = json.NewEncoder(w).Encode(&gh.Repository{
+			assert.NoError(json.NewEncoder(w).Encode(&gh.Repository{
 				ID:            new(int64(102)),
 				Name:          new("widgets"),
 				Owner:         &gh.User{Login: new("acme")},
 				HasIssues:     new(true),
 				DefaultBranch: new("main"),
 				CloneURL:      new(remote),
-			})
+			}))
 		case strings.HasSuffix(r.URL.Path, "/repos/acme/widgets/dependabot/alerts"):
 			_, _ = io.WriteString(w, `[]`)
 		default:

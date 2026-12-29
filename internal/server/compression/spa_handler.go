@@ -2,6 +2,7 @@ package compression
 
 import (
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net/http"
 	"path"
@@ -17,7 +18,7 @@ const (
 func NewSPAAssetHandler(
 	frontend fs.FS,
 	basePath string,
-	bootstrapScript func() string,
+	bootstrapScript func() (string, error),
 ) http.Handler {
 	indexBytes, err := fs.ReadFile(frontend, "index.html")
 	if err != nil {
@@ -37,7 +38,12 @@ func NewSPAAssetHandler(
 		}
 		script := ""
 		if bootstrapScript != nil {
-			script = bootstrapScript()
+			var err error
+			if script, err = bootstrapScript(); err != nil {
+				slog.Error("build page bootstrap script", "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
 		}
 		idx := strings.Replace(indexTemplate, "<head>",
 			`<head><script>`+script+`</script>`, 1)

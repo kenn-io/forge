@@ -38,6 +38,7 @@ import (
 // t3Fixture serves a workspace handler wired to a fake T3 Code server and a
 // fake t3 CLI installed where Forge finds the running server's binary.
 type t3Fixture struct {
+	t          *testing.T
 	database   *db.DB
 	handler    *Handler
 	mux        *http.ServeMux
@@ -87,7 +88,7 @@ type fakeRPCCall struct {
 func newT3Fixture(t *testing.T) *t3Fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &t3Fixture{database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
+	f := &t3Fixture{t: t, database: dbtest.Open(t), worktree: gitfixture.ScratchDir(t), wsID: "ws-t3code"}
 	require.NoError(t, f.database.InsertWorkspace(ctx, &db.Workspace{
 		ID: f.wsID, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
 		ItemType: db.WorkspaceItemTypePullRequest, ItemKey: "pr:42", ItemNumber: 42,
@@ -192,10 +193,11 @@ func (f *t3Fixture) serveT3(w http.ResponseWriter, r *http.Request) {
 		if root == "" {
 			root = f.worktree
 		}
-		body, _ := json.Marshal(map[string]any{"projects": []map[string]any{{
+		body, err := json.Marshal(map[string]any{"projects": []map[string]any{{
 			"id": "proj-test", "title": "widget", "workspaceRoot": root,
 			"defaultModelSelection": map[string]any{"instanceId": "claudeAgent", "model": "claude-sonnet-4-6"},
 		}}})
+		assert.NoError(f.t, err)
 		_, _ = w.Write(body)
 	case "/ws":
 		if f.launchOutcome.Load() == "unreachable" && f.settingsRead.Load() {
@@ -273,7 +275,8 @@ func (f *t3Fixture) serveRPC(w http.ResponseWriter, r *http.Request) {
 	case req.Tag == "orchestration.launchThread" && f.launchOutcome.Load() == "refuse":
 		exit = map[string]any{"_tag": "Failure", "cause": "provider instance disabled"}
 	}
-	reply, _ := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
+	reply, err := json.Marshal(map[string]any{"_tag": "Exit", "requestId": req.ID, "exit": exit})
+	assert.NoError(f.t, err)
 	_ = conn.Write(r.Context(), websocket.MessageText, reply)
 }
 
@@ -574,10 +577,11 @@ func TestT3CodeOverlappingLaunchesShareOneThread(t *testing.T) { //nolint:parall
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(gate) }) })
 	results := make([]localruntime.SessionInfo, 2)
+	raw, err := json.Marshal(map[string]any{"target_key": "t3code"})
+	require.NoError(t, err)
 	var wg sync.WaitGroup
 	for i := range results {
 		wg.Go(func() {
-			raw, _ := json.Marshal(map[string]any{"target_key": "t3code"})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 				"/api/v1/workspaces/"+f.wsID+"/runtime/sessions", bytes.NewReader(raw))
 			req.Header.Set("Content-Type", "application/json")

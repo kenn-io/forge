@@ -324,16 +324,7 @@ func (h *Handler) ServeHTTP(
 		}
 	}
 
-	exitMsg, _ := json.Marshal(map[string]any{
-		"type": "exited",
-		"code": exitCode,
-	})
-	// Use a short-lived context for the final write — the bridge
-	// context may already be cancelled from a disconnect path.
-	writeCtx, writeCancel := context.WithTimeout(
-		context.Background(), 2*time.Second)
-	_ = conn.Write(writeCtx, websocket.MessageText, exitMsg)
-	writeCancel()
+	writeTerminalExit(conn, exitCode)
 	cancel()
 	wg.Wait()
 	if errors.Is(bridgeErr, net.ErrClosed) {
@@ -501,11 +492,8 @@ func bridgePtyOwnerAttachment(
 }
 
 func writeTerminalExit(conn *websocket.Conn, exitCode int) {
-	exitMsg, _ := json.Marshal(map[string]any{
-		"type": "exited",
-		"code": exitCode,
-	})
-	// Callers cancel the bridge context first, so the frame gets its own.
+	exitMsg := fmt.Appendf(nil, `{"type":"exited","code":%d}`, exitCode)
+	// Callers may cancel the bridge context first, so the frame gets its own.
 	writeCtx, writeCancel := context.WithTimeout(
 		context.Background(), 2*time.Second)
 	_ = conn.Write(writeCtx, websocket.MessageText, exitMsg)

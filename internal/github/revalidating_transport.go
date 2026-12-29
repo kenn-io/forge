@@ -8,14 +8,12 @@ import (
 	"strings"
 
 	lru "github.com/hashicorp/golang-lru/v2"
-	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-// revalidatedPathPattern matches CI and repository metadata reads that sync polls:
-// check runs, combined status, workflow runs, base branch rules and protection,
-// repository identity, releases, tags, and labels.
+// revalidatedPathPattern matches polled CI, repository metadata, issue
+// comments, and pull request details, reviews, and commits.
 var revalidatedPathPattern = regexp.MustCompile(
-	`^(?:/api/v3)?/(?:repositories/\d+|repos/[^/]+/[^/]+/(?:commits/[^/]+/(?:check-runs|status)|actions/runs|rules/branches/.+|branches/.+|releases(?:/latest)?|tags|labels|dependabot/alerts))$`,
+	`^(?:/api/v3)?/(?:repositories/\d+|repos/[^/]+/[^/]+/(?:issues/\d+/comments|pulls/\d+(?:/reviews|/commits)?|commits/[^/]+/(?:check-runs|status)|actions/runs|rules/branches/.+|branches/.+|releases(?:/latest)?|tags|labels|dependabot/alerts))$`,
 )
 
 const (
@@ -32,11 +30,9 @@ type revalidatedEntry struct {
 	body   []byte
 }
 
-// revalidatingTransport sends If-None-Match for CI and repository metadata reads and answers a
-// 304 Not Modified with the cached 200 response. GitHub does not charge
-// a 304 against the rate limit, and the budget transport refunds it, so
-// polling unchanged CI and metadata costs nothing. Callers see the same 200 they would
-// see from an unconditional read: a 304 proves the body is current.
+// revalidatingTransport replays a cached 200 when GitHub confirms the body
+// is current with a free 304. Callers that supply their own validator need
+// the 304 itself to skip work.
 //
 // A 304 carries no Link header, so the cached headers are replayed for
 // pagination, with the 304's rate-limit headers laid over them.
@@ -54,14 +50,14 @@ func newRevalidatingTransport(base http.RoundTripper) *revalidatingTransport {
 }
 
 func (t *revalidatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method != http.MethodGet || !revalidatedPathPattern.MatchString(req.URL.Path) ||
-		platformgithub.UnconditionalRead(req.Context()) {
+	if req.Method != http.MethodGet || !revalidatedPathPattern.MatchString(req.URL.Path) {
 		return t.base.RoundTrip(req)
 	}
 	key := req.URL.String()
 	entry, cached := t.cache.Get(key)
 	sent := req
-	if cached {
+	revalidate := cached && req.Header.Get("If-None-Match") == ""
+	if revalidate {
 		sent = req.Clone(req.Context())
 		sent.Header.Set("If-None-Match", entry.etag)
 	}
@@ -69,11 +65,14 @@ func (t *revalidatingTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if err != nil {
 		return resp, err
 	}
-	switch {
-	case resp.StatusCode == http.StatusNotModified && cached:
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		if !revalidate {
+			return resp, nil
+		}
 		_ = resp.Body.Close()
 		return replayCachedResponse(entry, resp, req), nil
-	case resp.StatusCode == http.StatusOK:
+	case http.StatusOK:
 		return t.store(key, resp)
 	default:
 		t.cache.Remove(key)

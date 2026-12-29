@@ -253,6 +253,10 @@ func (c *Client) ListCommits(
 		if err != nil {
 			return nil, nil, fmt.Errorf("listing commits for %s/%s#%d: %w", owner, repo, number, err)
 		}
+		// A replayed full page can lack a next link after the list grows.
+		if len(page) == opts.PerPage && resp.NextPage == 0 {
+			resp.NextPage = max(opts.Page, 1) + 1
+		}
 		return page, resp, nil
 	}, c.trackRate)
 	if err != nil {

@@ -39,20 +39,21 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   dormant open items get daily checks; closed history stays out of routine
   polling. On conflicted (`dirty`) PRs, only queued/running checks keep CI due.
 - **ETags and 304s:**
-  - `304 Not Modified` does not spend sync budget, but child reads still do.
+  - `304 Not Modified` does not spend sync budget.
   - Multi-page open lists use a single-item detector
     (`state=all&sort=updated&per_page=1`) persisted in `forge_http_etags` only
     after an error-free repo sync (dropped on any later-page failure, never
     seeded when native stacks are preferred).
-  - CI and repo metadata reads revalidate transparently in
+  - CI, repo metadata, issue comments, PRs, reviews, and commits revalidate in
     `revalidatingTransport` (returning cached 200 with `Link` headers).
   - A parent 304 still refreshes children (comments, moderation, threads,
     pending CI) unless a batched 25-PR GraphQL freshness probe matches its
     baseline (`prFreshnessBaselines` / `drainDetailQueue`; full read every 30m
     for watched, 1d for drain; unknown mergeability or >100 comments/25 threads
     never vouch; incomplete reads clear the baseline).
-  - Explicit manual refreshes and closed/merged/missing-diff PRs bypass parent
-    ETags; after a changed issue page, list comments unconditionally.
+  - Explicit manual refreshes and closed/merged/missing-diff PRs request a full
+    parent body. After a changed issue page, read the complete comment list.
+    Both reads are free when GitHub confirms the cached body is current.
 - **Mergeability and split-auth:** GraphQL mergeability comes from
   `mergeStateStatus` (preserves branch protection). Because GitHub computes
   `mergeStateStatus`/`viewerCanMergeAsAdmin` per credential, reads as the merge

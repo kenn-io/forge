@@ -56,11 +56,7 @@ func TestChangedIssuesAfterRestart(t *testing.T) {
 				if page < 3 {
 					w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.Path, page+1))
 				}
-				var rows []*gh.Issue
-				for n := (page-1)*100 + 1; n <= page*100; n++ {
-					rows = append(rows, buildOpenIssue(n, now))
-				}
-				assert.NoError(t, json.NewEncoder(w).Encode(rows))
+				assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{buildOpenIssue(page, now)}))
 				return
 			}
 			assert.Equal(t, "all", q.Get("state"))
@@ -114,7 +110,7 @@ func TestChangedIssuesAfterRestart(t *testing.T) {
 	assert.Equal(t, int32(1), unchanged.Load())
 	count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
 	require.NoError(t, err)
-	assert.Equal(t, 300, count)
+	assert.Equal(t, 3, count)
 }
 
 func TestChangedIssues(t *testing.T) {

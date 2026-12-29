@@ -306,7 +306,7 @@ func TestPendingConfigReadDoesNotBlockUnrelatedRefresh(t *testing.T) {
 		ctx := t.Context()
 		repos := []RepoRef{
 			{Owner: "owner", Name: "existing", PlatformHost: "github.com"},
-			{Owner: "owner", Name: "added", PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", "added"))},
+			{Owner: "owner", Name: "added", PlatformHost: "github.com"},
 		}
 		client := &partialFailureMock{}
 		var existing, added atomic.Int32

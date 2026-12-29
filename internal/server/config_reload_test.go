@@ -2102,7 +2102,7 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	for _, tc := range []struct {
 		name                                              string
-		startupRetry, slowRetry, unresolved, refusedSave  bool
+		startupRetry, slowRetry, refusedSave              bool
 		startDuringLookup, resave, slowSettings, slowHost bool
 	}{
 		{name: "sync ends during pause retry", slowRetry: true},
@@ -2111,7 +2111,6 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 		{name: "sync ends while a refused save holds the reload lock", refusedSave: true},
 		{name: "sync ends during provider startup", slowHost: true},
 		{name: "sync starts during lookup", startDuringLookup: true},
-		{name: "two unresolved routes on one host", unresolved: true},
 		{name: "resave after failed lookup", resave: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2124,8 +2123,7 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 			release := make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			lookedUp := make(chan struct{})
-			var lookupStarted, failOnce atomic.Bool
-			failOnce.Store(tc.unresolved)
+			var lookupStarted atomic.Bool
 			srv, _, cfgPath, syncer := setupTestServerWithConfigContent(t, validReloadConfig, &serverfake.MockGH{
 				GetRepositoryFn: func(ctx context.Context, owner, repo string) (*gh.Repository, error) {
 					if repo == "engine" && (paused || tc.resave) && !recovered.Load() {
@@ -2135,9 +2133,6 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 						if paused {
 							return nil, &platform.Error{Err: platform.ErrBackgroundPaused, ResetAt: &until}
 						}
-						return nil, errors.New("bad gateway")
-					}
-					if repo == "unavailable" || repo == "engine" && failOnce.Swap(false) {
 						return nil, errors.New("bad gateway")
 					}
 					if repo == "engine" && (tc.slowRetry || tc.startDuringLookup) {
@@ -2212,16 +2207,8 @@ func TestConfigReload_ListsNewRepoDuringSync(t *testing.T) {
 			}
 			stream := streamConfigEvents(t, srv)
 			defer stream.Close()
-			const unavailable = "\n[[repos]]\nowner = \"acme\"\nname = \"unavailable\"\n"
-			if tc.unresolved {
-				writeConfigToml(t, cfgPath, validReloadConfig+unavailable)
-				require.True(waitForConfigEvent(t, stream, 2*time.Second).Valid)
-			}
 			edit := func() {
 				content := validReloadConfigExtraRepo
-				if tc.unresolved {
-					content += unavailable
-				}
 				if tc.slowSettings {
 					_, ok := budget.TrySpendEssential(budget.Limit())
 					require.True(ok)

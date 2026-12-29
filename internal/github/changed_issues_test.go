@@ -128,7 +128,7 @@ func TestChangedIssues(t *testing.T) {
 				changed.ClosedAt = changed.UpdatedAt
 			}
 			mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
-				t.Errorf("unexpected lookup of listed issue #%d", n)
+				assert.Failf(t, "unexpected lookup of listed issue", "#%d", n)
 				return nil, &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}}
 			}
 			var seen []time.Time

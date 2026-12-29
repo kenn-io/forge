@@ -224,7 +224,7 @@ func (c *Client) ListIssueCommentsPage(
 	if err != nil {
 		return nil, false, fmt.Errorf("list archive comments for %s/%s#%d: %w", owner, repo, number, err)
 	}
-	return items, resp != nil && resp.NextPage > 0, nil
+	return items, len(items) == githubPageSize || resp != nil && resp.NextPage > 0, nil
 }
 
 func (c *Client) ListReviewsPage(
@@ -242,7 +242,7 @@ func (c *Client) ListReviewsPage(
 	if err != nil {
 		return nil, false, fmt.Errorf("list archive reviews for %s/%s#%d: %w", owner, repo, number, err)
 	}
-	return items, resp != nil && resp.NextPage > 0, nil
+	return items, len(items) == githubPageSize || resp != nil && resp.NextPage > 0, nil
 }
 
 func (c *Client) ListInventoryReviewThreadsPage(

@@ -15,6 +15,140 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
+func TestPullRequestReadsRevalidate(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	var pr, comments, reviews, commits atomic.Int64
+	versions := map[string]*atomic.Int64{
+		"pulls/7": &pr, "issues/7/comments": &comments,
+		"pulls/7/reviews": &reviews, "pulls/7/commits": &commits,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/api/v3/repos/acme/widget/")
+		version := versions[path]
+		if version == nil {
+			http.NotFound(w, r)
+			return
+		}
+		n := version.Load()
+		etag := fmt.Sprintf(`"%d"`, n)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Content-Type", "application/json")
+		switch path {
+		case "pulls/7":
+			_, _ = fmt.Fprintf(w, `{"title":"%d"}`, n)
+		case "pulls/7/commits":
+			_, _ = fmt.Fprintf(w, `[{"sha":"%d"}]`, n)
+		default:
+			_, _ = fmt.Fprintf(w, `[{"body":"%d"}]`, n)
+		}
+	}))
+	t.Cleanup(server.Close)
+	budget := NewSyncBudget(100)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+	require.NoError(err)
+	ctx := WithSyncBudget(t.Context())
+	read := func() []string {
+		p, err := client.GetPullRequest(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		c, err := client.ListIssueComments(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(c, 1)
+		r, err := client.ListReviews(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(r, 1)
+		commits, err := client.ListCommits(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(commits, 1)
+		return []string{p.GetTitle(), c[0].GetBody(), r[0].GetBody(), commits[0].GetSHA()}
+	}
+	want := []string{"0", "0", "0", "0"}
+	require.Equal(want, read())
+	require.Equal(4, budget.Spent())
+	require.Equal(want, read())
+	require.Equal(4, budget.Spent())
+	for i, version := range []*atomic.Int64{&pr, &comments, &reviews, &commits} {
+		version.Add(1)
+		want[i] = "1"
+		require.Equal(want, read())
+		require.Equal(5+i, budget.Spent())
+	}
+
+	getter, ok := client.(conditionalPullRequestGetter)
+	require.True(ok)
+	_, _, unchanged, err := getter.GetPullRequestIfChanged(ctx, "acme", "widget", 7, `"1"`)
+	require.NoError(err)
+	require.True(unchanged)
+	changed, _, unchanged, err := getter.GetPullRequestIfChanged(ctx, "acme", "widget", 7, `"0"`)
+	require.NoError(err)
+	require.False(unchanged)
+	require.Equal("1", changed.GetTitle())
+	_, err = client.ListIssueCommentsIfChanged(ctx, "acme", "widget", 7)
+	require.NoError(err)
+	_, err = client.ListIssueCommentsIfChanged(ctx, "acme", "widget", 7)
+	require.True(platformgithub.IsNotModified(err))
+	require.Equal(want, read())
+	require.Equal(9, budget.Spent())
+}
+
+func TestPullRequestListsReadPastFullPage(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	var grew, failNext atomic.Bool
+	var replayed atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("page") == "2" {
+			if failNext.Swap(false) {
+				w.WriteHeader(http.StatusBadRequest)
+			} else if grew.Load() {
+				_, _ = w.Write([]byte(`[{"id":101,"sha":"101"}]`))
+			} else {
+				_, _ = w.Write([]byte("[]"))
+			}
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"first"` {
+			replayed.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"first"`)
+		_, _ = w.Write([]byte("[" + strings.Repeat("{},", 99) + "{}]"))
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(testTokenSource("token"), "github.com", nil, nil, WithBaseURLForTesting(server.URL))
+	require.NoError(err)
+	ctx := t.Context()
+	read := func(count int) {
+		comments, err := client.ListIssueComments(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(comments, count)
+		reviews, err := client.ListReviews(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(reviews, count)
+		commits, err := client.ListCommits(ctx, "acme", "widget", 7)
+		require.NoError(err)
+		require.Len(commits, count)
+	}
+	read(100)
+	grew.Store(true)
+	read(101)
+	require.Equal(int64(3), replayed.Load())
+
+	grew.Store(false)
+	failNext.Store(true)
+	_, err = client.ListIssueCommentsIfChanged(ctx, "acme", "widget", 8)
+	require.Error(err)
+	comments, err := client.ListIssueCommentsIfChanged(ctx, "acme", "widget", 8)
+	require.NoError(err)
+	require.Len(comments, 100)
+}
+
 func TestRepositoryMetadataReadsRevalidate(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
@@ -148,10 +282,9 @@ func fullLabelPage() string {
 // ciServer serves two pages of check runs and one combined status. Each
 // response's ETag is its generation, so bumping the generation changes CI.
 type ciServer struct {
-	generation   atomic.Int64
-	notModified  atomic.Int64
-	conditionals atomic.Int64
-	requests     atomic.Int64
+	generation  atomic.Int64
+	notModified atomic.Int64
+	requests    atomic.Int64
 }
 
 func (s *ciServer) handler(t *testing.T) http.Handler {
@@ -164,13 +297,10 @@ func (s *ciServer) handler(t *testing.T) http.Handler {
 		w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(5000-s.requests.Add(1), 10))
 		w.Header().Set("X-RateLimit-Limit", "5000")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
-		if match := r.Header.Get("If-None-Match"); match != "" {
-			s.conditionals.Add(1)
-			if match == etag {
-				s.notModified.Add(1)
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
+		if r.Header.Get("If-None-Match") == etag {
+			s.notModified.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", "application/json")
@@ -249,7 +379,7 @@ func TestUnchangedCIReadsAreFreeAndReturnTheCachedAnswer(t *testing.T) {
 	assert.Equal(spentAfterFirst+3, budget.Spent())
 }
 
-func TestUnconditionalCIReadSkipsRevalidation(t *testing.T) {
+func TestUnconditionalCIReadReturnsRevalidatedBody(t *testing.T) {
 	t.Parallel()
 
 	require := require.New(t)
@@ -266,11 +396,13 @@ func TestUnconditionalCIReadSkipsRevalidation(t *testing.T) {
 
 	_, err = client.GetCombinedStatus(t.Context(), "acme", "widget", "abc123")
 	require.NoError(err)
-	_, err = client.GetCombinedStatus(
+	status, err := client.GetCombinedStatus(
 		platformgithub.WithUnconditionalRead(t.Context()), "acme", "widget", "abc123",
 	)
 	require.NoError(err)
-	assert.Equal(t, int64(0), ci.conditionals.Load())
+	require.Len(status.Statuses, 1)
+	assert.Equal(t, "lint-0", status.Statuses[0].GetContext())
+	assert.Equal(t, int64(1), ci.notModified.Load())
 }
 
 func TestWorkflowRunReadsRevalidatePerHeadCommit(t *testing.T) {

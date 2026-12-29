@@ -81,11 +81,11 @@ func TestChangedIssuesAfterRestart(t *testing.T) {
 					return
 				}
 			default:
-				t.Errorf("unexpected since: %s", q.Get("since"))
+				assert.Failf(t, "unexpected since", "%s", q.Get("since"))
 			}
 			assert.NoError(t, json.NewEncoder(w).Encode([]*gh.Issue{row}))
 		default:
-			t.Errorf("unexpected lookup: %s", r.URL)
+			assert.Failf(t, "unexpected lookup", "%s", r.URL)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -114,7 +114,7 @@ func TestChangedIssuesAfterRestart(t *testing.T) {
 	assert.Equal(t, int32(1), unchanged.Load())
 	count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 300, count)
+	assert.Equal(t, 300, count)
 }
 
 func TestChangedIssues(t *testing.T) {
@@ -199,7 +199,7 @@ func TestChangedIssuesReconcileRemovals(t *testing.T) {
 		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
 		count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
 		require.NoError(t, err)
-		assert.EqualValues(t, want, count)
+		assert.Equal(t, want, count)
 	}
 	check(1)
 	mc.openIssues = nil
@@ -219,7 +219,7 @@ func TestChangedIssuesGraphQL(t *testing.T) {
 	// Issue 2 is absent from the partial list and must not trigger a closure lookup.
 	mc := &mockClient{listOpenPRsErr: notModifiedErr(), openIssues: []*gh.Issue{changed, buildOpenIssue(2, now)}}
 	mc.getIssueFn = func(_ context.Context, _, _ string, n int) (*gh.Issue, error) {
-		t.Fatalf("unexpected closure lookup for issue %d", n)
+		require.Failf(t, "unexpected closure lookup", "issue %d", n)
 		return nil, nil
 	}
 	mc.listIssuesPageFn = func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {

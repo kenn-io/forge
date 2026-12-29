@@ -67,6 +67,33 @@ func TestAddedRepoHonorsReserve(t *testing.T) {
 	assert.Len(t, f.mergeBases(t), 1)
 }
 
+func TestAddedRepoDuringGitLabPause(t *testing.T) {
+	for _, source := range []string{"config", "settings"} {
+		t.Run(source, func(t *testing.T) {
+			f := newFirstSyncFixture(t, 2, 1)
+			repos := f.syncer.TrackedRepos()
+			f.syncer.SetRepos(repos[:1])
+			release := sync.OnceFunc(func() { close(f.routes.release) })
+			t.Cleanup(release)
+			require.True(t, f.syncer.TriggerRun(t.Context()))
+			<-f.routes.started
+			f.tracker.Pause(time.Now().Add(time.Hour))
+			f.syncer.SetRepos(repos)
+			if source == "settings" {
+				f.syncer.TriggerRunForAdded(t.Context(), repos[1:])
+				require.Eventually(t, func() bool { return len(f.mergeBases(t)) == 2 }, 10*time.Second, 5*time.Millisecond)
+			} else {
+				f.syncer.SyncConfigAdditions(t.Context(), repos[:1], repos)
+			}
+			release()
+			f.syncer.wg.Wait()
+			if source == "config" {
+				assert.EqualValues(t, 1, f.Provider.listMRCalls.Load())
+			}
+		})
+	}
+}
+
 func TestAddedRepoReadsIssuesAndCommentsDuringSync(t *testing.T) {
 	t.Run("new", func(t *testing.T) { checkAddedIssues(t, false) })
 	t.Run("issues re-enabled", func(t *testing.T) { checkAddedIssues(t, true) })

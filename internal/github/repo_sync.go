@@ -403,9 +403,9 @@ func (s *Syncer) SyncRepoOnProvider(
 	), repo)
 }
 
-func (s *Syncer) canReadAddedRepo(repo RepoRef) (bool, error) {
+func (s *Syncer) canReadAddedRepo(ctx context.Context, repo RepoRef) (bool, error) {
 	bucket, err := s.bucketKeyForRepo(repo, false)
-	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, true)[bucket] {
+	if err != nil || !s.repoEligibility([]RepoRef{repo}, nil, ctx.Value(userRefreshKey{}) != nil)[bucket] {
 		return false, err
 	}
 	if tracker := s.hosts().rateTrackers[bucket]; tracker != nil {
@@ -423,7 +423,7 @@ func (s *Syncer) readAddedRepo(ctx context.Context, repo RepoRef) error {
 	if !tracked {
 		return nil
 	}
-	if ok, err := s.canReadAddedRepo(repo); !ok {
+	if ok, err := s.canReadAddedRepo(ctx, repo); !ok {
 		return err
 	}
 	ctx = WithSyncBudget(withBackgroundResponseTimeout(ctx))

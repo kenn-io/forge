@@ -165,9 +165,11 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				require.NoError(err)
 				require.NotNil(stored)
 				assert.False(stored.AllowMergeCommit)
-				s.recordRepoSync(repo, nil)
 				fullPass(s)
 				assert.Equal(int32(1), byName.Load())
+				problems := s.Status().RepoErrors
+				require.Len(problems, 1)
+				assert.Equal("connection reset", problems[0].Error)
 			}
 		})
 	}

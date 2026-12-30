@@ -680,6 +680,7 @@ func (s *Syncer) prepareNotificationRepo(
 				repo.Owner, repo.Name, host, err,
 			)
 		}
+		s.clearRepoRecheck(repo)
 	}
 	repo.RepoID = observedRepoID
 	return &notificationRepoTarget{

@@ -41,6 +41,16 @@ func (s *Syncer) needsRepoRecheck(repo RepoRef) bool {
 	return s.repoSync[gitAccessKey(repo)].recheck
 }
 
+func (s *Syncer) clearRepoRecheck(repo RepoRef) {
+	s.repoSyncMu.Lock()
+	defer s.repoSyncMu.Unlock()
+	key := gitAccessKey(repo)
+	if problem := s.repoSync[key]; problem.recheck {
+		problem.recheck = false
+		s.repoSync[key] = problem
+	}
+}
+
 // recordRepoSync updates the repository's sync health from the result of a
 // pass. Budget waits and cancellation say nothing about the repository, so they
 // keep its previous health.

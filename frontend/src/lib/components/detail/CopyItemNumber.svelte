@@ -73,7 +73,9 @@
     font-size: var(--font-size-sm);
     line-height: inherit;
     padding: 0;
-    transition: box-shadow 0.1s, color 0.1s;
+    transition:
+      box-shadow 0.1s,
+      color 0.1s;
   }
 
   .copy-number-btn:hover,

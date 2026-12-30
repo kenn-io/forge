@@ -30,7 +30,7 @@
   aria-label={placeholder}
   {placeholder}
   {disabled}
-  value={value}
+  {value}
   oninput={(event) => oninput(event.currentTarget.value)}
   onkeydown={(event) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

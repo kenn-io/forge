@@ -33,7 +33,9 @@
   });
 
   $effect(() => {
-    setRetainedSessionLimit(settingsStore.getTerminalSettings().retained_sessions ?? DEFAULT_TERMINAL_SETTINGS.retained_sessions);
+    setRetainedSessionLimit(
+      settingsStore.getTerminalSettings().retained_sessions ?? DEFAULT_TERMINAL_SETTINGS.retained_sessions,
+    );
   });
 
   function slotFor(hostKey: SessionHostKey): HTMLElement | null {

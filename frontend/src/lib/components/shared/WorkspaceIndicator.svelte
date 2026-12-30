@@ -8,16 +8,10 @@
 
   const { status = "", size = 13 }: Props = $props();
 
-  const label = $derived(
-    status ? `Workspace attached (${status})` : "Workspace attached",
-  );
+  const label = $derived(status ? `Workspace attached (${status})` : "Workspace attached");
 </script>
 
-<span
-  class="workspace-indicator"
-  aria-label={label}
-  title={label}
->
+<span class="workspace-indicator" aria-label={label} title={label}>
   <MonitorUpIcon {size} strokeWidth={2.2} aria-hidden="true" />
 </span>
 

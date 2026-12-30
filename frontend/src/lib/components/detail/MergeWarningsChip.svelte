@@ -25,18 +25,10 @@
     server: { icon: InfoIcon, tone: "row-icon-muted" },
   } as const;
 
-  let {
-    warnings,
-    pullURL,
-    providerLabel,
-    expanded = $bindable(false),
-    ontoggle,
-  }: Props = $props();
+  let { warnings, pullURL, providerLabel, expanded = $bindable(false), ontoggle }: Props = $props();
 
   const hasConflict = $derived(warnings.some((warning) => warning.kind === "conflict"));
-  const countLabel = $derived(
-    `${warnings.length} merge warning${warnings.length === 1 ? "" : "s"}`,
-  );
+  const countLabel = $derived(`${warnings.length} merge warning${warnings.length === 1 ? "" : "s"}`);
   const chipLabel = $derived(hasConflict ? "Conflicts" : countLabel);
   const chipAriaLabel = $derived(hasConflict ? `Merge conflicts, ${countLabel}` : countLabel);
 
@@ -52,7 +44,8 @@
 
 {#if warnings.length > 0}
   <div class="merge-warnings-status">
-    <Chip size="sm"
+    <Chip
+      size="sm"
       interactive={true}
       tone={hasConflict ? "warning" : "neutral"}
       uppercase={false}
@@ -76,7 +69,12 @@
 
     {#if expanded}
       <div class="merge-warnings-collapse">
-        <div class="merge-warnings-panel" role="region" aria-label="Merge warnings" {@attach overlayScrollbars({ axis: "both" })}>
+        <div
+          class="merge-warnings-panel"
+          role="region"
+          aria-label="Merge warnings"
+          {@attach overlayScrollbars({ axis: "both" })}
+        >
           {#each warnings as warning, index (`${index}-${warning.kind}`)}
             {@const row = rowIcons[warning.kind]}
             <div class="merge-warning-line">
@@ -86,12 +84,7 @@
               <span class="merge-warning-text">{warning.text}</span>
             </div>
           {/each}
-          <a
-            class="merge-warnings-link"
-            href={pullURL}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <a class="merge-warnings-link" href={pullURL} target="_blank" rel="noopener noreferrer">
             <span class="merge-warning-icon" aria-hidden="true">
               <ExternalLinkIcon size={14} strokeWidth={2.2} />
             </span>

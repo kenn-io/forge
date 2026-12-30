@@ -4836,7 +4836,7 @@ describe("PullDetail approvals", () => {
     });
 
     const notice = await screen.findByText(/^Removed from the merge queue /);
-    expect(notice.textContent).toContain(": Branch protection failure.");
+    expect(notice.textContent?.replace(/\s+/g, " ")).toContain(": Branch protection failure.");
     expect(screen.getByText("Removed from queue")).toBeTruthy();
     expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Add to merge queue" })).disabled).toBe(false);
   });
@@ -4882,7 +4882,7 @@ describe("PullDetail approvals", () => {
     renderPullDetail(detail);
 
     const notice = await screen.findByText(/^Merge after CI failed /);
-    expect(notice.textContent?.trim()).toBe(
+    expect(notice.textContent?.replace(/\s+/g, " ").trim()).toBe(
       "Merge after CI failed for commit 0123456: At least 1 approving review is required.",
     );
   });

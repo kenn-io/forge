@@ -17,7 +17,11 @@
 </script>
 
 {#if keepConversationMounted}
-  <PullDetailPane {...paneProps} tabKey="conversation" visible={paneProps.visible && paneProps.tabKey === "conversation"} />
+  <PullDetailPane
+    {...paneProps}
+    tabKey="conversation"
+    visible={paneProps.visible && paneProps.tabKey === "conversation"}
+  />
 {/if}
 {#if !keepConversationMounted || paneProps.tabKey === "files"}
   <PullDetailPane {...paneProps} />

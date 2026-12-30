@@ -29,7 +29,9 @@
       `minmax(${titleMin}, 1fr)`,
       when ? "auto" : "",
       "24px",
-    ].filter(Boolean).join(" ");
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 </script>
 

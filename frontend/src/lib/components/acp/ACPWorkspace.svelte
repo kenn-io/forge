@@ -38,11 +38,24 @@
   import { nextChatFocus, registerChatComposer } from "../../stores/chat-composer.svelte.js";
   import type { AgentCommand, ChatCommand, ChatContent, ChatMessage, ChatState, PromptMode } from "./chat-types.js";
 
-  let { websocketPath, sessionKey = "", label = "Agent", status = "running", active = true, disabled = false, onConnectionChange, onHoldingChange, onExit }: {
+  let {
+    websocketPath,
+    sessionKey = "",
+    label = "Agent",
+    status = "running",
+    active = true,
+    disabled = false,
+    onConnectionChange,
+    onHoldingChange,
+    onExit,
+  }: {
     websocketPath: string;
     /** Names the chat in traces, and keeps its unsent text across reloads. */
     sessionKey?: string;
-    label?: string; status?: string; active?: boolean; disabled?: boolean;
+    label?: string;
+    status?: string;
+    active?: boolean;
+    disabled?: boolean;
     onConnectionChange?: (connected: boolean) => void;
     /** Whether the chat holds a draft, an unsent prompt, or an edited answer that would be lost on unmount. */
     onHoldingChange?: (holding: boolean) => void;
@@ -62,7 +75,13 @@
   // Prompts sent from this composer that the host has not accepted yet,
   // oldest first. Enter moves the draft here at once; an entry leaves when the
   // host accepts it, and one the host refused stays until a retry or edit.
-  type Outgoing = { id: string; text: string; mode: PromptMode; images?: readonly ChatContent[]; refused?: string | undefined };
+  type Outgoing = {
+    id: string;
+    text: string;
+    mode: PromptMode;
+    images?: readonly ChatContent[];
+    refused?: string | undefined;
+  };
   let outbox = $state.raw<Outgoing[]>([]);
   // Queued prompts Edit asked the host to remove. Each reaches the composer
   // once, when the owner lists it as withdrawn; one that left the queue any
@@ -76,7 +95,9 @@
   // state, not an error, so clearing composer errors never hides its Retry.
   let stalled = $state(false);
   class ImagePasteError extends Data.TaggedError("ImagePasteError")<{ name: string }> {}
-  onDestroy(() => { for (const interrupt of imageReads.values()) interrupt(); });
+  onDestroy(() => {
+    for (const interrupt of imageReads.values()) interrupt();
+  });
   let scroll = $state<HTMLDivElement | null>(null);
   let follow = $state(true);
   let settingsOpen = $state(false);
@@ -99,12 +120,24 @@
   const slash = $derived(slashToken(draft, caret));
   // A chat whose agent is not running takes input too: the host starts the
   // agent for the first command that needs it.
-  const accepting = $derived((!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart);
-  const commandMatches = $derived(slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : []);
+  const accepting = $derived(
+    (!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart,
+  );
+  const commandMatches = $derived(
+    slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : [],
+  );
   const activeCommand = $derived(Math.min(commandHighlight, commandMatches.length - 1));
   const inputHint = $derived(pendingInputHint(commands, draft));
-  const primaryOptions = $derived(chatState?.configOptions.filter(option => !option.category || option.category === "model" || option.category === "thought_level") ?? []);
-  const otherOptions = $derived(chatState?.configOptions.filter(option => option.category && option.category !== "model" && option.category !== "thought_level") ?? []);
+  const primaryOptions = $derived(
+    chatState?.configOptions.filter(
+      (option) => !option.category || option.category === "model" || option.category === "thought_level",
+    ) ?? [],
+  );
+  const otherOptions = $derived(
+    chatState?.configOptions.filter(
+      (option) => option.category && option.category !== "model" && option.category !== "thought_level",
+    ) ?? [],
+  );
   const optionsDisabled = $derived(!connected || !accepting || !!chatState?.configuring || settingPending || disabled);
   let resyncPending = false;
   let historyLoading = $state(false);
@@ -137,7 +170,13 @@
   // Nothing in flight blocks the composer: prompts sent while busy steer the
   // turn or queue behind it on the host, and a prompt sent while the socket is
   // away waits in the outbox until it reconnects.
-  const canSend = $derived(accepting && !stopped && !disabled && (draft.trim().length > 0 || images.length > 0) && images.every(image => image.content));
+  const canSend = $derived(
+    accepting &&
+      !stopped &&
+      !disabled &&
+      (draft.trim().length > 0 || images.length > 0) &&
+      images.every((image) => image.content),
+  );
   const running = $derived(!!chatState?.busy || !!chatState?.steering);
   const stopping = $derived(!!chatState?.stopping);
   const steeringSupported = $derived(!!chatState?.steeringSupported);
@@ -166,7 +205,8 @@
   }
   $effect(() => {
     // A prompt that leaves the refused list and is refused again is read again.
-    for (const id of announcedQueueRefusals) if (!refusedQueue.some((queued) => queued.id === id)) announcedQueueRefusals.delete(id);
+    for (const id of announcedQueueRefusals)
+      if (!refusedQueue.some((queued) => queued.id === id)) announcedQueueRefusals.delete(id);
     for (const queued of refusedQueue) {
       if (announcedQueueRefusals.has(queued.id) || !queued.refused) continue;
       announcedQueueRefusals.add(queued.id);
@@ -183,7 +223,15 @@
   const queuePaused = $derived(!!chatState?.queuePaused);
   const childCounts = $derived(subagentChildCounts(chatState?.messages ?? []));
   const subagents = $derived(runningSubagents(chatState?.messages ?? [], childCounts));
-  const composerPlaceholder = $derived(chatState?.externalReadOnly ? "Running in another terminal" : !running ? `Ask ${label}…` : steeringSupported ? "Steer the reply, or queue a follow-up…" : "Queue a follow-up…");
+  const composerPlaceholder = $derived(
+    chatState?.externalReadOnly
+      ? "Running in another terminal"
+      : !running
+        ? `Ask ${label}…`
+        : steeringSupported
+          ? "Steer the reply, or queue a follow-up…"
+          : "Queue a follow-up…",
+  );
   const queueShortcutLabel = kbdGlyph({ key: "Enter", alt: true });
   // An idle chat reports nothing. Replying and background work are announced
   // but not shown: their spinner is the only thing on screen.
@@ -191,11 +239,14 @@
     if (chatState?.starting) return { text: `Starting ${label}…`, spinner: true };
     // Before the first state the conversation carries the indicator. A chat
     // whose agent is not running opens from its saved transcript.
-    if (loading) return { text: connected || status === "parked" ? "Loading chat…" : "Connecting agent…", hidden: true };
-    if (!connected && (status === "running" || status === "parked") && !error && !chatState?.error) return { text: "Connecting agent…", spinner: true };
+    if (loading)
+      return { text: connected || status === "parked" ? "Loading chat…" : "Connecting agent…", hidden: true };
+    if (!connected && (status === "running" || status === "parked") && !error && !chatState?.error)
+      return { text: "Connecting agent…", spinner: true };
     // A mirrored agent running outside Forge reads as dormant while it replies.
     if (chatState?.dormant && chatState.externalAwaitingInput) return { text: "Needs your answer in the terminal" };
-    if (chatState?.dormant) return running ? { text: "Replying…", spinner: true, hidden: true } : { text: "", hidden: true };
+    if (chatState?.dormant)
+      return running ? { text: "Replying…", spinner: true, hidden: true } : { text: "", hidden: true };
     if (!chatState?.connected) return { text: "Agent disconnected" };
     if (stopping) return { text: "Stopping…" };
     if (chatState.permissions.length || elicitations.length) return { text: "Needs your answer" };
@@ -204,8 +255,21 @@
     return { text: "", hidden: true };
   });
 
-  function pendingMessage(prompt: { id: string; text: string; images?: readonly ChatContent[] | undefined; sender?: ChatMessage["sender"] }): ChatMessage {
-    return { id: `pending-${prompt.id}`, previousId: "", version: 0, role: "user", sender: prompt.sender ?? { kind: "user" }, text: prompt.text, ...(prompt.images ? { images: prompt.images } : {}) };
+  function pendingMessage(prompt: {
+    id: string;
+    text: string;
+    images?: readonly ChatContent[] | undefined;
+    sender?: ChatMessage["sender"];
+  }): ChatMessage {
+    return {
+      id: `pending-${prompt.id}`,
+      previousId: "",
+      version: 0,
+      role: "user",
+      sender: prompt.sender ?? { kind: "user" },
+      text: prompt.text,
+      ...(prompt.images ? { images: prompt.images } : {}),
+    };
   }
   $effect(() => {
     const path = websocketPath;
@@ -217,7 +281,9 @@
       stalled = false;
       error = "";
       const session = makeChatSession({
-        path, initialStatus, sessionKey: untrack(() => sessionKey),
+        path,
+        initialStatus,
+        sessionKey: untrack(() => sessionKey),
         onState: (next) => {
           if (scroll && chatState && (!follow || (next.messageOffset ?? 0) < firstLoaded)) keepReadingPosition(scroll);
           // Carry an open group's choice to newly appended entries before a
@@ -236,7 +302,8 @@
           if (exited) onExit?.(-1);
           const accepted = (id: string) =>
             next.messages.some((message) => message.submissionId === id) ||
-            !!next.queue?.some((queued) => queued.id === id) || !!next.steers?.some((steer) => steer.id === id);
+            !!next.queue?.some((queued) => queued.id === id) ||
+            !!next.steers?.some((steer) => steer.id === id);
           outbox = outbox.filter((prompt) => !accepted(prompt.id));
           const settled = editing.filter((prompt) => !next.queue?.some((queued) => queued.id === prompt.id));
           editing = editing.filter((prompt) => !settled.includes(prompt));
@@ -265,7 +332,7 @@
             detailsRequested.delete(failed.id);
           }
           if (failed?.command === "prompt" && outbox.some((prompt) => prompt.id === failed.id)) {
-            outbox = outbox.map((prompt) => prompt.id === failed.id ? { ...prompt, refused: message } : prompt);
+            outbox = outbox.map((prompt) => (prompt.id === failed.id ? { ...prompt, refused: message } : prompt));
             void announceRefusal(message);
             return;
           }
@@ -285,16 +352,22 @@
           stopped = true;
           const lost = "The chat connection stopped before the agent got this.";
           if (outbox.some((prompt) => !prompt.refused)) void announceRefusal(lost);
-          outbox = outbox.map((prompt) => prompt.refused ? prompt : { ...prompt, refused: lost });
+          outbox = outbox.map((prompt) => (prompt.refused ? prompt : { ...prompt, refused: lost }));
         },
-        onHistoryLoading: (value) => { historyLoading = value; },
-        onStalled: () => { stalled = true; },
+        onHistoryLoading: (value) => {
+          historyLoading = value;
+        },
+        onStalled: () => {
+          stalled = true;
+        },
       });
       connection = session;
       const execution = runtime.runCommand(Effect.scoped(session.program), {
         operation: "connect workspace chat",
         safeContext: {},
-        onFailure: () => { error = "Could not connect to the agent."; },
+        onFailure: () => {
+          error = "Could not connect to the agent.";
+        },
       });
       return execution.interrupt;
     });
@@ -321,7 +394,9 @@
   function followGrowth(messages: HTMLElement) {
     const observer = new ResizeObserver(followEnd);
     observer.observe(messages);
-    const noteWidget = () => { readerToggled = true; };
+    const noteWidget = () => {
+      readerToggled = true;
+    };
     messages.addEventListener("widget-interaction", noteWidget);
     return () => {
       observer.disconnect();
@@ -334,7 +409,9 @@
     answerDrafts.add(id);
     return () => answerDrafts.delete(id);
   }
-  const holding = $derived(answerDrafts.size > 0 || draft.length > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0);
+  const holding = $derived(
+    answerDrafts.size > 0 || draft.length > 0 || images.length > 0 || outbox.length > 0 || editing.length > 0,
+  );
   $effect(() => {
     const value = holding;
     untrack(() => onHoldingChange?.(value));
@@ -356,16 +433,22 @@
     );
     if (!row) return;
     const chip = row.querySelector<HTMLElement>(".chip");
-    const anchor = chip && chip.getBoundingClientRect().bottom <= top
-      ? [...row.querySelectorAll<HTMLElement>("li[data-message-id]")].find((entry) => entry.getBoundingClientRect().bottom > top) ?? row
-      : row;
+    const anchor =
+      chip && chip.getBoundingClientRect().bottom <= top
+        ? ([...row.querySelectorAll<HTMLElement>("li[data-message-id]")].find(
+            (entry) => entry.getBoundingClientRect().bottom > top,
+          ) ?? row)
+        : row;
     const messageId = anchor.dataset.messageId;
     const groupId = anchor.dataset.activityGroup;
     const offset = anchor.getBoundingClientRect().top;
     const restore = () => {
       // A steering prompt may move this entry into a new activity component.
-      const current = messageId ? element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
-        : groupId ? element.querySelector<HTMLElement>(`[data-activity-group="${CSS.escape(groupId)}"]`) : anchor;
+      const current = messageId
+        ? element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`)
+        : groupId
+          ? element.querySelector<HTMLElement>(`[data-activity-group="${CSS.escape(groupId)}"]`)
+          : anchor;
       if (current?.isConnected) element.scrollTop += current.getBoundingClientRect().top - offset;
     };
     void tick().then(() => {
@@ -414,7 +497,7 @@
   // until the host accepts it; a socket that is away gets it on reconnect.
   function send(mode: PromptMode) {
     if (!canSend) return;
-    const content = images.flatMap(image => image.content ? [image.content] : []);
+    const content = images.flatMap((image) => (image.content ? [image.content] : []));
     enqueue({ text: draft, mode, ...(content.length ? { images: content } : {}) });
     draft = "";
     // Edit can bring the sent text back without typing; it is a draft then.
@@ -423,7 +506,9 @@
   }
   function enqueue(outgoing: Omit<Outgoing, "id">) {
     // getRandomValues is available on plain HTTP origins as well as HTTPS.
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
     const prompt: Outgoing = { id, ...outgoing };
     outbox = [...outbox, prompt];
     error = "";
@@ -446,7 +531,7 @@
   function retry(id: string) {
     const prompt = outbox.find((entry) => entry.id === id);
     if (!prompt) return;
-    outbox = outbox.map((entry) => entry.id === id ? { ...entry, refused: undefined } : entry);
+    outbox = outbox.map((entry) => (entry.id === id ? { ...entry, refused: undefined } : entry));
     if (!resyncPending) connection?.send(promptCommand(prompt));
   }
   function edit(id: string) {
@@ -464,16 +549,23 @@
   // Puts a refused prompt back in the composer, ahead of anything typed since.
   function restoreToComposer(prompt: { text: string; images?: readonly ChatContent[] | undefined }) {
     draft = draft.trim() ? `${prompt.text}\n\n${draft}` : prompt.text;
-    images = [...(prompt.images ?? []).map((content) => ({ id: ++imageSequence, name: content.name ?? "Pasted image", content })), ...images];
+    images = [
+      ...(prompt.images ?? []).map((content) => ({
+        id: ++imageSequence,
+        name: content.name ?? "Pasted image",
+        content,
+      })),
+      ...images,
+    ];
     textarea?.focus();
   }
   function removeImage(id: number) {
     imageReads.get(id)?.();
     imageReads.delete(id);
-    images = images.filter(image => image.id !== id);
+    images = images.filter((image) => image.id !== id);
   }
   function paste(event: ClipboardEvent) {
-    const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith("image/"));
+    const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
     if (!files.length) return;
     event.preventDefault();
     event.stopPropagation();
@@ -482,21 +574,41 @@
       const id = ++imageSequence;
       const name = file.name || `Pasted image ${id}`;
       images = [...images, { id, name, content: null }];
-      const read = Effect.callback<ChatContent, ImagePasteError>(resume => {
+      const read = Effect.callback<ChatContent, ImagePasteError>((resume) => {
         const reader = new FileReader();
         reader.onload = () => {
           const dataURL = reader.result as string;
-          resume(Effect.succeed({ type: "image", mimeType: file.type, data: dataURL.slice(dataURL.indexOf(",") + 1), name }));
+          resume(
+            Effect.succeed({ type: "image", mimeType: file.type, data: dataURL.slice(dataURL.indexOf(",") + 1), name }),
+          );
         };
         reader.onerror = () => resume(Effect.fail(new ImagePasteError({ name })));
         reader.readAsDataURL(file);
-        return Effect.sync(() => { reader.onload = null; reader.onerror = null; if (reader.readyState === FileReader.LOADING) reader.abort(); });
+        return Effect.sync(() => {
+          reader.onload = null;
+          reader.onerror = null;
+          if (reader.readyState === FileReader.LOADING) reader.abort();
+        });
       });
-      const execution = runtime.runCommand(read.pipe(Effect.tap(content => Effect.sync(() => { imageReads.delete(id); images = images.map(image => image.id === id ? { ...image, content } : image); }))), {
-        operation: "read pasted image",
-        safeContext: {},
-        onFailure: () => { imageReads.delete(id); images = images.filter(image => image.id !== id); error = `Could not read ${name}. Try pasting it again.`; },
-      });
+      const execution = runtime.runCommand(
+        read.pipe(
+          Effect.tap((content) =>
+            Effect.sync(() => {
+              imageReads.delete(id);
+              images = images.map((image) => (image.id === id ? { ...image, content } : image));
+            }),
+          ),
+        ),
+        {
+          operation: "read pasted image",
+          safeContext: {},
+          onFailure: () => {
+            imageReads.delete(id);
+            images = images.filter((image) => image.id !== id);
+            error = `Could not read ${name}. Try pasting it again.`;
+          },
+        },
+      );
       imageReads.set(id, execution.interrupt);
     }
   }
@@ -545,7 +657,8 @@
   // keyboard. The click's own pointer type decides, since touchscreen laptops
   // report a fine primary pointer; the media query is the fallback for
   // browsers whose clicks carry no pointer type.
-  const interactiveTarget = "a[href], audio[controls], video[controls], button, input, select, textarea, summary, label, iframe, [contenteditable]:not([contenteditable='false']), [tabindex], [role='button'], [role='link'], [role='menuitem'], [role='option'], [role='radio'], [role='checkbox'], [role='tab']";
+  const interactiveTarget =
+    "a[href], audio[controls], video[controls], button, input, select, textarea, summary, label, iframe, [contenteditable]:not([contenteditable='false']), [tabindex], [role='button'], [role='link'], [role='menuitem'], [role='option'], [role='radio'], [role='checkbox'], [role='tab']";
   const mediaTarget = "img, svg, canvas, audio, video";
   // The click target is the deepest element under the pointer, so text in a
   // nested element would have made that element the target: only the target's
@@ -555,7 +668,9 @@
     return [...target.childNodes].some((node) => {
       if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) return false;
       range.selectNodeContents(node);
-      return [...range.getClientRects()].some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+      return [...range.getClientRects()].some(
+        (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
+      );
     });
   }
   function focusComposerFromClick(event: MouseEvent & { currentTarget: HTMLElement }) {
@@ -565,7 +680,10 @@
     if (control && event.currentTarget.contains(control)) return;
     if (event.target.closest(mediaTarget) || overText(event.target, event.clientX, event.clientY)) return;
     if (window.getSelection()?.isCollapsed === false) return;
-    const touch = event instanceof PointerEvent && event.pointerType ? event.pointerType === "touch" : window.matchMedia("(pointer: coarse)").matches;
+    const touch =
+      event instanceof PointerEvent && event.pointerType
+        ? event.pointerType === "touch"
+        : window.matchMedia("(pointer: coarse)").matches;
     if (touch) return;
     textarea.focus({ preventScroll: true });
   }
@@ -620,7 +738,15 @@
   let recalled: { id: string; text: string } | null = null;
   function recallKeydown(event: KeyboardEvent): boolean {
     const up = event.key === "ArrowUp";
-    if ((!up && event.key !== "ArrowDown") || isComposingKey(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    if (
+      (!up && event.key !== "ArrowDown") ||
+      isComposingKey(event) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return false;
     if (!textarea || images.length) return false;
     const prompts = sentPrompts(chatState?.messages ?? []);
     const current = recalled?.text === draft ? prompts.findIndex((prompt) => prompt.id === recalled?.id) : -1;
@@ -645,7 +771,12 @@
   }
   function keydown(event: KeyboardEvent) {
     if (commandKeydown(event) || recallKeydown(event)) return;
-    if (event.key === "Enter" && !event.shiftKey && !isComposingKey(event) && !window.matchMedia("(pointer: coarse)").matches) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !isComposingKey(event) &&
+      !window.matchMedia("(pointer: coarse)").matches
+    ) {
       event.preventDefault();
       send(!running ? "send" : event.altKey ? "queue" : busyMode);
     }
@@ -655,19 +786,46 @@
 <svelte:document onfocusin={noteFocus} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<section class="acp-workspace" class:prompt-drop={promptDropActive} aria-label={`${label} chat`} onclick={focusComposerFromClick}
+<section
+  class="acp-workspace"
+  class:prompt-drop={promptDropActive}
+  aria-label={`${label} chat`}
+  onclick={focusComposerFromClick}
   bind:this={section}
-  ondragenter={promptDragOver} ondragover={promptDragOver} ondragleave={promptDragLeave} ondrop={promptDrop}
+  ondragenter={promptDragOver}
+  ondragover={promptDragOver}
+  ondragleave={promptDragLeave}
+  ondrop={promptDrop}
   style:--font-size-acp={`${appearance.font_size}px`}
   style:--acp-font-family={appearance.font_family || undefined}
-  style:--font-mono={appearance.font_family || undefined}>
-  <div class="conversation" bind:this={scroll} onscroll={onConversationScroll} {@attach overlayScrollbars({ axis: "both", host: section })}>
+  style:--font-mono={appearance.font_family || undefined}
+>
+  <div
+    class="conversation"
+    bind:this={scroll}
+    onscroll={onConversationScroll}
+    {@attach overlayScrollbars({ axis: "both", host: section })}
+  >
     <!-- The log is not live: streamed blocks would be read piecemeal. The
          region below announces the finished reply once the turn ends. -->
-    <div class="messages" {@attach followGrowth} onclickcapture={noteToggle} role="log" aria-label="Conversation" aria-live="off" aria-busy={chatState?.busy ?? false}>
+    <div
+      class="messages"
+      {@attach followGrowth}
+      onclickcapture={noteToggle}
+      role="log"
+      aria-label="Conversation"
+      aria-live="off"
+      aria-busy={chatState?.busy ?? false}
+    >
       {#if firstLoaded > 0}
         <div class="earlier">
-          <Button size="sm" surface="soft" disabled={historyLoading || !connected} onclick={loadEarlier} label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}>
+          <Button
+            size="sm"
+            surface="soft"
+            disabled={historyLoading || !connected}
+            onclick={loadEarlier}
+            label={historyLoading ? "Loading earlier messages…" : "Load earlier messages"}
+          >
             {#if historyLoading}<Spinner size={12} label="" />{/if}
           </Button>
         </div>
@@ -678,30 +836,100 @@
       {/if}
       {#if chatState && rows.length === 0}<p class="empty">Send a message to start working in this workspace.</p>{/if}
       {#each rows as row (row.key)}
-        {#if row.kind === "tools"}<ChatToolGroup messages={row.messages} anchorId={row.key} openEntries={activityOpen} expanded={expandedTools} {expandedThoughts} {rawOpen} {contentScroll} onToggleThought={(id) => { expandedThoughts[id] = !expandedThoughts[id]; }} onRawToggle={setRawOpen} onToggleGroup={setActivityOpen} onToggleTool={(id) => { expandedTools[id] = !expandedTools[id]; }} {childCounts} streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)} />
-        {:else}<ChatMessageView message={row.message} thoughtOpen={!!expandedThoughts[row.message.id]} onThoughtToggle={() => { expandedThoughts[row.message.id] = !expandedThoughts[row.message.id]; }} streaming={!!chatState?.busy && row.id === lastIndex} />{/if}
+        {#if row.kind === "tools"}
+          <ChatToolGroup
+            messages={row.messages}
+            anchorId={row.key}
+            openEntries={activityOpen}
+            expanded={expandedTools}
+            {expandedThoughts}
+            {rawOpen}
+            {contentScroll}
+            onToggleThought={(id) => {
+              expandedThoughts[id] = !expandedThoughts[id];
+            }}
+            onRawToggle={setRawOpen}
+            onToggleGroup={setActivityOpen}
+            onToggleTool={(id) => {
+              expandedTools[id] = !expandedTools[id];
+            }}
+            {childCounts}
+            streaming={!!chatState?.busy && row.messages.at(-1) === chatState.messages.at(-1)}
+          />
+        {:else}
+          <ChatMessageView
+            message={row.message}
+            thoughtOpen={!!expandedThoughts[row.message.id]}
+            onThoughtToggle={() => {
+              expandedThoughts[row.message.id] = !expandedThoughts[row.message.id];
+            }}
+            streaming={!!chatState?.busy && row.id === lastIndex}
+          />
+        {/if}
       {/each}
       <!-- Prompts the agent has not received yet follow the transcript. -->
       {#each steers as steer (steer.id)}
-        <ChatMessageView message={pendingMessage(steer)} thoughtOpen={false} onThoughtToggle={() => {}} delivery="steering" />
+        <ChatMessageView
+          message={pendingMessage(steer)}
+          thoughtOpen={false}
+          onThoughtToggle={() => {}}
+          delivery="steering"
+        />
       {/each}
       {#each refusedQueue as prompt (prompt.id)}
         <div class="outgoing">
-          <ChatMessageView message={pendingMessage(prompt)} thoughtOpen={false} onThoughtToggle={() => {}} delivery="refused" />
+          <ChatMessageView
+            message={pendingMessage(prompt)}
+            thoughtOpen={false}
+            onThoughtToggle={() => {}}
+            delivery="refused"
+          />
           <div class="outgoing__refused">
             <p>{prompt.refused}</p>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={resumeQueue}>Retry</Button>
-            <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart || editing.some((entry) => entry.id === prompt.id)} onclick={() => editQueued(prompt)}>Edit</Button>
+            <Button
+              size="sm"
+              surface="soft"
+              disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart}
+              onclick={resumeQueue}
+            >
+              Retry
+            </Button>
+            <Button
+              size="sm"
+              surface="soft"
+              disabled={
+                !connected ||
+                stopped ||
+                disabled ||
+                !!chatState?.agentNoRestart ||
+                editing.some((entry) => entry.id === prompt.id)
+              }
+              onclick={() => editQueued(prompt)}
+            >
+              Edit
+            </Button>
           </div>
         </div>
       {/each}
       {#each outbox as prompt (prompt.id)}
         <div class="outgoing">
-          <ChatMessageView message={pendingMessage(prompt)} thoughtOpen={false} onThoughtToggle={() => {}} delivery={prompt.refused ? "refused" : "sending"} />
+          <ChatMessageView
+            message={pendingMessage(prompt)}
+            thoughtOpen={false}
+            onThoughtToggle={() => {}}
+            delivery={prompt.refused ? "refused" : "sending"}
+          />
           {#if prompt.refused}
             <div class="outgoing__refused">
               <p>{prompt.refused}</p>
-              <Button size="sm" surface="soft" disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart} onclick={() => retry(prompt.id)}>Retry</Button>
+              <Button
+                size="sm"
+                surface="soft"
+                disabled={!connected || stopped || disabled || !!chatState?.agentNoRestart}
+                onclick={() => retry(prompt.id)}
+              >
+                Retry
+              </Button>
               <Button size="sm" surface="soft" onclick={() => edit(prompt.id)}>Edit</Button>
             </div>
           {/if}
@@ -711,7 +939,12 @@
            right after the message that asked them. -->
       {#each elicitations as elicitation (elicitation.id)}
         <Card level="default" padding="md" class="request request--question">
-          <ChatElicitation {elicitation} onDraft={holdAnswer} disabled={!connected || disabled} onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })} />
+          <ChatElicitation
+            {elicitation}
+            onDraft={holdAnswer}
+            disabled={!connected || disabled}
+            onrespond={(response) => connection?.send({ type: "elicitation", id: elicitation.id, ...response })}
+          />
         </Card>
       {/each}
       {#each chatState?.permissions ?? [] as permission (permission.id)}
@@ -720,11 +953,25 @@
           <div class="permission">
             <p class="permission-title">{permission.title || "Agent requests permission"}</p>
             {#if detailed}
-              <ChatToolDetails message={{ ...permission, previousId: "", version: 0, role: "tool", text: permission.title }} id={`${uid}-${permission.id}`} fullPaths {contentScroll} rawInputOpen={rawOpen[permission.id]?.input ?? true} rawOutputOpen={false} onRawToggle={(field, open) => setRawOpen(permission.id, field, open)} />
+              <ChatToolDetails
+                message={{ ...permission, previousId: "", version: 0, role: "tool", text: permission.title }}
+                id={`${uid}-${permission.id}`}
+                fullPaths
+                {contentScroll}
+                rawInputOpen={rawOpen[permission.id]?.input ?? true}
+                rawOutputOpen={false}
+                onRawToggle={(field, open) => setRawOpen(permission.id, field, open)}
+              />
             {/if}
             <div class="permission-actions">
               {#each permission.options as option (option.optionId)}
-                <Button size="sm" disabled={!connected || disabled} onclick={() => connection?.send({type: "permission", id: permission.id, optionId: option.optionId})}>{option.name}</Button>
+                <Button
+                  size="sm"
+                  disabled={!connected || disabled}
+                  onclick={() => connection?.send({ type: "permission", id: permission.id, optionId: option.optionId })}
+                >
+                  {option.name}
+                </Button>
               {/each}
             </div>
           </div>
@@ -733,32 +980,63 @@
     </div>
   </div>
   <div class="kit-sr-only" role="status" aria-atomic="true">{refusalAnnouncement}</div>
-  <div class="kit-sr-only" aria-live="polite" aria-atomic="true">{#if chatState && !chatState.busy}{chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}{/if}</div>
+  <div class="kit-sr-only" aria-live="polite" aria-atomic="true">
+    {#if chatState && !chatState.busy}
+      {chatState.messages.at(-1)?.role === "assistant" ? chatState.messages.at(-1)?.text : ""}
+    {/if}
+  </div>
   {#if !follow}<button class="latest" type="button" onclick={followAgain}>Latest messages</button>{/if}
   {#if chatState?.agentExit && !chatState.starting}
     <div class="error agent-exit" role="alert">
       <p>{chatState.agentExit}{#if chatState.agentNoRestart}{" "}It can't be restarted.{/if}</p>
-      {#if chatState.agentExitOutput}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>{/if}
-      {#if !chatState.agentNoRestart}<Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => { error = ""; connection?.send({ type: "start" }); }}>Restart agent</Button>{/if}
+      {#if chatState.agentExitOutput}
+        <pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.agentExitOutput}</pre>
+      {/if}
+      {#if !chatState.agentNoRestart}
+        <Button
+          size="sm"
+          surface="soft"
+          disabled={!connected || disabled}
+          onclick={() => {
+            error = "";
+            connection?.send({ type: "start" });
+          }}
+        >
+          Restart agent
+        </Button>
+      {/if}
     </div>
   {/if}
   {#if chatState?.error}
     <div class="error" role="alert">
-      <p>{chatState.error}{#if chatState.errorCode != null}{" "}<span class="error-code">ACP {chatState.errorCode}</span>{/if}</p>
+      <p>
+        {chatState.error}{#if chatState.errorCode != null}
+          {" "}<span class="error-code">ACP {chatState.errorCode}</span>
+        {/if}
+      </p>
       {#if chatState.errorData}<pre {@attach overlayScrollbars({ axis: "both" })}>{chatState.errorData}</pre>{/if}
-      <Button size="sm" surface="soft" disabled={!connected || disabled} onclick={() => connection?.send({ type: "dismiss_error" })}>Dismiss error</Button>
+      <Button
+        size="sm"
+        surface="soft"
+        disabled={!connected || disabled}
+        onclick={() => connection?.send({ type: "dismiss_error" })}
+      >
+        Dismiss error
+      </Button>
     </div>
   {/if}
   {#if stalled}
     <div class="error" role="alert">
       <p>The chat did not load. The host accepted the connection but sent nothing.</p>
-      <Button size="sm" surface="soft" {disabled} onclick={() => connectionAttempt += 1}>Retry</Button>
+      <Button size="sm" surface="soft" {disabled} onclick={() => (connectionAttempt += 1)}>Retry</Button>
     </div>
   {/if}
   {#if error}
     <div class="error" role="alert">
       <p>{error}</p>
-      {#if composerDead && !stalled}<Button size="sm" surface="soft" {disabled} onclick={() => connectionAttempt += 1}>Retry</Button>{/if}
+      {#if composerDead && !stalled}
+        <Button size="sm" surface="soft" {disabled} onclick={() => (connectionAttempt += 1)}>Retry</Button>
+      {/if}
     </div>
   {/if}
   <div class="dock">
@@ -772,102 +1050,205 @@
         suppressed={commandMatches.length > 0}
         onresume={resumeQueue}
         onunqueue={(id) => connection?.send({ type: "unqueue", id })}
-        onmove={(id, index) => connection?.send({ type: "move", id, index: queue.findIndex((queued) => queued.id === waitingQueue[index]?.id) })}
+        onmove={(id, index) =>
+          connection?.send({
+            type: "move",
+            id,
+            index: queue.findIndex((queued) => queued.id === waitingQueue[index]?.id),
+          })
+        }
       />
     {/if}
     {#if supervision}
       <div class="supervision" role="status">
         {#if supervised}
           <span>Supervised by {supervision.supervisor}</span>
-          <Button size="sm" surface="soft" disabled={!connected || disabled || !!chatState?.agentNoRestart} onclick={() => connection?.send({ type: "takeover" })}>End supervision</Button>
+          <Button
+            size="sm"
+            surface="soft"
+            disabled={!connected || disabled || !!chatState?.agentNoRestart}
+            onclick={() => connection?.send({ type: "takeover" })}
+          >
+            End supervision
+          </Button>
         {:else}
           <span>Supervision by {supervision.supervisor} ended</span>
         {/if}
       </div>
     {/if}
     {#if !composerDead}
-    <form class="composer" onsubmit={(event) => { event.preventDefault(); send(running ? busyMode : "send"); }}>
-      {#if commandMatches.length}
-        <ChatCommandMenu id={commandMenuId} commands={commandMatches} active={activeCommand} onpick={pickCommand} />
-      {/if}
-      {#if settingsOpen}
-        <div class="settings-sheet">
-          <strong>Agent settings</strong>
-          <p>Remembered for this client on this host across workspaces.</p>
-          <ChatSessionOptions options={otherOptions} disabled={optionsDisabled || !!chatState?.busy} onchange={configure} />
-        </div>
-      {/if}
-      {#if images.length}
-        <div class="attachments" aria-label="Attached images">
-          {#each images as image (image.id)}
-            <div class="attachment">
-              {#if image.content}<img src={mediaDataURL(image.content, "image")} alt={image.name} />{:else}<Spinner size={18} />{/if}
-              <button type="button" aria-label={`Remove ${image.name}`} title={`Remove ${image.name}`} onclick={() => removeImage(image.id)}><X size={14} aria-hidden="true" /></button>
-            </div>
-          {/each}
-        </div>
-      {/if}
-      <div class="input">
-        <textarea
-          bind:this={textarea}
-          aria-label="Message agent"
-          aria-autocomplete="list"
-          aria-controls={commandMatches.length ? commandMenuId : undefined}
-          aria-activedescendant={commandMatches.length ? `${commandMenuId}-${activeCommand}` : undefined}
-          aria-describedby={inputHint ? `${uid}-input-hint` : undefined}
-          placeholder={composerPlaceholder}
-          bind:value={draft}
-          onpaste={paste}
-          onkeydown={keydown}
-          oninput={() => { recalled = null; commandMenuDismissed = false; commandHighlight = 0; syncCaret(); }}
-          onkeyup={syncCaret}
-          onclick={syncCaret}
-          rows="2"
-          disabled={disabled || !accepting}
-        ></textarea>
-        <!-- Placeholder-style hint after an inserted command, which a native
-             placeholder cannot show once the field holds text. -->
-        {#if inputHint}<div class="input-hint" id={`${uid}-input-hint`}><span class="input-hint__typed" aria-hidden="true">{draft}</span>{inputHint}</div>{/if}
-      </div>
-      <div class="toolbar">
-        <div class="chips">
-          {#each primaryOptions as option (option.id)}
-            <ChatOptionMenu {option} disabled={optionsDisabled} onchange={(value) => configure(option.id, value)} />
-          {/each}
-          {#if otherOptions.length}
-            <button type="button" class="tb-chip" aria-label="Agent settings" aria-expanded={settingsOpen} title="Agent settings" onclick={() => settingsOpen = !settingsOpen}><Settings size={14} /></button>
-          {/if}
-        </div>
-        <span class={turnStatus.hidden ? "kit-sr-only" : "turn-status"} role="status">{turnStatus.text}</span>
-        <!-- A degraded start stays quiet here: the chat works, so it is not an
-             error and never takes space from the conversation. -->
-        {#if notices.length}
-          <span class="chat-notice">
-            <Tooltip align="end" focusable openDelayMs={0}>
-              <AlertIcon size={14} role="img" aria-label={notices.join(" ")} />
-              {#snippet content()}{#each notices as notice, index (index)}<p class="chat-notice__text">{notice}</p>{/each}{/snippet}
-            </Tooltip>
-          </span>
+      <form
+        class="composer"
+        onsubmit={(event) => {
+          event.preventDefault();
+          send(running ? busyMode : "send");
+        }}
+      >
+        {#if commandMatches.length}
+          <ChatCommandMenu id={commandMenuId} commands={commandMatches} active={activeCommand} onpick={pickCommand} />
         {/if}
-        <div class="send-cluster">
-          {#if running && steeringSupported}
-            <button type="button" class="tb-chip tb-chip--queue" aria-label="Queue" aria-keyshortcuts="Alt+Enter" title={`Queue for after this reply (${queueShortcutLabel})`} disabled={!canSend} onclick={() => send("queue")}><ListPlus size={14} aria-hidden="true" /><span>Queue</span></button>
+        {#if settingsOpen}
+          <div class="settings-sheet">
+            <strong>Agent settings</strong>
+            <p>Remembered for this client on this host across workspaces.</p>
+            <ChatSessionOptions
+              options={otherOptions}
+              disabled={optionsDisabled || !!chatState?.busy}
+              onchange={configure}
+            />
+          </div>
+        {/if}
+        {#if images.length}
+          <div class="attachments" aria-label="Attached images">
+            {#each images as image (image.id)}
+              <div class="attachment">
+                {#if image.content}
+                  <img src={mediaDataURL(image.content, "image")} alt={image.name} />
+                {:else}
+                  <Spinner size={18} />
+                {/if}
+                <button
+                  type="button"
+                  aria-label={`Remove ${image.name}`}
+                  title={`Remove ${image.name}`}
+                  onclick={() => removeImage(image.id)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        <div class="input">
+          <textarea
+            bind:this={textarea}
+            aria-label="Message agent"
+            aria-autocomplete="list"
+            aria-controls={commandMatches.length ? commandMenuId : undefined}
+            aria-activedescendant={commandMatches.length ? `${commandMenuId}-${activeCommand}` : undefined}
+            aria-describedby={inputHint ? `${uid}-input-hint` : undefined}
+            placeholder={composerPlaceholder}
+            bind:value={draft}
+            onpaste={paste}
+            onkeydown={keydown}
+            oninput={() => {
+              recalled = null;
+              commandMenuDismissed = false;
+              commandHighlight = 0;
+              syncCaret();
+            }}
+            onkeyup={syncCaret}
+            onclick={syncCaret}
+            rows="2"
+            disabled={disabled || !accepting}
+          ></textarea>
+          <!-- Placeholder-style hint after an inserted command, which a native
+             placeholder cannot show once the field holds text. -->
+          {#if inputHint}
+            <div class="input-hint" id={`${uid}-input-hint`}>
+              <span class="input-hint__typed" aria-hidden="true">{draft}</span>{inputHint}
+            </div>
           {/if}
-          <!-- The slot keeps its width while empty, so the spinner appearing
+        </div>
+        <div class="toolbar">
+          <div class="chips">
+            {#each primaryOptions as option (option.id)}
+              <ChatOptionMenu {option} disabled={optionsDisabled} onchange={(value) => configure(option.id, value)} />
+            {/each}
+            {#if otherOptions.length}
+              <button
+                type="button"
+                class="tb-chip"
+                aria-label="Agent settings"
+                aria-expanded={settingsOpen}
+                title="Agent settings"
+                onclick={() => (settingsOpen = !settingsOpen)}
+              >
+                <Settings size={14} />
+              </button>
+            {/if}
+          </div>
+          <span class={turnStatus.hidden ? "kit-sr-only" : "turn-status"} role="status">{turnStatus.text}</span>
+          <!-- A degraded start stays quiet here: the chat works, so it is not an
+             error and never takes space from the conversation. -->
+          {#if notices.length}
+            <span class="chat-notice">
+              <Tooltip align="end" focusable openDelayMs={0}>
+                <AlertIcon size={14} role="img" aria-label={notices.join(" ")} />
+                {#snippet content()}
+                  {#each notices as notice, index (index)}<p class="chat-notice__text">{notice}</p>{/each}
+                {/snippet}
+              </Tooltip>
+            </span>
+          {/if}
+          <div class="send-cluster">
+            {#if running && steeringSupported}
+              <button
+                type="button"
+                class="tb-chip tb-chip--queue"
+                aria-label="Queue"
+                aria-keyshortcuts="Alt+Enter"
+                title={`Queue for after this reply (${queueShortcutLabel})`}
+                disabled={!canSend}
+                onclick={() => send("queue")}
+              >
+                <ListPlus size={14} aria-hidden="true" /><span>Queue</span>
+              </button>
+            {/if}
+            <!-- The slot keeps its width while empty, so the spinner appearing
                never takes room from the chips and wraps the row. A status shown
                as text takes its place, next to the buttons it describes. -->
-          {#if turnStatus.spinner || turnStatus.hidden}<span class="turn-spinner" aria-hidden="true">{#if turnStatus.spinner}<Spinner size={14} label="" />{/if}</span>{/if}
-          {#if (running || stopping || chatState?.agentTurn) && !chatState?.externalReadOnly}<button type="button" class="round stop" aria-label="Stop reply" title={stopping ? "Stopping…" : "Stop reply"} disabled={stopping || !connected || disabled} onclick={() => connection?.send({type: "cancel"})}><Square size={13} fill="currentColor" strokeWidth={0} /></button>{/if}
-          {#if !running}
-            <button type="submit" class="round send" aria-label="Send" title="Send (Enter) · new line (Shift+Enter)" disabled={!canSend}><ArrowUp size={16} /></button>
-          {:else if steeringSupported}
-            <button type="submit" class="round send" aria-label="Steer reply" title="Steer reply (Enter) · new line (Shift+Enter)" disabled={!canSend}><CornerDownLeft size={16} /></button>
-          {:else}
-            <button type="submit" class="round send" aria-label="Queue message" title="Queue message (Enter) · new line (Shift+Enter)" disabled={!canSend}><ListPlus size={16} /></button>
-          {/if}
+            {#if turnStatus.spinner || turnStatus.hidden}
+              <span class="turn-spinner" aria-hidden="true">
+                {#if turnStatus.spinner}<Spinner size={14} label="" />{/if}
+              </span>
+            {/if}
+            {#if (running || stopping || chatState?.agentTurn) && !chatState?.externalReadOnly}
+              <button
+                type="button"
+                class="round stop"
+                aria-label="Stop reply"
+                title={stopping ? "Stopping…" : "Stop reply"}
+                disabled={stopping || !connected || disabled}
+                onclick={() => connection?.send({ type: "cancel" })}
+              >
+                <Square size={13} fill="currentColor" strokeWidth={0} />
+              </button>
+            {/if}
+            {#if !running}
+              <button
+                type="submit"
+                class="round send"
+                aria-label="Send"
+                title="Send (Enter) · new line (Shift+Enter)"
+                disabled={!canSend}
+              >
+                <ArrowUp size={16} />
+              </button>
+            {:else if steeringSupported}
+              <button
+                type="submit"
+                class="round send"
+                aria-label="Steer reply"
+                title="Steer reply (Enter) · new line (Shift+Enter)"
+                disabled={!canSend}
+              >
+                <CornerDownLeft size={16} />
+              </button>
+            {:else}
+              <button
+                type="submit"
+                class="round send"
+                aria-label="Queue message"
+                title="Queue message (Enter) · new line (Shift+Enter)"
+                disabled={!canSend}
+              >
+                <ListPlus size={16} />
+              </button>
+            {/if}
+          </div>
         </div>
-      </div>
-    </form>
+      </form>
     {/if}
   </div>
 </section>
@@ -875,7 +1256,18 @@
 <style>
   /* One reading column for everything in the pane: the conversation, notices,
      requests, and the composer share its width and edges. */
-  .acp-workspace { --acp-column: 64rem; --acp-gutter: 5.5rem; container: acp-pane / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--bg-primary); color: var(--text-primary); }
+  .acp-workspace {
+    --acp-column: 64rem;
+    --acp-gutter: 5.5rem;
+    container: acp-pane / inline-size;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+  }
   .acp-workspace {
     --font-size-xs: calc(var(--font-size-acp) * 11 / 13);
     --font-size-sm: calc(var(--font-size-acp) * 12 / 13);
@@ -890,61 +1282,253 @@
      to two lines, which fit the control row's height on touch. At large chat
      fonts the floor stops at a quarter of the composer and words break, so the
      status never pushes the send controls out of the composer. */
-  .turn-status { flex: 0 1000 auto; min-width: min(10ch, 25cqi); overflow-wrap: anywhere; align-self: center; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: end; }
-  .turn-spinner { display: inline-flex; flex: none; width: 14px; }
-  .chat-notice { display: flex; flex: none; align-self: center; color: var(--accent-amber); }
-  .chat-notice :global(.kit-tooltip-trigger) { align-items: center; justify-content: center; }
-  .chat-notice__text { margin: 0; }
-  .chat-notice__text + .chat-notice__text { margin-top: var(--space-3); }
-  .conversation { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container: acp-conversation / inline-size; }
-  .messages { display: flex; flex-direction: column; gap: var(--space-6); max-width: var(--acp-column); margin: 0 auto; padding: var(--space-6); overflow-wrap: anywhere; }
-  .empty { color: var(--text-secondary); }
+  .turn-status {
+    flex: 0 1000 auto;
+    min-width: min(10ch, 25cqi);
+    overflow-wrap: anywhere;
+    align-self: center;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    text-align: end;
+  }
+  .turn-spinner {
+    display: inline-flex;
+    flex: none;
+    width: 14px;
+  }
+  .chat-notice {
+    display: flex;
+    flex: none;
+    align-self: center;
+    color: var(--accent-amber);
+  }
+  .chat-notice :global(.kit-tooltip-trigger) {
+    align-items: center;
+    justify-content: center;
+  }
+  .chat-notice__text {
+    margin: 0;
+  }
+  .chat-notice__text + .chat-notice__text {
+    margin-top: var(--space-3);
+  }
+  .conversation {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    container: acp-conversation / inline-size;
+  }
+  .messages {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    max-width: var(--acp-column);
+    margin: 0 auto;
+    padding: var(--space-6);
+    overflow-wrap: anywhere;
+  }
+  .empty {
+    color: var(--text-secondary);
+  }
   /* Appears only once a load takes long enough to notice, so a fast one does
      not flash. */
-  .loading { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding-block: var(--space-8); color: var(--text-secondary); animation: chat-loading-appear 150ms ease-out 400ms both; }
-  @keyframes chat-loading-appear { from { opacity: 0; } to { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .loading { animation-duration: 0s; } }
-  .dock, .error { width: 100%; max-width: var(--acp-column); margin-inline: auto; padding-inline: var(--space-6); }
-  .messages > :global(.request) { align-self: flex-start; width: 100%; max-width: 36rem; }
-  .messages > :global(.request--question), .messages > :global(.request--details) { max-width: none; }
-  .permission { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    padding-block: var(--space-8);
+    color: var(--text-secondary);
+    animation: chat-loading-appear 150ms ease-out 400ms both;
+  }
+  @keyframes chat-loading-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .loading {
+      animation-duration: 0s;
+    }
+  }
+  .dock,
+  .error {
+    width: 100%;
+    max-width: var(--acp-column);
+    margin-inline: auto;
+    padding-inline: var(--space-6);
+  }
+  .messages > :global(.request) {
+    align-self: flex-start;
+    width: 100%;
+    max-width: 36rem;
+  }
+  .messages > :global(.request--question),
+  .messages > :global(.request--details) {
+    max-width: none;
+  }
+  .permission {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
   /* The card supplies the spacing that a tool row's details bring along. */
-  .permission :global(.details) { padding: 0; }
-  .permission :global(.details .kit-disclosure--plain > .kit-disclosure__content) { padding-bottom: 0; }
-  .permission-title { margin: 0; color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .permission-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .permission :global(.details) {
+    padding: 0;
+  }
+  .permission :global(.details .kit-disclosure--plain > .kit-disclosure__content) {
+    padding-bottom: 0;
+  }
+  .permission-title {
+    margin: 0;
+    color: var(--text-primary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .permission-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
   /* Block axis only: the shared column rule above centers errors with
      margin-inline and owns their inline padding. */
-  .error { color: var(--accent-red); margin-block: 0; padding-block: var(--space-4); overflow-wrap: anywhere; }
-  .error p { margin: 0; }
-  .agent-exit > :global(button) { margin-top: var(--space-3); }
-  .error-code { font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-secondary); }
-  .error pre { max-height: 10rem; overflow: auto; margin: var(--space-3) 0 0; color: var(--text-primary); font-size: var(--font-size-xs); white-space: pre-wrap; }
-  .earlier { display: flex; justify-content: center; }
-  .outgoing { display: flex; flex-direction: column; gap: var(--space-2); }
-  .outgoing__refused { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-  .outgoing__refused p { margin: 0; color: var(--accent-red); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
-  .latest { align-self: center; padding: var(--space-3) var(--space-5); color: var(--text-primary); border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: var(--radius-md); font: inherit; }
+  .error {
+    color: var(--accent-red);
+    margin-block: 0;
+    padding-block: var(--space-4);
+    overflow-wrap: anywhere;
+  }
+  .error p {
+    margin: 0;
+  }
+  .agent-exit > :global(button) {
+    margin-top: var(--space-3);
+  }
+  .error-code {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+  .error pre {
+    max-height: 10rem;
+    overflow: auto;
+    margin: var(--space-3) 0 0;
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+    white-space: pre-wrap;
+  }
+  .earlier {
+    display: flex;
+    justify-content: center;
+  }
+  .outgoing {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .outgoing__refused {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .outgoing__refused p {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
+  .latest {
+    align-self: center;
+    padding: var(--space-3) var(--space-5);
+    color: var(--text-primary);
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface);
+    border-radius: var(--radius-md);
+    font: inherit;
+  }
   @media (pointer: coarse) {
-    .messages, .dock, .error { padding-inline: var(--space-4); }
-    .earlier :global(button) { min-height: var(--mobile-chrome-hit-target); }
-    .chat-notice :global(.kit-tooltip-trigger) { min-width: 24px; min-height: 24px; }
+    .messages,
+    .dock,
+    .error {
+      padding-inline: var(--space-4);
+    }
+    .earlier :global(button) {
+      min-height: var(--mobile-chrome-hit-target);
+    }
+    .chat-notice :global(.kit-tooltip-trigger) {
+      min-width: 24px;
+      min-height: 24px;
+    }
   }
   /* Reserve the message time/copy gutter (ChatMessageView .gutter) only when
      the pane is wide enough; narrow panes go without it. Declared after the
      touch padding so a wide touch pane still reserves the gutter. */
   @container acp-conversation (min-width: 40rem) {
-    .messages { padding-left: calc(var(--space-4) + var(--acp-gutter)); }
+    .messages {
+      padding-left: calc(var(--space-4) + var(--acp-gutter));
+    }
   }
   @container acp-pane (min-width: 40rem) {
-    .dock, .error { padding-left: calc(var(--space-4) + var(--acp-gutter)); }
+    .dock,
+    .error {
+      padding-left: calc(var(--space-4) + var(--acp-gutter));
+    }
   }
-  .attachments { display: flex; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-3); }
-  .attachment { position: relative; display: flex; align-items: center; justify-content: center; width: 5rem; height: 5rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); }
-  .attachment img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
-  .attachment button { position: absolute; top: 0; right: 0; display: flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
-  .attachment button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
-  @media (pointer: coarse) { .attachment button { width: var(--mobile-chrome-hit-target); height: var(--mobile-chrome-hit-target); } }
+  .attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .attachment {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 5rem;
+    height: 5rem;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+  }
+  .attachment img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: inherit;
+  }
+  .attachment button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+  .attachment button:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+  @media (pointer: coarse) {
+    .attachment button {
+      width: var(--mobile-chrome-hit-target);
+      height: var(--mobile-chrome-hit-target);
+    }
+  }
   .dock {
     position: relative;
     flex: none;
@@ -953,8 +1537,20 @@
     gap: var(--space-4);
     padding-block: var(--space-2) var(--space-5);
   }
-  .supervision { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding-block: var(--space-2); font-size: var(--font-size-sm); color: var(--text-secondary); }
-  .supervision > span { min-width: 0; overflow-wrap: anywhere; }
+  .supervision {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+  }
+  .supervision > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .composer {
     position: relative;
     container-type: inline-size;
@@ -966,11 +1562,7 @@
     transition: border-color var(--transition-fast) ease-out;
   }
   .composer:hover {
-    border-color: color-mix(
-      in srgb,
-      var(--text-muted) 60%,
-      var(--border-default)
-    );
+    border-color: color-mix(in srgb, var(--text-muted) 60%, var(--border-default));
   }
   .composer:focus-within,
   .prompt-drop .composer {
@@ -993,7 +1585,9 @@
     resize: none;
     field-sizing: content;
   }
-  .input { position: relative; }
+  .input {
+    position: relative;
+  }
   .input-hint {
     position: absolute;
     inset: 0;
@@ -1005,7 +1599,9 @@
     overflow-wrap: break-word;
     pointer-events: none;
   }
-  .input-hint__typed { visibility: hidden; }
+  .input-hint__typed {
+    visibility: hidden;
+  }
   textarea::placeholder {
     color: var(--text-secondary);
   }
@@ -1149,8 +1745,15 @@
     color: var(--text-secondary);
   }
 
-  .settings-sheet { padding: var(--space-5); border-bottom: 1px solid var(--border-muted); }
-  .settings-sheet p { margin: var(--space-2) 0 var(--space-4); font-size: var(--font-size-xs); color: var(--text-secondary); }
+  .settings-sheet {
+    padding: var(--space-5);
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .settings-sheet p {
+    margin: var(--space-2) 0 var(--space-4);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
   .send-cluster {
     flex: none;
     display: flex;
@@ -1203,7 +1806,12 @@
   }
 
   @media (pointer: coarse) {
-    .acp-workspace :global(.tb-chip), .round, .permission-actions :global(button) { min-width: var(--mobile-chrome-hit-target); min-height: var(--mobile-chrome-hit-target); }
+    .acp-workspace :global(.tb-chip),
+    .round,
+    .permission-actions :global(button) {
+      min-width: var(--mobile-chrome-hit-target);
+      min-height: var(--mobile-chrome-hit-target);
+    }
     /* Enter inserts a newline on touch keyboards, so the key hints do not apply. */
     .acp-workspace {
       --font-size-xs: calc(var(--font-size-acp) * 12 / 13);
@@ -1213,13 +1821,31 @@
       --font-size-xl: calc(var(--font-size-acp) * 17 / 13);
       --font-size-2xl: calc(var(--font-size-acp) * 22 / 13);
     }
-    .messages { gap: var(--space-4); padding-block: var(--space-4); font-size: max(var(--font-size-acp), var(--font-size-phone-prose)); }
-    .messages :global(.markdown) { font-size: inherit; }
-    .permission-title { font-size: var(--font-size-sm); }
-    textarea, .input-hint { padding-block: var(--space-3); font-size: max(var(--font-size-acp), var(--font-size-touch-field)); }
-    textarea { min-height: var(--mobile-chrome-hit-target); }
-    .toolbar { padding-block: var(--space-2); }
+    .messages {
+      gap: var(--space-4);
+      padding-block: var(--space-4);
+      font-size: max(var(--font-size-acp), var(--font-size-phone-prose));
+    }
+    .messages :global(.markdown) {
+      font-size: inherit;
+    }
+    .permission-title {
+      font-size: var(--font-size-sm);
+    }
+    textarea,
+    .input-hint {
+      padding-block: var(--space-3);
+      font-size: max(var(--font-size-acp), var(--font-size-touch-field));
+    }
+    textarea {
+      min-height: var(--mobile-chrome-hit-target);
+    }
+    .toolbar {
+      padding-block: var(--space-2);
+    }
     /* The workspace layout owns the device safe area, not each chat pane. */
-    .dock { padding: var(--space-2) var(--space-4) var(--space-4); }
+    .dock {
+      padding: var(--space-2) var(--space-4) var(--space-4);
+    }
   }
 </style>

@@ -1,10 +1,7 @@
 <script lang="ts">
   import { DiffStats, StatusDot } from "@kenn-io/kit-ui";
   import type { CommitInfo } from "../../api/types.js";
-  import {
-    localDateLabel,
-    parseAPITimestamp,
-  } from "../../utils/time.js";
+  import { localDateLabel, parseAPITimestamp } from "../../utils/time.js";
 
   interface Props {
     commit: CommitInfo;

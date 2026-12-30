@@ -4,21 +4,11 @@
   import KbdBadge from "./KbdBadge.svelte";
   import { overlayScrollbars, TextInput, foldText } from "@kenn-io/kit-ui";
   import Modal from "../shared/Modal.svelte";
-  import {
-    closeCheatsheet,
-    isCheatsheetOpen,
-  } from "../../stores/keyboard/cheatsheet-state.svelte.js";
+  import { closeCheatsheet, isCheatsheetOpen } from "../../stores/keyboard/cheatsheet-state.svelte.js";
   import { buildContext } from "../../stores/keyboard/context.svelte.js";
-  import {
-    getAllActions,
-    getAllCheatsheetEntries,
-  } from "../../stores/keyboard/registry.svelte.js";
+  import { getAllActions, getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
   import { isActionVisible } from "../../stores/keyboard/visibility.js";
-  import type {
-    Action,
-    CheatsheetEntry,
-    ScopeTag,
-  } from "../../stores/keyboard/types.js";
+  import type { Action, CheatsheetEntry, ScopeTag } from "../../stores/keyboard/types.js";
 
   // getStores() returns undefined when the cheatsheet is mounted outside the
   // <Provider> context (notably the unit-test fixture in
@@ -46,9 +36,7 @@
   // in the no-Provider test fixture path where surfacing every action lets
   // unit tests drive grouping without standing up the full app context.
   const visibleActions = $derived<Action[]>(
-    stores
-      ? getAllActions().filter((a) => isActionVisible(a, buildContext(stores)))
-      : getAllActions(),
+    stores ? getAllActions().filter((a) => isActionVisible(a, buildContext(stores))) : getAllActions(),
   );
 
   // Read once per opening: this list's modal switches some view keys off, and
@@ -67,12 +55,7 @@
   // belong in the Commands section.
   const onThisViewActions = $derived<Action[]>(
     visibleActions
-      .filter(
-        (a) =>
-          (a.scope === viewScope || a.scope === "detail-pr") &&
-          a.binding !== null &&
-          matchesFilter(a.label),
-      )
+      .filter((a) => (a.scope === viewScope || a.scope === "detail-pr") && a.binding !== null && matchesFilter(a.label))
       .slice()
       .sort((a, b) => a.label.localeCompare(b.label)),
   );
@@ -80,12 +63,7 @@
   // Group 2: global actions with a binding.
   const globalActions = $derived<Action[]>(
     visibleActions
-      .filter(
-        (a) =>
-          a.scope === "global" &&
-          a.binding !== null &&
-          matchesFilter(a.label),
-      )
+      .filter((a) => a.scope === "global" && a.binding !== null && matchesFilter(a.label))
       .slice()
       .sort((a, b) => a.label.localeCompare(b.label)),
   );
@@ -103,9 +81,7 @@
   // Group 4: cheatsheet entries registered by component handlers (e.g.
   // RepoTypeahead arrow-nav). Section is hidden entirely when none exist so
   // we don't render an empty header.
-  const componentEntries = $derived<CheatsheetEntry[]>(
-    allCheatsheetEntries.filter((e) => matchesFilter(e.label)),
-  );
+  const componentEntries = $derived<CheatsheetEntry[]>(allCheatsheetEntries.filter((e) => matchesFilter(e.label)));
 
   function bindingsOf(b: Action["binding"] | CheatsheetEntry["binding"]) {
     if (b === null) return [];
@@ -114,13 +90,7 @@
 </script>
 
 {#if isCheatsheetOpen()}
-  <Modal
-    open
-    ariaLabel="Keyboard shortcuts"
-    width={880}
-    frameId="cheatsheet"
-    onClose={closeCheatsheet}
-  >
+  <Modal open ariaLabel="Keyboard shortcuts" width={880} frameId="cheatsheet" onClose={closeCheatsheet}>
     <div class="cheatsheet">
       <TextInput
         class="cheatsheet-filter"
@@ -135,69 +105,69 @@
       <div class="cheatsheet-body" {@attach overlayScrollbars({ axis: "y" })}>
         <div class="cheatsheet-columns">
           {#if onThisViewActions.length > 0}
-          <section class="cheatsheet-section">
-            <div class="cheatsheet-section-header">On this view</div>
-            {#each onThisViewActions as action (action.id)}
-              <div class="cheatsheet-row">
-                <span class="cheatsheet-row-label">{action.label}</span>
-                <div class="cheatsheet-row-bindings">
-                  {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
-                    {#if i > 0}
-                      <span class="cheatsheet-row-sep">or</span>
-                    {/if}
-                    <KbdBadge binding={b} />
-                  {/each}
+            <section class="cheatsheet-section">
+              <div class="cheatsheet-section-header">On this view</div>
+              {#each onThisViewActions as action (action.id)}
+                <div class="cheatsheet-row">
+                  <span class="cheatsheet-row-label">{action.label}</span>
+                  <div class="cheatsheet-row-bindings">
+                    {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
+                      {#if i > 0}
+                        <span class="cheatsheet-row-sep">or</span>
+                      {/if}
+                      <KbdBadge binding={b} />
+                    {/each}
+                  </div>
                 </div>
-              </div>
-            {/each}
-          </section>
-        {/if}
-        {#if globalActions.length > 0}
-          <section class="cheatsheet-section">
-            <div class="cheatsheet-section-header">Global</div>
-            {#each globalActions as action (action.id)}
-              <div class="cheatsheet-row">
-                <span class="cheatsheet-row-label">{action.label}</span>
-                <div class="cheatsheet-row-bindings">
-                  {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
-                    {#if i > 0}
-                      <span class="cheatsheet-row-sep">or</span>
-                    {/if}
-                    <KbdBadge binding={b} />
-                  {/each}
+              {/each}
+            </section>
+          {/if}
+          {#if globalActions.length > 0}
+            <section class="cheatsheet-section">
+              <div class="cheatsheet-section-header">Global</div>
+              {#each globalActions as action (action.id)}
+                <div class="cheatsheet-row">
+                  <span class="cheatsheet-row-label">{action.label}</span>
+                  <div class="cheatsheet-row-bindings">
+                    {#each bindingsOf(action.binding) as b, i (action.id + ":" + i)}
+                      {#if i > 0}
+                        <span class="cheatsheet-row-sep">or</span>
+                      {/if}
+                      <KbdBadge binding={b} />
+                    {/each}
+                  </div>
                 </div>
-              </div>
-            {/each}
-          </section>
-        {/if}
-        {#if commandActions.length > 0}
-          <section class="cheatsheet-section">
-            <div class="cheatsheet-section-header">Commands</div>
-            {#each commandActions as action (action.id)}
-              <div class="cheatsheet-row">
-                <span class="cheatsheet-row-label">{action.label}</span>
-                <div class="cheatsheet-row-bindings"></div>
-              </div>
-            {/each}
-          </section>
-        {/if}
-        {#if componentEntries.length > 0}
-          <section class="cheatsheet-section">
-            <div class="cheatsheet-section-header">Component shortcuts</div>
-            {#each componentEntries as entry (entry.id)}
-              <div class="cheatsheet-row">
-                <span class="cheatsheet-row-label">{entry.label}</span>
-                <div class="cheatsheet-row-bindings">
-                  {#each bindingsOf(entry.binding) as b, i (entry.id + ":" + i)}
-                    {#if i > 0}
-                      <span class="cheatsheet-row-sep">or</span>
-                    {/if}
-                    <KbdBadge binding={b} />
-                  {/each}
+              {/each}
+            </section>
+          {/if}
+          {#if commandActions.length > 0}
+            <section class="cheatsheet-section">
+              <div class="cheatsheet-section-header">Commands</div>
+              {#each commandActions as action (action.id)}
+                <div class="cheatsheet-row">
+                  <span class="cheatsheet-row-label">{action.label}</span>
+                  <div class="cheatsheet-row-bindings"></div>
                 </div>
-              </div>
-            {/each}
-          </section>
+              {/each}
+            </section>
+          {/if}
+          {#if componentEntries.length > 0}
+            <section class="cheatsheet-section">
+              <div class="cheatsheet-section-header">Component shortcuts</div>
+              {#each componentEntries as entry (entry.id)}
+                <div class="cheatsheet-row">
+                  <span class="cheatsheet-row-label">{entry.label}</span>
+                  <div class="cheatsheet-row-bindings">
+                    {#each bindingsOf(entry.binding) as b, i (entry.id + ":" + i)}
+                      {#if i > 0}
+                        <span class="cheatsheet-row-sep">or</span>
+                      {/if}
+                      <KbdBadge binding={b} />
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            </section>
           {/if}
         </div>
       </div>

@@ -79,24 +79,14 @@
       >
         <GitCommitHorizontalIcon size={14} strokeWidth={1.8} aria-hidden="true" />
         <DiffScopeLabel {scope} />
-        <ChevronDownIcon
-          class="diff-scope-picker__chevron"
-          size={12}
-          strokeWidth={2}
-          aria-hidden="true"
-        />
+        <ChevronDownIcon class="diff-scope-picker__chevron" size={12} strokeWidth={2} aria-hidden="true" />
       </Button>
     {/snippet}
     <div class="diff-scope-picker__body" bind:this={menuEl}>
       <div class="diff-scope-picker__menu-header">
         <span>Commit range</span>
         {#if scope.kind !== "head"}
-          <button
-            class="diff-scope-picker__reset"
-            type="button"
-            disabled={disabled}
-            onclick={diffStore.resetToHead}
-          >
+          <button class="diff-scope-picker__reset" type="button" {disabled} onclick={diffStore.resetToHead}>
             Clear
           </button>
         {/if}
@@ -114,12 +104,7 @@
       {:else if commits && commits.length > 0}
         <div class="diff-scope-picker__list" {@attach overlayScrollbars({ axis: "y", host: menuEl })}>
           {#each commits as commit (commit.sha)}
-            <CommitListItem
-              {commit}
-              showStats
-              active={isActive(commit.sha)}
-              onclick={handleCommitClick}
-            />
+            <CommitListItem {commit} showStats active={isActive(commit.sha)} onclick={handleCommitClick} />
           {/each}
         </div>
       {:else if commits}

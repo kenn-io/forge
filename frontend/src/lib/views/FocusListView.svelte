@@ -119,17 +119,16 @@
     pendingScrollTop = parked?.scrollTop ?? null;
     paginationArmed = true;
     filtersExpanded = false;
-    searchInput = untrack(() => listType === "mrs"
-      ? pulls.getSearchQuery() ?? ""
-      : issues.getIssueSearchQuery() ?? "");
-    const execution = untrack(() => runtime.runCommand(
-      pollWhileVisible(Effect.sync(loadList), "15 seconds", { immediate: true }),
-      {
+    searchInput = untrack(() =>
+      listType === "mrs" ? (pulls.getSearchQuery() ?? "") : (issues.getIssueSearchQuery() ?? ""),
+    );
+    const execution = untrack(() =>
+      runtime.runCommand(pollWhileVisible(Effect.sync(loadList), "15 seconds", { immediate: true }), {
         operation: "poll focus list",
         safeContext: { listType, identity },
         onFailure: () => {},
-      },
-    ));
+      }),
+    );
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(loadList);
 
     return () => {
@@ -182,22 +181,16 @@
 
   function handlePRSelect(ref: PullRequestRouteRef): void {
     parkListPosition();
-    navigate(
-      routeFamily === "canonical"
-        ? buildPullRequestRoute(ref)
-        : buildFocusPullRequestRoute(ref),
-      { state: mobileListOriginState("pulls") },
-    );
+    navigate(routeFamily === "canonical" ? buildPullRequestRoute(ref) : buildFocusPullRequestRoute(ref), {
+      state: mobileListOriginState("pulls"),
+    });
   }
 
   function handleIssueSelect(ref: IssueRouteRef): void {
     parkListPosition();
-    navigate(
-      routeFamily === "canonical"
-        ? buildIssueRoute(ref)
-        : buildFocusIssueRoute(ref),
-      { state: mobileListOriginState("issues") },
-    );
+    navigate(routeFamily === "canonical" ? buildIssueRoute(ref) : buildFocusIssueRoute(ref), {
+      state: mobileListOriginState("issues"),
+    });
   }
 
   $effect(() => {
@@ -220,14 +213,10 @@
   const issueItems = $derived(issues.getFilteredIssues());
   const issueLoading = $derived(issues.isIssuesLoading());
   const issueError = $derived(issues.getIssuesError());
-  const listCapped = $derived(
-    listType === "mrs" ? pulls.isListCapped() : issues.isIssueListCapped(),
-  );
+  const listCapped = $derived(listType === "mrs" ? pulls.isListCapped() : issues.isIssueListCapped());
   const activeListError = $derived(listType === "mrs" ? prError : issueError);
   const activeLoadedItems = $derived(listType === "mrs" ? prLoaded : issueLoaded);
-  const activeRefreshRevision = $derived(
-    listType === "mrs" ? pulls.getRefreshRevision() : issues.getRefreshRevision(),
-  );
+  const activeRefreshRevision = $derived(listType === "mrs" ? pulls.getRefreshRevision() : issues.getRefreshRevision());
   const includedSearchTeams = $derived(
     parseSearchQuery(
       (listType === "mrs"
@@ -278,20 +267,30 @@
   function openPRContextMenu(event: MouseEvent, pr: PullRequest): void {
     const multi = pullSelection.selected.length > 1 && pullSelection.has(pr);
     if (!multi) pullSelection.clear();
-    showContextMenu(event, (multi ? pullSelection.selected : [pr]).map((item) => ({ kind: "pull", item })));
+    showContextMenu(
+      event,
+      (multi ? pullSelection.selected : [pr]).map((item) => ({ kind: "pull", item })),
+    );
   }
 
   function openIssueContextMenu(event: MouseEvent, issue: Issue): void {
     const multi = issueSelection.selected.length > 1 && issueSelection.has(issue);
     if (!multi) issueSelection.clear();
-    showContextMenu(event, (multi ? issueSelection.selected : [issue]).map((item) => ({ kind: "issue", item })));
+    showContextMenu(
+      event,
+      (multi ? issueSelection.selected : [issue]).map((item) => ({ kind: "issue", item })),
+    );
   }
 
   // A menu action can finish after this view unmounts, so reload the store's
   // current query rather than this view's parameters. Request a fresh read so
   // an in-flight pre-mutation fetch for the same query cannot hide the change.
   function reloadAfterItemAction(): void {
-    const options = { operation: "reload focus list after item action", safeContext: { listType }, onFailure: () => {} };
+    const options = {
+      operation: "reload focus list after item action",
+      safeContext: { listType },
+      onFailure: () => {},
+    };
     if (listType === "mrs") runtime.runCommand(pulls.loadPullsEffect(undefined, { fresh: true }), options);
     else runtime.runCommand(issues.loadIssuesEffect(undefined, { fresh: true }), options);
   }
@@ -445,16 +444,14 @@
   );
   const shownIssues = $derived(
     issueGroups === null
-      ? (listType === "issues" ? issueItems : [])
+      ? listType === "issues"
+        ? issueItems
+        : []
       : issueGroups.flatMap((group) => (group.collapsed ? [] : group.items)),
   );
 
-  const itemCount = $derived(
-    listType === "mrs" ? prItems.length : issueItems.length,
-  );
-  const itemLabel = $derived(
-    listType === "mrs" ? "PRs" : "issues",
-  );
+  const itemCount = $derived(listType === "mrs" ? prItems.length : issueItems.length);
+  const itemLabel = $derived(listType === "mrs" ? "PRs" : "issues");
 </script>
 
 {#snippet labelFilterMenu()}
@@ -513,23 +510,19 @@
     </div>
   {/if}
   {#if phonePresentation}
-    <div id="focus-list-filters" class="filter-bar" class:filter-bar--expanded={filtersExpanded} {@attach overlayScrollbars({ axis: "y" })}>
+    <div
+      id="focus-list-filters"
+      class="filter-bar"
+      class:filter-bar--expanded={filtersExpanded}
+      {@attach overlayScrollbars({ axis: "y" })}
+    >
       {#if filtersExpanded}
         {#if showRepoSelector}
           <div class="mobile-repo-filter">
-            <RepoTypeahead
-              selected={selectedRepo}
-              onchange={setGlobalRepo}
-              allowPresetManagement={false}
-              mobile
-            />
+            <RepoTypeahead selected={selectedRepo} onchange={setGlobalRepo} allowPresetManagement={false} mobile />
           </div>
         {/if}
-        <FilterSectionsPanel
-          sections={filterMenu.sections}
-          resetLabel="Reset view"
-          onReset={filterMenu.reset}
-        />
+        <FilterSectionsPanel sections={filterMenu.sections} resetLabel="Reset view" onReset={filterMenu.reset} />
       {/if}
     </div>
   {/if}
@@ -542,7 +535,7 @@
     filtersActive={filtersExpanded || filterMenu.changed}
     oninput={onSearchInput}
     onsubmit={searchDebounce.submit}
-    ontoggle={() => filtersExpanded = !filtersExpanded}
+    ontoggle={() => (filtersExpanded = !filtersExpanded)}
   />
   <PinnedFilterStrip
     surface={listType === "mrs" ? "pulls" : "issues"}
@@ -558,9 +551,7 @@
   />
 
   {#if (listType === "mrs" ? pulls.getFilterState() : issues.getIssueFilterState()) !== "open"}
-    <p class="state-note">
-      Showing items closed after tracking began
-    </p>
+    <p class="state-note">Showing items closed after tracking began</p>
   {/if}
   {#if activeListError !== null && activeLoadedItems.length > 0}
     <ListLoadErrorBanner error={activeListError} onretry={loadList} />
@@ -639,11 +630,7 @@
       {/if}
     {/if}
     {#if listCapped && (!chunked || pageLimit < 500)}
-      <div
-        class="focus-list-loading-sentinel"
-        aria-live="polite"
-        {@attach autoloadMore}
-      >
+      <div class="focus-list-loading-sentinel" aria-live="polite" {@attach autoloadMore}>
         {#if prLoading || issueLoading}Loading more…{/if}
       </div>
     {/if}

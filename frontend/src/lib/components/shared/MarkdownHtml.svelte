@@ -25,12 +25,7 @@
     transformHtml?: ((html: string) => string) | undefined;
   }
 
-  const {
-    raw,
-    repo = undefined,
-    options = undefined,
-    transformHtml = undefined,
-  }: Props = $props();
+  const { raw, repo = undefined, options = undefined, transformHtml = undefined }: Props = $props();
   const runtime = getAppRuntime();
 
   interface ResolvedMarkdown {
@@ -52,16 +47,17 @@
   const finishedKey = $derived(JSON.stringify([raw, repoKey, interactiveTasks, collapseSingleLineBreaks]));
   const renderedHtml = $derived.by(() => {
     if (
-      resolved !== null
-      && resolved.raw === raw
-      && resolved.repoKey === repoKey
-      && resolved.interactiveTasks === interactiveTasks
-      && resolved.collapseSingleLineBreaks === collapseSingleLineBreaks
+      resolved !== null &&
+      resolved.raw === raw &&
+      resolved.repoKey === repoKey &&
+      resolved.interactiveTasks === interactiveTasks &&
+      resolved.collapseSingleLineBreaks === collapseSingleLineBreaks
     ) {
       return resolved.html;
     }
-    return finishedHtml.get(finishedKey)
-      ?? renderMarkdownSync(raw, repo, { interactiveTasks, collapseSingleLineBreaks });
+    return (
+      finishedHtml.get(finishedKey) ?? renderMarkdownSync(raw, repo, { interactiveTasks, collapseSingleLineBreaks })
+    );
   });
   // Parent refreshes can recreate the transform without changing the markdown.
   // Apply it separately so highlighted content never falls back to plain HTML.
@@ -78,30 +74,33 @@
       interactiveTasks: currentInteractiveTasks,
       collapseSingleLineBreaks: currentCollapse,
     };
-    const publish = (rendered: string) => Effect.sync(() => {
-      if (finishedHtml.size >= FINISHED_HTML_LIMIT) finishedHtml.clear();
-      finishedHtml.set(currentFinishedKey, rendered);
-      resolved = {
-        raw: currentRaw,
-        repoKey: currentRepoKey,
-        interactiveTasks: currentInteractiveTasks,
-        collapseSingleLineBreaks: currentCollapse,
-        html: rendered,
-      };
-    });
+    const publish = (rendered: string) =>
+      Effect.sync(() => {
+        if (finishedHtml.size >= FINISHED_HTML_LIMIT) finishedHtml.clear();
+        finishedHtml.set(currentFinishedKey, rendered);
+        resolved = {
+          raw: currentRaw,
+          repoKey: currentRepoKey,
+          interactiveTasks: currentInteractiveTasks,
+          collapseSingleLineBreaks: currentCollapse,
+          html: rendered,
+        };
+      });
     // Highlighted HTML first, then again once attachment probes answer.
-    const execution = untrack(() => runtime.runCommand(
-      renderMarkdownKnownMediaEffect(currentRaw, currentRepo, opts).pipe(
-        Effect.flatMap(publish),
-        Effect.andThen(renderMarkdownEffect(currentRaw, currentRepo, opts)),
-        Effect.flatMap(publish),
+    const execution = untrack(() =>
+      runtime.runCommand(
+        renderMarkdownKnownMediaEffect(currentRaw, currentRepo, opts).pipe(
+          Effect.flatMap(publish),
+          Effect.andThen(renderMarkdownEffect(currentRaw, currentRepo, opts)),
+          Effect.flatMap(publish),
+        ),
+        {
+          operation: "render markdown",
+          safeContext: { length: currentRaw.length },
+          onFailure: () => {},
+        },
       ),
-      {
-        operation: "render markdown",
-        safeContext: { length: currentRaw.length },
-        onFailure: () => {},
-      },
-    ));
+    );
     return execution.interrupt;
   });
 </script>

@@ -1,27 +1,23 @@
 <!-- Copied from the shared console chat; imports and touch sizing adapted for Forge. -->
 <script module lang="ts">
-  import {
-    createMarkdownRenderer,
-    escapeHtml,
-    type MarkdownRenderer,
-  } from "@kenn-io/kit-ui/utils/markdown"
-  import { isImageContent, isVideoContent, mediaDataURL } from "./chat-content.js"
-  import type { ChatContent } from "./chat-types.js"
+  import { createMarkdownRenderer, escapeHtml, type MarkdownRenderer } from "@kenn-io/kit-ui/utils/markdown";
+  import { isImageContent, isVideoContent, mediaDataURL } from "./chat-content.js";
+  import type { ChatContent } from "./chat-types.js";
   import {
     buildItemReferenceLink,
     parseKnownProviderItemURL,
     type ProviderContext,
-  } from "../../utils/item-reference.js"
+  } from "../../utils/item-reference.js";
 
-  type InlineMediaMap = Readonly<Record<string, ChatContent>>
+  type InlineMediaMap = Readonly<Record<string, ChatContent>>;
 
-  const LOCAL_MEDIA_ATTR = "data-local-media"
+  const LOCAL_MEDIA_ATTR = "data-local-media";
 
   function isLocalMediaHref(href: string): boolean {
-    if (!href || href.startsWith("//")) return false
-    if (href.startsWith("/")) return true
-    if (/^file:\/\//i.test(href)) return true
-    return /^[A-Za-z]:[/\\]/.test(href)
+    if (!href || href.startsWith("//")) return false;
+    if (href.startsWith("/")) return true;
+    if (/^file:\/\//i.test(href)) return true;
+    return /^[A-Za-z]:[/\\]/.test(href);
   }
 
   // Tag local Markdown image destinations so DOMPurify keeps their lookup key
@@ -33,146 +29,155 @@
       {
         name: "image",
         renderer(token) {
-          const href = typeof token["href"] === "string" ? token["href"] : ""
-          if (!isLocalMediaHref(href)) return false
+          const href = typeof token["href"] === "string" ? token["href"] : "";
+          if (!isLocalMediaHref(href)) return false;
           const alt = Array.isArray(token["tokens"])
             ? this.parser.parseInline(token["tokens"], this.parser.textRenderer)
             : typeof token["text"] === "string"
               ? token["text"]
-              : ""
+              : "";
           const title =
-            typeof token["title"] === "string" && token["title"]
-              ? ` title="${escapeHtml(token["title"])}"`
-              : ""
-          const src = href.startsWith("/") ? ` src="${escapeHtml(href)}"` : ""
-          return `<img${src} ${LOCAL_MEDIA_ATTR}="${escapeHtml(href)}" alt="${escapeHtml(alt)}"${title}>`
+            typeof token["title"] === "string" && token["title"] ? ` title="${escapeHtml(token["title"])}"` : "";
+          const src = href.startsWith("/") ? ` src="${escapeHtml(href)}"` : "";
+          return `<img${src} ${LOCAL_MEDIA_ATTR}="${escapeHtml(href)}" alt="${escapeHtml(alt)}"${title}>`;
         },
       },
     ],
-  })
+  });
   function chatRenderers(
     contexts: readonly ProviderContext[],
     inlineMedia?: InlineMediaMap,
   ): {
-    complete: MarkdownRenderer
-    streaming: MarkdownRenderer
+    complete: MarkdownRenderer;
+    streaming: MarkdownRenderer;
   } {
     const complete: MarkdownRenderer = {
       render: async (source) => decorate(await markdown.render(source), contexts, inlineMedia),
       renderSync: (source) => decorate(markdown.renderSync(source), contexts, inlineMedia),
-    }
+    };
     return {
       complete,
       streaming: {
         render: async (source) => complete.renderSync(source),
         renderSync: (source) => complete.renderSync(source),
       },
-    }
+    };
   }
   // Kit owns parsing, sanitization and prose styling. Add link destinations
   // on hover and focusable table scrolling for narrow layouts. Pull request
   // and issue links become item references that open in Forge; other links
   // open a browser tab. Local Markdown media destinations are replaced with
   // host-resolved payloads.
-  function decorate(
-    html: string,
-    contexts: readonly ProviderContext[],
-    inlineMedia?: InlineMediaMap,
-  ): string {
-    const container = document.createElement("template")
-    container.innerHTML = html
-    const fragment = container.content
+  function decorate(html: string, contexts: readonly ProviderContext[], inlineMedia?: InlineMediaMap): string {
+    const container = document.createElement("template");
+    container.innerHTML = html;
+    const fragment = container.content;
     for (const image of fragment.querySelectorAll(`img[${LOCAL_MEDIA_ATTR}]`)) {
-      const key = image.getAttribute(LOCAL_MEDIA_ATTR) ?? ""
-      image.removeAttribute(LOCAL_MEDIA_ATTR)
-      const media = inlineMedia && Object.hasOwn(inlineMedia, key) ? inlineMedia[key] : undefined
-      if (!media) continue
+      const key = image.getAttribute(LOCAL_MEDIA_ATTR) ?? "";
+      image.removeAttribute(LOCAL_MEDIA_ATTR);
+      const media = inlineMedia && Object.hasOwn(inlineMedia, key) ? inlineMedia[key] : undefined;
+      if (!media) continue;
       if (isImageContent(media)) {
-        const src = mediaDataURL(media, "image")
-        if (src) image.setAttribute("src", src)
-        continue
+        const src = mediaDataURL(media, "image");
+        if (src) image.setAttribute("src", src);
+        continue;
       }
       if (isVideoContent(media)) {
-        const src = mediaDataURL(media, "video")
-        if (!src) continue
-        const label = image.getAttribute("alt")?.trim() || media.name || "Video from agent"
-        const frame = document.createElement("span")
-        frame.className = "markdown-video-frame"
-        const video = document.createElement("video")
-        video.className = "markdown-video"
-        video.setAttribute("controls", "")
-        video.setAttribute("src", src)
-        video.setAttribute("aria-label", label)
-        video.setAttribute("data-file-name", label)
-        frame.append(video)
-        image.replaceWith(frame)
-        continue
+        const src = mediaDataURL(media, "video");
+        if (!src) continue;
+        const label = image.getAttribute("alt")?.trim() || media.name || "Video from agent";
+        const frame = document.createElement("span");
+        frame.className = "markdown-video-frame";
+        const video = document.createElement("video");
+        video.className = "markdown-video";
+        video.setAttribute("controls", "");
+        video.setAttribute("src", src);
+        video.setAttribute("aria-label", label);
+        video.setAttribute("data-file-name", label);
+        frame.append(video);
+        image.replaceWith(frame);
+        continue;
       }
       if (media.type === "audio") {
-        const src = mediaDataURL(media, "audio")
-        if (!src) continue
-        const label = image.getAttribute("alt")?.trim() || media.name || "Audio from agent"
-        const audio = document.createElement("audio")
-        audio.className = "chat-inline-audio"
-        audio.setAttribute("controls", "")
-        audio.setAttribute("src", src)
-        audio.setAttribute("aria-label", label)
-        image.replaceWith(audio)
+        const src = mediaDataURL(media, "audio");
+        if (!src) continue;
+        const label = image.getAttribute("alt")?.trim() || media.name || "Audio from agent";
+        const audio = document.createElement("audio");
+        audio.className = "chat-inline-audio";
+        audio.setAttribute("controls", "");
+        audio.setAttribute("src", src);
+        audio.setAttribute("aria-label", label);
+        image.replaceWith(audio);
       }
     }
     for (const table of fragment.querySelectorAll("table")) {
-      const scroll = document.createElement("div")
-      scroll.className = "table-scroll"
-      scroll.tabIndex = 0
-      scroll.setAttribute("role", "region")
-      scroll.setAttribute("aria-label", "Scrollable table")
-      table.replaceWith(scroll)
-      scroll.append(table)
+      const scroll = document.createElement("div");
+      scroll.className = "table-scroll";
+      scroll.tabIndex = 0;
+      scroll.setAttribute("role", "region");
+      scroll.setAttribute("aria-label", "Scrollable table");
+      table.replaceWith(scroll);
+      scroll.append(table);
     }
     for (const link of fragment.querySelectorAll("a[href]")) {
-      const destination = link.getAttribute("href") ?? ""
-      link.setAttribute("title", destination)
-      const ref = parseKnownProviderItemURL(destination, contexts)
+      const destination = link.getAttribute("href") ?? "";
+      link.setAttribute("title", destination);
+      const ref = parseKnownProviderItemURL(destination, contexts);
       if (ref) {
-        const { href, dataAttributes } = buildItemReferenceLink(ref)
-        link.classList.add("item-ref")
-        link.setAttribute("href", href)
+        const { href, dataAttributes } = buildItemReferenceLink(ref);
+        link.classList.add("item-ref");
+        link.setAttribute("href", href);
         for (const [name, value] of Object.entries(dataAttributes)) {
-          if (value !== undefined) link.setAttribute(name, value)
+          if (value !== undefined) link.setAttribute(name, value);
         }
-        continue
+        continue;
       }
-      link.setAttribute("target", "_blank")
-      link.setAttribute("rel", "noopener noreferrer")
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
     }
-    return container.innerHTML
+    return container.innerHTML;
   }
 </script>
 
 <script lang="ts">
-  import { copyToClipboard } from "@kenn-io/kit-ui/utils/clipboard"
-  import { onDestroy } from "svelte"
-  import { CopyButton } from "@kenn-io/kit-ui"
-  import { Markdown } from "@kenn-io/kit-ui"
-  import Brain from "@lucide/svelte/icons/brain"
-  import ChevronDown from "@lucide/svelte/icons/chevron-down"
-  import ChatContentBlock from "./ChatContentBlock.svelte"
-  import { senderLabel, type ChatMessage } from "./chat-types.js"
-  import { getStores } from "../../context.js"
-  import { localChatTimestamp } from "../../utils/time.js"
+  import { copyToClipboard } from "@kenn-io/kit-ui/utils/clipboard";
+  import { onDestroy } from "svelte";
+  import { CopyButton } from "@kenn-io/kit-ui";
+  import { Markdown } from "@kenn-io/kit-ui";
+  import Brain from "@lucide/svelte/icons/brain";
+  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import ChatContentBlock from "./ChatContentBlock.svelte";
+  import { senderLabel, type ChatMessage } from "./chat-types.js";
+  import { getStores } from "../../context.js";
+  import { localChatTimestamp } from "../../utils/time.js";
 
   // A person's prompt not in the transcript yet: on its way to the host,
   // accepted to steer the reply, or refused before the host took it.
-  type Delivery = "sending" | "steering" | "refused"
-  let { message, thoughtOpen, onThoughtToggle, streaming = false, delivery }: { message: ChatMessage; thoughtOpen: boolean; onThoughtToggle: () => void; streaming?: boolean; delivery?: Delivery } =
-    $props()
-  const deliveryLabel: Record<Delivery, string> = { sending: "Sending…", steering: "Steering the reply…", refused: "Not sent" }
-  const user = $derived(message.role === "user")
+  type Delivery = "sending" | "steering" | "refused";
+  let {
+    message,
+    thoughtOpen,
+    onThoughtToggle,
+    streaming = false,
+    delivery,
+  }: {
+    message: ChatMessage;
+    thoughtOpen: boolean;
+    onThoughtToggle: () => void;
+    streaming?: boolean;
+    delivery?: Delivery;
+  } = $props();
+  const deliveryLabel: Record<Delivery, string> = {
+    sending: "Sending…",
+    steering: "Steering the reply…",
+    refused: "Not sent",
+  };
+  const user = $derived(message.role === "user");
   // A coordinator's prompt reads as the coordinator's, not the person's.
-  const coordinator = $derived(user && message.sender?.kind === "coordinator")
-  const thought = $derived(message.role === "thought")
-  const id = $props.id()
-  const { settings } = getStores()
+  const coordinator = $derived(user && message.sender?.kind === "coordinator");
+  const thought = $derived(message.role === "thought");
+  const id = $props.id();
+  const { settings } = getStores();
   const renderers = $derived(
     chatRenderers(
       settings.getConfiguredRepos().map((repo) => ({
@@ -181,34 +186,28 @@
       })),
       message.inlineMedia ?? undefined,
     ),
-  )
-  let copied = $state(false)
-  let copyError = $state("")
-  let resetCopy: ReturnType<typeof setTimeout> | undefined
-  const timestamp = $derived(
-    message.createdAt ? new Date(message.createdAt) : null,
-  )
-  const stamp = $derived(timestamp ? localChatTimestamp(timestamp) : null)
-  onDestroy(() => clearTimeout(resetCopy))
+  );
+  let copied = $state(false);
+  let copyError = $state("");
+  let resetCopy: ReturnType<typeof setTimeout> | undefined;
+  const timestamp = $derived(message.createdAt ? new Date(message.createdAt) : null);
+  const stamp = $derived(timestamp ? localChatTimestamp(timestamp) : null);
+  onDestroy(() => clearTimeout(resetCopy));
   async function copy(): Promise<void> {
-    copyError = ""
+    copyError = "";
     if (await copyToClipboard(message.text)) {
-      copied = true
-      clearTimeout(resetCopy)
-      resetCopy = setTimeout(() => (copied = false), 1800)
+      copied = true;
+      clearTimeout(resetCopy);
+      resetCopy = setTimeout(() => (copied = false), 1800);
     } else {
-      copyError = "Could not copy message."
+      copyError = "Could not copy message.";
     }
   }
 </script>
 
 {#snippet body()}
   {#if message.text}
-    <Markdown
-      source={message.text}
-      renderer={streaming ? renderers.streaming : renderers.complete}
-      class="markdown"
-    />
+    <Markdown source={message.text} renderer={streaming ? renderers.streaming : renderers.complete} class="markdown" />
   {/if}
   {#if message.content}<ChatContentBlock content={message.content} />{/if}
 {/snippet}
@@ -233,7 +232,11 @@
   <div class="cell">
     {#if user}
       {#if coordinator}<span class="sender">{senderLabel(message.sender)}</span>{/if}
-      {#if message.text}<p class="message-body bubble" class:coordinator class:pending={!!delivery} data-kit-tone="info">{message.text}</p>{/if}
+      {#if message.text}
+        <p class="message-body bubble" class:coordinator class:pending={!!delivery} data-kit-tone="info">
+          {message.text}
+        </p>
+      {/if}
       {#each message.images ?? [] as image}
         <ChatContentBlock content={image} />
       {/each}
@@ -247,11 +250,7 @@
           aria-controls={`${id}-thought`}
           onclick={onThoughtToggle}
         >
-          <Brain size={13} aria-hidden="true" />Thinking<ChevronDown
-            size={12}
-            class="chevron"
-            aria-hidden="true"
-          />
+          <Brain size={13} aria-hidden="true" />Thinking<ChevronDown size={12} class="chevron" aria-hidden="true" />
         </button>
         {#if thoughtOpen}
           <div class="thought-body" id={`${id}-thought`}>
@@ -269,14 +268,14 @@
          left of the cell, laid over reserved space so nothing reflows; panes
          too narrow for the gutter show them as a quiet line below the message. -->
     {#if timestamp || (!thought && ((!streaming && message.text) || copyError))}
-    <div class="gutter" class:pinned={!!copyError || copied}>
-    {#if timestamp && stamp}
-      <time datetime={message.createdAt} title={timestamp.toLocaleString()}
-        >{#if stamp.date}<span class="date">{stamp.date}</span>{" "}{/if}<span>{stamp.time}</span></time
-      >
-    {/if}
-    {#if !thought && !streaming && message.text}{@render copyAction()}{/if}
-    </div>
+      <div class="gutter" class:pinned={!!copyError || copied}>
+        {#if timestamp && stamp}
+          <time datetime={message.createdAt} title={timestamp.toLocaleString()}>
+            {#if stamp.date}<span class="date">{stamp.date}</span>{" "}{/if}<span>{stamp.time}</span>
+          </time>
+        {/if}
+        {#if !thought && !streaming && message.text}{@render copyAction()}{/if}
+      </div>
     {/if}
   </div>
 </article>
@@ -304,8 +303,7 @@
     padding: var(--space-4) var(--space-5);
     background: var(--kit-tone-band-bg);
     border: 1px solid var(--kit-tone-border);
-    border-radius: var(--radius-md) var(--radius-md) var(--radius-sm)
-      var(--radius-md);
+    border-radius: var(--radius-md) var(--radius-md) var(--radius-sm) var(--radius-md);
     color: var(--kit-tone-ink);
     line-height: 1.55;
     white-space: pre-wrap;

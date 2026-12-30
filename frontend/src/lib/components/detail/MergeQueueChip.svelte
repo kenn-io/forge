@@ -1,11 +1,5 @@
 <script lang="ts">
-  import {
-    Button,
-    Chip,
-    Spinner,
-    formatRelativeTime,
-    overlayScrollbars,
-  } from "@kenn-io/kit-ui";
+  import { Button, Chip, Spinner, formatRelativeTime, overlayScrollbars } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { Effect } from "effect";
@@ -22,11 +16,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getNavigate, getStores } from "../../context.js";
   import { makeLatestSharedRead } from "../../effect/latest-shared-read.js";
-  import {
-    buildMergeQueuesRoute,
-    buildPullRequestRoute,
-    type PullRequestRouteRef,
-  } from "../../routes.js";
+  import { buildMergeQueuesRoute, buildPullRequestRoute, type PullRequestRouteRef } from "../../routes.js";
   import { isPlainPrimaryClick, withBasePath } from "../../stores/router.svelte.js";
   import type { StoreInstances } from "../../types.js";
   import { localDateTimeLabel } from "../../utils/time.js";
@@ -114,8 +104,7 @@
     if (number !== undefined) {
       const byNumber = groups.find(
         (candidate) =>
-          candidate.entries.some((pr) => pr.Number === number) ||
-          candidate.removals.some((pr) => pr.Number === number),
+          candidate.entries.some((pr) => pr.Number === number) || candidate.removals.some((pr) => pr.Number === number),
       );
       if (byNumber) return byNumber;
     }
@@ -301,12 +290,7 @@
 
 {#snippet queuePanel()}
   <div class="merge-queue-collapse">
-    <div
-      class="merge-queue-panel"
-      role="region"
-      aria-label={panelLabel}
-      {@attach overlayScrollbars({ axis: "both" })}
-    >
+    <div class="merge-queue-panel" role="region" aria-label={panelLabel} {@attach overlayScrollbars({ axis: "both" })}>
       <div class="merge-queue-panel__header">
         <span class="merge-queue-panel__heading">
           {#if displayBranch}
@@ -344,9 +328,7 @@
       {/if}
 
       {#if !loaded && currentError === null}
-        <div class="merge-queue-panel__state" role="status">
-          <Spinner size={14} />Loading merge queue
-        </div>
+        <div class="merge-queue-panel__state" role="status"><Spinner size={14} />Loading merge queue</div>
       {:else if !loaded && currentError !== null}
         <div class="merge-queue-panel__state" role="alert">
           <span>{currentError}</span>
@@ -371,9 +353,7 @@
                 >
                   <span
                     class="merge-queue-panel__position"
-                    title={hasMergeQueuePosition(itemEntry)
-                      ? undefined
-                      : "The queue has not reported a position yet"}
+                    title={hasMergeQueuePosition(itemEntry) ? undefined : "The queue has not reported a position yet"}
                   >
                     {hasMergeQueuePosition(itemEntry) ? itemEntry.position : "–"}
                   </span>
@@ -386,11 +366,13 @@
                       <Chip size="sm" tone={state.tone}>{state.label}</Chip>
                       <span class="merge-queue-panel__meta">
                         {authorLabel(pr)} ·
-                        <time
-                          datetime={itemEntry.enqueued_at}
-                          title={localDateTimeLabel(itemEntry.enqueued_at)}
-                        >{formatRelativeTime(itemEntry.enqueued_at)}</time>
-                        {#if itemEntry.estimated_time_to_merge_seconds !== undefined && itemEntry.estimated_time_to_merge_seconds > 0}
+                        <time datetime={itemEntry.enqueued_at} title={localDateTimeLabel(itemEntry.enqueued_at)}>
+                          {formatRelativeTime(itemEntry.enqueued_at)}
+                        </time>
+                        {#if
+                          itemEntry.estimated_time_to_merge_seconds !== undefined &&
+                          itemEntry.estimated_time_to_merge_seconds > 0
+                        }
                           · merges in {formatMergeQueueEta(itemEntry.estimated_time_to_merge_seconds)}
                         {/if}
                       </span>
@@ -429,10 +411,9 @@
                       <Chip size="sm" tone="danger">{mergeQueueRemovalReason(itemRemoval)}</Chip>
                       <span class="merge-queue-panel__meta">
                         {authorLabel(pr)} ·
-                        <time
-                          datetime={itemRemoval.removed_at}
-                          title={localDateTimeLabel(itemRemoval.removed_at)}
-                        >{formatRelativeTime(itemRemoval.removed_at)}</time>
+                        <time datetime={itemRemoval.removed_at} title={localDateTimeLabel(itemRemoval.removed_at)}>
+                          {formatRelativeTime(itemRemoval.removed_at)}
+                        </time>
                         {#if itemRemoval.failed_checks && itemRemoval.failed_checks.length > 0}
                           · {itemRemoval.failed_checks.map((check) => check.name).join(", ")}
                         {/if}

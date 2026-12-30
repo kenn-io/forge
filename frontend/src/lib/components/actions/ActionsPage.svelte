@@ -23,16 +23,8 @@
   import { workflowRepositoryKey, type WorkflowRepositoryRef } from "../../stores/workflow-actions.svelte.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { getStores } from "../../context.js";
-  import {
-    normalizeSummaries,
-    repoKey,
-    repoStateKey,
-    type RepoSummaryCard,
-  } from "../repositories/repoSummary.js";
-  import {
-    RepoSummaryWorkflow,
-    type RepoSummaryReadError,
-  } from "../repositories/repo-summary-workflow.js";
+  import { normalizeSummaries, repoKey, repoStateKey, type RepoSummaryCard } from "../repositories/repoSummary.js";
+  import { RepoSummaryWorkflow, type RepoSummaryReadError } from "../repositories/repo-summary-workflow.js";
   import { getGlobalRepo, parseRepoFilterValue } from "../../stores/filter.svelte.js";
   import { readSearchFilter, writeSearchFilter } from "../../stores/search-filter.js";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
@@ -46,10 +38,7 @@
   } from "./actions-pane-widths.js";
   import { workflowStatusPresentation } from "./workflow-run-status.js";
   import WorkflowDispatchForm, { type WorkflowDispatchRequest } from "./WorkflowDispatchForm.svelte";
-  import {
-    workflowActionsErrorMessage,
-    workflowDispatchPresentation,
-  } from "./workflow-dispatch-presentation.js";
+  import { workflowActionsErrorMessage, workflowDispatchPresentation } from "./workflow-dispatch-presentation.js";
   import WorkflowRunList from "./WorkflowRunList.svelte";
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
 
@@ -71,9 +60,7 @@
   const capableSummaries = $derived(filteredSummaries.filter(supportsWorkflowActions));
   const unsupportedSummaries = $derived(filteredSummaries.filter((summary) => !supportsWorkflowActions(summary)));
   const selectedSummary = $derived(
-    capableSummaries.find((summary) => repoStateKey(summary) === selectedRepositoryKey)
-      ?? capableSummaries[0]
-      ?? null,
+    capableSummaries.find((summary) => repoStateKey(summary) === selectedRepositoryKey) ?? capableSummaries[0] ?? null,
   );
   const selectedRef = $derived(selectedSummary ? workflowRef(selectedSummary) : null);
   const snapshot = $derived(selectedRef ? workflowActions.getSnapshot(selectedRef) : null);
@@ -110,21 +97,22 @@
         label: option.label,
         active: railSort === option.value,
         closeOnSelect: true,
-        onSelect: () => { railSort = option.value; },
+        onSelect: () => {
+          railSort = option.value;
+        },
       })),
     },
   ]);
 
   function railOrder(list: RepoSummaryCard[]): RepoSummaryCard[] {
     const query = foldText(railSearch.trim());
-    const matches = query === ""
-      ? list
-      : list.filter((summary) => foldText(repoKey(summary)).includes(query));
-    return [...matches].sort((a, b) =>
-      (railSort === "activity"
-        ? (b.most_recent_activity_at ?? "").localeCompare(a.most_recent_activity_at ?? "")
-        : 0)
-      || a.name.localeCompare(b.name));
+    const matches = query === "" ? list : list.filter((summary) => foldText(repoKey(summary)).includes(query));
+    return [...matches].sort(
+      (a, b) =>
+        (railSort === "activity"
+          ? (b.most_recent_activity_at ?? "").localeCompare(a.most_recent_activity_at ?? "")
+          : 0) || a.name.localeCompare(b.name),
+    );
   }
 
   function ownerLabel(summary: RepoSummaryCard): string {
@@ -180,10 +168,12 @@
 
   function supportsWorkflowActions(summary: RepoSummaryCard): boolean {
     const capabilities = summary.repo.capabilities;
-    return !!repositoryKeyFromWire(summary.repo)
-      && capabilities.read_workflows
-      && capabilities.read_workflow_runs
-      && capabilities.workflow_dispatch;
+    return (
+      !!repositoryKeyFromWire(summary.repo) &&
+      capabilities.read_workflows &&
+      capabilities.read_workflow_runs &&
+      capabilities.workflow_dispatch
+    );
   }
 
   function workflowRef(summary: RepoSummaryCard): WorkflowRepositoryRef | null {
@@ -203,9 +193,7 @@
     if (failure._tag === "ApiProblemError") {
       return apiErrorMessage(failure.problem, "Could not load repositories for Actions.");
     }
-    return failure.cause instanceof Error
-      ? failure.cause.message
-      : "Could not load repositories for Actions.";
+    return failure.cause instanceof Error ? failure.cause.message : "Could not load repositories for Actions.";
   }
 
   function loadSummaries(): void {
@@ -218,14 +206,16 @@
         return normalizeSummaries(yield* workflow.read);
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            summariesError = summaryFailureMessage(failure);
-            summariesLoading = false;
-          }),
-          onSuccess: (loaded) => Effect.sync(() => {
-            summaries = loaded;
-            summariesLoading = false;
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              summariesError = summaryFailureMessage(failure);
+              summariesLoading = false;
+            }),
+          onSuccess: (loaded) =>
+            Effect.sync(() => {
+              summaries = loaded;
+              summariesLoading = false;
+            }),
         }),
       ),
       {
@@ -303,18 +293,22 @@
   function pollUnfinishedRuns(ref: WorkflowRepositoryRef | null): Attachment {
     return () => {
       if (!ref) return;
-      const poll = untrack(() => runtime.runCommand(
-        pollWhileVisible(Effect.sync(() => workflowActions.refreshRunsIfIdle(ref)), "30 seconds"),
-        {
-          operation: "actions.runs.poll",
-          safeContext: { surface: "actions" },
-          onFailure: () => undefined,
-        },
-      ));
+      const poll = untrack(() =>
+        runtime.runCommand(
+          pollWhileVisible(
+            Effect.sync(() => workflowActions.refreshRunsIfIdle(ref)),
+            "30 seconds",
+          ),
+          {
+            operation: "actions.runs.poll",
+            safeContext: { surface: "actions" },
+            onFailure: () => undefined,
+          },
+        ),
+      );
       return () => poll.interrupt();
     };
   }
-
 </script>
 
 {#snippet repositoryRow(summary: RepoSummaryCard)}
@@ -433,7 +427,9 @@
                     label={group.label}
                     count={group.items.length}
                     collapsed={collapsedGroups[group.label] === true}
-                    onclick={() => { collapsedGroups[group.label] = collapsedGroups[group.label] !== true; }}
+                    onclick={() => {
+                      collapsedGroups[group.label] = collapsedGroups[group.label] !== true;
+                    }}
                   >
                     {#each group.items as summary (repoStateKey(summary))}
                       {@render repositoryRow(summary)}
@@ -453,7 +449,9 @@
                   label="No workflow support"
                   count={railUnsupported.length}
                   collapsed={collapsedGroups.unsupported === true}
-                  onclick={() => { collapsedGroups.unsupported = collapsedGroups.unsupported !== true; }}
+                  onclick={() => {
+                    collapsedGroups.unsupported = collapsedGroups.unsupported !== true;
+                  }}
                 >
                   {#each railUnsupported as summary (repoStateKey(summary))}
                     <div
@@ -462,7 +460,9 @@
                       title={`${repoKey(summary)} does not support workflow Actions`}
                       role="note"
                     >
-                      <span class="rail-row__name">{summary.name}<RepoPrivateIcon isPrivate={summary.repo.private} /></span>
+                      <span class="rail-row__name">
+                        {summary.name}<RepoPrivateIcon isPrivate={summary.repo.private} />
+                      </span>
                       <small class="rail-row__owner">{ownerLabel(summary)}</small>
                     </div>
                   {/each}
@@ -485,7 +485,9 @@
           {:else if snapshot.error && !catalog}
             <div class="pane-state pane-state--error" role="alert">
               <p>Could not load workflows.</p>
-              <Button size="sm" surface="soft" onclick={() => selectedRef && workflowActions.loadCatalog(selectedRef)}>Retry workflows</Button>
+              <Button size="sm" surface="soft" onclick={() => selectedRef && workflowActions.loadCatalog(selectedRef)}>
+                Retry workflows
+              </Button>
             </div>
           {:else if sortedWorkflows.length === 0}
             <p class="pane-state">No manual workflows are available.</p>
@@ -555,7 +557,9 @@
                 <strong>Workflow data may be stale.</strong>
                 <span>{workflowActionsErrorMessage(snapshot.error, "Workflow data could not be refreshed.")}</span>
                 {#if !snapshot.loading.runs && selectedRef && selectedWorkflow}
-                  <Button size="sm" surface="soft" onclick={() => workflowActions.refreshRuns(selectedRef)}>Retry</Button>
+                  <Button size="sm" surface="soft" onclick={() => workflowActions.refreshRuns(selectedRef)}>
+                    Retry
+                  </Button>
                 {/if}
               </div>
             {/if}
@@ -570,8 +574,14 @@
                 jobErrors={snapshot.jobErrors}
                 loadingJobs={snapshot.loading.jobs}
                 onexpand={expandRun}
-                onsort={() => { if (runsViewport) showListTop(runsViewport); }}
-                rows={{ loading: snapshot.runsPage.loadingMore, problem: snapshot.runsPage.problem, retry: (more) => more() }}
+                onsort={() => {
+                  if (runsViewport) showListTop(runsViewport);
+                }}
+                rows={{
+                  loading: snapshot.runsPage.loadingMore,
+                  problem: snapshot.runsPage.problem,
+                  retry: (more) => more(),
+                }}
                 more={!!snapshot.runsPage.nextCursor && !snapshot.runsPage.exhausted}
                 idle={!snapshot.loading.runs}
                 onmore={() => workflowActions.loadMoreRuns(selectedRef)}
@@ -806,10 +816,18 @@
     background: var(--text-muted);
   }
 
-  .rail-row__status[data-tone="success"] { background: var(--accent-green); }
-  .rail-row__status[data-tone="danger"] { background: var(--accent-red); }
-  .rail-row__status[data-tone="warning"] { background: var(--accent-amber); }
-  .rail-row__status[data-tone="info"] { background: var(--accent-blue); }
+  .rail-row__status[data-tone="success"] {
+    background: var(--accent-green);
+  }
+  .rail-row__status[data-tone="danger"] {
+    background: var(--accent-red);
+  }
+  .rail-row__status[data-tone="warning"] {
+    background: var(--accent-amber);
+  }
+  .rail-row__status[data-tone="info"] {
+    background: var(--accent-blue);
+  }
 
   .rail-row--unsupported .rail-row__name,
   .workflow-row--unavailable .rail-row__name {

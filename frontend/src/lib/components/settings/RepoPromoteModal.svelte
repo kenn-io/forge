@@ -1,16 +1,21 @@
 <script lang="ts">
-  import { Button, EmptyState, overlayScrollbars, SearchInput, Spinner, TextInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    EmptyState,
+    overlayScrollbars,
+    SearchInput,
+    Spinner,
+    TextInput,
+    foldText,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, tick, untrack } from "svelte";
   import type { ConfigRepo, Settings } from "../../api/types.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import {
-    SettingsWorkflow,
-    settingsErrorMessage,
-    type RepoPreviewRow,
-  } from "../../stores/settings-workflow.js";
+  import { SettingsWorkflow, settingsErrorMessage, type RepoPreviewRow } from "../../stores/settings-workflow.js";
   import Modal from "../shared/Modal.svelte";
 
   interface Props {
@@ -43,12 +48,7 @@
     const query = foldText(filterText.trim());
     if (query === "") return rows;
     return rows.filter((row) => {
-      const haystack = [
-        row.repo_path,
-        row.owner,
-        row.name,
-        row.description ?? "",
-      ].join(" ");
+      const haystack = [row.repo_path, row.owner, row.name, row.description ?? ""].join(" ");
       return foldText(haystack).includes(query);
     });
   });
@@ -58,9 +58,7 @@
     return rows.find((row) => promoteRowKey(row) === selectedKey) ?? null;
   });
 
-  const selectedPath = $derived(
-    selectedKey ? (pathDrafts[selectedKey] ?? "") : "",
-  );
+  const selectedPath = $derived(selectedKey ? (pathDrafts[selectedKey] ?? "") : "");
   const availableCount = $derived(rows.filter((row) => !row.already_configured).length);
 
   $effect(() => {
@@ -75,9 +73,11 @@
     loadedRepoKey = key;
     runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.tap(() => Effect.sync(() => {
-          if (open && repo && configRepoKey(repo) === key) searchWrap?.querySelector("input")?.focus();
-        })),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (open && repo && configRepoKey(repo) === key) searchWrap?.querySelector("input")?.focus();
+          }),
+        ),
       ),
       { operation: "focus repository promotion search", safeContext: {}, onFailure: () => {} },
     );
@@ -119,7 +119,11 @@
     const targetKey = configRepoKey(target);
     let execution: AppExecution<void, never> | undefined;
     const isCurrent = () =>
-      execution !== undefined && previewExecution === execution && open && repo !== null && configRepoKey(repo) === targetKey;
+      execution !== undefined &&
+      previewExecution === execution &&
+      open &&
+      repo !== null &&
+      configRepoKey(repo) === targetKey;
     const program = Effect.gen(function* () {
       const workflow = yield* SettingsWorkflow;
       return yield* workflow.previewRepos(target.owner, target.name, {
@@ -128,22 +132,26 @@
       });
     }).pipe(
       Effect.matchEffect({
-        onFailure: (failure) => Effect.sync(() => {
-          if (!isCurrent()) return;
-          error = settingsErrorMessage(failure);
-        }),
-        onSuccess: (response) => Effect.sync(() => {
-          if (!isCurrent()) return;
-          rows = response.repos;
-          const firstAvailable = response.repos.find((row) => !row.already_configured);
-          selectedKey = firstAvailable ? promoteRowKey(firstAvailable) : null;
-        }),
+        onFailure: (failure) =>
+          Effect.sync(() => {
+            if (!isCurrent()) return;
+            error = settingsErrorMessage(failure);
+          }),
+        onSuccess: (response) =>
+          Effect.sync(() => {
+            if (!isCurrent()) return;
+            rows = response.repos;
+            const firstAvailable = response.repos.find((row) => !row.already_configured);
+            selectedKey = firstAvailable ? promoteRowKey(firstAvailable) : null;
+          }),
       }),
-      Effect.ensuring(Effect.sync(() => {
-        if (!isCurrent()) return;
-        previewExecution = null;
-        loading = false;
-      })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (!isCurrent()) return;
+          previewExecution = null;
+          loading = false;
+        }),
+      ),
     );
     execution = runtime.runCommand(program, {
       operation: "load wildcard repository matches",
@@ -175,29 +183,33 @@
         return yield* workflow.promoteRepo(repoInput, worktreeBasePath, exactRepoAlreadyAdded);
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            if (failure._tag === "RepoPromotionRollbackError") {
-              addedExactKeys = { ...addedExactKeys, [key]: true };
-              onPromoted(failure.settings);
-              error = settingsErrorMessage(failure);
-              return;
-            }
-            if (failure._tag === "RepoPromotionStateUncertainError") {
-              stateUncertain = true;
-              error = settingsErrorMessage(failure);
-              return;
-            }
-            showFlash(settingsErrorMessage(failure), { tone: "danger" });
-          }),
-          onSuccess: (settings) => Effect.sync(() => {
-            addedExactKeys = { ...addedExactKeys, [key]: false };
-            onPromoted(settings);
-            onClose();
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              if (failure._tag === "RepoPromotionRollbackError") {
+                addedExactKeys = { ...addedExactKeys, [key]: true };
+                onPromoted(failure.settings);
+                error = settingsErrorMessage(failure);
+                return;
+              }
+              if (failure._tag === "RepoPromotionStateUncertainError") {
+                stateUncertain = true;
+                error = settingsErrorMessage(failure);
+                return;
+              }
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
+            }),
+          onSuccess: (settings) =>
+            Effect.sync(() => {
+              addedExactKeys = { ...addedExactKeys, [key]: false };
+              onPromoted(settings);
+              onClose();
+            }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          submitting = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            submitting = false;
+          }),
+        ),
       ),
       {
         operation: "promote wildcard repository",
@@ -214,7 +226,6 @@
   function closeIfAllowed(): void {
     if (!submitting) onClose();
   }
-
 </script>
 
 <Modal
@@ -228,81 +239,93 @@
   <div class="promote-content">
     <p class="promote-subject">{repo?.repo_path || `${repo?.owner}/${repo?.name}`}</p>
 
-      <div class="match-search" bind:this={searchWrap}>
-        <span>Search matches</span>
-        <SearchInput
-          bind:value={filterText}
-          block
-          placeholder="Filter repositories..."
-          disabled={submitting}
-          ariaLabel="Search matches"
-        />
+    <div class="match-search" bind:this={searchWrap}>
+      <span>Search matches</span>
+      <SearchInput
+        bind:value={filterText}
+        block
+        placeholder="Filter repositories..."
+        disabled={submitting}
+        ariaLabel="Search matches"
+      />
+    </div>
+
+    {#if error}
+      <div class="error-msg" role="alert">{error}</div>
+    {/if}
+
+    {#if loading}
+      <div class="loading-placeholder">
+        <Spinner size={14} label="Loading matches" />
+        Loading matches...
       </div>
-
-      {#if error}
-        <div class="error-msg" role="alert">{error}</div>
-      {/if}
-
-      {#if loading}
-        <div class="loading-placeholder">
-          <Spinner size={14} label="Loading matches" />
-          Loading matches...
-        </div>
-      {:else if filteredRows.length > 0}
-        <div class="match-list" role="radiogroup" aria-label="Wildcard matches" {@attach overlayScrollbars({ axis: "both" })}>
-          {#each filteredRows as row (promoteRowKey(row))}
-            {@const key = promoteRowKey(row)}
-            <label class={["match-row", selectedKey === key && "match-row--selected", row.already_configured && "match-row--disabled"]}>
-              <!-- kit-ui-check-ignore: a match row shows the path, description, and configured state, which RadioGroup cannot -->
-              <input
-                type="radio"
-                name="promote-repo"
-                checked={selectedKey === key}
-                disabled={row.already_configured || submitting}
-                onchange={() => { selectedKey = key; }}
-              />
-              <span class="match-main">
-                <span class="match-name">{row.repo_path}</span>
-                {#if row.description}
-                  <span class="match-description">{row.description}</span>
-                {/if}
-              </span>
-              {#if row.already_configured}
-                <span class="match-status">Configured</span>
+    {:else if filteredRows.length > 0}
+      <div
+        class="match-list"
+        role="radiogroup"
+        aria-label="Wildcard matches"
+        {@attach overlayScrollbars({ axis: "both" })}
+      >
+        {#each filteredRows as row (promoteRowKey(row))}
+          {@const key = promoteRowKey(row)}
+          <label
+            class={[
+              "match-row",
+              selectedKey === key && "match-row--selected",
+              row.already_configured && "match-row--disabled",
+            ]}
+          >
+            <!-- kit-ui-check-ignore: a match row shows the path, description, and configured state, which RadioGroup cannot -->
+            <input
+              type="radio"
+              name="promote-repo"
+              checked={selectedKey === key}
+              disabled={row.already_configured || submitting}
+              onchange={() => {
+                selectedKey = key;
+              }}
+            />
+            <span class="match-main">
+              <span class="match-name">{row.repo_path}</span>
+              {#if row.description}
+                <span class="match-description">{row.description}</span>
               {/if}
-            </label>
-          {/each}
-        </div>
-      {:else}
-        <EmptyState title="No matching repositories." />
-      {/if}
+            </span>
+            {#if row.already_configured}
+              <span class="match-status">Configured</span>
+            {/if}
+          </label>
+        {/each}
+      </div>
+    {:else}
+      <EmptyState title="No matching repositories." />
+    {/if}
 
-      {#if selectedRow}
-        <label class="path-field">
-          <span>Local clone path for {selectedRow.repo_path}</span>
-          <TextInput
-            block
-            placeholder="~/path/to/existing/clone"
-            ariaLabel={`Local clone path for ${selectedRow.repo_path}`}
-            value={selectedKey ? (pathDrafts[selectedKey] ?? "") : ""}
-            disabled={submitting || selectedRow.already_configured}
-            oninput={(value) => {
-              if (!selectedKey) return;
-              pathDrafts = {
-                ...pathDrafts,
-                [selectedKey]: value,
-              };
-            }}
-            onkeydown={(event) => {
-              if (event.key === "Enter" && !isComposingKey(event)) {
-                event.preventDefault();
-                handlePromote();
-              }
-            }}
-          />
-        </label>
-      {/if}
-
+    {#if selectedRow}
+      <label class="path-field">
+        <span>Local clone path for {selectedRow.repo_path}</span>
+        <TextInput
+          block
+          placeholder="~/path/to/existing/clone"
+          ariaLabel={`Local clone path for ${selectedRow.repo_path}`}
+          value={selectedKey ? (pathDrafts[selectedKey] ?? "") : ""}
+          disabled={submitting || selectedRow.already_configured}
+          oninput={(value) => {
+            if (!selectedKey) return;
+            pathDrafts = {
+              ...pathDrafts,
+              [selectedKey]: value,
+            };
+          }}
+          onkeydown={(event) => {
+            if (event.key === "Enter" && !isComposingKey(event)) {
+              event.preventDefault();
+              handlePromote();
+            }
+          }}
+        />
+      </label>
+    {/if}
   </div>
   {#snippet footer()}
     <span class="footer-status">{availableCount} available of {rows.length} matches</span>
@@ -312,7 +335,9 @@
         tone="info"
         surface="solid"
         onclick={handlePromote}
-        disabled={stateUncertain || submitting || !selectedRow || selectedRow.already_configured || selectedPath.trim() === ""}
+        disabled={
+          stateUncertain || submitting || !selectedRow || selectedRow.already_configured || selectedPath.trim() === ""
+        }
       >
         {submitting ? "Promoting..." : "Promote repository"}
       </Button>

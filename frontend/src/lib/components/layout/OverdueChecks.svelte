@@ -29,47 +29,65 @@
       client.SyncService.getSyncStatus({ include_overdue: true }, { signal }),
     ).pipe(
       retryIdempotentRead,
-      Effect.tap((status) => Effect.sync(() => { items = status.overdue_items ?? []; })),
+      Effect.tap((status) =>
+        Effect.sync(() => {
+          items = status.overdue_items ?? [];
+        }),
+      ),
     );
-    return untrack(() => runtime.runCommand(load, {
-      operation: "load overdue checks",
-      safeContext: {},
-      onFailure: () => { items = "error"; },
-    })).interrupt;
+    return untrack(() =>
+      runtime.runCommand(load, {
+        operation: "load overdue checks",
+        safeContext: {},
+        onFailure: () => {
+          items = "error";
+        },
+      }),
+    ).interrupt;
   });
 </script>
 
-<Popover bind:open ariaLabel="Overdue checks" align="end" placement="above" padding="none" width="340px" maxWidth="calc(100vw - 16px)" class="overdue-popover">
+<Popover
+  bind:open
+  ariaLabel="Overdue checks"
+  align="end"
+  placement="above"
+  padding="none"
+  width="340px"
+  maxWidth="calc(100vw - 16px)"
+  class="overdue-popover"
+>
   {#snippet trigger({ toggle })}
-    <button
-      type="button"
-      title="Show open PRs and issues not checked in 24 hours or never checked"
-      onclick={toggle}
-    >{count} overdue {count === 1 ? "check" : "checks"}</button>
+    <button type="button" title="Show open PRs and issues not checked in 24 hours or never checked" onclick={toggle}>
+      {count} overdue {count === 1 ? "check" : "checks"}
+    </button>
   {/snippet}
-    <div class="details">
-      <h2>Overdue checks</h2>
-      <p>Open PRs and issues last checked at least 24 hours ago or never checked.</p>
-      {#if items === undefined}
-        <p role="status">Loading checks…</p>
-      {:else if items === "error"}
-        <p role="alert">Couldn’t load overdue checks. Reopen to try again.</p>
-      {:else if items.length === 0}
-        <p>No checks are overdue.</p>
-      {:else}
-        <ul>
-          {#each items as item (item)}
-            <li>
-              <strong>{item.repository} · {item.kind === "pr" ? "PR" : "Issue"} #{item.number}</strong>
-              <span>{item.host} · {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}</span>
-              <span class:failed={item.reason === "failed"}>
-                {reasons[item.reason]}{item.reset_at ? ` · Resets ${localDateTimeLabel(item.reset_at)}` : ""}
-              </span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+  <div class="details">
+    <h2>Overdue checks</h2>
+    <p>Open PRs and issues last checked at least 24 hours ago or never checked.</p>
+    {#if items === undefined}
+      <p role="status">Loading checks…</p>
+    {:else if items === "error"}
+      <p role="alert">Couldn’t load overdue checks. Reopen to try again.</p>
+    {:else if items.length === 0}
+      <p>No checks are overdue.</p>
+    {:else}
+      <ul>
+        {#each items as item (item)}
+          <li>
+            <strong>{item.repository} · {item.kind === "pr" ? "PR" : "Issue"} #{item.number}</strong>
+            <span>
+              {item.host} ·
+              {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}
+            </span>
+            <span class:failed={item.reason === "failed"}>
+              {reasons[item.reason]}{item.reset_at ? ` · Resets ${localDateTimeLabel(item.reset_at)}` : ""}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
 </Popover>
 
 <style>
@@ -81,7 +99,8 @@
     font: inherit;
     cursor: pointer;
   }
-  button:hover, button:global([aria-expanded="true"]) {
+  button:hover,
+  button:global([aria-expanded="true"]) {
     text-decoration: underline;
   }
   :global(.kit-popover.kit-popover-card.overdue-popover) {
@@ -92,7 +111,8 @@
     font-size: var(--font-size-xs);
     white-space: normal;
   }
-  h2, strong {
+  h2,
+  strong {
     margin: 0;
     color: var(--text-primary);
     font-size: inherit;
@@ -113,10 +133,12 @@
     padding-top: var(--space-3);
     border-top: 1px solid var(--border-muted);
   }
-  p, li span:first-of-type {
+  p,
+  li span:first-of-type {
     color: var(--text-muted);
   }
-  .failed, [role="alert"] {
+  .failed,
+  [role="alert"] {
     color: var(--accent-red);
   }
 </style>

@@ -10,12 +10,7 @@
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI;
     searchReferences?: KataReferenceSearch;
-    onOpenKataReference?: (
-      reference: string,
-      project?: string,
-      daemonId?: string,
-      kind?: "reference" | "uid",
-    ) => void;
+    onOpenKataReference?: (reference: string, project?: string, daemonId?: string, kind?: "reference" | "uid") => void;
   }
 
   let {
@@ -28,11 +23,4 @@
   }: Props = $props();
 </script>
 
-<DocsWorkspace
-  {route}
-  {active}
-  {onRouteChange}
-  {api}
-  {searchReferences}
-  {onOpenKataReference}
-/>
+<DocsWorkspace {route} {active} {onRouteChange} {api} {searchReferences} {onOpenKataReference} />

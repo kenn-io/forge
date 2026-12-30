@@ -53,7 +53,9 @@
     tabs={galleryTabs}
     value={active}
     ariaLabel="Onboarding prototype"
-    onchange={(id) => { active = prototypeOrder.find((prototypeId) => prototypeId === id) ?? active; }}
+    onchange={(id) => {
+      active = prototypeOrder.find((prototypeId) => prototypeId === id) ?? active;
+    }}
   >
     {#snippet tab(item)}
       <span class="gallery-tab">
@@ -66,15 +68,23 @@
         <div class="comparison-note" aria-live="polite">
           <p>{activePrototype.idea}</p>
           <dl>
-            <div><dt>Strength</dt><dd>{activePrototype.strength}</dd></div>
-            <div><dt>Trade-off</dt><dd>{activePrototype.tradeoff}</dd></div>
+            <div>
+              <dt>Strength</dt>
+              <dd>{activePrototype.strength}</dd>
+            </div>
+            <div>
+              <dt>Trade-off</dt>
+              <dd>{activePrototype.tradeoff}</dd>
+            </div>
           </dl>
         </div>
 
         <div class="browser-frame">
           <div class="browser-chrome" aria-hidden="true">
             <div class="traffic-lights"><span></span><span></span><span></span></div>
-            <div class="address">127.0.0.1:8091/{active === "guide" ? "start" : active === "checklist" ? "pulls" : "setup"}</div>
+            <div class="address">
+              127.0.0.1:8091/{active === "guide" ? "start" : active === "checklist" ? "pulls" : "setup"}
+            </div>
             <div class="chrome-spacer"></div>
           </div>
           <div class="prototype-panel">

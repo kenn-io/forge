@@ -44,7 +44,9 @@
     title="Workspace info"
     ariaHaspopup="dialog"
     ariaExpanded={open}
-    onclick={() => { open = !open; }}
+    onclick={() => {
+      open = !open;
+    }}
   >
     <InfoIcon size="13" strokeWidth="2" aria-hidden="true" />
   </IconButton>
@@ -65,7 +67,11 @@
       <strong>{workspace.mr_title || workspace.git_head_ref}</strong>
       <dl>
         <dt>Repository</dt>
-        <dd>{#if workspace.repo_owner}{workspace.repo_owner}/{/if}{workspace.repo_name}{#if workspace.item_number > 0}{` #${workspace.item_number}`}{/if}</dd>
+        <dd>
+          {#if workspace.repo_owner}{workspace.repo_owner}/{/if}{workspace.repo_name}{#if workspace.item_number > 0}
+            {` #${workspace.item_number}`}
+          {/if}
+        </dd>
         <dt>Branch</dt>
         <dd><code>{workspace.git_head_ref}</code></dd>
         {#if workspace.rex_session_label}
@@ -73,7 +79,11 @@
           <dd class="worktree-path">
             <!-- kit-ui-check-ignore: preserves the existing inline copy action outside this command-copy change -->
             <code>{workspace.rex_session_label}</code>
-            <CopyButton text={workspace.rex_session_label} ariaLabel="Copy Rex session name" title="Copy Rex session name" />
+            <CopyButton
+              text={workspace.rex_session_label}
+              ariaLabel="Copy Rex session name"
+              title="Copy Rex session name"
+            />
           </dd>
         {/if}
         <dt>Worktree</dt>

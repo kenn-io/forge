@@ -156,10 +156,12 @@
     open = true;
     openExecution = runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          position();
-          enabledItems()[0]?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            position();
+            enabledItems()[0]?.focus();
+          }),
+        ),
       ),
       {
         operation: "open workspace launch menu",
@@ -262,23 +264,23 @@
   {#if primary}
     {@render primary()}
   {:else}
-  <Button
-    type={primaryType}
-    class="create-primary"
-    tone="info"
-    {surface}
-    {size}
-    ariaLabel={busy ? busyLabel : label}
-    ariaDescribedby={descriptionId || undefined}
-    title={disabledReason || label}
-    disabled={blocked}
-    onclick={() => {
-      if (primaryType === "button") onCreate?.(undefined);
-    }}
-    label={busy ? busyLabel : label}
-  >
-    <PackagePlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-  </Button>
+    <Button
+      type={primaryType}
+      class="create-primary"
+      tone="info"
+      {surface}
+      {size}
+      ariaLabel={busy ? busyLabel : label}
+      ariaDescribedby={descriptionId || undefined}
+      title={disabledReason || label}
+      disabled={blocked}
+      onclick={() => {
+        if (primaryType === "button") onCreate?.(undefined);
+      }}
+      label={busy ? busyLabel : label}
+    >
+      <PackagePlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+    </Button>
   {/if}
   {#if showQuickActions}
     <span class="create-options create-quick-actions" {@attach optionsButton}>
@@ -301,46 +303,62 @@
     </span>
   {/if}
   {#if onCreate}
-  <Menu bind:open={agentMenuOpen} align="end" class="agent-create-menu" onopenchange={(next) => { if (next) closeMenu(); }}>
-    <MenuTrigger ariaLabel={launchMenuLabel} title={disabledReason || launchMenuTitle} disabled={blocked || launchBusy || agentTargets.length === 0}>
-      {#snippet child({ attachment })}
-        <span class="create-options" {@attach (node) => {
-          const button = node.querySelector("button");
-          if (button) return attachment(button);
-        }}>
-          <Button
-            surface={surface === "solid" ? "solid" : "soft"}
-            tone="info"
-            {size}
-            class="create-options-button create-agent-options-button"
-            ariaLabel={launchMenuLabel}
-            ariaExpanded={agentMenuOpen}
-            disabled={blocked || launchBusy || agentTargets.length === 0}
+    <Menu
+      bind:open={agentMenuOpen}
+      align="end"
+      class="agent-create-menu"
+      onopenchange={(next) => {
+        if (next) closeMenu();
+      }}
+    >
+      <MenuTrigger
+        ariaLabel={launchMenuLabel}
+        title={disabledReason || launchMenuTitle}
+        disabled={blocked || launchBusy || agentTargets.length === 0}
+      >
+        {#snippet child({ attachment })}
+          <span
+            class="create-options"
+            {@attach (node) => {
+              const button = node.querySelector("button");
+              if (button) return attachment(button);
+            }}
           >
-            <ChevronDownIcon size="12" strokeWidth="2" aria-hidden="true" />
-          </Button>
-        </span>
-      {/snippet}
-    </MenuTrigger>
-    {#if agentMenuOpen}
-      <div {@attach (node) => {
-        const content = node.querySelector<HTMLElement>('[role="menu"]');
-        return content ? portalMenu(content) : undefined;
-      }}>
-        <MenuContent ariaLabel={primary ? "Launch an agent" : "Create and launch"}>
-          {#each agentTargets as target (target.key)}
-            <MenuItem onselect={() => onCreate?.(target.key)} textValue={target.label}>
-              {#snippet icon()}
-                {@const harness = launchTargetHarness(target)}
-                {#if harness}<HarnessIcon {harness} size={12} decorative />{/if}
-              {/snippet}
-              {target.label}
-            </MenuItem>
-          {/each}
-        </MenuContent>
-      </div>
-    {/if}
-  </Menu>
+            <Button
+              surface={surface === "solid" ? "solid" : "soft"}
+              tone="info"
+              {size}
+              class="create-options-button create-agent-options-button"
+              ariaLabel={launchMenuLabel}
+              ariaExpanded={agentMenuOpen}
+              disabled={blocked || launchBusy || agentTargets.length === 0}
+            >
+              <ChevronDownIcon size="12" strokeWidth="2" aria-hidden="true" />
+            </Button>
+          </span>
+        {/snippet}
+      </MenuTrigger>
+      {#if agentMenuOpen}
+        <div
+          {@attach (node) => {
+            const content = node.querySelector<HTMLElement>('[role="menu"]');
+            return content ? portalMenu(content) : undefined;
+          }}
+        >
+          <MenuContent ariaLabel={primary ? "Launch an agent" : "Create and launch"}>
+            {#each agentTargets as target (target.key)}
+              <MenuItem onselect={() => onCreate?.(target.key)} textValue={target.label}>
+                {#snippet icon()}
+                  {@const harness = launchTargetHarness(target)}
+                  {#if harness}<HarnessIcon {harness} size={12} decorative />{/if}
+                {/snippet}
+                {target.label}
+              </MenuItem>
+            {/each}
+          </MenuContent>
+        </div>
+      {/if}
+    </Menu>
   {/if}
   {#if open}
     <ul

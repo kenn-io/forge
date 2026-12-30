@@ -5,18 +5,18 @@
   export type AcpResumeList =
     | { readonly targetKey: string; readonly status: "loading" }
     | { readonly targetKey: string; readonly status: "failed"; readonly error: string }
-    | { readonly targetKey: string; readonly status: "ready"; readonly sessions: readonly WorkspaceACPSessionResponse[] };
+    | {
+        readonly targetKey: string;
+        readonly status: "ready";
+        readonly sessions: readonly WorkspaceACPSessionResponse[];
+      };
 </script>
 
 <script lang="ts">
   import { formatRelativeTime, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import XIcon from "@lucide/svelte/icons/x";
-  import type {
-    LaunchTarget,
-    QuickAction,
-    RuntimeSession,
-  } from "../../api/types.js";
+  import type { LaunchTarget, QuickAction, RuntimeSession } from "../../api/types.js";
   import MessagesSquareIcon from "@lucide/svelte/icons/messages-square";
   import PlayIcon from "@lucide/svelte/icons/play";
   import ZapIcon from "@lucide/svelte/icons/zap";
@@ -75,7 +75,10 @@
   const resumeTarget = $derived(acpTargets.find((target) => target.key === acpResume?.targetKey));
 
   function quickActionTarget(action: QuickAction): LaunchTarget | undefined {
-    return launchTargets.find((target) => target.key === action.agent && (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code"));
+    return launchTargets.find(
+      (target) =>
+        target.key === action.agent && (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code"),
+    );
   }
 
   function quickActionDisabledReason(action: QuickAction): string {
@@ -102,40 +105,44 @@
   }
 </script>
 
-<section class={["workspace-launcher", readonly && "readonly"]} aria-label="Session launcher" {@attach overlayScrollbars({ axis: "both" })}>
+<section
+  class={["workspace-launcher", readonly && "readonly"]}
+  aria-label="Session launcher"
+  {@attach overlayScrollbars({ axis: "both" })}
+>
   {#snippet launchCards(targets: LaunchTarget[], resumable = false)}
     <div class="launch-grid">
       {#each targets as target (target.key)}
         {@const isLaunching = launchingKey === target.key}
         {@const canResume = resumable && onBrowseAcpSessions !== undefined && target.available && !readonly}
         <div class={["card-slot", canResume && "has-action"]}>
-        <!-- aria-disabled while launching: `disabled` would drop keyboard focus to the
+          <!-- aria-disabled while launching: `disabled` would drop keyboard focus to the
              body, and Escape only closes the panel while focus is inside it. -->
-        <button
-          class="launch-card"
-          disabled={readonly || !target.available}
-          aria-disabled={isLaunching || undefined}
-          title={target.disabled_reason ?? targetLabel(target)}
-          aria-label={targetLabel(target)}
-          onclick={() => {
-            if (!isLaunching) onLaunch?.(target.key);
-          }}
-        >
-          <LaunchTargetName {target} label={targetLabel(target)} iconSize={14} fallbackIcon loading={isLaunching} />
-        </button>
-        {#if canResume}
-          {@const open = acpResume?.targetKey === target.key}
           <button
-            class="card-action"
-            type="button"
-            aria-label={`Resume a ${targetLabel(target)} session`}
-            title={`Resume a ${targetLabel(target)} session`}
-            aria-expanded={open}
-            onclick={() => onBrowseAcpSessions?.(open ? null : target.key)}
+            class="launch-card"
+            disabled={readonly || !target.available}
+            aria-disabled={isLaunching || undefined}
+            title={target.disabled_reason ?? targetLabel(target)}
+            aria-label={targetLabel(target)}
+            onclick={() => {
+              if (!isLaunching) onLaunch?.(target.key);
+            }}
           >
-            <HistoryIcon size="13" strokeWidth="2.2" aria-hidden="true" />
+            <LaunchTargetName {target} label={targetLabel(target)} iconSize={14} fallbackIcon loading={isLaunching} />
           </button>
-        {/if}
+          {#if canResume}
+            {@const open = acpResume?.targetKey === target.key}
+            <button
+              class="card-action"
+              type="button"
+              aria-label={`Resume a ${targetLabel(target)} session`}
+              title={`Resume a ${targetLabel(target)} session`}
+              aria-expanded={open}
+              onclick={() => onBrowseAcpSessions?.(open ? null : target.key)}
+            >
+              <HistoryIcon size="13" strokeWidth="2.2" aria-hidden="true" />
+            </button>
+          {/if}
         </div>
       {/each}
     </div>
@@ -149,12 +156,7 @@
   {#if terminalTargets.length > 0 || acpTargets.length === 0}
     <div class="launcher-section" role="group" aria-label="Launch">
       <div class="section-bar">
-        <PlayIcon
-          class="section-icon"
-          size="12"
-          strokeWidth="2.25"
-          aria-hidden="true"
-        />
+        <PlayIcon class="section-icon" size="12" strokeWidth="2.25" aria-hidden="true" />
         <span class="section-title">Launch</span>
         <span class="section-count">{terminalTargets.length}</span>
       </div>
@@ -165,12 +167,7 @@
   {#if acpTargets.length > 0}
     <div class="launcher-section" role="group" aria-label="ACP agents">
       <div class="section-bar">
-        <MessagesSquareIcon
-          class="section-icon acp"
-          size="12"
-          strokeWidth="2.25"
-          aria-hidden="true"
-        />
+        <MessagesSquareIcon class="section-icon acp" size="12" strokeWidth="2.25" aria-hidden="true" />
         <span class="section-title">ACP agents</span>
         <span class="section-count">{acpTargets.length}</span>
         <span class="section-hint">Chat sessions</span>
@@ -212,12 +209,7 @@
   {#if showQuickActions}
     <div class="launcher-section">
       <div class="section-bar">
-        <ZapIcon
-          class="section-icon quick"
-          size="12"
-          strokeWidth="2.25"
-          aria-hidden="true"
-        />
+        <ZapIcon class="section-icon quick" size="12" strokeWidth="2.25" aria-hidden="true" />
         <span class="section-title">Quick actions</span>
         <span class="section-count">{quickActions.length}</span>
       </div>
@@ -256,15 +248,8 @@
       </div>
       <div class="session-list">
         {#each sessions as session (session.key)}
-          <button
-            class="session-row"
-            disabled={readonly}
-            onclick={() => onOpenSession?.(session.key)}
-          >
-            <span
-              class={["session-dot", session.status]}
-              aria-hidden="true"
-            ></span>
+          <button class="session-row" disabled={readonly} onclick={() => onOpenSession?.(session.key)}>
+            <span class={["session-dot", session.status]} aria-hidden="true"></span>
             <span class="session-label">{labelFor(session)}</span>
             <span class="session-status">{statusLabel(session)}</span>
           </button>
@@ -455,17 +440,15 @@
     font-size: var(--font-size-sm);
     text-align: left;
     cursor: pointer;
-    transition: border-color 80ms ease, background-color 80ms ease,
+    transition:
+      border-color 80ms ease,
+      background-color 80ms ease,
       color 80ms ease;
   }
 
   .launch-card:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--accent-blue);
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 6%,
-      var(--bg-surface)
-    );
+    background: color-mix(in srgb, var(--accent-blue) 6%, var(--bg-surface));
   }
 
   .launch-card:hover:not(:disabled, [aria-disabled="true"]) {
@@ -552,7 +535,9 @@
     font-size: var(--font-size-sm);
     text-align: left;
     cursor: pointer;
-    transition: background-color 80ms ease, color 80ms ease;
+    transition:
+      background-color 80ms ease,
+      color 80ms ease;
   }
 
   .session-row + .session-row {
@@ -582,14 +567,12 @@
     border-radius: 50%;
     background: var(--accent-green);
     flex-shrink: 0;
-    box-shadow: 0 0 0 2px
-      color-mix(in srgb, var(--accent-green) 25%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-green) 25%, transparent);
   }
 
   .session-dot.starting {
     background: var(--accent-amber);
-    box-shadow: 0 0 0 2px
-      color-mix(in srgb, var(--accent-amber) 25%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-amber) 25%, transparent);
     animation: pulse 1.4s ease-in-out infinite;
   }
 
@@ -614,7 +597,12 @@
   }
 
   @keyframes pulse {
-    0%, 100% { opacity: 0.55; }
-    50% { opacity: 1; }
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
   }
 </style>

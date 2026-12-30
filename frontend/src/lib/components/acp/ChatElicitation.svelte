@@ -15,7 +15,12 @@
     type ElicitationValues,
   } from "./chat-elicitation.js";
 
-  let { elicitation, disabled, onDraft, onrespond }: {
+  let {
+    elicitation,
+    disabled,
+    onDraft,
+    onrespond,
+  }: {
     elicitation: Elicitation;
     disabled: boolean;
     onDraft: (id: string) => () => void;
@@ -27,11 +32,13 @@
   // The parent keys this component by elicitation id, and a pending
   // elicitation's schema never changes, so defaults seed the draft once.
   let values = $state<ElicitationValues>(untrack(() => initialValues(fields)));
-  const edited = $derived(fields.some(({ key, initial }) => {
-    const value = values[key];
-    if (!Array.isArray(initial)) return value !== initial;
-    return !Array.isArray(value) || value.length !== initial.length || initial.some((item) => !value.includes(item));
-  }));
+  const edited = $derived(
+    fields.some(({ key, initial }) => {
+      const value = values[key];
+      if (!Array.isArray(initial)) return value !== initial;
+      return !Array.isArray(value) || value.length !== initial.length || initial.some((item) => !value.includes(item));
+    }),
+  );
   $effect(() => {
     return edited ? onDraft(elicitation.id) : undefined;
   });
@@ -111,7 +118,7 @@
 </script>
 
 {#snippet labelText(field: ElicitationField)}
-  {field.label}{#if field.required}<span class="required" aria-hidden="true"> *</span>{/if}
+  {field.label}{#if field.required}<span class="required" aria-hidden="true">*</span>{/if}
 {/snippet}
 
 {#snippet choiceText(choice: ElicitationChoice)}
@@ -123,13 +130,17 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (it only holds back the inputs' own Enter) -->
 <form class="elicitation" aria-labelledby={`${uid}-message`} novalidate onsubmit={submit} onkeydown={holdOnEnter}>
-  <p class="message" id={`${uid}-message`}>{elicitation.message || elicitation.schema.title || "The agent needs more information."}</p>
+  <p class="message" id={`${uid}-message`}>
+    {elicitation.message || elicitation.schema.title || "The agent needs more information."}
+  </p>
   {#if elicitation.message && elicitation.schema.title}<p class="schema-title">{elicitation.schema.title}</p>{/if}
   {#if elicitation.schema.description}<p class="schema-description">{elicitation.schema.description}</p>{/if}
   {#each fields as field, index (field.key)}
     {@const id = `${uid}-${index}`}
     {@const problem = fieldProblem(field, values, attempted)}
-    {@const describedBy = [field.description ? `${id}-hint` : "", problem ? `${id}-error` : ""].filter(Boolean).join(" ")}
+    {@const describedBy = [field.description ? `${id}-hint` : "", problem ? `${id}-error` : ""]
+      .filter(Boolean)
+      .join(" ")}
     {@const described = describedBy ? { ariaDescribedby: describedBy } : {}}
     <div class="field">
       {#if field.kind === "boolean"}
@@ -137,8 +148,12 @@
           checked={values[field.key] === true}
           {disabled}
           {...described}
-          onchange={(checked) => { values[field.key] = checked; }}
-        >{@render labelText(field)}</Checkbox>
+          onchange={(checked) => {
+            values[field.key] = checked;
+          }}
+        >
+          {@render labelText(field)}
+        </Checkbox>
       {:else if field.kind === "multi" || field.kind === "select"}
         {@const picked = field.kind === "multi" ? picksOf(field.key) : [textOf(field.key)]}
         {@const previews = field.kind === "select" ? field.choices.filter((choice) => choice.preview) : []}
@@ -155,7 +170,9 @@
           <div class="choices">
             {#each field.choices as choice (choice.value)}
               {@const checked = picked.includes(choice.value)}
-              {@const row = ["choice", checked && "choice--selected", disabled && "choice--disabled"].filter(Boolean).join(" ")}
+              {@const row = ["choice", checked && "choice--selected", disabled && "choice--disabled"]
+                .filter(Boolean)
+                .join(" ")}
               {#if field.kind === "multi"}
                 <Checkbox class={row} {checked} {disabled} onchange={(next) => toggle(field, choice.value, next)}>
                   {@render choiceText(choice)}
@@ -188,7 +205,7 @@
                   class={["preview-text", !shown && "preview-text--hidden"]}
                   aria-hidden={shown ? undefined : "true"}
                   aria-label={shown ? `${field.label} preview` : undefined}
-                >{choice.preview}</pre>
+                  >{choice.preview}</pre>
               {/each}
             </div>
           {/if}
@@ -198,17 +215,27 @@
         <TextInput
           {id}
           block
-          type={field.kind === "text" && field.format === "email" ? "email" : field.kind === "text" && field.format === "uri" ? "url" : "text"}
+          type={
+            field.kind === "text" && field.format === "email"
+              ? "email"
+              : field.kind === "text" && field.format === "uri"
+                ? "url"
+                : "text"
+          }
           value={textOf(field.key)}
           placeholder={field.kind === "text" && field.format ? (placeholders[field.format] ?? "") : ""}
           required={field.required}
           invalid={!!problem}
           {disabled}
           {...described}
-          oninput={(value) => { values[field.key] = value; }}
+          oninput={(value) => {
+            values[field.key] = value;
+          }}
         />
       {/if}
-      {#if field.description && field.kind !== "multi" && field.kind !== "select"}<small id={`${id}-hint`}>{field.description}</small>{/if}
+      {#if field.description && field.kind !== "multi" && field.kind !== "select"}
+        <small id={`${id}-hint`}>{field.description}</small>
+      {/if}
       {#if problem}<small class="problem" id={`${id}-error`}>{problem}</small>{/if}
     </div>
   {/each}
@@ -220,41 +247,170 @@
 </form>
 
 <style>
-  .elicitation { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-  .message { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); }
-  .schema-title { margin: 0; font-weight: var(--font-weight-medium); color: var(--text-primary); overflow-wrap: anywhere; }
-  .schema-description { margin: 0; font-size: var(--font-size-sm); color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-  .label, legend { font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); color: var(--text-secondary); }
-  fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-  legend { padding: 0; margin-bottom: var(--space-2); }
-  .question { display: block; margin-bottom: var(--space-2); white-space: pre-wrap; }
-  .choices { display: flex; flex-direction: column; border: 1px solid var(--border-muted); border-radius: var(--radius-md); overflow: hidden; }
-  fieldset[aria-invalid="true"] .choices { border-color: var(--accent-red); }
-  .choices :global(.choice) { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border-muted); cursor: pointer; }
-  .choices :global(.choice:last-child) { border-bottom: 0; }
-  .choices :global(.choice:hover) { background: var(--bg-surface-hover); }
-  .choices :global(.choice--selected) { background: color-mix(in srgb, var(--accent-blue) 8%, transparent); }
-  .choices :global(.choice--disabled) { cursor: not-allowed; opacity: 0.62; }
-  .choices :global(.kit-checkbox__box) { margin-top: 2px; }
-  .choice input { margin: 3px 0 0; flex-shrink: 0; accent-color: var(--accent-blue); }
-  .choice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .choice-title { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--text-primary); overflow-wrap: anywhere; }
-  .choice-description { font-size: var(--font-size-xs); color: var(--text-secondary); overflow-wrap: anywhere; white-space: pre-wrap; }
-  .preview { display: grid; margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); max-height: 16rem; overflow: auto; border: 1px solid var(--border-muted); border-radius: var(--radius-md); background: var(--bg-inset); }
-  .preview-text { grid-area: 1 / 1; margin: 0; font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-primary); white-space: pre; }
-  .preview-text--hidden { visibility: hidden; }
-  .required { color: var(--accent-red); }
-  small { font-size: var(--font-size-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
-  .problem { color: var(--accent-red); }
-  .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+  .elicitation {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+  .message {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+  }
+  .schema-title {
+    margin: 0;
+    font-weight: var(--font-weight-medium);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .schema-description {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .label,
+  legend {
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--text-secondary);
+  }
+  fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  legend {
+    padding: 0;
+    margin-bottom: var(--space-2);
+  }
+  .question {
+    display: block;
+    margin-bottom: var(--space-2);
+    white-space: pre-wrap;
+  }
+  .choices {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  fieldset[aria-invalid="true"] .choices {
+    border-color: var(--accent-red);
+  }
+  .choices :global(.choice) {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border-muted);
+    cursor: pointer;
+  }
+  .choices :global(.choice:last-child) {
+    border-bottom: 0;
+  }
+  .choices :global(.choice:hover) {
+    background: var(--bg-surface-hover);
+  }
+  .choices :global(.choice--selected) {
+    background: color-mix(in srgb, var(--accent-blue) 8%, transparent);
+  }
+  .choices :global(.choice--disabled) {
+    cursor: not-allowed;
+    opacity: 0.62;
+  }
+  .choices :global(.kit-checkbox__box) {
+    margin-top: 2px;
+  }
+  .choice input {
+    margin: 3px 0 0;
+    flex-shrink: 0;
+    accent-color: var(--accent-blue);
+  }
+  .choice-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .choice-title {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  .choice-description {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .preview {
+    display: grid;
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2) var(--space-3);
+    max-height: 16rem;
+    overflow: auto;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background: var(--bg-inset);
+  }
+  .preview-text {
+    grid-area: 1 / 1;
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    color: var(--text-primary);
+    white-space: pre;
+  }
+  .preview-text--hidden {
+    visibility: hidden;
+  }
+  .required {
+    color: var(--accent-red);
+  }
+  small {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .problem {
+    color: var(--accent-red);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
   @media (pointer: coarse) {
     .actions :global(button),
     .choices :global(.choice),
     .field :global(.kit-text-input),
-    .field :global(.kit-checkbox) { min-height: var(--mobile-chrome-hit-target); }
-    .actions :global(button) { min-width: var(--mobile-chrome-hit-target); }
-    .field :global(.kit-text-input__control) { font-size: var(--font-size-touch-field); }
-    .label, legend, small { font-size: var(--font-size-sm); }
+    .field :global(.kit-checkbox) {
+      min-height: var(--mobile-chrome-hit-target);
+    }
+    .actions :global(button) {
+      min-width: var(--mobile-chrome-hit-target);
+    }
+    .field :global(.kit-text-input__control) {
+      font-size: var(--font-size-touch-field);
+    }
+    .label,
+    legend,
+    small {
+      font-size: var(--font-size-sm);
+    }
   }
 </style>

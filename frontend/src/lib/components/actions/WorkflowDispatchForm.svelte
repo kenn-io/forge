@@ -59,7 +59,9 @@
   const draftKey = $derived(`${workflow.id}\u0000${workflow.definition_sha}\u0000${initialRef}`);
   const draftFamily = $derived(`${workflow.id}\u0000${initialRef}`);
   // A draft is current only for the definition and environment list it was checked against.
-  const draftSourceKey = $derived(`${draftKey}\u0000${environments.map((environment) => environment.name).join("\u0000")}`);
+  const draftSourceKey = $derived(
+    `${draftKey}\u0000${environments.map((environment) => environment.name).join("\u0000")}`,
+  );
 
   // A choice or environment value fits while the live options still list it; blank always fits.
   function fits(input: DeclaredInput, value: unknown): boolean {
@@ -79,7 +81,12 @@
 
   // A value the user set carries over while it still fits the new input. One that no longer fits
   // becomes undefined, so the user must choose again and the old value can't return on a later reload.
-  function carriedValue(before: DeclaredInput, input: DeclaredInput, value: unknown, touched: boolean): { carried: boolean; value: unknown } {
+  function carriedValue(
+    before: DeclaredInput,
+    input: DeclaredInput,
+    value: unknown,
+    touched: boolean,
+  ): { carried: boolean; value: unknown } {
     if (!touched || before.type !== input.type) return { carried: false, value: defaultValue(input) };
     if (value === undefined) return { carried: true, value };
     return { carried: true, value: fits(input, value) ? value : undefined };
@@ -94,14 +101,26 @@
     const values = Object.fromEntries(
       declared.map((input) => {
         const before = previous?.inputs.find((candidate) => candidate.name === input.name);
-        const next = before === undefined
-          ? { carried: false, value: defaultValue(input) }
-          : carriedValue(before, input, previous?.values[input.name], previous?.touched.includes(input.name) === true);
+        const next =
+          before === undefined
+            ? { carried: false, value: defaultValue(input) }
+            : carriedValue(
+                before,
+                input,
+                previous?.values[input.name],
+                previous?.touched.includes(input.name) === true,
+              );
         if (next.carried) carriedNames.push(input.name);
         return [input.name, next.value];
       }),
     );
-    return { definitionKey: draftSourceKey, ref: previous?.ref ?? initialRef, values, inputs: declared, touched: carriedNames };
+    return {
+      definitionKey: draftSourceKey,
+      ref: previous?.ref ?? initialRef,
+      values,
+      inputs: declared,
+      touched: carriedNames,
+    };
   });
 
   function edited(next: Draft, input?: string): Draft {
@@ -132,7 +151,8 @@
     operation?.available === false || workflow.available === false || unavailableInputReason !== "",
   );
   const unavailableReason = $derived.by(() => {
-    if (operation?.available === false) return operation.unavailable_reason?.trim() || "Workflow dispatch is unavailable.";
+    if (operation?.available === false)
+      return operation.unavailable_reason?.trim() || "Workflow dispatch is unavailable.";
     if (workflow.available === false) return workflow.unavailable_reason?.trim() || "This workflow is unavailable.";
     return unavailableInputReason;
   });
@@ -140,7 +160,12 @@
   const errors = $derived(submitted ? inputErrors() : {});
 
   function inputControlId(name: string, index: number): string {
-    return `workflow-input-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "input"}-${index}`;
+    return `workflow-input-${
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "input"
+    }-${index}`;
   }
 
   // A single-line field strips line breaks, so a string whose default has one needs a textarea.
@@ -150,19 +175,24 @@
   }
 
   function dropdownOptions(input: NonNullable<Workflow["inputs"]>[number]): SelectDropdownOption[] {
-    const values = input.type === "choice"
-      ? (input.options ?? [])
-      : environments.map((environment) => environment.name);
-    const placeholder = !input.required && input.has_default && draft.values[input.name] !== undefined
-      ? "Use workflow default"
-      : input.type === "environment"
-        ? "Select an environment"
-        : !input.required || draft.values[input.name] === "" || draft.values[input.name] === undefined
-          ? "Select an option"
-          : undefined;
+    const values =
+      input.type === "choice" ? (input.options ?? []) : environments.map((environment) => environment.name);
+    const placeholder =
+      !input.required && input.has_default && draft.values[input.name] !== undefined
+        ? "Use workflow default"
+        : input.type === "environment"
+          ? "Select an environment"
+          : !input.required || draft.values[input.name] === "" || draft.values[input.name] === undefined
+            ? "Select an option"
+            : undefined;
     return [
       ...(placeholder === undefined ? [] : [{ value: "", label: placeholder }]),
-      ...values.filter((value) => value !== "").map((value) => ({ value, label: placeholder !== undefined && values.includes(placeholder) ? `Value: ${value}` : value })),
+      ...values
+        .filter((value) => value !== "")
+        .map((value) => ({
+          value,
+          label: placeholder !== undefined && values.includes(placeholder) ? `Value: ${value}` : value,
+        })),
     ];
   }
 
@@ -209,7 +239,11 @@
     const next: Record<string, string> = {};
     for (const input of workflow.inputs ?? []) {
       const value = draft.values[input.name];
-      const missing = value === undefined || value === null || value === "" || (input.type === "string" && String(value).trim() === "");
+      const missing =
+        value === undefined ||
+        value === null ||
+        value === "" ||
+        (input.type === "string" && String(value).trim() === "");
       if (input.required && missing) {
         next[input.name] = `${input.name} is required.`;
       } else if (value === undefined) {
@@ -241,21 +275,43 @@
     <div class="dispatch-outcome">
       <p class="notice notice--error" role="alert">
         Workflow definition changed. Reload workflows before running it.
-        {#if presentation.reloadError} {presentation.reloadError}{/if}
+        {#if presentation.reloadError}{presentation.reloadError}{/if}
       </p>
-      {#if onreload}<Button type="button" size="sm" tone="workflow" surface="soft" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
+      {#if onreload}
+        <Button type="button" size="sm" tone="workflow" surface="soft" disabled={reloading} onclick={onreload}>
+          {reloading ? "Reloading workflows…" : "Reload workflows"}
+        </Button>
+      {/if}
     </div>
   {:else if presentation.kind === "succeeded" || presentation.kind === "timed_out"}
     <div class="dispatch-outcome">
       <h2>{workflow.name}</h2>
-      <p class:notice--error={presentation.kind === "timed_out"} class:notice--success={presentation.kind === "succeeded"} class="notice" role={presentation.kind === "timed_out" ? "alert" : "status"}>
+      <p
+        class:notice--error={presentation.kind === "timed_out"}
+        class:notice--success={presentation.kind === "succeeded"}
+        class="notice"
+        role={presentation.kind === "timed_out" ? "alert" : "status"}
+      >
         {presentation.message ?? "Workflow accepted."}
       </p>
       {#if presentation.run}
         <dl class="run-details">
-          <div><dt>Run ID</dt><dd>{presentation.run.id}</dd></div>
-          {#if presentation.kind === "timed_out" && presentation.run.status}<div><dt>Last known status</dt><dd>{presentation.run.status}</dd></div>{/if}
-          {#if presentation.run.head_sha}<div><dt>Head SHA</dt><dd><code>{presentation.run.head_sha}</code></dd></div>{/if}
+          <div>
+            <dt>Run ID</dt>
+            <dd>{presentation.run.id}</dd>
+          </div>
+          {#if presentation.kind === "timed_out" && presentation.run.status}
+            <div>
+              <dt>Last known status</dt>
+              <dd>{presentation.run.status}</dd>
+            </div>
+          {/if}
+          {#if presentation.run.head_sha}
+            <div>
+              <dt>Head SHA</dt>
+              <dd><code>{presentation.run.head_sha}</code></dd>
+            </div>
+          {/if}
         </dl>
         {#if presentation.run.web_url && isSafeExternalHTTPURL(presentation.run.web_url)}
           <a href={presentation.run.web_url} target="_blank" rel="noopener" aria-label="Open accepted run on provider">
@@ -263,29 +319,44 @@
           </a>
         {/if}
       {/if}
-      {#if onnewcycle}<Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Run again</Button>{/if}
+      {#if onnewcycle}
+        <Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Run again</Button>
+      {/if}
     </div>
   {:else if presentation.kind === "failed"}
     <div class="dispatch-outcome">
       <h2>{workflow.name}</h2>
       <p class="notice notice--error" role="alert">{presentation.message}</p>
-      {#if onnewcycle}<Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Run again</Button>{/if}
+      {#if onnewcycle}
+        <Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Run again</Button>
+      {/if}
     </div>
   {:else if presentation.kind === "uncertain"}
     <div class="dispatch-outcome">
       <h2>{workflow.name}</h2>
       <p class="notice notice--error" role="alert">{presentation.message}</p>
-      {#if onnewcycle}<Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Dispatch again</Button>{/if}
+      {#if onnewcycle}
+        <Button type="button" size="sm" tone="workflow" surface="soft" onclick={onnewcycle}>Dispatch again</Button>
+      {/if}
     </div>
   {:else}
-    <form class="dispatch-form" novalidate onsubmit={(event) => { event.preventDefault(); submit(); }}>
+    <form
+      class="dispatch-form"
+      novalidate
+      onsubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
       <h2>{workflow.name}</h2>
       <label class="field">
         <span>Git ref <span aria-hidden="true">*</span></span>
         <input
           aria-label="Git ref"
           value={draft.ref}
-          oninput={(event) => { drafts[draftFamily] = edited({ ...draft, ref: event.currentTarget.value }); }}
+          oninput={(event) => {
+            drafts[draftFamily] = edited({ ...draft, ref: event.currentTarget.value });
+          }}
           disabled={controlsDisabled}
           required
           aria-required="true"
@@ -302,16 +373,25 @@
             <Checkbox
               checked={draft.values[input.name] === true}
               disabled={controlsDisabled}
-              {...(input.required ? { ariaDescribedby: requiredDescriptionId } : {})}
-              onchange={(checked) => { drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: checked } }, input.name); }}
+              {...input.required ? { ariaDescribedby: requiredDescriptionId } : {}}
+              onchange={(checked) => {
+                drafts[draftFamily] = edited(
+                  { ...draft, values: { ...draft.values, [input.name]: checked } },
+                  input.name,
+                );
+              }}
             >
-              {input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}
+              {input.name}{#if input.required}<span aria-hidden="true">*</span>{/if}
             </Checkbox>
             {#if input.required}
-              <span id={requiredDescriptionId} class="kit-sr-only">Required input. Checked and unchecked are both valid values.</span>
+              <span id={requiredDescriptionId} class="kit-sr-only">
+                Required input. Checked and unchecked are both valid values.
+              </span>
             {/if}
           {:else}
-            <label for={inputControlId(input.name, index)}>{input.name}{#if input.required} <span aria-hidden="true">*</span>{/if}</label>
+            <label for={inputControlId(input.name, index)}>
+              {input.name}{#if input.required}<span aria-hidden="true">*</span>{/if}
+            </label>
             {#if input.type === "choice" || input.type === "environment"}
               <div
                 class="workflow-input-dropdown"
@@ -329,10 +409,13 @@
                   options={dropdownOptions(input)}
                   disabled={controlsDisabled}
                   onchange={(value) => {
-                    drafts[draftFamily] = edited({
-                      ...draft,
-                      values: { ...draft.values, [input.name]: value },
-                    }, input.name);
+                    drafts[draftFamily] = edited(
+                      {
+                        ...draft,
+                        values: { ...draft.values, [input.name]: value },
+                      },
+                      input.name,
+                    );
                   }}
                 />
               </div>
@@ -345,7 +428,12 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: event.currentTarget.value } }, input.name); }}
+                oninput={(event) => {
+                  drafts[draftFamily] = edited(
+                    { ...draft, values: { ...draft.values, [input.name]: event.currentTarget.value } },
+                    input.name,
+                  );
+                }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               ></textarea>
@@ -358,48 +446,161 @@
                 required={input.required}
                 aria-required={input.required ? "true" : undefined}
                 value={String(draft.values[input.name] ?? "")}
-                oninput={(event) => { const raw = event.currentTarget.value; drafts[draftFamily] = edited({ ...draft, values: { ...draft.values, [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw } }, input.name); }}
+                oninput={(event) => {
+                  const raw = event.currentTarget.value;
+                  drafts[draftFamily] = edited(
+                    {
+                      ...draft,
+                      values: {
+                        ...draft.values,
+                        [input.name]: input.type === "number" ? (raw === "" ? "" : Number(raw)) : raw,
+                      },
+                    },
+                    input.name,
+                  );
+                }}
                 aria-invalid={errors[input.name] ? "true" : undefined}
                 aria-describedby={errors[input.name] ? `${inputControlId(input.name, index)}-error` : undefined}
               />
             {/if}
           {/if}
           {#if input.description}<small>{input.description}</small>{/if}
-          {#if errors[input.name]}<p id={`${inputControlId(input.name, index)}-error`} class="field-error" role="alert">{errors[input.name]}</p>{/if}
+          {#if errors[input.name]}
+            <p id={`${inputControlId(input.name, index)}-error`} class="field-error" role="alert">
+              {errors[input.name]}
+            </p>
+          {/if}
         </div>
       {/each}
 
-      {#if unavailableReason}<p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>{unavailableReason}{#if presentation.kind === "idle" && presentation.reloadError}{" "}{presentation.reloadError}{/if}</p>{/if}
+      {#if unavailableReason}
+        <p class="notice notice--error notice--boxed" role="alert" {@attach overlayScrollbars({ axis: "both" })}>
+          {unavailableReason}{#if presentation.kind === "idle" && presentation.reloadError}
+            {" "}{presentation.reloadError}
+          {/if}
+        </p>
+      {/if}
       <div class="form-actions">
-        <Button type="submit" size="sm" tone="workflow" surface="solid" disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}>{pending || admitted ? "Running workflow…" : "Run workflow"}</Button>
-        {#if onreload && (unavailableInputReason || workflow.available === false)}<Button type="button" size="sm" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</Button>{/if}
+        <Button
+          type="submit"
+          size="sm"
+          tone="workflow"
+          surface="solid"
+          disabled={controlsDisabled || explicitlyUnavailable || presentation.kind !== "idle"}
+        >
+          {pending || admitted ? "Running workflow…" : "Run workflow"}
+        </Button>
+        {#if onreload && (unavailableInputReason || workflow.available === false)}
+          <Button type="button" size="sm" disabled={reloading} onclick={onreload}>
+            {reloading ? "Reloading workflows…" : "Reload workflows"}
+          </Button>
+        {/if}
       </div>
     </form>
   {/if}
 </div>
 
 <style>
-  .dispatch-root { display: contents; }
-  .dispatch-form, .field, .dispatch-outcome { display: grid; gap: var(--space-2); }
-  .dispatch-form, .dispatch-outcome { gap: var(--space-5); justify-items: start; }
-  .dispatch-form > :global(*), .dispatch-outcome > :global(*) { max-width: 100%; }
-  .form-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-  .field, .notice, .run-details { justify-self: stretch; min-width: 0; }
-  h2, .notice, .run-details { margin: 0; }
-  h2 { font-size: var(--font-size-md); font-weight: 650; color: var(--text-primary); overflow-wrap: anywhere; }
-  label, small, dt { font-size: var(--font-size-xs); color: var(--text-secondary); }
-  label { font-weight: 550; }
-  input, textarea { box-sizing: border-box; width: 100%; min-height: 28px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-primary); padding: 0 var(--space-3); font: inherit; font-size: var(--font-size-sm); font-weight: 400; }
-  textarea { padding-block: var(--space-2); resize: vertical; }
-  input:focus, textarea:focus { outline: 0; border-color: var(--accent-blue); }
-  input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--accent-red); }
-  .workflow-input-dropdown { min-width: 0; --kit-select-dropdown-max-width: none; }
+  .dispatch-root {
+    display: contents;
+  }
+  .dispatch-form,
+  .field,
+  .dispatch-outcome {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .dispatch-form,
+  .dispatch-outcome {
+    gap: var(--space-5);
+    justify-items: start;
+  }
+  .dispatch-form > :global(*),
+  .dispatch-outcome > :global(*) {
+    max-width: 100%;
+  }
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  .field,
+  .notice,
+  .run-details {
+    justify-self: stretch;
+    min-width: 0;
+  }
+  h2,
+  .notice,
+  .run-details {
+    margin: 0;
+  }
+  h2 {
+    font-size: var(--font-size-md);
+    font-weight: 650;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+  label,
+  small,
+  dt {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+  label {
+    font-weight: 550;
+  }
+  input,
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 28px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    padding: 0 var(--space-3);
+    font: inherit;
+    font-size: var(--font-size-sm);
+    font-weight: 400;
+  }
+  textarea {
+    padding-block: var(--space-2);
+    resize: vertical;
+  }
+  input:focus,
+  textarea:focus {
+    outline: 0;
+    border-color: var(--accent-blue);
+  }
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"] {
+    border-color: var(--accent-red);
+  }
+  .workflow-input-dropdown {
+    min-width: 0;
+    --kit-select-dropdown-max-width: none;
+  }
   .workflow-input-dropdown :global(.kit-select-dropdown),
-  .workflow-input-dropdown :global(.kit-select-dropdown__trigger) { width: 100%; min-width: 0; }
-  .field-error, .notice, .run-details { font-size: var(--font-size-sm); }
-  .field-error { margin: 0; }
-  .field-error, .notice--error { color: var(--accent-red); }
-  .notice--success { color: var(--accent-green); }
+  .workflow-input-dropdown :global(.kit-select-dropdown__trigger) {
+    width: 100%;
+    min-width: 0;
+  }
+  .field-error,
+  .notice,
+  .run-details {
+    font-size: var(--font-size-sm);
+  }
+  .field-error {
+    margin: 0;
+  }
+  .field-error,
+  .notice--error {
+    color: var(--accent-red);
+  }
+  .notice--success {
+    color: var(--accent-green);
+  }
   /* Provider failure text is long and unbroken; box it so it reads as one
    * message instead of spilling across the pane. */
   .notice--boxed {
@@ -413,8 +614,22 @@
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
   }
-  .run-details { display: grid; gap: var(--space-2); }
-  .run-details > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
-  .run-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-  a { color: var(--accent-blue); font-size: var(--font-size-sm); }
+  .run-details {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .run-details > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .run-details dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  a {
+    color: var(--accent-blue);
+    font-size: var(--font-size-sm);
+  }
 </style>

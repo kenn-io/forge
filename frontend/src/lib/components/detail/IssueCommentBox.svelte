@@ -43,16 +43,20 @@
   }: Props = $props();
 
   const currentDraftKey = $derived(
-    getCommentDraftKey("issue", { provider, platformHost: platformHost ?? "", repositoryKey, repoPath, owner, name, number }),
+    getCommentDraftKey("issue", {
+      provider,
+      platformHost: platformHost ?? "",
+      repositoryKey,
+      repoPath,
+      owner,
+      name,
+      number,
+    }),
   );
-  const body = $derived(
-    getCommentDraft(currentDraftKey),
-  );
+  const body = $derived(getCommentDraft(currentDraftKey));
 
   const isEmpty = $derived(body.trim() === "");
-  const isPostingCurrent = $derived(
-    isCommentSubmitPending(currentDraftKey),
-  );
+  const isPostingCurrent = $derived(isCommentSubmitPending(currentDraftKey));
 
   function handleSubmit(): void {
     if (isEmpty || isPostingCurrent || disabled) return;

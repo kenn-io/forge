@@ -70,18 +70,14 @@
     return () => cancelAnimationFrame(frame);
   });
 
-  const activityTime = $derived(effectiveActivity(
-    pr.LastActivityAt,
-    pr.last_workspace_activity_at,
-    activity.getUseWorkspaceActivityForRecency(),
-  ));
+  const activityTime = $derived(
+    effectiveActivity(pr.LastActivityAt, pr.last_workspace_activity_at, activity.getUseWorkspaceActivityForRecency()),
+  );
   const ago = $derived(formatRelativeTime(activityTime.at));
   const isActiveWorktree = $derived.by(() => {
     const key = hostState.getActiveWorktreeKey?.();
     if (!key || !pr.worktree_links) return false;
-    return pr.worktree_links.some(
-      (l) => l.worktree_key === key,
-    );
+    return pr.worktree_links.some((l) => l.worktree_key === key);
   });
 
   type PRState = "open" | "draft" | "closed" | "merged";
@@ -100,13 +96,15 @@
   };
 
   const labels = $derived(pr.labels ?? []);
-  const colorKey = $derived(repoColorKey({
-    provider: pr.repo.provider,
-    platformHost: pr.repo.platform_host,
-    owner: pr.repo.owner,
-    name: pr.repo.name,
-    repoPath: pr.repo.repo_path,
-  }));
+  const colorKey = $derived(
+    repoColorKey({
+      provider: pr.repo.provider,
+      platformHost: pr.repo.platform_host,
+      owner: pr.repo.owner,
+      name: pr.repo.name,
+      repoPath: pr.repo.repo_path,
+    }),
+  );
 </script>
 
 {#snippet starControl()}
@@ -115,16 +113,25 @@
     role="button"
     tabindex="-1"
     onclick={handleStarClick}
-    onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleStarClick(e as unknown as MouseEvent); } }}
+    onkeydown={(e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        handleStarClick(e as unknown as MouseEvent);
+      }
+    }}
     title={pr.Starred ? "Unstar" : "Star"}
   >
     {#if pr.Starred}
       <svg class="star-icon star-icon--active" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/>
+        <path
+          d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"
+        />
       </svg>
     {:else}
       <svg class="star-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"/>
+        <path
+          d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"
+        />
       </svg>
     {/if}
   </span>
@@ -154,17 +161,21 @@
   aria-pressed={multiSelected || undefined}
   bind:this={el}
   onmousedown={preventShiftTextSelection}
-  onclick={onclick}
+  {onclick}
   {oncontextmenu}
 >
   {#if table}
     <ItemTableCells
-      repo={showRepo && pulls.isTablePartShown("repo") ? {
-        label: pr.repo.name,
-        colorKey,
-        isPrivate: pr.repo.private,
-        title: `${pr.repo.platform_host}/${pr.repo.repo_path || `${pr.repo.owner}/${pr.repo.name}`}`,
-      } : undefined}
+      repo={
+        showRepo && pulls.isTablePartShown("repo")
+          ? {
+              label: pr.repo.name,
+              colorKey,
+              isPrivate: pr.repo.private,
+              title: `${pr.repo.platform_host}/${pr.repo.repo_path || `${pr.repo.owner}/${pr.repo.name}`}`,
+            }
+          : undefined
+      }
       author={pulls.isTablePartShown("author") ? authorName(pr, pr.repo) : undefined}
       state={prState === "open" ? undefined : prState}
       reference={`#${pr.Number}`}
@@ -206,12 +217,20 @@
           class="time"
           title={activityTime.fromWorkspace ? "Recent workspace activity" : undefined}
           aria-label={activityTime.fromWorkspace ? `Recent workspace activity, ${ago}` : undefined}
-        >{ago}</span>
+        >
+          {ago}
+        </span>
       </span>
     </div>
   {/if}
 </button>
-<SidebarTitlePopover target={el} title={pr.Title} repository={repoLabel} branch={pr.HeadBranch} truncationSelector={table ? ".item-title" : ".title-text"} />
+<SidebarTitlePopover
+  target={el}
+  title={pr.Title}
+  repository={repoLabel}
+  branch={pr.HeadBranch}
+  truncationSelector={table ? ".item-title" : ".title-text"}
+/>
 
 <style>
   .pull-item {

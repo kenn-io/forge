@@ -70,13 +70,18 @@
       aria-label="Launch a session"
       aria-modal="false"
       tabindex="-1"
-      onfocusin={() => { focused = true; }}
-      onfocusout={(event) => { focused = event.relatedTarget instanceof Node && !!panel?.contains(event.relatedTarget); }}
+      onfocusin={() => {
+        focused = true;
+      }}
+      onfocusout={(event) => {
+        focused = event.relatedTarget instanceof Node && !!panel?.contains(event.relatedTarget);
+      }}
       {@attach (node) => {
         const previous = document.activeElement;
         (node.querySelector<HTMLElement>(".launch-card:not(:disabled)") ?? node).focus();
         return () => {
-          if (node.contains(document.activeElement) && previous instanceof HTMLElement && previous.isConnected) previous.focus();
+          if (node.contains(document.activeElement) && previous instanceof HTMLElement && previous.isConnected)
+            previous.focus();
         };
       }}
     >
@@ -95,9 +100,9 @@
           {readonly}
           {quickActions}
           {quickActionBusy}
-          onLaunch={onLaunch}
+          {onLaunch}
           {onQuickAction}
-          onOpenSession={onOpenSession}
+          {onOpenSession}
           {acpResume}
           {onBrowseAcpSessions}
           {onResumeAcp}

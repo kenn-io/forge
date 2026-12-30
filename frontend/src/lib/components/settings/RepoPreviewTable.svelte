@@ -74,18 +74,8 @@
     options={statusFilterOptions}
     onchange={(value) => onStatusFilter(value as StatusFilter)}
   />
-  <Checkbox
-    class="toggle-filter"
-    checked={hideForks}
-    label="Hide forks"
-    onchange={onHideForks}
-  />
-  <Checkbox
-    class="toggle-filter"
-    checked={hidePrivate}
-    label="Hide private"
-    onchange={onHidePrivate}
-  />
+  <Checkbox class="toggle-filter" checked={hideForks} label="Hide forks" onchange={onHideForks} />
+  <Checkbox class="toggle-filter" checked={hidePrivate} label="Hide private" onchange={onHidePrivate} />
   <Button size="sm" surface="soft" tone="info" onclick={onSelectVisible}>All</Button>
   <Button size="sm" surface="soft" onclick={onDeselectVisible}>None</Button>
 </div>
@@ -114,8 +104,12 @@
       {@const key = rowKey(row)}
       <tr class={[row.already_configured && "disabled-row"]}>
         <td
-          onpointerdown={(event) => { rangeShiftKey = event.shiftKey; }}
-          onkeydown={(event) => { rangeShiftKey = event.shiftKey; }}
+          onpointerdown={(event) => {
+            rangeShiftKey = event.shiftKey;
+          }}
+          onkeydown={(event) => {
+            rangeShiftKey = event.shiftKey;
+          }}
         >
           <Checkbox
             checked={selected.has(key)}
@@ -134,27 +128,71 @@
           {#if row.private}<Chip size="xs" tone="muted">Private</Chip>{/if}
           {#if row.fork}<Chip size="xs" tone="muted">Fork</Chip>{/if}
         </td>
-        <td>{#if row.already_configured}<Chip size="xs" tone="warning">Already added</Chip>{/if}</td>
+        <td>
+          {#if row.already_configured}<Chip size="xs" tone="warning">Already added</Chip>{/if}
+        </td>
       </tr>
     {:else}
-      <tr><td colspan="6" class="empty-cell">No repositories match current filters.</td></tr>
+      <tr>
+        <td colspan="6" class="empty-cell">No repositories match current filters.</td>
+      </tr>
     {/each}
   </Table>
 </Card>
 
 <style>
-  .repo-preview-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  :global(.filter-input) { flex: 1; min-width: 220px; }
-  :global(.toggle-filter) { white-space: nowrap; }
-  :global(.toggle-filter .kit-checkbox__label) { color: var(--text-secondary); }
-  :global(.table-wrap) { overflow: hidden; }
-  :global(.table-wrap .kit-table) { font-size: var(--font-size-sm); }
-  :global(.table-wrap th.select-col) { width: 52px; }
-  td { padding: 8px 10px; border-bottom: 1px solid var(--border-muted); text-align: left; vertical-align: middle; }
-  tr:last-child td { border-bottom: none; }
-  .repo-name { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
-  .description { color: var(--text-secondary); min-width: 180px; }
-  .disabled-row { opacity: 0.72; }
-  .empty-cell { text-align: center; color: var(--text-muted); padding: 24px; }
-  td :global(.kit-chip) { margin-right: 4px; }
+  .repo-preview-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  :global(.filter-input) {
+    flex: 1;
+    min-width: 220px;
+  }
+  :global(.toggle-filter) {
+    white-space: nowrap;
+  }
+  :global(.toggle-filter .kit-checkbox__label) {
+    color: var(--text-secondary);
+  }
+  :global(.table-wrap) {
+    overflow: hidden;
+  }
+  :global(.table-wrap .kit-table) {
+    font-size: var(--font-size-sm);
+  }
+  :global(.table-wrap th.select-col) {
+    width: 52px;
+  }
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-muted);
+    text-align: left;
+    vertical-align: middle;
+  }
+  tr:last-child td {
+    border-bottom: none;
+  }
+  .repo-name {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .description {
+    color: var(--text-secondary);
+    min-width: 180px;
+  }
+  .disabled-row {
+    opacity: 0.72;
+  }
+  .empty-cell {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 24px;
+  }
+  td :global(.kit-chip) {
+    margin-right: 4px;
+  }
 </style>

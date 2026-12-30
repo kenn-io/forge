@@ -13,10 +13,7 @@
   import { isEReader } from "../../stores/theme.svelte.js";
   import type { DiffFile } from "../../api/types.js";
   import { DiffContextPrefetch } from "./diff-context-prefetch.js";
-  import {
-    PierreDiffWorkerPool,
-    syntaxHighlightingDisabledForAutomation,
-  } from "./pierre-worker-pool.js";
+  import { PierreDiffWorkerPool, syntaxHighlightingDisabledForAutomation } from "./pierre-worker-pool.js";
 
   interface Props {
     file: DiffFile | null | undefined;

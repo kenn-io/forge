@@ -73,7 +73,10 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     line-height: 1.35;
-    transition: background 0.08s, color 0.08s, border-color 0.08s;
+    transition:
+      background 0.08s,
+      color 0.08s,
+      border-color 0.08s;
     border-left: 2px solid transparent;
   }
 

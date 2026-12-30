@@ -412,7 +412,7 @@ describe("budget display", () => {
     const popover = await openPopover(bars);
     expect(popover.textContent).not.toContain("sync paused");
     expect(popover.textContent).toContain("background refresh paused");
-    expect(popover.textContent).toContain("200 requests left before app sync pauses");
+    expect(popover.textContent?.replace(/\s+/g, " ")).toContain("200 requests left before app sync pauses");
     const pausedNote = popover.querySelector<HTMLElement>(".budget-row--ceiling .row-note");
     expect(pausedNote).not.toBeNull();
     const noteLineHeight = Number.parseFloat(getComputedStyle(pausedNote!).lineHeight);

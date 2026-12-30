@@ -94,11 +94,7 @@
             Connection settings
           </button>
         {/if}
-        <button
-          class="mobile-nav-sheet__action"
-          type="button"
-          onclick={() => choose(nav.onDesktopView)}
-        >
+        <button class="mobile-nav-sheet__action" type="button" onclick={() => choose(nav.onDesktopView)}>
           <MonitorIcon size="18" strokeWidth="1.75" aria-hidden="true" />
           Open desktop view
         </button>

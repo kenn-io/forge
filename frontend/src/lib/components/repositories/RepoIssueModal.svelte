@@ -8,13 +8,15 @@
   import { Effect } from "effect";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
-  import { providerDefaultHost, providerHostRouteParams, providerRouteParams, providerUsesHostRoute, resolvedPlatformHost } from "../../api/provider-routes.js";
-  import { repositoryKeyFromWire, repositoryKeyToWire } from "../../api/repository-key.js";
   import {
-    repoKey,
-    shouldShowPlatformHost,
-    type RepoSummaryCard,
-  } from "./repoSummary.js";
+    providerDefaultHost,
+    providerHostRouteParams,
+    providerRouteParams,
+    providerUsesHostRoute,
+    resolvedPlatformHost,
+  } from "../../api/provider-routes.js";
+  import { repositoryKeyFromWire, repositoryKeyToWire } from "../../api/repository-key.js";
+  import { repoKey, shouldShowPlatformHost, type RepoSummaryCard } from "./repoSummary.js";
 
   interface Props {
     summary: RepoSummaryCard;
@@ -72,7 +74,13 @@
     return loadWebURL(retry);
   });
   function loadWebURL(_attempt: number) {
-    const ref = { provider: summary.repo.provider, platformHost: summary.repo.platform_host, owner: summary.repo.owner, name: summary.repo.name, repoPath: summary.repo.repo_path };
+    const ref = {
+      provider: summary.repo.provider,
+      platformHost: summary.repo.platform_host,
+      owner: summary.repo.owner,
+      name: summary.repo.name,
+      repoPath: summary.repo.repo_path,
+    };
     const repositoryKey = repositoryKeyToWire(repositoryKeyFromWire(summary.repo));
     resolvedWebURL = undefined;
     webURLError = false;
@@ -83,12 +91,19 @@
           ? client.RepositoriesService.getRepoWebUrlOnHost(providerHostRouteParams(ref), repositoryKey, { signal })
           : client.RepositoriesService.getRepoWebUrl(providerRouteParams(ref), repositoryKey, { signal }),
       ).pipe(
-        Effect.tap((result) => Effect.sync(() => {
-          resolvedWebURL = result.web_url;
-          webURLError = !issueListFor(result.web_url);
-          webURLLoading = false;
-        })),
-        Effect.catch(() => Effect.sync(() => { webURLError = true; webURLLoading = false; })),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            resolvedWebURL = result.web_url;
+            webURLError = !issueListFor(result.web_url);
+            webURLLoading = false;
+          }),
+        ),
+        Effect.catch(() =>
+          Effect.sync(() => {
+            webURLError = true;
+            webURLLoading = false;
+          }),
+        ),
       ),
       { operation: "repositories.web-url.read", safeContext: { surface: "repositories" }, onFailure: () => undefined },
     );
@@ -96,105 +111,94 @@
   }
 </script>
 
-<Modal
-  open
-  ariaLabel={`New issue in ${key}`}
-  width={680}
-  frameId="repo-issue-modal"
-  onClose={oncancel}
->
-    <form
-      class="issue-modal__form"
-      onsubmit={(event) => {
-        event.preventDefault();
-        onsubmitissue();
-      }}
-    >
-      <header class="issue-modal__header">
-        <div class="issue-modal__title-group">
-          <h2>New issue in {key}</h2>
-          {#if showPlatformHost}
-            <Chip size="xs" tone="muted" uppercase={false}>
-              {summary.platform_host}
-            </Chip>
-          {/if}
-        </div>
-        <Button size="sm" type="button" onclick={oncancel}>
-          Cancel
-        </Button>
-      </header>
-
-      <div class="issue-modal__body" {@attach overlayScrollbars({ axis: "y" })}>
-        <label class="issue-modal__field">
-          <span>Title</span>
-          <TextInput
-            class="issue-modal__title-input"
-            value={title}
-            placeholder="Issue title"
-            ariaLabel="Issue title"
-            disabled={submitting}
-            autofocus
-            oninput={ontitlechange}
-          />
-        </label>
-
-        <div class="issue-modal__field">
-          <span>Body</span>
-          <CommentEditor
-            provider={summary.repo.provider}
-            platformHost={summary.repo.platform_host}
-            owner={summary.repo.owner}
-            name={summary.repo.name}
-            repoPath={summary.repo.repo_path}
-            value={body}
-            disabled={submitting}
-            placeholder="Describe the problem, context, or follow-up work"
-            oninput={onbodychange}
-            onsubmit={onsubmitissue}
-          />
-        </div>
-
-        {#if error || outcomeUnknown}
-          <div class="issue-modal__notice">
-            {#if error}
-              <p class="issue-modal__error">{error}</p>
-            {/if}
-            {#if outcomeUnknown}
-              {#if issueListURL}
-                <a class="issue-modal__issue-list" href={issueListURL} target="_blank" rel="noopener noreferrer">
-                  Open issue list
-                  <ExternalLinkIcon size="12" strokeWidth="2" aria-hidden="true" />
-                </a>
-              {:else if webURLLoading}
-                <span>Loading issue list...</span>
-              {:else if webURLError}
-                <div>Could not load the issue list. <Button size="sm" type="button" onclick={() => retry++}>Retry</Button></div>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-        {#if outcomeUnknown}
-          <Checkbox
-            class="issue-modal__acknowledgement"
-            label="I checked the provider's issue list and want to retry."
-            onchange={(checked) => {
-              if (checked) onacknowledgeoutcome();
-            }}
-          />
+<Modal open ariaLabel={`New issue in ${key}`} width={680} frameId="repo-issue-modal" onClose={oncancel}>
+  <form
+    class="issue-modal__form"
+    onsubmit={(event) => {
+      event.preventDefault();
+      onsubmitissue();
+    }}
+  >
+    <header class="issue-modal__header">
+      <div class="issue-modal__title-group">
+        <h2>New issue in {key}</h2>
+        {#if showPlatformHost}
+          <Chip size="xs" tone="muted" uppercase={false}>
+            {summary.platform_host}
+          </Chip>
         {/if}
       </div>
+      <Button size="sm" type="button" onclick={oncancel}>Cancel</Button>
+    </header>
 
-      <footer class="issue-modal__footer">
-        <Button
-          type="submit"
-          tone="info"
-          surface="soft"
-          disabled={submitting || outcomeUnknown}
-        >
-          {submitting ? "Creating..." : "Create issue"}
-        </Button>
-      </footer>
-    </form>
+    <div class="issue-modal__body" {@attach overlayScrollbars({ axis: "y" })}>
+      <label class="issue-modal__field">
+        <span>Title</span>
+        <TextInput
+          class="issue-modal__title-input"
+          value={title}
+          placeholder="Issue title"
+          ariaLabel="Issue title"
+          disabled={submitting}
+          autofocus
+          oninput={ontitlechange}
+        />
+      </label>
+
+      <div class="issue-modal__field">
+        <span>Body</span>
+        <CommentEditor
+          provider={summary.repo.provider}
+          platformHost={summary.repo.platform_host}
+          owner={summary.repo.owner}
+          name={summary.repo.name}
+          repoPath={summary.repo.repo_path}
+          value={body}
+          disabled={submitting}
+          placeholder="Describe the problem, context, or follow-up work"
+          oninput={onbodychange}
+          onsubmit={onsubmitissue}
+        />
+      </div>
+
+      {#if error || outcomeUnknown}
+        <div class="issue-modal__notice">
+          {#if error}
+            <p class="issue-modal__error">{error}</p>
+          {/if}
+          {#if outcomeUnknown}
+            {#if issueListURL}
+              <a class="issue-modal__issue-list" href={issueListURL} target="_blank" rel="noopener noreferrer">
+                Open issue list
+                <ExternalLinkIcon size="12" strokeWidth="2" aria-hidden="true" />
+              </a>
+            {:else if webURLLoading}
+              <span>Loading issue list...</span>
+            {:else if webURLError}
+              <div>
+                Could not load the issue list. <Button size="sm" type="button" onclick={() => retry++}>Retry</Button>
+              </div>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+      {#if outcomeUnknown}
+        <Checkbox
+          class="issue-modal__acknowledgement"
+          label="I checked the provider's issue list and want to retry."
+          onchange={(checked) => {
+            if (checked) onacknowledgeoutcome();
+          }}
+        />
+      {/if}
+    </div>
+
+    <footer class="issue-modal__footer">
+      <Button type="submit" tone="info" surface="soft" disabled={submitting || outcomeUnknown}>
+        {submitting ? "Creating..." : "Create issue"}
+      </Button>
+    </footer>
+  </form>
 </Modal>
 
 <style>

@@ -1,11 +1,5 @@
 <script lang="ts">
-  import {
-    autoReposition,
-    dismissable,
-    floatingPopoverStyle,
-    TopBar,
-    type TopBarTab,
-  } from "@kenn-io/kit-ui";
+  import { autoReposition, dismissable, floatingPopoverStyle, TopBar, type TopBarTab } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { Effect } from "effect";
   import KbdBadge from "../keyboard/KbdBadge.svelte";
@@ -23,32 +17,15 @@
     getRoute,
     navigate,
   } from "../../stores/router.svelte.ts";
-  import {
-    activitySelectionToRoute,
-    parseActivitySelection,
-  } from "../../utils/activitySelection.js";
+  import { activitySelectionToRoute, parseActivitySelection } from "../../utils/activitySelection.js";
   import RepoTypeahead from "../RepoTypeahead.svelte";
   import { buildMergeQueuesRoute, buildWorklistsRoute } from "../../routes.js";
   import HeaderIconButton from "./HeaderIconButton.svelte";
   import ForgeSelector from "./ForgeSelector.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
-  import {
-    ChevronDownIcon,
-    SearchIcon,
-    SettingsIcon,
-    SidebarToggleIcon,
-    SpinnerIcon,
-    SyncIcon,
-  } from "../../icons.ts";
-  import {
-    getGlobalRepo,
-    parseRepoFilterValue,
-    setGlobalRepo,
-  } from "../../stores/filter.svelte.js";
-  import {
-    isSidebarCollapsed,
-    toggleSidebar,
-  } from "../../stores/sidebar.svelte.js";
+  import { ChevronDownIcon, SearchIcon, SettingsIcon, SidebarToggleIcon, SpinnerIcon, SyncIcon } from "../../icons.ts";
+  import { getGlobalRepo, parseRepoFilterValue, setGlobalRepo } from "../../stores/filter.svelte.js";
+  import { isSidebarCollapsed, toggleSidebar } from "../../stores/sidebar.svelte.js";
   import { openPalette } from "../../stores/keyboard/palette-state.svelte.js";
   import { syncRepoForRoute } from "../../utils/repoSelectionSync.js";
   import { hasHostTheme } from "../../stores/theme.svelte.js";
@@ -68,19 +45,18 @@
     if (!node || !notify) return;
 
     const update = () => notify(node.getBoundingClientRect().height);
-    const execution = untrack(() => runtime.runCommand(
-      Effect.scoped(
-        Effect.sync(update).pipe(
-          Effect.andThen(observeResize(node, update)),
-          Effect.andThen(Effect.never),
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.scoped(
+          Effect.sync(update).pipe(Effect.andThen(observeResize(node, update)), Effect.andThen(Effect.never)),
         ),
+        {
+          operation: "observe application header",
+          safeContext: {},
+          onFailure: () => {},
+        },
       ),
-      {
-        operation: "observe application header",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    ));
+    );
     return () => {
       execution.interrupt();
       notify(0);
@@ -90,24 +66,14 @@
   const appIconSrc = __FORGE_APP_ICON__;
 
   const hasSidebarStrip = $derived(
-    getPage() === "issues"
-    || getPage() === "pulls"
-    || getPage() === "workspaces"
-    || getPage() === "terminal",
+    getPage() === "issues" || getPage() === "pulls" || getPage() === "workspaces" || getPage() === "terminal",
   );
 
   const stores = getStores();
   const { settings, sync } = stores;
 
   type ModeKey = keyof ModeVisibility;
-  type NavDestination =
-    | "activity"
-    | "repos"
-    | "docs"
-    | "actions"
-    | "pulls"
-    | "issues"
-    | "workspaces";
+  type NavDestination = "activity" | "repos" | "docs" | "actions" | "pulls" | "issues" | "workspaces";
   type NavValue = NavDestination | "queues" | "worklists" | "design-system";
 
   const modeNavOptions: { value: NavDestination; label: string; mode: ModeKey }[] = [
@@ -179,10 +145,12 @@
     syncMenuOpen = true;
     syncMenuExecution = runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          positionSyncMenu();
-          if (currentSyncRepo) syncMenuItemEl?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            positionSyncMenu();
+            if (currentSyncRepo) syncMenuItemEl?.focus();
+          }),
+        ),
       ),
       {
         operation: "open repository sync menu",
@@ -260,7 +228,12 @@
       .filter((option) => settings.isModeVisible(option.mode))
       .flatMap(({ value, label }) =>
         // Merge queues hold pull requests, so their tab follows PRs.
-        value === "pulls" ? [{ id: value, label }, { id: "queues", label: "Queues" }] : [{ id: value, label }],
+        value === "pulls"
+          ? [
+              { id: value, label },
+              { id: "queues", label: "Queues" },
+            ]
+          : [{ id: value, label }],
       );
 
     entries.push({ id: "worklists", label: "Worklists" });
@@ -272,11 +245,7 @@
   });
 
   const routeTabId = $derived(
-    getPage() === "terminal"
-        ? "workspaces"
-        : getPage() === "repo-browser"
-          ? "repos"
-      : getPage(),
+    getPage() === "terminal" ? "workspaces" : getPage() === "repo-browser" ? "repos" : getPage(),
   );
   // The route owns the active tab: TopBar writes a click into the binding,
   // navigation happens through onchange, and this sync settles the binding
@@ -287,21 +256,15 @@
     activeTab = routeTabId;
   });
 
-  function routeForTab(
-    destination: "pulls" | "issues",
-  ): string {
-    const selected = getPage() === "activity"
-      ? parseActivitySelection(window.location.search)
-      : null;
-    return activitySelectionToRoute(selected, destination)
-      ?? `/${destination}`;
+  function routeForTab(destination: "pulls" | "issues"): string {
+    const selected = getPage() === "activity" ? parseActivitySelection(window.location.search) : null;
+    return activitySelectionToRoute(selected, destination) ?? `/${destination}`;
   }
 
   function navigateTab(destination: NavValue): void {
     if (destination === "activity") {
       if (getPage() !== "activity") navigate(getLastActivityRoute());
-    }
-    else if (destination === "repos") navigate("/repos");
+    } else if (destination === "repos") navigate("/repos");
     else if (destination === "actions") navigate("/actions");
     else if (destination === "docs") navigate(getPage() === "docs" ? "/docs" : getLastDocsRoute());
     else if (destination === "pulls" || destination === "issues") {
@@ -310,14 +273,11 @@
       if (getPage() !== "workspaces" && getPage() !== "terminal") {
         navigate(getLastWorkspaceRoute());
       }
-    }
-    else if (destination === "queues") {
+    } else if (destination === "queues") {
       if (getPage() !== "queues") navigate(buildMergeQueuesRoute());
-    }
-    else if (destination === "worklists") {
+    } else if (destination === "worklists") {
       if (getPage() !== "worklists") navigate(buildWorklistsRoute());
-    }
-    else if (destination === "design-system") navigate("/design-system");
+    } else if (destination === "design-system") navigate("/design-system");
   }
 
   function handleTabChange(value: string): void {
@@ -348,128 +308,104 @@
     {...getPage() === "settings" ? { noCurrentLabel: "Settings" } : {}}
     onchange={handleTabChange}
   >
-  {#snippet left()}
-    {#if isSidebarCollapsed() && !hasSidebarStrip}
-      <HeaderIconButton
-        onclick={toggleSidebar}
-        title="Expand sidebar"
-      >
-        <SidebarToggleIcon
-          size="14"
-          strokeWidth="1.5"
-          aria-hidden="true"
-        />
+    {#snippet left()}
+      {#if isSidebarCollapsed() && !hasSidebarStrip}
+        <HeaderIconButton onclick={toggleSidebar} title="Expand sidebar">
+          <SidebarToggleIcon size="14" strokeWidth="1.5" aria-hidden="true" />
+        </HeaderIconButton>
+      {/if}
+      <!-- A host app's tab already names the app. -->
+      {#if !hasHostTheme()}
+        <span class="brand">
+          <img class="app-icon" src={appIconSrc} alt="" aria-hidden="true" />
+          <span class="logo">kenn-forge</span>
+        </span>
+      {/if}
+      <div class="header-selectors">
+        <ForgeSelector />
+        {#if showProviderRepoSelector}
+          <RepoTypeahead selected={getGlobalRepo()} onchange={setGlobalRepo} />
+        {:else if reserveProviderRepoSelectorSlot}
+          <div class="typeahead repo-selector-placeholder" aria-hidden="true"></div>
+        {/if}
+      </div>
+    {/snippet}
+
+    {#snippet right()}
+      <HeaderIconButton onclick={openPalette} title="Open command palette">
+        <SearchIcon size="14" strokeWidth="1.75" aria-hidden="true" />
+        <span class="command-palette-shortcut">
+          <KbdBadge binding={{ key: "K", ctrlOrMeta: true }} />
+        </span>
       </HeaderIconButton>
-    {/if}
-    <!-- A host app's tab already names the app. -->
-    {#if !hasHostTheme()}
-      <span class="brand">
-        <img class="app-icon" src={appIconSrc} alt="" aria-hidden="true" />
-        <span class="logo">kenn-forge</span>
-      </span>
-    {/if}
-    <div class="header-selectors">
-      <ForgeSelector />
-      {#if showProviderRepoSelector}
-        <RepoTypeahead
-          selected={getGlobalRepo()}
-          onchange={setGlobalRepo}
-        />
-      {:else if reserveProviderRepoSelectorSlot}
-        <div
-          class="typeahead repo-selector-placeholder"
-          aria-hidden="true"
-        ></div>
-      {/if}
-    </div>
-  {/snippet}
 
-  {#snippet right()}
-    <HeaderIconButton onclick={openPalette} title="Open command palette">
-      <SearchIcon size="14" strokeWidth="1.75" aria-hidden="true" />
-      <span class="command-palette-shortcut">
-        <KbdBadge binding={{ key: "K", ctrlOrMeta: true }} />
-      </span>
-    </HeaderIconButton>
-
-    <div class="sync-split" bind:this={syncControlEl}>
-      <button
-        type="button"
-        class="action-btn sync-btn sync-primary"
-        aria-label={syncing ? "Syncing" : providerAvailable ? "Sync" : "Sync unavailable"}
-        title={syncing ? "Syncing" : providerAvailable ? "Sync" : "Hub unavailable"}
-        onclick={handleSync}
-        disabled={syncing || !providerAvailable}
-      >
-        {#if syncing}
-          <span class="sync-icon sync-icon--spinning" aria-hidden="true">
-            <SpinnerIcon
-              size="14"
-              strokeWidth="2"
-            />
-          </span>
-        {:else}
-          <span class="sync-icon" aria-hidden="true">
-            <SyncIcon
-              size="14"
-              strokeWidth="1.75"
-            />
-          </span>
-        {/if}
-        {#if !tabsCollapsed}
-          <span class="sync-label">{syncing ? "Syncing..." : "Sync"}</span>
-        {/if}
-      </button>
-      <button
-        bind:this={syncMenuTriggerEl}
-        type="button"
-        class="action-btn sync-menu-trigger"
-        aria-label="Sync options"
-        title={providerAvailable ? "Sync options" : "Hub unavailable"}
-        aria-haspopup="menu"
-        aria-expanded={syncMenuOpen}
-        onclick={toggleSyncMenu}
-        onkeydown={handleSyncMenuTriggerKeydown}
-        disabled={syncing || !providerAvailable}
-      >
-        <ChevronDownIcon size="12" strokeWidth="1.75" aria-hidden="true" />
-      </button>
-      {#if syncMenuOpen}
-        <ul
-          bind:this={syncMenuEl}
-          class="sync-menu kit-popover-card"
-          role="menu"
-          aria-label="Sync options"
-          style={syncMenuStyle}
+      <div class="sync-split" bind:this={syncControlEl}>
+        <button
+          type="button"
+          class="action-btn sync-btn sync-primary"
+          aria-label={syncing ? "Syncing" : providerAvailable ? "Sync" : "Sync unavailable"}
+          title={syncing ? "Syncing" : providerAvailable ? "Sync" : "Hub unavailable"}
+          onclick={handleSync}
+          disabled={syncing || !providerAvailable}
         >
-          <li>
-            <button
-              bind:this={syncMenuItemEl}
-              type="button"
-              role="menuitem"
-              title={currentSyncRepo ? "Sync current repo" : "Select one repository to sync"}
-              disabled={!currentSyncRepo || syncing}
-              onclick={handleCurrentRepoSync}
-              onkeydown={handleSyncMenuItemKeydown}
-            >
-              Sync current repo
-            </button>
-          </li>
-        </ul>
-      {/if}
-    </div>
+          {#if syncing}
+            <span class="sync-icon sync-icon--spinning" aria-hidden="true">
+              <SpinnerIcon size="14" strokeWidth="2" />
+            </span>
+          {:else}
+            <span class="sync-icon" aria-hidden="true">
+              <SyncIcon size="14" strokeWidth="1.75" />
+            </span>
+          {/if}
+          {#if !tabsCollapsed}
+            <span class="sync-label">{syncing ? "Syncing..." : "Sync"}</span>
+          {/if}
+        </button>
+        <button
+          bind:this={syncMenuTriggerEl}
+          type="button"
+          class="action-btn sync-menu-trigger"
+          aria-label="Sync options"
+          title={providerAvailable ? "Sync options" : "Hub unavailable"}
+          aria-haspopup="menu"
+          aria-expanded={syncMenuOpen}
+          onclick={toggleSyncMenu}
+          onkeydown={handleSyncMenuTriggerKeydown}
+          disabled={syncing || !providerAvailable}
+        >
+          <ChevronDownIcon size="12" strokeWidth="1.75" aria-hidden="true" />
+        </button>
+        {#if syncMenuOpen}
+          <ul
+            bind:this={syncMenuEl}
+            class="sync-menu kit-popover-card"
+            role="menu"
+            aria-label="Sync options"
+            style={syncMenuStyle}
+          >
+            <li>
+              <button
+                bind:this={syncMenuItemEl}
+                type="button"
+                role="menuitem"
+                title={currentSyncRepo ? "Sync current repo" : "Select one repository to sync"}
+                disabled={!currentSyncRepo || syncing}
+                onclick={handleCurrentRepoSync}
+                onkeydown={handleSyncMenuItemKeydown}
+              >
+                Sync current repo
+              </button>
+            </li>
+          </ul>
+        {/if}
+      </div>
 
-    <ThemeToggle />
+      <ThemeToggle />
 
-    <HeaderIconButton
-      active={getPage() === "settings"}
-      onclick={toggleSettings}
-      title="Settings"
-    >
-      <SettingsIcon size="14" strokeWidth="1.75" aria-hidden="true" />
-    </HeaderIconButton>
-
-  {/snippet}
+      <HeaderIconButton active={getPage() === "settings"} onclick={toggleSettings} title="Settings">
+        <SettingsIcon size="14" strokeWidth="1.75" aria-hidden="true" />
+      </HeaderIconButton>
+    {/snippet}
   </TopBar>
 </div>
 
@@ -517,7 +453,10 @@
     color: var(--text-secondary);
     border: 1px solid var(--border-default);
     background: var(--bg-surface);
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
+    transition:
+      background 0.15s,
+      color 0.15s,
+      border-color 0.15s;
   }
 
   .command-palette-shortcut {

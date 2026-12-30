@@ -3,7 +3,12 @@
   import type { PRDiffSizePoint } from "../../api/generated/models/pRDiffSizePoint.js";
   import { prSizeSummary } from "./pr-size-history.js";
 
-  let { history = [], currentHead, currentBase, compact = false }: {
+  let {
+    history = [],
+    currentHead,
+    currentBase,
+    compact = false,
+  }: {
     history?: readonly PRDiffSizePoint[] | undefined;
     currentHead?: string | undefined;
     currentBase?: string | undefined;
@@ -45,20 +50,46 @@
     color: var(--text-secondary);
     vertical-align: middle;
   }
-  svg { display: block; width: 53px; height: 18px; }
-  .warning { color: var(--accent-amber); }
-  .success { color: var(--accent-green); }
-  .past { color: var(--text-muted); }
-  .compact { min-height: 0; padding: 0; margin-left: var(--space-2); background: none; }
-  .compact svg { width: 48px; height: 20px; }
-  path, polyline {
+  svg {
+    display: block;
+    width: 53px;
+    height: 18px;
+  }
+  .warning {
+    color: var(--accent-amber);
+  }
+  .success {
+    color: var(--accent-green);
+  }
+  .past {
+    color: var(--text-muted);
+  }
+  .compact {
+    min-height: 0;
+    padding: 0;
+    margin-left: var(--space-2);
+    background: none;
+  }
+  .compact svg {
+    width: 48px;
+    height: 20px;
+  }
+  path,
+  polyline {
     fill: none;
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .zero { stroke-width: 1; opacity: 0.25; }
-  .past polyline { stroke-dasharray: 2 2; }
-  circle { fill: currentColor; }
+  .zero {
+    stroke-width: 1;
+    opacity: 0.25;
+  }
+  .past polyline {
+    stroke-dasharray: 2 2;
+  }
+  circle {
+    fill: currentColor;
+  }
 </style>

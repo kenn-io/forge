@@ -7,17 +7,9 @@
   import Paragraph from "@tiptap/extension-paragraph";
   import Placeholder from "@tiptap/extension-placeholder";
   import Text from "@tiptap/extension-text";
-  import {
-    Extension,
-    type Editor as CoreEditor,
-    type Range,
-  } from "@tiptap/core";
+  import { Extension, type Editor as CoreEditor, type Range } from "@tiptap/core";
   import { PluginKey } from "prosemirror-state";
-  import Suggestion, {
-    exitSuggestion,
-    type SuggestionKeyDownProps,
-    type SuggestionProps,
-  } from "@tiptap/suggestion";
+  import Suggestion, { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
   import { Editor, EditorContent } from "svelte-tiptap";
 
   import {
@@ -146,10 +138,7 @@
     return isGitLabRepo() ? "MR" : "PR";
   }
 
-  function toSuggestionItems(
-    trigger: AutocompleteTrigger,
-    response: CommentAutocompleteResponse,
-  ): SuggestionItem[] {
+  function toSuggestionItems(trigger: AutocompleteTrigger, response: CommentAutocompleteResponse): SuggestionItem[] {
     if (trigger === "@") {
       return (response.users ?? []).map((login: string) => ({
         id: `user:${login}`,
@@ -162,9 +151,7 @@
     const kindFilter = referenceKindForTrigger(trigger);
     const prefix = referencePrefixForTrigger(trigger);
     return (response.references ?? [])
-      .filter((reference: CommentAutocompleteReference) =>
-        kindFilter === undefined || reference.kind === kindFilter
-      )
+      .filter((reference: CommentAutocompleteReference) => kindFilter === undefined || reference.kind === kindFilter)
       .map((reference: CommentAutocompleteReference) => ({
         id: `${reference.kind}:${reference.number}`,
         label: `${prefix}${reference.number}`,
@@ -173,10 +160,7 @@
       }));
   }
 
-  async function loadSuggestionItems(
-    trigger: AutocompleteTrigger,
-    query: string,
-  ): Promise<SuggestionItem[]> {
+  async function loadSuggestionItems(trigger: AutocompleteTrigger, query: string): Promise<SuggestionItem[]> {
     if (trigger === "!" && !isGitLabRepo()) return [];
     suggestionExecution?.interrupt();
     const ref = { provider, platformHost, owner, name, repoPath };
@@ -190,16 +174,10 @@
     };
     const program = executeGeneratedApiRequest("GET comment autocomplete", (client, signal) =>
       providerUsesHostRoute(ref)
-        ? client.RepositoriesService.getCommentAutocompleteOnHost(
-            { ...providerHostRouteParams(ref) },
-            params,
-            { signal },
-          )
-        : client.RepositoriesService.getCommentAutocomplete(
-            { ...providerRouteParams(ref) },
-            params,
-            { signal },
-          ),
+        ? client.RepositoriesService.getCommentAutocompleteOnHost({ ...providerHostRouteParams(ref) }, params, {
+            signal,
+          })
+        : client.RepositoriesService.getCommentAutocomplete({ ...providerRouteParams(ref) }, params, { signal }),
     ).pipe(
       retryIdempotentRead,
       Effect.map((response) => toSuggestionItems(trigger, response)),
@@ -218,11 +196,7 @@
   }
 
   function insertSuggestionText(current: CoreEditor, range: Range, insertText: string): void {
-    current
-      .chain()
-      .focus()
-      .insertContentAt(range, `${insertText} `)
-      .run();
+    current.chain().focus().insertContentAt(range, `${insertText} `).run();
   }
 
   function createSuggestionRenderer() {
@@ -397,9 +371,7 @@
   }
 
   function removeSuggestionMenus(): void {
-    document
-      .querySelectorAll(".comment-editor-menu")
-      .forEach((element) => element.remove());
+    document.querySelectorAll(".comment-editor-menu").forEach((element) => element.remove());
   }
 
   function handleCompositionStart(): void {
@@ -422,11 +394,12 @@
 
   function createAutocompleteExtension(trigger: AutocompleteTrigger, pluginKey: PluginKey) {
     return Extension.create({
-      name: trigger === "@"
-        ? "commentUserAutocomplete"
-        : trigger === "!"
-          ? "commentMergeRequestAutocomplete"
-          : "commentReferenceAutocomplete",
+      name:
+        trigger === "@"
+          ? "commentUserAutocomplete"
+          : trigger === "!"
+            ? "commentMergeRequestAutocomplete"
+            : "commentReferenceAutocomplete",
       addProseMirrorPlugins() {
         return [
           Suggestion<SuggestionItem, SuggestionItem>({
@@ -451,9 +424,7 @@
     const mentionState = mentionSuggestionKey.getState(editor.state) as { active?: boolean } | undefined;
     const referenceState = referenceSuggestionKey.getState(editor.state) as { active?: boolean } | undefined;
     const mergeRequestState = mergeRequestSuggestionKey.getState(editor.state) as { active?: boolean } | undefined;
-    return mentionState?.active === true
-      || referenceState?.active === true
-      || mergeRequestState?.active === true;
+    return mentionState?.active === true || referenceState?.active === true || mergeRequestState?.active === true;
   }
 
   function handleEditorKeydown(event: KeyboardEvent): boolean {
@@ -472,10 +443,7 @@
       return true;
     }
 
-    if (
-      hasActiveSuggestion() &&
-      ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)
-    ) {
+    if (hasActiveSuggestion() && ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)) {
       return false;
     }
 

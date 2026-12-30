@@ -4,10 +4,7 @@
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
   import { isPullMerging } from "../../stores/pull-merges.svelte.js";
   import { parseCIChecks, bucketCIChecks, safeDiagnosticText } from "../../utils/ci-buckets.js";
-  import {
-    warnOnUnknownConclusions,
-    warnOnMalformedCIChecksJSON,
-  } from "../../utils/ci-buckets-warn.js";
+  import { warnOnUnknownConclusions, warnOnMalformedCIChecksJSON } from "../../utils/ci-buckets-warn.js";
   import PullStatusTokens from "./PullStatusTokens.svelte";
   import WorkspaceIndicator from "./WorkspaceIndicator.svelte";
   import { ciStatusIsPending } from "../detail/merge-policy.js";
@@ -18,7 +15,14 @@
   // wrapper so the host row's flex gap spaces the icons. The merge queue page
   // turns off the merge queue icon, since its rows are grouped by queue already.
   // The PR table turns off the parts a person has hidden; a stack's expand control stays.
-  const { pr, showMergeQueue = true, showCI = true, showReview = true, showStack = true, stackControl }: {
+  const {
+    pr,
+    showMergeQueue = true,
+    showCI = true,
+    showReview = true,
+    showStack = true,
+    stackControl,
+  }: {
     pr: PullRequest;
     showMergeQueue?: boolean;
     showCI?: boolean;
@@ -29,7 +33,11 @@
 
   const merging = $derived(
     isPullMerging(
-      { provider: pr.repo.provider, platformHost: pr.repo.platform_host, repositoryKey: repositoryKeyFromWire(pr.repo) },
+      {
+        provider: pr.repo.provider,
+        platformHost: pr.repo.platform_host,
+        repositoryKey: repositoryKeyFromWire(pr.repo),
+      },
       pr.Number,
     ),
   );

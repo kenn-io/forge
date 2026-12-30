@@ -105,11 +105,7 @@
   const anchorSplitLines = $derived(documents ? JSON.stringify(resolveAnchorSplitLines(file, reviewThreads)) : null);
   const documentBlocks = $derived(
     documents && anchorSplitLines !== null
-      ? buildMarkdownRichPreview(
-          documents,
-          repoContext,
-          JSON.parse(anchorSplitLines),
-        ).blocks
+      ? buildMarkdownRichPreview(documents, repoContext, JSON.parse(anchorSplitLines)).blocks
       : null,
   );
   const markdownPreview = $derived(documentBlocks ? anchorReviewThreads(documentBlocks, reviewThreads) : null);
@@ -124,9 +120,7 @@
         .map((thread) => ({ thread, placement: reviewThreadFallbackPlacement(thread) }))
         .filter(({ placement }) => !isMarkdownFile || placement !== "unavailable"),
   );
-  const fileHeaderReviewThreads = $derived(
-    fallbackReviewThreads.filter(({ placement }) => placement === "file"),
-  );
+  const fileHeaderReviewThreads = $derived(fallbackReviewThreads.filter(({ placement }) => placement === "file"));
   const detachedReviewThreads = $derived(
     fallbackReviewThreads.filter(({ placement }) => placement !== "file" && placement !== "inline"),
   );
@@ -201,24 +195,19 @@
     return idx >= 0 ? path.slice(idx).toLowerCase() : "";
   }
 
-  function previewKind(
-    path: string,
-    mediaType: string,
-  ): "markdown" | "image" | "pdf" | "text" | "unsupported" {
+  function previewKind(path: string, mediaType: string): "markdown" | "image" | "pdf" | "text" | "unsupported" {
     const ext = extension(path);
     if (mediaType.startsWith("image/")) return "image";
     if (mediaType === "application/pdf") return "pdf";
-    if (
-      mediaType.includes("markdown") ||
-      [".md", ".markdown", ".mdown", ".mkd"].includes(ext)
-    ) return "markdown";
+    if (mediaType.includes("markdown") || [".md", ".markdown", ".mdown", ".mkd"].includes(ext)) return "markdown";
     if (
       mediaType.startsWith("text/") ||
       mediaType.includes("json") ||
       mediaType.includes("yaml") ||
       mediaType.includes("toml") ||
       [".css", ".csv", ".html", ".js", ".jsx", ".ts", ".tsx", ".xml"].includes(ext)
-    ) return "text";
+    )
+      return "text";
     return "unsupported";
   }
 
@@ -243,10 +232,7 @@
     return resolveMarkdownAnchorSplitLines(source, withUnchangedCounterparts(source.hunks, anchorTargets));
   }
 
-  function anchorReviewThreads(
-    built: MarkdownRichPreviewBlock[],
-    threads: ReviewThread[],
-  ): AnchoredMarkdownPreview {
+  function anchorReviewThreads(built: MarkdownRichPreviewBlock[], threads: ReviewThread[]): AnchoredMarkdownPreview {
     const blocks: AnchoredMarkdownBlock[] = built.map((block) => ({
       ...block,
       leftReviewThreads: [],
@@ -292,10 +278,7 @@
     placements.sort(compareReviewThreadPlacements);
   }
 
-  function compareReviewThreadPlacements(
-    left: ReviewThreadPlacement,
-    right: ReviewThreadPlacement,
-  ): number {
+  function compareReviewThreadPlacements(left: ReviewThreadPlacement, right: ReviewThreadPlacement): number {
     const lineDelta = reviewThreadTargetLine(left.thread) - reviewThreadTargetLine(right.thread);
     if (lineDelta !== 0) return lineDelta;
     const sideDelta = sideSortValue(left.thread) - sideSortValue(right.thread);
@@ -327,11 +310,7 @@
     return lineInRange(line, start, end);
   }
 
-  function lineInRange(
-    line: number,
-    start: number | undefined,
-    end: number | undefined,
-  ): boolean {
+  function lineInRange(line: number, start: number | undefined, end: number | undefined): boolean {
     return start != null && end != null && line >= start && line <= end;
   }
 
@@ -351,9 +330,11 @@
       variant="inline"
       live={false}
       class="rich-preview-fallback"
-      message={documentsFailed
-        ? "Couldn't load the full file for a rich preview, so here are the line-by-line changes."
-        : "Reload to get a rich preview. Until then, here are the line-by-line changes."}
+      message={
+        documentsFailed
+          ? "Couldn't load the full file for a rich preview, so here are the line-by-line changes."
+          : "Reload to get a rich preview. Until then, here are the line-by-line changes."
+      }
     >
       {#snippet icon()}<Info />{/snippet}
     </Notice>
@@ -401,7 +382,9 @@
           {/each}
         {/snippet}
         {#snippet afterAfterBlock({ block })}
-          {#each markdownPreview.blocksByKey.get(block.key)?.rightReviewThreads ?? [] as placement (placement.thread.id)}
+          {#each
+            markdownPreview.blocksByKey.get(block.key)?.rightReviewThreads ?? [] as placement (placement.thread.id)
+          }
             <DiffReviewThreadInlineComment
               repo={repoContext}
               {runtime}
@@ -429,12 +412,7 @@
     {:else if kind === "image"}
       <ImagePreview src={dataURL} alt={file.path} />
     {:else if kind === "pdf"}
-      <object
-        class="diff-object-preview"
-        data={dataURL}
-        type={preview.media_type}
-        aria-label={`${file.path} preview`}
-      >
+      <object class="diff-object-preview" data={dataURL} type={preview.media_type} aria-label={`${file.path} preview`}>
         <a href={dataURL}>Open PDF preview</a>
       </object>
     {:else if kind === "text"}

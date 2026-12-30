@@ -337,7 +337,7 @@
           ariaExpanded={filtersExpanded}
           ariaControls="mobile-worklist-filters"
           ariaPressed={filtersExpanded || filterMenu.count > 0}
-          onclick={() => (toggleFilters())}
+          onclick={() => toggleFilters()}
         >
           <FunnelIcon size={18} strokeWidth={2} aria-hidden="true" />
         </IconButton>
@@ -354,8 +354,13 @@
           writeSearchFilter("worklists", undefined);
         }}
       />
-      <div id="mobile-worklist-filters" class="mobile-worklist__filters"
-        bind:this={filterPanel} aria-label="Worklist filters" hidden={!filtersExpanded}>
+      <div
+        id="mobile-worklist-filters"
+        class="mobile-worklist__filters"
+        bind:this={filterPanel}
+        aria-label="Worklist filters"
+        hidden={!filtersExpanded}
+      >
         {#if filtersExpanded}
           <FilterSectionsPanel sections={filterMenu.sections} resetLabel="Clear filters" onReset={filterMenu.clear} />
         {/if}

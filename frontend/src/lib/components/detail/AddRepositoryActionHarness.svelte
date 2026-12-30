@@ -21,7 +21,10 @@
   let { client, stores, offer, onNavigate = () => {}, ...props }: Props = $props();
   const runtime = untrack(() => makeAppRuntime(client));
   setAppRuntime(runtime);
-  setContext(STORES_KEY, untrack(() => stores));
+  setContext(
+    STORES_KEY,
+    untrack(() => stores),
+  );
   onDestroy(() => {
     Effect.runFork(runtime.disposeEffect);
   });

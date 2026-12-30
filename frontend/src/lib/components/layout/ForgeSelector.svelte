@@ -3,14 +3,8 @@
   import { dismissable, StatusDot, type StatusDotStatus } from "@kenn-io/kit-ui";
   import { untrack } from "svelte";
   import { ChevronDownIcon } from "../../icons.ts";
-  import {
-    loadSnapshotHosts,
-    type HostSummary,
-  } from "../../api/fleet-snapshot.js";
-  import {
-    fleetBrowserLoginFailureMessage,
-    resolveFleetHostDestination,
-  } from "../../api/fleet-browser-login.js";
+  import { loadSnapshotHosts, type HostSummary } from "../../api/fleet-snapshot.js";
+  import { fleetBrowserLoginFailureMessage, resolveFleetHostDestination } from "../../api/fleet-browser-login.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { showFlash } from "../../stores/flash.svelte.js";
@@ -34,16 +28,17 @@
   // navigation and leave this page in place.
   let switchingNodeID = $state<string | null>(null);
 
-  const directoryHosts = $derived(hosts.filter((host) => host.kind === "self" || host.kind === "devbox" || Boolean(host.baseURL)));
+  const directoryHosts = $derived(
+    hosts.filter((host) => host.kind === "self" || host.kind === "devbox" || Boolean(host.baseURL)),
+  );
   const orderedHosts = $derived.by(() =>
-    [...directoryHosts].sort((left, right) =>
-      Number(right.federationRole === "hub") - Number(left.federationRole === "hub") ||
-      hostName(left).localeCompare(hostName(right)),
+    [...directoryHosts].sort(
+      (left, right) =>
+        Number(right.federationRole === "hub") - Number(left.federationRole === "hub") ||
+        hostName(left).localeCompare(hostName(right)),
     ),
   );
-  const currentHost = $derived(
-    directoryHosts.find((host) => host.kind === "self"),
-  );
+  const currentHost = $derived(directoryHosts.find((host) => host.kind === "self"));
   const showSelector = $derived(directoryHosts.length > 1 && currentHost !== undefined);
 
   function hostName(host: HostSummary): string {
@@ -73,11 +68,16 @@
       loadSnapshotHosts().pipe(
         Effect.matchEffect({
           onFailure: () => Effect.void,
-          onSuccess: (nextHosts) => Effect.sync(() => {
-            hosts = nextHosts;
-          }),
+          onSuccess: (nextHosts) =>
+            Effect.sync(() => {
+              hosts = nextHosts;
+            }),
         }),
-        Effect.ensuring(Effect.sync(() => { refreshing = false; })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            refreshing = false;
+          }),
+        ),
       ),
       {
         operation: "load Forge fleet directory",
@@ -172,13 +172,7 @@
 
 {#if showSelector && currentHost}
   <!-- kit-ui-check-ignore: the fleet switcher is a dropdown list anchored to its trigger; Disclosure expands inline content below its header -->
-  <details
-    bind:this={selectorEl}
-    bind:open={selectorOpen}
-    class:compact
-    class="forge-selector"
-    ontoggle={handleToggle}
-  >
+  <details bind:this={selectorEl} bind:open={selectorOpen} class:compact class="forge-selector" ontoggle={handleToggle}>
     <summary aria-label={`Current Forge: ${hostName(currentHost)}`}>
       <StatusDot
         animated

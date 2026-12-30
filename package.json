@@ -23,13 +23,13 @@
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "svelte-check": "4.7.7",
     "typescript": "6.0.3",
-    "vite-plus": "1.8.0",
+    "vite-plus": "1.12.0",
     "yaml": "2.9.1"
   },
   "overrides": {
     "dompurify": "3.5.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vitest": "5.1.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vitest": "5.1.2"
   },
   "patchedDependencies": {
     "@effect/language-service@0.87.5": "patches/@effect%2Flanguage-service@0.87.5.patch"

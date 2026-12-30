@@ -91,7 +91,11 @@
             >
               <span class="filter-sections-panel__label">{item.label}</span>
               {@render values(item)}
-              <ChevronDownIcon size={14} class={expanded ? "filter-sections-panel__chevron--open" : ""} aria-hidden="true" />
+              <ChevronDownIcon
+                size={14}
+                class={expanded ? "filter-sections-panel__chevron--open" : ""}
+                aria-hidden="true"
+              />
             </button>
             {@render description(item)}
             {#if expanded}
@@ -118,7 +122,10 @@
             </div>
             {@render description(item)}
           {:else}
-            <div class="filter-sections-panel__cell filter-sections-panel__item filter-sections-panel__toggle" title={item.description}>
+            <div
+              class="filter-sections-panel__cell filter-sections-panel__item filter-sections-panel__toggle"
+              title={item.description}
+            >
               <Toggle
                 checked={item.active}
                 disabled={item.disabled ?? false}

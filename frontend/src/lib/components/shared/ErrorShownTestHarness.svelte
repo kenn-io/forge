@@ -4,7 +4,13 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import ErrorShown from "./ErrorShown.svelte";
 
-  const { runtime, shown = true, mounted = true, copies = 1, retrying = false }: { runtime: AppRuntime; shown?: boolean; mounted?: boolean; copies?: number; retrying?: boolean } = $props();
+  const {
+    runtime,
+    shown = true,
+    mounted = true,
+    copies = 1,
+    retrying = false,
+  }: { runtime: AppRuntime; shown?: boolean; mounted?: boolean; copies?: number; retrying?: boolean } = $props();
   setAppRuntime(untrack(() => runtime));
 </script>
 

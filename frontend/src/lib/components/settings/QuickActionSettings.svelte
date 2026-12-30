@@ -57,7 +57,9 @@
   const MAX_PROMPT_BYTES = 64 * 1024;
   const promptEncoder = new TextEncoder();
 
-  const agentTargets = $derived(launchTargets.filter((target) => (target.kind === "agent" || target.kind === "acp" || target.kind === "t3code")));
+  const agentTargets = $derived(
+    launchTargets.filter((target) => target.kind === "agent" || target.kind === "acp" || target.kind === "t3code"),
+  );
   const savedActions = $derived(normalizeActions(quickActions ?? []));
   const serializedActions = $derived(serializeDrafts(drafts));
   const hasInvalidDraft = $derived(drafts.some((draft) => !isDraftValid(draft)));
@@ -119,11 +121,11 @@
 
   function isDraftValid(draft: ActionDraft): boolean {
     return (
-      draft.label.trim() !== ""
-      && draft.agent.trim() !== ""
-      && draft.prompt.trim() !== ""
-      && !promptTooLong(draft)
-      && !promptHasControlCharacters(draft)
+      draft.label.trim() !== "" &&
+      draft.agent.trim() !== "" &&
+      draft.prompt.trim() !== "" &&
+      !promptTooLong(draft) &&
+      !promptHasControlCharacters(draft)
     );
   }
 
@@ -273,7 +275,12 @@
   }
 
   function promptPreview(draft: ActionDraft): string {
-    return draft.prompt.split(/\r?\n|\r/).map((line) => line.trim()).find((line) => line !== "") ?? "";
+    return (
+      draft.prompt
+        .split(/\r?\n|\r/)
+        .map((line) => line.trim())
+        .find((line) => line !== "") ?? ""
+    );
   }
 
   function toggleExpanded(id: string): void {
@@ -342,8 +349,8 @@
 
 <div class="quick-action-settings">
   <p class="intro">
-    A quick action creates the workspace for the current pull request or issue,
-    launches the chosen agent, and sends the prompt as its first message.
+    A quick action creates the workspace for the current pull request or issue, launches the chosen agent, and sends the
+    prompt as its first message.
   </p>
 
   {#if drafts.length === 0}
@@ -520,7 +527,12 @@
                       {#each unreportedOptions(draft, probe) as [id, value] (id)}
                         <div class="acp-option-unreported">
                           <span>{id}: {value} is not offered by this agent.</span>
-                          <button type="button" class="text-action" disabled={saving} onclick={() => clearOption(draft, id)}>
+                          <button
+                            type="button"
+                            class="text-action"
+                            disabled={saving}
+                            onclick={() => clearOption(draft, id)}
+                          >
                             Clear
                           </button>
                         </div>
@@ -528,7 +540,12 @@
                       {#if probe.error !== ""}
                         <div class="field-errors" role="alert">
                           <span class="field-error">{probe.error}</span>
-                          <button type="button" class="text-action" disabled={saving} onclick={() => loadOptions(draft)}>
+                          <button
+                            type="button"
+                            class="text-action"
+                            disabled={saving}
+                            onclick={() => loadOptions(draft)}
+                          >
                             Try again
                           </button>
                         </div>
@@ -731,10 +748,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
-    padding:
-      var(--space-5)
-      var(--qa-row-pad-x)
-      var(--space-5)
+    padding: var(--space-5) var(--qa-row-pad-x) var(--space-5)
       calc(var(--qa-row-pad-x) + var(--qa-chevron) + var(--qa-gap));
     border-top: 1px solid var(--border-muted);
   }

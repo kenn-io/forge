@@ -1,11 +1,7 @@
 <script lang="ts">
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
-  import {
-    panelCostUsd,
-    panelElapsedStart,
-    panelStatusLabel,
-  } from "../../utils/roborev-panel.js";
+  import { panelCostUsd, panelElapsedStart, panelStatusLabel } from "../../utils/roborev-panel.js";
   import { formatJobCost } from "../../utils/roborev-usage.js";
   import { formatRelativeTime } from "@kenn-io/kit-ui";
   import { truncate } from "@kenn-io/kit-ui/utils/time";
@@ -83,7 +79,7 @@
   aria-expanded={expandable ? expanded : undefined}
   role="button"
   tabindex="0"
-  onclick={onclick}
+  {onclick}
   onkeydown={(e) => {
     if (e.key === "Enter" || e.key === " ") onclick();
   }}
@@ -167,26 +163,13 @@
   }
 
   .job-row.highlighted {
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 4%,
-      var(--bg-surface)
-    );
-    outline: 1px solid
-      color-mix(
-        in srgb,
-        var(--accent-blue) 30%,
-        transparent
-      );
+    background: color-mix(in srgb, var(--accent-blue) 4%, var(--bg-surface));
+    outline: 1px solid color-mix(in srgb, var(--accent-blue) 30%, transparent);
     outline-offset: -1px;
   }
 
   .job-row.selected {
-    background: color-mix(
-      in srgb,
-      var(--accent-blue) 8%,
-      var(--bg-surface)
-    );
+    background: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-surface));
   }
 
   .job-row.member td {
@@ -222,7 +205,10 @@
     height: 14px;
     border-radius: var(--radius-sm);
     color: var(--text-muted);
-    transition: transform 0.1s, background 0.1s, color 0.1s;
+    transition:
+      transform 0.1s,
+      background 0.1s,
+      color 0.1s;
     vertical-align: middle;
     margin-right: 2px;
     padding: 0;

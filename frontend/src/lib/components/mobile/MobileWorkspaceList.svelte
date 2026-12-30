@@ -5,7 +5,19 @@
   import QuerySearchInput from "../shared/QuerySearchInput.svelte";
   import SearchTeamStatus from "../shared/SearchTeamStatus.svelte";
   import MobileNavMenu from "./MobileNavMenu.svelte";
-  import { copyToClipboard, DiffStats, formatRelativeTime, formatTimestamp, Modal, overlayScrollbars, Spinner, StatusDot, Toggle, Typeahead, type StatusDotStatus } from "@kenn-io/kit-ui";
+  import {
+    copyToClipboard,
+    DiffStats,
+    formatRelativeTime,
+    formatTimestamp,
+    Modal,
+    overlayScrollbars,
+    Spinner,
+    StatusDot,
+    Toggle,
+    Typeahead,
+    type StatusDotStatus,
+  } from "@kenn-io/kit-ui";
   import { buildCanonicalProviderItemURL } from "../../utils/item-reference.js";
   import MoreHorizontalIcon from "@lucide/svelte/icons/ellipsis";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -14,10 +26,7 @@
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
   import { ProblemCodes } from "../../api/problems.js";
-  import {
-    executeGeneratedApiRequest,
-    executeOpaqueGeneratedApiRequest,
-  } from "../../api/generated-api.js";
+  import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest } from "../../api/generated-api.js";
   import { loadFleetSnapshot } from "../../api/fleet-snapshot.js";
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -115,19 +124,16 @@
   );
   const localRepositoryLabel = $derived(createLocalRepositoryLabel(workspaces));
   const groups = $derived(groupMobileWorkspaces(filtered, displayOptions.showOrgNames, localRepositoryLabel));
-  const flat = $derived(
-    sortMode === "repo" ? [] : sortMobileWorkspaces(filtered, sortMode),
-  );
+  const flat = $derived(sortMode === "repo" ? [] : sortMobileWorkspaces(filtered, sortMode));
   const viewBadgeCount = $derived(
-    Number(Boolean(author)) + Number(Boolean(searchQuery.trim())) +
-    Number(sortMode !== defaultWorkspaceListSort) +
+    Number(Boolean(author)) +
+      Number(Boolean(searchQuery.trim())) +
+      Number(sortMode !== defaultWorkspaceListSort) +
       Number(displayOptions.showOrgNames !== defaultWorkspaceListDisplayOptions.showOrgNames) +
       Number(displayOptions.showDiffStats !== defaultWorkspaceListDisplayOptions.showDiffStats),
   );
   const fleetDegraded = $derived(fleetError !== null || Object.keys(peerErrors).length > 0);
-  const showFleet = $derived(
-    fleetDegraded || fleetHosts.some((host) => host.kind !== "self"),
-  );
+  const showFleet = $derived(fleetDegraded || fleetHosts.some((host) => host.kind !== "self"));
 
   function failureMessage(failure: unknown, fallback: string): string {
     if (failure instanceof ApiProblemError) return apiErrorMessage(failure.problem, fallback);
@@ -153,7 +159,8 @@
     if (
       !workspaceOperationAvailable(workspace, "workspaceRead") ||
       !workspaceOperationAvailable(workspace, "terminalAttach")
-    ) return;
+    )
+      return;
     onOpen(workspace.id, workspace.fleet_host_key);
   }
 
@@ -269,15 +276,22 @@
 
   function workspaceMerging(workspace: WorkspaceListItem): boolean {
     if (!workspace.repo) return false;
-    const number = workspace.item_type === "pull_request" ? workspace.item_number : (workspace.associated_pr_number ?? 0);
-    return number > 0 && detail.isPullMerging({
-      provider: workspace.repo.provider,
-      platformHost: workspace.repo.platform_host,
-      repositoryKey: repositoryKeyFromWire(workspace.repo),
-      owner: workspace.repo.owner,
-      name: workspace.repo.name,
-      repoPath: workspace.repo.repo_path,
-    }, number);
+    const number =
+      workspace.item_type === "pull_request" ? workspace.item_number : (workspace.associated_pr_number ?? 0);
+    return (
+      number > 0 &&
+      detail.isPullMerging(
+        {
+          provider: workspace.repo.provider,
+          platformHost: workspace.repo.platform_host,
+          repositoryKey: repositoryKeyFromWire(workspace.repo),
+          owner: workspace.repo.owner,
+          name: workspace.repo.name,
+          repoPath: workspace.repo.repo_path,
+        },
+        number,
+      )
+    );
   }
 
   function agentStatePresentation(workspace: WorkspaceListItem): {
@@ -323,15 +337,17 @@
     if (linked === null) return null;
     const provider = workspace.repo?.provider.toLowerCase();
     if (!provider) return null;
-    return buildCanonicalProviderItemURL({
-      provider,
-      platformHost: workspace.platform_host,
-      owner: workspace.repo_owner,
-      name: workspace.repo_name,
-      repoPath: workspace.repo?.repo_path ?? `${workspace.repo_owner}/${workspace.repo_name}`,
-      number: linked.number,
-      itemType: linked.itemType,
-    }) ?? null;
+    return (
+      buildCanonicalProviderItemURL({
+        provider,
+        platformHost: workspace.platform_host,
+        owner: workspace.repo_owner,
+        name: workspace.repo_name,
+        repoPath: workspace.repo?.repo_path ?? `${workspace.repo_owner}/${workspace.repo_name}`,
+        number: linked.number,
+        itemType: linked.itemType,
+      }) ?? null
+    );
   }
 
   function copyText(value: string, message: string): void {
@@ -339,7 +355,9 @@
     appRuntime.runCommand(
       Effect.promise(() => copyToClipboard(value)).pipe(
         Effect.tap((copied) =>
-          Effect.sync(() => showFlash(copied ? message : "Could not copy to clipboard.", copied ? undefined : { tone: "danger" })),
+          Effect.sync(() =>
+            showFlash(copied ? message : "Could not copy to clipboard.", copied ? undefined : { tone: "danger" }),
+          ),
         ),
         Effect.asVoid,
       ),
@@ -351,10 +369,7 @@
     );
   }
 
-  function runWorkspaceAction(
-    workspace: WorkspaceListItem,
-    action: Exclude<WorkspaceAction, "delete">,
-  ): void {
+  function runWorkspaceAction(workspace: WorkspaceListItem, action: Exclude<WorkspaceAction, "delete">): void {
     if (rowBusy(workspace) || workspaceActionsDisabled(workspace)) return;
     claimRow(workspace, action);
     const hostKey = workspace.fleet_host_key;
@@ -362,19 +377,42 @@
       ? executeOpaqueGeneratedApiRequest<unknown>(`${action} mobile Fleet workspace`, (client, signal) => {
           const params = { hostKey, id: workspace.id };
           switch (action) {
-            case "push": return (hostKey.startsWith("devbox:") ? client.DevboxesService.pushDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspace.id }, { signal }) : client.FleetService.pushFleetWorkspaceBranch(params, { signal }));
-            case "pull": return (hostKey.startsWith("devbox:") ? client.DevboxesService.pullDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspace.id }, { signal }) : client.FleetService.pullFleetWorkspaceBranch(params, { signal }));
-            case "refresh": return (hostKey.startsWith("devbox:") ? client.DevboxesService.refreshDevboxWorkspace({ connectionId: hostKey.slice(7), id: workspace.id }, { signal }) : client.FleetService.refreshFleetWorkspace(params, { signal }));
-            case "reveal": return client.FleetService.revealFleetWorkspace(params, { signal });
+            case "push":
+              return hostKey.startsWith("devbox:")
+                ? client.DevboxesService.pushDevboxWorkspace(
+                    { connectionId: hostKey.slice(7), id: workspace.id },
+                    { signal },
+                  )
+                : client.FleetService.pushFleetWorkspaceBranch(params, { signal });
+            case "pull":
+              return hostKey.startsWith("devbox:")
+                ? client.DevboxesService.pullDevboxWorkspace(
+                    { connectionId: hostKey.slice(7), id: workspace.id },
+                    { signal },
+                  )
+                : client.FleetService.pullFleetWorkspaceBranch(params, { signal });
+            case "refresh":
+              return hostKey.startsWith("devbox:")
+                ? client.DevboxesService.refreshDevboxWorkspace(
+                    { connectionId: hostKey.slice(7), id: workspace.id },
+                    { signal },
+                  )
+                : client.FleetService.refreshFleetWorkspace(params, { signal });
+            case "reveal":
+              return client.FleetService.revealFleetWorkspace(params, { signal });
           }
         }).pipe(Effect.asVoid)
       : executeGeneratedApiRequest<unknown>(`${action} mobile workspace`, (client, signal) => {
           const params = { id: workspace.id };
           switch (action) {
-            case "push": return client.WorkspacesService.pushWorkspaceBranch(params, { signal });
-            case "pull": return client.WorkspacesService.pullWorkspaceBranch(params, { signal });
-            case "refresh": return client.WorkspacesService.refreshWorkspace(params, { signal });
-            case "reveal": return client.WorkspacesService.revealWorkspace(params, { signal });
+            case "push":
+              return client.WorkspacesService.pushWorkspaceBranch(params, { signal });
+            case "pull":
+              return client.WorkspacesService.pullWorkspaceBranch(params, { signal });
+            case "refresh":
+              return client.WorkspacesService.refreshWorkspace(params, { signal });
+            case "reveal":
+              return client.WorkspacesService.revealWorkspace(params, { signal });
           }
         }).pipe(Effect.asVoid);
     appRuntime.runCommand(
@@ -414,9 +452,7 @@
             refreshWorkspaces.request();
           }),
         ),
-        Effect.ensuring(
-          Effect.sync(() => releaseRow(workspace)),
-        ),
+        Effect.ensuring(Effect.sync(() => releaseRow(workspace))),
       ),
       {
         operation: "delete mobile workspace",
@@ -431,10 +467,9 @@
             deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
-          showFlash(
-            `${mobileWorkspaceDisplayName(workspace)}: ${failureMessage(failure, "Delete failed.")}`,
-            { tone: "danger" },
-          );
+          showFlash(`${mobileWorkspaceDisplayName(workspace)}: ${failureMessage(failure, "Delete failed.")}`, {
+            tone: "danger",
+          });
         },
       },
     );
@@ -444,8 +479,10 @@
   // target: the branch has no upstream, so branch sync would only fail.
   function canPush(workspace: WorkspaceListItem): boolean {
     if (workspace.commits_vs_pr_head === true) return false;
-    return workspace.branch_upstream_missing === true ||
-      ((workspace.commits_ahead ?? 0) > 0 && (workspace.commits_behind ?? 0) === 0);
+    return (
+      workspace.branch_upstream_missing === true ||
+      ((workspace.commits_ahead ?? 0) > 0 && (workspace.commits_behind ?? 0) === 0)
+    );
   }
 
   function canPull(workspace: WorkspaceListItem): boolean {
@@ -454,8 +491,11 @@
   }
 
   function workspaceActionsDisabled(workspace: WorkspaceListItem): boolean {
-    return workspace.status === "deleting" || workspace.status === "deletion_failed" ||
-      !workspaceOperationAvailable(workspace, "workspaceWrite");
+    return (
+      workspace.status === "deleting" ||
+      workspace.status === "deletion_failed" ||
+      !workspaceOperationAvailable(workspace, "workspaceWrite")
+    );
   }
 
   function runSheetAction(action: Exclude<WorkspaceAction, "delete">): void {
@@ -588,7 +628,13 @@
     {:else if sortMode === "repo"}
       {#each groups as group (group.key)}
         <section class="mobile-workspace-group">
-          <h2><span>{group.label}<RepoPrivateIcon isPrivate={group.items[0]?.repo?.private} /></span><span class="mobile-workspace-group__count">{group.items.length}</span></h2>
+          <h2>
+            <span>{group.label}<RepoPrivateIcon isPrivate={group.items[0]?.repo?.private} /></span><span
+              class="mobile-workspace-group__count"
+            >
+              {group.items.length}
+            </span>
+          </h2>
           {#each group.items as workspace (`${workspace.fleet_host_key ?? "local"}:${workspace.id}`)}
             {@render workspaceRow(workspace, false)}
           {/each}
@@ -614,7 +660,10 @@
       class="mobile-workspace-row__main"
       type="button"
       aria-label={`Open workspace ${mobileWorkspaceDisplayName(workspace)}${showPath ? `, ${localRepository}` : ""}${merging ? ", merging" : ""}${agentState ? `, agent ${agentState.announcement}` : ""}`}
-      disabled={!workspaceOperationAvailable(workspace, "workspaceRead") || !workspaceOperationAvailable(workspace, "terminalAttach")}
+      disabled={
+        !workspaceOperationAvailable(workspace, "workspaceRead") ||
+        !workspaceOperationAvailable(workspace, "terminalAttach")
+      }
       onclick={() => openWorkspace(workspace)}
     >
       <span class="mobile-workspace-row__title">
@@ -627,13 +676,20 @@
           <span
             class={["mobile-workspace-row__agent-state", `mobile-workspace-row__agent-state--${agentState.tone}`]}
             aria-hidden="true"
-          >{agentState.label}</span>
+          >
+            {agentState.label}
+          </span>
         {/if}
       </span>
       <span class={["mobile-workspace-row__meta", { "mobile-workspace-row__meta--path": showPath }]}>
         {#if workspace.fleet_host_key}<em>{workspace.fleet_host_key}</em>{/if}
         {#if showRepository}
-          <span>{localRepository ?? (displayOptions.showOrgNames ? `${workspace.repo_owner}/${workspace.repo_name}` : workspace.repo_name)}<RepoPrivateIcon isPrivate={workspace.repo?.private} /></span>
+          <span>
+            {localRepository ??
+              (displayOptions.showOrgNames
+                ? `${workspace.repo_owner}/${workspace.repo_name}`
+                : workspace.repo_name)}<RepoPrivateIcon isPrivate={workspace.repo?.private} />
+          </span>
         {/if}
         <code>{workspace.git_head_ref.replace(/^refs\/heads\//, "")}</code>
         {#if displayOptions.showDiffStats && workspace.mr_additions !== null && workspace.mr_additions !== undefined}
@@ -651,8 +707,14 @@
             aria-label={`Open linked item ${label}`}
             onclick={() => openWorkspaceItem(workspace)}
             disabled={!workspaceOperationAvailable(workspace, "workspaceRead")}
-            title={!workspaceOperationAvailable(workspace, "workspaceRead") ? "Linked item details are unavailable from this Forge" : undefined}
-          >{label}</button>
+            title={
+              !workspaceOperationAvailable(workspace, "workspaceRead")
+                ? "Linked item details are unavailable from this Forge"
+                : undefined
+            }
+          >
+            {label}
+          </button>
         {/if}
         {#if sortTimestamp}
           <time
@@ -660,7 +722,9 @@
             datetime={sortTimestamp.at}
             title={`${sortTimestamp.label}: ${formatTimestamp(sortTimestamp.at)}`}
             aria-label={`${sortTimestamp.label}: ${formatRelativeTime(sortTimestamp.at)}`}
-          >{formatRelativeTime(sortTimestamp.at)}</time>
+          >
+            {formatRelativeTime(sortTimestamp.at)}
+          </time>
         {/if}
       </span>
     {/if}
@@ -695,7 +759,9 @@
           title="Filter by PR or issue author"
           allowClear
           clearLabel="Anyone"
-          onselect={(value) => { author = value; }}
+          onselect={(value) => {
+            author = value;
+          }}
         />
       </fieldset>
       <fieldset>
@@ -703,28 +769,55 @@
         {#each workspaceListSortOptions as option (option.value)}
           <label>
             <!-- kit-ui-check-ignore: each sort option has a title and a description, which RadioGroup cannot show -->
-            <input type="radio" name="workspace-sort" value={option.value} checked={sortMode === option.value} onchange={() => setSort(option.value)} />
-            <span><strong>{option.value === "activity" ? "Terminal activity" : option.label}</strong><small>{option.description}</small></span>
+            <input
+              type="radio"
+              name="workspace-sort"
+              value={option.value}
+              checked={sortMode === option.value}
+              onchange={() => setSort(option.value)}
+            />
+            <span>
+              <strong>{option.value === "activity" ? "Terminal activity" : option.label}</strong><small>
+                {option.description}
+              </small>
+            </span>
           </label>
         {/each}
       </fieldset>
       <div class="mobile-sheet__switches">
-        <Toggle checked={displayOptions.showOrgNames} ariaLabel="Show organization names" onchange={(checked) => setDisplayOption("showOrgNames", checked)}>
-          <span><strong>Show organization names</strong><small>Keep similarly named repositories distinct.</small></span>
+        <Toggle
+          checked={displayOptions.showOrgNames}
+          ariaLabel="Show organization names"
+          onchange={(checked) => setDisplayOption("showOrgNames", checked)}
+        >
+          <span>
+            <strong>Show organization names</strong><small>Keep similarly named repositories distinct.</small>
+          </span>
         </Toggle>
-        <Toggle checked={displayOptions.showDiffStats} ariaLabel="Show PR diff stats" onchange={(checked) => setDisplayOption("showDiffStats", checked)}>
-          <span><strong>Show PR diff stats</strong><small>Show additions and deletions on linked pull requests.</small></span>
+        <Toggle
+          checked={displayOptions.showDiffStats}
+          ariaLabel="Show PR diff stats"
+          onchange={(checked) => setDisplayOption("showDiffStats", checked)}
+        >
+          <span>
+            <strong>Show PR diff stats</strong><small>Show additions and deletions on linked pull requests.</small>
+          </span>
         </Toggle>
       </div>
       {#if viewBadgeCount > 0}
-        <button type="button" onclick={() => {
-          author = "";
-          searchQuery = "";
-          writeSearchFilter("workspaces", undefined);
-          setSort(defaultWorkspaceListSort);
-          displayOptions = { ...defaultWorkspaceListDisplayOptions };
-          saveWorkspaceListDisplayOptions(displayOptions);
-        }}>Reset filters</button>
+        <button
+          type="button"
+          onclick={() => {
+            author = "";
+            searchQuery = "";
+            writeSearchFilter("workspaces", undefined);
+            setSort(defaultWorkspaceListSort);
+            displayOptions = { ...defaultWorkspaceListDisplayOptions };
+            saveWorkspaceListDisplayOptions(displayOptions);
+          }}
+        >
+          Reset filters
+        </button>
       {/if}
     </div>
   </Modal>
@@ -743,11 +836,39 @@
     <div class="mobile-sheet-content mobile-sheet--actions">
       <small class="mobile-sheet__branch">{actionsWorkspace.git_head_ref}</small>
       <div class="mobile-sheet__action-list">
-        {#if canPush(actionsWorkspace)}<button type="button" disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)} onclick={() => runSheetAction("push")}>Push branch</button>{/if}
-        {#if canPull(actionsWorkspace)}<button type="button" disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)} onclick={() => runSheetAction("pull")}>Pull remote changes</button>{/if}
-        <button type="button" disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)} onclick={() => runSheetAction("refresh")}>Refresh workspace</button>
+        {#if canPush(actionsWorkspace)}
+          <button
+            type="button"
+            disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)}
+            onclick={() => runSheetAction("push")}
+          >
+            Push branch
+          </button>
+        {/if}
+        {#if canPull(actionsWorkspace)}
+          <button
+            type="button"
+            disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)}
+            onclick={() => runSheetAction("pull")}
+          >
+            Pull remote changes
+          </button>
+        {/if}
+        <button
+          type="button"
+          disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)}
+          onclick={() => runSheetAction("refresh")}
+        >
+          Refresh workspace
+        </button>
         {#if !actionsWorkspace.fleet_host_key?.startsWith("devbox:")}
-          <button type="button" disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)} onclick={() => runSheetAction("reveal")}>Reveal worktree</button>
+          <button
+            type="button"
+            disabled={rowBusy(actionsWorkspace) || workspaceActionsDisabled(actionsWorkspace)}
+            onclick={() => runSheetAction("reveal")}
+          >
+            Reveal worktree
+          </button>
         {/if}
         <button type="button" onclick={() => copySheetValue("branch")}>Copy branch name</button>
         <button type="button" onclick={() => copySheetValue("path")}>Copy worktree path</button>
@@ -755,9 +876,27 @@
           <button type="button" onclick={() => openSheetProviderItem(itemURL)}>Open item on provider</button>
           <button type="button" onclick={() => copyText(itemURL, "Copied item URL.")}>Copy item URL</button>
         {/if}
-        <button class="danger" type="button" disabled={rowBusy(actionsWorkspace) || !workspaceOperationAvailable(actionsWorkspace, "workspaceWrite") || actionsWorkspace.status === "deleting"} onclick={() => promptSheetDelete(false)}>{actionsWorkspace.status === "deletion_failed" ? "Retry deletion…" : "Delete workspace…"}</button>
+        <button
+          class="danger"
+          type="button"
+          disabled={
+            rowBusy(actionsWorkspace) ||
+            !workspaceOperationAvailable(actionsWorkspace, "workspaceWrite") ||
+            actionsWorkspace.status === "deleting"
+          }
+          onclick={() => promptSheetDelete(false)}
+        >
+          {actionsWorkspace.status === "deletion_failed" ? "Retry deletion…" : "Delete workspace…"}
+        </button>
         {#if actionsWorkspace.status === "deletion_failed"}
-          <button class="danger" type="button" disabled={rowBusy(actionsWorkspace) || !workspaceOperationAvailable(actionsWorkspace, "workspaceWrite")} onclick={() => promptSheetDelete(true)}>Force delete workspace…</button>
+          <button
+            class="danger"
+            type="button"
+            disabled={rowBusy(actionsWorkspace) || !workspaceOperationAvailable(actionsWorkspace, "workspaceWrite")}
+            onclick={() => promptSheetDelete(true)}
+          >
+            Force delete workspace…
+          </button>
         {/if}
       </div>
     </div>
@@ -767,12 +906,30 @@
 <WorkspaceDeleteDialog
   workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
   open={deleteWorkspace !== null}
-  title={deleteForce ? "Force delete workspace?" : deleteWorkspace?.status === "deletion_failed" ? "Retry workspace deletion?" : "Delete workspace?"}
-  message={deleteWorkspace ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}` : ""}
-  hint={deleteForce
-    ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
-    : deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions."}
-  confirmLabel={deleteForce ? "Force delete workspace" : deleteWorkspace?.status === "deletion_failed" ? "Retry deletion" : "Delete workspace"}
+  title={
+    deleteForce
+      ? "Force delete workspace?"
+      : deleteWorkspace?.status === "deletion_failed"
+        ? "Retry workspace deletion?"
+        : "Delete workspace?"
+  }
+  message={
+    deleteWorkspace
+      ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}`
+      : ""
+  }
+  hint={
+    deleteForce
+      ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
+      : (deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions.")
+  }
+  confirmLabel={
+    deleteForce
+      ? "Force delete workspace"
+      : deleteWorkspace?.status === "deletion_failed"
+        ? "Retry deletion"
+        : "Delete workspace"
+  }
   tone="danger"
   frameId="mobile-workspace-delete"
   onCancel={closeDeleteConfirmation}
@@ -780,63 +937,367 @@
 />
 
 <style>
-  .mobile-workspace-list { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-primary); }
-  .mobile-workspace-list__controls { display: grid; gap: 0.625rem; padding: 0.75rem; border-bottom: thin solid var(--border-default); background: var(--bg-surface); }
-  .mobile-workspace-list__actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
-  .mobile-workspace-list__view, .mobile-workspace-list__new { min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0 0.875rem; border: thin solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); background: var(--bg-inset); font: inherit; font-size: var(--font-size-md); font-weight: 650; }
-  .mobile-workspace-list__view span { min-width: 1.25rem; padding: 0.0625rem 0.375rem; border-radius: 999px; color: var(--accent-blue); background: color-mix(in srgb, var(--accent-blue) 14%, transparent); font-size: var(--font-size-sm); }
-  .mobile-workspace-list__new { color: var(--text-on-accent); border-color: var(--accent-blue); background: var(--accent-blue); }
-  .mobile-workspace-list__fleet { min-height: 2rem; display: flex; align-items: center; justify-content: space-between; padding: 0.375rem 0.75rem; color: var(--text-secondary); border-bottom: thin solid var(--border-muted); font-size: var(--font-size-sm); }
-  .mobile-workspace-list__fleet strong { color: var(--accent-green); }
-  .mobile-workspace-list__fleet.degraded strong { color: var(--accent-amber); }
-  .mobile-workspace-list__scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
-  .mobile-workspace-list__state { min-height: 12rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 2rem; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
-  .mobile-workspace-list__state strong { color: var(--text-primary); }
-  .mobile-workspace-group h2 { min-height: 2.5rem; display: flex; align-items: center; justify-content: space-between; margin: 0; padding: 0.5rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); background: var(--bg-inset); font-size: var(--font-size-sm); font-weight: 700; letter-spacing: var(--letter-spacing-label, 0.055em); text-transform: var(--label-transform, uppercase); }
-  .mobile-workspace-group h2 > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-  .mobile-workspace-group__count { font-family: var(--font-mono); font-weight: 500; }
-  .mobile-workspace-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; border-bottom: thin solid var(--border-default); background: var(--bg-surface); }
-  .mobile-workspace-row:focus-within { box-shadow: inset 0 0 0 1px var(--accent-blue); }
-  .mobile-workspace-row button { border: 0; color: inherit; background: transparent; font: inherit; }
-  .mobile-workspace-row__main { min-width: 0; min-height: 5.5rem; display: flex; flex-direction: column; justify-content: center; gap: 0.5rem; padding: 0.75rem 0.25rem 0.75rem 0.875rem; text-align: left; }
-  .mobile-workspace-row__title { min-width: 0; display: flex; align-items: center; gap: 0.5rem; }
-  .mobile-workspace-row__title strong { min-width: 0; flex: 1; overflow: hidden; color: var(--text-primary); font-size: var(--font-size-md); font-weight: 650; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
-  .mobile-workspace-row__agent-state, .mobile-workspace-row__merge-state { flex-shrink: 0; padding: 0.1875rem 0.375rem; border: thin solid currentColor; border-radius: 999px; background: var(--bg-inset); font-size: var(--font-size-xs); font-weight: 700; line-height: 1; }
-  .mobile-workspace-row__merge-state { color: var(--accent-blue); }
-  .mobile-workspace-row__agent-state--working, .mobile-workspace-row__agent-state--waiting, .mobile-workspace-row__agent-state--done { color: var(--accent-green); }
-  .mobile-workspace-row__agent-state--approval { color: var(--accent-amber); }
-  .mobile-workspace-row__agent-state--input { color: var(--accent-purple); }
-  .mobile-workspace-row__agent-state--idle { color: var(--text-muted); }
-  .mobile-workspace-row__meta { min-width: 0; display: flex; align-items: center; gap: 0.5rem; overflow: hidden; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .mobile-workspace-row__meta > span, .mobile-workspace-row__meta code, .mobile-workspace-row__meta em { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-workspace-list {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-primary);
+  }
+  .mobile-workspace-list__controls {
+    display: grid;
+    gap: 0.625rem;
+    padding: 0.75rem;
+    border-bottom: thin solid var(--border-default);
+    background: var(--bg-surface);
+  }
+  .mobile-workspace-list__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+  .mobile-workspace-list__view,
+  .mobile-workspace-list__new {
+    min-height: 2.75rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0 0.875rem;
+    border: thin solid var(--border-default);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    background: var(--bg-inset);
+    font: inherit;
+    font-size: var(--font-size-md);
+    font-weight: 650;
+  }
+  .mobile-workspace-list__view span {
+    min-width: 1.25rem;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 999px;
+    color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+    font-size: var(--font-size-sm);
+  }
+  .mobile-workspace-list__new {
+    color: var(--text-on-accent);
+    border-color: var(--accent-blue);
+    background: var(--accent-blue);
+  }
+  .mobile-workspace-list__fleet {
+    min-height: 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.375rem 0.75rem;
+    color: var(--text-secondary);
+    border-bottom: thin solid var(--border-muted);
+    font-size: var(--font-size-sm);
+  }
+  .mobile-workspace-list__fleet strong {
+    color: var(--accent-green);
+  }
+  .mobile-workspace-list__fleet.degraded strong {
+    color: var(--accent-amber);
+  }
+  .mobile-workspace-list__scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  .mobile-workspace-list__state {
+    min-height: 12rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    color: var(--text-muted);
+    text-align: center;
+    font-size: var(--font-size-md);
+  }
+  .mobile-workspace-list__state strong {
+    color: var(--text-primary);
+  }
+  .mobile-workspace-group h2 {
+    min-height: 2.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0;
+    padding: 0.5rem 0.875rem;
+    color: var(--text-muted);
+    border-bottom: thin solid var(--border-muted);
+    background: var(--bg-inset);
+    font-size: var(--font-size-sm);
+    font-weight: 700;
+    letter-spacing: var(--letter-spacing-label, 0.055em);
+    text-transform: var(--label-transform, uppercase);
+  }
+  .mobile-workspace-group h2 > span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mobile-workspace-group__count {
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+  .mobile-workspace-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: stretch;
+    border-bottom: thin solid var(--border-default);
+    background: var(--bg-surface);
+  }
+  .mobile-workspace-row:focus-within {
+    box-shadow: inset 0 0 0 1px var(--accent-blue);
+  }
+  .mobile-workspace-row button {
+    border: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+  }
+  .mobile-workspace-row__main {
+    min-width: 0;
+    min-height: 5.5rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.75rem 0.25rem 0.75rem 0.875rem;
+    text-align: left;
+  }
+  .mobile-workspace-row__title {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .mobile-workspace-row__title strong {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: var(--font-size-md);
+    font-weight: 650;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-workspace-row__agent-state,
+  .mobile-workspace-row__merge-state {
+    flex-shrink: 0;
+    padding: 0.1875rem 0.375rem;
+    border: thin solid currentColor;
+    border-radius: 999px;
+    background: var(--bg-inset);
+    font-size: var(--font-size-xs);
+    font-weight: 700;
+    line-height: 1;
+  }
+  .mobile-workspace-row__merge-state {
+    color: var(--accent-blue);
+  }
+  .mobile-workspace-row__agent-state--working,
+  .mobile-workspace-row__agent-state--waiting,
+  .mobile-workspace-row__agent-state--done {
+    color: var(--accent-green);
+  }
+  .mobile-workspace-row__agent-state--approval {
+    color: var(--accent-amber);
+  }
+  .mobile-workspace-row__agent-state--input {
+    color: var(--accent-purple);
+  }
+  .mobile-workspace-row__agent-state--idle {
+    color: var(--text-muted);
+  }
+  .mobile-workspace-row__meta {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .mobile-workspace-row__meta > span,
+  .mobile-workspace-row__meta code,
+  .mobile-workspace-row__meta em {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* A path sets two repositories apart, so it wraps instead of truncating. */
-  .mobile-workspace-row__meta--path { flex-wrap: wrap; }
-  .mobile-workspace-row__meta--path > span { flex: 1 0 100%; overflow-wrap: anywhere; white-space: normal; }
-  .mobile-workspace-row__meta code { flex: 1; color: var(--text-secondary); font-family: var(--font-mono); }
-  .mobile-workspace-row__meta em { color: var(--accent-blue); font-style: normal; font-weight: 650; }
-  .mobile-workspace-row__item-stack { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; margin: 0.25rem; }
-  .mobile-workspace-row__item, .mobile-workspace-row__more { align-self: center; min-width: 2.75rem; min-height: 2.75rem; margin: 0.25rem; border-radius: var(--radius-md) !important; }
-  .mobile-workspace-row__item { height: 2rem; min-width: auto; min-height: 2rem; margin: 0; padding: 0 0.625rem !important; color: color-mix(in srgb, var(--item-accent) 25%, var(--bubble-ink)) !important; background: color-mix(in srgb, var(--item-accent) 70%, #ffffff) !important; font-family: var(--font-mono) !important; font-weight: 700 !important; }
-  .mobile-workspace-row__sort-time { color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.35; white-space: nowrap; }
-  .mobile-workspace-row__item:disabled { cursor: not-allowed; opacity: var(--opacity-disabled); }
-  .mobile-workspace-row__more { display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted) !important; }
-  .mobile-workspace-row button:focus-visible, .mobile-sheet-content button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
-  :global(.kit-modal-overlay:has(.mobile-sheet-content)) { align-items: flex-end; }
-  :global(.kit-modal-panel:has(.mobile-sheet-content)) { max-height: min(82vh, 44rem); border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
-  :global(.kit-modal-body:has(> .mobile-sheet-content)) { padding: 0 0 max(1rem, env(safe-area-inset-bottom)); }
-  .mobile-sheet-content fieldset { margin: 0; padding: 0.875rem; border: 0; }
-  .mobile-sheet-content legend { padding: 0; color: var(--text-muted); font-size: var(--font-size-sm); font-weight: 700; letter-spacing: var(--letter-spacing-label, 0.055em); text-transform: var(--label-transform, uppercase); }
-  .mobile-sheet-content fieldset label { min-height: 3.75rem; display: flex; align-items: center; gap: 0.75rem; border-bottom: thin solid var(--border-muted); }
-  .mobile-sheet-content fieldset input { width: 1.25rem; height: 1.25rem; accent-color: var(--accent-blue); }
-  .mobile-sheet-content label span, .mobile-sheet__switches :global(.kit-toggle__label > span) { min-width: 0; display: flex; flex: 1; flex-direction: column; gap: 0.125rem; text-align: left; }
-  .mobile-sheet-content label strong, .mobile-sheet__switches strong { color: var(--text-primary); font-size: var(--font-size-md); }
-  .mobile-sheet-content label small, .mobile-sheet__switches small { color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.35; }
-  .mobile-sheet__switches { padding: 0 0.875rem; }
-  .mobile-sheet__switches :global(.kit-toggle) { width: 100%; min-height: 4rem; border-top: thin solid var(--border-muted); }
-  .mobile-sheet__switches :global(.kit-toggle__label) { min-width: 0; flex: 1; }
-  .mobile-sheet__branch { display: block; overflow: hidden; padding: 0.625rem 0.875rem; color: var(--text-muted); border-bottom: thin solid var(--border-muted); font-family: var(--font-mono); font-size: var(--font-size-sm); text-overflow: ellipsis; white-space: nowrap; }
-  .mobile-sheet__action-list { display: grid; }
-  .mobile-sheet__action-list button { min-height: 3.25rem; padding: 0 1rem; border: 0; border-bottom: thin solid var(--border-muted); color: var(--text-primary); background: transparent; font: inherit; font-size: var(--font-size-md); text-align: left; }
-  .mobile-sheet__action-list button.danger { color: var(--accent-red); }
-  .mobile-sheet__action-list button:disabled { color: var(--text-muted); }
+  .mobile-workspace-row__meta--path {
+    flex-wrap: wrap;
+  }
+  .mobile-workspace-row__meta--path > span {
+    flex: 1 0 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .mobile-workspace-row__meta code {
+    flex: 1;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+  .mobile-workspace-row__meta em {
+    color: var(--accent-blue);
+    font-style: normal;
+    font-weight: 650;
+  }
+  .mobile-workspace-row__item-stack {
+    align-self: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.125rem;
+    margin: 0.25rem;
+  }
+  .mobile-workspace-row__item,
+  .mobile-workspace-row__more {
+    align-self: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    margin: 0.25rem;
+    border-radius: var(--radius-md) !important;
+  }
+  .mobile-workspace-row__item {
+    height: 2rem;
+    min-width: auto;
+    min-height: 2rem;
+    margin: 0;
+    padding: 0 0.625rem !important;
+    color: color-mix(in srgb, var(--item-accent) 25%, var(--bubble-ink)) !important;
+    background: color-mix(in srgb, var(--item-accent) 70%, #ffffff) !important;
+    font-family: var(--font-mono) !important;
+    font-weight: 700 !important;
+  }
+  .mobile-workspace-row__sort-time {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  .mobile-workspace-row__item:disabled {
+    cursor: not-allowed;
+    opacity: var(--opacity-disabled);
+  }
+  .mobile-workspace-row__more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted) !important;
+  }
+  .mobile-workspace-row button:focus-visible,
+  .mobile-sheet-content button:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
+  }
+  :global(.kit-modal-overlay:has(.mobile-sheet-content)) {
+    align-items: flex-end;
+  }
+  :global(.kit-modal-panel:has(.mobile-sheet-content)) {
+    max-height: min(82vh, 44rem);
+    border-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+  :global(.kit-modal-body:has(> .mobile-sheet-content)) {
+    padding: 0 0 max(1rem, env(safe-area-inset-bottom));
+  }
+  .mobile-sheet-content fieldset {
+    margin: 0;
+    padding: 0.875rem;
+    border: 0;
+  }
+  .mobile-sheet-content legend {
+    padding: 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    font-weight: 700;
+    letter-spacing: var(--letter-spacing-label, 0.055em);
+    text-transform: var(--label-transform, uppercase);
+  }
+  .mobile-sheet-content fieldset label {
+    min-height: 3.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border-bottom: thin solid var(--border-muted);
+  }
+  .mobile-sheet-content fieldset input {
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent-blue);
+  }
+  .mobile-sheet-content label span,
+  .mobile-sheet__switches :global(.kit-toggle__label > span) {
+    min-width: 0;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.125rem;
+    text-align: left;
+  }
+  .mobile-sheet-content label strong,
+  .mobile-sheet__switches strong {
+    color: var(--text-primary);
+    font-size: var(--font-size-md);
+  }
+  .mobile-sheet-content label small,
+  .mobile-sheet__switches small {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.35;
+  }
+  .mobile-sheet__switches {
+    padding: 0 0.875rem;
+  }
+  .mobile-sheet__switches :global(.kit-toggle) {
+    width: 100%;
+    min-height: 4rem;
+    border-top: thin solid var(--border-muted);
+  }
+  .mobile-sheet__switches :global(.kit-toggle__label) {
+    min-width: 0;
+    flex: 1;
+  }
+  .mobile-sheet__branch {
+    display: block;
+    overflow: hidden;
+    padding: 0.625rem 0.875rem;
+    color: var(--text-muted);
+    border-bottom: thin solid var(--border-muted);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-sheet__action-list {
+    display: grid;
+  }
+  .mobile-sheet__action-list button {
+    min-height: 3.25rem;
+    padding: 0 1rem;
+    border: 0;
+    border-bottom: thin solid var(--border-muted);
+    color: var(--text-primary);
+    background: transparent;
+    font: inherit;
+    font-size: var(--font-size-md);
+    text-align: left;
+  }
+  .mobile-sheet__action-list button.danger {
+    color: var(--accent-red);
+  }
+  .mobile-sheet__action-list button:disabled {
+    color: var(--text-muted);
+  }
 </style>

@@ -20,15 +20,11 @@
   let wrapEl = $state<HTMLDivElement>();
   let focusoutExecution: AppExecution<void, never> | undefined;
 
-  const approvers = $derived.by(() =>
-    approversFromReviewEvents(events ?? []),
-  );
+  const approvers = $derived.by(() => approversFromReviewEvents(events ?? []));
   const normalizedDecision = $derived(normalizeReviewDecision(decision));
   const label = $derived(reviewLabel(normalizedDecision, approvers.length));
   const chipTone = $derived(reviewTone(normalizedDecision));
-  const canExpand = $derived(
-    normalizedDecision === "APPROVED" && approvers.length > 0,
-  );
+  const canExpand = $derived(normalizedDecision === "APPROVED" && approvers.length > 0);
 
   function normalizeReviewDecision(reviewDecision: string): string {
     return reviewDecision.trim().toUpperCase();
@@ -50,19 +46,12 @@
   }
 
   function approversFromReviewEvents(reviewEvents: PREvent[]) {
-    const latestByAuthor = new Map<
-      string,
-      { state: string; createdMs: number; name: string }
-    >();
+    const latestByAuthor = new Map<string, { state: string; createdMs: number; name: string }>();
     for (const event of reviewEvents) {
       const reset = event.EventType === "approval_reset";
       if ((event.EventType !== "review" && !reset) || !event.Author) continue;
       const state = reset ? "DISMISSED" : event.Summary.toUpperCase();
-      if (
-        state !== "APPROVED" &&
-        state !== "CHANGES_REQUESTED" &&
-        state !== "DISMISSED"
-      ) {
+      if (state !== "APPROVED" && state !== "CHANGES_REQUESTED" && state !== "DISMISSED") {
         continue;
       }
       const createdMs = Date.parse(event.CreatedAt);
@@ -112,12 +101,9 @@
 </script>
 
 {#if canExpand}
-  <div
-    class="approval-chip-wrap"
-    bind:this={wrapEl}
-    onfocusout={onFocusout}
-  >
-    <Chip size="sm"
+  <div class="approval-chip-wrap" bind:this={wrapEl} onfocusout={onFocusout}>
+    <Chip
+      size="sm"
       tone={chipTone}
       interactive
       expanded={popupOpen}

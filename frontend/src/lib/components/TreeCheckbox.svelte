@@ -16,7 +16,6 @@
   }
 
   let { value, decorative = false, onmousedown }: Props = $props();
-
 </script>
 
 <span
@@ -28,7 +27,7 @@
     input.tabIndex = -1;
     if (decorative) input.setAttribute("aria-hidden", "true");
     else input.removeAttribute("aria-hidden");
-    element.onmousedown = decorative ? null : onmousedown ?? null;
+    element.onmousedown = decorative ? null : (onmousedown ?? null);
     element.onclick = (event) => event.preventDefault();
     return () => {
       element.onmousedown = null;
@@ -36,11 +35,7 @@
     };
   }}
 >
-  <Checkbox
-    class="tree-check__control"
-    checked={value === "checked"}
-    indeterminate={value === "partial"}
-  />
+  <Checkbox class="tree-check__control" checked={value === "checked"} indeterminate={value === "partial"} />
 </span>
 
 <style>

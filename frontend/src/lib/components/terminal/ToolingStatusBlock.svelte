@@ -1,9 +1,5 @@
 <script lang="ts">
-  import {
-    CopyCommand,
-    StatusDot,
-    type StatusDotStatus,
-  } from "@kenn-io/kit-ui";
+  import { CopyCommand, StatusDot, type StatusDotStatus } from "@kenn-io/kit-ui";
   // ToolingStatusBlock renders the daemon's view of git and
   // provider CLI availability/authentication. It is consumed by the
   // First Run Panel (gates provider-dependent actions) and the New
@@ -36,35 +32,21 @@
   };
   type ProviderTooling = NonNullable<ToolingStatusValue[ProviderToolName]>;
 
-  const providerToolName = $derived<ProviderToolName>(
-    provider?.toLowerCase() === "gitlab" ? "glab" : "gh",
-  );
-  const providerTool = $derived<ProviderTooling | undefined>(
-    tooling?.[providerToolName],
-  );
+  const providerToolName = $derived<ProviderToolName>(provider?.toLowerCase() === "gitlab" ? "glab" : "gh");
+  const providerTool = $derived<ProviderTooling | undefined>(tooling?.[providerToolName]);
   const installCommand = $derived(`brew install ${providerToolName}`);
   const authCommand = $derived(`${providerToolName} auth login`);
 
-  const gitStatus = $derived<ToolStatus>(
-    tooling?.git
-      ? (tooling.git.available ? "ok" : "missing")
-      : "unknown",
-  );
+  const gitStatus = $derived<ToolStatus>(tooling?.git ? (tooling.git.available ? "ok" : "missing") : "unknown");
 
   const providerCliStatus = $derived<ToolStatus>(
-    providerTool
-      ? (!providerTool.available
-          ? "missing"
-          : (providerTool.authenticated ? "ok" : "unauthed"))
-      : "unknown",
+    providerTool ? (!providerTool.available ? "missing" : providerTool.authenticated ? "ok" : "unauthed") : "unknown",
   );
 
   const gitDetail = $derived.by(() => {
     if (!tooling?.git) return "";
     if (tooling.git.available) {
-      return tooling.git.version
-        ? `Available (${tooling.git.version})`
-        : "Available";
+      return tooling.git.version ? `Available (${tooling.git.version})` : "Available";
     }
     return "Not found on PATH";
   });
@@ -79,11 +61,7 @@
     return tail ? `Authenticated ${tail}` : "Authenticated";
   });
 
-  const showBlock = $derived(
-    !hideWhenUnknown ||
-      gitStatus !== "unknown" ||
-      providerCliStatus !== "unknown",
-  );
+  const showBlock = $derived(!hideWhenUnknown || gitStatus !== "unknown" || providerCliStatus !== "unknown");
 
   function gitStatusLabel(status: ToolStatus): string {
     switch (status) {
@@ -116,12 +94,7 @@
     <ul class="tooling-block__list">
       <li class="tooling-row" data-status={gitStatus}>
         <div class="tooling-row__main">
-          <StatusDot
-            animated
-            status={semanticStatuses[gitStatus]}
-            label={gitStatusLabel(gitStatus)}
-            size={8}
-          />
+          <StatusDot animated status={semanticStatuses[gitStatus]} label={gitStatusLabel(gitStatus)} size={8} />
           <span class="tooling-row__name">git</span>
           <span class="tooling-row__detail">{gitDetail}</span>
         </div>

@@ -14,17 +14,20 @@
 
   function handleSubmit(): void {
     const review = stores.roborevReview;
-    const jobId =
-      review?.getSelectedJobId();
+    const jobId = review?.getSelectedJobId();
     if (!review || !jobId || !commentText.trim()) return;
     // The store reports a failed comment, and the draft puts its text back.
     void drafts
-      .send(draftKey, (text) => new Promise<void>((resolve, reject) => {
-        review.addComment(jobId, text.trim(), {
-          onSuccess: resolve,
-          onFailure: () => reject(new Error("Roborev comment failed")),
-        });
-      }))
+      .send(
+        draftKey,
+        (text) =>
+          new Promise<void>((resolve, reject) => {
+            review.addComment(jobId, text.trim(), {
+              onSuccess: resolve,
+              onFailure: () => reject(new Error("Roborev comment failed")),
+            });
+          }),
+      )
       .catch(() => {});
   }
 
@@ -46,10 +49,7 @@
               <span class="responder">
                 {resp.responder}
               </span>
-              <span
-                class="timestamp"
-                title={resp.created_at}
-              >
+              <span class="timestamp" title={resp.created_at}>
                 {formatRelativeTime(resp.created_at)}
               </span>
             </div>
@@ -73,11 +73,7 @@
           onkeydown={handleKeydown}
           disabled={submitting}
         ></textarea>
-        <button
-          class="submit-btn"
-          disabled={submitting || !commentText.trim()}
-          onclick={handleSubmit}
-        >
+        <button class="submit-btn" disabled={submitting || !commentText.trim()} onclick={handleSubmit}>
           {submitting ? "Sending..." : "Comment"}
         </button>
       </div>
@@ -148,8 +144,7 @@
   .comment-textarea {
     display: block;
     width: 100%;
-    padding: 6px 10px
-      calc(var(--focus-detail-hit-target, 39.5px) + var(--focus-detail-space-sm, 7.5px));
+    padding: 6px 10px calc(var(--focus-detail-hit-target, 39.5px) + var(--focus-detail-space-sm, 7.5px));
     border: 1px solid var(--border-default);
     border-radius: var(--radius-sm);
     background: var(--bg-surface);

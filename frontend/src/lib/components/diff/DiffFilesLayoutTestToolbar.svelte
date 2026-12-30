@@ -4,10 +4,7 @@
     onToggleFileList?: (() => void) | undefined;
   }
 
-  const {
-    fileListHidden = false,
-    onToggleFileList,
-  }: Props = $props();
+  const { fileListHidden = false, onToggleFileList }: Props = $props();
 </script>
 
 <div data-testid="diff-toolbar">

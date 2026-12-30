@@ -111,7 +111,15 @@
   const changeCount = $derived(add.length + remove.length);
 </script>
 
-<Modal {open} {title} onClose={() => { if (!busy) onCancel(); }} width={420} {frameId}>
+<Modal
+  {open}
+  {title}
+  onClose={() => {
+    if (!busy) onCancel();
+  }}
+  width={420}
+  {frameId}
+>
   <div class="membership">
     <SearchInput
       value={query}
@@ -127,7 +135,17 @@
       <div class="membership__error" role="alert">
         {error}
         <!-- Retry unmounts once the reload starts, so keep focus in the dialog. -->
-        {#if onretry}<Button size="sm" onclick={() => { onretry(); filterInput?.focus(); }}>Retry</Button>{/if}
+        {#if onretry}
+          <Button
+            size="sm"
+            onclick={() => {
+              onretry();
+              filterInput?.focus();
+            }}
+          >
+            Retry
+          </Button>
+        {/if}
       </div>
     {/if}
     {#if filtered.length > 0 || loading || !error}
@@ -171,7 +189,11 @@
 
   {#snippet footer()}
     <DialogButton disabled={busy} onclick={onCancel}>Cancel</DialogButton>
-    <DialogButton tone="primary" disabled={busy || loading || changeCount === 0} onclick={() => onApply({ add, remove })}>
+    <DialogButton
+      tone="primary"
+      disabled={busy || loading || changeCount === 0}
+      onclick={() => onApply({ add, remove })}
+    >
       {busy ? "Applying…" : "Apply"}
     </DialogButton>
   {/snippet}

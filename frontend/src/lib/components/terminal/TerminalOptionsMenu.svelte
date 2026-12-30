@@ -15,19 +15,13 @@
     onSavingChange?: (saving: boolean) => void;
   }
 
-  const {
-    disabled = false,
-    hostVisible = true,
-    onSavingChange,
-  }: Props = $props();
+  const { disabled = false, hostVisible = true, onSavingChange }: Props = $props();
   const { settings: settingsStore } = getStores();
 
   let open = $state(false);
   let rootEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
-  let terminal = $state<TerminalSettingsType>(
-    settingsStore.getTerminalSettings(),
-  );
+  let terminal = $state<TerminalSettingsType>(settingsStore.getTerminalSettings());
   let childSaving = $state(false);
 
   $effect(() => {
@@ -77,7 +71,7 @@
     aria-haspopup="true"
     aria-expanded={open}
     title="Terminal options"
-    disabled={disabled}
+    {disabled}
     onclick={toggleOpen}
   >
     <SettingsIcon size="13" strokeWidth="2" aria-hidden="true" />
@@ -123,7 +117,9 @@
     background: var(--bg-surface);
     color: var(--text-secondary);
     cursor: pointer;
-    transition: background-color 80ms ease, border-color 80ms ease,
+    transition:
+      background-color 80ms ease,
+      border-color 80ms ease,
       color 80ms ease;
   }
 

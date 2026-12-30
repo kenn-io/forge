@@ -26,9 +26,7 @@
     { value: "canceled", label: "Canceled" },
   ];
 
-  let searchValue = $state(
-    jobsStore?.getFilterSearch() ?? "",
-  );
+  let searchValue = $state(jobsStore?.getFilterSearch() ?? "");
   let searchExecution: AppExecution<void, never> | undefined;
 
   function setStatusFilter(value: string): void {
@@ -38,9 +36,7 @@
   const statusDetail = $derived.by(() => {
     const current = jobsStore?.getFilterStatus() ?? "";
     if (current === "") return undefined;
-    return statusOptions.find(
-      (opt) => opt.value === current,
-    )?.label;
+    return statusOptions.find((opt) => opt.value === current)?.label;
   });
 
   const statusSections = $derived.by(() => [
@@ -48,8 +44,7 @@
       items: statusOptions.map((opt) => ({
         id: opt.value || "all-statuses",
         label: opt.label,
-        active:
-          (jobsStore?.getFilterStatus() ?? "") === opt.value,
+        active: (jobsStore?.getFilterStatus() ?? "") === opt.value,
         color:
           opt.value === "queued"
             ? "var(--accent-amber)"
@@ -141,7 +136,6 @@
     onchange={onShowAutoDesignChange}
     {disabled}
   />
-
 </div>
 
 <style>

@@ -17,9 +17,8 @@
   // manifest hand-off to GitHub, and the post-creation callback. The
   // Go callback handler redirects here with ?step=done; everything
   // else is the create step. No client routing needed.
-  const step: "create" | "done" = new URLSearchParams(window.location.search).get("step") === "done"
-    ? "done"
-    : "create";
+  const step: "create" | "done" =
+    new URLSearchParams(window.location.search).get("step") === "done" ? "done" : "create";
 
   let flow = $state.raw<SetupFlowView | null>(null);
   let failure = $state.raw<SetupFlowError | null>(null);
@@ -84,19 +83,19 @@
       </div>
       <p>
         GitHub handed the app's creation code back to <code>kenn-forge github-app</code>. The terminal is finishing
-        setup: exchanging the code, saving the credentials to your kenn-forge config, and opening GitHub's install
-        page so you can choose the account your repositories live in.
+        setup: exchanging the code, saving the credentials to your kenn-forge config, and opening GitHub's install page
+        so you can choose the account your repositories live in.
       </p>
       <p>
-        You can close this tab, but keep the terminal open until it reports the install step finished — if it
-        prints an error instead, setup is not complete.
+        You can close this tab, but keep the terminal open until it reports the install step finished — if it prints an
+        error instead, setup is not complete.
       </p>
     {:else if flow}
       <h1>Create the GitHub App for kenn-forge</h1>
       <p>
-        kenn-forge will sync <strong>{flow.host}</strong> with this app's installation tokens instead of your
-        personal access token, freeing up your PAT's rate limit. Merges and comments keep using your own
-        credentials, so they stay attributed to you.
+        kenn-forge will sync <strong>{flow.host}</strong> with this app's installation tokens instead of your personal
+        access token, freeing up your PAT's rate limit. Merges and comments keep using your own credentials, so they
+        stay attributed to you.
       </p>
 
       <dl class="facts">
@@ -156,8 +155,8 @@
         </p>
       {:else}
         <p>
-          The <code>kenn-forge github-app create</code> command that opened this page is not running anymore. Re-run
-          it in your terminal to start a fresh setup.
+          The <code>kenn-forge github-app create</code> command that opened this page is not running anymore. Re-run it
+          in your terminal to start a fresh setup.
         </p>
       {/if}
       <p class="detail">{failure.reason}</p>

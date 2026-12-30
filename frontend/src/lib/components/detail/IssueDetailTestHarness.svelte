@@ -4,7 +4,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import IssueDetail from "./IssueDetail.svelte";
 
-  const { runtime, detailProps }: {
+  const {
+    runtime,
+    detailProps,
+  }: {
     runtime: AppRuntime;
     detailProps: ComponentProps<typeof IssueDetail>;
   } = $props();

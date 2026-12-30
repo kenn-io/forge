@@ -4,7 +4,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import WorkspaceRightSidebar from "./WorkspaceRightSidebar.svelte";
 
-  const { runtime, sidebarProps }: {
+  const {
+    runtime,
+    sidebarProps,
+  }: {
     runtime: AppRuntime;
     sidebarProps: ComponentProps<typeof WorkspaceRightSidebar>;
   } = $props();

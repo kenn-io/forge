@@ -1,16 +1,16 @@
 <!-- Copied from the shared console chat; imports and touch sizing adapted for Forge. -->
 <script lang="ts">
-  import { Ban, Bot, Brain, Check, ChevronDown, Clock, Wrench, X } from "@lucide/svelte"
-  import { Spinner } from "@kenn-io/kit-ui"
-  import ChatMessageView from "./ChatMessageView.svelte"
-  import ChatToolDetails from "./ChatToolDetails.svelte"
-  import ChatContentBlock from "./ChatContentBlock.svelte"
-  import ChatShellCommand from "./ChatShellCommand.svelte"
-  import { isInlineMediaContent } from "./chat-content.js"
-  import { decodeAppDescriptor } from "./mcp-app.js"
-  import type { ContentScrollPositions } from "./chat-content-scroll.js"
-  import { toolStatus, type ChatContent, type ChatMessage } from "./chat-types.js"
-  import { parseToolTitle } from "./chat-tool-title.js"
+  import { Ban, Bot, Brain, Check, ChevronDown, Clock, Wrench, X } from "@lucide/svelte";
+  import { Spinner } from "@kenn-io/kit-ui";
+  import ChatMessageView from "./ChatMessageView.svelte";
+  import ChatToolDetails from "./ChatToolDetails.svelte";
+  import ChatContentBlock from "./ChatContentBlock.svelte";
+  import ChatShellCommand from "./ChatShellCommand.svelte";
+  import { isInlineMediaContent } from "./chat-content.js";
+  import { decodeAppDescriptor } from "./mcp-app.js";
+  import type { ContentScrollPositions } from "./chat-content-scroll.js";
+  import { toolStatus, type ChatContent, type ChatMessage } from "./chat-types.js";
+  import { parseToolTitle } from "./chat-tool-title.js";
 
   let {
     messages,
@@ -27,24 +27,24 @@
     childCounts = {},
     streaming = false,
   }: {
-    messages: ChatMessage[]
-    anchorId: string
-    openEntries: Readonly<Record<string, boolean>>
-    expanded: Readonly<Record<string, boolean>>
-    expandedThoughts: Readonly<Record<string, boolean>>
-    contentScroll: ContentScrollPositions
-    rawOpen: Readonly<Record<string, { input?: boolean; output?: boolean }>>
-    onToggleThought: (id: string) => void
-    onRawToggle: (id: string, field: "input" | "output", open: boolean) => void
-    onToggleGroup: (messages: readonly ChatMessage[], open: boolean) => void
-    onToggleTool: (id: string) => void
+    messages: ChatMessage[];
+    anchorId: string;
+    openEntries: Readonly<Record<string, boolean>>;
+    expanded: Readonly<Record<string, boolean>>;
+    expandedThoughts: Readonly<Record<string, boolean>>;
+    contentScroll: ContentScrollPositions;
+    rawOpen: Readonly<Record<string, { input?: boolean; output?: boolean }>>;
+    onToggleThought: (id: string) => void;
+    onRawToggle: (id: string, field: "input" | "output", open: boolean) => void;
+    onToggleGroup: (messages: readonly ChatMessage[], open: boolean) => void;
+    onToggleTool: (id: string) => void;
     /** Tool calls made inside each sub-agent, keyed by its toolCallId. */
-    childCounts?: Readonly<Record<string, number>>
+    childCounts?: Readonly<Record<string, number>>;
     /** The group's last message is still receiving chunks. */
-    streaming?: boolean
-  } = $props()
-  const id = $props.id()
-  const open = $derived(messages.some((message) => openEntries[message.id]))
+    streaming?: boolean;
+  } = $props();
+  const id = $props.id();
+  const open = $derived(messages.some((message) => openEntries[message.id]));
   function hasDetails(message: ChatMessage): boolean {
     return !!(
       message.kind ||
@@ -53,30 +53,22 @@
       message.rawInput ||
       message.rawOutput ||
       message.detailsOmitted
-    )
+    );
   }
 
   function inlineContent(message: ChatMessage): ChatContent[] {
     return (message.toolContent ?? []).flatMap((item) =>
       item.content && (isInlineMediaContent(item.content) || decodeAppDescriptor(item.content)) ? [item.content] : [],
-    )
+    );
   }
 
-  const tools = $derived(messages.filter((message) => message.role === "tool"))
-  const thoughts = $derived(messages.length - tools.length)
-  const failed = $derived(
-    tools.filter((message) => toolStatus(message) === "failed").length,
-  )
+  const tools = $derived(messages.filter((message) => message.role === "tool"));
+  const thoughts = $derived(messages.length - tools.length);
+  const failed = $derived(tools.filter((message) => toolStatus(message) === "failed").length);
   const running = $derived(
-    tools.some(
-      (message) =>
-        toolStatus(message) === "pending" ||
-        toolStatus(message) === "in_progress",
-    ),
-  )
-  const subagents = $derived(
-    tools.filter((message) => message.subagent).length,
-  )
+    tools.some((message) => toolStatus(message) === "pending" || toolStatus(message) === "in_progress"),
+  );
+  const subagents = $derived(tools.filter((message) => message.subagent).length);
   const summary = $derived(
     [
       tools.length ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}` : "",
@@ -87,7 +79,7 @@
     ]
       .filter(Boolean)
       .join(" · "),
-  )
+  );
 </script>
 
 <div class="tool-group" data-activity-group={anchorId}>
@@ -99,13 +91,15 @@
     aria-controls={`${id}-list`}
     onclick={() => onToggleGroup(messages, !open)}
   >
-    {#if running}<Spinner size={12} label="Tools running" />{:else if subagents}<Bot
-        size={12}
-        aria-hidden="true"
-      />{:else if !tools.length}<Brain size={12} aria-hidden="true" />{:else}<Wrench
-        size={12}
-        aria-hidden="true"
-      />{/if}
+    {#if running}
+      <Spinner size={12} label="Tools running" />
+    {:else if subagents}
+      <Bot size={12} aria-hidden="true" />
+    {:else if !tools.length}
+      <Brain size={12} aria-hidden="true" />
+    {:else}
+      <Wrench size={12} aria-hidden="true" />
+    {/if}
     <span>{summary}</span>
     <ChevronDown size={12} class="chevron" aria-hidden="true" />
   </button>
@@ -114,60 +108,86 @@
       {#each messages as message, index (message.id)}
         {@const key = message.id}
         {#if message.role === "thought"}
-          <li class="thought-row" data-message-id={message.id}><ChatMessageView {message} thoughtOpen={!!expandedThoughts[message.id]} onThoughtToggle={() => onToggleThought(message.id)} streaming={streaming && index === messages.length - 1} /></li>
+          <li class="thought-row" data-message-id={message.id}>
+            <ChatMessageView
+              {message}
+              thoughtOpen={!!expandedThoughts[message.id]}
+              onThoughtToggle={() => onToggleThought(message.id)}
+              streaming={streaming && index === messages.length - 1}
+            />
+          </li>
         {:else}
-        {@const status = toolStatus(message)}
-        {@const expandable = hasDetails(message)}
-        {@const title = parseToolTitle(message.kind, message.text)}
-        <li class={`status-${status}`} data-message-id={message.id}>
-          {#snippet row()}
-          <span
-            class="icon"
-            title={message.createdAt
-              ? new Date(message.createdAt).toLocaleString()
-              : undefined}
-          >
-            <span class="glyph" aria-hidden="true">
-              {#if status === "failed"}<X size={12} />
-              {:else if status === "in_progress"}<Spinner
-                  size={12}
-                  label=""
-                />
-              {:else if status === "pending"}<Clock size={12} />
-              {:else if status === "cancelled"}<Ban size={12} />
-              {:else}<Check size={12} />{/if}
-            </span>
-            <span class="kit-sr-only">{status.replaceAll("_", " ")}</span>
-          </span>
-          <span class="tool-name">
-            {#if message.subagent}
-              {@const children = message.toolCallId ? (childCounts[message.toolCallId] ?? 0) : 0}
-              <span class="subagent"
-                ><Bot size={12} aria-hidden="true" />{children
-                  ? `Sub-agent · ${children} ${children === 1 ? "tool call" : "tool calls"}`
-                  : "Sub-agent"}</span
+          {@const status = toolStatus(message)}
+          {@const expandable = hasDetails(message)}
+          {@const title = parseToolTitle(message.kind, message.text)}
+          <li class={`status-${status}`} data-message-id={message.id}>
+            {#snippet row()}
+              <span class="icon" title={message.createdAt ? new Date(message.createdAt).toLocaleString() : undefined}>
+                <span class="glyph" aria-hidden="true">
+                  {#if status === "failed"}
+                    <X size={12} />
+                  {:else if status === "in_progress"}
+                    <Spinner size={12} label="" />
+                  {:else if status === "pending"}
+                    <Clock size={12} />
+                  {:else if status === "cancelled"}
+                    <Ban size={12} />
+                  {:else}
+                    <Check size={12} />
+                  {/if}
+                </span>
+                <span class="kit-sr-only">{status.replaceAll("_", " ")}</span>
+              </span>
+              <span class="tool-name">
+                {#if message.subagent}
+                  {@const children = message.toolCallId ? (childCounts[message.toolCallId] ?? 0) : 0}
+                  <span class="subagent">
+                    <Bot size={12} aria-hidden="true" />{children
+                      ? `Sub-agent · ${children} ${children === 1 ? "tool call" : "tool calls"}`
+                      : "Sub-agent"}
+                  </span>
+                {/if}
+                {#if title.shell}
+                  <ChatShellCommand command={message.text} />
+                {:else}
+                  {#each title.parts as part, partIndex (partIndex)}
+                    {#if part.role === "verb"}
+                      <span class={["verb", `kind-${message.kind}`]}>{part.text}</span>
+                    {:else if part.role === "target"}
+                      <code class="target">{part.text}</code>
+                    {:else if part.role === "range"}
+                      <span class="range">{part.text}</span>
+                    {:else}
+                      {part.text}
+                    {/if}
+                  {/each}
+                {/if}
+              </span>
+            {/snippet}
+            {#if expandable}
+              <button
+                type="button"
+                class="row row--button"
+                aria-expanded={!!expanded[key]}
+                aria-controls={`${id}-tool-${index}`}
+                onclick={() => onToggleTool(key)}
               >
+                {@render row()}
+              </button>
+              {#if expanded[key]}
+                <ChatToolDetails
+                  {message}
+                  {contentScroll}
+                  id={`${id}-tool-${index}`}
+                  rawInputOpen={!!rawOpen[message.id]?.input}
+                  rawOutputOpen={!!rawOpen[message.id]?.output}
+                  onRawToggle={(field, open) => onRawToggle(message.id, field, open)}
+                />
+              {/if}
+            {:else}
+              <div class="row">{@render row()}</div>
             {/if}
-            {#if title.shell}<ChatShellCommand command={message.text} />{:else}{#each title.parts as part, partIndex (partIndex)}{#if part.role === "verb"}<span class={["verb", `kind-${message.kind}`]}>{part.text}</span>{:else if part.role === "target"}<code class="target">{part.text}</code>{:else if part.role === "range"}<span class="range">{part.text}</span>{:else}{part.text}{/if}{/each}{/if}
-          </span>
-          {/snippet}
-          {#if expandable}
-            <button
-              type="button"
-              class="row row--button"
-              aria-expanded={!!expanded[key]}
-              aria-controls={`${id}-tool-${index}`}
-              onclick={() => onToggleTool(key)}
-            >
-              {@render row()}
-            </button>
-            {#if expanded[key]}
-              <ChatToolDetails {message} {contentScroll} id={`${id}-tool-${index}`} rawInputOpen={!!rawOpen[message.id]?.input} rawOutputOpen={!!rawOpen[message.id]?.output} onRawToggle={(field, open) => onRawToggle(message.id, field, open)} />
-            {/if}
-          {:else}
-            <div class="row">{@render row()}</div>
-          {/if}
-        </li>
+          </li>
         {/if}
       {/each}
     </ul>
@@ -220,11 +240,7 @@
     color: var(--text-primary);
   }
   .chip.failed {
-    border-color: color-mix(
-      in srgb,
-      var(--accent-red) 30%,
-      var(--border-default)
-    );
+    border-color: color-mix(in srgb, var(--accent-red) 30%, var(--border-default));
   }
   .chip :global(.chevron) {
     transition: transform var(--transition-fast) ease-out;
@@ -327,8 +343,12 @@
   }
 
   @media (pointer: coarse) {
-    .chip { min-height: 44px; }
-    .row--button { min-height: var(--mobile-chrome-hit-target); }
+    .chip {
+      min-height: 44px;
+    }
+    .row--button {
+      min-height: var(--mobile-chrome-hit-target);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

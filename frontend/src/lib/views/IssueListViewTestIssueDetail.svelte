@@ -11,6 +11,4 @@
   const { owner, name, number, inlineWorkspace = null }: Props = $props();
 </script>
 
-<div data-testid="issue-detail" data-has-inline-workspace={inlineWorkspace !== null}>
-  Issue {owner}/{name}#{number}
-</div>
+<div data-testid="issue-detail" data-has-inline-workspace={inlineWorkspace !== null}>Issue {owner}/{name}#{number}</div>

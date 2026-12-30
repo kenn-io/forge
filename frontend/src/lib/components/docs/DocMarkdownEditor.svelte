@@ -1,13 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { Card } from "@kenn-io/kit-ui";
-  import {
-    EditorView,
-    keymap,
-    lineNumbers,
-    highlightActiveLine,
-    drawSelection,
-  } from "@codemirror/view";
+  import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from "@codemirror/view";
   import { EditorState, type Extension } from "@codemirror/state";
   import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
   import { markdown } from "@codemirror/lang-markdown";

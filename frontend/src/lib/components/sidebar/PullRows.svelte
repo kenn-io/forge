@@ -22,7 +22,17 @@
     below?: Snippet<[PullRequest, boolean]>;
   }
 
-  const { rows, showRepo, table = false, repoLabel, isSelected, isMultiSelected, onclick, oncontextmenu, below }: Props = $props();
+  const {
+    rows,
+    showRepo,
+    table = false,
+    repoLabel,
+    isSelected,
+    isMultiSelected,
+    onclick,
+    oncontextmenu,
+    below,
+  }: Props = $props();
   const { pulls } = getStores();
   // A table with Stack switched off keeps only the control that expands a stack.
   const showStackDetails = $derived(!table || pulls.isTablePartShown("stack"));
@@ -33,9 +43,8 @@
   $effect.pre(() => {
     void table;
     const focused = document.activeElement;
-    focusedStackKey = focused instanceof HTMLElement && focused.matches(".stack-toggle")
-      ? (focused.dataset.stackKey ?? null)
-      : null;
+    focusedStackKey =
+      focused instanceof HTMLElement && focused.matches(".stack-toggle") ? (focused.dataset.stackKey ?? null) : null;
   });
   $effect(() => {
     void table;
@@ -56,8 +65,17 @@
     class:stack-row--root={row.memberCount > 0}
   >
     <div class="stack-row-content">
-      {#if showStackDetails && row.memberCount > 0 && pr.stack && (pr.stack.position > 1 || row.memberCount < pr.stack.size)}
-        <span class="stack-context">{row.memberCount} of {pr.stack.size} PRs in this view{pr.stack.position > 1 ? ` · starts at ${pr.stack.position}/${pr.stack.size}` : ""}</span>
+      {#if
+        showStackDetails &&
+        row.memberCount > 0 &&
+        pr.stack &&
+        (pr.stack.position > 1 || row.memberCount < pr.stack.size)
+      }
+        <span class="stack-context">
+          {row.memberCount} of {pr.stack.size} PRs in this view{pr.stack.position > 1
+            ? ` · starts at ${pr.stack.position}/${pr.stack.size}`
+            : ""}
+        </span>
       {/if}
       <PullItem
         {pr}
@@ -79,9 +97,10 @@
     {/if}
   </div>
   {#snippet stackControl()}
-    {@const countLabel = row.memberCount === pr.stack?.size
-      ? `${row.memberCount} PRs in stack`
-      : `${row.memberCount} of ${pr.stack?.size} PRs in this view`}
+    {@const countLabel =
+      row.memberCount === pr.stack?.size
+        ? `${row.memberCount} PRs in stack`
+        : `${row.memberCount} of ${pr.stack?.size} PRs in this view`}
     {#if row.memberCount > 1}
       <svelte:element
         this={table ? "span" : "button"}
@@ -209,5 +228,4 @@
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
   }
-
 </style>

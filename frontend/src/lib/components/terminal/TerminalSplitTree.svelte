@@ -1,12 +1,7 @@
 <script lang="ts">
   import { Effect } from "effect";
   import { untrack } from "svelte";
-  import {
-    HarnessIcon,
-    SplitResizeHandle,
-    type HarnessIconId,
-    type SplitResizeEvent,
-  } from "@kenn-io/kit-ui";
+  import { HarnessIcon, SplitResizeHandle, type HarnessIconId, type SplitResizeEvent } from "@kenn-io/kit-ui";
   import { clearActiveTabbedPanelDrag, startTabbedPanelTabDrag } from "../shared/tabbed-panel-drag.js";
   import type { RuntimeSession } from "../../api/types.js";
   import XIcon from "@lucide/svelte/icons/x";
@@ -18,11 +13,7 @@
   import Self from "./TerminalSplitTree.svelte";
   import SessionTerminalSlot from "./SessionTerminalSlot.svelte";
   import type { PaneNode, SplitDirection, SplitEdge } from "./terminal-layout";
-  import {
-    clampRatio,
-    splitEdgeFromPoint,
-    splitPlacementForEdge,
-  } from "./terminal-layout";
+  import { clampRatio, splitEdgeFromPoint, splitPlacementForEdge } from "./terminal-layout";
   import {
     clearActiveTerminalDrag,
     onTerminalDragEnd,
@@ -32,10 +23,7 @@
   import { sessionHostKey } from "../../stores/session-host.svelte.ts";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeResize } from "../../browser/observers.js";
-  import {
-    beginTerminalGeometryIntent,
-    extendTerminalGeometryIntent,
-  } from "./terminalGeometryIntent.js";
+  import { beginTerminalGeometryIntent, extendTerminalGeometryIntent } from "./terminalGeometryIntent.js";
   import { launchTargetHarness } from "./agentHarness";
 
   const runtime = getAppRuntime();
@@ -80,12 +68,7 @@
     onPromoteSession?: ((sessionKey: string) => void) | undefined;
     onRatioChange?: ((splitId: string, ratio: number) => void) | undefined;
     onSplitSession?:
-      | ((
-          sessionKey: string,
-          targetLeafID: string,
-          direction: SplitDirection,
-          placement: "before" | "after",
-        ) => void)
+      | ((sessionKey: string, targetLeafID: string, direction: SplitDirection, placement: "before" | "after") => void)
       | undefined;
   }
 
@@ -134,10 +117,7 @@
     return launchTargetHarness({ kind: session.kind, key: session.target_key });
   }
 
-  function startSessionDrag(
-    event: DragEvent,
-    session: RuntimeSession,
-  ): void {
+  function startSessionDrag(event: DragEvent, session: RuntimeSession): void {
     if (disabled) return;
     startRuntimeSessionDrag(event, {
       workspaceId: session.workspace_id,
@@ -156,9 +136,7 @@
 
   function readDroppedSession(event: DragEvent): string | null {
     if (disabled) return null;
-    const sessionKey = readSessionDrag
-      ? readSessionDrag(event)
-      : readRuntimeSessionDrag(event, workspaceId);
+    const sessionKey = readSessionDrag ? readSessionDrag(event) : readRuntimeSessionDrag(event, workspaceId);
     if (
       sessionKey === null ||
       (node.type === "leaf" && sessionKey === node.sessionKey) ||
@@ -202,11 +180,7 @@
     if (disabled) return;
     const current = event.currentTarget;
     const next = event.relatedTarget;
-    if (
-      current instanceof HTMLElement &&
-      next instanceof Node &&
-      current.contains(next)
-    ) {
+    if (current instanceof HTMLElement && next instanceof Node && current.contains(next)) {
       return;
     }
     hideDropTargets();
@@ -349,7 +323,7 @@
               onSelect?.(session.key);
             }}
             aria-label={`Focus ${labelFor(session)}`}
-            disabled={disabled}
+            {disabled}
           >
             <span class="leaf-icon" aria-hidden="true">
               {#if session.kind === "plain_shell"}
@@ -368,7 +342,7 @@
               class="leaf-action"
               title="Rename"
               aria-label={`Rename ${labelFor(session)}`}
-              disabled={disabled}
+              {disabled}
               onclick={() => {
                 if (disabled) return;
                 onRename?.(session);
@@ -380,7 +354,7 @@
               class="leaf-action"
               title="Move to workflow"
               aria-label={`Move ${labelFor(session)} to workflow`}
-              disabled={disabled}
+              {disabled}
               onclick={() => {
                 if (disabled) return;
                 onMoveToWorkflow?.(session.key);
@@ -393,7 +367,7 @@
                 class="leaf-action"
                 title="Move to a pane"
                 aria-label={`Move ${labelFor(session)} to a pane`}
-                disabled={disabled}
+                {disabled}
                 onclick={() => {
                   if (disabled) return;
                   onPromoteSession?.(session.key);
@@ -406,7 +380,7 @@
               class="leaf-action"
               title="Close"
               aria-label={`Close ${labelFor(session)}`}
-              disabled={disabled}
+              {disabled}
               onclick={() => {
                 if (disabled) return;
                 onClose?.(session);
@@ -419,10 +393,7 @@
       {/if}
       {#key session.key}
         <div
-          class={[
-            "terminal-leaf-body",
-            { "show-drop-targets": dropTargetsVisible },
-          ]}
+          class={["terminal-leaf-body", { "show-drop-targets": dropTargetsVisible }]}
           role="group"
           aria-label={`${labelFor(session)} split drop targets`}
           onpointerdown={() => {
@@ -438,20 +409,11 @@
           ondrop={dropSplit}
         >
           <SessionTerminalSlot
-            hostKey={sessionHostKey(
-              workspaceId,
-              workspaceHostKey,
-              session.key,
-              session.created_at,
-            )}
+            hostKey={sessionHostKey(workspaceId, workspaceHostKey, session.key, session.created_at)}
             visible={hostVisible}
           />
           <div
-            class={[
-              "split-preview",
-              activeSplitEdge,
-              { active: dropTargetsVisible && activeSplitEdge !== null },
-            ]}
+            class={["split-preview", activeSplitEdge, { active: dropTargetsVisible && activeSplitEdge !== null }]}
             aria-hidden="true"
           ></div>
         </div>
@@ -718,15 +680,13 @@
     position: absolute;
     z-index: 4;
     inset: 0;
-    border: var(--chrome-border-width) solid
-      color-mix(in srgb, var(--accent-blue) 44%, transparent);
+    border: var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 44%, transparent);
     opacity: 0;
     pointer-events: none;
     background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
     -webkit-backdrop-filter: blur(3px) saturate(1.05);
     backdrop-filter: blur(3px) saturate(1.05);
-    box-shadow: inset 0 0 0 var(--chrome-border-width)
-      color-mix(in srgb, var(--accent-blue) 18%, transparent);
+    box-shadow: inset 0 0 0 var(--chrome-border-width) color-mix(in srgb, var(--accent-blue) 18%, transparent);
     transition:
       opacity 90ms ease,
       inset 90ms ease;

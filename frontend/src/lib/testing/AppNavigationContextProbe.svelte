@@ -13,7 +13,8 @@
         route: { page: "issues" },
       },
       { replace: true },
-    )}
+    )
+  }
 >
   Replace navigation probe
 </button>

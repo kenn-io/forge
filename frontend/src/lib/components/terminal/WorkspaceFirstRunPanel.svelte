@@ -2,15 +2,8 @@
   // WorkspaceFirstRunPanel owns project registration for both the
   // empty-registry first run and explicit add-project routes.
 
-  import {
-    listUserRepositories,
-    projectIntakeFailureMessage,
-    type UserRepository,
-  } from "../../api/project-intake.ts";
-  import {
-    loadSnapshotHosts,
-    type HostSummary,
-  } from "../../api/fleet-snapshot.ts";
+  import { listUserRepositories, projectIntakeFailureMessage, type UserRepository } from "../../api/project-intake.ts";
+  import { loadSnapshotHosts, type HostSummary } from "../../api/fleet-snapshot.ts";
   import { Button, SelectDropdown, foldText } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
@@ -90,11 +83,8 @@
   const selectedHost = $derived.by(() => {
     if (snapshotHosts.length > 0) {
       const host = scopedHostKey
-        ? snapshotHosts.find(
-            (candidate) => candidate.configKey === scopedHostKey,
-          )
-        : snapshotHosts.find((candidate) => candidate.kind === "self") ??
-          snapshotHosts[0];
+        ? snapshotHosts.find((candidate) => candidate.configKey === scopedHostKey)
+        : (snapshotHosts.find((candidate) => candidate.kind === "self") ?? snapshotHosts[0]);
       if (host) {
         return {
           isSelf: host.kind === "self",
@@ -110,41 +100,28 @@
       if (action.id !== "add-existing") return action;
       return {
         ...action,
-        label: scopedHostKey
-          ? "Add an existing repository"
-          : "Add an existing local repository",
+        label: scopedHostKey ? "Add an existing repository" : "Add an existing local repository",
         description: scopedHostKey
           ? "Register a checkout that already exists on this host."
           : "Register a checkout that already exists here.",
       };
     }),
   );
-  const title = $derived(
-    firstRun ? "Get to your first worktree." : "Add a project.",
-  );
+  const title = $derived(firstRun ? "Get to your first worktree." : "Add a project.");
   const lede = $derived(
     firstRun
       ? "Worktrees keep one branch checked out per directory so each change you start has its own working tree, terminal, and agent. Pick a starting point below."
       : "Register an existing checkout or clone a repository so it can be used for worktrees.",
   );
-  const hostLabel = $derived(
-    scopedHostKey
-      ? selectedHost?.label ?? scopedHostKey
-      : null,
-  );
+  const hostLabel = $derived(scopedHostKey ? (selectedHost?.label ?? scopedHostKey) : null);
   const provider = $derived.by(() => {
     return selectedHost?.platform;
   });
-  const ghAuthed = $derived(
-    tooling?.gh?.available === true &&
-      tooling.gh.authenticated === true,
-  );
+  const ghAuthed = $derived(tooling?.gh?.available === true && tooling.gh.authenticated === true);
   const filteredRepos = $derived.by(() => {
     const query = foldText(githubFilter.trim());
     if (!query) return githubRepos;
-    return githubRepos.filter((repo) =>
-      foldText(repo.name_with_owner).includes(query),
-    );
+    return githubRepos.filter((repo) => foldText(repo.name_with_owner).includes(query));
   });
   // Resolve against the filtered list with the same fallback SelectDropdown
   // uses to render (selected value, else first option). This keeps the cloned
@@ -152,8 +129,7 @@
   // both the dropdown and submit fall back to the first visible repo instead of
   // cloning a stale, no-longer-visible selection.
   const chosenGithubRepo = $derived(
-    filteredRepos.find((repo) => repo.name_with_owner === selectedGithubRepo) ??
-      filteredRepos[0],
+    filteredRepos.find((repo) => repo.name_with_owner === selectedGithubRepo) ?? filteredRepos[0],
   );
   const githubRepoOptions = $derived(
     filteredRepos.map((repo) => ({
@@ -169,9 +145,7 @@
     return false;
   }
 
-  function disabledReason(
-    definition: ActionDefinition,
-  ): string | undefined {
+  function disabledReason(definition: ActionDefinition): string | undefined {
     if (definition.id === "connect-github" && scopedHostKey) {
       return "Pick from GitHub is only available for the local host. Use Clone a repository for this host.";
     }
@@ -210,23 +184,27 @@
     selectedGithubRepo = "";
     githubPath = "";
     githubBranch = "";
-    const execution = untrack(() => runtime.runCommand(
-      loadSnapshotHosts().pipe(
-        Effect.matchEffect({
-          onFailure: () => Effect.sync(() => {
-            snapshotHosts = [];
+    const execution = untrack(() =>
+      runtime.runCommand(
+        loadSnapshotHosts().pipe(
+          Effect.matchEffect({
+            onFailure: () =>
+              Effect.sync(() => {
+                snapshotHosts = [];
+              }),
+            onSuccess: (hosts) =>
+              Effect.sync(() => {
+                snapshotHosts = hosts;
+              }),
           }),
-          onSuccess: (hosts) => Effect.sync(() => {
-            snapshotHosts = hosts;
-          }),
-        }),
+        ),
+        {
+          operation: "load project intake hosts",
+          safeContext: { hostKey: targetHostKey ?? "local" },
+          onFailure: () => {},
+        },
       ),
-      {
-        operation: "load project intake hosts",
-        safeContext: { hostKey: targetHostKey ?? "local" },
-        onFailure: () => {},
-      },
-    ));
+    );
     return execution.interrupt;
   });
 
@@ -245,11 +223,19 @@
     checkingTooling = true;
     toolingCheckFailed = false;
     toolingExecution = runtime.runCommand(
-      refreshToolingStatus.pipe(Effect.ensuring(Effect.sync(() => { checkingTooling = false; }))),
+      refreshToolingStatus.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            checkingTooling = false;
+          }),
+        ),
+      ),
       {
         operation: "refresh first-run tooling",
         safeContext: {},
-        onFailure: () => { toolingCheckFailed = true; },
+        onFailure: () => {
+          toolingCheckFailed = true;
+        },
       },
     );
   }
@@ -273,15 +259,17 @@
     repositoryExecution = runtime.runCommand(
       listUserRepositories().pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            repositoryLoadError = projectIntakeFailureMessage(failure);
-            githubLoading = false;
-          }),
-          onSuccess: (repositories) => Effect.sync(() => {
-            githubRepos = repositories;
-            selectedGithubRepo = repositories[0]?.name_with_owner ?? "";
-            githubLoading = false;
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              repositoryLoadError = projectIntakeFailureMessage(failure);
+              githubLoading = false;
+            }),
+          onSuccess: (repositories) =>
+            Effect.sync(() => {
+              githubRepos = repositories;
+              selectedGithubRepo = repositories[0]?.name_with_owner ?? "";
+              githubLoading = false;
+            }),
         }),
       ),
       {
@@ -304,18 +292,15 @@
     repositoryExecution = runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* ProjectMutationWorkflow;
-        const acknowledgement = yield* (command._tag === "RegisterExisting"
+        const acknowledgement = yield* command._tag === "RegisterExisting"
           ? workflow.acceptRegisterExisting(command)
-          : workflow.acceptClone(command));
+          : workflow.acceptClone(command);
         yield* acknowledgement.pipe(
           Effect.matchEffect({
             onFailure: (failure) => {
               if (componentDestroyed || scopedHostKey !== targetHostKey) return Effect.void;
               const reportFailure = Effect.sync(() => {
-                showFlash(
-                  projectMutationFailureMessage(failure),
-                  { tone: "danger" },
-                );
+                showFlash(projectMutationFailureMessage(failure), { tone: "danger" });
               });
               return reportFailure.pipe(Effect.andThen(workflow.forgetProject(command.key)));
             },
@@ -328,9 +313,11 @@
           }),
         );
       }).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          if (!componentDestroyed && scopedHostKey === targetHostKey) inFlight = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!componentDestroyed && scopedHostKey === targetHostKey) inFlight = false;
+          }),
+        ),
       ),
       {
         operation,
@@ -426,9 +413,7 @@
             type="button"
             class="first-run-action__button"
             {disabled}
-            aria-describedby={reason
-              ? `first-run-action-reason-${action.id}`
-              : undefined}
+            aria-describedby={reason ? `first-run-action-reason-${action.id}` : undefined}
             onclick={() => chooseMode(action)}
           >
             <span class="first-run-action__label">
@@ -439,16 +424,17 @@
             </span>
           </button>
           {#if reason}
-            <p
-              class="first-run-action__reason"
-              id="first-run-action-reason-{action.id}"
-            >
+            <p class="first-run-action__reason" id="first-run-action-reason-{action.id}">
               {reason}
             </p>
             {#if ghReasonShown(action)}
               <div class="first-run-action__check">
-                <Button size="sm" disabled={checkingTooling} onclick={checkToolingAgain}>{checkingTooling ? "Checking…" : "Check again"}</Button>
-                {#if toolingCheckFailed}<p class="first-run-action__check-error" role="alert">Couldn't check GitHub status. Try again.</p>{/if}
+                <Button size="sm" disabled={checkingTooling} onclick={checkToolingAgain}>
+                  {checkingTooling ? "Checking…" : "Check again"}
+                </Button>
+                {#if toolingCheckFailed}
+                  <p class="first-run-action__check-error" role="alert">Couldn't check GitHub status. Try again.</p>
+                {/if}
               </div>
             {/if}
           {/if}
@@ -461,14 +447,7 @@
         <h2 class="first-run-form__title">
           {actionDefinitions.find((action) => action.id === mode)?.label}
         </h2>
-        <button
-          type="button"
-          class="first-run-form__back"
-          onclick={backToActions}
-          disabled={inFlight}
-        >
-          Back
-        </button>
+        <button type="button" class="first-run-form__back" onclick={backToActions} disabled={inFlight}>Back</button>
       </div>
 
       {#if mode === "add-existing"}
@@ -490,9 +469,7 @@
           </label>
 
           <div class="first-run-form__buttons">
-            <button type="button" onclick={backToActions} disabled={inFlight}>
-              Cancel
-            </button>
+            <button type="button" onclick={backToActions} disabled={inFlight}>Cancel</button>
             <button type="submit" disabled={inFlight}>
               {inFlight ? "Adding..." : "Add repository"}
             </button>
@@ -517,27 +494,15 @@
           </label>
           <label class="first-run-field">
             <span>Destination path</span>
-            <input
-              bind:value={clonePath}
-              placeholder="/Users/you/code/repo"
-              autocomplete="off"
-              disabled={inFlight}
-            />
+            <input bind:value={clonePath} placeholder="/Users/you/code/repo" autocomplete="off" disabled={inFlight} />
           </label>
           <label class="first-run-field">
             <span>Branch</span>
-            <input
-              bind:value={cloneBranch}
-              placeholder="Optional"
-              autocomplete="off"
-              disabled={inFlight}
-            />
+            <input bind:value={cloneBranch} placeholder="Optional" autocomplete="off" disabled={inFlight} />
           </label>
 
           <div class="first-run-form__buttons">
-            <button type="button" onclick={backToActions} disabled={inFlight}>
-              Cancel
-            </button>
+            <button type="button" onclick={backToActions} disabled={inFlight}>Cancel</button>
             <button type="submit" disabled={inFlight}>
               {inFlight ? "Cloning..." : "Clone repository"}
             </button>
@@ -554,25 +519,12 @@
           {#if githubLoading}
             <p class="first-run-form__status">Loading repositories...</p>
           {:else if githubRepos.length === 0}
-            <p class="first-run-form__status">
-              No repositories were returned for this GitHub account.
-            </p>
-            <button
-              type="button"
-              onclick={loadGitHubRepositories}
-              disabled={inFlight}
-            >
-              Try again
-            </button>
+            <p class="first-run-form__status">No repositories were returned for this GitHub account.</p>
+            <button type="button" onclick={loadGitHubRepositories} disabled={inFlight}>Try again</button>
           {:else}
             <label class="first-run-field">
               <span>Filter repositories</span>
-              <input
-                bind:value={githubFilter}
-                placeholder="owner/name"
-                autocomplete="off"
-                disabled={inFlight}
-              />
+              <input bind:value={githubFilter} placeholder="owner/name" autocomplete="off" disabled={inFlight} />
             </label>
             <label class="first-run-field">
               <span>GitHub repository</span>
@@ -580,7 +532,9 @@
                 title="GitHub repository"
                 value={selectedGithubRepo}
                 options={githubRepoOptions}
-                onchange={(value) => { selectedGithubRepo = value; }}
+                onchange={(value) => {
+                  selectedGithubRepo = value;
+                }}
                 disabled={inFlight}
               />
             </label>
@@ -604,17 +558,8 @@
             </label>
 
             <div class="first-run-form__buttons">
-              <button
-                type="button"
-                onclick={backToActions}
-                disabled={inFlight}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={inFlight || !chosenGithubRepo}
-              >
+              <button type="button" onclick={backToActions} disabled={inFlight}>Cancel</button>
+              <button type="submit" disabled={inFlight || !chosenGithubRepo}>
                 {inFlight ? "Cloning..." : "Clone repository"}
               </button>
             </div>

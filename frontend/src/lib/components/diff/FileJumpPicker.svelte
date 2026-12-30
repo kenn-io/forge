@@ -6,7 +6,16 @@
   import { getStores } from "../../context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { Card, dismissable, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    Card,
+    dismissable,
+    IconButton,
+    overlayScrollbars,
+    SearchInput,
+    floatingPopoverStyle,
+    foldText,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
 
   interface Props {
     disabled?: boolean;
@@ -79,7 +88,10 @@
     }
     open = true;
     query = "";
-    highlightIndex = Math.max(files.findIndex((file) => file.path === activeFile), 0);
+    highlightIndex = Math.max(
+      files.findIndex((file) => file.path === activeFile),
+      0,
+    );
     runDomCommand(
       Effect.gen(function* () {
         yield* Effect.promise(() => tick());
@@ -93,9 +105,7 @@
 
   function positionMenu(): void {
     if (!triggerEl) return;
-    const measuredSize = menuEl
-      ? { popoverWidth: menuEl.offsetWidth, popoverHeight: menuEl.offsetHeight }
-      : {};
+    const measuredSize = menuEl ? { popoverWidth: menuEl.offsetWidth, popoverHeight: menuEl.offsetHeight } : {};
     menuStyle = floatingPopoverStyle({
       trigger: triggerEl.getBoundingClientRect(),
       viewportWidth: window.innerWidth,
@@ -118,9 +128,11 @@
     if (restoreFocus) {
       runDomCommand(
         Effect.promise(() => tick()).pipe(
-          Effect.andThen(Effect.sync(() => {
-            triggerEl?.querySelector<HTMLButtonElement>("button")?.focus();
-          })),
+          Effect.andThen(
+            Effect.sync(() => {
+              triggerEl?.querySelector<HTMLButtonElement>("button")?.focus();
+            }),
+          ),
         ),
         "restore file jump focus",
       );
@@ -138,11 +150,13 @@
   }
 
   const scrollHighlightedOptionIntoView = Effect.promise(() => tick()).pipe(
-    Effect.andThen(Effect.sync(() => {
-      menuEl
-        ?.querySelector<HTMLElement>(`#changed-file-option-${highlightIndex}`)
-        ?.scrollIntoView?.({ block: "nearest" });
-    })),
+    Effect.andThen(
+      Effect.sync(() => {
+        menuEl
+          ?.querySelector<HTMLElement>(`#changed-file-option-${highlightIndex}`)
+          ?.scrollIntoView?.({ block: "nearest" });
+      }),
+    ),
   );
 
   function runDomCommand(program: Effect.Effect<void>, operation: string): void {
@@ -184,7 +198,7 @@
       title="Jump to file"
       ariaExpanded={open}
       ariaHaspopup="listbox"
-      {...(open ? { ariaControls: "changed-files-listbox" } : {})}
+      {...open ? { ariaControls: "changed-files-listbox" } : {}}
       ariaPressed={open}
       disabled={disabled || files.length === 0}
       onclick={toggle}
@@ -197,17 +211,16 @@
     <div class="file-jump-menu" bind:this={menuEl} style={menuStyle} role="dialog" aria-label="Jump to file">
       <Card level="default" padding="none" class="file-jump-menu-card">
         <div class="file-jump-search">
-          <!-- kit-ui-check-ignore: command-style jump list needs active-file highlight and clear-before-close Escape, which form Typeahead does not expose -->
-          <SearchInput role="combobox"
+          <SearchInput
+            /* kit-ui-check-ignore: command-style jump list needs active-file highlight and clear-before-close Escape, which form Typeahead does not expose */
+            role="combobox"
             bind:inputEl
             bind:value={query}
             size="sm"
             block
             ariaExpanded={open}
             ariaControls="changed-files-listbox"
-            {...(filteredFiles.length > 0
-              ? { ariaActivedescendant: `changed-file-option-${highlightIndex}` }
-              : {})}
+            {...filteredFiles.length > 0 ? { ariaActivedescendant: `changed-file-option-${highlightIndex}` } : {}}
             ariaAutocomplete="list"
             ariaLabel="Jump to file"
             placeholder="Jump to file"
@@ -215,8 +228,14 @@
             onkeydown={handleKeydown}
           />
         </div>
-        <!-- kit-ui-check-ignore: same command-style picker exception as the combobox above; kit Typeahead cannot preserve its active-file keyboard contract -->
-        <div id="changed-files-listbox" class="file-jump-list" role="listbox" aria-label="Jump to file" {@attach overlayScrollbars({ axis: "y" })}>
+        <div
+          id="changed-files-listbox"
+          class="file-jump-list"
+          /* kit-ui-check-ignore: same command-style picker exception as the combobox above; kit Typeahead cannot preserve its active-file keyboard contract */
+          role="listbox"
+          aria-label="Jump to file"
+          {@attach overlayScrollbars({ axis: "y" })}
+        >
           {#each filteredFiles as file, index (file.path)}
             {@const dir = directory(file.path)}
             <button
@@ -227,7 +246,7 @@
               type="button"
               role="option"
               aria-selected={file.path === activeFile}
-              disabled={disabled}
+              {disabled}
               onmouseenter={() => {
                 highlightIndex = index;
               }}

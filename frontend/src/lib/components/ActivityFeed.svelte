@@ -1,18 +1,16 @@
 <script lang="ts">
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
+  import {
+    NO_CODE_HOST_REPOS_TITLE,
+    OPEN_WORKSPACES_LABEL,
+    START_WORKSPACE_GUIDANCE,
+  } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "./shared/RepoPrivateIcon.svelte";
   import QuerySearchInput from "./shared/QuerySearchInput.svelte";
   import PinnedFilterStrip from "./shared/PinnedFilterStrip.svelte";
   import SearchTeamStatus from "./shared/SearchTeamStatus.svelte";
   import { syncSearchTeamMembers } from "../stores/github-team-members.svelte.js";
   import { parseSearchQuery } from "../utils/search-query.js";
-  import {
-    EmptyState,
-    LoadError,
-    Spinner,
-    Toggle,
-    type TypeaheadOption,
-  } from "@kenn-io/kit-ui";
+  import { EmptyState, LoadError, Spinner, Toggle, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { onMount, onDestroy, tick } from "svelte";
   import { pushModalFrame } from "../stores/keyboard/modal-stack.svelte.js";
   import type { ActivityItem } from "../api/types.js";
@@ -48,15 +46,8 @@
     type ActivityKeyboardCursor,
     type ActivityKeyboardRow,
   } from "./activityRows.js";
-  import {
-    localDateLabel,
-    parseAPITimestamp,
-  } from "../utils/time.js";
-  import {
-    createRepoLabelFormatter,
-    repoColorKey,
-    type RepoLabelIdentity,
-  } from "../utils/repo-label.js";
+  import { localDateLabel, parseAPITimestamp } from "../utils/time.js";
+  import { createRepoLabelFormatter, repoColorKey, type RepoLabelIdentity } from "../utils/repo-label.js";
   import { Chip, type ChipTone } from "@kenn-io/kit-ui";
   import ItemKindChip from "./shared/ItemKindChip.svelte";
   import ItemStateChip from "./shared/ItemStateChip.svelte";
@@ -92,7 +83,13 @@
       return;
     }
     const viewport = activity.getViewMode() === "threaded" ? threadedViewport : flatViewport;
-    if (!saved || !viewport || activity.isActivityLoading() || (activity.getViewMode() === "threaded" && mountedCount < Math.min(saved.mounted, totalEntryCount))) return;
+    if (
+      !saved ||
+      !viewport ||
+      activity.isActivityLoading() ||
+      (activity.getViewMode() === "threaded" && mountedCount < Math.min(saved.mounted, totalEntryCount))
+    )
+      return;
     pendingPosition = undefined;
     void tick().then(() => {
       viewport.scrollTop = saved.top;
@@ -143,7 +140,12 @@
   }: Props = $props();
 
   let searchInput = $state(activity.getActivitySearch() ?? "");
-  const searchDebounce = createDebouncedSearch(runtime, "debounce activity search", applySearch, activity.setActivitySearch);
+  const searchDebounce = createDebouncedSearch(
+    runtime,
+    "debounce activity search",
+    applySearch,
+    activity.setActivitySearch,
+  );
 
   const filterMenu = $derived(
     activityFilterMenu({ activity, grouping, issues, labelMenu: labelFilterMenu, authorMenu: authorFilterMenu }),
@@ -210,16 +212,26 @@
 
   function eventLabel(item: ActivityItem): string {
     switch (item.activity_type) {
-      case "new_pr": return "Opened";
-      case "new_issue": return "Opened";
-      case "comment": return "Comment";
-      case "review": return "Review";
-      case "commit": return "Commit";
-      case "force_push": return "Force-pushed";
-      case "default_branch_commit": return "Commit";
-      case "default_branch_force_push": return "Force-pushed";
-      case "notification": return notificationReasonLabel(item.body_preview);
-      default: return item.activity_type;
+      case "new_pr":
+        return "Opened";
+      case "new_issue":
+        return "Opened";
+      case "comment":
+        return "Comment";
+      case "review":
+        return "Review";
+      case "commit":
+        return "Commit";
+      case "force_push":
+        return "Force-pushed";
+      case "default_branch_commit":
+        return "Commit";
+      case "default_branch_force_push":
+        return "Force-pushed";
+      case "notification":
+        return notificationReasonLabel(item.body_preview);
+      default:
+        return item.activity_type;
     }
   }
 
@@ -261,9 +273,7 @@
 
   const visibleWorkspaceActivity = $derived(
     activity.getUseWorkspaceActivityForRecency()
-      ? activity
-          .getWorkspaceActivity()
-          .filter((subject) => activitySubjectVisible(activity, subject))
+      ? activity.getWorkspaceActivity().filter((subject) => activitySubjectVisible(activity, subject))
       : [],
   );
 
@@ -274,10 +284,12 @@
     displayItems.length === 0 && visibleItemActivity.length === 0 && visibleWorkspaceActivity.length === 0,
   );
 
-  const flatRows = $derived.by(() => collapseActivityRuns(displayItems, {
-    rollUpCommits: activity.getRollUpCommits(),
-    rollUpNonCommitActivity: false,
-  }));
+  const flatRows = $derived.by(() =>
+    collapseActivityRuns(displayItems, {
+      rollUpCommits: activity.getRollUpCommits(),
+      rollUpNonCommitActivity: false,
+    }),
+  );
 
   const keyboardRows = $derived.by<ActivityKeyboardRow[]>(() => {
     if (activity.getViewMode() === "threaded") return threaded?.getKeyboardRows() ?? [];
@@ -319,22 +331,19 @@
     row.open();
     focusList();
     void tick().then(() => {
-      listViewport()?.querySelector(`[data-activity-key="${CSS.escape(row.key)}"]`)?.scrollIntoView({ block: "nearest" });
+      listViewport()
+        ?.querySelector(`[data-activity-key="${CSS.escape(row.key)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
     });
   }
 
-  const viewEmpty = $derived(
-    activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0,
-  );
+  const viewEmpty = $derived(activity.getViewMode() === "threaded" ? threadedEmpty : flatRows.length === 0);
 
   // A failed load replaces the view only when there are no rows left to show.
   const failedLoad = $derived(viewEmpty ? activity.getActivityLoadError() : null);
 
   const repoLabelFormatter = $derived.by(() =>
-    createRepoLabelFormatter(
-      displayItems.map(activityRepoIdentity),
-      { showOrgNames: !grouping.getHideOrgName() },
-    ),
+    createRepoLabelFormatter(displayItems.map(activityRepoIdentity), { showOrgNames: !grouping.getHideOrgName() }),
   );
 
   function activityRepoIdentity(item: ActivityItem): RepoLabelIdentity {
@@ -369,30 +378,41 @@
 
   const collapseThreads = $derived(activity.getCollapseThreads());
 
-  const collapseAllLabel = $derived(
-    collapseThreads ? "Expand all" : "Collapse all",
-  );
+  const collapseAllLabel = $derived(collapseThreads ? "Expand all" : "Collapse all");
 
   function eventClass(type: string): string {
     switch (type) {
-      case "comment": return "evt-comment";
-      case "review": return "evt-review";
-      case "commit": return "evt-commit";
-      case "default_branch_commit": return "evt-commit";
-      case "force_push": return "evt-force-push";
-      case "default_branch_force_push": return "evt-force-push";
-      case "notification": return "evt-notification";
-      default: return "";
+      case "comment":
+        return "evt-comment";
+      case "review":
+        return "evt-review";
+      case "commit":
+        return "evt-commit";
+      case "default_branch_commit":
+        return "evt-commit";
+      case "force_push":
+        return "evt-force-push";
+      case "default_branch_force_push":
+        return "evt-force-push";
+      case "notification":
+        return "evt-notification";
+      default:
+        return "";
     }
   }
 
   function eventChipTone(type: string): ChipTone {
-    return type === "comment" ? "warning"
-      : type === "review" ? "success"
-      : type === "commit" || type === "default_branch_commit" ? "workspace"
-      : type === "force_push" || type === "default_branch_force_push" ? "danger"
-      : type === "notification" ? "info"
-      : "muted";
+    return type === "comment"
+      ? "warning"
+      : type === "review"
+        ? "success"
+        : type === "commit" || type === "default_branch_commit"
+          ? "workspace"
+          : type === "force_push" || type === "default_branch_force_push"
+            ? "danger"
+            : type === "notification"
+              ? "info"
+              : "muted";
   }
 
   function eventChipClass(type: string): string {
@@ -452,28 +472,25 @@
       if (!isDefaultBranchCommitActivity(item)) return false;
       const selected = selectedBranchCommit;
       if (!selected) return false;
-      return selected.commitSha === item.commit_sha
-        && selected.owner === item.repo_owner
-        && selected.name === item.repo_name
-        && (!selected.provider
-          || selected.provider === item.repo?.provider)
-        && (!selected.repoPath
-          || selected.repoPath === item.repo?.repo_path)
-        && (!selected.platformHost
-          || selected.platformHost === item.platform_host);
+      return (
+        selected.commitSha === item.commit_sha &&
+        selected.owner === item.repo_owner &&
+        selected.name === item.repo_name &&
+        (!selected.provider || selected.provider === item.repo?.provider) &&
+        (!selected.repoPath || selected.repoPath === item.repo?.repo_path) &&
+        (!selected.platformHost || selected.platformHost === item.platform_host)
+      );
     }
-    return selectedItem?.itemType === item.item_type
-      && selectedItem.owner === item.repo_owner
-      && selectedItem.name === item.repo_name
-      && selectedItem.number === item.item_number
-      && (!selectedItem.provider
-        || selectedItem.provider === item.repo?.provider)
-      && (!selectedItem.repoPath
-        || selectedItem.repoPath === item.repo?.repo_path)
-      && (!selectedItem.platformHost
-        || selectedItem.platformHost === item.platform_host);
+    return (
+      selectedItem?.itemType === item.item_type &&
+      selectedItem.owner === item.repo_owner &&
+      selectedItem.name === item.repo_name &&
+      selectedItem.number === item.item_number &&
+      (!selectedItem.provider || selectedItem.provider === item.repo?.provider) &&
+      (!selectedItem.repoPath || selectedItem.repoPath === item.repo?.repo_path) &&
+      (!selectedItem.platformHost || selectedItem.platformHost === item.platform_host)
+    );
   }
-
 </script>
 
 {#snippet authorFilterMenu()}
@@ -497,9 +514,11 @@
 <div
   class="activity-feed"
   class:activity-feed--compact={compact}
-  data-selected-item={selectedItem
-    ? `${selectedItem.itemType}:${selectedItem.owner}/${selectedItem.name}/${selectedItem.number}`
-    : undefined}
+  data-selected-item={
+    selectedItem
+      ? `${selectedItem.itemType}:${selectedItem.owner}/${selectedItem.name}/${selectedItem.number}`
+      : undefined
+  }
 >
   <div class="controls-bar">
     <div class="filter-group" aria-label="Item types">
@@ -544,10 +563,7 @@
         type="button"
         aria-label={collapseAllLabel}
         title={collapseAllLabel}
-        onclick={() =>
-          collapseThreads
-            ? activity.expandAllThreads()
-            : activity.collapseAllThreads()}
+        onclick={() => (collapseThreads ? activity.expandAllThreads() : activity.collapseAllThreads())}
       >
         {#if collapseThreads}
           <ChevronsUpDownIcon size="14" strokeWidth="2" aria-hidden="true" />
@@ -609,13 +625,15 @@
     />
   {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
     <ScrollBox label="Activity feed">
-    <div class="table-container">
-      <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
-        <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
-        <span class="settings-link-separator" aria-hidden="true">&middot;</span>
-        <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
-      </EmptyState>
-    </div>
+      <div class="table-container">
+        <EmptyState title="{NO_CODE_HOST_REPOS_TITLE}." description={START_WORKSPACE_GUIDANCE}>
+          <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>
+            Add one in Settings
+          </button>
+          <span class="settings-link-separator" aria-hidden="true">&middot;</span>
+          <button class="settings-link" onclick={() => navigate("/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
+        </EmptyState>
+      </div>
     </ScrollBox>
   {:else if viewEmpty && activity.isActivityLoading()}
     <div class="loading-placeholder">
@@ -639,257 +657,280 @@
       emptyText={filterMenu.emptyText}
     >
       {#if activity.canLoadOlderItems()}
-        <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
+        <ListEndItem
+          rows={activity.getOlderItems()}
+          more={activity.canLoadOlderItems()}
+          idle={!activity.isActivityLoading()}
+          label="older items"
+          onmore={activity.loadOlderItems}
+        />
       {/if}
     </ActivityThreaded>
   {:else}
     <ScrollBox label="Activity feed" bind:viewport={flatViewport}>
-    <div class="table-container">
-      {#if compact}
-        <div class="activity-compact-list">
-          {#each flatRows as row (row.id)}
-            {#if isCollapsedActivityRow(row)}
-              <button
-                class="activity-compact-row collapsed-row"
-                data-activity-key={row.id}
-                class:selected={isSelectedActivityItem(row.representative)}
-                onclick={() => handleFlatRowClick(row.id, row.representative)}
-                type="button"
-              >
-                <span class="compact-row-top">
-                  {#if isDefaultBranchActivity(row.representative)}
-                    <Chip size="xs" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
-                    <span class="branch-name">{branchName(row.representative)}</span>
-                  {:else}
-                    <ItemKindChip kind={row.representative.item_type} />
-                    <span class="item-number">#{row.representative.item_number}</span>
-                    {#if row.representative.workspace}
-                      <WorkspaceIndicator
-                        status={row.representative.workspace.status}
-                        size={12}
-                      />
-                    {/if}
-                  {/if}
-                  <span class="compact-status">
-                    <AgentStatusIndicator state={row.representative.workspace?.agent_state} />
-                    <span class="compact-time">{relativeTime(row.latest)}</span>
-                  </span>
-                </span>
-                <span class="compact-title">
-                  {#if isDefaultBranchActivity(row.representative)}
-                    {row.count} commits on {branchName(row.representative)}
-                  {:else}
-                    {row.representative.item_title}
-                  {/if}
-                </span>
-                <span class="compact-meta">
-                  <span>{repoLabel(row.representative)}<RepoPrivateIcon isPrivate={row.representative.repo.private} /></span>
-                  <Chip
-                    size="xs"
-                    uppercase={false}
-                    tone="workspace" class="evt-label evt-commit"
-                  >{row.count} commits</Chip>
-                  <span>{row.author}</span>
-                </span>
-              </button>
-            {:else}
-              {@const unread = isUnreadNotification(row)}
-              <div class="compact-row-slot">
+      <div class="table-container">
+        {#if compact}
+          <div class="activity-compact-list">
+            {#each flatRows as row (row.id)}
+              {#if isCollapsedActivityRow(row)}
                 <button
-                  class="activity-compact-row"
+                  class="activity-compact-row collapsed-row"
                   data-activity-key={row.id}
-                  class:selected={isSelectedActivityItem(row)}
-                  class:has-seen-action={unread}
-                  onclick={() => handleFlatRowClick(row.id, row)}
+                  class:selected={isSelectedActivityItem(row.representative)}
+                  onclick={() => handleFlatRowClick(row.id, row.representative)}
                   type="button"
                 >
                   <span class="compact-row-top">
-                    {#if isDefaultBranchActivity(row)}
+                    {#if isDefaultBranchActivity(row.representative)}
                       <Chip size="xs" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
-                      <span class="branch-name">{branchName(row)}</span>
+                      <span class="branch-name">{branchName(row.representative)}</span>
                     {:else}
-                      <ItemKindChip kind={row.item_type} />
-                      <span class="item-number">#{row.item_number}</span>
-                      {#if row.workspace}
-                        <WorkspaceIndicator status={row.workspace.status} size={12} />
-                      {/if}
-                      {#if hasStateChip(row)}
-                        <ItemStateChip state={row.item_state} />
+                      <ItemKindChip kind={row.representative.item_type} />
+                      <span class="item-number">#{row.representative.item_number}</span>
+                      {#if row.representative.workspace}
+                        <WorkspaceIndicator status={row.representative.workspace.status} size={12} />
                       {/if}
                     {/if}
                     <span class="compact-status">
-                      <AgentStatusIndicator state={row.workspace?.agent_state} />
-                      <span class="compact-time">{relativeTime(row.created_at)}</span>
+                      <AgentStatusIndicator state={row.representative.workspace?.agent_state} />
+                      <span class="compact-time">{relativeTime(row.latest)}</span>
                     </span>
                   </span>
                   <span class="compact-title">
-                    {isDefaultBranchActivity(row) ? branchActivityTitle(row) : row.item_title}
+                    {#if isDefaultBranchActivity(row.representative)}
+                      {row.count} commits on {branchName(row.representative)}
+                    {:else}
+                      {row.representative.item_title}
+                    {/if}
                   </span>
                   <span class="compact-meta">
-                    <span>{repoLabel(row)}<RepoPrivateIcon isPrivate={row.repo.private} /></span>
-                    {#if isDefaultBranchActivity(row) && branchActivityDetail(row)}
-                      <span class="sha">{branchActivityDetail(row)}</span>
+                    <span>
+                      {repoLabel(row.representative)}<RepoPrivateIcon isPrivate={row.representative.repo.private} />
+                    </span>
+                    <Chip size="xs" uppercase={false} tone="workspace" class="evt-label evt-commit">
+                      {row.count} commits
+                    </Chip>
+                    <span>{row.author}</span>
+                  </span>
+                </button>
+              {:else}
+                {@const unread = isUnreadNotification(row)}
+                <div class="compact-row-slot">
+                  <button
+                    class="activity-compact-row"
+                    data-activity-key={row.id}
+                    class:selected={isSelectedActivityItem(row)}
+                    class:has-seen-action={unread}
+                    onclick={() => handleFlatRowClick(row.id, row)}
+                    type="button"
+                  >
+                    <span class="compact-row-top">
+                      {#if isDefaultBranchActivity(row)}
+                        <Chip size="xs" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
+                        <span class="branch-name">{branchName(row)}</span>
+                      {:else}
+                        <ItemKindChip kind={row.item_type} />
+                        <span class="item-number">#{row.item_number}</span>
+                        {#if row.workspace}
+                          <WorkspaceIndicator status={row.workspace.status} size={12} />
+                        {/if}
+                        {#if hasStateChip(row)}
+                          <ItemStateChip state={row.item_state} />
+                        {/if}
+                      {/if}
+                      <span class="compact-status">
+                        <AgentStatusIndicator state={row.workspace?.agent_state} />
+                        <span class="compact-time">{relativeTime(row.created_at)}</span>
+                      </span>
+                    </span>
+                    <span class="compact-title">
+                      {isDefaultBranchActivity(row) ? branchActivityTitle(row) : row.item_title}
+                    </span>
+                    <span class="compact-meta">
+                      <span>{repoLabel(row)}<RepoPrivateIcon isPrivate={row.repo.private} /></span>
+                      {#if isDefaultBranchActivity(row) && branchActivityDetail(row)}
+                        <span class="sha">{branchActivityDetail(row)}</span>
+                      {/if}
+                      <Chip
+                        size="xs"
+                        uppercase={false}
+                        tone={eventChipTone(row.activity_type)}
+                        class={eventChipClass(row.activity_type)}
+                      >
+                        {eventLabel(row)}
+                      </Chip>
+                      <span>{activityAuthor(row)}</span>
+                    </span>
+                  </button>
+                  {#if unread}
+                    <button
+                      class="link-btn mark-seen-btn compact-mark-seen"
+                      type="button"
+                      aria-label="Mark notification seen"
+                      title="Mark seen"
+                      onclick={(e) => handleMarkSeen(e, row)}
+                    >
+                      <CheckIcon size="14" strokeWidth="2" aria-hidden="true" />
+                    </button>
+                  {/if}
+                </div>
+              {/if}
+            {/each}
+          </div>
+        {:else}
+          <div
+            class="activity-table"
+            style:grid-template-columns={itemTableColumns({ leading: ["18px", "fit-content(140px)"] })}
+            aria-label="Activity events"
+          >
+            <ItemTableHeaders
+              class="activity-column-headers"
+              leading={[
+                { label: "", class: "cell--caret-spacer" },
+                { label: "Type", class: "cell--type" },
+              ]}
+            />
+            {#each flatRows as row (row.id)}
+              {@const rep = isCollapsedActivityRow(row) ? row.representative : row}
+              {@const repo = {
+                label: repoLabel(rep),
+                colorKey: repoColorKey(activityRepoIdentity(rep)),
+                isPrivate: rep.repo.private,
+              }}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="activity-row"
+                class:collapsed-row={isCollapsedActivityRow(row)}
+                onclick={() => handleFlatRowClick(row.id, rep)}
+              >
+                <span class="cell cell--caret-spacer"></span>
+                {#if isCollapsedActivityRow(row)}
+                  <span class="cell cell--type">
+                    {#if isDefaultBranchActivity(rep)}
+                      <Chip size="sm" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
+                    {:else}
+                      <ItemKindChip kind={rep.item_type} />
+                    {/if}
+                    <Chip size="sm" uppercase={false} tone="workspace" class="evt-label evt-commit">
+                      {row.count} commits
+                    </Chip>
+                  </span>
+                  {#if isDefaultBranchActivity(rep)}
+                    <ItemTableCells
+                      {repo}
+                      author={row.author}
+                      reference={branchName(rep)}
+                      title={`${row.count} commits`}
+                      time={`${relativeTime(row.earliest)} – ${relativeTime(row.latest)}`}
+                      linkUrl={activityLink(rep)}
+                      linkLabel="Open activity in provider"
+                      linkTitle="Open activity"
+                    />
+                  {:else}
+                    <ItemTableCells
+                      {repo}
+                      author={row.author}
+                      reference={`#${rep.item_number}`}
+                      workspaceStatus={rep.workspace ? rep.workspace.status : undefined}
+                      title={rep.item_title}
+                      agentState={rep.workspace?.agent_state}
+                      time={`${relativeTime(row.earliest)} – ${relativeTime(row.latest)}`}
+                      linkUrl={activityLink(rep)}
+                      linkLabel="Open activity in provider"
+                      linkTitle="Open activity"
+                    />
+                  {/if}
+                {:else}
+                  <span class="cell cell--type">
+                    {#if isDefaultBranchActivity(row)}
+                      <Chip size="sm" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
+                    {:else}
+                      <ItemKindChip kind={row.item_type} />
                     {/if}
                     <Chip
-                      size="xs"
+                      size="sm"
                       uppercase={false}
                       tone={eventChipTone(row.activity_type)}
                       class={eventChipClass(row.activity_type)}
-                    >{eventLabel(row)}</Chip>
-                    <span>{activityAuthor(row)}</span>
+                    >
+                      {eventLabel(row)}
+                    </Chip>
                   </span>
-                </button>
-                {#if unread}
-                  <button
-                    class="link-btn mark-seen-btn compact-mark-seen"
-                    type="button"
-                    aria-label="Mark notification seen"
-                    title="Mark seen"
-                    onclick={(e) => handleMarkSeen(e, row)}
-                  >
-                    <CheckIcon size="14" strokeWidth="2" aria-hidden="true" />
-                  </button>
+                  {#if isDefaultBranchActivity(row)}
+                    <ItemTableCells
+                      {repo}
+                      author={activityAuthor(row)}
+                      reference={branchName(row)}
+                      beforeTitle={branchActivityDetail(row) ? branchSha : undefined}
+                      title={branchActivityTitle(row)}
+                      time={relativeTime(row.created_at)}
+                      linkUrl={activityLink(row)}
+                      linkLabel="Open activity in provider"
+                      linkTitle="Open activity"
+                      actions={isUnreadNotification(row) ? markSeen : undefined}
+                    />
+                  {:else}
+                    <ItemTableCells
+                      {repo}
+                      author={activityAuthor(row)}
+                      state={hasStateChip(row) ? row.item_state : undefined}
+                      reference={`#${row.item_number}`}
+                      workspaceStatus={row.workspace ? row.workspace.status : undefined}
+                      title={row.item_title}
+                      agentState={row.workspace?.agent_state}
+                      time={relativeTime(row.created_at)}
+                      linkUrl={activityLink(row)}
+                      linkLabel="Open activity in provider"
+                      linkTitle="Open activity"
+                      actions={isUnreadNotification(row) ? markSeen : undefined}
+                    />
+                  {/if}
+                  {#snippet branchSha()}
+                    <span class="sha">{branchActivityDetail(rep)}</span>
+                  {/snippet}
+                  {#snippet markSeen()}
+                    <button
+                      class="link-btn mark-seen-btn"
+                      type="button"
+                      aria-label="Mark notification seen"
+                      title="Mark seen"
+                      onclick={(e) => handleMarkSeen(e, rep)}
+                    >
+                      <CheckIcon size="14" strokeWidth="2" aria-hidden="true" />
+                    </button>
+                  {/snippet}
                 {/if}
               </div>
-            {/if}
-          {/each}
-        </div>
-      {:else}
-        <div
-          class="activity-table"
-          style:grid-template-columns={itemTableColumns({ leading: ["18px", "fit-content(140px)"] })}
-          aria-label="Activity events"
-        >
-          <ItemTableHeaders
-            class="activity-column-headers"
-            leading={[{ label: "", class: "cell--caret-spacer" }, { label: "Type", class: "cell--type" }]}
-          />
-          {#each flatRows as row (row.id)}
-            {@const rep = isCollapsedActivityRow(row) ? row.representative : row}
-            {@const repo = {
-              label: repoLabel(rep),
-              colorKey: repoColorKey(activityRepoIdentity(rep)),
-              isPrivate: rep.repo.private,
-            }}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="activity-row"
-              class:collapsed-row={isCollapsedActivityRow(row)}
-              onclick={() => handleFlatRowClick(row.id, rep)}
-            >
-              <span class="cell cell--caret-spacer"></span>
-              {#if isCollapsedActivityRow(row)}
-                <span class="cell cell--type">
-                  {#if isDefaultBranchActivity(rep)}
-                    <Chip size="sm" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
-                  {:else}
-                    <ItemKindChip kind={rep.item_type} />
-                  {/if}
-                  <Chip
-                    size="sm"
-                    uppercase={false}
-                    tone="workspace" class="evt-label evt-commit"
-                  >{row.count} commits</Chip>
-                </span>
-                {#if isDefaultBranchActivity(rep)}
-                  <ItemTableCells
-                    {repo}
-                    author={row.author}
-                    reference={branchName(rep)}
-                    title={`${row.count} commits`}
-                    time={`${relativeTime(row.earliest)} – ${relativeTime(row.latest)}`}
-                    linkUrl={activityLink(rep)}
-                    linkLabel="Open activity in provider"
-                    linkTitle="Open activity"
-                  />
-                {:else}
-                  <ItemTableCells
-                    {repo}
-                    author={row.author}
-                    reference={`#${rep.item_number}`}
-                    workspaceStatus={rep.workspace ? rep.workspace.status : undefined}
-                    title={rep.item_title}
-                    agentState={rep.workspace?.agent_state}
-                    time={`${relativeTime(row.earliest)} – ${relativeTime(row.latest)}`}
-                    linkUrl={activityLink(rep)}
-                    linkLabel="Open activity in provider"
-                    linkTitle="Open activity"
-                  />
-                {/if}
-              {:else}
-                <span class="cell cell--type">
-                  {#if isDefaultBranchActivity(row)}
-                    <Chip size="sm" tone="muted" uppercase={false} class="branch-chip">Branch</Chip>
-                  {:else}
-                    <ItemKindChip kind={row.item_type} />
-                  {/if}
-                  <Chip
-                    size="sm"
-                    uppercase={false}
-                    tone={eventChipTone(row.activity_type)}
-                    class={eventChipClass(row.activity_type)}
-                  >{eventLabel(row)}</Chip>
-                </span>
-                {#if isDefaultBranchActivity(row)}
-                  <ItemTableCells
-                    {repo}
-                    author={activityAuthor(row)}
-                    reference={branchName(row)}
-                    beforeTitle={branchActivityDetail(row) ? branchSha : undefined}
-                    title={branchActivityTitle(row)}
-                    time={relativeTime(row.created_at)}
-                    linkUrl={activityLink(row)}
-                    linkLabel="Open activity in provider"
-                    linkTitle="Open activity"
-                    actions={isUnreadNotification(row) ? markSeen : undefined}
-                  />
-                {:else}
-                  <ItemTableCells
-                    {repo}
-                    author={activityAuthor(row)}
-                    state={hasStateChip(row) ? row.item_state : undefined}
-                    reference={`#${row.item_number}`}
-                    workspaceStatus={row.workspace ? row.workspace.status : undefined}
-                    title={row.item_title}
-                    agentState={row.workspace?.agent_state}
-                    time={relativeTime(row.created_at)}
-                    linkUrl={activityLink(row)}
-                    linkLabel="Open activity in provider"
-                    linkTitle="Open activity"
-                    actions={isUnreadNotification(row) ? markSeen : undefined}
-                  />
-                {/if}
-                {#snippet branchSha()}
-                  <span class="sha">{branchActivityDetail(rep)}</span>
-                {/snippet}
-                {#snippet markSeen()}
-                  <button
-                    class="link-btn mark-seen-btn"
-                    type="button"
-                    aria-label="Mark notification seen"
-                    title="Mark seen"
-                    onclick={(e) => handleMarkSeen(e, rep)}
-                  >
-                    <CheckIcon size="14" strokeWidth="2" aria-hidden="true" />
-                  </button>
-                {/snippet}
-              {/if}
-            </div>
-          {/each}
-        </div>
-      {/if}
+            {/each}
+          </div>
+        {/if}
 
-      {#if flatRows.length === 0}
-        <EmptyState align="top" {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : filterMenu.emptyText}>
-          {#if activity.canLoadMoreActivity()}
-            <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />
-          {/if}
-        </EmptyState>
-      {:else if activity.canLoadMoreActivity()}
-        <ListEndItem rows={activity.getMoreActivity()} more={activity.canLoadMoreActivity()} idle={!activity.isActivityLoading()} label="events" onmore={activity.loadMoreActivity} />
-      {/if}
-    </div>
+        {#if flatRows.length === 0}
+          <EmptyState
+            align="top"
+            {...activity.canLoadMoreActivity() ? { title: "No matches in loaded activity" } : filterMenu.emptyText}
+          >
+            {#if activity.canLoadMoreActivity()}
+              <ListEndItem
+                rows={activity.getMoreActivity()}
+                more={activity.canLoadMoreActivity()}
+                idle={!activity.isActivityLoading()}
+                label="events"
+                onmore={activity.loadMoreActivity}
+              />
+            {/if}
+          </EmptyState>
+        {:else if activity.canLoadMoreActivity()}
+          <ListEndItem
+            rows={activity.getMoreActivity()}
+            more={activity.canLoadMoreActivity()}
+            idle={!activity.isActivityLoading()}
+            label="events"
+            onmore={activity.loadMoreActivity}
+          />
+        {/if}
+      </div>
     </ScrollBox>
   {/if}
 
@@ -904,7 +945,6 @@
       Showing the most recently active pull requests and issues. Item totals cover loaded items only.
     </div>
   {/if}
-
 </div>
 
 <style>
@@ -1214,7 +1254,9 @@
     padding: 2px;
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .link-btn:hover {
@@ -1236,11 +1278,21 @@
     color: var(--text-secondary);
   }
 
-  :global(.evt-label.evt-comment) { color: var(--accent-amber); }
-  :global(.evt-label.evt-review) { color: var(--accent-green); }
-  :global(.evt-label.evt-commit) { color: var(--accent-teal); }
-  :global(.evt-label.evt-force-push) { color: var(--accent-red); }
-  :global(.evt-label.evt-notification) { color: var(--accent-blue); }
+  :global(.evt-label.evt-comment) {
+    color: var(--accent-amber);
+  }
+  :global(.evt-label.evt-review) {
+    color: var(--accent-green);
+  }
+  :global(.evt-label.evt-commit) {
+    color: var(--accent-teal);
+  }
+  :global(.evt-label.evt-force-push) {
+    color: var(--accent-red);
+  }
+  :global(.evt-label.evt-notification) {
+    color: var(--accent-blue);
+  }
 
   .sha {
     color: var(--text-muted);
@@ -1258,7 +1310,6 @@
   :global(.branch-chip) {
     flex-shrink: 0;
   }
-
 
   .settings-link {
     color: var(--accent-blue);
@@ -1317,5 +1368,4 @@
     text-align: center;
     flex-shrink: 0;
   }
-
 </style>

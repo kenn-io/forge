@@ -1,6 +1,10 @@
 <script lang="ts">
   import { getNavigate } from "../../context.js";
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
+  import {
+    NO_CODE_HOST_REPOS_TITLE,
+    OPEN_WORKSPACES_LABEL,
+    START_WORKSPACE_GUIDANCE,
+  } from "../../utils/workspace-guidance.js";
 
   const {
     workspacesPath = "/workspaces",
@@ -10,13 +14,17 @@
   const navigate = getNavigate();
 </script>
 
-<p class="state-message"><span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
+<p class="state-message">
+  <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
   <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
   {#if showSettingsLink}
-    <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>Add one in Settings</button>
+    <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>
+      Add one in Settings
+    </button>
     &middot;
   {/if}
-  <button class="settings-link" onclick={() => navigate(workspacesPath)}>{OPEN_WORKSPACES_LABEL}</button></p>
+  <button class="settings-link" onclick={() => navigate(workspacesPath)}>{OPEN_WORKSPACES_LABEL}</button>
+</p>
 
 <style>
   .state-message {

@@ -23,7 +23,10 @@
   } from "./repoBrowserViewState.js";
   import PierreFileContents from "./PierreFileContents.svelte";
   import { apiBaseURL } from "../../api/runtime.js";
-  import { getGetRepoBrowserAssetOnHostUrl, getGetRepoBrowserAssetUrl } from "../../api/generated/repositories/repositories.js";
+  import {
+    getGetRepoBrowserAssetOnHostUrl,
+    getGetRepoBrowserAssetUrl,
+  } from "../../api/generated/repositories/repositories.js";
   import { buildImageIndex, isAssetRef, type FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
@@ -103,7 +106,9 @@
   const selectedFile = $derived(findSelectedFile(store.getFileEntries(), selectedPath));
   const selectedIsMarkdown = $derived(isRepoBrowserMarkdownPath(selectedPath));
   const viewMode = $derived(store.getViewMode());
-  const canPreview = $derived(selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large);
+  const canPreview = $derived(
+    selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large,
+  );
   const shownFiles = $derived.by(() => {
     const query = foldText(pathFilter.trim());
     const files = store.getVisibleFileEntries();
@@ -123,9 +128,7 @@
     const query = foldText(refPickerQuery.trim());
     const refs = refPickerType === "branch" ? branchRefs : tagRefs;
     if (!query) return refs;
-    return refs.filter((ref) =>
-      [ref.type, ref.name, ref.sha].some((part) => foldText(part).includes(query)),
-    );
+    return refs.filter((ref) => [ref.type, ref.name, ref.sha].some((part) => foldText(part).includes(query)));
   });
   const refPickerOptions = $derived<TypeaheadOption[]>(
     refPickerFilteredRefs.slice(0, refPickerRenderLimit).map((ref) => ({
@@ -160,18 +163,19 @@
 
     updateSplitMeasurements();
 
-    const execution = typeof ResizeObserver === "undefined"
-      ? undefined
-      : untrack(() =>
-          runtime.runCommand(
-            Effect.scoped(
-              observeResizes([contentTarget, sidebarTarget], updateSplitMeasurements).pipe(
-                Effect.andThen(Effect.never),
+    const execution =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : untrack(() =>
+            runtime.runCommand(
+              Effect.scoped(
+                observeResizes([contentTarget, sidebarTarget], updateSplitMeasurements).pipe(
+                  Effect.andThen(Effect.never),
+                ),
               ),
+              { operation: "observe repository browser split", safeContext: {}, onFailure: () => {} },
             ),
-            { operation: "observe repository browser split", safeContext: {}, onFailure: () => {} },
-          ),
-        );
+          );
 
     window.addEventListener("resize", updateSplitMeasurements);
     return () => {
@@ -234,22 +238,24 @@
     const requestedLoadKey = routeKey(value);
     store.setViewMode(routeViewMode(value));
     const requestedRef = routeRef(value);
-    const program = mounted.loadRepo(repoRef(value), {
-      ...(requestedRef ? { ref: requestedRef } : {}),
-      path: value.path ?? null,
-    }).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          repoLoadKey = requestedLoadKey;
-          repoLoadAliasKey = routeKeyWithSelectedRef(value);
-          if (!value.path) {
-            const selectedPath = store.getSelectedPath();
-            if (selectedPath) pushRoute({ path: selectedPath }, { replace: true });
-          }
-          selectedPathRevealKey += 1;
-        }),
-      ),
-    );
+    const program = mounted
+      .loadRepo(repoRef(value), {
+        ...(requestedRef ? { ref: requestedRef } : {}),
+        path: value.path ?? null,
+      })
+      .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            repoLoadKey = requestedLoadKey;
+            repoLoadAliasKey = routeKeyWithSelectedRef(value);
+            if (!value.path) {
+              const selectedPath = store.getSelectedPath();
+              if (selectedPath) pushRoute({ path: selectedPath }, { replace: true });
+            }
+            selectedPathRevealKey += 1;
+          }),
+        ),
+      );
     runtime.runCommand(program, {
       operation: "load repository browser route",
       safeContext: {
@@ -292,18 +298,17 @@
     const ref = store.getSelectedRef();
     return routeKey({
       ...value,
-      ...(ref ? {
-        refType: ref.type,
-        refName: ref.name,
-        refSHA: ref.sha,
-      } : {}),
+      ...(ref
+        ? {
+            refType: ref.type,
+            refName: ref.name,
+            refSHA: ref.sha,
+          }
+        : {}),
     });
   }
 
-  function pushRoute(
-    update: RepoBrowserRouteUpdate = {},
-    options?: { replace?: boolean },
-  ): void {
+  function pushRoute(update: RepoBrowserRouteUpdate = {}, options?: { replace?: boolean }): void {
     const ref = store.getSelectedRef();
     const path = update.path ?? store.getSelectedPath() ?? undefined;
     const mode = update.mode ?? store.getViewMode();
@@ -314,11 +319,13 @@
         owner: route.owner,
         name: route.name,
         repoPath: route.repoPath,
-        ...(ref ? {
-          refType: ref.type,
-          refName: ref.name,
-          refSHA: ref.sha,
-        } : {}),
+        ...(ref
+          ? {
+              refType: ref.type,
+              refName: ref.name,
+              refSHA: ref.sha,
+            }
+          : {}),
         ...(path ? { path } : {}),
         viewMode: mode,
         ...(update.anchor ? { anchor: update.anchor } : {}),
@@ -578,7 +585,11 @@
       const lowerPath = file.path.toLowerCase();
       byPath.set(lowerPath, file.path);
       byPath.set(lowerPath.replace(/\.(md|mdx)$/i, ""), file.path);
-      const base = lowerPath.split("/").at(-1)?.replace(/\.(md|mdx)$/i, "") ?? lowerPath;
+      const base =
+        lowerPath
+          .split("/")
+          .at(-1)
+          ?.replace(/\.(md|mdx)$/i, "") ?? lowerPath;
       byBasename.set(base, [...(byBasename.get(base) ?? []), file.path]);
     }
     const images = files.map((file) => file.path).filter((path) => !path.includes("\0") && isAssetRef(path));
@@ -593,11 +604,13 @@
       buildDocURL: (_folderID: string, relPath: string, anchor?: string) =>
         buildRepoBrowserRoute({
           ...repoRef(route),
-          ...(selectedRef ? {
-            refType: selectedRef.type,
-            refName: selectedRef.name,
-            refSHA: selectedRef.sha,
-          } : {}),
+          ...(selectedRef
+            ? {
+                refType: selectedRef.type,
+                refName: selectedRef.name,
+                refSHA: selectedRef.sha,
+              }
+            : {}),
           path: relPath,
           viewMode: "preview",
           ...(anchor ? { anchor } : {}),
@@ -689,9 +702,7 @@
     onchange={(id) => setRefPickerType(id === "tag" ? "tag" : "branch")}
   />
   {#if refPickerTruncated}
-    <div class="repo-browser__ref-more">
-      Showing first {refPickerOptions.length} of {refPickerFilteredRefs.length}
-    </div>
+    <div class="repo-browser__ref-more">Showing first {refPickerOptions.length} of {refPickerFilteredRefs.length}</div>
   {/if}
 {/snippet}
 
@@ -710,7 +721,9 @@
           fallbackLabel="No ref"
           placeholder="Search repository refs"
           triggerPrefix="Select repository ref:"
-          emptyLabel={refsLoadError ? "Refs unavailable" : `No ${refPickerType === "branch" ? "branches" : "tags"} match`}
+          emptyLabel={
+            refsLoadError ? "Refs unavailable" : `No ${refPickerType === "branch" ? "branches" : "tags"} match`
+          }
           loading={refPickerSelectionInFlight || store.isRefsLoading()}
           loadingLabel="Loading repository ref…"
           error={visibleRefPickerError}
@@ -739,13 +752,7 @@
       style:width={`${Math.round(filesWidth)}px`}
     >
       <div class="repo-browser__filter">
-        <SearchInput
-          bind:value={pathFilter}
-          size="sm"
-          block
-          placeholder="Filter files"
-          ariaLabel="Filter files"
-        />
+        <SearchInput bind:value={pathFilter} size="sm" block placeholder="Filter files" ariaLabel="Filter files" />
       </div>
       <div class="repo-browser__categories" aria-label="File category filters">
         {#each visibleCategoryOptions as option (option.value)}
@@ -764,7 +771,7 @@
         <PierreFileTree
           files={null}
           entries={treeEntries}
-          selectedPath={selectedPath}
+          {selectedPath}
           {selectedPathRevealKey}
           virtualized
           decorationKey={lastChanged}
@@ -805,13 +812,17 @@
                 type="button"
                 class:repo-browser__segment--active={viewMode === "source"}
                 onclick={() => setViewMode("source")}
-              >Source</button>
+              >
+                Source
+              </button>
               <button
                 type="button"
                 class:repo-browser__segment--active={viewMode === "preview"}
                 disabled={!canPreview}
                 onclick={() => setViewMode("preview")}
-              >Preview</button>
+              >
+                Preview
+              </button>
             </div>
           {/if}
         </div>
@@ -875,12 +886,14 @@
         {/each}
       </div>
       {#if selectedCommitDetail}
-        <section class="repo-browser__commit-detail" aria-label="Selected commit" {@attach overlayScrollbars({ axis: "both" })}>
+        <section
+          class="repo-browser__commit-detail"
+          aria-label="Selected commit"
+          {@attach overlayScrollbars({ axis: "both" })}
+        >
           <div class="repo-browser__commit-sha">{selectedCommitDetail.sha.slice(0, 12)}</div>
           <h2>{selectedCommitDetail.subject}</h2>
-          <p>
-            {selectedCommitDetail.author_name} · {formatRepoBrowserCommitDate(selectedCommitDetail.authored_at)}
-          </p>
+          <p>{selectedCommitDetail.author_name} · {formatRepoBrowserCommitDate(selectedCommitDetail.authored_at)}</p>
           {#if selectedCommitDetail.body}
             <pre>{selectedCommitDetail.body}</pre>
           {/if}
@@ -1244,7 +1257,6 @@
     .repo-browser__history {
       display: none;
     }
-
   }
 
   @media (max-width: 760px) {

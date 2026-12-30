@@ -24,13 +24,7 @@
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
   import { createDebouncedSearch, writeSearchFilter } from "../../stores/search-filter.js";
   import { issueListFilterMenu } from "../shared/list-filter-menus.js";
-  import {
-    FilterDropdown,
-    ScrollBox,
-    showListTop,
-    SidebarToggle,
-    StatusDot,
-  } from "@kenn-io/kit-ui";
+  import { FilterDropdown, ScrollBox, showListTop, SidebarToggle, StatusDot } from "@kenn-io/kit-ui";
   import type { Issue } from "../../api/types.js";
   import { createRepoLabelFormatter } from "../../utils/repo-label.js";
   import {
@@ -42,10 +36,7 @@
     revealWhenNear,
     targetBudgetForScroll,
   } from "../../utils/render-budget.js";
-  import {
-    buildIssueRoute,
-    type IssueRouteRef,
-  } from "../../routes.js";
+  import { buildIssueRoute, type IssueRouteRef } from "../../routes.js";
 
   const { issues, sync, grouping, collapsedRepos, settings } = getStores();
   const runtime = getAppRuntime();
@@ -63,7 +54,12 @@
   const COMPACT_FILTER_MAX_WIDTH = 441;
 
   let searchInput = $state(issues.getIssueSearchQuery() ?? "");
-  const searchDebounce = createDebouncedSearch(runtime, "debounce issue sidebar search", applySearch, issues.setIssueSearchQuery);
+  const searchDebounce = createDebouncedSearch(
+    runtime,
+    "debounce issue sidebar search",
+    applySearch,
+    issues.setIssueSearchQuery,
+  );
   const listError = $derived(issues.getIssuesError());
   const effectiveSearch = $derived(issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery() ?? "");
   const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
@@ -83,10 +79,13 @@
 
   $effect(() => {
     searchInput = untrack(() => issues.getIssueSearchQuery() ?? "");
-    const execution = untrack(() => runtime.runCommand(
-      pollWhileVisible(Effect.sync(issues.loadIssues), "15 seconds", { immediate: true }),
-      { operation: "poll issue sidebar", safeContext: {}, onFailure: () => {} },
-    ));
+    const execution = untrack(() =>
+      runtime.runCommand(pollWhileVisible(Effect.sync(issues.loadIssues), "15 seconds", { immediate: true }), {
+        operation: "poll issue sidebar",
+        safeContext: {},
+        onFailure: () => {},
+      }),
+    );
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(issues.loadIssues);
 
     return () => {
@@ -113,15 +112,15 @@
     JSON.stringify([issues.getIssueFilterState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(issueLabelChoices());
-  const filterMenu = $derived(issueListFilterMenu({
-    issues,
-    grouping,
-    labelMenu: labelFilterMenu,
-    reload: () => issues.loadIssues(),
-  }));
-  const useCompactFilters = $derived(
-    sidebarWidth <= COMPACT_FILTER_MAX_WIDTH,
+  const filterMenu = $derived(
+    issueListFilterMenu({
+      issues,
+      grouping,
+      labelMenu: labelFilterMenu,
+      reload: () => issues.loadIssues(),
+    }),
   );
+  const useCompactFilters = $derived(sidebarWidth <= COMPACT_FILTER_MAX_WIDTH);
   // Only animate compact/expanded swaps after the mode changes on resize;
   // playing the collapse-in transform on initial mount shifts the compact
   // trigger and its anchored dropdown for the first 120ms.
@@ -146,42 +145,39 @@
   }
 
   function handleSelect(ref: IssueRouteRef): void {
-    issues.selectIssue(
-      ref.owner,
-      ref.name,
-      ref.number,
-      ref.provider,
-      ref.platformHost,
-      ref.repoPath,
-    );
+    issues.selectIssue(ref.owner, ref.name, ref.number, ref.provider, ref.platformHost, ref.repoPath);
     navigate(buildIssueRoute(ref));
   }
 
   function isSelected(ref: IssueRouteRef): boolean {
     const sel = issues.getSelectedIssue();
-    return sel !== null
-      && sel.owner === ref.owner
-      && sel.name === ref.name
-      && sel.number === ref.number
-      && sel.provider === ref.provider
-      && sel.platformHost === ref.platformHost;
+    return (
+      sel !== null &&
+      sel.owner === ref.owner &&
+      sel.name === ref.name &&
+      sel.number === ref.number &&
+      sel.provider === ref.provider &&
+      sel.platformHost === ref.platformHost
+    );
   }
 
   // Mount rows progressively so large result sets do not block the main
   // thread on every filter change. The budget resets when the query changes.
-  const renderViewKey = $derived(JSON.stringify([
-    getGlobalRepo(),
-    issues.getIssueFilterState(),
-    effectiveSearch,
-    issues.getIssueFilterStarred(),
-    issues.getWorkspace(),
-    issues.getInvolvesMe(),
-    issues.getUnassigned(),
-    issues.getReferencedByPR(),
-    issues.getHideBots(),
-    [...issues.getLabelFilters()],
-    grouping.getGroupByRepo(),
-  ]));
+  const renderViewKey = $derived(
+    JSON.stringify([
+      getGlobalRepo(),
+      issues.getIssueFilterState(),
+      effectiveSearch,
+      issues.getIssueFilterStarred(),
+      issues.getWorkspace(),
+      issues.getInvolvesMe(),
+      issues.getUnassigned(),
+      issues.getReferencedByPR(),
+      issues.getHideBots(),
+      [...issues.getLabelFilters()],
+      grouping.getGroupByRepo(),
+    ]),
+  );
   let listViewport = $state<HTMLDivElement>();
   $effect(() => {
     void renderViewKey;
@@ -195,26 +191,25 @@
   const displayGroups = $derived(
     grouping.getGroupByRepo()
       ? [...issues.issuesByRepo().entries()].map(([repo, items]) => ({
-        repo,
-        items,
-        count: items.length,
-        collapsed: collapsedRepos.isCollapsed("issues", repo),
-      }))
+          repo,
+          items,
+          count: items.length,
+          collapsed: collapsedRepos.isCollapsed("issues", repo),
+        }))
       : null,
   );
 
   const selectedDisplayIndex = $derived.by(() => {
     if (issues.getSelectedIssue() === null) return -1;
-    const ordered = displayGroups === null
-      ? issues.getFilteredIssues()
-      : displayGroups.flatMap((group) => (group.collapsed ? [] : group.items));
+    const ordered =
+      displayGroups === null
+        ? issues.getFilteredIssues()
+        : displayGroups.flatMap((group) => (group.collapsed ? [] : group.items));
     return ordered.findIndex((issue) => isSelected(routeRefForIssue(issue)));
   });
 
   const mountBudget = $derived(effectiveRenderBudget(renderBudget, selectedDisplayIndex));
-  const renderedGroups = $derived(
-    displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget),
-  );
+  const renderedGroups = $derived(displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget));
   const renderedFlatIssues = $derived(issues.getFilteredIssues().slice(0, mountBudget));
   const unmountedCount = $derived(
     renderedGroups === null
@@ -329,24 +324,20 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="issue-list" onkeydown={handleSelectionKeys}>
-  <div
-    class="filter-bar"
-    class:filter-bar--compact={useCompactFilters}
-    {@attach trackCompactFilterTransition}
-  >
-    <ListCountChip
-      count={issues.getFilteredIssues().length}
-      capped={issues.isIssueListCapped()}
-      noun="issues"
-    />
+  <div class="filter-bar" class:filter-bar--compact={useCompactFilters} {@attach trackCompactFilterTransition}>
+    <ListCountChip count={issues.getFilteredIssues().length} capped={issues.isIssueListCapped()} noun="issues" />
     <div class="state-toggle">
       {#each filterMenu.state.items as item (item.id)}
-        <button class="state-btn" class:state-btn--active={item.active} onclick={item.onSelect}>{item.shortLabel}</button>
+        <button class="state-btn" class:state-btn--active={item.active} onclick={item.onSelect}>
+          {item.shortLabel}
+        </button>
       {/each}
     </div>
     <div class="group-toggle">
       {#each filterMenu.group.items as item (item.id)}
-        <button class="group-btn" class:group-btn--active={item.active} onclick={item.onSelect}>{item.shortLabel}</button>
+        <button class="group-btn" class:group-btn--active={item.active} onclick={item.onSelect}>
+          {item.shortLabel}
+        </button>
       {/each}
     </div>
     <div class="compact-filter-menu">
@@ -373,12 +364,7 @@
         minWidth="180px"
       />
     </div>
-    <SidebarToggle
-      state="expanded"
-      label="sidebar"
-      onclick={toggleSidebar}
-      class="kit-sidebar-toggle--push"
-    />
+    <SidebarToggle state="expanded" label="sidebar" onclick={toggleSidebar} class="kit-sidebar-toggle--push" />
   </div>
   <div class="search-bar">
     <div class="search-wrap">
@@ -400,11 +386,15 @@
     >
       {#if filterMenu.starred.active}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/>
+          <path
+            d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"
+          />
         </svg>
       {:else}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"/>
+          <path
+            d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"
+          />
         </svg>
       {/if}
     </button>
@@ -434,7 +424,11 @@
     {:else if issues.isIssuesLoading() && issues.getIssues().length === 0}
       <p class="state-message">Loading…</p>
     {:else if issues.getIssuesError() !== null && issues.getIssues().length === 0}
-      <p class="state-message state-message--error">Error: {issues.getIssuesError()}<br /><span class="state-retry"><Button size="sm" onclick={() => issues.loadIssues()}>Retry</Button></span></p>
+      <p class="state-message state-message--error">
+        Error: {issues.getIssuesError()}<br /><span class="state-retry">
+          <Button size="sm" onclick={() => issues.loadIssues()}>Retry</Button>
+        </span>
+      </p>
     {:else if issues.getIssues().length === 0 && sync.getSyncState()?.running}
       <div class="state-message sync-message">
         <StatusDot status="working" label="Syncing issues from GitHub" size={6} animated />
@@ -449,13 +443,15 @@
     {:else}
       {#if renderedGroups !== null}
         {#each renderedGroups.groups as { repo, items: repoIssues, count, collapsed } (repo)}
-          {@const repoLabel = repoIssues[0] ? repoLabelFormatter.format({
-            provider: repoIssues[0].repo.provider,
-            platformHost: repoIssues[0].repo.platform_host,
-            owner: repoIssues[0].repo.owner,
-            name: repoIssues[0].repo.name,
-            repoPath: repoIssues[0].repo.repo_path,
-          }) : repo}
+          {@const repoLabel = repoIssues[0]
+            ? repoLabelFormatter.format({
+                provider: repoIssues[0].repo.provider,
+                platformHost: repoIssues[0].repo.platform_host,
+                owner: repoIssues[0].repo.owner,
+                name: repoIssues[0].repo.name,
+                repoPath: repoIssues[0].repo.repo_path,
+              })
+            : repo}
           <GroupedSidebarSection
             label={repoLabel}
             isPrivate={repoIssues[0]?.repo.private}
@@ -463,24 +459,24 @@
             {collapsed}
             onclick={() => collapsedRepos.toggle("issues", repo)}
           >
-              {#each repoIssues as issue (issue.ID)}
-                {@const issueRef = routeRefForIssue(issue)}
-                <IssueItem
-                  {issue}
-                  repoLabel={repoLabelFormatter.format({
-                    provider: issue.repo.provider,
-                    platformHost: issue.repo.platform_host,
-                    owner: issue.repo.owner,
-                    name: issue.repo.name,
-                    repoPath: issue.repo.repo_path,
-                  })}
-                  showRepo={false}
-                  selected={isSelected(issueRef)}
-                  multiSelected={issueSelection.has(issue)}
-                  onclick={(event) => handleRowClick(event, issue)}
-                  oncontextmenu={(event) => openContextMenu(event, issue)}
-                />
-              {/each}
+            {#each repoIssues as issue (issue.ID)}
+              {@const issueRef = routeRefForIssue(issue)}
+              <IssueItem
+                {issue}
+                repoLabel={repoLabelFormatter.format({
+                  provider: issue.repo.provider,
+                  platformHost: issue.repo.platform_host,
+                  owner: issue.repo.owner,
+                  name: issue.repo.name,
+                  repoPath: issue.repo.repo_path,
+                })}
+                showRepo={false}
+                selected={isSelected(issueRef)}
+                multiSelected={issueSelection.has(issue)}
+                onclick={(event) => handleRowClick(event, issue)}
+                oncontextmenu={(event) => openContextMenu(event, issue)}
+              />
+            {/each}
           </GroupedSidebarSection>
         {/each}
       {:else}
@@ -515,15 +511,19 @@
       {/if}
     {/if}
     {#if !hasUnmountedRows && issues.isIssueListCapped()}
-      <ListEndItem rows={issues.getMoreRows()} more={true} idle={!issues.isIssuesLoading()} label="issues" onmore={issues.loadMoreIssues} />
+      <ListEndItem
+        rows={issues.getMoreRows()}
+        more={true}
+        idle={!issues.isIssuesLoading()}
+        label="issues"
+        onmore={issues.loadMoreIssues}
+      />
     {/if}
   </ScrollBox>
   <div class="sidebar-footer">
-
     <button class="add-repo-link" onclick={() => navigate("/settings?section=settings-repositories")}>
       + Add repository
     </button>
-
   </div>
 </div>
 
@@ -586,7 +586,9 @@
     color: var(--text-muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .star-filter-btn:hover {

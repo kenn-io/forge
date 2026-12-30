@@ -50,7 +50,13 @@
   // would freeze the initial function values.
   setContext(STORES_KEY, {
     detail: {
-      submitComment: (o: string, n: string, num: number, body: string, callbacks: { onSuccess?: () => void; onFailure?: (message: string) => void; onSettled?: () => void }) => {
+      submitComment: (
+        o: string,
+        n: string,
+        num: number,
+        body: string,
+        callbacks: { onSuccess?: () => void; onFailure?: (message: string) => void; onSettled?: () => void },
+      ) => {
         void submitComment(o, n, num, body).then((result) => {
           if (result === false) callbacks.onFailure?.("failed");
           else callbacks.onSuccess?.();
@@ -59,7 +65,13 @@
       },
     },
     issues: {
-      submitIssueComment: (o: string, n: string, num: number, body: string, callbacks: { onSuccess?: () => void; onFailure?: (message: string) => void; onSettled?: () => void }) => {
+      submitIssueComment: (
+        o: string,
+        n: string,
+        num: number,
+        body: string,
+        callbacks: { onSuccess?: () => void; onFailure?: (message: string) => void; onSettled?: () => void },
+      ) => {
         void submitComment(o, n, num, body).then((result) => {
           if (result === false) callbacks.onFailure?.("failed");
           else callbacks.onSuccess?.();
@@ -68,7 +80,6 @@
       },
     },
   });
-
 </script>
 
 {#if kind === "pull"}

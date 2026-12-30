@@ -14,10 +14,7 @@
   import { makeAppRuntime } from "../../app/runtime.js";
   import { setAppRuntime } from "../../app/runtime-context.js";
   import TabbedPanelTree from "../shared/TabbedPanelTree.svelte";
-  import {
-    activateTabbedPanelTab,
-    type TabbedPanelNode,
-  } from "../shared/tabbed-panel-layout.ts";
+  import { activateTabbedPanelTab, type TabbedPanelNode } from "../shared/tabbed-panel-layout.ts";
 
   import {
     createTabbedPanelDemoNode,

@@ -25,7 +25,8 @@
   let { subject, onlinked, onclose, apiClient = runtimeClient }: Props = $props();
 
   const kataDaemons = createKataDaemonsStore({
-    fetchDaemons: async (signal) => (await apiClient.KataService.listKataDaemons(signal ? { signal } : {})).daemons ?? [],
+    fetchDaemons: async (signal) =>
+      (await apiClient.KataService.listKataDaemons(signal ? { signal } : {})).daemons ?? [],
   });
   let selectedDaemonID = $state("");
   let query = $state("");
@@ -38,9 +39,7 @@
   let searchController: AbortController | null = null;
   let searchGeneration = 0;
 
-  const selectedDaemon = $derived(
-    kataDaemons.daemons().find((daemon) => daemon.id === selectedDaemonID) ?? null,
-  );
+  const selectedDaemon = $derived(kataDaemons.daemons().find((daemon) => daemon.id === selectedDaemonID) ?? null);
   const daemonOptions = $derived(
     kataDaemons.daemons().map((daemon) => {
       const reason = daemon.health === "connected" ? "" : daemon.hint || `Health: ${daemon.health}`;
@@ -95,7 +94,11 @@
     searchController = controller;
     searching = true;
     try {
-      const result = await apiClient.KataService.listKataReferences({ daemonId: daemonID }, { q: text, limit: 50 }, { signal: controller.signal });
+      const result = await apiClient.KataService.listKataReferences(
+        { daemonId: daemonID },
+        { q: text, limit: 50 },
+        { signal: controller.signal },
+      );
       if (generation !== searchGeneration || controller.signal.aborted) return;
       references = result.issues;
     } catch (cause) {
@@ -172,12 +175,7 @@
       {#if kataDaemons.loading() || !kataDaemons.loaded()}
         <span class="muted">Loading daemons…</span>
       {:else if daemonOptions.length > 0}
-        <SelectDropdown
-          value={selectedDaemonID}
-          options={daemonOptions}
-          onchange={chooseDaemon}
-          title="Kata daemon"
-        />
+        <SelectDropdown value={selectedDaemonID} options={daemonOptions} onchange={chooseDaemon} title="Kata daemon" />
       {:else if !kataDaemons.error()}
         <span class="muted">No Kata daemons configured.</span>
       {/if}

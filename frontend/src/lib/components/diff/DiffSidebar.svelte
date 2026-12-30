@@ -16,11 +16,7 @@
     onCollapseFileTree?: (() => void) | undefined;
   }
 
-  const {
-    showCommits = true,
-    resetKey = "",
-    onCollapseFileTree,
-  }: Props = $props();
+  const { showCommits = true, resetKey = "", onCollapseFileTree }: Props = $props();
 
   function handleTreeSelection(path: string): void {
     diff.requestScrollToFile(path);
@@ -36,9 +32,7 @@
     if (key === "\0") return;
     fileFilterText = "";
   });
-  const showFileFilter = $derived(
-    (diff.getVisibleFileList()?.files.length ?? 0) >= 10,
-  );
+  const showFileFilter = $derived((diff.getVisibleFileList()?.files.length ?? 0) >= 10);
   const filteredFileList = $derived.by(() => {
     const list = diff.getVisibleFileList();
     if (!list) return null;
@@ -132,8 +126,12 @@
   }
 
   @keyframes pulse {
-    0%, 100% { opacity: 0.4; }
-    50% { opacity: 1; }
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 1;
+    }
   }
-
 </style>

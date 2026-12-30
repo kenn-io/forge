@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { Checkbox, NumberInput, overlayScrollbars, SearchInput, SelectDropdown, type SelectDropdownOption, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    Checkbox,
+    NumberInput,
+    overlayScrollbars,
+    SearchInput,
+    SelectDropdown,
+    type SelectDropdownOption,
+    foldText,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import Modal from "../shared/Modal.svelte";
   import { onDestroy, untrack } from "svelte";
@@ -16,11 +25,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { settingsErrorMessage } from "../../stores/settings-workflow.js";
-  import {
-    queryLocalFonts,
-    supportsLocalFonts,
-    type LocalFontData as FontData,
-  } from "../../browser/local-fonts.js";
+  import { queryLocalFonts, supportsLocalFonts, type LocalFontData as FontData } from "../../browser/local-fonts.js";
   import {
     previewTerminalSettings,
     restoreTerminalSettingsPreview,
@@ -75,36 +80,16 @@
   let rexStatus = $state.raw<RexStatus | null>(null);
   let checkingRex = $state(false);
   let fontFamilyDraft = $state("");
-  let fontSizeDraft = $state<number | null>(
-    DEFAULT_TERMINAL_SETTINGS.font_size,
-  );
-  let scrollbackDraft = $state<number | null>(
-    DEFAULT_TERMINAL_SETTINGS.scrollback,
-  );
-  let lineHeightDraft = $state<number | null>(
-    DEFAULT_TERMINAL_SETTINGS.line_height,
-  );
-  let letterSpacingDraft = $state<number | null>(
-    DEFAULT_TERMINAL_SETTINGS.letter_spacing,
-  );
-  let cursorBlinkDraft = $state(
-    DEFAULT_TERMINAL_SETTINGS.cursor_blink,
-  );
-  let fontLigaturesDraft = $state(
-    DEFAULT_TERMINAL_SETTINGS.font_ligatures,
-  );
-  let hideTmuxStatusDraft = $state(
-    DEFAULT_TERMINAL_SETTINGS.hide_tmux_status,
-  );
-  let graphicsDraft = $state(
-    DEFAULT_TERMINAL_SETTINGS.graphics,
-  );
-  let tmuxMouseDraft = $state(
-    DEFAULT_TERMINAL_SETTINGS.tmux_mouse,
-  );
-  let retainedSessionsDraft = $state<number | null>(
-    DEFAULT_TERMINAL_SETTINGS.retained_sessions,
-  );
+  let fontSizeDraft = $state<number | null>(DEFAULT_TERMINAL_SETTINGS.font_size);
+  let scrollbackDraft = $state<number | null>(DEFAULT_TERMINAL_SETTINGS.scrollback);
+  let lineHeightDraft = $state<number | null>(DEFAULT_TERMINAL_SETTINGS.line_height);
+  let letterSpacingDraft = $state<number | null>(DEFAULT_TERMINAL_SETTINGS.letter_spacing);
+  let cursorBlinkDraft = $state(DEFAULT_TERMINAL_SETTINGS.cursor_blink);
+  let fontLigaturesDraft = $state(DEFAULT_TERMINAL_SETTINGS.font_ligatures);
+  let hideTmuxStatusDraft = $state(DEFAULT_TERMINAL_SETTINGS.hide_tmux_status);
+  let graphicsDraft = $state(DEFAULT_TERMINAL_SETTINGS.graphics);
+  let tmuxMouseDraft = $state(DEFAULT_TERMINAL_SETTINGS.tmux_mouse);
+  let retainedSessionsDraft = $state<number | null>(DEFAULT_TERMINAL_SETTINGS.retained_sessions);
   let fontDialogOpen = $state(false);
   let fontFilterDraft = $state("");
   let localFonts = $state<FontData[] | null>(null);
@@ -130,7 +115,7 @@
   }
 
   function firstFontFamilySeparatorIndex(value: string): number {
-    let quote: "'" | "\"" | null = null;
+    let quote: "'" | '"' | null = null;
     let escaped = false;
     for (let index = 0; index < value.length; index += 1) {
       const char = value[index];
@@ -146,7 +131,7 @@
         if (char === quote) quote = null;
         continue;
       }
-      if (char === "'" || char === "\"") {
+      if (char === "'" || char === '"') {
         quote = char;
         continue;
       }
@@ -155,10 +140,7 @@
     return -1;
   }
 
-  function replacePreferredFontFamily(
-    currentValue: string,
-    family: string,
-  ): string {
+  function replacePreferredFontFamily(currentValue: string, family: string): string {
     const separatorIndex = firstFontFamilySeparatorIndex(currentValue);
     if (separatorIndex === -1) return quoteFontFamily(family);
 
@@ -169,8 +151,7 @@
 
   function isLikelyMonospaceFont(font: FontData): boolean {
     const name = `${font.family} ${font.fullName} ${font.postscriptName}`;
-    return /\b(mono|code|console|terminal|typewriter|courier|menlo|monaco|consolas|iosevka|hack)\b/i
-      .test(name);
+    return /\b(mono|code|console|terminal|typewriter|courier|menlo|monaco|consolas|iosevka|hack)\b/i.test(name);
   }
 
   function pendingTerminalSettings(): TerminalSettingsType {
@@ -181,15 +162,13 @@
       font_size: fontSizeDraft ?? DEFAULT_TERMINAL_SETTINGS.font_size,
       scrollback: scrollbackDraft ?? DEFAULT_TERMINAL_SETTINGS.scrollback,
       line_height: lineHeightDraft ?? DEFAULT_TERMINAL_SETTINGS.line_height,
-      letter_spacing:
-        letterSpacingDraft ?? DEFAULT_TERMINAL_SETTINGS.letter_spacing,
+      letter_spacing: letterSpacingDraft ?? DEFAULT_TERMINAL_SETTINGS.letter_spacing,
       cursor_blink: cursorBlinkDraft,
       font_ligatures: fontLigaturesDraft,
       hide_tmux_status: hideTmuxStatusDraft,
       graphics: graphicsDraft,
       tmux_mouse: tmuxMouseDraft,
-      retained_sessions:
-        retainedSessionsDraft ?? DEFAULT_TERMINAL_SETTINGS.retained_sessions,
+      retained_sessions: retainedSessionsDraft ?? DEFAULT_TERMINAL_SETTINGS.retained_sessions,
     };
   }
 
@@ -198,9 +177,7 @@
   const savedBackend = $derived(currentTerminal.backend ?? "tmux");
   const savedRexEndpoint = $derived(currentTerminal.rex_endpoint ?? "");
   const normalizedRexEndpointDraft = $derived(rexEndpointDraft.trim());
-  const normalizedFontFamilyDraft = $derived(
-    normalizeFontFamily(fontFamilyDraft),
-  );
+  const normalizedFontFamilyDraft = $derived(normalizeFontFamily(fontFamilyDraft));
   const pendingTerminal = $derived.by(pendingTerminalSettings);
   const isDirty = $derived(
     pendingTerminal.backend !== savedBackend ||
@@ -215,25 +192,20 @@
       pendingTerminal.hide_tmux_status !== currentTerminal.hide_tmux_status ||
       pendingTerminal.graphics !== currentTerminal.graphics ||
       pendingTerminal.tmux_mouse !== currentTerminal.tmux_mouse ||
-      pendingTerminal.retained_sessions !== currentTerminal.retained_sessions
+      pendingTerminal.retained_sessions !== currentTerminal.retained_sessions,
   );
   const isDefaultDraft = $derived(
-      pendingTerminal.font_family === DEFAULT_TERMINAL_SETTINGS.font_family &&
+    pendingTerminal.font_family === DEFAULT_TERMINAL_SETTINGS.font_family &&
       pendingTerminal.font_size === DEFAULT_TERMINAL_SETTINGS.font_size &&
       pendingTerminal.scrollback === DEFAULT_TERMINAL_SETTINGS.scrollback &&
       pendingTerminal.line_height === DEFAULT_TERMINAL_SETTINGS.line_height &&
-      pendingTerminal.letter_spacing ===
-        DEFAULT_TERMINAL_SETTINGS.letter_spacing &&
-      pendingTerminal.cursor_blink ===
-        DEFAULT_TERMINAL_SETTINGS.cursor_blink &&
-      pendingTerminal.font_ligatures ===
-        DEFAULT_TERMINAL_SETTINGS.font_ligatures &&
-      pendingTerminal.hide_tmux_status ===
-        DEFAULT_TERMINAL_SETTINGS.hide_tmux_status &&
+      pendingTerminal.letter_spacing === DEFAULT_TERMINAL_SETTINGS.letter_spacing &&
+      pendingTerminal.cursor_blink === DEFAULT_TERMINAL_SETTINGS.cursor_blink &&
+      pendingTerminal.font_ligatures === DEFAULT_TERMINAL_SETTINGS.font_ligatures &&
+      pendingTerminal.hide_tmux_status === DEFAULT_TERMINAL_SETTINGS.hide_tmux_status &&
       pendingTerminal.graphics === DEFAULT_TERMINAL_SETTINGS.graphics &&
       pendingTerminal.tmux_mouse === DEFAULT_TERMINAL_SETTINGS.tmux_mouse &&
-      pendingTerminal.retained_sessions ===
-        DEFAULT_TERMINAL_SETTINGS.retained_sessions
+      pendingTerminal.retained_sessions === DEFAULT_TERMINAL_SETTINGS.retained_sessions,
   );
   const retentionBounds = schemaConstraints.Terminal.retained_sessions;
   const retentionValid = $derived(
@@ -257,21 +229,18 @@
       if (fonts.some((existing) => existing.family === font.family)) continue;
       fonts.push(font);
     }
-    return fonts.sort((left, right) =>
-      left.family.localeCompare(right.family),
-    );
+    return fonts.sort((left, right) => left.family.localeCompare(right.family));
   });
   const filteredLocalMonospaceFonts = $derived(
     normalizedFontFilter === ""
       ? localMonospaceFonts
       : localMonospaceFonts.filter((font) =>
-          foldText(`${font.family} ${font.fullName} ${font.postscriptName} ${font.style}`)
-            .includes(normalizedFontFilter),
+          foldText(`${font.family} ${font.fullName} ${font.postscriptName} ${font.style}`).includes(
+            normalizedFontFilter,
+          ),
         ),
   );
-  const supportsLocalFontPicker = $derived(
-    supportsLocalFonts(),
-  );
+  const supportsLocalFontPicker = $derived(supportsLocalFonts());
 
   function syncDraftFromTerminal(value: TerminalSettingsType): void {
     backendDraft = value.backend ?? "tmux";
@@ -366,12 +335,16 @@
         },
         catch: (cause) => cause,
       }).pipe(
-        Effect.tap((fonts) => Effect.sync(() => {
-          localFonts = fonts;
-        })),
-        Effect.ensuring(Effect.sync(() => {
-          loadingFonts = false;
-        })),
+        Effect.tap((fonts) =>
+          Effect.sync(() => {
+            localFonts = fonts;
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            loadingFonts = false;
+          }),
+        ),
         Effect.asVoid,
       ),
       {
@@ -415,26 +388,26 @@
     saving = true;
     onSavingChange?.(true);
     const program = saveTerminalSettings({
-        baseline: currentTerminal,
-        changes: terminalSettingsChanges(currentTerminal, pendingTerminal),
-        store: settingsStore,
-      }).pipe(
-        Effect.tap((updated) =>
-          Effect.sync(() => {
-            syncDraftFromTerminal(updated);
-            if (livePreview) {
-              livePreviewBaseline = updated;
-            }
-            onUpdate(updated);
-          }),
-        ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            saving = false;
-            onSavingChange?.(false);
-          }),
-        ),
-      );
+      baseline: currentTerminal,
+      changes: terminalSettingsChanges(currentTerminal, pendingTerminal),
+      store: settingsStore,
+    }).pipe(
+      Effect.tap((updated) =>
+        Effect.sync(() => {
+          syncDraftFromTerminal(updated);
+          if (livePreview) {
+            livePreviewBaseline = updated;
+          }
+          onUpdate(updated);
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          saving = false;
+          onSavingChange?.(false);
+        }),
+      ),
+    );
     runtime.runCommand(program, {
       operation: "save terminal settings",
       safeContext: {},
@@ -454,21 +427,19 @@
       rex_endpoint: rexEndpointDraft,
     });
   }
-
 </script>
 
 <svelte:window onkeydowncapture={closeFontDialogForEscape} />
 
-<div
-  class:compact
-  class="terminal-settings"
->
+<div class:compact class="terminal-settings">
   {#if !compact}
     <div class="backend-section">
       <div class="backend-row">
         <div class="backend-copy">
           <span class="setting-label">Terminal multiplexer</span>
-          <span class="field-help">Applies to new workspaces on this Forge machine. Other machines use their own setting.</span>
+          <span class="field-help">
+            Applies to new workspaces on this Forge machine. Other machines use their own setting.
+          </span>
         </div>
         <SelectDropdown
           class="backend-select"
@@ -494,11 +465,15 @@
             <span class="rex-problem">
               {rexStatus.detail}
               {#if rexStatus.state === "not_installed"}
-                <a href="https://www.superlogical.com/rex/docs/installation" target="_blank" rel="noreferrer">Installation guide</a>
+                <a href="https://www.superlogical.com/rex/docs/installation" target="_blank" rel="noreferrer">
+                  Installation guide
+                </a>
               {/if}
             </span>
           {/if}
-          <button class="choose-btn" type="button" disabled={checkingRex || saving} onclick={checkRexStatus}>Check again</button>
+          <button class="choose-btn" type="button" disabled={checkingRex || saving} onclick={checkRexStatus}>
+            Check again
+          </button>
         </div>
         <label class="font-field" for="terminal-rex-endpoint">
           <span class="setting-label">Rex socket</span>
@@ -528,14 +503,7 @@
         placeholder='"MesloLGS NF", "SF Mono", Menlo, Consolas, monospace'
         disabled={saving}
       />
-      <button
-        class="choose-btn"
-        type="button"
-        disabled={saving}
-        onclick={openFontDialog}
-      >
-        Choose
-      </button>
+      <button class="choose-btn" type="button" disabled={saving} onclick={openFontDialog}>Choose</button>
     </div>
   </label>
 
@@ -603,7 +571,7 @@
         bind:value={retainedSessionsDraft}
         disabled={saving}
         invalid={!retentionValid}
-        {...(retentionValid ? {} : { ariaDescribedby: "terminal-retained-sessions-error" })}
+        {...retentionValid ? {} : { ariaDescribedby: "terminal-retained-sessions-error" }}
       />
       {#if !retentionValid}
         <span id="terminal-retained-sessions-error" class="field-help" role="alert">
@@ -611,27 +579,15 @@
         </span>
       {/if}
       <span class="field-help">
-        Keep recently viewed terminal sessions ready for faster workspace
-        switching. Each terminal or agent pane counts as one session. Higher
-        values use more memory and keep receiving terminal output. Use 0 to disable retention.
+        Keep recently viewed terminal sessions ready for faster workspace switching. Each terminal or agent pane counts
+        as one session. Higher values use more memory and keep receiving terminal output. Use 0 to disable retention.
       </span>
     </label>
-
   </div>
 
-  <Checkbox
-    class="toggle-field"
-    bind:checked={cursorBlinkDraft}
-    disabled={saving}
-    label="Cursor blink"
-  />
+  <Checkbox class="toggle-field" bind:checked={cursorBlinkDraft} disabled={saving} label="Cursor blink" />
 
-  <Checkbox
-    class="toggle-field"
-    bind:checked={fontLigaturesDraft}
-    disabled={saving}
-    label="Font ligatures"
-  />
+  <Checkbox class="toggle-field" bind:checked={fontLigaturesDraft} disabled={saving} label="Font ligatures" />
 
   <Checkbox
     class="toggle-field"
@@ -647,125 +603,85 @@
     label="Display SIXEL and iTerm terminal images"
   />
 
-  <Checkbox
-    class="toggle-field"
-    bind:checked={tmuxMouseDraft}
-    disabled={saving}
-    label="Enable tmux mouse mode"
-  />
+  <Checkbox class="toggle-field" bind:checked={tmuxMouseDraft} disabled={saving} label="Enable tmux mouse mode" />
 
   <div class="setting-actions">
-    <p class="setting-help">
-      Leave the font blank to use the app monospace font, MesloLGS NF.
-    </p>
+    <p class="setting-help">Leave the font blank to use the app monospace font, MesloLGS NF.</p>
     <div class="button-row">
-      <button
-        class="save-btn"
-        type="button"
-        disabled={!canSave}
-        onclick={() => void save()}
-      >
+      <button class="save-btn" type="button" disabled={!canSave} onclick={() => void save()}>
         {saving ? "Saving..." : "Save"}
       </button>
-      <button
-        class="reset-btn"
-        type="button"
-        disabled={saving || isDefaultDraft}
-        onclick={reset}
-      >
-        Reset
-      </button>
+      <button class="reset-btn" type="button" disabled={saving || isDefaultDraft} onclick={reset}>Reset</button>
     </div>
   </div>
 </div>
 
-<Modal
-  open={fontDialogOpen}
-  title="Choose monospace font"
-  width={560}
-  showClose
-  onClose={closeFontDialog}
->
+<Modal open={fontDialogOpen} title="Choose monospace font" width={560} showClose onClose={closeFontDialog}>
   <div class="font-dialog-content">
-      <SearchInput
-        bind:value={fontFilterDraft}
-        placeholder="Filter fonts..."
-        ariaLabel="Filter fonts"
-        size="sm"
-        block
-        autofocus
-      />
-      <div class="font-section">
-        <div class="font-section-title">Common fonts</div>
-        {#if filteredCommonMonospaceFonts.length > 0}
-          <div class="font-list">
-            {#each filteredCommonMonospaceFonts as family (family)}
-              <button
-                class="font-option"
-                type="button"
-                style:font-family={quoteFontFamily(family)}
-                onclick={() => selectFontFamily(family)}
-              >
-                <span>{family}</span>
-                <code>abc 123</code>
-              </button>
-            {/each}
-          </div>
-        {:else}
-          <p class="font-state">No common fonts match.</p>
-        {/if}
-      </div>
-
-      <div class="font-section">
-        <div class="font-section-title">Local monospace fonts</div>
-        {#if loadingFonts}
-          <p class="font-state">Loading local fonts...</p>
-        {:else if fontLoadError}
-          <p class="font-state error">{fontLoadError}</p>
-          {#if supportsLocalFontPicker}
+    <SearchInput
+      bind:value={fontFilterDraft}
+      placeholder="Filter fonts..."
+      ariaLabel="Filter fonts"
+      size="sm"
+      block
+      autofocus
+    />
+    <div class="font-section">
+      <div class="font-section-title">Common fonts</div>
+      {#if filteredCommonMonospaceFonts.length > 0}
+        <div class="font-list">
+          {#each filteredCommonMonospaceFonts as family (family)}
             <button
-              class="retry-fonts-btn"
+              class="font-option"
               type="button"
-              onclick={loadLocalFonts}
+              style:font-family={quoteFontFamily(family)}
+              onclick={() => selectFontFamily(family)}
             >
-              Try again
+              <span>{family}</span>
+              <code>abc 123</code>
             </button>
-          {/if}
-        {:else if filteredLocalMonospaceFonts.length > 0}
-          <div class="font-list local" {@attach overlayScrollbars({ axis: "y" })}>
-            {#each filteredLocalMonospaceFonts as font (font.family)}
-              <button
-                class="font-option"
-                type="button"
-                style:font-family={quoteFontFamily(font.family)}
-                onclick={() => selectFontFamily(font.family)}
-              >
-                <span>{font.family}</span>
-                <code>{font.style || "Regular"}</code>
-              </button>
-            {/each}
-          </div>
-        {:else if localFonts?.length === 0}
-          <p class="font-state">
-            The browser did not share any installed fonts. Allow local font
-            access for this site and try again, or type a font family manually.
-          </p>
-          <button
-            class="retry-fonts-btn"
-            type="button"
-            onclick={loadLocalFonts}
-          >
-            Try again
-          </button>
-        {:else if localMonospaceFonts.length === 0}
-          <p class="font-state">
-            No local monospace fonts were found. You can still type a font
-            family manually.
-          </p>
-        {:else}
-          <p class="font-state">No local fonts match.</p>
+          {/each}
+        </div>
+      {:else}
+        <p class="font-state">No common fonts match.</p>
+      {/if}
+    </div>
+
+    <div class="font-section">
+      <div class="font-section-title">Local monospace fonts</div>
+      {#if loadingFonts}
+        <p class="font-state">Loading local fonts...</p>
+      {:else if fontLoadError}
+        <p class="font-state error">{fontLoadError}</p>
+        {#if supportsLocalFontPicker}
+          <button class="retry-fonts-btn" type="button" onclick={loadLocalFonts}>Try again</button>
         {/if}
-      </div>
+      {:else if filteredLocalMonospaceFonts.length > 0}
+        <div class="font-list local" {@attach overlayScrollbars({ axis: "y" })}>
+          {#each filteredLocalMonospaceFonts as font (font.family)}
+            <button
+              class="font-option"
+              type="button"
+              style:font-family={quoteFontFamily(font.family)}
+              onclick={() => selectFontFamily(font.family)}
+            >
+              <span>{font.family}</span>
+              <code>{font.style || "Regular"}</code>
+            </button>
+          {/each}
+        </div>
+      {:else if localFonts?.length === 0}
+        <p class="font-state">
+          The browser did not share any installed fonts. Allow local font access for this site and try again, or type a
+          font family manually.
+        </p>
+        <button class="retry-fonts-btn" type="button" onclick={loadLocalFonts}>Try again</button>
+      {:else if localMonospaceFonts.length === 0}
+        <p class="font-state">No local monospace fonts were found. You can still type a font family manually.</p>
+      {:else}
+        <p class="font-state">No local fonts match.</p>
+      {/if}
+    </div>
   </div>
 </Modal>
 
@@ -870,7 +786,10 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     border-radius: var(--radius-sm);
-    transition: background 0.12s, color 0.12s, opacity 0.12s,
+    transition:
+      background 0.12s,
+      color 0.12s,
+      opacity 0.12s,
       border-color 0.12s;
   }
 
@@ -904,12 +823,6 @@
     background: var(--bg-surface-hover);
     color: var(--text-primary);
   }
-
-
-
-
-
-
 
   .font-dialog-content {
     display: flex;

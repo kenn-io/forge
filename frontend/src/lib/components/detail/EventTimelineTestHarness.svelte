@@ -4,7 +4,11 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import EventTimeline from "./EventTimeline.svelte";
 
-  const { runtime, timelineProps, context }: {
+  const {
+    runtime,
+    timelineProps,
+    context,
+  }: {
     runtime: AppRuntime;
     timelineProps: ComponentProps<typeof EventTimeline>;
     context?: Map<symbol, unknown> | undefined;

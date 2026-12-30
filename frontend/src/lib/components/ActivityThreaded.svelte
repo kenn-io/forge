@@ -22,16 +22,9 @@
     type ActivityKeyboardRow,
     type ActivityRow,
   } from "./activityRows.js";
-  import {
-    localDateLabel,
-    parseAPITimestamp,
-  } from "../utils/time.js";
+  import { localDateLabel, parseAPITimestamp } from "../utils/time.js";
   import { latestActivityAt } from "../utils/effective-activity.js";
-  import {
-    createRepoLabelFormatter,
-    repoColorKey,
-    type RepoLabelIdentity,
-  } from "../utils/repo-label.js";
+  import { createRepoLabelFormatter, repoColorKey, type RepoLabelIdentity } from "../utils/repo-label.js";
   import ItemKindChip from "./shared/ItemKindChip.svelte";
   import ItemTableCells from "./shared/ItemTableCells.svelte";
   import ItemTableHeaders, { itemTableColumns } from "./shared/ItemTableHeaders.svelte";
@@ -124,9 +117,7 @@
     workspaceActivityAt?: string;
     loadable: boolean;
     events: ActivityItem[];
-    displayEvents: ReturnType<
-      typeof collapseActivityRuns
-    >;
+    displayEvents: ReturnType<typeof collapseActivityRuns>;
   }
 
   interface ItemEntry {
@@ -206,8 +197,7 @@
     const itemGroups = new Map<string, ItemGroup>();
 
     for (const [itemKey, events] of itemMap) {
-      events.sort((a, b) =>
-        parseAPITimestamp(b.created_at).getTime() - parseAPITimestamp(a.created_at).getTime());
+      events.sort((a, b) => parseAPITimestamp(b.created_at).getTime() - parseAPITimestamp(a.created_at).getTime());
 
       const first = events[0]!;
       if (!first.repo) {
@@ -215,27 +205,27 @@
       }
       const branch = first.branch_name || "default branch";
       itemGroups.set(itemKey, {
-          kind: "item",
-          itemType: first.item_type,
-          itemNumber: first.item_number,
-          itemTitle: first.item_title,
-          itemUrl: first.activity_url || first.item_url,
-          itemState: first.item_state,
-          branchName: branch,
-          provider: first.repo.provider,
-          repoOwner: first.repo.owner,
-          repoName: first.repo.name,
-          repoPath: first.repo.repo_path,
-          platformHost: first.repo.platform_host,
-          latestTime: latestActivityAt(first.created_at, first.item_last_activity_at),
-          itemAuthor: itemAuthor(first),
-          workspace: first.workspace,
-          repo: first.repo,
-          loadable: true,
-          events,
-          displayEvents: collapseActivityRuns(events, {
-            rollUpCommits: activity.getRollUpCommits(),
-          }),
+        kind: "item",
+        itemType: first.item_type,
+        itemNumber: first.item_number,
+        itemTitle: first.item_title,
+        itemUrl: first.activity_url || first.item_url,
+        itemState: first.item_state,
+        branchName: branch,
+        provider: first.repo.provider,
+        repoOwner: first.repo.owner,
+        repoName: first.repo.name,
+        repoPath: first.repo.repo_path,
+        platformHost: first.repo.platform_host,
+        latestTime: latestActivityAt(first.created_at, first.item_last_activity_at),
+        itemAuthor: itemAuthor(first),
+        workspace: first.workspace,
+        repo: first.repo,
+        loadable: true,
+        events,
+        displayEvents: collapseActivityRuns(events, {
+          rollUpCommits: activity.getRollUpCommits(),
+        }),
       });
     }
 
@@ -349,23 +339,24 @@
       threadedEntries.push(branchEntryFromRow(item));
     }
 
-    threadedEntries.sort((a, b) =>
-      parseAPITimestamp(entryLatestTime(b)).getTime() - parseAPITimestamp(entryLatestTime(a)).getTime());
+    threadedEntries.sort(
+      (a, b) => parseAPITimestamp(entryLatestTime(b)).getTime() - parseAPITimestamp(entryLatestTime(a)).getTime(),
+    );
 
-    const allEntries = activity.getRollUpCommits()
-      ? collapseTopLevelBranchRuns(threadedEntries)
-      : threadedEntries;
+    const allEntries = activity.getRollUpCommits() ? collapseTopLevelBranchRuns(threadedEntries) : threadedEntries;
 
     if (!byRepo) {
       if (allEntries.length === 0) return [];
-      return [{
-        key: "",
-        repo: "",
-        itemCount: allEntries.length,
-        eventCount: allEntries.reduce((n, entry) => n + entryEventCount(entry), 0),
-        latestTime: entryLatestTime(allEntries[0]!),
-        items: allEntries,
-      }];
+      return [
+        {
+          key: "",
+          repo: "",
+          itemCount: allEntries.length,
+          eventCount: allEntries.reduce((n, entry) => n + entryEventCount(entry), 0),
+          latestTime: entryLatestTime(allEntries[0]!),
+          items: allEntries,
+        },
+      ];
     }
 
     // Grouped: bucket threaded entries by repo.
@@ -394,8 +385,7 @@
       });
     }
 
-    repoGroups.sort((a, b) =>
-      parseAPITimestamp(b.latestTime).getTime() - parseAPITimestamp(a.latestTime).getTime());
+    repoGroups.sort((a, b) => parseAPITimestamp(b.latestTime).getTime() - parseAPITimestamp(a.latestTime).getTime());
 
     return repoGroups;
   });
@@ -403,8 +393,11 @@
   const entryCount = $derived(grouped.reduce((count, group) => count + group.items.length, 0));
   const selectedIndex = $derived.by(() => {
     if (!selectedItem && !selectedBranchCommit) return -1;
-    return grouped.flatMap((group) => group.items).findIndex((entry) =>
-      entry.kind === "item" ? isSelectedItemGroup(entry.group) : isSelectedBranchRow(entry.row));
+    return grouped
+      .flatMap((group) => group.items)
+      .findIndex((entry) =>
+        entry.kind === "item" ? isSelectedItemGroup(entry.group) : isSelectedBranchRow(entry.row),
+      );
   });
   // Build rows only as the user scrolls: thousands of them block the main
   // thread for seconds. The budget resets with the range, filters, and repository.
@@ -412,9 +405,7 @@
     void activity.getActivityScopeKey();
     return INITIAL_RENDER_BUDGET;
   });
-  const mountBudget = $derived(
-    Math.max(effectiveRenderBudget(renderBudget, selectedIndex), restoreCount),
-  );
+  const mountBudget = $derived(Math.max(effectiveRenderBudget(renderBudget, selectedIndex), restoreCount));
   // Keep rows built for a selection or restore once it changes or closes. While
   // loading, the rows shown may belong to the previous scope, so none are kept.
   $effect.pre(() => {
@@ -540,9 +531,7 @@
     };
   }
 
-  function collapseTopLevelBranchRuns(
-    entries: ThreadedEntry[],
-  ): ThreadedEntry[] {
+  function collapseTopLevelBranchRuns(entries: ThreadedEntry[]): ThreadedEntry[] {
     const result: ThreadedEntry[] = [];
     let i = 0;
     while (i < entries.length) {
@@ -621,14 +610,23 @@
 
   function eventLabel(type: string): string {
     switch (type) {
-      case "new_pr": case "new_issue": return "Opened";
-      case "comment": return "Comment";
-      case "review": return "Review";
-      case "commit": return "Commit";
-      case "force_push": return "Force-pushed";
-      case "default_branch_commit": return "Commit";
-      case "default_branch_force_push": return "Force-pushed";
-      default: return type;
+      case "new_pr":
+      case "new_issue":
+        return "Opened";
+      case "comment":
+        return "Comment";
+      case "review":
+        return "Review";
+      case "commit":
+        return "Commit";
+      case "force_push":
+        return "Force-pushed";
+      case "default_branch_commit":
+        return "Commit";
+      case "default_branch_force_push":
+        return "Force-pushed";
+      default:
+        return type;
     }
   }
 
@@ -652,14 +650,22 @@
 
   function eventClass(type: string): string {
     switch (type) {
-      case "comment": return "evt-comment";
-      case "review": return "evt-review";
-      case "commit": return "evt-commit";
-      case "default_branch_commit": return "evt-commit";
-      case "force_push": return "evt-force-push";
-      case "default_branch_force_push": return "evt-force-push";
-      case "notification": return "evt-notification";
-      default: return "";
+      case "comment":
+        return "evt-comment";
+      case "review":
+        return "evt-review";
+      case "commit":
+        return "evt-commit";
+      case "default_branch_commit":
+        return "evt-commit";
+      case "force_push":
+        return "evt-force-push";
+      case "default_branch_force_push":
+        return "evt-force-push";
+      case "notification":
+        return "evt-notification";
+      default:
+        return "";
     }
   }
 
@@ -762,16 +768,15 @@
   }
 
   function isSelectedItemGroup(group: ItemGroup): boolean {
-    return selectedItem?.itemType === group.itemType
-      && selectedItem.owner === group.repoOwner
-      && selectedItem.name === group.repoName
-      && selectedItem.number === group.itemNumber
-      && (!selectedItem.provider
-        || selectedItem.provider === group.provider)
-      && (!selectedItem.repoPath
-        || selectedItem.repoPath === group.repoPath)
-      && (!selectedItem.platformHost
-        || group.platformHost === selectedItem.platformHost);
+    return (
+      selectedItem?.itemType === group.itemType &&
+      selectedItem.owner === group.repoOwner &&
+      selectedItem.name === group.repoName &&
+      selectedItem.number === group.itemNumber &&
+      (!selectedItem.provider || selectedItem.provider === group.provider) &&
+      (!selectedItem.repoPath || selectedItem.repoPath === group.repoPath) &&
+      (!selectedItem.platformHost || group.platformHost === selectedItem.platformHost)
+    );
   }
 
   function isSelectedBranchRow(row: ActivityRow): boolean {
@@ -779,15 +784,14 @@
     if (!selected) return false;
     const item = branchRowRepresentative(row);
     if (!isDefaultBranchCommitActivity(item)) return false;
-    return selected.commitSha === item.commit_sha
-      && selected.owner === item.repo_owner
-      && selected.name === item.repo_name
-      && (!selected.provider
-        || selected.provider === item.repo?.provider)
-      && (!selected.repoPath
-        || selected.repoPath === item.repo?.repo_path)
-      && (!selected.platformHost
-        || selected.platformHost === item.platform_host);
+    return (
+      selected.commitSha === item.commit_sha &&
+      selected.owner === item.repo_owner &&
+      selected.name === item.repo_name &&
+      (!selected.provider || selected.provider === item.repo?.provider) &&
+      (!selected.repoPath || selected.repoPath === item.repo?.repo_path) &&
+      (!selected.platformHost || selected.platformHost === item.platform_host)
+    );
   }
 
   // Attribute the thread to its PR/issue author once that identity is known.
@@ -852,9 +856,7 @@
   }
 
   function branchRowAuthor(row: ActivityRow): string {
-    return isCollapsedActivityRow(row)
-      ? row.author
-      : activityAuthor(row);
+    return isCollapsedActivityRow(row) ? row.author : activityAuthor(row);
   }
 
   function eventSummary(event: ActivityItem): string {
@@ -880,10 +882,7 @@
     return eventSummary(row) || eventLabel(row.activity_type);
   }
 
-  function collapsedRunLabel(row: {
-    count: number;
-    representative: ActivityItem;
-  }): string {
+  function collapsedRunLabel(row: { count: number; representative: ActivityItem }): string {
     const noun = collapsedRunNoun(row.representative.activity_type);
     return `${row.count} ${noun}`;
   }
@@ -893,192 +892,209 @@
       case "commit":
       case "default_branch_commit":
         return "commits";
-      case "comment": return "comments";
-      case "review": return "reviews";
-      default: return type;
+      case "comment":
+        return "comments";
+      case "review":
+        return "reviews";
+      default:
+        return type;
     }
   }
 
   function rowLinkUrl(item: ActivityItem): string {
     return item.activity_url || item.item_url;
   }
-
 </script>
 
 <ScrollBox label="Threaded activity" class="threaded-scrollbox" bind:viewport>
-<div
-  class="threaded-view"
-  class:threaded-view--compact={compact}
-  class:threaded-view--grouped={grouping.getGroupByRepo()}
-  style:grid-template-columns={itemTableColumns({
-    leading: ["var(--threaded-col-caret)", "fit-content(120px)"],
-    repo: !grouping.getGroupByRepo(),
-    titleMin: "min(9rem, 40%)",
-  })}
-  aria-label="Activity items"
->
-  <ItemTableHeaders
-    class="activity-column-headers"
-    leading={[{ label: "", class: "cell--caret" }, { label: "Type", class: "cell--type" }]}
-    repo={!grouping.getGroupByRepo()}
-  />
+  <div
+    class="threaded-view"
+    class:threaded-view--compact={compact}
+    class:threaded-view--grouped={grouping.getGroupByRepo()}
+    style:grid-template-columns={itemTableColumns({
+      leading: ["var(--threaded-col-caret)", "fit-content(120px)"],
+      repo: !grouping.getGroupByRepo(),
+      titleMin: "min(9rem, 40%)",
+    })}
+    aria-label="Activity items"
+  >
+    <ItemTableHeaders
+      class="activity-column-headers"
+      leading={[
+        { label: "", class: "cell--caret" },
+        { label: "Type", class: "cell--type" },
+      ]}
+      repo={!grouping.getGroupByRepo()}
+    />
 
-  {#each visibleGrouped as repoGroup (repoGroup.key)}
-    <div class="repo-section">
-      {#if grouping.getGroupByRepo()}
-        {@const firstEntry = repoGroup.items[0]}
-        <div class="repo-header">
-          <span class="repo-name">{repoGroup.repo}<RepoPrivateIcon isPrivate={firstEntry ? entryRepoPrivate(firstEntry) : undefined} /></span>
-          <span class="repo-stats">{repoGroup.itemCount} items, {repoGroup.eventCount} events</span>
-        </div>
-      {/if}
-
-      {#each repoGroup.items as entry (entryKeyOf(entry))}
-        {#if entry.kind === "branch"}
-          {@const row = entry.row}
-          {@const item = branchRowRepresentative(row)}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div
-            class="item-row branch-activity-row"
-            data-activity-key={entryKeyOf(entry)}
-            class:selected={isSelectedBranchRow(row)}
-            onclick={() => handleBranchRowClick(row)}
-          >
-            <span class="thread-caret-spacer cell cell--caret" aria-hidden="true"></span>
-            <span class="branch-event-type cell cell--type {eventClass(item.activity_type)}">
-              {isDefaultBranchCommitActivity(item) ? "Commit" : eventLabel(item.activity_type)}
+    {#each visibleGrouped as repoGroup (repoGroup.key)}
+      <div class="repo-section">
+        {#if grouping.getGroupByRepo()}
+          {@const firstEntry = repoGroup.items[0]}
+          <div class="repo-header">
+            <span class="repo-name">
+              {repoGroup.repo}<RepoPrivateIcon isPrivate={firstEntry ? entryRepoPrivate(firstEntry) : undefined} />
             </span>
-            <ItemTableCells
-              repo={grouping.getGroupByRepo() ? undefined : {
-                label: repoLabel(entryRepoIdentity(entry)),
-                colorKey: repoColorKey(entryRepoIdentity(entry)),
-                isPrivate: entryRepoPrivate(entry),
-              }}
-              author={branchRowAuthor(row)}
-              reference={branchName(item)}
-              title={branchRowTitle(row)}
-              time={relativeTime(entry.latestTime)}
-              linkUrl={rowLinkUrl(item)}
-              linkLabel="Open activity in provider"
-              linkTitle="Open activity"
-            />
+            <span class="repo-stats">{repoGroup.itemCount} items, {repoGroup.eventCount} events</span>
           </div>
-        {:else}
-          {@const itemGroup = entry.group}
-          {@const key = itemKeyOf(itemGroup)}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="item-row"
-          data-activity-key={key}
-          class:selected={isSelectedItemGroup(itemGroup)}
-          onclick={() => handleItemClick(itemGroup)}
-        >
-          {#if itemGroup.loadable}
-            <button
-              class="thread-caret cell cell--caret"
-              type="button"
-              aria-label={activity.isThreadItemExpanded(key)
-                ? "Collapse item activity"
-                : "Expand item activity"}
-              aria-expanded={activity.isThreadItemExpanded(key)}
-              onclick={(e) => {
-                e.stopPropagation();
-                activity.toggleThreadItem(key);
-              }}
-            >
-              {#if activity.isThreadItemExpanded(key)}
-                <ChevronDownIcon size="14" strokeWidth="2" aria-hidden="true" />
-              {:else}
-                <ChevronRightIcon size="14" strokeWidth="2" aria-hidden="true" />
-              {/if}
-            </button>
-          {:else}
-            <span class="thread-caret-spacer cell cell--caret" aria-hidden="true"></span>
-          {/if}
-          <span class="cell cell--type">
-            <ItemKindChip
-              kind={itemGroup.itemType === "pr" ? "pr" : "issue"}
-            />
-          </span>
-          <ItemTableCells
-            repo={grouping.getGroupByRepo() ? undefined : {
-              label: repoLabel(entryRepoIdentity(entry)),
-              colorKey: repoColorKey(entryRepoIdentity(entry)),
-              isPrivate: entryRepoPrivate(entry),
-            }}
-            author={itemGroup.itemAuthor}
-            state={itemGroup.itemState === "merged" || itemGroup.itemState === "closed" ? itemGroup.itemState : undefined}
-            reference={`#${itemGroup.itemNumber}`}
-            workspaceStatus={itemGroup.workspace ? itemGroup.workspace.status : undefined}
-            title={itemGroup.itemTitle}
-            agentState={itemGroup.workspace?.agent_state}
-            time={relativeTime(itemGroup.latestTime)}
-            timeTitle={itemGroup.workspaceActivityAt === itemGroup.latestTime ? "Recent workspace activity" : undefined}
-            linkUrl={itemGroup.itemUrl}
-            linkLabel="Open item in provider"
-            linkTitle="Open item"
-          />
-        </div>
+        {/if}
 
-        {#if itemGroup.events.length > 0 && activity.isThreadItemExpanded(key)}
-          {#each itemGroup.displayEvents as row (row.id)}
+        {#each repoGroup.items as entry (entryKeyOf(entry))}
+          {#if entry.kind === "branch"}
+            {@const row = entry.row}
+            {@const item = branchRowRepresentative(row)}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            {#if isCollapsedActivityRow(row)}
-              <div class="event-row collapsed-event" onclick={() => handleEventClick(row.representative)}>
-                <span class="event-type {eventClass(row.representative.activity_type)}">{collapsedRunLabel(row)}</span>
-                <span class="event-author">{row.author}</span>
-                <span class="event-time">{relativeTime(row.earliest)} - {relativeTime(row.latest)}</span>
-              </div>
-            {:else}
-              <div class="event-row" onclick={() => handleEventClick(row)}>
-                <span class="event-type {eventClass(row.activity_type)}">{eventRowLabel(row)}</span>
-                {#if eventSummary(row)}
-                  <span class="event-summary">{eventSummary(row)}</span>
-                {/if}
-                <span class="event-author">{activityAuthor(row)}</span>
-                <span class="event-time">{relativeTime(row.created_at)}</span>
-                {#if isUnreadNotification(row)}
-                  <button
-                    class="event-mark-seen"
-                    type="button"
-                    aria-label="Mark notification seen"
-                    title="Mark seen"
-                    onclick={(e) => handleMarkSeen(e, row)}
-                  >
-                    <CheckIcon size="13" strokeWidth="2" aria-hidden="true" />
-                  </button>
-                {/if}
-              </div>
-            {/if}
-          {/each}
-        {/if}
-        {/if}
-      {/each}
-    </div>
-  {/each}
+            <div
+              class="item-row branch-activity-row"
+              data-activity-key={entryKeyOf(entry)}
+              class:selected={isSelectedBranchRow(row)}
+              onclick={() => handleBranchRowClick(row)}
+            >
+              <span class="thread-caret-spacer cell cell--caret" aria-hidden="true"></span>
+              <span class="branch-event-type cell cell--type {eventClass(item.activity_type)}">
+                {isDefaultBranchCommitActivity(item) ? "Commit" : eventLabel(item.activity_type)}
+              </span>
+              <ItemTableCells
+                repo={
+                  grouping.getGroupByRepo()
+                    ? undefined
+                    : {
+                        label: repoLabel(entryRepoIdentity(entry)),
+                        colorKey: repoColorKey(entryRepoIdentity(entry)),
+                        isPrivate: entryRepoPrivate(entry),
+                      }
+                }
+                author={branchRowAuthor(row)}
+                reference={branchName(item)}
+                title={branchRowTitle(row)}
+                time={relativeTime(entry.latestTime)}
+                linkUrl={rowLinkUrl(item)}
+                linkLabel="Open activity in provider"
+                linkTitle="Open activity"
+              />
+            </div>
+          {:else}
+            {@const itemGroup = entry.group}
+            {@const key = itemKeyOf(itemGroup)}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div
+              class="item-row"
+              data-activity-key={key}
+              class:selected={isSelectedItemGroup(itemGroup)}
+              onclick={() => handleItemClick(itemGroup)}
+            >
+              {#if itemGroup.loadable}
+                <button
+                  class="thread-caret cell cell--caret"
+                  type="button"
+                  aria-label={activity.isThreadItemExpanded(key) ? "Collapse item activity" : "Expand item activity"}
+                  aria-expanded={activity.isThreadItemExpanded(key)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    activity.toggleThreadItem(key);
+                  }}
+                >
+                  {#if activity.isThreadItemExpanded(key)}
+                    <ChevronDownIcon size="14" strokeWidth="2" aria-hidden="true" />
+                  {:else}
+                    <ChevronRightIcon size="14" strokeWidth="2" aria-hidden="true" />
+                  {/if}
+                </button>
+              {:else}
+                <span class="thread-caret-spacer cell cell--caret" aria-hidden="true"></span>
+              {/if}
+              <span class="cell cell--type">
+                <ItemKindChip kind={itemGroup.itemType === "pr" ? "pr" : "issue"} />
+              </span>
+              <ItemTableCells
+                repo={
+                  grouping.getGroupByRepo()
+                    ? undefined
+                    : {
+                        label: repoLabel(entryRepoIdentity(entry)),
+                        colorKey: repoColorKey(entryRepoIdentity(entry)),
+                        isPrivate: entryRepoPrivate(entry),
+                      }
+                }
+                author={itemGroup.itemAuthor}
+                state={
+                  itemGroup.itemState === "merged" || itemGroup.itemState === "closed" ? itemGroup.itemState : undefined
+                }
+                reference={`#${itemGroup.itemNumber}`}
+                workspaceStatus={itemGroup.workspace ? itemGroup.workspace.status : undefined}
+                title={itemGroup.itemTitle}
+                agentState={itemGroup.workspace?.agent_state}
+                time={relativeTime(itemGroup.latestTime)}
+                timeTitle={
+                  itemGroup.workspaceActivityAt === itemGroup.latestTime ? "Recent workspace activity" : undefined
+                }
+                linkUrl={itemGroup.itemUrl}
+                linkLabel="Open item in provider"
+                linkTitle="Open item"
+              />
+            </div>
 
-  {#if grouped.length === 0}
-    <EmptyState align="top" {...emptyText} />
-  {/if}
-</div>
-{#if entryCount > mountBudget}
-  <!-- Re-created per budget so a sentinel that stays visible fires again.
+            {#if itemGroup.events.length > 0 && activity.isThreadItemExpanded(key)}
+              {#each itemGroup.displayEvents as row (row.id)}
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                {#if isCollapsedActivityRow(row)}
+                  <div class="event-row collapsed-event" onclick={() => handleEventClick(row.representative)}>
+                    <span class="event-type {eventClass(row.representative.activity_type)}">
+                      {collapsedRunLabel(row)}
+                    </span>
+                    <span class="event-author">{row.author}</span>
+                    <span class="event-time">{relativeTime(row.earliest)} - {relativeTime(row.latest)}</span>
+                  </div>
+                {:else}
+                  <div class="event-row" onclick={() => handleEventClick(row)}>
+                    <span class="event-type {eventClass(row.activity_type)}">{eventRowLabel(row)}</span>
+                    {#if eventSummary(row)}
+                      <span class="event-summary">{eventSummary(row)}</span>
+                    {/if}
+                    <span class="event-author">{activityAuthor(row)}</span>
+                    <span class="event-time">{relativeTime(row.created_at)}</span>
+                    {#if isUnreadNotification(row)}
+                      <button
+                        class="event-mark-seen"
+                        type="button"
+                        aria-label="Mark notification seen"
+                        title="Mark seen"
+                        onclick={(e) => handleMarkSeen(e, row)}
+                      >
+                        <CheckIcon size="13" strokeWidth="2" aria-hidden="true" />
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              {/each}
+            {/if}
+          {/if}
+        {/each}
+      </div>
+    {/each}
+
+    {#if grouped.length === 0}
+      <EmptyState align="top" {...emptyText} />
+    {/if}
+  </div>
+  {#if entryCount > mountBudget}
+    <!-- Re-created per budget so a sentinel that stays visible fires again.
        Reserves estimated height for unmounted rows so the scrollbar thumb
        stays proportional and never jumps as rows mount. -->
-  {#key mountBudget}
-    <div
-      class="render-sentinel"
-      style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
-      aria-hidden="true"
-      {@attach revealWhenNear(revealMoreRows)}
-    ></div>
-  {/key}
-{:else}
-  {@render children?.()}
-{/if}
+    {#key mountBudget}
+      <div
+        class="render-sentinel"
+        style:height={unmountedSpacerHeight > 0 ? `${unmountedSpacerHeight}px` : undefined}
+        aria-hidden="true"
+        {@attach revealWhenNear(revealMoreRows)}
+      ></div>
+    {/key}
+  {:else}
+    {@render children?.()}
+  {/if}
 </ScrollBox>
 
 <style>
@@ -1194,7 +1210,9 @@
     color: var(--text-muted);
     background: none;
     border-radius: var(--radius-sm);
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .thread-caret:hover {
@@ -1244,11 +1262,21 @@
     color: var(--text-secondary);
   }
 
-  .event-type.evt-comment { color: var(--accent-amber); }
-  .event-type.evt-review { color: var(--accent-green); }
-  .event-type.evt-commit { color: var(--accent-teal); }
-  .event-type.evt-force-push { color: var(--accent-red); }
-  .event-type.evt-notification { color: var(--accent-blue); }
+  .event-type.evt-comment {
+    color: var(--accent-amber);
+  }
+  .event-type.evt-review {
+    color: var(--accent-green);
+  }
+  .event-type.evt-commit {
+    color: var(--accent-teal);
+  }
+  .event-type.evt-force-push {
+    color: var(--accent-red);
+  }
+  .event-type.evt-notification {
+    color: var(--accent-blue);
+  }
 
   .branch-event-type {
     font-size: var(--font-size-xs);
@@ -1257,8 +1285,12 @@
     color: var(--text-secondary);
   }
 
-  .branch-event-type.evt-commit { color: var(--accent-teal); }
-  .branch-event-type.evt-force-push { color: var(--accent-red); }
+  .branch-event-type.evt-commit {
+    color: var(--accent-teal);
+  }
+  .branch-event-type.evt-force-push {
+    color: var(--accent-red);
+  }
 
   .event-author {
     font-size: var(--font-size-xs);
@@ -1302,7 +1334,6 @@
     background: var(--bg-hover, rgba(127, 127, 127, 0.15));
     color: var(--accent-blue);
   }
-
 
   .render-sentinel {
     min-height: 1px;

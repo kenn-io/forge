@@ -20,9 +20,7 @@
   let { output: givenOutput }: Props = $props();
   const stores = getStores();
 
-  const loadFailure = $derived(
-    givenOutput === undefined ? stores.roborevReview?.getError() : undefined,
-  );
+  const loadFailure = $derived(givenOutput === undefined ? stores.roborevReview?.getError() : undefined);
 
   // Only a queued or running job can still produce a review.
   const jobActive = $derived(isActiveStatus(selectedReviewJob(stores)?.status));
@@ -35,9 +33,7 @@
 {:else if givenOutput === undefined && stores.roborevReview?.isLoading()}
   <div class="review-loading">Loading review...</div>
 {:else if givenOutput === undefined && stores.roborevReview?.isReviewNotFound() && jobActive}
-  <div class="review-pending">
-    Review in progress...
-  </div>
+  <div class="review-pending">Review in progress...</div>
 {:else if output}
   <div class="review-content">
     <!-- markdown-body carries the app's image expansion and theme rules. -->
@@ -47,9 +43,7 @@
     {/key}
   </div>
 {:else}
-  <div class="review-empty">
-    No review output available.
-  </div>
+  <div class="review-empty">No review output available.</div>
 {/if}
 
 <style>

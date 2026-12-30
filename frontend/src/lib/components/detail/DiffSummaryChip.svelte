@@ -3,11 +3,7 @@
   import { onDestroy } from "svelte";
   import type { AppExecution, AppServices } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import {
-    DiffSummaryFilesResult,
-    summarizeDiffFiles,
-    type DiffLineSummary,
-  } from "./diff-summary.js";
+  import { DiffSummaryFilesResult, summarizeDiffFiles, type DiffLineSummary } from "./diff-summary.js";
   import { DiffStats, Tooltip } from "@kenn-io/kit-ui";
 
   interface Props {
@@ -17,12 +13,7 @@
     loadFiles: () => Effect.Effect<DiffSummaryFilesResult, Error, AppServices>;
   }
 
-  const {
-    additions,
-    deletions,
-    summaryKey = "",
-    loadFiles,
-  }: Props = $props();
+  const { additions, deletions, summaryKey = "", loadFiles }: Props = $props();
 
   const runtime = getAppRuntime();
 
@@ -145,10 +136,7 @@
           {#each visibleRows as row (row.key)}
             <div class="diff-summary-row">
               <span>{row.label}</span>
-              <DiffStats
-                additions={summary[row.key].additions}
-                deletions={summary[row.key].deletions}
-              />
+              <DiffStats additions={summary[row.key].additions} deletions={summary[row.key].deletions} />
             </div>
           {/each}
         </div>

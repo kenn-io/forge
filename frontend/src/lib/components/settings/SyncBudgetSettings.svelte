@@ -35,10 +35,7 @@
   );
 
   function wholeBudget(value: number | null): value is number {
-    return value !== null
-      && Number.isInteger(value)
-      && value >= budgetBounds.minimum
-      && value <= budgetBounds.maximum;
+    return value !== null && Number.isInteger(value) && value >= budgetBounds.minimum && value <= budgetBounds.maximum;
   }
 
   // The field stays empty until someone sets a budget.
@@ -91,9 +88,9 @@
   <div class="setting-copy">
     <label class="setting-label" for="sync-budget-per-hour">Hourly sync budget</label>
     <span class="setting-description">
-      API requests background sync may spend each hour, per provider account. Applies
-      immediately. Raising it spends more of your provider quota; it does not increase that quota.
-      Until you set one, GitHub gets 2,500 and other providers 500.
+      API requests background sync may spend each hour, per provider account. Applies immediately. Raising it spends
+      more of your provider quota; it does not increase that quota. Until you set one, GitHub gets 2,500 and other
+      providers 500.
     </span>
   </div>
   <div class="setting-control">
@@ -106,7 +103,7 @@
         value={budgetValue}
         disabled={saving}
         invalid={!budgetValid}
-        {...(budgetValid ? {} : { ariaDescribedby: "sync-budget-per-hour-error" })}
+        {...budgetValid ? {} : { ariaDescribedby: "sync-budget-per-hour-error" }}
         oninput={onBudgetInput}
         onchange={saveBudget}
       />
@@ -120,11 +117,40 @@
 </div>
 
 <style>
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 44px; margin-top: var(--space-4); }
-  .setting-copy { display: flex; flex-direction: column; gap: 4px; }
-  .setting-label { color: var(--text-secondary); font-size: var(--font-size-md); }
-  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
-  .setting-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  .setting-error { color: var(--accent-red); font-size: var(--font-size-sm); }
-  .number-field { width: 6.5rem; }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 44px;
+    margin-top: var(--space-4);
+  }
+  .setting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .setting-label {
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+  }
+  .setting-description {
+    max-width: 64ch;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+  .setting-control {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .setting-error {
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
+  }
+  .number-field {
+    width: 6.5rem;
+  }
 </style>

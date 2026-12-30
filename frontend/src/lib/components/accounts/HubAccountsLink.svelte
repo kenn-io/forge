@@ -24,14 +24,16 @@
     runtime.runCommand(
       resolveFleetHostDestination({ nodeID: hub.node_id, baseURL: href }, path).pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            busy = false;
-            showFlash(fleetBrowserLoginFailureMessage(failure), { tone: "danger" });
-          }),
-          onSuccess: (url) => Effect.sync(() => {
-            busy = false;
-            navigateToURL(url);
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              busy = false;
+              showFlash(fleetBrowserLoginFailureMessage(failure), { tone: "danger" });
+            }),
+          onSuccess: (url) =>
+            Effect.sync(() => {
+              busy = false;
+              navigateToURL(url);
+            }),
         }),
       ),
       { operation: "open hub accounts", safeContext: {}, onFailure: () => {} },

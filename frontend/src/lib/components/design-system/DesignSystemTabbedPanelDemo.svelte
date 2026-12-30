@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { activateTabbedPanelTab, appendTabbedPanelTabToLeaf, moveTabbedPanelTabBefore, splitTabbedPanelTabIntoLeaf, type TabbedPanelDirection, type TabbedPanelNode, updateTabbedPanelSplitRatio } from "../shared/tabbed-panel-layout.js";
+  import {
+    activateTabbedPanelTab,
+    appendTabbedPanelTabToLeaf,
+    moveTabbedPanelTabBefore,
+    splitTabbedPanelTabIntoLeaf,
+    type TabbedPanelDirection,
+    type TabbedPanelNode,
+    updateTabbedPanelSplitRatio,
+  } from "../shared/tabbed-panel-layout.js";
   import TabbedPanelTree from "../shared/TabbedPanelTree.svelte";
 
   import {
@@ -64,10 +72,7 @@
   >
     {#snippet renderTab(tabKey, active)}
       {@const copy = panelCopy[tabKey]}
-      <article
-        class={["panel-surface", { active }]}
-        data-testid={`design-system-panel-${tabKey}`}
-      >
+      <article class={["panel-surface", { active }]} data-testid={`design-system-panel-${tabKey}`}>
         <p>{copy?.eyebrow ?? tabKey}</p>
         <h3>{copy?.title ?? tabKey}</h3>
         <span>{copy?.body ?? ""}</span>
@@ -84,7 +89,6 @@
     {#snippet tabIcon(tab)}
       <span class="tab-initial">{tab.label.slice(0, 1)}</span>
     {/snippet}
-
   </TabbedPanelTree>
 </div>
 

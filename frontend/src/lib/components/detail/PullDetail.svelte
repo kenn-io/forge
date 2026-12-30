@@ -1980,6 +1980,8 @@
   const hasPrimaryPRActions = $derived(
     detailStore.getDetail()?.merge_request.State !== "merged" && !stalePR,
   );
+  // The Actions menu holds the buttons. A phone workspace's linked PR gets it too.
+  const actionsCollapsed = $derived(!phonePresentation && hasPrimaryPRActions && primaryActionStage === 2);
   const hasWorkflowActions = $derived(
     workflowCatalogDemandEnabled && (workflowCatalog.length > 0 || !workflowSnapshot?.catalog),
   );
@@ -2329,10 +2331,11 @@
       closeActionMenu();
       return;
     }
-    // The phone menu is a modal, which dismisses itself.
-    if (phoneModals) return;
+    // The phone workflow menu is a modal, which dismisses itself.
+    if (phoneModals && !actionsCollapsed) return;
     return dismissable({
-      owners: () => [actionMenuWrapEl, workflowActionControlEl],
+      // A phone modal opened from the menu leaves its markup, but not the menu.
+      owners: () => [actionMenuWrapEl, workflowActionControlEl, ...document.querySelectorAll("[data-phone-modal]")],
       dismiss: closeActionMenu,
       escapeFocus: () => actionMenuTriggerEl,
     });
@@ -2985,7 +2988,7 @@
           <div
             class="pull-detail-content"
             class:pull-detail-content--has-compact-actions={showActionSurface}
-            class:pull-detail-content--actions-menu={!phonePresentation && hasPrimaryPRActions && primaryActionStage === 2}
+            class:pull-detail-content--actions-menu={actionsCollapsed}
           >
             {#if detailStore.isDetailSyncing() && !manualRefreshPending}
               <!-- Sits in the padding above the content's top-right corner so it never reflows the header. -->

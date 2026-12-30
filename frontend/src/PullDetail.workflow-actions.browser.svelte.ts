@@ -543,6 +543,23 @@ describe("PullDetail provider workflow actions", () => {
           expect(overlaps).toBe(false);
         }
       }
+
+      // The modal belongs to the menu: a press inside it, or the Escape that
+      // closes it, leaves the menu open.
+      const menuButton = visibleButton("Actions")!;
+      dialog.element().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(menuButton.getAttribute("aria-expanded")).toBe("true");
+
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(menuButton.getAttribute("aria-expanded")).toBe("false"));
+      expect(document.activeElement).toBe(menuButton);
+
+      menuButton.click();
+      await vi.waitFor(() => expect(menuButton.getAttribute("aria-expanded")).toBe("true"));
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await vi.waitFor(() => expect(menuButton.getAttribute("aria-expanded")).toBe("false"));
       wrapper.remove();
     } finally {
       await page.viewport(viewport.width, viewport.height);

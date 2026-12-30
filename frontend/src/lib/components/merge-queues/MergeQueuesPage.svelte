@@ -27,9 +27,10 @@
   import { getStores } from "../../context.js";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
   import { makeLatestSharedRead } from "../../effect/latest-shared-read.js";
-  import { buildMergeQueuePullRoute, type PullRequestRouteRef } from "../../routes.js";
+  import { buildMergeQueuePullRoute, buildMergeQueuesRoute, type PullRequestRouteRef } from "../../routes.js";
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
   import type { ListItemTarget } from "../../stores/item-actions.js";
+  import { registerScopedActions } from "../../stores/keyboard/registry.svelte.js";
   import { navigate, replaceUrl, withBasePath } from "../../stores/router.svelte.js";
   import {
     createRangeSelection,
@@ -286,10 +287,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && selection.active) {
-      event.preventDefault();
-      selection.clear();
-    } else if (isSelectAllShortcut(event)) {
+    if (isSelectAllShortcut(event)) {
       event.preventDefault();
       selection.selectAll();
     }
@@ -301,6 +299,20 @@
     if (options?.replace) replaceUrl(path);
     else navigate(path);
   }
+
+  $effect(() =>
+    registerScopedActions("merge-queues", [
+      {
+        id: "merge-queues.close-item",
+        label: "Back to merge queues",
+        scope: "view-pulls",
+        binding: { key: "Escape" },
+        priority: 1,
+        when: (ctx) => ctx.page === "queues" && selectedPR !== null,
+        handler: () => navigate(buildMergeQueuesRoute()),
+      },
+    ]),
+  );
 
   function openStackMember(ref: PullRequestRouteRef): boolean {
     navigate(buildMergeQueuePullRoute(ref));

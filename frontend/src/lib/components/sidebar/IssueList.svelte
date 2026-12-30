@@ -312,10 +312,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && issueSelection.active) {
-      event.preventDefault();
-      issueSelection.clear();
-    } else if (isSelectAllShortcut(event)) {
+    if (isSelectAllShortcut(event)) {
       event.preventDefault();
       issueSelection.selectAll();
     }

@@ -30,6 +30,7 @@ type WorkflowDispatchProgressPayload struct {
 	PlatformHost            string               `json:"platform_host"`
 	PlatformRepoID          int64                `json:"platform_repo_id"`
 	BitbucketRepositoryUUID uuid.UUID            `json:"bitbucket_repository_uuid,omitzero"`
+	TangledRepositoryDID    string               `json:"tangled_repository_did,omitzero"`
 	RepoPath                string               `json:"repo_path"`
 	Owner                   string               `json:"owner"`
 	Name                    string               `json:"name"`
@@ -126,7 +127,7 @@ func (h *Handler) publishProgress(follow dispatchFollow, status string, run *pla
 		DispatchID:   follow.dispatchID,
 		Status:       status,
 	}
-	payload.PlatformRepoID, payload.BitbucketRepositoryUUID = follow.repo.Key.Wire()
+	payload.PlatformRepoID, payload.BitbucketRepositoryUUID, payload.TangledRepositoryDID = follow.repo.Key.Wire()
 	if run != nil {
 		response := workflowRun(*run)
 		payload.Run = &response

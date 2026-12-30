@@ -22,7 +22,7 @@ type ProviderSettingsResponse struct {
 type ProviderRepositoryObservation struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
 	RepoPath     string                 `json:"repo_path"`

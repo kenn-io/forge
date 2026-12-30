@@ -23,7 +23,7 @@ const ProviderStateReviewDraft = "review_draft"
 type ProviderStateRepository struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner        string                 `json:"owner"`
 	Name         string                 `json:"name"`
 }
@@ -208,14 +208,14 @@ func (d *DB) listReviewDraftStateForHandoff(
 ) ([]ProviderStateRecord, error) {
 	rows, err := d.roQueryContext(ctx, `
 		SELECT draft.id, r.platform, r.platform_host, r.platform_repo_id,
-		       r.bitbucket_repository_uuid,
+		       r.bitbucket_repository_uuid, r.tangled_repository_did,
 		       r.owner, r.name, mr.number, draft.body, draft.action
 		FROM forge_mr_review_drafts draft
 		JOIN forge_merge_requests mr ON mr.id = draft.merge_request_id
 		JOIN forge_repos r ON r.id = mr.repo_id
-		WHERE (r.platform_repo_id > 0 OR r.bitbucket_repository_uuid <> '')
+		WHERE (r.platform_repo_id > 0 OR r.bitbucket_repository_uuid <> '' OR r.tangled_repository_did <> '')
 		ORDER BY r.platform, r.platform_host, r.platform_repo_id,
-		         r.bitbucket_repository_uuid, mr.number`)
+		         r.bitbucket_repository_uuid, r.tangled_repository_did, mr.number`)
 	if err != nil {
 		return nil, fmt.Errorf("list review drafts for provider state handoff: %w", err)
 	}
@@ -226,9 +226,9 @@ func (d *DB) listReviewDraftStateForHandoff(
 		var provider, host, owner, name string
 		var repoKey platform.RepositoryKey
 		var payload ProviderStateReviewDraftPayload
-		keyID, keyUUID := repositoryKeyColumns(&repoKey)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&repoKey)
 		if err := rows.Scan(
-			&draftID, &provider, &host, keyID, keyUUID, &owner, &name,
+			&draftID, &provider, &host, keyID, keyUUID, keyDID, &owner, &name,
 			&payload.PullNumber, &payload.Body, &payload.Action,
 		); err != nil {
 			return nil, err

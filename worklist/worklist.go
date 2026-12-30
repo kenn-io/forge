@@ -32,6 +32,7 @@ type ItemRef struct {
 	PlatformHost            string `json:"platform_host,omitzero" jsonschema:"required for self-hosted hosts; omit for the public host"`
 	PlatformRepoID          int64  `json:"platform_repo_id,omitzero"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitzero"`
+	TangledRepositoryDID    string `json:"tangled_repository_did,omitzero"`
 	Owner                   string `json:"owner"`
 	Name                    string `json:"name"`
 	Number                  int    `json:"number"`
@@ -138,7 +139,7 @@ func (r ItemRef) RepositoryKey() (platform.RepositoryKey, error) {
 	if err != nil {
 		return platform.RepositoryKey{}, errors.New("bitbucket_repository_uuid must be a UUID")
 	}
-	return platform.RepositoryKeyFromWire(r.PlatformRepoID, repositoryUUID)
+	return platform.RepositoryKeyFromWire(r.PlatformRepoID, repositoryUUID, r.TangledRepositoryDID)
 }
 
 func (r ItemRef) validate() error {

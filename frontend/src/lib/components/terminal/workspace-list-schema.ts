@@ -62,6 +62,7 @@ export type WorkspaceListItem = Pick<
       | "private"
       | "provider"
       | "repo_path"
+      | "tangled_repository_did"
     >;
     readonly tmux_pane_title?: string | null;
     readonly fleet_host_key?: string;
@@ -77,6 +78,7 @@ const Repo = Schema.Struct({
   platform_host: Schema.String,
   platform_repo_id: Schema.optionalKey(Schema.Number),
   bitbucket_repository_uuid: Schema.optionalKey(Schema.String),
+  tangled_repository_did: Schema.optionalKey(Schema.String),
   private: Schema.optionalKey(Schema.Boolean),
   provider: Schema.String,
   repo_path: Schema.String,

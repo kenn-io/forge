@@ -17,4 +17,6 @@ export interface CreateAdHocWorkspaceHostInputBody {
    * @pattern ^([0-9a-f]{40})?$
    */
   source_revision?: string;
+  /** Tangled repository DID; set instead of platform_repo_id for Tangled */
+  tangled_repository_did?: string;
 }

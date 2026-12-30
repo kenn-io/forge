@@ -1,4 +1,4 @@
-package github
+package syncertest
 
 import (
 	"net/http"
@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
 	platformgitlab "go.kenn.io/forge/platform/gitlab"
@@ -56,7 +58,7 @@ func TestGitLabTagPipelineDoesNotReplaceFailedMergeRequestPipeline(t *testing.T)
 	t.Cleanup(api.Close)
 
 	client, err := platformgitlab.NewClient(
-		"gitlab.example.com", newMutableRuntimeAuthTokenSource("token"),
+		"gitlab.example.com", staticGiteaLikeToken{kind: platform.KindGitLab, host: "gitlab.example.com"},
 		platformgitlab.WithTransport(http.DefaultTransport),
 		platformgitlab.WithBaseURLForTesting(api.URL+"/api/v4"),
 		platformgitlab.WithoutRetriesForTesting(),
@@ -64,15 +66,17 @@ func TestGitLabTagPipelineDoesNotReplaceFailedMergeRequestPipeline(t *testing.T)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(client)
 	require.NoError(err)
-	repo := RepoRef{
+	repo := ghclient.RepoRef{
 		Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com",
 		Owner: "example", Name: "project-a", RepoPath: "example/project-a",
 		Key: platform.RepositoryIDKey(42),
 	}
 	d := openTestDB(t)
-	repoID, err := reposeed.Seed(ctx, d, verifiedDBRepoIdentity(platformRepoRef(repo)))
+	repoID, err := reposeed.Seed(ctx, d, platformdb.DBRepoIdentity(platform.RepoRef{
+		Platform: repo.Platform, Host: repo.PlatformHost, Owner: repo.Owner, Name: repo.Name, RepoPath: repo.RepoPath, Key: repo.Key,
+	}))
 	require.NoError(err)
-	syncer := NewSyncerWithRegistry(registry, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
+	syncer := ghclient.NewSyncerWithRegistry(registry, d, nil, []ghclient.RepoRef{repo}, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 
 	require.NoError(syncer.SyncMROnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "example", "project-a", 7))

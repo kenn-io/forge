@@ -743,6 +743,12 @@ type MergeRequest struct {
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
 	LastActivityAt           time.Time
+	// LastActivityAtUnknown reports that the provider response carried no
+	// comment times, so a later stored LastActivityAt stays.
+	LastActivityAtUnknown bool `json:"-"`
+	// UpdatedAtCanRegress reports that an earlier UpdatedAt than the stored one
+	// can still be current. The update applies and the later time stays.
+	UpdatedAtCanRegress      bool `json:"-"`
 	MergedAt                 *time.Time
 	ClosedAt                 *time.Time
 	MergeableState           string
@@ -931,6 +937,8 @@ type ListMergeRequestsOpts struct {
 	Limit             int
 	Offset            int
 	WorkspaceActivity []ItemActivityOverride
+	// DetailStale keeps pull requests that changed since their last complete detail read.
+	DetailStale bool
 	// HeadBranch matches the exact head branch; empty matches any branch.
 	HeadBranch string
 	// BaseBranch matches the exact base branch; empty matches any branch.
@@ -1021,11 +1029,14 @@ type Issue struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	LastActivityAt     time.Time
-	ClosedAt           *time.Time
-	DetailFetchedAt    *time.Time
-	Starred            bool
-	Labels             []Label  `json:"labels,omitempty"`
-	Assignees          []string `json:"assignees,omitzero"` // Parsed assignees
+	// LastActivityAtUnknown reports that the provider response carried no
+	// comment times, so a later stored LastActivityAt stays.
+	LastActivityAtUnknown bool `json:"-"`
+	ClosedAt              *time.Time
+	DetailFetchedAt       *time.Time
+	Starred               bool
+	Labels                []Label  `json:"labels,omitempty"`
+	Assignees             []string `json:"assignees,omitzero"` // Parsed assignees
 }
 
 type IssueEvent struct {
@@ -1087,6 +1098,8 @@ type ListIssuesOpts struct {
 	ExcludeLabels []string
 	// HideBots drops issues a bot account opened.
 	HideBots bool
+	// DetailStale keeps issues that changed since their last complete detail read.
+	DetailStale bool
 	// HasWorkspace and NoWorkspace keep issues with or without their own workspace on this
 	// server, which WorkspaceItems names.
 	HasWorkspace   bool
@@ -1490,7 +1503,7 @@ var (
 type WorkspaceLaunchRepository struct {
 	Provider      string                 `json:"provider"`
 	PlatformHost  string                 `json:"platform_host"`
-	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner         string                 `json:"owner"`
 	Name          string                 `json:"name"`
 	CloneURL      string                 `json:"clone_url"`
@@ -1599,7 +1612,11 @@ func (spec WorkspaceLaunchSpec) Validate() error {
 		if spec.Pull == nil {
 			return errors.New("pull-request workspace launch specification requires pull metadata")
 		}
-		if strings.TrimSpace(spec.Pull.HeadBranch) == "" {
+		if platform.FetchesHeadByCommit(platform.Kind(spec.Repository.Provider)) {
+			if !platform.IsFullCommitID(spec.Pull.HeadOID) {
+				return errors.New("workspace launch pull head commit is required")
+			}
+		} else if strings.TrimSpace(spec.Pull.HeadBranch) == "" {
 			return errors.New("workspace launch pull head branch is required")
 		}
 		if spec.Pull.SnapshotRevision <= 0 {

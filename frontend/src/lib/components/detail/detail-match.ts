@@ -30,6 +30,7 @@ export function repoIdentityMatches(
       platform_host?: string;
       platform_repo_id?: number;
       bitbucket_repository_uuid?: string;
+      tangled_repository_did?: string;
       repo_path?: string;
     };
   },

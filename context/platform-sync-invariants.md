@@ -15,12 +15,13 @@ boundaries and capabilities.
 ## Repository Identity And Catalog
 
 Repository identity is `(platform, platform_host, key)` where `key` is a
-positive integer ID for all providers except Bitbucket Cloud (repository UUID).
+positive integer ID for all providers except Bitbucket Cloud (repository UUID)
+and Tangled (repository DID).
 GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
 
 - **Typed keys (`platform.RepositoryKey`):** hold `RepositoryKey` in Go (never
   bare int/UUID pairs or hashed UUIDs); flat `platform_repo_id`/
-  `bitbucket_repository_uuid` exist only at wire/SQL boundaries (derived from
+  `bitbucket_repository_uuid`/`tangled_repository_did` exist only at wire/SQL boundaries (derived from
   `RepositoryKey.Wire`, no parallel JSON structs; register Huma APIs with
   `WithRepositoryKeyWireSchemas`; never add `MarshalJSON` to embedded DTOs).
   Store absent Cloud UUID as `""`, never nil UUID. Frontend keys via
@@ -109,6 +110,19 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   threads stay disabled until wire-verified; validate diff fetches against
   observed head). Scope Git credential parsing to Bitbucket (colons are valid
   in other providers' tokens).
+- **Tangled:** `tangled.org` only, read anonymously (`SourceKindAnonymous`), so
+  it has no mutations. Issues and pull requests share one number space. Tickets
+  carry no update time: `UpdatedAt` is the newest patch, never a state change,
+  because open lists omit reopen times and a regressing time is rejected as
+  stale. A moderator can delete the newest patch, so pull requests set
+  `UpdatedAtCanRegress`: sync applies the older snapshot but keeps the latest
+  time it has seen. List sync leaves issue timelines to the detail queue, which
+  keeps its progress when the budget runs out and owes every closed item one
+  read of its closed revision (`detail_revision`, never a time comparison). Never let the provider return a partial record:
+  only `temp.repo.getRepoByName` documents the default branch, and a patch with
+  a malformed commit is an error. A patch may name no source, so launch specs
+  require the head commit, which Git fetches from the base repository, and not
+  a branch.
 - **Markdown media:**
   - Serve markdown SVGs with a sandboxed origin and scripts disabled (including
     cache hits); key image cache by stable repo ID.

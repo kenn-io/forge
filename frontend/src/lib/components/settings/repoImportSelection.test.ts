@@ -90,6 +90,7 @@ describe("repo import selection helpers", () => {
       "forgejo",
       "gitea",
       "bitbucket",
+      "tangled",
     ]);
     expect(repoImportProvider("forgejo")).toMatchObject({
       defaultHost: "codeberg.org",

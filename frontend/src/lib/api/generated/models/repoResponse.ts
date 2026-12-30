@@ -24,6 +24,7 @@ export interface RepoResponse {
   PlatformHost: string;
   PlatformRepoID: number;
   Private?: boolean;
+  TangledRepositoryDID?: string;
   ViewerCanMerge: boolean;
   capabilities: ProviderCapabilitiesResponse;
   operations: RepoOperations;

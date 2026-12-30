@@ -1642,7 +1642,7 @@ func TestConfigProviderTokenSourcesKeepsCredentiallessPlatformHosts(t *testing.T
 
 	plans := cfg.ProviderTokenSources()
 
-	require.Len(plans, 2)
+	require.Len(plans, 3)
 	assert.Equal(
 		tokenauth.Key{Platform: "gitlab", Host: "gitlab.example.com"},
 		plans[0].Descriptor.Key,
@@ -1675,7 +1675,7 @@ func TestConfigCloneTokenDescriptorsFollowProviderChains(t *testing.T) {
 
 	descs := cfg.CloneTokenDescriptors()
 
-	require.Len(descs, 3)
+	require.Len(descs, 4)
 	assert.Equal(tokenauth.CloneKey("code.example.com"), descs[0].Key)
 	assert.Empty(descs[0].Candidates)
 	assert.Equal(tokenauth.CloneKey("tokenless.example.com"), descs[1].Key)
@@ -1717,7 +1717,7 @@ func TestConfigProviderTokenSourcesPlansEffectiveDescriptors(t *testing.T) {
 
 	plans := cfg.ProviderTokenSources()
 
-	require.Len(t, plans, 4)
+	require.Len(t, plans, 5)
 	assert.True(plans[0].Required)
 	assert.Equal(tokenauth.Key{
 		Platform: "github",
@@ -1737,13 +1737,13 @@ func TestConfigProviderTokenSourcesPlansEffectiveDescriptors(t *testing.T) {
 	assert.Equal("PLATFORM_FORGEJO_TOKEN", plans[3].Descriptor.Candidates[0].EnvName)
 }
 
-func TestConfigProviderTokenSourcesIncludesOptionalDefaultGitHub(t *testing.T) {
+func TestConfigProviderTokenSourcesIncludesOptionalDefaults(t *testing.T) {
 	assert := assert.New(t)
 	cfg := &Config{GitHubTokenEnv: "KENN_FORGE_GITHUB_TOKEN"}
 
 	plans := cfg.ProviderTokenSources()
 
-	require.Len(t, plans, 1)
+	require.Len(t, plans, 2)
 	assert.False(plans[0].Required)
 	assert.Equal(tokenauth.Key{Platform: "github", Host: "github.com"}, plans[0].Descriptor.Key)
 	require.Len(t, plans[0].Descriptor.Candidates, 2)
@@ -1751,6 +1751,9 @@ func TestConfigProviderTokenSourcesIncludesOptionalDefaultGitHub(t *testing.T) {
 	assert.Equal("KENN_FORGE_GITHUB_TOKEN", plans[0].Descriptor.Candidates[0].EnvName)
 	assert.Equal(tokenauth.SourceKindGitHubCLI, plans[0].Descriptor.Candidates[1].Kind)
 	assert.Equal("github.com", plans[0].Descriptor.Candidates[1].Host)
+	assert.False(plans[1].Required)
+	assert.Equal(tokenauth.Key{Platform: "tangled", Host: "tangled.org"}, plans[1].Descriptor.Key)
+	assert.True(plans[1].Descriptor.Anonymous())
 }
 
 func TestValidateAllowsDistinctGitHubRepoTokenSources(t *testing.T) {
@@ -5594,4 +5597,19 @@ func TestTerminalRexConfigRoundTrip(t *testing.T) {
 		_, err := Load(writeConfig(t, "[terminal]\nrex_endpoint = "+strconv.Quote(bad)+"\n"))
 		require.ErrorContains(t, err, "terminal.rex_endpoint")
 	}
+}
+
+func TestTangledAcceptsOnlyItsPublicHost(t *testing.T) {
+	repo := func(host string) string {
+		return "[[repos]]\nplatform = \"tangled\"\nplatform_host = \"" + host + "\"\nowner = \"owner.example\"\nname = \"widgets\"\n"
+	}
+	for _, host := range []string{"tangled.org", "https://Tangled.org/"} {
+		cfg, err := Load(writeConfig(t, repo(host)))
+		require.NoError(t, err)
+		assert.Equal(t, "tangled.org", cfg.Repos[0].PlatformHostOrDefault())
+	}
+	_, err := Load(writeConfig(t, repo("knot.example")))
+	require.ErrorContains(t, err, `use "tangled.org"`)
+	_, err = Load(writeConfig(t, "[[platforms]]\ntype = \"tangled\"\nhost = \"knot.example\"\n"))
+	require.ErrorContains(t, err, `use "tangled.org"`)
 }

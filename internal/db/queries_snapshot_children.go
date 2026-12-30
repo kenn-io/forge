@@ -414,7 +414,7 @@ func (d *DB) MarkMergeRequestDetailFetchedSnapshot(
 ) (bool, error) {
 	const markQuery = `
 		UPDATE forge_merge_requests
-		SET detail_fetched_at = datetime('now'), ci_had_pending = ?
+		SET detail_fetched_at = datetime('now'), detail_revision = snapshot_revision, ci_had_pending = ?
 		WHERE id = ? AND snapshot_revision = ?`
 	if len(eventMetadataUpdates) == 0 {
 		return d.updateApplied(ctx, "mark merge-request detail fetched",
@@ -453,7 +453,7 @@ func (d *DB) MarkIssueDetailFetchedSnapshot(
 ) (bool, error) {
 	return d.updateApplied(ctx, "mark issue detail fetched", `
 		UPDATE forge_issues
-		SET detail_fetched_at = datetime('now')
+		SET detail_fetched_at = datetime('now'), detail_revision = snapshot_revision
 		WHERE id = ? AND snapshot_revision = ?`, issueID, expectedRevision)
 }
 

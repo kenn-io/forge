@@ -15,4 +15,5 @@ export interface CreateDevboxWorkspaceInputBody {
   platform_repo_id?: number;
   provider: string;
   reuse_existing_branch?: boolean;
+  tangled_repository_did?: string;
 }

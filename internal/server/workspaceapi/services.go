@@ -51,7 +51,7 @@ type CreateAdHocWorkspaceRequest struct {
 // automation. Its JSON form flattens the key; see platform.MarshalKeyedJSON.
 type ProviderWorkspaceItemRequest struct {
 	Repository providerplane.RepositoryRoute `json:"repository"`
-	RepoKey    platform.RepositoryKey        `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	RepoKey    platform.RepositoryKey        `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	ItemType   string                        `json:"item_type"`
 	ItemNumber int                           `json:"item_number"`
 }

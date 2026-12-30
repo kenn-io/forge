@@ -153,6 +153,7 @@ func resolvePlatform(host string, known []KnownPlatformHost) (string, bool) {
 		platformpkg.KindGitLab,
 		platformpkg.KindForgejo,
 		platformpkg.KindGitea,
+		platformpkg.KindTangled,
 	} {
 		defaultHost, ok := platformpkg.DefaultHost(kind)
 		if ok && strings.EqualFold(defaultHost, host) {

@@ -219,7 +219,7 @@ func TestCollectProviderTokenSourcesDegradedKeepsOrdinaryHostWhenArchiveFails(t 
 		},
 	)
 	require.NoError(err)
-	assert.Len(startup.Registry.Providers(), 1)
+	assert.Len(startup.Registry.Providers(), 2)
 	route := startup.githubRoutes[tokenauth.Key{
 		Platform: "github", Host: "github.com", Scope: "owner:acme",
 	}]
@@ -1533,7 +1533,10 @@ func TestBuildProviderControlPlaneOrDegradedKeepsServerBootableWhenGitHubUnavail
 		}},
 	)
 	require.NoError(err)
-	assert.Empty(startup.Registry.Providers())
+	_, err = startup.Registry.RepositoryReader(platform.KindGitHub, "github.com")
+	require.ErrorIs(err, platform.ErrProviderNotConfigured)
+	_, err = startup.Registry.RepositoryReader(platform.KindTangled, "tangled.org")
+	assert.NoError(err, "a first Tangled repository can be imported without any configuration")
 }
 
 func TestCollectProviderTokenSourcesDegradedExcludesFailedHost(t *testing.T) {
@@ -1597,8 +1600,6 @@ func TestBuildProviderControlPlaneOrDegradedKeepsHealthyProvidersWhenGitHubFails
 		}},
 	)
 	require.NoError(err)
-	require.Len(startup.Registry.Providers(), 1,
-		"the healthy GitLab host must keep syncing")
 	assert.Empty(startup.githubClients)
 	_, gitLabErr := startup.Registry.RepositoryReader(
 		platform.KindGitLab, "gitlab.example.com",

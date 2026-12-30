@@ -92,7 +92,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 				continue
 			}
 			unresolved := snapshot.SnapshotRepository{ID: "unresolved:" + string(ref.Platform) + ":" + ref.Host + ":" + ref.RepoPath, Provider: string(ref.Platform), Host: ref.Host, Path: ref.RepoPath, SyncError: "Configured repository has no active cached identity"}
-			unresolved.ProviderID, unresolved.BitbucketRepositoryUUID = ref.Key.Wire()
+			unresolved.ProviderID, unresolved.BitbucketRepositoryUUID, unresolved.TangledRepositoryDID = ref.Key.Wire()
 			result.Repositories = append(result.Repositories, unresolved)
 			continue
 		}
@@ -108,7 +108,7 @@ func (s *Service) snapshot(ctx context.Context, opts SnapshotOptions, afterCover
 		repos[repo.ID] = *repo
 		repoIDs = append(repoIDs, repo.ID)
 		record := snapshot.SnapshotRepository{ID: snapshotRepositoryID(*repo), Provider: repo.Platform, Host: repo.PlatformHost, Path: repo.RepoPath, DefaultBranch: repo.DefaultBranch, LastSyncAt: repo.LastSyncCompletedAt, SyncError: repo.LastSyncError}
-		record.ProviderID, record.BitbucketRepositoryUUID = repo.Key.Wire()
+		record.ProviderID, record.BitbucketRepositoryUUID, record.TangledRepositoryDID = repo.Key.Wire()
 		repoPositions[repo.ID] = len(result.Repositories)
 		result.Repositories = append(result.Repositories, record)
 	}

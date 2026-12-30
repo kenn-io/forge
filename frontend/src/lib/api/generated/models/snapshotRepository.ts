@@ -15,4 +15,5 @@ export interface SnapshotRepository {
   provider: string;
   provider_id: number;
   sync_error: string;
+  tangled_repository_did?: string;
 }

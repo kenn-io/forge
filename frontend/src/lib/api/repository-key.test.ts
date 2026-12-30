@@ -22,8 +22,21 @@ describe("repository keys", () => {
     expect(repositoryKeyFromWire(repositoryKeyToWire(key))).toEqual(key);
   });
 
+  it("round-trips a Tangled DID through the wire and browser storage", () => {
+    const did = "did:plc:repowidgets";
+    const key = repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 0, tangled_repository_did: did });
+    expect(key).toEqual({ kind: "did", did });
+    expect(repositoryKeyToRequiredWire(key!)).toEqual({ platform_repo_id: 0, tangled_repository_did: did });
+    expect(repositoryKeyFromWire<RepositoryKeyWire>(repositoryKeyToWire(key))).toBe(key);
+    expect(repositoryKeyFromStored(repositoryKeyToStored(key))).toBe(key);
+    expect(sameRepositoryKey(key, repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 42 }))).toBe(false);
+    expect(
+      repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 42, tangled_repository_did: did }),
+    ).toBeUndefined();
+  });
+
   it("round-trips a Bitbucket Cloud UUID without sending an integer ID", () => {
-    const key = repositoryKeyFromWire({ platform_repo_id: 0, bitbucket_repository_uuid: cloudUUID });
+    const key = repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 0, bitbucket_repository_uuid: cloudUUID });
     expect(key).toEqual({ kind: "uuid", uuid: cloudUUID });
     expect(repositoryKeyToWire(key)).toEqual({ bitbucket_repository_uuid: cloudUUID });
     expect(repositoryKeyToRequiredWire(key!)).toEqual({ platform_repo_id: 0, bitbucket_repository_uuid: cloudUUID });
@@ -42,9 +55,13 @@ describe("repository keys", () => {
 
   it("rejects missing or contradictory identities", () => {
     expect(repositoryKeyFromWire<RepositoryKeyWire>({})).toBeUndefined();
-    expect(repositoryKeyFromWire({ platform_repo_id: 0, bitbucket_repository_uuid: "" })).toBeUndefined();
+    expect(
+      repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 0, bitbucket_repository_uuid: "" }),
+    ).toBeUndefined();
     expect(repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: -3 })).toBeUndefined();
-    expect(repositoryKeyFromWire({ platform_repo_id: 7, bitbucket_repository_uuid: cloudUUID })).toBeUndefined();
+    expect(
+      repositoryKeyFromWire<RepositoryKeyWire>({ platform_repo_id: 7, bitbucket_repository_uuid: cloudUUID }),
+    ).toBeUndefined();
     expect(repositoryKeyToWire(undefined)).toEqual({});
   });
 

@@ -15,7 +15,7 @@
   import HubAccountsLink from "../accounts/HubAccountsLink.svelte";
   import ProviderConnect from "../accounts/ProviderConnect.svelte";
   import { accountsPath, organizationTokenTarget } from "../accounts/organizationToken.js";
-  import { repoImportProvider, repoImportProviders } from "./repoImportProviders.js";
+  import { accountProviders, repoImportProvider } from "./repoImportProviders.js";
   import RestartSetting from "./RestartSetting.svelte";
 
   let { hub, onRestarted = () => {}, restarting = $bindable(false) }: {
@@ -30,7 +30,7 @@
   let organization = $state<string | undefined>();
   let error = $state("");
   let accountsVersion = 0;
-  const options: SelectDropdownOption[] = repoImportProviders.filter((p) => p.id !== "bitbucket").map((p) => ({ value: p.id, label: p.label }));
+  const options: SelectDropdownOption[] = accountProviders.map((p) => ({ value: p.id, label: p.label }));
   async function refresh(): Promise<void> {
     const version = ++accountsVersion;
     try { const result = await listAccounts(); if (version === accountsVersion) { accounts = result.accounts; error = ""; } }

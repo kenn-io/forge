@@ -46,7 +46,7 @@ type RepositoryDescriptorRequest struct {
 	PlatformHost string                 `json:"platform_host"`
 	Owner        string                 `json:"owner,omitempty"`
 	Name         string                 `json:"name,omitempty"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 }
 
 func (r RepositoryDescriptorRequest) Validate() error {
@@ -132,7 +132,7 @@ type RepositoryDescriptor struct {
 	ProtocolVersion int                    `json:"protocol_version"`
 	Provider        string                 `json:"provider"`
 	PlatformHost    string                 `json:"platform_host"`
-	Key             platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+	Key             platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 	Owner           string                 `json:"owner"`
 	Name            string                 `json:"name"`
 	CloneURL        string                 `json:"clone_url"`
@@ -331,6 +331,7 @@ func validateProviderHostPair(kind platform.Kind, host string) error {
 	for _, other := range []platform.Kind{
 		platform.KindGitHub, platform.KindGitLab,
 		platform.KindForgejo, platform.KindGitea, platform.KindBitbucket,
+		platform.KindTangled,
 	} {
 		if other == kind {
 			continue

@@ -63,7 +63,7 @@ export function visibleScreen(route: Route, ready: boolean, onboarding: boolean)
 }
 
 // Must match the daemon's provider allowlist in internal/telemetry/telemetry.go.
-export const PR_PROVIDERS = ["github", "gitlab", "forgejo", "gitea", "bitbucket"] as const;
+export const PR_PROVIDERS = ["github", "gitlab", "forgejo", "gitea", "bitbucket", "tangled"] as const;
 // WorkspaceDetail["item_type"] must match the daemon's item_type allowlist in internal/telemetry/telemetry.go.
 type CoreAction =
   | { event: "pr_viewed"; properties: { provider: (typeof PR_PROVIDERS)[number] } }

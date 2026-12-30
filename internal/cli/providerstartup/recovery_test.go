@@ -342,10 +342,14 @@ func TestRecoveredHostGetsCurrentBudgetCeiling(t *testing.T) {
 	require.NotNil(loop)
 	loop(t.Context())
 
-	require.NotEmpty(h.syncer.Budgets())
+	recovered := 0
 	for rateKey, budget := range h.syncer.Budgets() {
-		assert.Equal(1200, budget.Limit(), rateKey)
+		if h.syncer.RateTrackers()[rateKey].Provider() == "github" {
+			assert.Equal(1200, budget.Limit(), rateKey)
+			recovered++
+		}
 	}
+	require.Positive(recovered)
 }
 
 func TestRejectedGitHubCredentialStaysUnavailable(t *testing.T) {

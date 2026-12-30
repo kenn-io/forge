@@ -102,6 +102,7 @@ export function parseRepositoryKeyQuery(params: URLSearchParams): RepositoryKey 
   return repositoryKeyFromWire({
     platform_repo_id: Number(params.get("platform_repo_id")),
     bitbucket_repository_uuid: params.get("bitbucket_repository_uuid"),
+    tangled_repository_did: params.get("tangled_repository_did"),
   });
 }
 

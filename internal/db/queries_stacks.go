@@ -190,7 +190,7 @@ func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilters []RepoFilter
 
 	stackQuery := fmt.Sprintf(`
 		SELECT s.id, s.repo_id, s.base_number, s.name, s.native, s.created_at, s.updated_at,
-		       r.id, r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid,
+		       r.id, r.platform, r.platform_host, r.platform_repo_id, r.bitbucket_repository_uuid, r.tangled_repository_did,
 		       r.owner, r.name, r.repo_path, r.default_branch, r.is_private
 		FROM forge_stacks s
 		JOIN forge_repos r ON r.id = s.repo_id
@@ -207,10 +207,10 @@ func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilters []RepoFilter
 	var stackIDs []int64
 	for rows.Next() {
 		var s StackWithRepo
-		keyID, keyUUID := repositoryKeyColumns(&s.Repo.Key)
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&s.Repo.Key)
 		if err := rows.Scan(
 			&s.ID, &s.RepoID, &s.BaseNumber, &s.Name, &s.Native, &s.CreatedAt, &s.UpdatedAt,
-			&s.Repo.ID, &s.Repo.Platform, &s.Repo.PlatformHost, keyID, keyUUID,
+			&s.Repo.ID, &s.Repo.Platform, &s.Repo.PlatformHost, keyID, keyUUID, keyDID,
 			&s.Repo.Owner, &s.Repo.Name, &s.Repo.RepoPath, &s.Repo.DefaultBranch, &s.Repo.Private,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan stack: %w", err)

@@ -80,6 +80,7 @@ type listActivityThreadEventsInput struct {
 	// BitbucketRepositoryUUID names a Bitbucket Cloud repository in place of
 	// platform_repo_id.
 	BitbucketRepositoryUUID string   `query:"bitbucket_repository_uuid"`
+	TangledRepositoryDID    string   `query:"tangled_repository_did"`
 	ItemType                string   `query:"item_type" enum:"pr,issue"`
 	ItemNumber              int      `query:"item_number" minimum:"1"`
 	Types                   []string `query:"types"`
@@ -1666,7 +1667,7 @@ func (s *Handlers) ListActivityThreadEvents(
 	if err != nil {
 		return nil, httpapi.Validation("query.bitbucket_repository_uuid", err.Error())
 	}
-	repoKey, err := httpapi.RequestRepositoryKey("query.platform_repo_id", input.PlatformRepoID, repositoryUUID)
+	repoKey, err := httpapi.RequestRepositoryKey("query.platform_repo_id", input.PlatformRepoID, repositoryUUID, input.TangledRepositoryDID)
 	if err != nil {
 		return nil, err
 	}
@@ -1886,7 +1887,7 @@ func (s *Handlers) trackedActivityRepoIDs(
 }
 
 func branchActivityURL(it db.ActivityItem) string {
-	if it.CommitSHA == "" && (it.AfterSHA == "" || (it.BeforeSHA == "" && it.Platform != string(platform.KindBitbucket))) {
+	if it.CommitSHA == "" && (it.AfterSHA == "" || (it.BeforeSHA == "" && it.Platform != string(platform.KindBitbucket) && !platform.IsTangled(it.Platform))) {
 		return ""
 	}
 	kind := platform.Kind(it.Platform)
@@ -1904,6 +1905,11 @@ func branchActivityURL(it db.ActivityItem) string {
 			return repoURL + "/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
 		}
 		return repoURL + "/commit/" + url.PathEscape(it.CommitSHA)
+	case platform.KindTangled:
+		if it.CommitSHA == "" && it.BeforeSHA != "" {
+			return repoURL + "/compare/" + url.PathEscape(it.BeforeSHA) + "..." + url.PathEscape(it.AfterSHA)
+		}
+		return repoURL + "/commit/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))
 	case platform.KindBitbucket:
 		return repoURL + "/commits/" + url.PathEscape(cmp.Or(it.CommitSHA, it.AfterSHA))
 	case platform.KindGitLab:

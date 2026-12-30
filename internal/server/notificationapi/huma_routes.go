@@ -55,6 +55,9 @@ func (s *Handlers) GetRateLimits(
 
 	hosts := make(map[string]itemapi.RateLimitHostStatus, len(trackers))
 	for key, rt := range trackers {
+		if (*s.Syncer).UnusedDefaultProvider(platform.Kind(rt.Provider())) {
+			continue
+		}
 		statusKey := itemapi.RateLimitStatusKey(rt)
 		hosts[statusKey] = itemapi.RateLimitHostStatus{
 			Provider:           rt.Provider(),
@@ -123,6 +126,9 @@ func (s *Handlers) GetRateLimits(
 		} else if prefix, remainder, ok := strings.Cut(key, ":"); ok {
 			providerName = prefix
 			host = remainder
+		}
+		if (*s.Syncer).UnusedDefaultProvider(platform.Kind(providerName)) {
+			continue
 		}
 		snapshot := budget.Snapshot()
 		ceilings[statusKey] = itemapi.LocalSyncCeilingStatus{

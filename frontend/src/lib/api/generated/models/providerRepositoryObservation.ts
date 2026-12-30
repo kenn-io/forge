@@ -10,4 +10,5 @@ export interface ProviderRepositoryObservation {
   platform_repo_id: number;
   provider: string;
   repo_path: string;
+  tangled_repository_did?: string;
 }

@@ -14,6 +14,7 @@ type repositoryWebURLInput struct {
 	Name                    string `path:"name"`
 	PlatformRepoID          int64  `query:"platform_repo_id"`
 	BitbucketRepositoryUUID string `query:"bitbucket_repository_uuid"`
+	TangledRepositoryDID    string `query:"tangled_repository_did"`
 }
 
 type repositoryWebURLHostInput struct {
@@ -23,6 +24,7 @@ type repositoryWebURLHostInput struct {
 	Name                    string `path:"name"`
 	PlatformRepoID          int64  `query:"platform_repo_id"`
 	BitbucketRepositoryUUID string `query:"bitbucket_repository_uuid"`
+	TangledRepositoryDID    string `query:"tangled_repository_did"`
 }
 
 type repositoryWebURLResponse struct {
@@ -31,19 +33,19 @@ type repositoryWebURLResponse struct {
 type repositoryWebURLOutput = httpapi.BodyOutput[repositoryWebURLResponse]
 
 func (s *Handlers) repositoryWebURL(ctx context.Context, input *repositoryWebURLInput) (*repositoryWebURLOutput, error) {
-	return s.readRepositoryWebURL(ctx, input.Provider, "", input.Owner, input.Name, input.PlatformRepoID, input.BitbucketRepositoryUUID)
+	return s.readRepositoryWebURL(ctx, input.Provider, "", input.Owner, input.Name, input.PlatformRepoID, input.BitbucketRepositoryUUID, input.TangledRepositoryDID)
 }
 
 func (s *Handlers) repositoryWebURLOnHost(ctx context.Context, input *repositoryWebURLHostInput) (*repositoryWebURLOutput, error) {
-	return s.readRepositoryWebURL(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.PlatformRepoID, input.BitbucketRepositoryUUID)
+	return s.readRepositoryWebURL(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.PlatformRepoID, input.BitbucketRepositoryUUID, input.TangledRepositoryDID)
 }
 
-func (s *Handlers) readRepositoryWebURL(ctx context.Context, provider, host, owner, name string, id int64, rawUUID string) (*repositoryWebURLOutput, error) {
+func (s *Handlers) readRepositoryWebURL(ctx context.Context, provider, host, owner, name string, id int64, rawUUID, rawDID string) (*repositoryWebURLOutput, error) {
 	repositoryUUID, err := platform.ParseRepositoryUUID(rawUUID)
 	if err != nil {
 		return nil, httpapi.Validation("query.bitbucket_repository_uuid", err.Error())
 	}
-	key, err := httpapi.RequestRepositoryKey("query.platform_repo_id", id, repositoryUUID)
+	key, err := httpapi.RequestRepositoryKey("query.platform_repo_id", id, repositoryUUID, rawDID)
 	if err != nil {
 		return nil, err
 	}

@@ -113,7 +113,7 @@ type WorklistChangesResponse struct {
 type WorklistItemRef struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
-	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	RepoKey      platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	ItemType     string                 `json:"item_type" enum:"pr,issue"`
 	Number       int                    `json:"number" minimum:"1"`
 }

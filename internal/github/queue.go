@@ -37,8 +37,10 @@ type QueueItem struct {
 	Watched             bool
 	IsOpen              bool
 	LargeRepo           bool
-	dailyDue            bool
-	nodeID              string
+	// FinalReadDue marks a closed item not read since it closed.
+	FinalReadDue bool
+	dailyDue     bool
+	nodeID       string
 }
 
 // WorstCaseCost returns the maximum wire attempts this item's
@@ -110,6 +112,9 @@ func commentRefreshDue(state string, updated, fetched time.Time, starred bool, n
 }
 
 func isEligible(qi *QueueItem, now time.Time) bool {
+	if qi.FinalReadDue {
+		return true
+	}
 	// Routine coverage is open-only. Detected changes may refresh a closed
 	// item; explicit user refreshes use the direct sync path.
 	if !qi.IsOpen && !updatedSinceLastFetch(qi) {

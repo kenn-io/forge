@@ -64,11 +64,11 @@ func LoadArchiveSnapshotRepository(ctx context.Context, tx *sql.Tx, identity Rep
 	} else {
 		match = repositoryKeyCondition("", identity.Key, &args)
 	}
-	keyID, keyUUID := repositoryKeyColumns(&repo.Key)
-	err := tx.QueryRowContext(ctx, `SELECT id,platform,platform_host,platform_repo_id,bitbucket_repository_uuid,owner,name,repo_path,web_url,clone_url,default_branch,last_sync_completed_at,COALESCE(last_sync_error,'')
+	keyID, keyUUID, keyDID := repositoryKeyColumns(&repo.Key)
+	err := tx.QueryRowContext(ctx, `SELECT id,platform,platform_host,platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,owner,name,repo_path,web_url,clone_url,default_branch,last_sync_completed_at,COALESCE(last_sync_error,'')
  FROM forge_repos WHERE lifecycle_state='active' AND platform=? AND platform_host=? AND `+match,
 		args...,
-	).Scan(&repo.ID, &repo.Platform, &repo.PlatformHost, keyID, keyUUID, &repo.Owner, &repo.Name, &repo.RepoPath, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.LastSyncCompletedAt, &repo.LastSyncError)
+	).Scan(&repo.ID, &repo.Platform, &repo.PlatformHost, keyID, keyUUID, keyDID, &repo.Owner, &repo.Name, &repo.RepoPath, &repo.WebURL, &repo.CloneURL, &repo.DefaultBranch, &repo.LastSyncCompletedAt, &repo.LastSyncError)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -361,7 +361,7 @@ func LoadArchiveSnapshotPullEvidence(ctx context.Context, tx *sql.Tx, repoIDs, m
 	if err != nil {
 		return nil, nil, err
 	}
-	refsRows, err := tx.QueryContext(ctx, archiveSnapshotPullScope+` SELECT l.repo_id,l.source_provider_id,l.source_number,l.target_number,l.source_url,l.dedupe_key,l.created_at,r.platform,r.platform_host,r.platform_repo_id,r.bitbucket_repository_uuid FROM pull_links l JOIN forge_repos r ON r.id=l.repo_id ORDER BY l.target_id,l.source_id,l.dedupe_key`, string(repos), true, observedAt.Add(-30*24*time.Hour).UTC(), observedAt.UTC(), true)
+	refsRows, err := tx.QueryContext(ctx, archiveSnapshotPullScope+` SELECT l.repo_id,l.source_provider_id,l.source_number,l.target_number,l.source_url,l.dedupe_key,l.created_at,r.platform,r.platform_host,r.platform_repo_id,r.bitbucket_repository_uuid,r.tangled_repository_did FROM pull_links l JOIN forge_repos r ON r.id=l.repo_id ORDER BY l.target_id,l.source_id,l.dedupe_key`, string(repos), true, observedAt.Add(-30*24*time.Hour).UTC(), observedAt.UTC(), true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -369,8 +369,8 @@ func LoadArchiveSnapshotPullEvidence(ctx context.Context, tx *sql.Tx, repoIDs, m
 	var refs []ArchiveSnapshotPullReference
 	for refsRows.Next() {
 		var r ArchiveSnapshotPullReference
-		keyID, keyUUID := repositoryKeyColumns(&r.TargetRepo.Key)
-		if err := refsRows.Scan(&r.RepoID, &r.SourceProviderID, &r.SourceNumber, &r.TargetNumber, &r.URL, &r.Key, &r.ObservedAt, &r.TargetRepo.Platform, &r.TargetRepo.PlatformHost, keyID, keyUUID); err != nil {
+		keyID, keyUUID, keyDID := repositoryKeyColumns(&r.TargetRepo.Key)
+		if err := refsRows.Scan(&r.RepoID, &r.SourceProviderID, &r.SourceNumber, &r.TargetNumber, &r.URL, &r.Key, &r.ObservedAt, &r.TargetRepo.Platform, &r.TargetRepo.PlatformHost, keyID, keyUUID, keyDID); err != nil {
 			return nil, nil, err
 		}
 		refs = append(refs, r)

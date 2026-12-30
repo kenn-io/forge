@@ -36,7 +36,7 @@ type RepositoryEvent struct {
 	Provider     string                 `json:"provider"`
 	PlatformHost string                 `json:"platform_host"`
 	RepoPath     string                 `json:"repo_path"`
-	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key          platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 }
 
 func (r RepositoryEvent) MarshalJSON() ([]byte, error) {

@@ -139,6 +139,22 @@ describe("Bitbucket item references", () => {
   });
 });
 
+describe("Tangled item links", () => {
+  it.each([
+    ["https://tangled.org/owner.example/widgets/pulls/7", "pr"],
+    ["https://tangled.org/owner.example/widgets/pulls/7/latest", "pr"],
+    ["https://tangled.org/owner.example/widgets/issues/7", "issue"],
+  ])("recognizes %s without a configured repository", (url, itemType) => {
+    expect(parseKnownProviderItemURL(url, [])).toMatchObject({
+      provider: "tangled",
+      owner: "owner.example",
+      name: "widgets",
+      number: 7,
+      itemType,
+    });
+  });
+});
+
 describe("links to a tab of a pull request", () => {
   it.each([
     ["github", undefined, "https://github.com/acme/widgets/pull/42", ["files", "changes", "commits", "checks"]],

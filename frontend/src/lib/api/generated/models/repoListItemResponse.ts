@@ -22,5 +22,6 @@ export interface RepoListItemResponse {
   PlatformHost: string;
   PlatformRepoID: number;
   Private?: boolean;
+  TangledRepositoryDID?: string;
   ViewerCanMerge: boolean;
 }

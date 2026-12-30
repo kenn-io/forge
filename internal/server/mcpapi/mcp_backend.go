@@ -54,13 +54,13 @@ func ValidateMCPRepositoryIdentity(identity mcpserver.RepositoryIdentity) error 
 		return mcpserver.FieldError("platform_host", "platform_host is required")
 	}
 	if identity.Key.IsZero() {
-		return mcpserver.FieldError("platform_repo_id", "platform_repo_id or bitbucket_repository_uuid is required")
+		return mcpserver.FieldError("platform_repo_id", "platform_repo_id, bitbucket_repository_uuid, or tangled_repository_did is required")
 	}
 	if !(platform.RepositoryIdentity{
 		Provider: identity.Provider, PlatformHost: identity.PlatformHost, Key: identity.Key,
 	}).Valid() {
 		return mcpserver.FieldError("bitbucket_repository_uuid",
-			"Bitbucket Cloud repositories take bitbucket_repository_uuid; every other repository takes platform_repo_id")
+			"Bitbucket Cloud repositories take bitbucket_repository_uuid; Tangled repositories take tangled_repository_did; every other repository takes platform_repo_id")
 	}
 	return nil
 }

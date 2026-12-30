@@ -16,4 +16,5 @@ export interface RepoRefResponse {
   private?: boolean;
   provider: string;
   repo_path: string;
+  tangled_repository_did?: string;
 }

@@ -49,8 +49,8 @@
     try {
       const repo = repos[Number(repoSelect.value)];
       if (!repo) { freshness.textContent = 'No tracked repositories.'; return; }
-      const {provider, platform_host, platform_repo_id, bitbucket_repository_uuid, owner, name, repo_path} = repo;
-      const identity = {provider, platform_host, platform_repo_id, bitbucket_repository_uuid, owner, name, repo_path};
+      const {provider, platform_host, platform_repo_id, bitbucket_repository_uuid, tangled_repository_did, owner, name, repo_path} = repo;
+      const identity = {provider, platform_host, platform_repo_id, bitbucket_repository_uuid, tangled_repository_did, owner, name, repo_path};
       const result = await call('kenn_forge_list_pull_contexts', {repo:identity, limit:25, offset:append ? nextOffset : 0});
       if (!append) pulls.replaceChildren();
       for (const row of result.items) {

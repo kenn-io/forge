@@ -109,11 +109,12 @@ type Repo struct {
 	RepoPath     string `toml:"repo_path,omitempty" json:"repo_path,omitempty"`
 	Platform     string `toml:"platform,omitempty" json:"platform,omitempty"`
 	PlatformHost string `toml:"platform_host,omitempty" json:"platform_host,omitempty"`
-	// PlatformRepoID and BitbucketRepositoryUUID are the file encoding of
+	// PlatformRepoID, BitbucketRepositoryUUID, and TangledRepositoryDID are the file encoding of
 	// the entry's pinned repository key; read and write them only through
 	// RepositoryKey and SetRepositoryKey.
 	PlatformRepoID          int64  `toml:"platform_repo_id,omitempty" json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string `toml:"bitbucket_repository_uuid,omitempty" json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `toml:"tangled_repository_did,omitempty" json:"tangled_repository_did,omitempty"`
 	TokenEnv                string `toml:"token_env,omitempty" json:"token_env,omitempty"`
 	TokenFile               string `toml:"token_file,omitempty" json:"token_file,omitempty"`
 	WorktreeBasePath        string `toml:"worktree_base_path,omitempty" json:"worktree_base_path,omitempty"`
@@ -137,7 +138,7 @@ type RepoPreset struct {
 // RepoPresetRepository stores provider-verified identity alongside the
 // last-known route used for display.
 //
-// PlatformRepoID and BitbucketRepositoryUUID are the file encoding of the
+// PlatformRepoID, BitbucketRepositoryUUID, and TangledRepositoryDID are the file encoding of the
 // member's repository key; read and write them only through RepositoryKey
 // and SetRepositoryKey.
 type RepoPresetRepository struct {
@@ -145,36 +146,37 @@ type RepoPresetRepository struct {
 	PlatformHost            string `toml:"platform_host" json:"platform_host"`
 	PlatformRepoID          int64  `toml:"platform_repo_id" json:"platform_repo_id"`
 	BitbucketRepositoryUUID string `toml:"bitbucket_repository_uuid,omitempty" json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `toml:"tangled_repository_did,omitempty" json:"tangled_repository_did,omitempty"`
 	RepoPath                string `toml:"repo_path" json:"repo_path"`
 }
 
 // RepositoryKey returns the member's repository key. Load validation
 // guarantees it decodes.
 func (r *RepoPresetRepository) RepositoryKey() platformpkg.RepositoryKey {
-	key, _ := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID)
+	key, _ := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID)
 	return key
 }
 
 // SetRepositoryKey stores key in the member's file encoding.
 func (r *RepoPresetRepository) SetRepositoryKey(key platformpkg.RepositoryKey) {
-	r.PlatformRepoID, r.BitbucketRepositoryUUID = repositoryKeyToConfig(key)
+	r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID = repositoryKeyToConfig(key)
 }
 
 // RepositoryKey returns the entry's pinned repository key, zero when the
 // entry pins none. Load validation guarantees it decodes.
 func (r *Repo) RepositoryKey() platformpkg.RepositoryKey {
-	key, _ := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID)
+	key, _ := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID)
 	return key
 }
 
 // SetRepositoryKey stores key in the entry's file encoding.
 func (r *Repo) SetRepositoryKey(key platformpkg.RepositoryKey) {
-	r.PlatformRepoID, r.BitbucketRepositoryUUID = repositoryKeyToConfig(key)
+	r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID = repositoryKeyToConfig(key)
 }
 
 // repositoryKeyFromConfig decodes an entry's key fields, naming the field to
 // fix in each error.
-func repositoryKeyFromConfig(id int64, repositoryUUID string) (platformpkg.RepositoryKey, error) {
+func repositoryKeyFromConfig(id int64, repositoryUUID, repositoryDID string) (platformpkg.RepositoryKey, error) {
 	if id < 0 {
 		return platformpkg.RepositoryKey{}, errors.New(
 			"platform_repo_id must be the provider's positive integer repository ID",
@@ -189,15 +191,24 @@ func repositoryKeyFromConfig(id int64, repositoryUUID string) (platformpkg.Repos
 			"set platform_repo_id or bitbucket_repository_uuid, not both",
 		)
 	}
-	return platformpkg.RepositoryKeyFromWire(id, parsed)
+	didKey, err := platformpkg.ParseRepositoryDID(repositoryDID)
+	if err != nil {
+		return platformpkg.RepositoryKey{}, fmt.Errorf("tangled_repository_did: %w", err)
+	}
+	if !didKey.IsZero() && (id > 0 || parsed != uuid.Nil()) {
+		return platformpkg.RepositoryKey{}, errors.New(
+			"set tangled_repository_did without platform_repo_id or bitbucket_repository_uuid",
+		)
+	}
+	return platformpkg.RepositoryKeyFromWire(id, parsed, repositoryDID)
 }
 
-func repositoryKeyToConfig(key platformpkg.RepositoryKey) (int64, string) {
-	id, repositoryUUID := key.Wire()
+func repositoryKeyToConfig(key platformpkg.RepositoryKey) (int64, string, string) {
+	id, repositoryUUID, repositoryDID := key.Wire()
 	if repositoryUUID == uuid.Nil() {
-		return id, ""
+		return id, "", repositoryDID
 	}
-	return id, repositoryUUID.String()
+	return id, repositoryUUID.String(), repositoryDID
 }
 
 func cloneRepoPresets(presets []RepoPreset) []RepoPreset {
@@ -252,7 +263,7 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 			// reports it. Other decode errors name their own field.
 			key := platformpkg.RepositoryKey{}
 			if raw.PlatformRepoID >= 0 {
-				if key, err = repositoryKeyFromConfig(raw.PlatformRepoID, raw.BitbucketRepositoryUUID); err != nil {
+				if key, err = repositoryKeyFromConfig(raw.PlatformRepoID, raw.BitbucketRepositoryUUID, raw.TangledRepositoryDID); err != nil {
 					return fmt.Errorf("repo_presets[%d].repos[%d]: %w", i, j, err)
 				}
 			}
@@ -275,6 +286,8 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 				field := "platform_repo_id"
 				if platformpkg.IsBitbucketCloud(provider, host) {
 					field = "bitbucket_repository_uuid"
+				} else if platformpkg.IsTangled(provider) {
+					field = "tangled_repository_did"
 				}
 				return fmt.Errorf("repo_presets[%d].repos[%d]: %s is required", i, j, field)
 			}
@@ -583,7 +596,7 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 	if r.Owner == "" || r.Name == "" {
 		return errors.New("must have owner and name")
 	}
-	key, err := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID)
+	key, err := repositoryKeyFromConfig(r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID)
 	if err != nil {
 		return err
 	}
@@ -790,6 +803,9 @@ func platformForRepoRefHost(host, configuredPlatform string) (string, bool) {
 	if matchHost == platformpkg.DefaultGiteaHost {
 		return string(platformpkg.KindGitea), true
 	}
+	if matchHost == platformpkg.DefaultTangledHost {
+		return string(platformpkg.KindTangled), true
+	}
 	return "", false
 }
 
@@ -859,7 +875,14 @@ func normalizePlatformHost(platform, raw string) (string, error) {
 			)
 		}
 	}
-	return normalizePlatformHostAuthority(raw, host)
+	host, err = normalizePlatformHostAuthority(raw, host)
+	if err != nil {
+		return "", err
+	}
+	if platformpkg.IsTangled(platform) && host != platformpkg.DefaultTangledHost {
+		return "", fmt.Errorf("platform_host %q is not supported for Tangled; use %q", raw, platformpkg.DefaultTangledHost)
+	}
+	return host, nil
 }
 
 func normalizePlatformHostAuthority(raw, host string) (string, error) {
@@ -3447,7 +3470,8 @@ func descriptorCredentialAvailable(desc tokenauth.Descriptor) bool {
 			if err == nil && strings.TrimSpace(secret.Value) != "" {
 				return true
 			}
-		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI:
+		case tokenauth.SourceKindGitHubCLI, tokenauth.SourceKindGitLabCLI, tokenauth.SourceKindForgejoCLI,
+			tokenauth.SourceKindAnonymous:
 		}
 	}
 	return false
@@ -3839,6 +3863,11 @@ func (c *Config) ProviderTokenSources() []ProviderTokenSource {
 	add(c.TokenSourceForPlatformHost(
 		defaultPlatform, platformpkg.DefaultGitHubHost, "", "",
 	), false)
+	// Tangled has no account to connect, so importing the first repository
+	// needs its client to exist already.
+	add(c.TokenSourceForPlatformHost(
+		string(platformpkg.KindTangled), platformpkg.DefaultTangledHost, "", "",
+	), false)
 	return out
 }
 
@@ -3949,6 +3978,11 @@ func (c *Config) TokenSourceForPlatformHost(
 		return tokenauth.Descriptor{}
 	}
 	desc := tokenauth.Descriptor{Key: tokenauth.Key{Platform: p, Host: h}}
+	if platformpkg.IsTangled(p) {
+		// Forge reads Tangled anonymously and has no use for a token there.
+		desc.Candidates = []tokenauth.Candidate{{Kind: tokenauth.SourceKindAnonymous}}
+		return desc
+	}
 	appendTokenFileEnvCandidates(&desc, repoTokenFile, repoTokenEnv)
 	// GitHub App installations are account-scoped and therefore belong only
 	// on repository or owner routes built by ResolveGitHubRepoTokenSource.

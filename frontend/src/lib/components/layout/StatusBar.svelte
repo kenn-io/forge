@@ -84,6 +84,7 @@
       platform_host?: string | undefined;
       platform_repo_id?: number | undefined;
       bitbucket_repository_uuid?: string | undefined;
+      tangled_repository_did?: string | undefined;
       repo_path?: string | undefined;
       owner?: string | undefined;
       name?: string | undefined;

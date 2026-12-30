@@ -8,7 +8,8 @@ Kenn Forge is an integrated agent workspace with local-first code forge sync. It
 pairs isolated Git worktrees for coding agents (native ACP chats, embedded T3
 Code threads, and durable tmux or Rex terminals) with a local SQLite mirror of
 pull requests, issues, diffs, merge queues, security alerts, and activity across
-GitHub, GitLab, Forgejo, Gitea, and Bitbucket, served from a single binary.
+GitHub, GitLab, Forgejo, Gitea, Bitbucket, and Tangled, served from a single
+binary.
 
 For a short visual tour, start with the [Guide to Forge](/guide/). To see what
 changed in the latest release, read the [Changelog](changelog.md).

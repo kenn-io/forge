@@ -77,7 +77,7 @@ type remoteHeadGitReader interface {
 }
 
 type mergeRequestHeadRefFetcher interface {
-	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *workspace.Workspace) error
+	RefreshWorkspaceMergeRequestHeadRef(ctx context.Context, ws *workspace.Workspace, headSHA string) error
 }
 
 const (
@@ -526,7 +526,7 @@ func (o *PushedHeadObserver) reserveMergeRequestHeadRefFetch(
 // counts. A failure is logged and retried by a later pass.
 func (o *PushedHeadObserver) FetchHeadRef(ctx context.Context, fetch HeadRefFetch) bool {
 	fetchCtx, cancel := context.WithTimeout(ctx, mergeRequestHeadFetchTimeout)
-	err := o.headRefs.RefreshWorkspaceMergeRequestHeadRef(fetchCtx, &fetch.workspace)
+	err := o.headRefs.RefreshWorkspaceMergeRequestHeadRef(fetchCtx, &fetch.workspace, fetch.providerSHA)
 	cancel()
 	failureKey := "head-ref:" + fetch.WorkspaceID
 	o.mu.Lock()
@@ -567,7 +567,7 @@ func (o *PushedHeadObserver) configureMissingUpstream(
 	trackingCache map[string]trackingLookup,
 ) (bool, error) {
 	head := strings.TrimSpace(mr.HeadBranch)
-	if head == "" || ws.ExternalWorktree {
+	if head == "" || ws.ExternalWorktree || workspace.StartsAtSubmittedHead(ws) {
 		return false, nil
 	}
 	if strings.TrimSpace(mr.HeadRepoCloneURL) == "" || platform.HeadRepo(

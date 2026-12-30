@@ -22,8 +22,8 @@
 kenn-forge pairs isolated Git worktrees for coding agents (native ACP chats,
 embedded T3 Code threads, and durable tmux or Rex terminals) with a local SQLite
 mirror of your pull requests, issues, diffs, merge queues, security alerts, and
-activity across GitHub, GitLab, Forgejo, Gitea, and Bitbucket, served from one
-binary.
+activity across GitHub, GitLab, Forgejo, Gitea, Bitbucket, and Tangled, served
+from one binary.
 
 <p align="center">
   <picture>
@@ -42,7 +42,7 @@ Start with the [Guide to Forge](https://forge.kenn.io/guide/) or the
 
 - **Triage across repositories.** Follow activity, pull requests, issues, and
   merge queues across repositories and provider hosts (GitHub, GitLab, Forgejo,
-  Gitea, and Bitbucket).
+  Gitea, Bitbucket, and Tangled).
 - **Review pull requests and merge requests.** Work with discussion, inline
   diffs, hover link previews, CI context, stacked-PR awareness, and bulk actions.
 - **Run coding agents in worktrees.** Give Claude Code, Codex, Antigravity, Pi,

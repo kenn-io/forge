@@ -33,6 +33,7 @@ type externalContextInput struct {
 	// BitbucketRepositoryUUID names a Bitbucket Cloud repository in place of
 	// platform_repo_id.
 	BitbucketRepositoryUUID string `query:"bitbucket_repository_uuid"`
+	TangledRepositoryDID    string `query:"tangled_repository_did"`
 	Refresh                 bool   `query:"refresh"`
 }
 
@@ -47,20 +48,22 @@ type externalContextHostInput struct {
 	// BitbucketRepositoryUUID names a Bitbucket Cloud repository in place of
 	// platform_repo_id.
 	BitbucketRepositoryUUID string `query:"bitbucket_repository_uuid"`
+	TangledRepositoryDID    string `query:"tangled_repository_did"`
 	Refresh                 bool   `query:"refresh"`
 }
 
 type externalContextActionRequest struct {
 	PlatformRepoID          int64     `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero"`
+	TangledRepositoryDID    string    `json:"tangled_repository_did,omitzero"`
 	HeadSHA                 string    `json:"head_sha" minLength:"1" maxLength:"128"`
 	Input                   string    `json:"input,omitempty" maxLength:"16384"`
 }
 
 // externalContextRepoKey decodes the repository key a context request names;
 // one is required so a replacement repository at the route cannot answer.
-func externalContextRepoKey(id int64, repositoryUUID uuid.UUID) (platform.RepositoryKey, error) {
-	key, err := httpapi.RequestRepositoryKey("platform_repo_id", id, repositoryUUID)
+func externalContextRepoKey(id int64, repositoryUUID uuid.UUID, repositoryDID string) (platform.RepositoryKey, error) {
+	key, err := httpapi.RequestRepositoryKey("platform_repo_id", id, repositoryUUID, repositoryDID)
 	if err != nil {
 		return platform.RepositoryKey{}, err
 	}
@@ -70,12 +73,12 @@ func externalContextRepoKey(id int64, repositoryUUID uuid.UUID) (platform.Reposi
 	return key, nil
 }
 
-func externalContextQueryRepoKey(id int64, repositoryUUID string) (platform.RepositoryKey, error) {
+func externalContextQueryRepoKey(id int64, repositoryUUID, repositoryDID string) (platform.RepositoryKey, error) {
 	parsed, err := platform.ParseRepositoryUUID(repositoryUUID)
 	if err != nil {
 		return platform.RepositoryKey{}, httpapi.Validation("bitbucket_repository_uuid", err.Error())
 	}
-	return externalContextRepoKey(id, parsed)
+	return externalContextRepoKey(id, parsed, repositoryDID)
 }
 
 type externalContextActionInput struct {
@@ -120,7 +123,7 @@ func (s *Server) listExternalContextSources(context.Context, *struct{}) (*extern
 }
 
 func (s *Server) getPullExternalContext(ctx context.Context, input *externalContextInput) (*externalContextOutput, error) {
-	repoKey, err := externalContextQueryRepoKey(input.PlatformRepoID, input.BitbucketRepositoryUUID)
+	repoKey, err := externalContextQueryRepoKey(input.PlatformRepoID, input.BitbucketRepositoryUUID, input.TangledRepositoryDID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,12 +142,13 @@ func (s *Server) getPullExternalContextOnHost(ctx context.Context, input *extern
 	return s.getPullExternalContext(ctx, &externalContextInput{
 		Provider: input.Provider, PlatformHost: input.PlatformHost, Owner: input.Owner, Name: input.Name, Number: input.Number,
 		SourceID: input.SourceID, PlatformRepoID: input.PlatformRepoID,
-		BitbucketRepositoryUUID: input.BitbucketRepositoryUUID, Refresh: input.Refresh,
+		BitbucketRepositoryUUID: input.BitbucketRepositoryUUID,
+		TangledRepositoryDID:    input.TangledRepositoryDID, Refresh: input.Refresh,
 	})
 }
 
 func (s *Server) runPullExternalContextAction(ctx context.Context, input *externalContextActionInput) (*externalContextOutput, error) {
-	repoKey, err := externalContextRepoKey(input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID)
+	repoKey, err := externalContextRepoKey(input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID)
 	if err != nil {
 		return nil, err
 	}

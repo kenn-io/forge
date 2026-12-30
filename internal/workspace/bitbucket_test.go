@@ -17,7 +17,7 @@ func TestBitbucketFetchesSourceBranch(t *testing.T) {
 			runBase := func(_ context.Context, _ string, args ...string) error { baseArgs = args; return nil }
 			runFork := func(_ context.Context, _ string, args ...string) error { forkArgs = args; return nil }
 			ws := &Workspace{Platform: "bitbucket", ItemNumber: 7}
-			spec := &WorkspaceLaunchSpec{Pull: &WorkspaceLaunchPull{HeadRepoKind: kind, HeadBranch: "feature/seven", HeadRepoCloneURL: "https://bitbucket.org/contributor/widgets.git"}}
+			spec := &WorkspaceLaunchSpec{Pull: &WorkspaceLaunchPull{HeadRepoKind: kind, HeadBranch: "feature/seven", HeadRepoCloneURL: "https://forge.example/contributor/widgets.git"}}
 			require.NoError(t, fetchWorkspaceMergeRequestHeadRefWithGit(t.Context(), runBase, runFork, "/unused", "origin", ws, spec))
 			target := "+refs/heads/feature/seven:refs/pull-requests/7/from"
 			if kind == "same_repo" {

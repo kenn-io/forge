@@ -261,9 +261,10 @@ func TestBuildProviderControlPlaneSharedHostCloneAuthUsesHostLevelSource(t *test
 	set := tokenauth.NewSourceSet(tokenauth.Options{})
 	providerSources, err := CollectTokenSources(t.Context(), cfg, set)
 	require.NoError(err)
-	require.Len(providerSources, 2)
+	require.Len(providerSources, 3)
 
 	factories := map[string]providerFactory{
+		string(platform.KindTangled): DefaultFactories()[string(platform.KindTangled)],
 		string(platform.KindForgejo): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
 			return providerFactoryOutput{provider: mainTestRepositoryReader{
 				kind: platform.KindForgejo,

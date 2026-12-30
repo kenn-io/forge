@@ -2628,6 +2628,14 @@ func (s *Handler) resolvePullCloneSnapshot(
 			return nil, pullClonePreparationProblem(err, repository)
 		}
 	}
+	if platform.Kind(repository.Provider) == platform.KindTangled {
+		if err := s.clones.FetchTangledPullRequestHead(
+			cloneCtx, repository.PlatformHost, repository.Owner, repository.Name,
+			item.Number, descriptor.DiffHeadSHA,
+		); err != nil {
+			return nil, pullClonePreparationProblem(err, repository)
+		}
+	}
 	return &resolvedPullCloneSnapshot{
 		ctx:  cloneCtx,
 		repo: repo.Row(),

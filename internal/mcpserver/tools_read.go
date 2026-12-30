@@ -39,6 +39,7 @@ type repoRow struct {
 	PlatformHost            string `json:"platform_host"`
 	PlatformRepoID          int64  `json:"platform_repo_id"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `json:"tangled_repository_did,omitempty"`
 	Owner                   string `json:"owner"`
 	Name                    string `json:"name"`
 	RepoPath                string `json:"repo_path"`
@@ -187,12 +188,13 @@ func (s *Server) listRepos(ctx context.Context, in listReposInput) (listReposOut
 	out := listReposOutput{Repos: make([]repoRow, 0, len(rows))}
 	for _, row := range rows {
 		repo := row.Repository
-		platformRepoID, repositoryUUID := repositoryKeyFields(repo.Key)
+		platformRepoID, repositoryUUID, repositoryDID := repositoryKeyFields(repo.Key)
 		out.Repos = append(out.Repos, repoRow{
 			Provider:                repo.Provider,
 			PlatformHost:            repo.PlatformHost,
 			PlatformRepoID:          platformRepoID,
 			BitbucketRepositoryUUID: repositoryUUID,
+			TangledRepositoryDID:    repositoryDID,
 			Owner:                   repo.Owner,
 			Name:                    repo.Name,
 			RepoPath:                repositoryPath(repo),

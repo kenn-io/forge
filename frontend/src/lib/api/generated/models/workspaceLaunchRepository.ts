@@ -11,4 +11,5 @@ export interface WorkspaceLaunchRepository {
   platform_host: string;
   platform_repo_id: number;
   provider: string;
+  tangled_repository_did?: string;
 }

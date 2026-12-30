@@ -159,7 +159,7 @@ func (s *Server) ResolveWorkspaceLaunchSpec(
 		spec.SourceTitle = pull.Title
 		spec.SourceURL = pull.URL
 		if spec.GitHeadRef == "" {
-			spec.GitHeadRef = pull.HeadBranch
+			spec.GitHeadRef = workspace.PullWorkspaceBranch(spec.ItemNumber, pull.HeadBranch)
 		}
 		headRepo := platform.HeadRepo(
 			repo.Platform, repo.PlatformHost, repo.Owner, repo.Name,

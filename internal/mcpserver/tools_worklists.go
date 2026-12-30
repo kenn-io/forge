@@ -86,7 +86,8 @@ func (s *Server) putWorklist(ctx context.Context, in putWorklistInput) (Worklist
 		identity, err := itemRefInput{
 			Type: ref.Type, Provider: ref.Provider, PlatformHost: ref.PlatformHost,
 			PlatformRepoID: ref.PlatformRepoID, BitbucketRepositoryUUID: ref.BitbucketRepositoryUUID,
-			Owner: ref.Owner, Name: ref.Name, Number: ref.Number,
+			TangledRepositoryDID: ref.TangledRepositoryDID,
+			Owner:                ref.Owner, Name: ref.Name, Number: ref.Number,
 		}.normalize(fmt.Sprintf("items[%d].item.", i))
 		if err != nil {
 			return WorklistPutResult{}, err

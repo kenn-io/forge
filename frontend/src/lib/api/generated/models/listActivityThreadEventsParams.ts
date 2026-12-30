@@ -8,6 +8,7 @@ export type ListActivityThreadEventsParams = {
   platform_host?: string;
   platform_repo_id?: number;
   bitbucket_repository_uuid?: string;
+  tangled_repository_did?: string;
   item_type?: ListActivityThreadEventsItemType;
   /** @minimum 1 */
   item_number?: number;

@@ -9,4 +9,5 @@ export interface RepositoryIdentity {
   platformHost: string;
   platformRepoID: number;
   provider: string;
+  tangledRepositoryDID?: string;
 }

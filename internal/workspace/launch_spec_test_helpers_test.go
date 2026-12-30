@@ -95,7 +95,7 @@ func (r databaseLaunchSpecResolver) ResolveWorkspaceLaunchSpec(
 		}
 		spec.SourceVisible = visible != nil
 		if spec.GitHeadRef == "" {
-			spec.GitHeadRef = pull.HeadBranch
+			spec.GitHeadRef = PullWorkspaceBranch(spec.ItemNumber, pull.HeadBranch)
 		}
 		headRepo := platform.HeadRepo(
 			repo.Platform, repo.PlatformHost, repo.Owner, repo.Name,
@@ -103,7 +103,7 @@ func (r databaseLaunchSpecResolver) ResolveWorkspaceLaunchSpec(
 		)
 		spec.Pull = &db.WorkspaceLaunchPull{
 			HeadBranch: pull.HeadBranch, SnapshotRevision: pull.SnapshotRevision,
-			HeadRepoKind: "same_repo",
+			HeadRepoKind: "same_repo", HeadOID: pull.PlatformHeadSHA,
 		}
 		if headRepo != nil && *headRepo == "" {
 			spec.Pull.HeadRepoKind = "unknown"

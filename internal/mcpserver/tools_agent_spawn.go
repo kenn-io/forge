@@ -364,7 +364,7 @@ func spawnItemInput(identity ItemIdentity) itemRefInput {
 		Type: identity.Type, Provider: identity.Provider, PlatformHost: identity.PlatformHost,
 		Owner: identity.Owner, Name: identity.Name, Number: identity.Number,
 	}
-	item.PlatformRepoID, item.BitbucketRepositoryUUID = repositoryKeyFields(identity.RepoKey)
+	item.PlatformRepoID, item.BitbucketRepositoryUUID, item.TangledRepositoryDID = repositoryKeyFields(identity.RepoKey)
 	return item
 }
 
@@ -373,7 +373,7 @@ func spawnRepoInput(identity RepositoryIdentity) repoFilterInput {
 		Provider: identity.Provider, PlatformHost: identity.PlatformHost,
 		RepoPath: repositoryPath(identity), Owner: identity.Owner, Name: identity.Name,
 	}
-	repo.PlatformRepoID, repo.BitbucketRepositoryUUID = repositoryKeyFields(identity.Key)
+	repo.PlatformRepoID, repo.BitbucketRepositoryUUID, repo.TangledRepositoryDID = repositoryKeyFields(identity.Key)
 	return repo
 }
 

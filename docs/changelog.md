@@ -29,6 +29,11 @@ and release notes are published on
 
 ### New features
 
+- **Follow Tangled repositories.** Add a public `tangled.org` repository to read
+  its pull requests, issues, comments, and diffs in Forge, and to create
+  workspaces from its pull requests. No token is needed. Commenting, merging,
+  and private repositories are not supported yet. See
+  [Tangled](configuration.md#tangled).
 - **Turn search by meaning on and off without a restart.** **Turn on** and
   **Turn off** in Settings take effect right away, so the page, workspaces,
   syncs, and agent connections carry on. **Turn on** downloads the model if

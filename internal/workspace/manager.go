@@ -1595,7 +1595,7 @@ func (m *Manager) SetupWithOptions(
 	if err := m.configureGitCredentialHelper(ctx, ws, ws.WorktreePath); err != nil {
 		slog.Warn("configure workspace git credential helper", "workspace_id", ws.ID, "err", err)
 	}
-	if ws.ItemType == db.WorkspaceItemTypePullRequest && ws.MRHeadRepo != nil {
+	if ws.ItemType == db.WorkspaceItemTypePullRequest && workspaceFollowsPullHeadRef(ws) {
 		branchErr := m.withRepoLockForGitDir(ctx, commonDir, func(scope *worktree.Scope) error {
 			return scope.SetUpstream(ctx, managed.WorktreeUpstreamOptions{
 				Path:   ws.WorktreePath,
@@ -2354,7 +2354,7 @@ func (m *Manager) refreshExistingWorkspaceWorktree(
 		ctx, commonDir, remote, ws, launchSpec, managedClone,
 	)
 	if fetchErr != nil {
-		if ws.MRHeadRepo != nil {
+		if workspaceFollowsPullHeadRef(ws) {
 			return false, fetchErr
 		}
 		return false, nil
@@ -3252,7 +3252,7 @@ func (m *Manager) addWorktreeLocked(
 		return m.addIssueWorktree(ctx, scope, gitDir, ws)
 	}
 	mergeRequestHeadRefFetched := false
-	if ws.MRHeadRepo != nil {
+	if workspaceFollowsPullHeadRef(ws) {
 		if err := m.fetchWorkspaceMergeRequestHeadRef(
 			ctx, gitDir.path, gitDir.remote, ws, fetchOptions.launchSpec, !gitDir.localBase,
 		); err != nil {
@@ -3279,7 +3279,7 @@ func (m *Manager) addWorktreeLocked(
 		)
 		useMergeRequestHeadRef = fetchHeadErr == nil
 	}
-	if !useMergeRequestHeadRef && ws.MRHeadRepo != nil {
+	if !useMergeRequestHeadRef && workspaceFollowsPullHeadRef(ws) {
 		return "", fmt.Errorf(
 			"preferred branch %q failed: %w; fallback branch %q failed: fetch merge request head ref: %w",
 			ws.GitHeadRef, err, fallbackBranch, fetchHeadErr,
@@ -3366,7 +3366,7 @@ func (m *Manager) addFallbackCandidate(
 		}
 		return "", err
 	}
-	if result.Branch == "" || ws.MRHeadRepo != nil {
+	if result.Branch == "" || workspaceFollowsPullHeadRef(ws) {
 		return result.OwnedBranch, nil
 	}
 	// A failed probe is not an absent ref; never skip tracking on an error.
@@ -3500,7 +3500,7 @@ func (m *Manager) addPreferredWorktree(
 		return "", err
 	}
 
-	if ws.MRHeadRepo != nil {
+	if workspaceFollowsPullHeadRef(ws) {
 		_, err := createWorkspaceCheckout(ctx, scope, ws, managed.CreateWorktreeOptions{Branch: ws.GitHeadRef, BaseRef: workspaceStartRef(ws, gitDir.remote), Mode: managed.CheckoutNewBranch}, nil)
 		if err != nil {
 			return "", err
@@ -3572,10 +3572,35 @@ func workspaceStartRef(ws *Workspace, remote string) string {
 	if workspaceUsesOriginHead(ws) {
 		return remoteShorthandRef(remote, "HEAD")
 	}
-	if ws.MRHeadRepo != nil {
+	if workspaceFollowsPullHeadRef(ws) {
 		return workspaceMergeRequestHeadRef(ws)
 	}
 	return remoteShorthandRef(remote, ws.GitHeadRef)
+}
+
+// workspaceFollowsPullHeadRef reports whether the workspace starts from and is
+// compared with the fetched pull request head, not a branch on its remote. Its
+// branch gets no upstream.
+func workspaceFollowsPullHeadRef(ws *Workspace) bool {
+	return ws.MRHeadRepo != nil || StartsAtSubmittedHead(ws)
+}
+
+// StartsAtSubmittedHead reports whether the pull request holds
+// submitted commits that its source branch can move past.
+func StartsAtSubmittedHead(ws *Workspace) bool {
+	return ws.ItemType == db.WorkspaceItemTypePullRequest && platform.FetchesHeadByCommit(platform.Kind(ws.Platform))
+}
+
+// launchSpecAtHead returns a copy of spec with a newer head. The stored one
+// keeps the commit that was submitted when the workspace was created.
+func launchSpecAtHead(spec *WorkspaceLaunchSpec, headSHA string) *WorkspaceLaunchSpec {
+	if spec.Pull == nil {
+		return spec
+	}
+	current, pull := *spec, *spec.Pull
+	pull.HeadOID = headSHA
+	current.Pull = &pull
+	return &current
 }
 
 func workspaceFallbackStartRef(
@@ -3609,6 +3634,15 @@ func RecordedBranch(branch string) string {
 
 func syntheticPRWorktreeBranch(mrNumber int) string {
 	return fmt.Sprintf("kenn-forge/pr-%d", mrNumber)
+}
+
+// PullWorkspaceBranch names the branch of a new pull request workspace: the
+// source branch, or Forge's own name when the pull request has none.
+func PullWorkspaceBranch(number int, headBranch string) string {
+	if headBranch == "" {
+		return syntheticPRWorktreeBranch(number)
+	}
+	return headBranch
 }
 
 // IsSyntheticPRWorktreeBranch reports whether branch is the synthetic PR branch
@@ -5931,9 +5965,10 @@ func workspaceFetchRecovery(run func(context.Context, string, ...string) error, 
 // of a ready pull-request workspace into its repository, under the
 // repository lock. The worktree must pass the same provenance checks and
 // origin retargeting that gate reuse, so a checkout kenn-forge does not own
-// is never fetched into and a renamed repository still authenticates.
+// is never fetched into and a renamed repository still authenticates. headSHA
+// is the provider's current head, for providers fetched by commit ID.
 func (m *Manager) RefreshWorkspaceMergeRequestHeadRef(
-	ctx context.Context, ws *Workspace,
+	ctx context.Context, ws *Workspace, headSHA string,
 ) error {
 	if ws == nil || ws.ItemType != db.WorkspaceItemTypePullRequest {
 		return errors.New("merge request head refresh requires a pull-request workspace")
@@ -5941,6 +5976,9 @@ func (m *Manager) RefreshWorkspaceMergeRequestHeadRef(
 	launchSpec, err := m.RequireWorkspaceLaunchSpec(ctx, ws)
 	if err != nil {
 		return err
+	}
+	if launchSpec != nil && StartsAtSubmittedHead(ws) {
+		launchSpec = launchSpecAtHead(launchSpec, headSHA)
 	}
 	if launchSpec != nil && m.requireProviderCredential {
 		ctx = gitclone.WithRequiredCredential(ctx)
@@ -6030,6 +6068,17 @@ func fetchWorkspaceMergeRequestHeadRefWithGit(
 		return errors.New("pull-request launch specification is required for head fetch")
 	}
 	targetRef := workspaceMergeRequestHeadRef(ws)
+	if platform.FetchesHeadByCommit(platform.Kind(ws.Platform)) {
+		// The base repository serves every submitted head by commit ID. The
+		// source branch may hold commits that were never submitted, or be gone.
+		head := launchSpec.Pull.HeadOID
+		if !gitclone.IsFullHexSHA(head) {
+			return errors.New("pull-request submitted head commit is unavailable")
+		}
+		return runBase(ctx, dir, gitArgsWithoutHooks(
+			"fetch", "--no-tags", "--recurse-submodules=no", remote, "+"+head+":"+targetRef,
+		)...)
+	}
 	if ws.Platform == string(platform.KindBitbucket) {
 		// Bitbucket Cloud exposes source branches, not synthetic pull refs.
 		// Store the fetched branch in our local pull ref for workspace consumers.

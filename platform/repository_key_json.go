@@ -11,9 +11,9 @@ import (
 
 // A struct that carries a RepositoryKey on a JSON wire tags the key field
 //
-//	Key RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid"`
+//	Key RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did"`
 //
-// naming the integer and UUID members, with an optional trailing ",omitempty"
+// naming the integer, UUID, and DID members, with an optional trailing ",omitempty"
 // for an integer member that may be absent. Its JSON methods delegate to
 // MarshalKeyedJSON and UnmarshalKeyedJSON through a method-less copy of the
 // type:
@@ -22,7 +22,7 @@ import (
 //	func (r *T) UnmarshalJSON(b []byte) error { type plain T; return UnmarshalKeyedJSON(b, (*plain)(r)) }
 //
 // The wire form is the same struct with the key field replaced, in place, by
-// its two members, so every other field keeps its tags and position.
+// its three members, so every other field keeps its tags and position.
 const repositoryKeyTag = "repokey"
 
 var repositoryKeyType = reflect.TypeFor[RepositoryKey]()
@@ -78,7 +78,7 @@ func buildKeyedWire(t reflect.Type) (*keyedWire, error) {
 		spec, isKey := field.Tag.Lookup(repositoryKeyTag)
 		if isKey && field.Type == repositoryKeyType {
 			tagged = true
-			idName, uuidName, omitID, err := parseRepositoryKeyTag(spec)
+			idName, uuidName, didName, omitID, err := parseRepositoryKeyTag(spec)
 			if err != nil {
 				return nil, fmt.Errorf("%s.%s: %w", t, field.Name, err)
 			}
@@ -89,9 +89,10 @@ func buildKeyedWire(t reflect.Type) (*keyedWire, error) {
 			fields = append(fields,
 				reflect.StructField{Name: field.Name + "WireID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(`json:"` + idTag + `"`)},
 				reflect.StructField{Name: field.Name + "WireUUID", Type: reflect.TypeFor[uuid.UUID](), Tag: reflect.StructTag(`json:"` + uuidName + `,omitzero"`)},
+				reflect.StructField{Name: field.Name + "WireDID", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(`json:"` + didName + `,omitzero"`)},
 			)
-			w.source = append(w.source, -1, -1)
-			w.keyOf = append(w.keyOf, i, i)
+			w.source = append(w.source, -1, -1, -1)
+			w.keyOf = append(w.keyOf, i, i, i)
 			continue
 		}
 		if !field.IsExported() {
@@ -120,18 +121,18 @@ func buildKeyedWire(t reflect.Type) (*keyedWire, error) {
 	return w, nil
 }
 
-func parseRepositoryKeyTag(spec string) (idName, uuidName string, omitID bool, err error) {
+func parseRepositoryKeyTag(spec string) (idName, uuidName, didName string, omitID bool, err error) {
 	parts := strings.Split(spec, ",")
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false, fmt.Errorf("repokey tag %q must name the integer and UUID members", spec)
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return "", "", "", false, fmt.Errorf("repokey tag %q must name the integer, UUID, and DID members", spec)
 	}
-	for _, option := range parts[2:] {
+	for _, option := range parts[3:] {
 		if option != "omitempty" {
-			return "", "", false, fmt.Errorf("repokey tag %q: unknown option %q", spec, option)
+			return "", "", "", false, fmt.Errorf("repokey tag %q: unknown option %q", spec, option)
 		}
 		omitID = true
 	}
-	return parts[0], parts[1], omitID, nil
+	return parts[0], parts[1], parts[2], omitID, nil
 }
 
 // MarshalKeyedJSON encodes v, a method-less copy of a key-bearing struct, in
@@ -154,10 +155,11 @@ func MarshalKeyedJSON(v any) ([]byte, error) {
 			continue
 		}
 		key := value.Field(w.keyOf[i]).Interface().(RepositoryKey)
-		id, repositoryUUID := key.Wire()
+		id, repositoryUUID, repositoryDID := key.Wire()
 		wire.Field(i).Set(reflect.ValueOf(id))
 		wire.Field(i + 1).Set(reflect.ValueOf(repositoryUUID))
-		i++
+		wire.Field(i + 2).Set(reflect.ValueOf(repositoryDID))
+		i += 2
 	}
 	return json.Marshal(wire.Interface())
 }
@@ -186,12 +188,12 @@ func UnmarshalKeyedJSON(data []byte, ptr any) error {
 		} else if src == -2 {
 			continue
 		}
-		key, err := RepositoryKeyFromWire(wire.Field(i).Int(), wire.Field(i+1).Interface().(uuid.UUID))
+		key, err := RepositoryKeyFromWire(wire.Field(i).Int(), wire.Field(i+1).Interface().(uuid.UUID), wire.Field(i+2).String())
 		if err != nil {
 			return err
 		}
 		value.Field(w.keyOf[i]).Set(reflect.ValueOf(key))
-		i++
+		i += 2
 	}
 	return nil
 }

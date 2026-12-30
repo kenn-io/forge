@@ -529,6 +529,53 @@ func (s *Syncer) buildDetailQueueItems(
 		})
 	}
 
+	return append(items, s.finalReadQueueItems(ctx, reposByID)...)
+}
+
+// onlyDetailReadsTimelines reports whether list sync leaves a provider's
+// comments and history to the detail queue. The queue then also owes each
+// closed item one read made after it closed.
+//
+// A Tangled timeline takes two requests, so reading every one in the list pass
+// can exceed the hourly budget, and the retry would start over.
+func onlyDetailReadsTimelines(kind platform.Kind) bool {
+	return kind == platform.KindTangled
+}
+
+func (s *Syncer) finalReadQueueItems(ctx context.Context, reposByID map[int64]db.Repo) []QueueItem {
+	var repoIDs []int64
+	for id, repo := range reposByID {
+		if onlyDetailReadsTimelines(platform.Kind(repo.Platform)) {
+			repoIDs = append(repoIDs, id)
+		}
+	}
+	if len(repoIDs) == 0 {
+		return nil
+	}
+	prs, err := s.db.ListMergeRequests(ctx, db.ListMergeRequestsOpts{State: "closed", DetailStale: true, AllowedRepoIDs: repoIDs})
+	if err != nil {
+		slog.Warn("detail drain: list closed PRs failed", "err", err)
+		return nil
+	}
+	issues, err := s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", DetailStale: true, AllowedRepoIDs: repoIDs})
+	if err != nil {
+		slog.Warn("detail drain: list closed issues failed", "err", err)
+		return nil
+	}
+	items := make([]QueueItem, 0, len(prs)+len(issues))
+	add := func(kind QueueItemType, repo db.Repo, number int, updatedAt time.Time, fetchedAt *time.Time) {
+		items = append(items, QueueItem{
+			Type: kind, Platform: platform.Kind(repo.Platform), PlatformHost: repo.PlatformHost,
+			RepoOwner: repo.Owner, RepoName: repo.Name, Number: number,
+			UpdatedAt: updatedAt, DetailFetchedAt: fetchedAt, FinalReadDue: true,
+		})
+	}
+	for _, pr := range prs {
+		add(QueueItemPR, reposByID[pr.RepoID], pr.Number, pr.UpdatedAt, pr.DetailFetchedAt)
+	}
+	for _, issue := range issues {
+		add(QueueItemIssue, reposByID[issue.RepoID], issue.Number, issue.UpdatedAt, issue.DetailFetchedAt)
+	}
 	return items
 }
 

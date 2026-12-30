@@ -198,7 +198,7 @@ func TestRefreshWorkspaceMergeRequestHeadRefRequiresConfiguredCredential(t *test
 	f.pushFromWorkspace(t)
 	f.mgr.SetRequireProviderCredential(true)
 
-	err := f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), f.ws)
+	err := f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), f.ws, "")
 
 	require.ErrorIs(err, gitclone.ErrCredentialUnavailable)
 	require.Equal(worktreegit.Divergence{Ahead: 1}, f.divergence(t))
@@ -231,7 +231,7 @@ func TestRefreshWorkspaceMergeRequestHeadRefRetargetsRenamedOrigin(t *testing.T)
 	require.NotNil(ws)
 	require.Equal("renamed", ws.RepoName)
 
-	require.NoError(f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws))
+	require.NoError(f.mgr.RefreshWorkspaceMergeRequestHeadRef(t.Context(), ws, ""))
 
 	assert.Equal(worktreegit.Divergence{}, f.divergence(t))
 	originURLs := strings.Fields(string(gitfixture.Run(t, f.cloneDir, "config", "--get-all", "remote.origin.url")))

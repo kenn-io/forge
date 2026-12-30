@@ -14,6 +14,7 @@ const (
 	KindForgejo   Kind = "forgejo"
 	KindGitea     Kind = "gitea"
 	KindBitbucket Kind = "bitbucket"
+	KindTangled   Kind = "tangled"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	DefaultForgejoHost   = "codeberg.org"
 	DefaultGiteaHost     = "gitea.com"
 	DefaultBitbucketHost = "bitbucket.org"
+	DefaultTangledHost   = "tangled.org"
 )
 
 type RepoRef struct {
@@ -142,11 +144,15 @@ type MergeRequest struct {
 	MergeableState        string
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
-	LastActivityAt        time.Time
-	MergedAt              *time.Time
-	MergedBy              string
-	ClosedAt              *time.Time
-	Labels                []Label
+	// UpdatedAtCanRegress reports that an earlier UpdatedAt than the stored one
+	// can still be current, so it must not reject the update.
+	UpdatedAtCanRegress bool
+	// LastActivityAt is zero when the provider response carried no comment times.
+	LastActivityAt time.Time
+	MergedAt       *time.Time
+	MergedBy       string
+	ClosedAt       *time.Time
+	Labels         []Label
 	// Assignees and RequestedReviewers carry usernames. nil means the
 	// provider response did not include the field (unknown), while an
 	// empty non-nil slice means the provider reported none. Persistence
@@ -179,8 +185,9 @@ type Issue struct {
 	CommentCount       int
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
-	LastActivityAt     time.Time
-	ClosedAt           *time.Time
+	// LastActivityAt is zero when the provider response carried no comment times.
+	LastActivityAt time.Time
+	ClosedAt       *time.Time
 	// ClosedBy is who made the closure at ClosedAt, when the provider names them
 	// on the issue itself.
 	ClosedBy  string

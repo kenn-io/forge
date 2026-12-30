@@ -2,8 +2,8 @@
 
 > Kenn Forge (binary: `kenn-forge`) is an integrated workspace for coding
 > agents with local-first sync of pull requests, issues, diffs, merge queues,
-> security alerts, and activity from GitHub, GitLab, Forgejo, Gitea, and
-> Bitbucket. One binary runs a local daemon that syncs provider data into
+> security alerts, and activity from GitHub, GitLab, Forgejo, Gitea,
+> Bitbucket, and Tangled. One binary runs a local daemon that syncs provider data into
 > SQLite, serves the desktop and phone UI, and manages worktree-backed
 > workspaces with native ACP agent chats, embedded T3 Code threads, and durable
 > tmux or Rex terminals.

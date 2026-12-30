@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,4 +130,51 @@ func TestItemWorkspaceCreationValidatesCachedRepositorySelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTangledLaunchNeedsTheSubmittedCommitAndNoBranch(t *testing.T) {
+	t.Parallel()
+	database := dbtest.Open(t)
+	key, err := platform.ParseRepositoryDID("did:plc:repowidgets")
+	require.NoError(t, err)
+	entry, err := database.ObserveRepository(t.Context(), db.RepoIdentity{
+		Platform: "tangled", PlatformHost: "tangled.org", Key: key, Owner: "owner.example", Name: "widgets",
+	})
+	require.NoError(t, err)
+	require.NoError(t, database.UpdateRepoProviderObservation(t.Context(), entry.Repository.ID, db.RepoProviderMetadata{
+		CloneURL: "https://tangled.org/owner.example/widgets", DefaultBranch: "main",
+	}, nil, nil))
+	server := New(database, nil, nil, "/", &config.Config{
+		Tmux: config.Tmux{Command: []string{"kenn-forge-no-such-tmux"}},
+	}, ServerOptions{
+		WorktreeDir: filepath.Join(t.TempDir(), "worktrees"), PtyOwnerInProcess: true,
+		DisableWorkspaceBackgroundMonitors: true,
+	})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, server) })
+	head, now := strings.Repeat("a", 40), time.Now().UTC()
+	resolve := func(number int, headSHA, headBranch string) (db.WorkspaceLaunchSpec, error) {
+		_, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+			RepoID: entry.Repository.ID, PlatformID: int64(number), Number: number, Title: "Add gears", State: "open",
+			PlatformHeadSHA: headSHA, HeadBranch: headBranch, BaseBranch: "main",
+			CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
+		})
+		require.NoError(t, err)
+		return server.ResolveWorkspaceLaunchSpec(t.Context(), providerplane.WorkspaceLaunchRequest{
+			Repository: providerplane.RepositoryRoute{Provider: "tangled", PlatformHost: "tangled.org", Owner: "owner.example", Name: "widgets"},
+			ItemType:   db.WorkspaceItemTypePullRequest, ItemNumber: number, ForCreation: true,
+		})
+	}
+
+	spec, err := resolve(7, head, "")
+	require.NoError(t, err)
+	assert.Equal(t, head, spec.Pull.HeadOID)
+	assert.Equal(t, "unknown", spec.Pull.HeadRepoKind)
+	assert.Equal(t, "kenn-forge/pr-7", spec.GitHeadRef)
+
+	spec, err = resolve(8, head, "gears")
+	require.NoError(t, err)
+	assert.Equal(t, "gears", spec.GitHeadRef)
+
+	_, err = resolve(9, "", "gears")
+	require.ErrorContains(t, err, "head commit is required")
 }

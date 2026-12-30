@@ -37,8 +37,8 @@ These rules win over any skill, hook, context document, or review finding.
 
 ## Provider Support And Modes
 
-Canonical providers: **GitHub, GitLab, Forgejo, Gitea, and Bitbucket Cloud/Data
-Center** (`gitealike` is the shared Forgejo/Gitea adapter). Provider-backed
+Canonical providers: **GitHub, GitLab, Forgejo, Gitea, Bitbucket Cloud/Data
+Center, and Tangled** (`gitealike` is the shared Forgejo/Gitea adapter). Provider-backed
 features work across every provider within its declared capabilities and preserve
 provider-verified stable repository identity; owner/name is a mutable route.
 

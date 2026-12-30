@@ -41,7 +41,7 @@ func (m *Manager) gitCredentialRemote(
 	ctx context.Context, ws *Workspace, dir string,
 ) (remoteURL *url.URL, commonDir string, err error) {
 	if ws.ExternalWorktree || ws.ProjectID != "" ||
-		ws.ItemType != db.WorkspaceItemTypePullRequest || ws.MRHeadRepo != nil {
+		ws.ItemType != db.WorkspaceItemTypePullRequest || workspaceFollowsPullHeadRef(ws) {
 		return nil, "", ErrGitCredentialNotServed
 	}
 	commonDir, err = worktreegit.CommonDir(ctx, dir)

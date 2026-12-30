@@ -38,6 +38,7 @@ type createWorkspaceInput struct {
 		PlatformHost            string    `json:"platform_host"`
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty"`
 		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		TangledRepositoryDID    string    `json:"tangled_repository_did,omitzero" doc:"Tangled repository DID; set instead of platform_repo_id for Tangled"`
 		Owner                   string    `json:"owner"`
 		Name                    string    `json:"name"`
 		MRNumber                int       `json:"mr_number"`
@@ -54,6 +55,7 @@ type createIssueWorkspaceInput struct {
 	Body         struct {
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty"`
 		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		TangledRepositoryDID    string    `json:"tangled_repository_did,omitzero" doc:"Tangled repository DID; set instead of platform_repo_id for Tangled"`
 		GitHeadRef              *string   `json:"git_head_ref,omitempty"`
 		ReuseExistingBranch     bool      `json:"reuse_existing_branch,omitempty"`
 		ReuseExistingDirectory  bool      `json:"reuse_existing_directory,omitempty"`
@@ -72,6 +74,7 @@ type createAdHocWorkspaceInput struct {
 	Body         struct {
 		PlatformRepoID          int64     `json:"platform_repo_id,omitempty" doc:"Expected stable repository ID from the catalog"`
 		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero" doc:"Bitbucket Cloud repository UUID; set instead of platform_repo_id for Bitbucket Cloud"`
+		TangledRepositoryDID    string    `json:"tangled_repository_did,omitzero" doc:"Tangled repository DID; set instead of platform_repo_id for Tangled"`
 		Branch                  *string   `json:"branch,omitempty" doc:"Branch for the new worktree; generated when empty"`
 		SourceRevision          string    `json:"source_revision,omitempty" pattern:"^([0-9a-f]{40})?$" doc:"Full commit ID for a reproducible new workspace"`
 		ReuseExistingBranch     bool      `json:"reuse_existing_branch,omitempty"`
@@ -243,7 +246,7 @@ func (s *Handler) createWorkspace(
 	ctx context.Context, input *createWorkspaceInput,
 ) (*createWorkspaceOutput, error) {
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err
@@ -272,7 +275,7 @@ func (s *Handler) CreatePullWorkspace(
 	input := &createWorkspaceInput{}
 	input.Body.Provider = req.Provider
 	input.Body.PlatformHost = req.PlatformHost
-	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID = req.RepoKey.Wire()
+	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID = req.RepoKey.Wire()
 	input.Body.Owner = req.Owner
 	input.Body.Name = req.Name
 	input.Body.MRNumber = req.Number
@@ -295,7 +298,7 @@ func (s *Handler) createPullWorkspaceRouteCore(
 		return nil, err
 	}
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err
@@ -666,7 +669,7 @@ func (s *Handler) createIssueWorkspace(
 	ctx context.Context, input *createIssueWorkspaceInput,
 ) (*createWorkspaceOutput, error) {
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err
@@ -699,7 +702,7 @@ func (s *Handler) CreateIssueWorkspaceService(
 		Provider: req.Provider, PlatformHost: req.PlatformHost,
 		Owner: req.Owner, Name: req.Name, Number: req.Number,
 	}
-	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID = req.RepoKey.Wire()
+	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID = req.RepoKey.Wire()
 	input.Body.GitHeadRef = req.GitHeadRef
 	input.Body.ReuseExistingBranch = req.ReuseExistingBranch
 	input.Body.ReuseExistingDirectory = req.ReuseExistingDirectory
@@ -728,7 +731,7 @@ func (s *Handler) createIssueWorkspaceRouteCore(
 		return nil, httpapi.Validation("path.provider", err.Error())
 	}
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err
@@ -895,7 +898,7 @@ func (s *Handler) createAdHocWorkspace(
 	ctx context.Context, input *createAdHocWorkspaceInput,
 ) (*createWorkspaceOutput, error) {
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err
@@ -928,7 +931,7 @@ func (s *Handler) CreateAdHocWorkspaceService(
 	}
 	input.Body.Branch = req.Branch
 	input.Body.SourceRevision = req.SourceRevision
-	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID = req.RepoKey.Wire()
+	input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID = req.RepoKey.Wire()
 	input.Body.ReuseExistingBranch = req.ReuseExistingBranch
 	output, err := s.createAdHocWorkspaceRouteCore(ctx, input)
 	if err != nil {
@@ -947,7 +950,7 @@ func (s *Handler) createAdHocWorkspaceRouteCore(
 		return nil, httpapi.Validation("body.source_revision", "source_revision requires a new branch")
 	}
 	repoKey, err := httpapi.RequestRepositoryKey(
-		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID,
+		"body.platform_repo_id", input.Body.PlatformRepoID, input.Body.BitbucketRepositoryUUID, input.Body.TangledRepositoryDID,
 	)
 	if err != nil {
 		return nil, err

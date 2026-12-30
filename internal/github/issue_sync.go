@@ -199,6 +199,10 @@ func (s *Syncer) syncOpenPlatformIssue(
 		return nil
 	}
 
+	if onlyDetailReadsTimelines(repoPlatform(repo)) {
+		return nil
+	}
+
 	if !needsTimeline {
 		if existing != nil && existing.DetailFetchedAt != nil {
 			s.queueIssueCommentSync(repo, existing.RepoID, existing.Number, existing.DetailFetchedAt)

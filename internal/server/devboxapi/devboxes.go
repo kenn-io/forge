@@ -22,6 +22,7 @@ type CreateDevboxWorkspaceInput struct {
 		// BitbucketRepositoryUUID names a Bitbucket Cloud repository in place
 		// of platform_repo_id.
 		BitbucketRepositoryUUID uuid.UUID `json:"bitbucket_repository_uuid,omitzero"`
+		TangledRepositoryDID    string    `json:"tangled_repository_did,omitzero"`
 		Owner                   string    `json:"owner"`
 		Name                    string    `json:"name"`
 		MRNumber                int       `json:"mr_number,omitempty"`

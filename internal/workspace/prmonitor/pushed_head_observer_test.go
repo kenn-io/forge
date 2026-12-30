@@ -899,7 +899,7 @@ type fakeHeadRefFetcher struct {
 	fetchedSHA string
 }
 
-func (f *fakeHeadRefFetcher) RefreshWorkspaceMergeRequestHeadRef(_ context.Context, ws *workspace.Workspace) error {
+func (f *fakeHeadRefFetcher) RefreshWorkspaceMergeRequestHeadRef(_ context.Context, ws *workspace.Workspace, _ string) error {
 	f.calls = append(f.calls, ws.ID)
 	if f.err != nil {
 		return f.err
@@ -1076,6 +1076,29 @@ func TestPushedHeadObserverLeavesAnExternalWorktreeUnchanged(t *testing.T) {
 	require.NoError(err)
 	assert.False(healed)
 	assert.Empty(reader.setUpstreamCalls)
+}
+
+// A same-repository Tangled head has a tracking ref that forks lack. It must not
+// become the upstream, or later rounds would stop being fetched.
+func TestPushedHeadObserverLeavesTangledBranchWithoutUpstream(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	const branch = "feature/remote-head"
+	reader := &fakeRemoteHeadReader{
+		branch: branch, trackingSHA: "2222222",
+		trackingRef: "refs/remotes/origin/" + branch, trackingOK: true,
+	}
+	observer := newPushedHeadObserverForTest(t, dbtest.Open(t), reader)
+	for _, provider := range []string{"tangled", "forgejo"} {
+		configured, err := observer.configureMissingUpstream(t.Context(), &workspace.Workspace{
+			Platform: provider, PlatformHost: "tangled.org", RepoOwner: "owner.example", RepoName: "widgets",
+			ItemType: db.WorkspaceItemTypePullRequest, ItemNumber: 7, WorktreePath: t.TempDir(),
+		}, db.MergeRequest{
+			HeadBranch: branch, HeadRepoCloneURL: "https://tangled.org/owner.example/widgets",
+		}, branch, map[string]trackingLookup{})
+		require.NoError(err)
+		require.Equal(provider != "tangled", configured, provider)
+	}
 }
 
 func TestPushedHeadObserverSkipsHeadRefFetchWithUpstream(t *testing.T) {

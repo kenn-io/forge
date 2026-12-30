@@ -31,6 +31,7 @@ const defaultHosts: Record<string, string> = {
   github: "github.com",
   gitlab: "gitlab.com",
   bitbucket: "bitbucket.org",
+  tangled: "tangled.org",
 };
 
 function providerHost(provider: string, platformHost: string | undefined): string | null {
@@ -165,7 +166,9 @@ export function parseProviderItemURL(
       kind === "pull-requests" &&
       segments.length === 5 &&
       (isTab || !pullRequestTabs(provider, host).includes(segments[4]!));
-    if (segments.length !== 4 && !hasTitle) return null;
+    // Tangled redirects a pull request to its latest round, /pulls/7/latest.
+    const round = provider === "tangled" && segments.length === 5 && kind === "pulls";
+    if (segments.length !== 4 && !hasTitle && !round) return null;
     if (kind === "issues") itemType = "issue";
     else if (kind === (provider === "github" ? "pull" : provider === "bitbucket" ? "pull-requests" : "pulls"))
       itemType = "pr";
@@ -198,7 +201,13 @@ export function parseKnownProviderItemURL(
   contexts: ReadonlyArray<ProviderContext>,
   options: ItemURLOptions = {},
 ): ResolvableItemReference | null {
-  for (const context of [...contexts, { provider: "github" }, { provider: "gitlab" }, { provider: "bitbucket" }]) {
+  for (const context of [
+    ...contexts,
+    { provider: "github" },
+    { provider: "gitlab" },
+    { provider: "bitbucket" },
+    { provider: "tangled" },
+  ]) {
     const ref = parseProviderItemURL(raw, context, options);
     if (ref) return ref;
   }

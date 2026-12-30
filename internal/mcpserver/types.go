@@ -15,6 +15,7 @@ type repoFilterInput struct {
 	PlatformHost            string `json:"platform_host,omitempty" jsonschema:"with provider, defaults to public host"`
 	PlatformRepoID          int64  `json:"platform_repo_id,omitempty"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `json:"tangled_repository_did,omitempty"`
 	RepoPath                string `json:"repo_path,omitempty"`
 	Owner                   string `json:"owner,omitempty"`
 	Name                    string `json:"name,omitempty"`
@@ -30,38 +31,44 @@ func FieldError(field, message string) *Error {
 }
 
 // repositoryKeyFromInput decodes the flat repository key an MCP caller
-// passes: an integer platform_repo_id, or a Bitbucket Cloud UUID. The key is
-// zero when the caller passed neither. field prefixes error messages, such
+// passes: an integer platform_repo_id, a Bitbucket Cloud UUID, or a Tangled
+// repository DID. The key is zero when the caller passed none. field prefixes error messages, such
 // as "repo." or "item.".
-func repositoryKeyFromInput(field string, id int64, repositoryUUID string) (platform.RepositoryKey, error) {
+func repositoryKeyFromInput(field string, id int64, repositoryUUID, repositoryDID string) (platform.RepositoryKey, error) {
 	parsed, err := platform.ParseRepositoryUUID(repositoryUUID)
 	if err != nil {
 		return platform.RepositoryKey{}, FieldError(
 			field+"bitbucket_repository_uuid", field+"bitbucket_repository_uuid must be a UUID",
 		)
 	}
-	key, err := platform.RepositoryKeyFromWire(id, parsed)
+	if _, err := platform.ParseRepositoryDID(repositoryDID); err != nil {
+		return platform.RepositoryKey{}, FieldError(
+			field+"tangled_repository_did", field+"tangled_repository_did must be a DID",
+		)
+	}
+	key, err := platform.RepositoryKeyFromWire(id, parsed, repositoryDID)
 	if err != nil {
 		return platform.RepositoryKey{}, FieldError(field+"platform_repo_id", fmt.Sprintf(
-			"%splatform_repo_id and %sbitbucket_repository_uuid: %v", field, field, err,
+			"%splatform_repo_id, %sbitbucket_repository_uuid, and %stangled_repository_did: %v", field, field, field, err,
 		))
 	}
 	return key, nil
 }
 
 // repositoryKeyFields encodes key as the flat MCP fields: the integer ID, or
-// the canonical Bitbucket Cloud UUID text.
-func repositoryKeyFields(key platform.RepositoryKey) (int64, string) {
-	id, repositoryUUID := key.Wire()
+// the canonical Bitbucket Cloud UUID text, or the Tangled DID.
+func repositoryKeyFields(key platform.RepositoryKey) (int64, string, string) {
+	id, repositoryUUID, repositoryDID := key.Wire()
 	if repositoryUUID == uuid.Nil() {
-		return id, ""
+		return id, "", repositoryDID
 	}
-	return id, repositoryUUID.String()
+	return id, repositoryUUID.String(), repositoryDID
 }
 
 func (r repoFilterInput) isZero() bool {
 	return strings.TrimSpace(r.Provider) == "" && strings.TrimSpace(r.PlatformHost) == "" &&
 		r.PlatformRepoID == 0 && strings.TrimSpace(r.BitbucketRepositoryUUID) == "" &&
+		strings.TrimSpace(r.TangledRepositoryDID) == "" &&
 		strings.Trim(strings.TrimSpace(r.RepoPath), "/") == "" &&
 		strings.Trim(strings.TrimSpace(r.Owner), "/") == "" && strings.Trim(strings.TrimSpace(r.Name), "/") == ""
 }
@@ -93,7 +100,7 @@ func (r repoFilterInput) normalize(field string) (RepositoryIdentity, error) {
 	if name == "" {
 		return RepositoryIdentity{}, FieldError(field+"name", field+"name is required")
 	}
-	key, err := repositoryKeyFromInput(field, r.PlatformRepoID, r.BitbucketRepositoryUUID)
+	key, err := repositoryKeyFromInput(field, r.PlatformRepoID, r.BitbucketRepositoryUUID, r.TangledRepositoryDID)
 	if err != nil {
 		return RepositoryIdentity{}, err
 	}
@@ -125,6 +132,10 @@ func (r repoFilterInput) normalize(field string) (RepositoryIdentity, error) {
 		}
 		host = meta.DefaultHost
 	}
+	if !key.IsZero() && key.IsDID() != platform.IsTangled(string(kind)) {
+		return RepositoryIdentity{}, FieldError(field+"tangled_repository_did",
+			field+"tangled_repository_did is the repository key for Tangled and only for Tangled")
+	}
 	if !key.IsZero() && key.IsUUID() != platform.IsBitbucketCloud(string(kind), host) {
 		if key.IsUUID() {
 			return RepositoryIdentity{}, FieldError(field+"bitbucket_repository_uuid",
@@ -143,6 +154,7 @@ type itemRef struct {
 	PlatformHost            string `json:"platform_host"`
 	PlatformRepoID          int64  `json:"platform_repo_id"`
 	BitbucketRepositoryUUID string `json:"bitbucket_repository_uuid,omitempty"`
+	TangledRepositoryDID    string `json:"tangled_repository_did,omitempty"`
 	Owner                   string `json:"owner"`
 	Name                    string `json:"name"`
 	RepoPath                string `json:"repo_path"`
@@ -203,11 +215,12 @@ func (k candidateKey) itemIdentity() ItemIdentity {
 
 // itemRef encodes the key as the identity fields of an MCP item reference.
 func (k candidateKey) itemRef() itemRef {
-	platformRepoID, repositoryUUID := repositoryKeyFields(k.repoKey)
+	platformRepoID, repositoryUUID, repositoryDID := repositoryKeyFields(k.repoKey)
 	return itemRef{
 		Type: k.itemType, Provider: k.provider, PlatformHost: k.platformHost,
 		PlatformRepoID: platformRepoID, BitbucketRepositoryUUID: repositoryUUID,
-		Owner: k.owner, Name: k.name, RepoPath: k.repoPath, Number: k.number,
+		TangledRepositoryDID: repositoryDID,
+		Owner:                k.owner, Name: k.name, RepoPath: k.repoPath, Number: k.number,
 	}
 }
 

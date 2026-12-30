@@ -88,7 +88,7 @@ type RepoOperations struct {
 type RepoRefResponse struct {
 	Provider      string                 `json:"provider"`
 	PlatformHost  string                 `json:"platform_host"`
-	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,omitempty"`
+	Key           platform.RepositoryKey `json:"-" repokey:"platform_repo_id,bitbucket_repository_uuid,tangled_repository_did,omitempty"`
 	RepoPath      string                 `json:"repo_path"`
 	Owner         string                 `json:"owner"`
 	Name          string                 `json:"name"`
@@ -117,11 +117,11 @@ func (r RepoRefResponse) Identity() platform.RepositoryIdentity {
 	}.Canonical()
 }
 
-// RequestRepositoryKey decodes a request's flat platform_repo_id and
-// bitbucket_repository_uuid values into a repository key, reporting a
-// malformed pair as a validation error on field.
-func RequestRepositoryKey(field string, id int64, repositoryUUID uuid.UUID) (platform.RepositoryKey, error) {
-	key, err := platform.RepositoryKeyFromWire(id, repositoryUUID)
+// RequestRepositoryKey decodes a request's flat platform_repo_id,
+// bitbucket_repository_uuid, and tangled_repository_did values into a
+// repository key, reporting a malformed combination as a validation error on field.
+func RequestRepositoryKey(field string, id int64, repositoryUUID uuid.UUID, repositoryDID string) (platform.RepositoryKey, error) {
+	key, err := platform.RepositoryKeyFromWire(id, repositoryUUID, repositoryDID)
 	if err != nil {
 		return platform.RepositoryKey{}, Validation(field, err.Error())
 	}

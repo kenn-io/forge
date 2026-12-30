@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/testutil/dbtest"
@@ -154,6 +155,11 @@ type federatedForgesFixture struct {
 
 func newFederatedForgesFixture(t *testing.T) *federatedForgesFixture {
 	t.Helper()
+	return newFederatedForgesWithHubWorkspaces(t, config.Workspaces{})
+}
+
+func newFederatedForgesWithHubWorkspaces(t *testing.T, workspaces config.Workspaces) *federatedForgesFixture {
+	t.Helper()
 
 	hub := newFederatedDaemonOrigin(t, federatedHubID, "hub")
 	nodeA := newFederatedDaemonOrigin(t, federatedNodeAID, "spoke-a")
@@ -175,8 +181,9 @@ func newFederatedForgesFixture(t *testing.T) *federatedForgesFixture {
 	seedFederatedWorkspace(t, nodeB.Database, "ws-spoke-b", 2, "newer-federation")
 
 	hubConfig := &config.Config{
-		BasePath: "/",
-		Tmux:     config.Tmux{Command: []string{"kenn-forge-no-such-tmux"}},
+		Workspaces: workspaces,
+		BasePath:   "/",
+		Tmux:       config.Tmux{Command: []string{"kenn-forge-no-such-tmux"}},
 		Repos: []config.Repo{{
 			Platform: "github", PlatformHost: "github.com",
 			Owner: "acme", Name: "widget",
@@ -599,6 +606,24 @@ func TestFederatedForgesE2E(t *testing.T) {
 	require.NoError(err)
 	revokedResponse.Body.Close()
 	assert.Equal(http.StatusUnauthorized, revokedResponse.StatusCode)
+}
+
+func TestSpokeActivityWithHubWorkspacesDisabled(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	f := newFederatedForgesWithHubWorkspaces(t, config.Workspaces{Enabled: new(false)})
+	status, body := f.requestJSON(t, f.NodeA, http.MethodGet, "/api/v1/activity?projection=collapsed", nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	var activity itemapi.ActivityResponse
+	require.NoError(t, json.Unmarshal(body, &activity))
+	for _, row := range activity.ItemActivity {
+		if row.ItemNumber == 1 {
+			require.NotNil(t, row.Workspace)
+			assert.Equal(t, "ws-spoke-a", row.Workspace.ID)
+			assert.Equal(t, "Draft federation", row.ItemTitle)
+			return
+		}
+	}
+	require.FailNow(t, "missing pull request with a workspace on the spoke")
 }
 
 func TestFederatedActivityWorkspaceIndicators(t *testing.T) {

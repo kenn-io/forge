@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,6 +414,43 @@ func TestFleetSnapshotFanOutE2E(t *testing.T) {
 	}
 	require.True(sawHub, "hub worktree present")
 	require.True(sawPeer, "peer worktree merged with distinct host id")
+}
+
+func TestFleetWorkspaceCreationRespectsHubPolicy(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		status  int
+	}{
+		{"enabled", true, http.StatusAccepted},
+		{"disabled", false, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var contacted atomic.Bool
+			peer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				contacted.Store(true)
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/api/v1/workspaces", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"id":"remote-workspace"}`)
+			}))
+			t.Cleanup(peer.Close)
+			hub, _ := bootFleetServer(t, &config.Config{
+				BasePath:   "/",
+				Workspaces: config.Workspaces{Enabled: &tc.enabled},
+				Fleet: config.Fleet{Enabled: true, Members: []config.FleetMember{
+					{NodeID: e2eMemberNodeID, Name: "peer", BaseURL: peer.URL, State: federation.EnrollmentActive},
+				}},
+			}, peer)
+			status, body := postJSON(t, hub.Client(), hub.URL+"/api/v1/fleet/hosts/"+e2eMemberNodeID+"/workspaces", map[string]any{
+				"provider": "github", "platform_host": "github.com", "owner": "acme", "name": "widget", "mr_number": 1,
+			})
+			assert.Equal(t, tc.status, status, body)
+			assert.Equal(t, tc.enabled, contacted.Load())
+		})
+	}
 }
 
 func TestFleetDisabledBlocksRemoteSnapshotAndProxyE2E(t *testing.T) {

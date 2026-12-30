@@ -14,9 +14,10 @@ func (s *Server) registerProviderFederationAPI(api huma.API) {
 	s.registerProviderStateHandoffAPI(api)
 	s.registerFederationProviderSettingsAPI(api)
 	s.providerapi.RegisterProviderActivitySubjectAPI(api)
+	// Spokes still need provider data for their own workspaces when the hub disables execution.
+	s.registerProviderWorkspaceStateAPI(api)
 	if !s.bootCfgSnapshot.WorkspacesDisabled {
 		s.syncevents.RegisterFederationProviderWorkspaceAPI(api)
-		s.registerProviderWorkspaceStateAPI(api)
 	}
 	huma.Register(api, huma.Operation{
 		OperationID: "federation-put-worklist",

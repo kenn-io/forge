@@ -1870,7 +1870,7 @@ prompt = "Review this change"
 	for _, route := range []string{
 		"/api/v1/workspaces", "/api/v1/runtime/sessions", "/api/v1/kata/workspaces",
 		"/api/v1/repo/github/acme/widget/workspaces", "/api/v1/issues/github/acme/widget/1/workspace",
-		"/api/v1/fleet/hosts/remote/workspaces", "/api/v1/devboxes/remote/workspaces",
+		"/api/v1/devboxes/remote/workspaces",
 		"/api/v1/settings/agents/test-acp", "/api/v1/settings/agents/acp-options",
 	} {
 		rr := testutil.DoJSON(t, srv, http.MethodPost, route, map[string]any{})

@@ -11,10 +11,8 @@ type (
 )
 
 // WithSequentialReads makes ReadTogether run its reads in turn under ctx.
-// Scheduled passes need that: they refresh many items that nobody is waiting
-// for, and GitHub limits requests per minute. Archive work also charges each
-// request by how far the quota fell since the request was sent, which counts
-// requests sent beside it too.
+// Scheduled and archive passes need that: they refresh many items that nobody
+// is waiting for, and GitHub limits requests per minute.
 func WithSequentialReads(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sequentialReadsKey{}, true)
 }
@@ -24,8 +22,8 @@ func SequentialReads(ctx context.Context) bool {
 	return ctx.Value(sequentialReadsKey{}) != nil
 }
 
-// OverlappingReads reports a request that ReadTogether sent beside others, so
-// the quota drop its response shows is not the cost of that request alone.
+// OverlappingReads reports whether ctx belongs to a read that ReadTogether
+// sent beside others.
 func OverlappingReads(ctx context.Context) bool {
 	return ctx.Value(overlappingReadsKey{}) != nil
 }

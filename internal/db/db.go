@@ -252,13 +252,12 @@ func openPool(dsn string, size int) (*sql.DB, error) {
 // migration stopped before commit reruns on the next Open, and
 // the daemon handles a shutdown signal once Open returns.
 func (d *DB) init() error {
-	ctx := context.Background()
 	var journalMode string
-	if err := d.rw.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil {
+	if err := d.rw.QueryRowContext(context.Background(), "PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil {
 		return fmt.Errorf("enable WAL: %w", err)
 	}
 	var synchronous int
-	if err := d.rw.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+	if err := d.rw.QueryRowContext(context.Background(), "PRAGMA synchronous").Scan(&synchronous); err != nil {
 		return fmt.Errorf("read synchronous mode: %w", err)
 	}
 
@@ -267,7 +266,7 @@ func (d *DB) init() error {
 	// Disposable databases already skip flushes with synchronous=OFF.
 	relaxSync := journalMode == "wal" && synchronous == 2 // FULL
 	if relaxSync {
-		if _, err := d.rw.ExecContext(ctx, "PRAGMA synchronous=NORMAL"); err != nil {
+		if _, err := d.rw.ExecContext(context.Background(), "PRAGMA synchronous=NORMAL"); err != nil {
 			return fmt.Errorf("set synchronous=NORMAL: %w", err)
 		}
 	}
@@ -277,18 +276,18 @@ func (d *DB) init() error {
 		return err
 	}
 	if relaxSync {
-		if _, err := d.rw.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
+		if _, err := d.rw.ExecContext(context.Background(), "PRAGMA synchronous=FULL"); err != nil {
 			return fmt.Errorf("restore synchronous=FULL: %w", err)
 		}
 	}
 	if dbupgrade.NeedsLegacyTimestampRepair(startVersion) {
-		if err := d.Tx(ctx, func(tx *sql.Tx) error {
-			return dbupgrade.RepairLegacyTimestamps(ctx, tx)
+		if err := d.Tx(context.Background(), func(tx *sql.Tx) error {
+			return dbupgrade.RepairLegacyTimestamps(context.Background(), tx)
 		}); err != nil {
 			return fmt.Errorf("repair legacy timestamp storage: %w", err)
 		}
 	}
-	return d.Optimize(ctx)
+	return d.Optimize(context.Background())
 }
 
 // Optimize refreshes the statistics the SQLite query planner uses to choose

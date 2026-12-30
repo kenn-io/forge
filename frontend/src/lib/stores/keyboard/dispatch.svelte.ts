@@ -30,7 +30,7 @@ export function dispatchKeydown(event: KeyboardEvent, contextProvider: () => Con
   // chord, and it otherwise outranks the modal stack too: a frame that did not
   // trap focus cannot be holding the keyboard the user is typing into. Not even
   // preventDefault: the keystroke is xterm's, and suppressing the default is how
-  // it would fail to arrive. Popovers keep their own window Escape listeners.
+  // it would fail to arrive.
   if (isTerminalKeyboardTarget(event.target) && !isTerminalPaletteShortcut(event)) return;
 
   const stack = getStack();

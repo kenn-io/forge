@@ -70,7 +70,7 @@ describe("WorkspacePaneControls", () => {
     renderControls();
 
     await fireEvent.click(trigger()!);
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Workspace controls" })).toBeNull();
 
     await fireEvent.click(trigger()!);
@@ -99,14 +99,15 @@ describe("WorkspacePaneControls", () => {
     flushSync(() => setWorkspaceControlsBusy("ws-1", true));
 
     await fireEvent.pointerDown(document.body);
-    await fireEvent.keyDown(window, { key: "Escape" });
+    // Claimed even while it cannot close, so the page behind does not act on it.
+    expect(await fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
 
     // The control owns the pending feedback for its own save; dismissing the
     // popover under it would strand the user not knowing whether it landed.
     expect(screen.getByRole("dialog", { name: "Workspace controls" })).toBeTruthy();
 
     flushSync(() => setWorkspaceControlsBusy("ws-1", false));
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Workspace controls" })).toBeNull();
   });
 
@@ -122,7 +123,7 @@ describe("WorkspacePaneControls", () => {
     flushSync(() => hostControls("ws-2"));
 
     await fireEvent.click(trigger()!);
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
 
     expect(screen.queryByRole("dialog", { name: "Workspace controls" })).toBeNull();
   });

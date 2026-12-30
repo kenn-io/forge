@@ -261,6 +261,23 @@ describe("AddFolderDialog", () => {
     expect((screen.getByPlaceholderText("~/Notes") as HTMLInputElement).value).toBe("");
   });
 
+  test("ignores Escape while Cancel is disabled during a submit", async () => {
+    const backend = createMockDocsBackend();
+    const held = Promise.withResolvers<never>();
+    const { onClose } = renderDialog({
+      api: { ...backend, addFolder: () => held.promise },
+      initialPath: "/Users/mock",
+    });
+    const submit = await screen.findByRole("button", { name: "Add folder" });
+    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+    await fireEvent.click(submit);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.hasAttribute("disabled")).toBe(true));
+
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   test("submit calls api.addFolder and fires onAdded with the result", async () => {
     const api = createMockDocsBackend();
     const addSpy = vi.spyOn(api, "addFolder");

@@ -78,6 +78,8 @@ it("clears selected items with Escape, then closes the open item", async () => {
   // The list opens its first item on arrival, but not after the user closes it.
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(window.location.search).toBe("");
+  // With nothing left to close, Escape is not claimed.
+  expect(pressKey("Escape").defaultPrevented).toBe(false);
 });
 
 it("does not loop or re-read the open list on the agent status poll", async () => {

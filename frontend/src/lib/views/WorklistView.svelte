@@ -419,7 +419,7 @@
         scope: "view-worklists",
         binding: { key: "Escape" },
         priority: 0,
-        when: (ctx) => ctx.page === "worklists" && selected !== null,
+        when: (ctx) => ctx.page === "worklists" && selected !== undefined,
         handler: closeItem,
       },
       {

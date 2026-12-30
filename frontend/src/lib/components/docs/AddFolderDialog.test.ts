@@ -264,7 +264,10 @@ describe("AddFolderDialog", () => {
   test("ignores Escape while Cancel is disabled during a submit", async () => {
     const backend = createMockDocsBackend();
     const held = Promise.withResolvers<never>();
-    const { onClose } = renderDialog({ api: { ...backend, addFolder: () => held.promise }, initialPath: "/Users/mock" });
+    const { onClose } = renderDialog({
+      api: { ...backend, addFolder: () => held.promise },
+      initialPath: "/Users/mock",
+    });
     const submit = await screen.findByRole("button", { name: "Add folder" });
     await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
     await fireEvent.click(submit);

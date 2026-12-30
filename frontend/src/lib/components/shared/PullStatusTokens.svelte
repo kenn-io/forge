@@ -47,10 +47,7 @@
   }: Props = $props();
 
   const reviewIndicator = $derived.by(
-    ():
-      | { kind: "approved"; label: string }
-      | { kind: "changes-requested"; label: string }
-      | null => {
+    (): { kind: "approved"; label: string } | { kind: "changes-requested"; label: string } | null => {
       const decision = (reviewDecision ?? "").trim().toUpperCase();
       if (decision === "APPROVED") {
         return { kind: "approved", label: "PR approved" };
@@ -89,7 +86,10 @@
 {/if}
 {#if mergeQueueLabel}
   <span
-    class={["merge-queue-indicator", mergeQueueRemoved ? "merge-queue-indicator--removed" : "merge-queue-indicator--queued"]}
+    class={[
+      "merge-queue-indicator",
+      mergeQueueRemoved ? "merge-queue-indicator--removed" : "merge-queue-indicator--queued",
+    ]}
     aria-label={mergeQueueLabel}
     title={mergeQueueLabel}
   >
@@ -127,7 +127,16 @@
 {#if conflict}
   <span class="conflict-icon" title="Has merge conflicts">
     <!-- git-merge-conflict icon, ISC License, Copyright (c) Lucide Icons and Contributors -->
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <svg
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
       <path d="M12 6h4a2 2 0 0 1 2 2v7" />
       <path d="M6 12v9" />
       <path d="M9 3 3 9" />

@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../../utils/workspace-guidance.js";
+  import {
+    NO_CODE_HOST_REPOS_TITLE,
+    OPEN_WORKSPACES_LABEL,
+    START_WORKSPACE_GUIDANCE,
+  } from "../../utils/workspace-guidance.js";
   import { onMount, untrack } from "svelte";
   import { Effect } from "effect";
   import { pollWhileVisible } from "../../effect/poll-while-visible.js";
@@ -7,7 +11,11 @@
   import { getStores } from "../../context.js";
   import type { ProviderRouteRef } from "../../api/provider-routes.js";
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
-  import { discardSentIssueDraft, readNewIssueDraft, writeNewIssueDraft } from "../../stores/new-issue-drafts.svelte.js";
+  import {
+    discardSentIssueDraft,
+    readNewIssueDraft,
+    writeNewIssueDraft,
+  } from "../../stores/new-issue-drafts.svelte.js";
   import { buildIssueRoute, buildRepoBrowserRoute } from "../../routes.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -15,10 +23,7 @@
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { listProjects } from "../../api/project-intake.js";
 
-  import {
-    RefreshIcon,
-    SearchIcon,
-  } from "../../icons.js";
+  import { RefreshIcon, SearchIcon } from "../../icons.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { setGlobalRepo } from "../../stores/filter.svelte.js";
   import { navigate } from "../../stores/router.svelte.js";
@@ -46,10 +51,7 @@
     type RepoSummaryCard as RepoSummaryCardData,
     type SecuritySeverity,
   } from "./repoSummary.js";
-  import {
-    loadRepoSummaryFilters,
-    saveRepoSummaryFilters,
-  } from "./repoSummaryFilters.js";
+  import { loadRepoSummaryFilters, saveRepoSummaryFilters } from "./repoSummaryFilters.js";
   import {
     makeRepoSummaryPresenterID,
     repoSummaryIssueKey,
@@ -78,12 +80,8 @@
   let securityModalSummary = $state<RepoSummaryCardData | null>(null);
   let issueTitleByRepo = $state<Record<string, string>>({});
   let issueBodyByRepo = $state<Record<string, string>>({});
-  let issueErrorByRepo = $state<
-    Record<string, string | null>
-  >({});
-  let issueSubmittingByRepo = $state<Record<string, boolean>>(
-    {},
-  );
+  let issueErrorByRepo = $state<Record<string, string | null>>({});
+  let issueSubmittingByRepo = $state<Record<string, boolean>>({});
   let issueOutcomeUnknownByRepo = $state<Record<string, boolean>>({});
   let searchQuery = $state(initialFilters.searchQuery);
   let activeFilter = $state<RepoFilter>(initialFilters.activeFilter);
@@ -97,13 +95,12 @@
     summaries.reduce(
       (acc, summary) => ({
         openPRs: acc.openPRs + summary.open_pr_count,
-        openIssues:
-          acc.openIssues + summary.open_issue_count,
+        openIssues: acc.openIssues + summary.open_issue_count,
         draftPRs: acc.draftPRs + summary.draft_pr_count,
         staleReleases: acc.staleReleases + (isStaleRelease(summary) ? 1 : 0),
       }),
       { openPRs: 0, openIssues: 0, draftPRs: 0, staleReleases: 0 },
-    )
+    ),
   );
 
   const portfolioSecurity = $derived.by(() => summarizePortfolioSecurity(summaries));
@@ -160,10 +157,7 @@
   ];
 
   const activeSecurityFilterCount = $derived(
-    (hasVulnerabilities ? 1 : 0) +
-      (hasCVE ? 1 : 0) +
-      (fixAvailable ? 1 : 0) +
-      selectedSeverities.length,
+    (hasVulnerabilities ? 1 : 0) + (hasCVE ? 1 : 0) + (fixAvailable ? 1 : 0) + selectedSeverities.length,
   );
 
   const securityFilterSections = $derived.by(() => [
@@ -205,9 +199,7 @@
     },
   ]);
 
-  const sortDetail = $derived(
-    sortOptions.find((option) => option.value === sortMode)?.label ?? "Name",
-  );
+  const sortDetail = $derived(sortOptions.find((option) => option.value === sortMode)?.label ?? "Name");
 
   const sortSections = $derived.by(() => [
     {
@@ -224,9 +216,9 @@
   const searchedSummaries = $derived.by(() => {
     const q = foldText(searchQuery.trim());
     if (q === "") return summaries;
-    return summaries.filter((summary) =>
-      foldText(repoKey(summary)).includes(q)
-        || foldText(summary.platform_host).includes(q));
+    return summaries.filter(
+      (summary) => foldText(repoKey(summary)).includes(q) || foldText(summary.platform_host).includes(q),
+    );
   });
 
   const filteredSummaries = $derived.by(() => {
@@ -254,11 +246,14 @@
         case "open-issues":
           return b.open_issue_count - a.open_issue_count || repoKey(a).localeCompare(repoKey(b));
         case "activity":
-          return dateValue(b.most_recent_activity_at) - dateValue(a.most_recent_activity_at)
-            || repoKey(a).localeCompare(repoKey(b));
+          return (
+            dateValue(b.most_recent_activity_at) - dateValue(a.most_recent_activity_at) ||
+            repoKey(a).localeCompare(repoKey(b))
+          );
         case "stale":
-          return (b.commits_since_release ?? -1) - (a.commits_since_release ?? -1)
-            || repoKey(a).localeCompare(repoKey(b));
+          return (
+            (b.commits_since_release ?? -1) - (a.commits_since_release ?? -1) || repoKey(a).localeCompare(repoKey(b))
+          );
         case "security":
           return compareRepoSecurity(a, b);
         case "name":
@@ -269,9 +264,7 @@
   });
 
   const showProviderIcons = $derived.by(() => {
-    const providers = new Set(
-      summaries.map((summary) => summary.repo.provider.toLowerCase()),
-    );
+    const providers = new Set(summaries.map((summary) => summary.repo.provider.toLowerCase()));
     return providers.size > 1;
   });
 
@@ -377,10 +370,7 @@
   function claimIssuePresenterProgram() {
     return Effect.gen(function* () {
       const workflow = yield* RepoSummaryWorkflow;
-      yield* workflow.claimIssuePresenter(
-        issuePresenterID,
-        (state) => Effect.sync(() => presentIssueState(state)),
-      );
+      yield* workflow.claimIssuePresenter(issuePresenterID, (state) => Effect.sync(() => presentIssueState(state)));
     });
   }
 
@@ -433,9 +423,7 @@
       ).pipe(
         Effect.tap((data) =>
           Effect.sync(() => {
-            roborevConfiguredRepos = new Set(
-              (data.repositories ?? []).map(providerRepoStateKey),
-            );
+            roborevConfiguredRepos = new Set((data.repositories ?? []).map(providerRepoStateKey));
           }),
         ),
         // Roborev is optional; repository summaries remain authoritative.
@@ -484,9 +472,7 @@
   }
 
   function updateSearch(event: Event): void {
-    searchQuery = event.currentTarget instanceof HTMLInputElement
-      ? event.currentTarget.value
-      : "";
+    searchQuery = event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : "";
     persistFilters();
   }
 
@@ -537,10 +523,7 @@
     });
   }
 
-  function filterAndNavigate(
-    summary: RepoSummaryCardData,
-    path: string,
-  ): void {
+  function filterAndNavigate(summary: RepoSummaryCardData, path: string): void {
     setGlobalRepo(repoStateKey(summary));
     navigate(path);
   }
@@ -586,10 +569,7 @@
     if (!issueOutcomeUnknownByRepo[key]) issueErrorByRepo[key] = null;
   }
 
-  function updateIssueTitle(
-    key: string,
-    title: string,
-  ): void {
+  function updateIssueTitle(key: string, title: string): void {
     issueTitleByRepo[key] = title;
     keepIssueDraft(key);
   }
@@ -599,9 +579,7 @@
     keepIssueDraft(key);
   }
 
-  function submitIssue(
-    summary: RepoSummaryCardData,
-  ): void {
+  function submitIssue(summary: RepoSummaryCardData): void {
     if (!summary.repo.capabilities.issue_mutation) return;
     const key = issueStateKey(summary);
     if (issueSubmittingByRepo[key]) return;
@@ -673,8 +651,12 @@
     localProjectsExecution = appRuntime.runCommand(
       listProjects().pipe(
         Effect.match({
-          onSuccess: (result) => { hasLocalProjects = result.projects.some((project) => !project.is_stale); },
-          onFailure: () => { localProjectsError = true; },
+          onSuccess: (result) => {
+            hasLocalProjects = result.projects.some((project) => !project.is_stale);
+          },
+          onFailure: () => {
+            localProjectsError = true;
+          },
         }),
       ),
       {
@@ -699,10 +681,7 @@
         Effect.gen(function* () {
           const workflow = yield* RepoSummaryWorkflow;
           yield* Effect.acquireRelease(
-            workflow.claimIssuePresenter(
-              issuePresenterID,
-              (state) => Effect.sync(() => presentIssueState(state)),
-            ),
+            workflow.claimIssuePresenter(issuePresenterID, (state) => Effect.sync(() => presentIssueState(state))),
             () => workflow.releaseIssuePresenter(issuePresenterID),
           );
           yield* Effect.acquireRelease(
@@ -743,10 +722,7 @@
         onaction={loadLocalProjects}
       />
     {:else if hasLocalProjects === null}
-      <RepoPageState
-        title="Loading repositories"
-        message="Checking for local repositories."
-      />
+      <RepoPageState title="Loading repositories" message="Checking for local repositories." />
     {:else if hasLocalProjects}
       <RepoPageState
         title={NO_CODE_HOST_REPOS_TITLE}
@@ -755,18 +731,15 @@
         onaction={() => navigate("/workspaces")}
       />
     {:else}
-    <RepoPageState
-      title="No repositories configured"
-      message="Add a repository in Settings before using the repository overview."
-      actionLabel="Open Settings"
-      onaction={() => navigate("/settings?section=settings-repositories")}
-    />
+      <RepoPageState
+        title="No repositories configured"
+        message="Add a repository in Settings before using the repository overview."
+        actionLabel="Open Settings"
+        onaction={() => navigate("/settings?section=settings-repositories")}
+      />
     {/if}
   {:else if loading}
-    <RepoPageState
-      title="Loading repositories"
-      message="Fetching the latest cached repo summaries."
-    />
+    <RepoPageState title="Loading repositories" message="Fetching the latest cached repo summaries." />
   {:else if loadError}
     <RepoPageState
       title="Couldn’t load repositories"
@@ -776,58 +749,39 @@
       onaction={loadSummaries}
     />
   {:else if summaries.length === 0}
-    <RepoPageState
-      title="No cached repositories yet"
-      message="Run a sync to populate repository summaries."
-    />
+    <RepoPageState title="No cached repositories yet" message="Run a sync to populate repository summaries." />
   {:else}
     <div class="repo-page__toolbar">
       <label class="repo-page__search">
         <SearchIcon size={16} aria-hidden="true" />
-        <input
-          value={searchQuery}
-          placeholder="Filter repositories"
-          oninput={updateSearch}
-        />
+        <input value={searchQuery} placeholder="Filter repositories" oninput={updateSearch} />
       </label>
 
       <div class="repo-page__filters" aria-label="Repository filters">
         <button
           type="button"
-          class={[
-            "repo-page__filter",
-            { "repo-page__filter--active": activeFilter === "all" },
-          ]}
+          class={["repo-page__filter", { "repo-page__filter--active": activeFilter === "all" }]}
           onclick={() => setFilter("all")}
         >
           All
         </button>
         <button
           type="button"
-          class={[
-            "repo-page__filter",
-            { "repo-page__filter--active": activeFilter === "prs" },
-          ]}
+          class={["repo-page__filter", { "repo-page__filter--active": activeFilter === "prs" }]}
           onclick={() => setFilter("prs")}
         >
           Has PRs
         </button>
         <button
           type="button"
-          class={[
-            "repo-page__filter",
-            { "repo-page__filter--active": activeFilter === "issues" },
-          ]}
+          class={["repo-page__filter", { "repo-page__filter--active": activeFilter === "issues" }]}
           onclick={() => setFilter("issues")}
         >
           Has issues
         </button>
         <button
           type="button"
-          class={[
-            "repo-page__filter",
-            { "repo-page__filter--active": activeFilter === "stale" },
-          ]}
+          class={["repo-page__filter", { "repo-page__filter--active": activeFilter === "stale" }]}
           onclick={() => setFilter("stale")}
         >
           Stale
@@ -859,9 +813,7 @@
           />
         </div>
         <span class="repo-page__results">
-          <span class="repo-page__results-sizer" aria-hidden="true">
-            {searchedSummaries.length} results
-          </span>
+          <span class="repo-page__results-sizer" aria-hidden="true">{searchedSummaries.length} results</span>
           <span class="repo-page__results-value">
             {resultsLabel(filteredSummaries.length)}
           </span>
@@ -922,7 +874,9 @@
         {#each selectedSeverities as severity (severity)}
           <Chip
             size="sm"
-            tone={severity === "critical" || severity === "high" ? "danger" : severity === "medium" ? "warning" : "info"}
+            tone={
+              severity === "critical" || severity === "high" ? "danger" : severity === "medium" ? "warning" : "info"
+            }
             uppercase={false}
             interactive
             ariaLabel={`Remove ${securitySeverityLabel(severity)} severity filter`}
@@ -941,36 +895,35 @@
         message="Adjust the filters or search query to see more repositories."
       />
     {:else}
-    <div class="repo-grid">
-      {#each filteredSummaries as summary (repoStateKey(summary))}
-        <RepoSummaryCard
-          {summary}
-          roborevConfigured={roborevConfiguredRepos.has(repoStateKey(summary))}
-          showProviderIcon={showProviderIcons}
-          onviewprs={() =>
-            filterAndNavigate(summary, "/pulls")}
-          onviewissues={() =>
-            filterAndNavigate(summary, "/issues")}
-          onviewrepo={() => viewRepo(summary)}
-          onopencomposer={() => openComposer(summary)}
-          onopensecurity={() => {
-            securityModalSummary = summary;
-          }}
-          onopenissue={(number) =>
-            filterAndNavigate(
-              summary,
-              buildIssueRoute({
-                provider: summary.repo.provider,
-                platformHost: summary.repo.platform_host,
-                owner: summary.repo.owner,
-                name: summary.repo.name,
-                repoPath: summary.repo.repo_path,
-                number,
-              }),
-            )}
-        />
-      {/each}
-    </div>
+      <div class="repo-grid">
+        {#each filteredSummaries as summary (repoStateKey(summary))}
+          <RepoSummaryCard
+            {summary}
+            roborevConfigured={roborevConfiguredRepos.has(repoStateKey(summary))}
+            showProviderIcon={showProviderIcons}
+            onviewprs={() => filterAndNavigate(summary, "/pulls")}
+            onviewissues={() => filterAndNavigate(summary, "/issues")}
+            onviewrepo={() => viewRepo(summary)}
+            onopencomposer={() => openComposer(summary)}
+            onopensecurity={() => {
+              securityModalSummary = summary;
+            }}
+            onopenissue={(number) =>
+              filterAndNavigate(
+                summary,
+                buildIssueRoute({
+                  provider: summary.repo.provider,
+                  platformHost: summary.repo.platform_host,
+                  owner: summary.repo.owner,
+                  name: summary.repo.name,
+                  repoPath: summary.repo.repo_path,
+                  number,
+                }),
+              )
+            }
+          />
+        {/each}
+      </div>
     {/if}
   {/if}
 

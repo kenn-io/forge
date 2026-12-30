@@ -13,9 +13,7 @@
 </script>
 
 {#if status.loading}
-  <p class="search-team-status" role="status">
-    Loading {status.loadingLabels.join(", ")}...
-  </p>
+  <p class="search-team-status" role="status">Loading {status.loadingLabels.join(", ")}...</p>
 {:else if status.error}
   <p class={["search-team-status", "search-team-status--error", banner && "search-team-status--banner"]} role="alert">
     {status.error}

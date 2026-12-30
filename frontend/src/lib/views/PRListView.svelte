@@ -100,15 +100,15 @@
 
   const selectedRepositoryKey = $derived.by(() => {
     if (!routeSelection || routeSelection.repositoryKey) return routeSelection?.repositoryKey;
-    const item = pulls.getPulls().find((item) =>
-      item.Number === routeSelection.number && repoIdentityMatches(item, routeSelection),
-    );
+    const item = pulls
+      .getPulls()
+      .find((item) => item.Number === routeSelection.number && repoIdentityMatches(item, routeSelection));
     return repositoryKeyFromWire(item?.repo);
   });
-  const selectedPR = $derived(
-    routeSelection ? { ...routeSelection, repositoryKey: selectedRepositoryKey } : null,
+  const selectedPR = $derived(routeSelection ? { ...routeSelection, repositoryKey: selectedRepositoryKey } : null);
+  const visitKey = $derived(
+    selectedPR ? providerItemKey({ ...selectedPR, platformHost: selectedPR.platformHost ?? "" }) : null,
   );
-  const visitKey = $derived(selectedPR ? providerItemKey({ ...selectedPR, platformHost: selectedPR.platformHost ?? "" }) : null);
   $effect(() => {
     if (visitKey === null) return;
     untrack(() => {
@@ -117,9 +117,7 @@
     });
     return () => detailStore.endDetailVisit();
   });
-  const commentNavigation = $derived(
-    selectedPR ? getCommentNavigation({ ...selectedPR, itemType: "pull" }) : null,
-  );
+  const commentNavigation = $derived(selectedPR ? getCommentNavigation({ ...selectedPR, itemType: "pull" }) : null);
   const paneLayoutStore = getPaneLayoutStore("prs");
   const paneLayout = $derived<PaneLayoutStore | null>(detailPresentation === "panes" ? paneLayoutStore : null);
 
@@ -291,21 +289,24 @@
   }
 
   $effect(() => {
-    return registerScopedActions("pulls-view", listDetailActions({
-      id: "pulls",
-      page: "pulls",
-      scope: "view-pulls",
-      name: "pull request",
-      layout: () => paneLayout,
-      detail: () => (selectedPR === null ? undefined : detailHost),
-      pane: () => detailTab,
-      list: () => sidebarListViewport("pull-list"),
-      listOwnsArrowKeys: (focused) => sidebarListViewport("pull-list")?.contains(focused) === true,
-      canStep: canStepPulls,
-      step: stepPull,
-      canFocusList: () => !hideSidebar,
-      focusList: focusPullList,
-    }));
+    return registerScopedActions(
+      "pulls-view",
+      listDetailActions({
+        id: "pulls",
+        page: "pulls",
+        scope: "view-pulls",
+        name: "pull request",
+        layout: () => paneLayout,
+        detail: () => (selectedPR === null ? undefined : detailHost),
+        pane: () => detailTab,
+        list: () => sidebarListViewport("pull-list"),
+        listOwnsArrowKeys: (focused) => sidebarListViewport("pull-list")?.contains(focused) === true,
+        canStep: canStepPulls,
+        step: stepPull,
+        canFocusList: () => !hideSidebar,
+        focusList: focusPullList,
+      }),
+    );
   });
 </script>
 
@@ -348,68 +349,66 @@
           {phoneFilesLayout}
         />
       {:else if paneLayout !== null}
-      <DetailPaneLayout
-        layout={paneLayout}
-        tabs={paneTabs}
-        {...(workspaceClaim.ref() !== null ? { flattenBelowPx: 0 } : {})}
-        tablistLabel="Pull request detail panes"
-        leafLabel="Pull request detail pane group"
-        routeTabKey={detailTab}
-        routeNavigation={commentNavigation}
-        onSelectTab={handlePaneSelect}
-        onFocusPane={handlePaneFocus}
-        paneLeafExtras={workspacePaneControls ? workspaceLeafExtras : undefined}
-      >
-        {#snippet renderPane(tabKey, visible, inputActive)}
-          {#if tabKey === "workspace" && inlineWorkspace && visible}
-            <!-- Portal target for the single live terminal subtree, which the
+        <DetailPaneLayout
+          layout={paneLayout}
+          tabs={paneTabs}
+          {...workspaceClaim.ref() !== null ? { flattenBelowPx: 0 } : {}}
+          tablistLabel="Pull request detail panes"
+          leafLabel="Pull request detail pane group"
+          routeTabKey={detailTab}
+          routeNavigation={commentNavigation}
+          onSelectTab={handlePaneSelect}
+          onFocusPane={handlePaneFocus}
+          paneLeafExtras={workspacePaneControls ? workspaceLeafExtras : undefined}
+        >
+          {#snippet renderPane(tabKey, visible, inputActive)}
+            {#if tabKey === "workspace" && inlineWorkspace && visible}
+              <!-- Portal target for the single live terminal subtree, which the
                  frontend host reparents in here. Mounted only while visible: a slot
                  that lingered behind another tab or a zoom would stay the registered
                  host and strand the terminal off screen. Unmounting parks it. -->
-            <div class="detail-pane-workspace-slot" {@attach inlineWorkspace.slotAttachment}></div>
-          {:else if isSessionPaneKey(tabKey)}
-            {@const sessionPane = inlineWorkspace?.sessionPane() ?? null}
-            {#if sessionPane}
-              <!-- The frontend supplies the body: it owns the session registry, and
+              <div class="detail-pane-workspace-slot" {@attach inlineWorkspace.slotAttachment}></div>
+            {:else if isSessionPaneKey(tabKey)}
+              {@const sessionPane = inlineWorkspace?.sessionPane() ?? null}
+              {#if sessionPane}
+                <!-- The frontend supplies the body: it owns the session registry, and
                    the visibility argument travels with it so a pane tabbed behind a
                    sibling leaves its terminal inert rather than off screen and live. -->
-              {@render sessionPane({ paneKey: tabKey, visible })}
+                {@render sessionPane({ paneKey: tabKey, visible })}
+              {/if}
+            {:else if tabKey === "kata"}
+              <KataLinksPanel
+                subject={{
+                  kind: "pull_request",
+                  provider: selectedPR.provider,
+                  ...(selectedPR.platformHost === undefined ? {} : { platformHost: selectedPR.platformHost }),
+                  owner: selectedPR.owner,
+                  name: selectedPR.name,
+                  number: selectedPR.number,
+                }}
+                active={visible}
+              />
+            {:else}
+              <PullDetailPane
+                {tabKey}
+                {visible}
+                keyboardActive={diffKeyboardActive(tabKey, inputActive)}
+                pr={selectedPR}
+                detail={selectedDetail}
+                autoSync={autoSyncDetail}
+                hideStaleWhileLoading={hideStaleDetailWhileLoading}
+                {workflowApprovalSync}
+                onStackMemberNavigate={handleStackMemberNavigate}
+                onDetailTabChange={selectDetailTab}
+                {onOpenWorkspace}
+                {onViewWorkspaces}
+                {inlineWorkspace}
+                {phonePresentation}
+                {phoneFilesLayout}
+              />
             {/if}
-          {:else if tabKey === "kata"}
-            <KataLinksPanel
-              subject={{
-                kind: "pull_request",
-                provider: selectedPR.provider,
-                ...(selectedPR.platformHost === undefined
-                  ? {}
-                  : { platformHost: selectedPR.platformHost }),
-                owner: selectedPR.owner,
-                name: selectedPR.name,
-                number: selectedPR.number,
-              }}
-              active={visible}
-            />
-          {:else}
-            <PullDetailPane
-              {tabKey}
-              {visible}
-              keyboardActive={diffKeyboardActive(tabKey, inputActive)}
-              pr={selectedPR}
-              detail={selectedDetail}
-              autoSync={autoSyncDetail}
-              hideStaleWhileLoading={hideStaleDetailWhileLoading}
-              {workflowApprovalSync}
-              onStackMemberNavigate={handleStackMemberNavigate}
-              onDetailTabChange={selectDetailTab}
-              {onOpenWorkspace}
-              {onViewWorkspaces}
-              {inlineWorkspace}
-              {phonePresentation}
-              {phoneFilesLayout}
-            />
-          {/if}
-        {/snippet}
-      </DetailPaneLayout>
+          {/snippet}
+        </DetailPaneLayout>
       {/if}
       <!-- The terminal dock, anchored at this surface's bottom edge while the
            container pane has retired because it is empty or row-only. The dock

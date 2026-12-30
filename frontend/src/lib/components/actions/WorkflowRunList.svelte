@@ -80,8 +80,10 @@
       case "actor":
         return a.actor.localeCompare(b.actor);
       case "status":
-        return workflowStatusPresentation(a.status, a.conclusion).rank
-          - workflowStatusPresentation(b.status, b.conclusion).rank;
+        return (
+          workflowStatusPresentation(a.status, a.conclusion).rank -
+          workflowStatusPresentation(b.status, b.conclusion).rank
+        );
       case "started":
         return (a.created_at ?? "").localeCompare(b.created_at ?? "");
       case "commit":
@@ -120,7 +122,9 @@
       if (hostname === "github.com" || hostname.endsWith(".github.com")) return "GitHub";
       if (hostname === "gitlab.com" || hostname.endsWith(".gitlab.com")) return "GitLab";
       return parsed.host || "provider";
-    } catch { return "provider"; }
+    } catch {
+      return "provider";
+    }
   }
 </script>
 
@@ -135,11 +139,41 @@
   <Table aria-label="Workflow runs" scroll="page" zebra={false} class="workflow-runs__table">
     {#snippet header()}
       <TableHeaderCell label="Run" sortable sortDirection={directionFor("run")} onsort={() => sortBy("run")} />
-      <TableHeaderCell label="Branch" class="runs-col-branch" sortable sortDirection={directionFor("branch")} onsort={() => sortBy("branch")} />
-      <TableHeaderCell label="Actor" class="runs-col-actor" sortable sortDirection={directionFor("actor")} onsort={() => sortBy("actor")} />
-      <TableHeaderCell label="Status" class="runs-col-status" sortable sortDirection={directionFor("status")} onsort={() => sortBy("status")} />
-      <TableHeaderCell label="Started" class="runs-col-started" sortable sortDirection={directionFor("started")} onsort={() => sortBy("started")} />
-      <TableHeaderCell label="Commit" class="runs-col-commit" sortable sortDirection={directionFor("commit")} onsort={() => sortBy("commit")} />
+      <TableHeaderCell
+        label="Branch"
+        class="runs-col-branch"
+        sortable
+        sortDirection={directionFor("branch")}
+        onsort={() => sortBy("branch")}
+      />
+      <TableHeaderCell
+        label="Actor"
+        class="runs-col-actor"
+        sortable
+        sortDirection={directionFor("actor")}
+        onsort={() => sortBy("actor")}
+      />
+      <TableHeaderCell
+        label="Status"
+        class="runs-col-status"
+        sortable
+        sortDirection={directionFor("status")}
+        onsort={() => sortBy("status")}
+      />
+      <TableHeaderCell
+        label="Started"
+        class="runs-col-started"
+        sortable
+        sortDirection={directionFor("started")}
+        onsort={() => sortBy("started")}
+      />
+      <TableHeaderCell
+        label="Commit"
+        class="runs-col-commit"
+        sortable
+        sortDirection={directionFor("commit")}
+        onsort={() => sortBy("commit")}
+      />
       <TableHeaderCell class="runs-col-link"><span class="kit-sr-only">Provider link</span></TableHeaderCell>
     {/snippet}
     {#each sortedRuns as run (run.id)}
@@ -165,13 +199,17 @@
         <td class="runs-col-status">{@render statusChip(run.status, run.conclusion)}</td>
         <td class="runs-col-started">
           {#if run.created_at}
-            <time datetime={run.created_at} title={new Date(run.created_at).toLocaleString()}>{formatRelativeTime(run.created_at)}</time>
+            <time datetime={run.created_at} title={new Date(run.created_at).toLocaleString()}>
+              {formatRelativeTime(run.created_at)}
+            </time>
           {/if}
         </td>
         <td class="runs-col-commit"><code title={run.head_sha}>{run.head_sha.slice(0, 7)}</code></td>
         <td class="runs-col-link">
           {#if safeRunURL}
-            <a href={safeRunURL} target="_blank" rel="noopener" aria-label={`Open on ${providerName(safeRunURL)}`}><ExternalLinkIcon size={13} aria-hidden="true" /></a>
+            <a href={safeRunURL} target="_blank" rel="noopener" aria-label={`Open on ${providerName(safeRunURL)}`}>
+              <ExternalLinkIcon size={13} aria-hidden="true" />
+            </a>
           {/if}
         </td>
       </tr>
@@ -182,18 +220,37 @@
           <td colspan={COLUMN_COUNT}>
             <!-- Narrow panes drop columns; the detail keeps every field reachable. -->
             <dl class="run-meta">
-              <div><dt>Event</dt><dd>{run.event}</dd></div>
-              <div><dt>Branch</dt><dd><code>{run.ref}</code></dd></div>
-              <div><dt>Actor</dt><dd>{run.actor}</dd></div>
-              <div><dt>Commit</dt><dd><code>{run.head_sha.slice(0, 7)}</code></dd></div>
-              {#if run.created_at}<div><dt>Started</dt><dd>{new Date(run.created_at).toLocaleString()}</dd></div>{/if}
+              <div>
+                <dt>Event</dt>
+                <dd>{run.event}</dd>
+              </div>
+              <div>
+                <dt>Branch</dt>
+                <dd><code>{run.ref}</code></dd>
+              </div>
+              <div>
+                <dt>Actor</dt>
+                <dd>{run.actor}</dd>
+              </div>
+              <div>
+                <dt>Commit</dt>
+                <dd><code>{run.head_sha.slice(0, 7)}</code></dd>
+              </div>
+              {#if run.created_at}
+                <div>
+                  <dt>Started</dt>
+                  <dd>{new Date(run.created_at).toLocaleString()}</dd>
+                </div>
+              {/if}
             </dl>
             <div class="jobs" aria-label={`Jobs for run ${run.run_number}`}>
               {#if loadingJobs.includes(run.id) && savedJobs.length === 0}
                 <p role="status">Loading jobs…</p>
               {:else}
                 {#if jobError}
-                  <p class="jobs-error" role="alert">{workflowActionsErrorMessage(jobError, "Workflow jobs could not be loaded.")}</p>
+                  <p class="jobs-error" role="alert">
+                    {workflowActionsErrorMessage(jobError, "Workflow jobs could not be loaded.")}
+                  </p>
                   <Button size="sm" surface="soft" onclick={() => onexpand(run.id)}>Retry jobs</Button>
                 {:else if savedJobs.length === 0}
                   <p>No jobs available.</p>
@@ -201,7 +258,14 @@
                 {#each savedJobs as job (job.id)}
                   {@const jobExpanded = expandedJobs[job.id] === true}
                   <div class="job">
-                    <button class="job-row" type="button" aria-expanded={jobExpanded} onclick={() => { expandedJobs[job.id] = !jobExpanded; }}>
+                    <button
+                      class="job-row"
+                      type="button"
+                      aria-expanded={jobExpanded}
+                      onclick={() => {
+                        expandedJobs[job.id] = !jobExpanded;
+                      }}
+                    >
                       <ChevronRightIcon size={12} aria-hidden="true" class={jobExpanded ? "expanded" : undefined} />
                       <span class="job-name">{job.name}</span>
                       {@render statusChip(job.status, job.conclusion)}
@@ -209,7 +273,9 @@
                     {#if jobExpanded && job.steps}
                       <ol class="steps" aria-label={`${job.name} steps`}>
                         {#each job.steps as step (step.number)}
-                          <li><span class="step-name">{step.name}</span>{@render statusChip(step.status, step.conclusion)}</li>
+                          <li>
+                            <span class="step-name">{step.name}</span>{@render statusChip(step.status, step.conclusion)}
+                          </li>
                         {/each}
                       </ol>
                     {/if}
@@ -226,21 +292,51 @@
 </div>
 
 <style>
-  .workflow-runs { container-type: inline-size; min-width: 0; }
+  .workflow-runs {
+    container-type: inline-size;
+    min-width: 0;
+  }
 
-  .workflow-runs :global(.kit-table) { table-layout: fixed; }
+  .workflow-runs :global(.kit-table) {
+    table-layout: fixed;
+  }
 
-  .workflow-runs :global(.runs-col-branch) { width: 20%; }
-  .workflow-runs :global(.runs-col-actor) { width: 16%; }
-  .workflow-runs :global(.runs-col-status) { width: 116px; }
-  .workflow-runs :global(.runs-col-started) { width: 84px; }
-  .workflow-runs :global(.runs-col-commit) { width: 76px; }
-  .workflow-runs :global(.runs-col-link) { width: 36px; padding-inline: 0; }
+  .workflow-runs :global(.runs-col-branch) {
+    width: 20%;
+  }
+  .workflow-runs :global(.runs-col-actor) {
+    width: 16%;
+  }
+  .workflow-runs :global(.runs-col-status) {
+    width: 116px;
+  }
+  .workflow-runs :global(.runs-col-started) {
+    width: 84px;
+  }
+  .workflow-runs :global(.runs-col-commit) {
+    width: 76px;
+  }
+  .workflow-runs :global(.runs-col-link) {
+    width: 36px;
+    padding-inline: 0;
+  }
 
-  td { overflow: hidden; white-space: nowrap; vertical-align: middle; }
-  td.run-cell { padding-block: 0; padding-inline-start: var(--space-2); }
-  td.runs-col-link { text-align: center; }
-  .run-row--expanded > td { border-block-end-color: transparent; background: var(--bg-inset); }
+  td {
+    overflow: hidden;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  td.run-cell {
+    padding-block: 0;
+    padding-inline-start: var(--space-2);
+  }
+  td.runs-col-link {
+    text-align: center;
+  }
+  .run-row--expanded > td {
+    border-block-end-color: transparent;
+    background: var(--bg-inset);
+  }
 
   .run-disclosure {
     width: 100%;
@@ -257,34 +353,106 @@
     text-align: start;
     cursor: pointer;
   }
-  .run-disclosure :global(svg), .job-row :global(svg) { flex: 0 0 auto; color: var(--text-muted); }
-  .run-disclosure :global(svg.expanded), .job-row :global(svg.expanded) { transform: rotate(90deg); }
-  .run-number { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-  .run-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+  .run-disclosure :global(svg),
+  .job-row :global(svg) {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+  }
+  .run-disclosure :global(svg.expanded),
+  .job-row :global(svg.expanded) {
+    transform: rotate(90deg);
+  }
+  .run-number {
+    flex: 0 0 auto;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .run-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 550;
+  }
 
-  .clip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  code { font-family: var(--font-mono); font-size: var(--font-size-xs); }
-  td code, td .clip, td time { vertical-align: middle; }
-  time { font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
-  .status { display: inline-flex; }
-  a { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); color: var(--text-muted); }
-  a:hover { color: var(--text-primary); background: var(--bg-surface-hover); }
+  .clip {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+  }
+  td code,
+  td .clip,
+  td time {
+    vertical-align: middle;
+  }
+  time {
+    font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .status {
+    display: inline-flex;
+  }
+  a {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+  }
+  a:hover {
+    color: var(--text-primary);
+    background: var(--bg-surface-hover);
+  }
 
   .run-detail > td {
     padding: var(--space-2) var(--space-4) var(--space-4) var(--space-7);
     background: var(--bg-inset);
     white-space: normal;
   }
-  .run-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0 0 var(--space-3); font-size: var(--font-size-xs); }
-  .run-meta > div { display: flex; gap: var(--space-2); min-width: 0; }
-  .run-meta dt { color: var(--text-muted); }
-  .run-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--text-secondary); }
+  .run-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-5);
+    margin: 0 0 var(--space-3);
+    font-size: var(--font-size-xs);
+  }
+  .run-meta > div {
+    display: flex;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .run-meta dt {
+    color: var(--text-muted);
+  }
+  .run-meta dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+  }
 
-  .jobs { min-width: 0; max-width: 760px; font-size: var(--font-size-sm); color: var(--text-secondary); }
-  .jobs p { margin: 0 0 var(--space-2); }
-  .jobs-error { color: var(--accent-red); }
-  .job + .job { border-block-start: 1px solid var(--border-muted); }
-  .job-row, .steps li {
+  .jobs {
+    min-width: 0;
+    max-width: 760px;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+  }
+  .jobs p {
+    margin: 0 0 var(--space-2);
+  }
+  .jobs-error {
+    color: var(--accent-red);
+  }
+  .job + .job {
+    border-block-start: 1px solid var(--border-muted);
+  }
+  .job-row,
+  .steps li {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -300,22 +468,53 @@
     font: inherit;
     text-align: start;
   }
-  .job-row { cursor: pointer; }
-  .job-row:hover .job-name { text-decoration: underline; }
-  .job-name, .step-name { min-width: 0; overflow-wrap: anywhere; }
-  .steps { margin: 0 0 var(--space-2); padding-inline-start: var(--space-7); list-style: none; }
-  .steps li { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--space-1); color: var(--text-secondary); }
+  .job-row {
+    cursor: pointer;
+  }
+  .job-row:hover .job-name {
+    text-decoration: underline;
+  }
+  .job-name,
+  .step-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .steps {
+    margin: 0 0 var(--space-2);
+    padding-inline-start: var(--space-7);
+    list-style: none;
+  }
+  .steps li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: var(--space-1);
+    color: var(--text-secondary);
+  }
 
   /* Collapse rather than remove narrow-pane columns: the detail row spans a
    * fixed column count, and removed cells would leave phantom columns that
    * steal width under the fixed table layout. */
   @container (max-width: 720px) {
-    .workflow-runs :global(.runs-col-commit) { width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+    .workflow-runs :global(.runs-col-commit) {
+      width: 0;
+      padding: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
   }
   @container (max-width: 600px) {
-    .workflow-runs :global(.runs-col-actor) { width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+    .workflow-runs :global(.runs-col-actor) {
+      width: 0;
+      padding: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
   }
   @container (max-width: 480px) {
-    .workflow-runs :global(.runs-col-branch) { width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+    .workflow-runs :global(.runs-col-branch) {
+      width: 0;
+      padding: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
   }
 </style>

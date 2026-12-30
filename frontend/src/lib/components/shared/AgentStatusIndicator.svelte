@@ -9,12 +9,18 @@
   const agent = $derived.by((): { label: string; status: StatusDotStatus; tone: string } | null => {
     if (!settings.getWorkspaceSettings().show_agent_status_in_lists) return null;
     switch (state) {
-      case "working": return { label: "Working", status: "working", tone: "working" };
-      case "waiting": return { label: "Waiting", status: "working", tone: "waiting" };
-      case "approval": return { label: "Approval", status: "waiting", tone: "approval" };
-      case "input": return { label: "Input", status: "waiting", tone: "input" };
-      case "done": return { label: "Done", status: "idle", tone: "done" };
-      default: return null;
+      case "working":
+        return { label: "Working", status: "working", tone: "working" };
+      case "waiting":
+        return { label: "Waiting", status: "working", tone: "waiting" };
+      case "approval":
+        return { label: "Approval", status: "waiting", tone: "approval" };
+      case "input":
+        return { label: "Input", status: "waiting", tone: "input" };
+      case "done":
+        return { label: "Done", status: "idle", tone: "done" };
+      default:
+        return null;
     }
   });
 </script>
@@ -46,5 +52,4 @@
     color: var(--accent-purple);
     --status-waiting: var(--accent-purple);
   }
-
 </style>

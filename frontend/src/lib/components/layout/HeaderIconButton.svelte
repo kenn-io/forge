@@ -10,13 +10,7 @@
     children?: Snippet;
   }
 
-  let {
-    title,
-    disabled = false,
-    active = false,
-    onclick = undefined,
-    children,
-  }: Props = $props();
+  let { title, disabled = false, active = false, onclick = undefined, children }: Props = $props();
 </script>
 
 <button

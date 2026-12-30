@@ -7,11 +7,7 @@
     class?: string;
   }
 
-  let {
-    provider,
-    size = 16,
-    class: className = "",
-  }: Props = $props();
+  let { provider, size = 16, class: className = "" }: Props = $props();
 
   const icon = $derived(providerIcon(provider));
 </script>

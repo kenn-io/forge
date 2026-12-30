@@ -16,7 +16,17 @@
   type QueuedPrompt = NonNullable<ChatState["queue"]>[number];
   type Panel = "plan" | "subagents" | "queue";
 
-  let { plan, subagents, queue, queuePaused, disabled, suppressed = false, onresume, onunqueue, onmove }: {
+  let {
+    plan,
+    subagents,
+    queue,
+    queuePaused,
+    disabled,
+    suppressed = false,
+    onresume,
+    onunqueue,
+    onmove,
+  }: {
     plan: readonly PlanEntry[];
     subagents: readonly RunningSubagent[];
     queue: readonly QueuedPrompt[];
@@ -36,11 +46,15 @@
   const statusLabels: Record<string, string> = { completed: "Done", in_progress: "In progress", pending: "Pending" };
   // A panel whose content disappeared closes rather than lingering empty.
   const shown = $derived(
-    suppressed ? null
-    : open === "plan" && plan.length ? "plan"
-    : open === "subagents" && subagents.length ? "subagents"
-    : open === "queue" && queue.length ? "queue"
-    : null,
+    suppressed
+      ? null
+      : open === "plan" && plan.length
+        ? "plan"
+        : open === "subagents" && subagents.length
+          ? "subagents"
+          : open === "queue" && queue.length
+            ? "queue"
+            : null,
   );
 
   function toggle(panel: Panel) {
@@ -56,11 +70,15 @@
       {#each plan as entry, index (index)}
         <li class={`plan-entry status-${entry.status}`}>
           <span class="plan-icon" aria-hidden="true">
-            {#if entry.status === "completed"}<CircleCheck size={13} />
-            {:else if entry.status === "in_progress"}<CircleDot size={13} />
-            {:else}<Circle size={13} />{/if}
+            {#if entry.status === "completed"}
+              <CircleCheck size={13} />
+            {:else if entry.status === "in_progress"}
+              <CircleDot size={13} />
+            {:else}
+              <Circle size={13} />
+            {/if}
           </span>
-          <span class="kit-sr-only">{statusLabels[entry.status] ?? entry.status}: </span>
+          <span class="kit-sr-only">{statusLabels[entry.status] ?? entry.status}:</span>
           <span class="plan-text">{entry.content}</span>
         </li>
       {/each}
@@ -79,11 +97,46 @@
       <ol aria-label="Queued messages" {@attach overlayScrollbars({ axis: "y" })}>
         {#each queue as queued, index (queued.id)}
           <li class="row">
-            {#if queued.sender?.kind === "coordinator"}<span class="row-sender" title={senderLabel(queued.sender)}>Coordinator{#if queued.sender.name}<span class="row-sender-name">{` ${queued.sender.name}`}</span>{/if}</span>{/if}
-            <span class="row-text" title={queued.text}>{queued.text}{#if queued.images?.length}{" "}({queued.images.length} {queued.images.length === 1 ? "image" : "images"}){/if}</span>
-            <button type="button" class="row-action" aria-label="Move queued message up" title="Move up" disabled={disabled || index === 0} onclick={() => onmove(queued.id, index - 1)}><ArrowUp size={13} /></button>
-            <button type="button" class="row-action" aria-label="Move queued message down" title="Move down" disabled={disabled || index === queue.length - 1} onclick={() => onmove(queued.id, index + 1)}><ArrowDown size={13} /></button>
-            <button type="button" class="row-action" aria-label="Remove queued message" title="Remove" {disabled} onclick={() => onunqueue(queued.id)}><X size={13} /></button>
+            {#if queued.sender?.kind === "coordinator"}
+              <span class="row-sender" title={senderLabel(queued.sender)}>
+                Coordinator{#if queued.sender.name}<span class="row-sender-name">{` ${queued.sender.name}`}</span>{/if}
+              </span>
+            {/if}
+            <span class="row-text" title={queued.text}>
+              {queued.text}{#if queued.images?.length}
+                {" "}({queued.images.length} {queued.images.length === 1 ? "image" : "images"})
+              {/if}
+            </span>
+            <button
+              type="button"
+              class="row-action"
+              aria-label="Move queued message up"
+              title="Move up"
+              disabled={disabled || index === 0}
+              onclick={() => onmove(queued.id, index - 1)}
+            >
+              <ArrowUp size={13} />
+            </button>
+            <button
+              type="button"
+              class="row-action"
+              aria-label="Move queued message down"
+              title="Move down"
+              disabled={disabled || index === queue.length - 1}
+              onclick={() => onmove(queued.id, index + 1)}
+            >
+              <ArrowDown size={13} />
+            </button>
+            <button
+              type="button"
+              class="row-action"
+              aria-label="Remove queued message"
+              title="Remove"
+              {disabled}
+              onclick={() => onunqueue(queued.id)}
+            >
+              <X size={13} />
+            </button>
           </li>
         {/each}
       </ol>
@@ -91,23 +144,43 @@
   {/if}
   <div class="chips">
     {#if plan.length}
-      <button type="button" class="tb-chip" aria-expanded={shown === "plan"} aria-controls={`${id}-plan`} onclick={() => toggle("plan")}>
+      <button
+        type="button"
+        class="tb-chip"
+        aria-expanded={shown === "plan"}
+        aria-controls={`${id}-plan`}
+        onclick={() => toggle("plan")}
+      >
         <ListTodo size={13} aria-hidden="true" />
         <span>Plan <span class="count">{done}/{plan.length}</span></span>
         <ChevronDown size={12} class="chevron" aria-hidden="true" />
       </button>
     {/if}
     {#if subagents.length}
-      <button type="button" class="tb-chip" aria-expanded={shown === "subagents"} aria-controls={`${id}-subagents`} onclick={() => toggle("subagents")}>
+      <button
+        type="button"
+        class="tb-chip"
+        aria-expanded={shown === "subagents"}
+        aria-controls={`${id}-subagents`}
+        onclick={() => toggle("subagents")}
+      >
         <Spinner size={12} label="" />
         <span>{subagents.length} {subagents.length === 1 ? "sub-agent" : "sub-agents"} running</span>
         <ChevronDown size={12} class="chevron" aria-hidden="true" />
       </button>
     {/if}
     {#if queue.length}
-      <button type="button" class="tb-chip" aria-expanded={shown === "queue"} aria-controls={`${id}-queue`} onclick={() => toggle("queue")}>
+      <button
+        type="button"
+        class="tb-chip"
+        aria-expanded={shown === "queue"}
+        aria-controls={`${id}-queue`}
+        onclick={() => toggle("queue")}
+      >
         <ListPlus size={13} aria-hidden="true" />
-        <span>{queue.length} queued{#if queuePaused}<span class="paused"> · paused</span>{/if}</span>
+        <span>
+          {queue.length} queued{#if queuePaused}<span class="paused">· paused</span>{/if}
+        </span>
         <ChevronDown size={12} class="chevron" aria-hidden="true" />
       </button>
       {#if queuePaused}

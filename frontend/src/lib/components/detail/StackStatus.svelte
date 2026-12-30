@@ -7,15 +7,17 @@
   import type { ApiProblemError, TransientTransportError } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import type { StackContextResponse, StackMemberResponse } from "../../api/generated/models/index.js";
-  import { providerItemPath, providerRouteParams, providerHostRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
+  import {
+    providerItemPath,
+    providerRouteParams,
+    providerHostRouteParams,
+    providerUsesHostRoute,
+  } from "../../api/provider-routes.js";
   import { retryIdempotentRead } from "../../api/retry-policy.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getNavigate, getStores } from "../../context.js";
-  import {
-    buildPullRequestRoute,
-    type PullRequestRouteRef,
-  } from "../../routes.js";
+  import { buildPullRequestRoute, type PullRequestRouteRef } from "../../routes.js";
   import { Chip, overlayScrollbars } from "@kenn-io/kit-ui";
   import ItemStateChip from "../shared/ItemStateChip.svelte";
   import type { StoreInstances } from "../../types.js";
@@ -57,49 +59,36 @@
   let dataRefKey = $state("");
   let stackExecution: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
 
-  const currentRefKey = $derived(JSON.stringify([
-    provider,
-    platformHost ?? "",
-    owner,
-    name,
-    repoPath,
-  ]));
+  const currentRefKey = $derived(JSON.stringify([provider, platformHost ?? "", owner, name, repoPath]));
   const members = $derived(data?.members ?? []);
-  const displayMembers = $derived(
-    [...members].sort((a, b) => b.position - a.position),
-  );
-  const stackBaseBranch = $derived(
-    members.find((member) => member.position === 1)?.base_branch || "base",
-  );
+  const displayMembers = $derived([...members].sort((a, b) => b.position - a.position));
+  const stackBaseBranch = $derived(members.find((member) => member.position === 1)?.base_branch || "base");
   const downstackFailures = $derived(
-    members.filter((member) =>
-      member.position < (data?.position ?? 0) &&
-      member.ci_status === "failure" &&
-      member.state !== "merged"
+    members.filter(
+      (member) =>
+        member.position < (data?.position ?? 0) && member.ci_status === "failure" && member.state !== "merged",
     ),
   );
   const downstackConflicts = $derived(
-    members.filter((member) =>
-      member.position < (data?.position ?? 0) &&
-      member.mergeable_state === "dirty" &&
-      member.state !== "merged"
+    members.filter(
+      (member) =>
+        member.position < (data?.position ?? 0) && member.mergeable_state === "dirty" && member.state !== "merged",
     ),
   );
   const downstackBlockerCount = $derived.by(() => {
-    return members.filter((member) =>
-      member.position < (data?.position ?? 0) &&
-      member.state !== "merged" &&
-      (member.ci_status === "failure" || member.mergeable_state === "dirty")
+    return members.filter(
+      (member) =>
+        member.position < (data?.position ?? 0) &&
+        member.state !== "merged" &&
+        (member.ci_status === "failure" || member.mergeable_state === "dirty"),
     ).length;
   });
   const summary = $derived.by(() => {
     if (!data) return "";
-    const failureText = downstackFailures.length > 0
-      ? ` · downstack CI ${downstackFailures.length === 1 ? "failure" : "failures"}`
-      : "";
-    const conflictText = downstackConflicts.length > 0
-      ? ` · downstack ${downstackConflicts.length === 1 ? "conflict" : "conflicts"}`
-      : "";
+    const failureText =
+      downstackFailures.length > 0 ? ` · downstack CI ${downstackFailures.length === 1 ? "failure" : "failures"}` : "";
+    const conflictText =
+      downstackConflicts.length > 0 ? ` · downstack ${downstackConflicts.length === 1 ? "conflict" : "conflicts"}` : "";
     return `${data.size} PRs · current ${data.position}/${data.size}${failureText}${conflictText}`;
   });
   const chipAriaLabel = $derived.by(() => {
@@ -125,7 +114,9 @@
     const ref = { provider, platformHost, owner: o, name: n, repoPath };
     stackExecution?.interrupt();
     const program = executeGeneratedApiRequest("GET pull request stack", (client, signal) =>
-      providerUsesHostRoute(ref) ? client.PullRequestsService.getPullStackOnHost({ ...providerHostRouteParams(ref), number: num }, { signal }) : client.PullRequestsService.getPullStack({ ...providerRouteParams(ref), number: num }, { signal }),
+      providerUsesHostRoute(ref)
+        ? client.PullRequestsService.getPullStackOnHost({ ...providerHostRouteParams(ref), number: num }, { signal })
+        : client.PullRequestsService.getPullStack({ ...providerRouteParams(ref), number: num }, { signal }),
     ).pipe(
       retryIdempotentRead,
       Effect.flatMap((stack) =>
@@ -166,9 +157,7 @@
       data = null;
       dataRefKey = refKey;
     } else {
-      const cachedStack = untrack(() =>
-        dataRefKey === refKey && data ? stackWithPosition(data, num) : null
-      );
+      const cachedStack = untrack(() => (dataRefKey === refKey && data ? stackWithPosition(data, num) : null));
       if (cachedStack) {
         data = cachedStack;
         visible = true;
@@ -182,7 +171,7 @@
   });
 
   const unsubSync = syncStore?.subscribeSyncComplete?.(() =>
-    initialStack || data ? fetchStack(owner, name, number) : undefined
+    initialStack || data ? fetchStack(owner, name, number) : undefined,
   );
   onDestroy(() => {
     unsubSync?.();
@@ -270,7 +259,8 @@
 {#if visible && data}
   <div class="stack-status">
     {#if showButton}
-      <Chip size="sm"
+      <Chip
+        size="sm"
         interactive={true}
         tone="neutral"
         uppercase={false}
@@ -314,8 +304,7 @@
                 class:stack-row--blocked={member.blocked_by != null && !isCurrent}
               >
                 <span
-                  class={["stack-rail", i === 0 && "stack-rail--first"]
-                    .filter(Boolean).join(" ")}
+                  class={["stack-rail", i === 0 && "stack-rail--first"].filter(Boolean).join(" ")}
                   aria-hidden="true"
                 >
                   <span class="stack-line"></span>

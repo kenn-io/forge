@@ -22,10 +22,7 @@
     safeDiagnosticText,
     type CIBucket,
   } from "../../utils/ci-buckets.js";
-  import {
-    warnOnUnknownConclusions,
-    warnOnMalformedCIChecksJSON,
-  } from "../../utils/ci-buckets-warn.js";
+  import { warnOnUnknownConclusions, warnOnMalformedCIChecksJSON } from "../../utils/ci-buckets-warn.js";
   import { prefersReducedMotion } from "../../utils/prefers-reduced-motion.svelte.js";
   import { AGENT_PROMPT_DRAG_MIME, ciFixPrompt, type CIFixPullRequest } from "../../utils/ci-fix-prompt.js";
 
@@ -100,9 +97,7 @@
     const minutes = Math.floor(wholeSeconds / 60);
     const remainingSeconds = wholeSeconds % 60;
     if (minutes < 60) {
-      return remainingSeconds === 0
-        ? `${minutes}m`
-        : `${minutes}m ${remainingSeconds}s`;
+      return remainingSeconds === 0 ? `${minutes}m` : `${minutes}m ${remainingSeconds}s`;
     }
     const hours = Math.floor(minutes / 60);
     const remainingMinutes = minutes % 60;
@@ -116,7 +111,11 @@
       if (!event.dataTransfer) return;
       event.dataTransfer.setData(
         AGENT_PROMPT_DRAG_MIME,
-        ciFixPrompt(check, pr, bucketed.failed.filter((other) => other !== check)),
+        ciFixPrompt(
+          check,
+          pr,
+          bucketed.failed.filter((other) => other !== check),
+        ),
       );
     };
   }
@@ -169,14 +168,7 @@
     ? `Drag into an agent chat to ask it to fix ${bucketed.failed.length > 1 ? "every failed check" : "this check"}`
     : undefined}
   {#if check.url}
-    <a
-      class="ci-row"
-      href={check.url}
-      title={dragTitle}
-      {ondragstart}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
+    <a class="ci-row" href={check.url} title={dragTitle} {ondragstart} target="_blank" rel="noopener noreferrer">
       <span class="ci-icon">{@render rowIcon(check, bucket)}</span>
       <span class="ci-name">{check.name}</span>
       {@render rowNotes(check)}
@@ -191,12 +183,7 @@
   {:else}
     <!-- Dragging is a pointer shortcut that only fills an agent chat's composer. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="ci-row ci-row--static"
-      draggable={ondragstart ? "true" : undefined}
-      title={dragTitle}
-      {ondragstart}
-    >
+    <div class="ci-row ci-row--static" draggable={ondragstart ? "true" : undefined} title={dragTitle} {ondragstart}>
       <span class="ci-icon">{@render rowIcon(check, bucket)}</span>
       <span class="ci-name">{check.name}</span>
       {@render rowNotes(check)}
@@ -210,12 +197,7 @@
   {/if}
 {/snippet}
 
-{#snippet sectionBlock(
-  bucket: CIBucket,
-  heading: string,
-  headingClass: string,
-  rows: CICheck[],
-)}
+{#snippet sectionBlock(bucket: CIBucket, heading: string, headingClass: string, rows: CICheck[])}
   <div class="ci-section ci-section-{bucket}" data-testid="ci-section-{bucket}">
     <div class="ci-section-heading {headingClass}">{heading} ({bucketed[bucket].length})</div>
     {#each rows as check (check)}
@@ -238,18 +220,19 @@
             aria-label="CI unavailable: {safeDiagnosticText(parseError)}"
             data-testid="ci-chip"
             title="CI unavailable: {safeDiagnosticText(parseError)}"
-          >CI: unavailable</span>
-          <span
-            class="sr-only kit-sr-only"
-            id="ci-unavailable-desc-{instanceId}"
-          >CI unavailable: {safeDiagnosticText(parseError)}</span>
-          <span
-            class="ci-unavailable-popover"
-            data-testid="ci-unavailable-popover"
-          >CI unavailable: {safeDiagnosticText(parseError)}</span>
+          >
+            CI: unavailable
+          </span>
+          <span class="sr-only kit-sr-only" id="ci-unavailable-desc-{instanceId}">
+            CI unavailable: {safeDiagnosticText(parseError)}
+          </span>
+          <span class="ci-unavailable-popover" data-testid="ci-unavailable-popover">
+            CI unavailable: {safeDiagnosticText(parseError)}
+          </span>
         </span>
       {:else}
-        <Chip size="sm"
+        <Chip
+          size="sm"
           interactive={true}
           tone="neutral"
           ariaLabel={composeAriaLabel(bucketed)}
@@ -431,11 +414,21 @@
     width: 16px;
   }
 
-  :global(.row-icon-red)    { color: var(--accent-red); }
-  :global(.row-icon-amber)  { color: var(--accent-amber); }
-  :global(.row-icon-green)  { color: var(--accent-green); }
-  :global(.row-icon-muted)  { color: var(--text-muted); }
-  :global(.row-icon-purple) { color: var(--accent-purple); }
+  :global(.row-icon-red) {
+    color: var(--accent-red);
+  }
+  :global(.row-icon-amber) {
+    color: var(--accent-amber);
+  }
+  :global(.row-icon-green) {
+    color: var(--accent-green);
+  }
+  :global(.row-icon-muted) {
+    color: var(--text-muted);
+  }
+  :global(.row-icon-purple) {
+    color: var(--accent-purple);
+  }
 
   .ci-name {
     flex: 1;
@@ -514,5 +507,4 @@
     opacity: 1;
     visibility: visible;
   }
-
 </style>

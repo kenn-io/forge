@@ -88,7 +88,12 @@
     <!-- Two labels can share a name. -->
     {#each candidates as label, index}
       {#if compact}
-        <ColorLabel size="sm" name={label.name} color={label.color} class={fitted.includes(index) ? "" : "label-row__spare"} />
+        <ColorLabel
+          size="sm"
+          name={label.name}
+          color={label.color}
+          class={fitted.includes(index) ? "" : "label-row__spare"}
+        />
       {:else}
         <ColorLabel name={label.name} color={label.color} />
       {/if}

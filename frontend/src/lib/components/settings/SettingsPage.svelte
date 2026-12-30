@@ -3,7 +3,16 @@
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import { Effect } from "effect";
   import { onMount } from "svelte";
-  import { Button, SearchInput, SelectDropdown, SettingsLayout, SettingsSection, Toggle, type SettingsCategory, foldText } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    SearchInput,
+    SelectDropdown,
+    SettingsLayout,
+    SettingsSection,
+    Toggle,
+    type SettingsCategory,
+    foldText,
+  } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
   import { PULL_TABLE_PARTS, type PullTablePart } from "../../stores/pulls.svelte.js";
   import type { Settings } from "../../api/types.js";
@@ -39,10 +48,7 @@
     beginWorkspaceSettingsHydration,
     hydrateWorkspaceSettings,
   } from "../../stores/workspace-settings-persistence.js";
-  import {
-    beginRoborevSettingsHydration,
-    hydrateRoborevSettings,
-  } from "../../stores/roborev-settings-persistence.js";
+  import { beginRoborevSettingsHydration, hydrateRoborevSettings } from "../../stores/roborev-settings-persistence.js";
   import { navigationKeysEnabled, setNavigationKeysEnabled } from "../../stores/keyboard/navigation-keys.svelte.js";
   import { SETTINGS_PANELS } from "./settingsPanels.js";
   import type { SettingsOwner } from "./settingsOwnership.js";
@@ -85,9 +91,7 @@
   // given, and its display falls back to the first visible category while the
   // bound `active` id is filtered out (the selection itself survives clearing
   // the query).
-  const providerOwner: SettingsOwner = $derived(
-    settings?.fleet.role === "spoke" ? "hub" : "local",
-  );
+  const providerOwner: SettingsOwner = $derived(settings?.fleet.role === "spoke" ? "hub" : "local");
   const hub = $derived(settings?.fleet.role === "spoke" ? settings.fleet.hub : undefined);
   const providerPanels = new Set([
     "settings-accounts",
@@ -148,10 +152,12 @@
         }
         const workflow = yield* StartupWorkflow;
         yield* workflow.invalidate;
-        const result = yield* workflow.start.pipe(Effect.match({
-          onFailure: (failure) => ({ loaded: null, message: startupErrorMessage(failure) }),
-          onSuccess: (loaded) => ({ loaded, message: null }),
-        }));
+        const result = yield* workflow.start.pipe(
+          Effect.match({
+            onFailure: (failure) => ({ loaded: null, message: startupErrorMessage(failure) }),
+            onSuccess: (loaded) => ({ loaded, message: null }),
+          }),
+        );
         yield* Effect.sync(() => {
           if (!result.loaded) {
             if (settings) providerError = result.message;
@@ -160,21 +166,22 @@
             return;
           }
           const loaded = result.loaded;
-          settings = settings?.fleet.role === "spoke"
-            ? {
-                ...settings,
-                repos: loaded.repos,
-                repo_presets: loaded.repo_presets,
-                pinned_filters: loaded.pinned_filters,
-                activity: loaded.activity,
-                detail: loaded.detail,
-                pull_requests: loaded.pull_requests,
-                issues: loaded.issues,
-                notifications: loaded.notifications,
-                sync: loaded.sync,
-                provider_settings_loaded: loaded.provider_settings_loaded,
-              }
-            : loaded;
+          settings =
+            settings?.fleet.role === "spoke"
+              ? {
+                  ...settings,
+                  repos: loaded.repos,
+                  repo_presets: loaded.repo_presets,
+                  pinned_filters: loaded.pinned_filters,
+                  activity: loaded.activity,
+                  detail: loaded.detail,
+                  pull_requests: loaded.pull_requests,
+                  issues: loaded.issues,
+                  notifications: loaded.notifications,
+                  sync: loaded.sync,
+                  provider_settings_loaded: loaded.provider_settings_loaded,
+                }
+              : loaded;
           if (loaded.fleet.role !== "spoke") {
             airplaneMode = loaded.airplane_mode;
             settingsStore.setAirplaneMode(loaded.airplane_mode);
@@ -216,13 +223,19 @@
         const workflow = yield* SettingsWorkflow;
         return yield* workflow.persist(() => ({ airplane_mode: enabled }));
       }).pipe(
-        Effect.tap((saved) => Effect.sync(() => {
-          // A spoke save can succeed without hub-owned fields; keep the loaded ones.
-          settings = settings ? { ...settings, airplane_mode: saved.airplane_mode } : saved;
-          airplaneMode = saved.airplane_mode;
-          settingsStore.setAirplaneMode(saved.airplane_mode);
-        })),
-        Effect.ensuring(Effect.sync(() => { savingAirplaneMode = false; })),
+        Effect.tap((saved) =>
+          Effect.sync(() => {
+            // A spoke save can succeed without hub-owned fields; keep the loaded ones.
+            settings = settings ? { ...settings, airplane_mode: saved.airplane_mode } : saved;
+            airplaneMode = saved.airplane_mode;
+            settingsStore.setAirplaneMode(saved.airplane_mode);
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            savingAirplaneMode = false;
+          }),
+        ),
       ),
       {
         operation: "save airplane mode",
@@ -277,7 +290,11 @@
           <span>Back to app</span>
         </button>
         {#if nativeHost}
-          <button class="back-button" type="button" onclick={() => nativeHost.postMessage(JSON.stringify({ type: "connection-settings" }))}>
+          <button
+            class="back-button"
+            type="button"
+            onclick={() => nativeHost.postMessage(JSON.stringify({ type: "connection-settings" }))}
+          >
             <SettingsIcon size="15" strokeWidth="2" aria-hidden="true" />
             <span>Connection settings</span>
           </button>
@@ -307,199 +324,214 @@
                   {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
                 </p>
               {:else if meta.id === "settings-accounts"}
-            <AccountsSettings {hub} onRestarted={applyRestarted} bind:restarting />
+                <AccountsSettings {hub} onRestarted={applyRestarted} bind:restarting />
               {:else if meta.id === "settings-sync"}
-            {#if providerOwner === "local" || providerReady}
-              <SyncCadenceSettings
-                sync={loaded.sync}
-                branch_retention_days={loaded.activity.default_branch_retention_days}
-                owner={providerOwner}
-                onUpdate={({ sync, branch_retention_days }) => {
-                  settings = { ...settings!, sync, activity: { ...settings!.activity, default_branch_retention_days: branch_retention_days } };
-                }}
-                onRestarted={applyRestarted}
-                bind:restarting
-              />
-            {/if}
-            <Toggle label="Airplane mode" bind:checked={airplaneMode} disabled={savingAirplaneMode} onchange={toggleAirplaneMode} />
-            <p class="sync-description">Pause automatic background sync on this Forge instance. Relay updates, opening an item, and manual Sync remain available. This setting is remembered after restart.</p>
-            <p class="sync-description">An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps its own sync setting.</p>
-            {#if airplaneModeError}<p class="state-error" role="alert">{airplaneModeError}</p>{/if}
-            {#if providerOwner === "hub" && !providerReady}
-              <p class="state-msg">
-                {providerError ?? "Loading sync settings from the hub..."}
-                {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
-              </p>
-            {:else}
-              <SyncBudgetSettings
-                sync={loaded.sync}
-                owner={providerOwner}
-                onUpdate={(sync) => {
-                  settings = { ...settings!, sync };
-                }}
-              />
-            {/if}
-          {:else if meta.id === "settings-repositories"}
-            <RepoSettings
-              repos={loaded.repos}
-              owner={providerOwner}
-              {hub}
-              onUpdate={(repos) => {
-                settings = { ...settings!, repos };
-                settingsStore.setConfiguredRepos(repos);
-              }}
-            />
-          {:else if meta.id === "settings-activity"}
-            <ActivitySettings
-              activity={loaded.activity}
-              notifications={loaded.notifications}
-              onNotificationsUpdate={(notifications) => {
-                settings = { ...settings!, notifications };
-              }}
-              onRestarted={applyRestarted}
-              bind:restarting
-              owner={providerOwner}
-              onUpdate={(activity) => {
-                settings = { ...settings!, activity };
-              }}
-            />
-          {:else if meta.id === "settings-pull-requests"}
-            <PullRequestSettings
-              pullRequests={loaded.pull_requests}
-              owner={providerOwner}
-              onUpdate={(pull_requests) => {
-                settings = { ...settings!, pull_requests };
-                settingsStore.setPullRequestSettings(pull_requests);
-              }}
-            />
-          {:else if meta.id === "settings-appearance"}
-            <div class="appearance-group">
-              <AppearanceSettings />
-              <div class="setting-row">
-                <span class="setting-label">PR list layout</span>
-                <SelectDropdown
-                  title="PR list layout"
-                  value={pulls.getListLayout()}
-                  options={[
-                    { value: "rows", label: "Two-line rows" },
-                    { value: "table", label: "Table in a wide sidebar" },
-                  ]}
-                  onchange={(value) => pulls.setListLayout(value === "table" ? "table" : "rows")}
-                />
-              </div>
-              <fieldset class="table-parts">
-                <legend>Shown in the PR table</legend>
-                {#each PULL_TABLE_PARTS as part (part)}
-                  <Toggle
-                    label={pullTablePartLabels[part]}
-                    checked={pulls.isTablePartShown(part)}
-                    onchange={(shown) => pulls.setTablePartShown(part, shown)}
+                {#if providerOwner === "local" || providerReady}
+                  <SyncCadenceSettings
+                    sync={loaded.sync}
+                    branch_retention_days={loaded.activity.default_branch_retention_days}
+                    owner={providerOwner}
+                    onUpdate={({ sync, branch_retention_days }) => {
+                      settings = {
+                        ...settings!,
+                        sync,
+                        activity: { ...settings!.activity, default_branch_retention_days: branch_retention_days },
+                      };
+                    }}
+                    onRestarted={applyRestarted}
+                    bind:restarting
                   />
-                {/each}
-              </fieldset>
-            </div>
-          {:else if meta.id === "settings-keyboard"}
-            <Toggle
-              label="Browse, copy, and merge with j, k, h, l, c, m, and arrow keys"
-              checked={navigationKeysEnabled()}
-              onchange={setNavigationKeysEnabled}
-            />
-          {:else if meta.id === "settings-detail"}
-            <DetailSettings
-              detail={loaded.detail}
-              owner={providerOwner}
-              onUpdate={(detail) => {
-                settings = { ...settings!, detail };
-                settingsStore.setDetailSettings(detail);
-              }}
-            />
-          {:else if meta.id === "settings-workspaces"}
-            <section class="workspace-settings-group" aria-labelledby="workspace-behavior-title">
-              <h3 id="workspace-behavior-title">Workspace behavior</h3>
-              <WorkspaceSettings
-                onUpdate={(workspaces) => {
-                  settings = { ...settings!, workspaces };
-                  settingsStore.setWorkspaceSettings(workspaces);
-                }}
-                onRoborevUpdate={(roborev) => {
-                  settings = { ...settings!, roborev };
-                  settingsStore.setRoborevSettings(roborev);
-                }}
-              />
-            </section>
-            <section class="workspace-settings-group" aria-labelledby="workspace-terminal-title">
-              <h3 id="workspace-terminal-title">Terminal</h3>
-              <TerminalSettings
-                terminal={loaded.terminal}
-                onUpdate={(terminal) => {
-                  settings = { ...settings!, terminal };
-                }}
-              />
-            </section>
-            <section class="workspace-settings-group" aria-labelledby="workspace-acp-title">
-              <h3 id="workspace-acp-title">ACP</h3>
-              <ACPSettings />
-            </section>
-          {:else if meta.id === "settings-kata-projects"}
-            <KataProjectMappingsSettings
-              mappings={loaded.kata_projects}
-              onUpdate={(kata_projects) => {
-                settings = { ...settings!, kata_projects };
-              }}
-            />
-          {:else if meta.id === "settings-modes"}
-            <ModeVisibilitySettings
-              modes={loaded.modes}
-              saveLabel="Save visible modes"
-              onUpdate={(modes) => {
-                settings = { ...settings!, modes };
-                settingsStore.setModeVisibility(modes);
-              }}
-            />
-          {:else if meta.id === "settings-agents"}
-            <AgentSettings
-              agents={loaded.agents}
-              launchTargets={loaded.launch_targets ?? []}
-              onUpdate={(agents, launchTargets) => {
-                settings = {
-                  ...settings!,
-                  agents,
-                  launch_targets: launchTargets,
-                };
-                settingsStore.setLaunchTargets(settings.launch_targets ?? []);
-              }}
-            />
-          {:else if meta.id === "settings-quick-actions"}
-            <QuickActionSettings
-              quickActions={loaded.quick_actions}
-              launchTargets={loaded.launch_targets ?? []}
-              onUpdate={(quick_actions) => {
-                settings = { ...settings!, quick_actions };
-                settingsStore.setQuickActions(quick_actions);
-              }}
-            />
-          {:else if meta.id === "settings-fleet"}
-            <FleetSettings
-              fleet={loaded.fleet}
-              onUpdate={(fleet) => {
-                settings = { ...settings!, fleet };
-              }}
-              onRestarted={applyRestarted}
-              bind:restarting
-            />
-          {:else if meta.id === "settings-mobile"}
-            <MobileAppSettings mobile={loaded.mobile} />
-          {:else if meta.id === "settings-search-by-meaning"}
-            <SearchByMeaningSettings {restarting} />
-          {:else if meta.id === "settings-mcp"}
-            <MCPSettings
-              mcp={loaded.mcp}
-              onUpdate={(mcp) => {
-                settings = { ...settings!, mcp };
-              }}
-              onRestarted={applyRestarted}
-              bind:restarting
-            />
+                {/if}
+                <Toggle
+                  label="Airplane mode"
+                  bind:checked={airplaneMode}
+                  disabled={savingAirplaneMode}
+                  onchange={toggleAirplaneMode}
+                />
+                <p class="sync-description">
+                  Pause automatic background sync on this Forge instance. Relay updates, opening an item, and manual
+                  Sync remain available. This setting is remembered after restart.
+                </p>
+                <p class="sync-description">
+                  An update already running will finish. On a spoke, this pauses local background refresh; the hub keeps
+                  its own sync setting.
+                </p>
+                {#if airplaneModeError}<p class="state-error" role="alert">{airplaneModeError}</p>{/if}
+                {#if providerOwner === "hub" && !providerReady}
+                  <p class="state-msg">
+                    {providerError ?? "Loading sync settings from the hub..."}
+                    {#if providerError}<Button size="sm" onclick={loadSettings}>Retry</Button>{/if}
+                  </p>
+                {:else}
+                  <SyncBudgetSettings
+                    sync={loaded.sync}
+                    owner={providerOwner}
+                    onUpdate={(sync) => {
+                      settings = { ...settings!, sync };
+                    }}
+                  />
+                {/if}
+              {:else if meta.id === "settings-repositories"}
+                <RepoSettings
+                  repos={loaded.repos}
+                  owner={providerOwner}
+                  {hub}
+                  onUpdate={(repos) => {
+                    settings = { ...settings!, repos };
+                    settingsStore.setConfiguredRepos(repos);
+                  }}
+                />
+              {:else if meta.id === "settings-activity"}
+                <ActivitySettings
+                  activity={loaded.activity}
+                  notifications={loaded.notifications}
+                  onNotificationsUpdate={(notifications) => {
+                    settings = { ...settings!, notifications };
+                  }}
+                  onRestarted={applyRestarted}
+                  bind:restarting
+                  owner={providerOwner}
+                  onUpdate={(activity) => {
+                    settings = { ...settings!, activity };
+                  }}
+                />
+              {:else if meta.id === "settings-pull-requests"}
+                <PullRequestSettings
+                  pullRequests={loaded.pull_requests}
+                  owner={providerOwner}
+                  onUpdate={(pull_requests) => {
+                    settings = { ...settings!, pull_requests };
+                    settingsStore.setPullRequestSettings(pull_requests);
+                  }}
+                />
+              {:else if meta.id === "settings-appearance"}
+                <div class="appearance-group">
+                  <AppearanceSettings />
+                  <div class="setting-row">
+                    <span class="setting-label">PR list layout</span>
+                    <SelectDropdown
+                      title="PR list layout"
+                      value={pulls.getListLayout()}
+                      options={[
+                        { value: "rows", label: "Two-line rows" },
+                        { value: "table", label: "Table in a wide sidebar" },
+                      ]}
+                      onchange={(value) => pulls.setListLayout(value === "table" ? "table" : "rows")}
+                    />
+                  </div>
+                  <fieldset class="table-parts">
+                    <legend>Shown in the PR table</legend>
+                    {#each PULL_TABLE_PARTS as part (part)}
+                      <Toggle
+                        label={pullTablePartLabels[part]}
+                        checked={pulls.isTablePartShown(part)}
+                        onchange={(shown) => pulls.setTablePartShown(part, shown)}
+                      />
+                    {/each}
+                  </fieldset>
+                </div>
+              {:else if meta.id === "settings-keyboard"}
+                <Toggle
+                  label="Browse, copy, and merge with j, k, h, l, c, m, and arrow keys"
+                  checked={navigationKeysEnabled()}
+                  onchange={setNavigationKeysEnabled}
+                />
+              {:else if meta.id === "settings-detail"}
+                <DetailSettings
+                  detail={loaded.detail}
+                  owner={providerOwner}
+                  onUpdate={(detail) => {
+                    settings = { ...settings!, detail };
+                    settingsStore.setDetailSettings(detail);
+                  }}
+                />
+              {:else if meta.id === "settings-workspaces"}
+                <section class="workspace-settings-group" aria-labelledby="workspace-behavior-title">
+                  <h3 id="workspace-behavior-title">Workspace behavior</h3>
+                  <WorkspaceSettings
+                    onUpdate={(workspaces) => {
+                      settings = { ...settings!, workspaces };
+                      settingsStore.setWorkspaceSettings(workspaces);
+                    }}
+                    onRoborevUpdate={(roborev) => {
+                      settings = { ...settings!, roborev };
+                      settingsStore.setRoborevSettings(roborev);
+                    }}
+                  />
+                </section>
+                <section class="workspace-settings-group" aria-labelledby="workspace-terminal-title">
+                  <h3 id="workspace-terminal-title">Terminal</h3>
+                  <TerminalSettings
+                    terminal={loaded.terminal}
+                    onUpdate={(terminal) => {
+                      settings = { ...settings!, terminal };
+                    }}
+                  />
+                </section>
+                <section class="workspace-settings-group" aria-labelledby="workspace-acp-title">
+                  <h3 id="workspace-acp-title">ACP</h3>
+                  <ACPSettings />
+                </section>
+              {:else if meta.id === "settings-kata-projects"}
+                <KataProjectMappingsSettings
+                  mappings={loaded.kata_projects}
+                  onUpdate={(kata_projects) => {
+                    settings = { ...settings!, kata_projects };
+                  }}
+                />
+              {:else if meta.id === "settings-modes"}
+                <ModeVisibilitySettings
+                  modes={loaded.modes}
+                  saveLabel="Save visible modes"
+                  onUpdate={(modes) => {
+                    settings = { ...settings!, modes };
+                    settingsStore.setModeVisibility(modes);
+                  }}
+                />
+              {:else if meta.id === "settings-agents"}
+                <AgentSettings
+                  agents={loaded.agents}
+                  launchTargets={loaded.launch_targets ?? []}
+                  onUpdate={(agents, launchTargets) => {
+                    settings = {
+                      ...settings!,
+                      agents,
+                      launch_targets: launchTargets,
+                    };
+                    settingsStore.setLaunchTargets(settings.launch_targets ?? []);
+                  }}
+                />
+              {:else if meta.id === "settings-quick-actions"}
+                <QuickActionSettings
+                  quickActions={loaded.quick_actions}
+                  launchTargets={loaded.launch_targets ?? []}
+                  onUpdate={(quick_actions) => {
+                    settings = { ...settings!, quick_actions };
+                    settingsStore.setQuickActions(quick_actions);
+                  }}
+                />
+              {:else if meta.id === "settings-fleet"}
+                <FleetSettings
+                  fleet={loaded.fleet}
+                  onUpdate={(fleet) => {
+                    settings = { ...settings!, fleet };
+                  }}
+                  onRestarted={applyRestarted}
+                  bind:restarting
+                />
+              {:else if meta.id === "settings-mobile"}
+                <MobileAppSettings mobile={loaded.mobile} />
+              {:else if meta.id === "settings-search-by-meaning"}
+                <SearchByMeaningSettings {restarting} />
+              {:else if meta.id === "settings-mcp"}
+                <MCPSettings
+                  mcp={loaded.mcp}
+                  onUpdate={(mcp) => {
+                    settings = { ...settings!, mcp };
+                  }}
+                  onRestarted={applyRestarted}
+                  bind:restarting
+                />
               {/if}
             </SettingsSection>
           </div>
@@ -562,7 +594,11 @@
     font-weight: var(--font-weight-semibold);
   }
 
-  .sync-description { color: var(--text-secondary); font-size: var(--font-size-sm); max-width: 65ch; }
+  .sync-description {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    max-width: 65ch;
+  }
 
   .settings-page {
     display: flex;

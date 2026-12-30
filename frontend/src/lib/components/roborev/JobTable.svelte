@@ -7,16 +7,7 @@
   const stores = getStores();
   const jobsStore = stores.roborevJobs;
 
-  type SortColumn =
-    | "id"
-    | "repo"
-    | "status"
-    | "verdict"
-    | "agent"
-    | "elapsed"
-    | "cost"
-    | "job_type"
-    | "enqueued_at";
+  type SortColumn = "id" | "repo" | "status" | "verdict" | "agent" | "elapsed" | "cost" | "job_type" | "enqueued_at";
 
   const columns: { key: SortColumn; label: string }[] = [
     { key: "id", label: "ID" },
@@ -40,7 +31,13 @@
 
 <!-- Scrollable regions need keyboard access. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="table-wrapper" role="region" aria-label="Review jobs" tabindex="0" {@attach overlayScrollbars({ axis: "both", insetTop: () => theadEl })}>
+<div
+  class="table-wrapper"
+  role="region"
+  aria-label="Review jobs"
+  tabindex="0"
+  {@attach overlayScrollbars({ axis: "both", insetTop: () => theadEl })}
+>
   <table class="job-table">
     <thead bind:this={theadEl}>
       <tr>
@@ -59,18 +56,9 @@
         {#each jobsStore.getJobs() as job (job.id)}
           {@const runUuid = job.panel_run_uuid ?? undefined}
           {@const expandable = isPanelParent(job) && runUuid !== undefined}
-          {@const expanded =
-            expandable &&
-            runUuid !== undefined &&
-            jobsStore.isPanelExpanded(runUuid)}
-          {@const members =
-            runUuid !== undefined
-              ? jobsStore.getPanelMembers(runUuid)
-              : undefined}
-          {@const memberError =
-            runUuid !== undefined
-              ? jobsStore.getPanelMemberError(runUuid)
-              : undefined}
+          {@const expanded = expandable && runUuid !== undefined && jobsStore.isPanelExpanded(runUuid)}
+          {@const members = runUuid !== undefined ? jobsStore.getPanelMembers(runUuid) : undefined}
+          {@const memberError = runUuid !== undefined ? jobsStore.getPanelMemberError(runUuid) : undefined}
           <JobRow
             {job}
             {members}
@@ -105,11 +93,7 @@
                 <tr class="members-status-row error">
                   <td colspan={columns.length}>
                     Could not refresh reviewers.
-                    <button
-                      type="button"
-                      class="members-retry"
-                      onclick={() => jobsStore.refreshPanelMembers(runUuid)}
-                    >
+                    <button type="button" class="members-retry" onclick={() => jobsStore.refreshPanelMembers(runUuid)}>
                       Retry
                     </button>
                   </td>
@@ -138,11 +122,7 @@
 
   {#if jobsStore?.getHasMore()}
     <div class="load-more">
-      <button
-        class="load-more-btn"
-        disabled={jobsStore.isLoading()}
-        onclick={() => jobsStore.loadMore()}
-      >
+      <button class="load-more-btn" disabled={jobsStore.isLoading()} onclick={() => jobsStore.loadMore()}>
         Load more
       </button>
     </div>

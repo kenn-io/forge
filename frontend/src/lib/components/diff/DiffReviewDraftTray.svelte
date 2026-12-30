@@ -4,10 +4,16 @@
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import { getStores } from "../../context.js";
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
-    import { SelectDropdown } from "@kenn-io/kit-ui";
+  import { SelectDropdown } from "@kenn-io/kit-ui";
   import DiffReviewDraftTrayItem from "./DiffReviewDraftTrayItem.svelte";
 
-  import { pendingEditField, readPRDraft, writePRDraft, takePRDraft, restorePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    pendingEditField,
+    readPRDraft,
+    writePRDraft,
+    takePRDraft,
+    restorePRDraft,
+  } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     draftKey?: string | undefined;
@@ -32,11 +38,7 @@
       label: reviewActionLabel(option),
     })),
   );
-  const selectedAction = $derived(
-    supportedActions.includes(action)
-      ? action
-      : (supportedActions[0] ?? "comment"),
-  );
+  const selectedAction = $derived(supportedActions.includes(action) ? action : (supportedActions[0] ?? "comment"));
   const submitting = $derived(diffReviewDraft.isSubmitting());
   // An edit kept while its file is collapsed has no open editor, and publishing would send the old text.
   const pendingCommentEdits = $derived(
@@ -103,7 +105,9 @@
           if (!key) localBody = undefined;
           let acknowledged = false;
           diffReviewDraft.discard({
-            onSuccess: () => { acknowledged = true; },
+            onSuccess: () => {
+              acknowledged = true;
+            },
             onSettled: () => {
               if (!acknowledged) {
                 if (key) restorePRDraft(key, discarded);
@@ -131,7 +135,8 @@
             diffReviewDraft.deleteComment(id, { onSuccess: () => takePRDraft(key) });
           }}
           onsave={(draftComment, draftBody, callbacks) =>
-            diffReviewDraft.editComment(draftComment, draftBody, callbacks)}
+            diffReviewDraft.editComment(draftComment, draftBody, callbacks)
+          }
           oneditstatechange={(id, state) => diffReviewDraft.setCommentEditState(id, state)}
         />
       {/each}
@@ -154,7 +159,9 @@
         class="review-action-select"
         value={selectedAction}
         options={actionOptions}
-        onchange={(value) => { action = value; }}
+        onchange={(value) => {
+          action = value;
+        }}
         title="Review action"
         disabled={submitting || supportedActions.length === 0}
       />

@@ -37,8 +37,7 @@
   // Measure against the old content before the next batch of lines is rendered.
   $effect.pre(() => {
     void lines;
-    scrollAfterRender =
-      followMode && container !== undefined && (!wasFollowing || isAtBottom(container));
+    scrollAfterRender = followMode && container !== undefined && (!wasFollowing || isAtBottom(container));
     wasFollowing = followMode;
   });
 
@@ -102,14 +101,10 @@
         </div>
       {/each}
       {#if !isStreaming && lineCount === 0}
-        <div class="log-empty">
-          No log output available.
-        </div>
+        <div class="log-empty">No log output available.</div>
       {/if}
     {:else}
-      <div class="log-empty">
-        Log store not available.
-      </div>
+      <div class="log-empty">Log store not available.</div>
     {/if}
   </div>
 </div>
@@ -137,7 +132,6 @@
     gap: 6px;
     color: var(--text-secondary);
   }
-
 
   .follow-btn {
     padding: 2px 10px;

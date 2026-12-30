@@ -10,7 +10,8 @@
     onVisiblePathsChange?: ((paths: readonly string[]) => void) | undefined;
   }
 
-  let { entries, decorationKey, selectedPathRevealKey, getRowDecoration, onSelect, onVisiblePathsChange }: Props = $props();
+  let { entries, decorationKey, selectedPathRevealKey, getRowDecoration, onSelect, onVisiblePathsChange }: Props =
+    $props();
 
   $effect(() => {
     onVisiblePathsChange?.(entries.map((entry) => entry.path));

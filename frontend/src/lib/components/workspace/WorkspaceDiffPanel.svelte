@@ -46,9 +46,7 @@
   // The default follows the workspace's git state until the user picks a base.
   let chosenBase = $state<WorkspaceDiffBase | null>(null);
   const selectedBase = $derived(chosenBase ?? defaultBase ?? "head");
-  const base = $derived(
-    !showMergeTarget && selectedBase === "merge-target" ? "head" : selectedBase
-  );
+  const base = $derived(!showMergeTarget && selectedBase === "merge-target" ? "head" : selectedBase);
   let loadedKey = "";
   let loadedIdentity = "";
   let loadedDiffRefreshToken = 0;
@@ -99,19 +97,14 @@
 <section class="workspace-diff" aria-label="Workspace Diff">
   <div class="workspace-diff-scope">
     <span class="scope-label">Compare</span>
-    <div
-      class="scope-toggle"
-      class:scope-toggle--two={!showMergeTarget}
-      role="group"
-      aria-label="Workspace diff base"
-    >
+    <div class="scope-toggle" class:scope-toggle--two={!showMergeTarget} role="group" aria-label="Workspace diff base">
       <button
         class="scope-btn"
         class:scope-btn--active={base === "head"}
         aria-pressed={base === "head"}
         aria-label="Compare with HEAD"
         title="HEAD"
-        disabled={disabled}
+        {disabled}
         onclick={() => selectBase("head")}
       >
         HEAD
@@ -122,7 +115,7 @@
         aria-pressed={base === "pushed"}
         aria-label={branchStart ? "Compare with branch start" : "Compare with pushed branch"}
         title={branchStart ? "Branch start" : "Pushed branch"}
-        disabled={disabled}
+        {disabled}
         onclick={() => selectBase("pushed")}
       >
         Branch
@@ -134,7 +127,7 @@
           aria-pressed={base === "merge-target"}
           aria-label="Compare with merge target"
           title="Merge target"
-          disabled={disabled}
+          {disabled}
           onclick={() => selectBase("merge-target")}
         >
           Target
@@ -145,13 +138,7 @@
       <DiffScopePicker compact {disabled} />
     {/if}
   </div>
-  <DiffToolbar
-    compact
-    showRichPreview={false}
-    showFileJump
-    showScopePicker={false}
-    {disabled}
-  />
+  <DiffToolbar compact showRichPreview={false} showFileJump showScopePicker={false} {disabled} />
   <div class="workspace-diff-layout">
     <div class="workspace-diff-main">
       <DiffView
@@ -266,8 +253,7 @@
   .scope-btn--active:disabled {
     background: color-mix(in srgb, var(--text-muted) 28%, var(--bg-surface));
     color: color-mix(in srgb, var(--text-muted) 80%, var(--text-primary));
-    box-shadow: inset 0 0 0 1px
-      color-mix(in srgb, var(--text-muted) 35%, var(--border-muted));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 35%, var(--border-muted));
   }
 
   .workspace-diff-layout {
@@ -283,5 +269,4 @@
     min-width: 0;
     overflow: hidden;
   }
-
 </style>

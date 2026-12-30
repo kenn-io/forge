@@ -43,9 +43,14 @@
   const currentView = $derived(view?.key === key ? view : null);
 
   $effect(() => {
-    const execution = untrack(() => runtime.runCommand(Effect.gen(function* () {
-      workflow = yield* ExternalContextWorkflow;
-    }), { operation: "open external context", safeContext: {}, onFailure: () => {} }));
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          workflow = yield* ExternalContextWorkflow;
+        }),
+        { operation: "open external context", safeContext: {}, onFailure: () => {} },
+      ),
+    );
     return execution.interrupt;
   });
 
@@ -55,16 +60,28 @@
     const currentPull = pull;
     const currentKey = key;
     const revision = owner.revision + refreshSources;
-    const execution = untrack(() => runtime.runCommand(Effect.gen(function* () {
-      const visibility = yield* DocumentVisibility;
-      yield* visibility.untilVisible;
-      const sources = yield* owner.sources;
-      view = { key: currentKey, revision, entries: sources.map((source) => ({ source, state: owner.state(currentPull, source.id) })), error: null };
-    }), {
-      operation: "load external context sources",
-      safeContext: { number: currentPull.number, revision },
-      onFailure: (error) => { view = { key: currentKey, revision, entries: [], error: externalContextErrorMessage(error) }; },
-    }));
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          const visibility = yield* DocumentVisibility;
+          yield* visibility.untilVisible;
+          const sources = yield* owner.sources;
+          view = {
+            key: currentKey,
+            revision,
+            entries: sources.map((source) => ({ source, state: owner.state(currentPull, source.id) })),
+            error: null,
+          };
+        }),
+        {
+          operation: "load external context sources",
+          safeContext: { number: currentPull.number, revision },
+          onFailure: (error) => {
+            view = { key: currentKey, revision, entries: [], error: externalContextErrorMessage(error) };
+          },
+        },
+      ),
+    );
     return execution.interrupt;
   });
 </script>
@@ -73,7 +90,14 @@
   <Card level="inset" padding="sm">
     <div class="external-context">
       <p role="alert">{currentView.error}</p>
-      <Button size="sm" onclick={() => { refreshSources++; }}>Refresh</Button>
+      <Button
+        size="sm"
+        onclick={() => {
+          refreshSources++;
+        }}
+      >
+        Refresh
+      </Button>
     </div>
   </Card>
 {/if}
@@ -84,6 +108,13 @@
 {/if}
 
 <style>
-  .external-context { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-sm); }
-  p { margin: 0; }
+  .external-context {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--font-size-sm);
+  }
+  p {
+    margin: 0;
+  }
 </style>

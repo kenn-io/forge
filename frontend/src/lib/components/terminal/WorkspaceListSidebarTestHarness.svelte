@@ -5,7 +5,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import WorkspaceListSidebar from "./WorkspaceListSidebar.svelte";
 
-  const { showSidebar = true, ...props }: ComponentProps<typeof WorkspaceListSidebar> & {
+  const {
+    showSidebar = true,
+    ...props
+  }: ComponentProps<typeof WorkspaceListSidebar> & {
     showSidebar?: boolean;
   } = $props();
   const runtime = makeAppRuntime();

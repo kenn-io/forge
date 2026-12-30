@@ -24,7 +24,9 @@
     if (!open) return;
     return dismissable({
       owners: () => [wrapper],
-      dismiss: () => { open = false; },
+      dismiss: () => {
+        open = false;
+      },
       escapeFocus: () => wrapper.querySelector("button"),
     });
   });
@@ -39,13 +41,21 @@
       client.SyncService.getSyncStatus({ include_overdue: true }, { signal }),
     ).pipe(
       retryIdempotentRead,
-      Effect.tap((status) => Effect.sync(() => { items = status.overdue_items ?? []; })),
+      Effect.tap((status) =>
+        Effect.sync(() => {
+          items = status.overdue_items ?? [];
+        }),
+      ),
     );
-    return untrack(() => runtime.runCommand(load, {
-      operation: "load overdue checks",
-      safeContext: {},
-      onFailure: () => { items = "error"; },
-    })).interrupt;
+    return untrack(() =>
+      runtime.runCommand(load, {
+        operation: "load overdue checks",
+        safeContext: {},
+        onFailure: () => {
+          items = "error";
+        },
+      }),
+    ).interrupt;
   });
 </script>
 
@@ -55,10 +65,19 @@
     title="Show open PRs and issues not checked in 24 hours or never checked"
     aria-haspopup="dialog"
     aria-expanded={open}
-    onclick={() => { open = !open; }}
-  >{count} overdue {count === 1 ? "check" : "checks"}</button>
+    onclick={() => {
+      open = !open;
+    }}
+  >
+    {count} overdue {count === 1 ? "check" : "checks"}
+  </button>
   {#if open}
-    <div class="details kit-popover-card" role="dialog" aria-label="Overdue checks" {@attach overlayScrollbars({ axis: "y" })}>
+    <div
+      class="details kit-popover-card"
+      role="dialog"
+      aria-label="Overdue checks"
+      {@attach overlayScrollbars({ axis: "y" })}
+    >
       <h2>Overdue checks</h2>
       <p>Open PRs and issues last checked at least 24 hours ago or never checked.</p>
       {#if items === undefined}
@@ -72,7 +91,10 @@
           {#each items as item (item)}
             <li>
               <strong>{item.repository} · {item.kind === "pr" ? "PR" : "Issue"} #{item.number}</strong>
-              <span>{item.host} · {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}</span>
+              <span>
+                {item.host} ·
+                {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}
+              </span>
               <span class:failed={item.reason === "failed"}>
                 {reasons[item.reason]}{item.reset_at ? ` · Resets ${localDateTimeLabel(item.reset_at)}` : ""}
               </span>
@@ -96,7 +118,8 @@
     font: inherit;
     cursor: pointer;
   }
-  button:hover, button[aria-expanded="true"] {
+  button:hover,
+  button[aria-expanded="true"] {
     text-decoration: underline;
   }
   .details {
@@ -119,7 +142,8 @@
       width: auto;
     }
   }
-  h2, strong {
+  h2,
+  strong {
     margin: 0;
     color: var(--text-primary);
     font-size: inherit;
@@ -140,10 +164,12 @@
     padding-top: var(--space-3);
     border-top: 1px solid var(--border-muted);
   }
-  p, li span:first-of-type {
+  p,
+  li span:first-of-type {
     color: var(--text-muted);
   }
-  .failed, [role="alert"] {
+  .failed,
+  [role="alert"] {
     color: var(--accent-red);
   }
 </style>

@@ -55,12 +55,14 @@
     textareaEl = node;
     focusExecution = runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          // Focus exactly once. Retrying focus across frames/timers makes any
-          // visible focus treatment flicker as the indicator blinks per retry.
-          if (takeFocus && node.isConnected && !node.disabled) node.focus({ preventScroll: true });
-          scheduleAutosizeTextarea();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            // Focus exactly once. Retrying focus across frames/timers makes any
+            // visible focus treatment flicker as the indicator blinks per retry.
+            if (takeFocus && node.isConnected && !node.disabled) node.focus({ preventScroll: true });
+            scheduleAutosizeTextarea();
+          }),
+        ),
       ),
       { operation: "focus inline diff comment", safeContext: {}, onFailure: () => {} },
     );
@@ -77,8 +79,7 @@
   function autosizeTextarea(): void {
     if (!textareaEl) return;
     const style = getComputedStyle(textareaEl);
-    const borderHeight = Number.parseFloat(style.borderTopWidth) +
-      Number.parseFloat(style.borderBottomWidth);
+    const borderHeight = Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth);
     textareaEl.style.height = "auto";
     textareaEl.style.height = `${textareaEl.scrollHeight + borderHeight}px`;
   }
@@ -101,18 +102,21 @@
     const sent = body;
     if (sent.trim() === "") return;
     // The store reports a failed save; settling without success keeps the text.
-    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
-      diffReviewDraft.createComment(sent, range, {
-        onSuccess: () => {
-          resolve();
-          body = "";
-          onsaved?.();
-        },
-        onSettled: () => reject(new Error("line comment save failed")),
-      });
-    }));
+    void sendPRDraft(
+      draftKey,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          diffReviewDraft.createComment(sent, range, {
+            onSuccess: () => {
+              resolve();
+              body = "";
+              onsaved?.();
+            },
+            onSettled: () => reject(new Error("line comment save failed")),
+          });
+        }),
+    );
   }
-
 </script>
 
 <div class="inline-composer">
@@ -133,12 +137,7 @@
     <p class="composer-error">{error}</p>
   {/if}
   <div class="composer-actions">
-    <Button
-      class="composer-btn"
-      size="sm"
-      onclick={onclose}
-      disabled={submitting}
-    >
+    <Button class="composer-btn" size="sm" onclick={onclose} disabled={submitting}>
       <XIcon size={14} />
       Cancel
     </Button>

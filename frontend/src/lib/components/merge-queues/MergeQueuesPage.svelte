@@ -156,7 +156,8 @@
   ) {
     const entries = [...available.entries()];
     for (const value of chosen) {
-      if (!available.has(value)) entries.push([value, { label: field === "statuses" ? statusLabel(value) : value, count: 0 }]);
+      if (!available.has(value))
+        entries.push([value, { label: field === "statuses" ? statusLabel(value) : value, count: 0 }]);
     }
     return entries.sort(order).map(([value, { label, count }]) => ({
       id: `${field}:${value}`,
@@ -172,7 +173,12 @@
   const statusSections = $derived<FilterDropdownSection[]>([
     {
       title: "Status",
-      items: optionItems(counts(mergeQueueStatusKey, (_, key) => statusLabel(key)), filters.statuses, "statuses", ([a], [b]) => statusRank(a) - statusRank(b)),
+      items: optionItems(
+        counts(mergeQueueStatusKey, (_, key) => statusLabel(key)),
+        filters.statuses,
+        "statuses",
+        ([a], [b]) => statusRank(a) - statusRank(b),
+      ),
     },
     {
       items: [
@@ -213,7 +219,10 @@
         { state: "open", attributes: "merge_queue", ...(repo !== undefined && { repo }) },
         { signal },
       ),
-    ).pipe(retryIdempotentRead, Effect.map((result) => result ?? []));
+    ).pipe(
+      retryIdempotentRead,
+      Effect.map((result) => result ?? []),
+    );
   }
 
   function routeRef(pr: PullRequest): PullRequestRouteRef {
@@ -358,7 +367,11 @@
           // The poll also keeps the relative times current. It launches reads
           // rather than awaiting them: a read for another repository filter
           // interrupts the one in flight, and that must not end this loop.
-          yield* pollWhileVisible(Effect.sync(() => refresh?.()), "30 seconds", { immediate: true });
+          yield* pollWhileVisible(
+            Effect.sync(() => refresh?.()),
+            "30 seconds",
+            { immediate: true },
+          );
         }),
       ),
       {
@@ -467,7 +480,10 @@
           {#snippet icon()}<ListOrderedIcon size={22} strokeWidth={1.75} />{/snippet}
         </EmptyState>
       {:else if groups.length === 0}
-        <EmptyState title="No pull requests match" description="Change the search or filters to see more of the queues.">
+        <EmptyState
+          title="No pull requests match"
+          description="Change the search or filters to see more of the queues."
+        >
           <Button size="sm" onclick={() => setFilters(emptyMergeQueueFilters)}>Clear search and filters</Button>
         </EmptyState>
       {:else}
@@ -529,10 +545,13 @@
                           <Chip size="sm" tone={state.tone}>{state.label}</Chip>
                           <span class="merge-queue__meta">
                             {authorLabel(pr)} ·
-                            <time datetime={entry.enqueued_at} title={localDateTimeLabel(entry.enqueued_at)}
-                              >{formatRelativeTime(entry.enqueued_at)}</time
-                            >
-                            {#if entry.estimated_time_to_merge_seconds !== undefined && entry.estimated_time_to_merge_seconds > 0}
+                            <time datetime={entry.enqueued_at} title={localDateTimeLabel(entry.enqueued_at)}>
+                              {formatRelativeTime(entry.enqueued_at)}
+                            </time>
+                            {#if
+                              entry.estimated_time_to_merge_seconds !== undefined &&
+                              entry.estimated_time_to_merge_seconds > 0
+                            }
                               · merges in {formatMergeQueueEta(entry.estimated_time_to_merge_seconds)}
                             {/if}
                           </span>
@@ -573,9 +592,9 @@
                           <Chip size="sm" tone="danger">{mergeQueueRemovalReason(removal)}</Chip>
                           <span class="merge-queue__meta">
                             {authorLabel(pr)} ·
-                            <time datetime={removal.removed_at} title={localDateTimeLabel(removal.removed_at)}
-                              >{formatRelativeTime(removal.removed_at)}</time
-                            >
+                            <time datetime={removal.removed_at} title={localDateTimeLabel(removal.removed_at)}>
+                              {formatRelativeTime(removal.removed_at)}
+                            </time>
                             {#if removal.failed_checks && removal.failed_checks.length > 0}
                               · {removal.failed_checks.map((check) => check.name).join(", ")}
                             {/if}

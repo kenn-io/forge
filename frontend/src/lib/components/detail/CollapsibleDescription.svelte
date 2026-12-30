@@ -58,9 +58,9 @@
     <Card
       level="inset"
       padding="none"
-      class={isLong && collapsed
-        ? "detail-description-card detail-description-card--compact"
-        : "detail-description-card"}
+      class={
+        isLong && collapsed ? "detail-description-card detail-description-card--compact" : "detail-description-card"
+      }
     >
       {@render children()}
     </Card>

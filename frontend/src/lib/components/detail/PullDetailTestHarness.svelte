@@ -5,7 +5,11 @@
   import { setMobileNavMenuContext } from "../mobile/mobile-nav-menu.js";
   import PullDetail from "./PullDetail.svelte";
 
-  const { runtime, detailProps, phoneShell = false }: {
+  const {
+    runtime,
+    detailProps,
+    phoneShell = false,
+  }: {
     runtime: AppRuntime;
     detailProps: ComponentProps<typeof PullDetail>;
     phoneShell?: boolean;

@@ -1,12 +1,5 @@
 <script lang="ts">
-  import {
-    copyToClipboard,
-    Menu,
-    MenuContent,
-    MenuItem,
-    MenuSeparator,
-    type MenuAnchorPoint,
-  } from "@kenn-io/kit-ui";
+  import { copyToClipboard, Menu, MenuContent, MenuItem, MenuSeparator, type MenuAnchorPoint } from "@kenn-io/kit-ui";
   import CheckCircleIcon from "@lucide/svelte/icons/circle-check";
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
@@ -133,7 +126,9 @@
   let shownQuickActionItems = new Map<string, readonly ListItemTarget[]>();
   $effect(() => {
     if (!open) return;
-    shownQuickActionItems = new Map(quickActions.map((action) => [quickActionKey(action), quickActionPlan(action).items]));
+    shownQuickActionItems = new Map(
+      quickActions.map((action) => [quickActionKey(action), quickActionPlan(action).items]),
+    );
   });
 
   let running = $state(false);
@@ -171,7 +166,10 @@
     onChanged();
   }
 
-  function run(items: readonly ListItemTarget[], action: ListItemAction | ((target: ListItemTarget) => ListItemAction)): void {
+  function run(
+    items: readonly ListItemTarget[],
+    action: ListItemAction | ((target: ListItemTarget) => ListItemAction),
+  ): void {
     if (items.length === 0) return;
     running = true;
     runListItemAction(runtime, items, action, { onSettled: finish });
@@ -186,13 +184,18 @@
     const pending = confirmState;
     if (!pending) return;
     running = true;
-    runListItemAction(runtime, pending.targets, { type: pending.action }, {
-      onSettled: () => {
-        confirmState = null;
-        finish();
-        onClearSelection();
+    runListItemAction(
+      runtime,
+      pending.targets,
+      { type: pending.action },
+      {
+        onSettled: () => {
+          confirmState = null;
+          finish();
+          onClearSelection();
+        },
       },
-    });
+    );
   }
 
   function itemList(items: readonly ListItemTarget[]): string {
@@ -251,7 +254,9 @@
   // reports the failure instead of waiting for methods that never arrive.
   const mergeSettingsFailed = $derived(
     confirmMerge
-      ? distinctRepos(confirmMerge).filter((target) => !repoMergeMethods(target.item.repo) && repoReadFailed(target.item.repo))
+      ? distinctRepos(confirmMerge).filter(
+          (target) => !repoMergeMethods(target.item.repo) && repoReadFailed(target.item.repo),
+        )
       : [],
   );
 
@@ -293,7 +298,10 @@
 
   function chooseMerge(items: readonly ListItemTarget[]): void {
     confirmMerge = items;
-    refreshRepoOperations(runtime, distinctRepos(items).map((target) => target.item.repo));
+    refreshRepoOperations(
+      runtime,
+      distinctRepos(items).map((target) => target.item.repo),
+    );
   }
 
   // The dialog closes at once; the rows show the merges running and one
@@ -318,7 +326,9 @@
   }
 
   function deferredMergeCount(items: readonly ListItemTarget[]): number {
-    return items.filter((target) => target.kind === "pull" && shouldDeferMergeForCI(target.item.CIStatus, target.item.CIChecksJSON)).length;
+    return items.filter(
+      (target) => target.kind === "pull" && shouldDeferMergeForCI(target.item.CIStatus, target.item.CIChecksJSON),
+    ).length;
   }
 
   // Quick actions
@@ -360,9 +370,10 @@
     const counts = new Map<string, number>();
     if (!membership) return counts;
     for (const target of membership.targets) {
-      const names = membership.field === "labels"
-        ? (target.item.labels ?? []).map((label) => label.name)
-        : (target.item.assignees ?? []);
+      const names =
+        membership.field === "labels"
+          ? (target.item.labels ?? []).map((label) => label.name)
+          : (target.item.assignees ?? []);
       // Two labels on one item can share a name; the item still counts once.
       for (const name of new Set(names)) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
@@ -410,7 +421,8 @@
     const publish = (): void => {
       if (membership?.field !== "labels") return;
       const byName = new Map(current);
-      for (const labels of loaded.values()) for (const label of labels) if (!byName.has(label.name)) byName.set(label.name, label);
+      for (const labels of loaded.values())
+        for (const label of labels) if (!byName.has(label.name)) byName.set(label.name, label);
       membership = {
         ...membership,
         loading: refreshing.size > 0,
@@ -570,9 +582,10 @@
 
   function membershipTitle(edit: MembershipEdit): string {
     const [only] = edit.targets;
-    const subject = edit.targets.length === 1 && only
-      ? listItemLabel(only)
-      : `${edit.targets.length} ${listTargetsNoun(edit.targets)}`;
+    const subject =
+      edit.targets.length === 1 && only
+        ? listItemLabel(only)
+        : `${edit.targets.length} ${listTargetsNoun(edit.targets)}`;
     return `${edit.field === "labels" ? "Labels" : "Assignees"} for ${subject}`;
   }
 
@@ -652,7 +665,10 @@
       </MenuItem>
     {/if}
     {#if assignees.offered}
-      <MenuItem disabled={running || assignees.eligible.length === 0} onselect={() => openAssignees(assignees.eligible)}>
+      <MenuItem
+        disabled={running || assignees.eligible.length === 0}
+        onselect={() => openAssignees(assignees.eligible)}
+      >
         {#snippet icon()}<UsersIcon size={14} />{/snippet}
         {#snippet trailing()}{assignees.eligible.length === 0 ? assignees.reason : ""}{/snippet}
         Edit assignees...
@@ -694,7 +710,11 @@
       {#each quickActions as action (quickActionKey(action))}
         {@const { items, reason } = quickActionPlan(action)}
         {@const agent = agentLabel(action)}
-        <MenuItem disabled={reason !== "" || running} textValue={`${action.label} ${agent}`} onselect={() => chooseQuickAction(action)}>
+        <MenuItem
+          disabled={reason !== "" || running}
+          textValue={`${action.label} ${agent}`}
+          onselect={() => chooseQuickAction(action)}
+        >
           {#snippet icon()}<ZapIcon size={14} />{/snippet}
           {#snippet trailing()}{quickActionDetail(action, launchTargets, reason)}{/snippet}
           {multi ? `${countLabel(action.label + " on", items.length)}...` : action.label}
@@ -711,32 +731,46 @@
 
 <ConfirmDialog
   open={confirmState !== null}
-  title={confirmState
-    ? `${stateActionVerbs[confirmState.action]} ${confirmState.targets.length} ${listTargetsNoun(confirmState.targets)}?`
-    : ""}
+  title={
+    confirmState
+      ? `${stateActionVerbs[confirmState.action]} ${confirmState.targets.length} ${listTargetsNoun(confirmState.targets)}?`
+      : ""
+  }
   message={confirmState ? `${stateActionVerbs[confirmState.action]} ${itemList(confirmState.targets)}?` : ""}
-  confirmLabel={confirmState
-    ? `${stateActionVerbs[confirmState.action]} ${confirmState.targets.length} ${listTargetsNoun(confirmState.targets)}`
-    : ""}
+  confirmLabel={
+    confirmState
+      ? `${stateActionVerbs[confirmState.action]} ${confirmState.targets.length} ${listTargetsNoun(confirmState.targets)}`
+      : ""
+  }
   pendingLabel="Updating…"
   busy={running}
   tone={confirmState?.action === "close" ? "danger" : "primary"}
   frameId="item-state-confirm"
-  onCancel={() => { confirmState = null; }}
+  onCancel={() => {
+    confirmState = null;
+  }}
   onConfirm={confirmStateAction}
 />
 
 <ConfirmDialog
   open={confirmQuickAction !== null}
   title={`Run "${confirmQuickAction?.action.label ?? ""}" on ${confirmQuickAction?.targets.length ?? 0} ${listTargetsNoun(confirmQuickAction?.targets ?? [], 2)}?`}
-  message={confirmQuickAction ? `Run "${confirmQuickAction.action.label}" on ${itemList(confirmQuickAction.targets)}?` : ""}
-  hint={confirmQuickAction
-    ? `Each gets a workspace, reusing one that already exists, and ${agentLabel(confirmQuickAction.action)} starts with the action's prompt.`
-    : undefined}
+  message={
+    confirmQuickAction ? `Run "${confirmQuickAction.action.label}" on ${itemList(confirmQuickAction.targets)}?` : ""
+  }
+  hint={
+    confirmQuickAction
+      ? `Each gets a workspace, reusing one that already exists, and ${agentLabel(confirmQuickAction.action)} starts with the action's prompt.`
+      : undefined
+  }
   confirmLabel={`Run on ${confirmQuickAction?.targets.length ?? 0} ${listTargetsNoun(confirmQuickAction?.targets ?? [], 2)}`}
   frameId="item-quick-action-confirm"
-  onCancel={() => { confirmQuickAction = null; }}
-  onConfirm={() => { if (confirmQuickAction) runQuick(confirmQuickAction.action, confirmQuickAction.targets); }}
+  onCancel={() => {
+    confirmQuickAction = null;
+  }}
+  onConfirm={() => {
+    if (confirmQuickAction) runQuick(confirmQuickAction.action, confirmQuickAction.targets);
+  }}
 />
 
 {#if confirmMerge}
@@ -751,7 +785,9 @@
     canDeleteWorkspaces={mergeWorkspaces.some(({ target }) => commitsNotInPR.get(target) === 0)}
     {keptWorkspaceNotes}
     confirmLabel={`Merge ${items.length} ${listTargetsNoun(items)}`}
-    onCancel={() => { confirmMerge = null; }}
+    onCancel={() => {
+      confirmMerge = null;
+    }}
     onConfirm={confirmMergeAction}
   />
 {/if}

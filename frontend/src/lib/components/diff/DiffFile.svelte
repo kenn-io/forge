@@ -105,17 +105,11 @@
   const viewMode = $derived(diffStore.getViewMode());
   const tabWidth = $derived(diffStore.getTabWidth());
   const filePreviewGeneration = $derived(diffStore.getFilePreviewGeneration());
-  const showRichPreview = $derived(
-    richPreviewEnabled && richPreview && supportsRichPreview(file.path),
-  );
+  const showRichPreview = $derived(richPreviewEnabled && richPreview && supportsRichPreview(file.path));
   const richPreviewKey = $derived(`${file.path}:${filePreviewGeneration}`);
   const textDiffKey = $derived(`${file.path}:${file.old_path ?? ""}:${filePreviewGeneration}`);
-  const fileDraftComments = $derived(
-    diffReviewDraft.getComments().filter((comment) => comment.path === file.path),
-  );
-  const fileReviewThreads = $derived(
-    reviewThreads.filter((thread) => threadMatchesFile(thread)),
-  );
+  const fileDraftComments = $derived(diffReviewDraft.getComments().filter((comment) => comment.path === file.path));
+  const fileReviewThreads = $derived(reviewThreads.filter((thread) => threadMatchesFile(thread)));
   const fileHunks = $derived(file.hunks ?? []);
 
   // Track viewport visibility so off-screen files skip expensive tokenization
@@ -197,9 +191,7 @@
       },
     };
   });
-  const pierreComposerAnnotation = $derived(
-    composerAnnotation as DiffLineAnnotation<unknown> | null,
-  );
+  const pierreComposerAnnotation = $derived(composerAnnotation as DiffLineAnnotation<unknown> | null);
   const draftSelectedRanges = $derived.by<SelectedLineRange[]>(() => {
     if (!reviewEnabled) return [];
     const ranges: SelectedLineRange[] = [];
@@ -301,7 +293,8 @@
     if (thread.path === file.path) return true;
     const scope = diffStore.getScope();
     // At the selected commit both sides name one destination, and copies share its old path.
-    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope)) return false;
+    if (scope.kind !== "head" && !reviewThreadVersionPlacement({ ...thread, side: "right" }, diffHeadSHA, scope))
+      return false;
     return thread.path === file.old_path || (!!thread.old_path && thread.old_path === file.old_path);
   }
 
@@ -309,17 +302,13 @@
     line: DiffFileType["hunks"][number]["lines"][number],
     thread: ReviewThread,
   ): boolean {
-    const lineNumber = reviewThreadTargetSide(thread) === "left"
-      ? line.old_num
-      : line.new_num;
+    const lineNumber = reviewThreadTargetSide(thread) === "left" ? line.old_num : line.new_num;
     return lineNumber != null && lineNumber === reviewThreadTargetLine(thread);
   }
 
   function hasRenderedReviewThread(thread: ReviewThread): boolean {
     if (file.is_binary) return false;
-    return fileHunks.some((hunk) =>
-      hunk.lines.some((line) => lineMatchesReviewThread(line, thread)),
-    );
+    return fileHunks.some((hunk) => hunk.lines.some((line) => lineMatchesReviewThread(line, thread)));
   }
 
   // A jump can open unchanged lines outside the hunks; their threads then move inline.
@@ -425,12 +414,7 @@
   }
 
   function rangeKey(range: DiffReviewLineRange): string {
-    return [
-      range.start_side ?? range.side,
-      range.start_line ?? range.line,
-      range.side,
-      range.line,
-    ].join(":");
+    return [range.start_side ?? range.side, range.start_line ?? range.line, range.side, range.line].join(":");
   }
 
   function draftKeyFor(field: string): string | undefined {
@@ -463,11 +447,7 @@
     const start = refForSelection(selection.start, startSide);
     const end = refForSelection(selection.end, endSide);
     if (!start || !end) return null;
-    if (
-      !nativeMultilineRanges ||
-      start.side !== end.side ||
-      start.hunkIndex !== end.hunkIndex
-    ) {
+    if (!nativeMultilineRanges || start.side !== end.side || start.hunkIndex !== end.hunkIndex) {
       return {
         selected: selectedLinesFor(end, end),
         range: rangeFor(end, end),
@@ -549,9 +529,7 @@
           yield* nextMicrotask;
           if (!target.isConnected || typeof MutationObserver === "undefined") return yield* Effect.never;
           const root = target.getRootNode();
-          const observedRoot = root instanceof ShadowRoot || root instanceof Document
-            ? root
-            : document;
+          const observedRoot = root instanceof ShadowRoot || root instanceof Document ? root : document;
           yield* observeMutation(
             observedRoot,
             () => {
@@ -572,34 +550,30 @@
     context.set(STORES_KEY, stores);
     return metadata.kind === "draft"
       ? mount(DiffReviewDraftInlineComment, {
-        target,
-        props: { runtime, comment: metadata.comment, draftKey: draftKeyFor(pendingEditField(metadata.comment)) },
-        context,
-      })
-      : metadata.kind === "thread"
-        ? mount(DiffReviewThreadInlineComment, {
           target,
-          props: {
-            runtime,
-            thread: metadata.thread,
-            get replies() {
-              return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
-            },
-            canReply: metadata.canReply,
-            draftKey: replyDraftKey(metadata.thread),
-            repo: repoContext,
-            onreply: replyToThread,
-          },
+          props: { runtime, comment: metadata.comment, draftKey: draftKeyFor(pendingEditField(metadata.comment)) },
           context,
         })
+      : metadata.kind === "thread"
+        ? mount(DiffReviewThreadInlineComment, {
+            target,
+            props: {
+              runtime,
+              thread: metadata.thread,
+              get replies() {
+                return fileReviewThreads.find((item) => item.id === metadata.thread.id)?.replies;
+              },
+              canReply: metadata.canReply,
+              draftKey: replyDraftKey(metadata.thread),
+              repo: repoContext,
+              onreply: replyToThread,
+            },
+            context,
+          })
         : mountComposer(target, context, metadata.range);
   }
 
-  function mountComposer(
-    target: HTMLElement,
-    context: Map<unknown, unknown>,
-    range: DiffReviewLineRange,
-  ): object {
+  function mountComposer(target: HTMLElement, context: Map<unknown, unknown>, range: DiffReviewLineRange): object {
     // A save can finish after this file has unmounted, so keep the keys it started with.
     const fileKey = lineDraftKey;
     const draftKey = lineTextKey(range);
@@ -636,9 +610,7 @@
     mounted.released = true;
     mountedAnnotations.delete(mounted);
     const component = mounted.component;
-    return component === undefined
-      ? Effect.void
-      : Effect.promise(() => unmount(component));
+    return component === undefined ? Effect.void : Effect.promise(() => unmount(component));
   }
 
   function clearMountedAnnotations(): void {
@@ -680,9 +652,8 @@
 
   let reviewContextKey = "";
   $effect(() => {
-    const nextKey = reviewEnabled && diffHeadSHA
-      ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}:${lineDraftKey ?? ""}`
-      : "";
+    const nextKey =
+      reviewEnabled && diffHeadSHA ? `${file.path}:${file.old_path ?? ""}:${diffHeadSHA}:${lineDraftKey ?? ""}` : "";
     if (nextKey !== reviewContextKey) {
       reviewContextKey = nextKey;
       const saved = nextKey ? readPRLineDraft(lineDraftKey, lineTextKey) : undefined;
@@ -694,7 +665,6 @@
       selectedRange = current ? selectedRangeForDraftComment(current.range) : null;
     }
   });
-
 </script>
 
 <div class="diff-file" data-file-path={file.path} bind:this={fileEl}>
@@ -707,14 +677,24 @@
       aria-expanded={!collapsed}
       title={collapsed ? "Expand file" : "Collapse file"}
     >
-      <svg class="collapse-chevron" class:collapse-chevron--collapsed={collapsed} width="12" height="12" viewBox="0 0 12 12" fill="none">
-        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg
+        class="collapse-chevron"
+        class:collapse-chevron--collapsed={collapsed}
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+      >
+        <path
+          d="M3 4.5L6 7.5L9 4.5"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
       </svg>
     </button>
-    <span
-      class="file-path"
-      class:file-path--deleted={file.status === "deleted"}
-    >
+    <span class="file-path" class:file-path--deleted={file.status === "deleted"}>
       {displayPath(file)}
     </span>
     <div class="file-navigation">
@@ -752,11 +732,7 @@
       copiedTitle="Copied!"
     />
     <span class="file-stats">
-      <DiffStats
-        additions={file.additions}
-        deletions={file.deletions}
-        dimZeros
-      />
+      <DiffStats additions={file.additions} deletions={file.deletions} dimZeros />
     </span>
   </div>
   {#if !collapsed}
@@ -790,7 +766,7 @@
                   loadFileContext={contextExpansionEnabled ? loadDiffContext : undefined}
                   lineAnnotations={pierreLineAnnotations}
                   transientLineAnnotation={pierreComposerAnnotation}
-                  selectedRange={selectedRange}
+                  {selectedRange}
                   selectedRanges={draftSelectedRanges}
                   enableLineSelection={reviewEnabled && !!diffHeadSHA}
                   onLineSelected={handlePierreSelection}
@@ -802,7 +778,11 @@
             {/if}
           </div>
         {/if}
-        {#each detachedReviewThreads.filter((item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable") as thread (thread.id)}
+        {#each
+          detachedReviewThreads.filter(
+            (item) => !fileCardsShown || reviewThreadPlacement(item) === "unavailable",
+          ) as thread (thread.id)
+        }
           <DiffReviewThreadInlineComment
             {runtime}
             {thread}
@@ -944,5 +924,4 @@
     font-size: var(--font-size-md);
     font-style: italic;
   }
-
 </style>

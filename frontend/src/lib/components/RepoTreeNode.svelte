@@ -47,9 +47,7 @@
 
   const uid = $props.id();
   const prCountId = `${uid}-pr-count`;
-  const prCountDescription = $derived(
-    `${openPRCount} open ${openPRCount === 1 ? "pull request" : "pull requests"}`,
-  );
+  const prCountDescription = $derived(`${openPRCount} open ${openPRCount === 1 ? "pull request" : "pull requests"}`);
 
   function rowMouseDown() {
     // Name/body click expands interior rows, selects leaves.
@@ -86,9 +84,7 @@
   aria-label={ariaLabel}
   aria-describedby={openPRCount ? prCountId : undefined}
   aria-selected={selectionState === "checked"}
-  aria-checked={selectionState === "partial"
-    ? "mixed"
-    : selectionState === "checked"}
+  aria-checked={selectionState === "partial" ? "mixed" : selectionState === "checked"}
   style:padding-left={`${6 + depth * 14}px`}
   onmousedown={rowMouseDown}
   onmouseenter={() => onHover?.()}
@@ -104,12 +100,7 @@
       type="button"
     >
       <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
-        <polyline
-          points="2,3 5,7 8,3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        />
+        <polyline points="2,3 5,7 8,3" fill="none" stroke="currentColor" stroke-width="1.5" />
       </svg>
     </button>
   {:else}
@@ -123,7 +114,13 @@
   {/if}
 
   <span class="repo-tree-label">
-    {#if segments}{#each segments as seg, segIndex (`${ariaLabel}-${segIndex}-${seg.text}-${seg.match}`)}{#if seg.match}<mark class="match">{seg.text}</mark>{:else}{seg.text}{/if}{/each}{:else}{label}{/if}
+    {#if segments}
+      {#each segments as seg, segIndex (`${ariaLabel}-${segIndex}-${seg.text}-${seg.match}`)}
+        {#if seg.match}<mark class="match">{seg.text}</mark>{:else}{seg.text}{/if}
+      {/each}
+    {:else}
+      {label}
+    {/if}
   </span>
   <RepoPrivateIcon {isPrivate} />
   {#if openPRCount}

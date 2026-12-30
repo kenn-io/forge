@@ -24,7 +24,14 @@
     restarting?: boolean;
   }
 
-  let { sync, branch_retention_days, onUpdate, onRestarted, owner = "local", restarting = $bindable(false) }: Props = $props();
+  let {
+    sync,
+    branch_retention_days,
+    onUpdate,
+    onRestarted,
+    owner = "local",
+    restarting = $bindable(false),
+  }: Props = $props();
   const runtime = getAppRuntime();
   let saving = $state(false);
 
@@ -45,10 +52,9 @@
       : [...INTERVALS, { value: sync.interval, label: sync.interval }],
   );
   const retentionOptions = $derived(
-    (RETENTION_DAYS.includes(branch_retention_days)
-      ? RETENTION_DAYS
-      : [...RETENTION_DAYS, branch_retention_days]
-    ).map((days) => ({ value: String(days), label: `${days} days` })),
+    (RETENTION_DAYS.includes(branch_retention_days) ? RETENTION_DAYS : [...RETENTION_DAYS, branch_retention_days]).map(
+      (days) => ({ value: String(days), label: `${days} days` }),
+    ),
   );
 
   function persist(request: UpdateSettingsRequest): void {
@@ -60,7 +66,10 @@
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
-          onSuccess: (settings) => Effect.sync(() => onUpdate({ sync: settings.sync, branch_retention_days: settings.activity.default_branch_retention_days })),
+          onSuccess: (settings) =>
+            Effect.sync(() =>
+              onUpdate({ sync: settings.sync, branch_retention_days: settings.activity.default_branch_retention_days }),
+            ),
         }),
         Effect.ensuring(Effect.sync(() => (saving = false))),
       ),
@@ -123,11 +132,42 @@
 </div>
 
 <style>
-  .sync-cadence { display: flex; flex-direction: column; gap: var(--space-4); margin-bottom: var(--space-4); }
-  .setting-group { display: flex; flex-direction: column; margin-bottom: var(--space-5); }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 44px; }
-  .setting-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .setting-label { color: var(--text-secondary); font-size: var(--font-size-md); }
-  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
-  :global(.sync-cadence-select) { flex: 0 0 auto; min-width: 8.5rem; }
+  .sync-cadence {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    margin-bottom: var(--space-4);
+  }
+  .setting-group {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: var(--space-5);
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 44px;
+  }
+  .setting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .setting-label {
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+  }
+  .setting-description {
+    max-width: 64ch;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+  :global(.sync-cadence-select) {
+    flex: 0 0 auto;
+    min-width: 8.5rem;
+  }
 </style>

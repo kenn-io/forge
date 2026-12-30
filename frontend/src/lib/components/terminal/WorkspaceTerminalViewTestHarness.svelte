@@ -18,11 +18,7 @@
   if (initialRuntime) {
     setAppRuntime(initialRuntime);
   }
-  const externalDock = $derived(
-    props.paneSurface
-      ? getInlineWorkspaceController(props.paneSurface).dockRow()
-      : null,
-  );
+  const externalDock = $derived(props.paneSurface ? getInlineWorkspaceController(props.paneSurface).dockRow() : null);
 </script>
 
 <SessionTerminalPool />

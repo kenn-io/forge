@@ -36,12 +36,17 @@
           Effect.tap((created) =>
             Effect.sync(() => {
               if (!open) return;
-              replaceUrl(phone ? buildMobileWorklistRoute(created.worklist_id) : buildWorklistRoute(created.worklist_id));
+              replaceUrl(
+                phone ? buildMobileWorklistRoute(created.worklist_id) : buildWorklistRoute(created.worklist_id),
+              );
               const total = created.item_count + created.skipped_count;
               if (created.skipped_count > 0) {
-                showFlash(`Left out ${created.skipped_count} of ${total} items: not tracked, not synced, or listed twice.`, {
-                  tone: "warning",
-                });
+                showFlash(
+                  `Left out ${created.skipped_count} of ${total} items: not tracked, not synced, or listed twice.`,
+                  {
+                    tone: "warning",
+                  },
+                );
               }
             }),
           ),

@@ -16,14 +16,7 @@
     onFileRename?: (from: string, to: string) => void;
   }
 
-  let {
-    tree,
-    gitEntries,
-    activePath,
-    onSelect,
-    onSearchChange,
-    onFileRename,
-  }: Props = $props();
+  let { tree, gitEntries, activePath, onSelect, onSearchChange, onFileRename }: Props = $props();
 
   let host: HTMLDivElement | null = $state(null);
   let instance: FileTree | null = null;

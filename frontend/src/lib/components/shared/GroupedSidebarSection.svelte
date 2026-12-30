@@ -14,40 +14,23 @@
     children: Snippet;
   }
 
-  const {
-    label,
-    isPrivate,
-    count,
-    collapsed,
-    onclick,
-    leading,
-    actions,
-    children,
-  }: Props = $props();
+  const { label, isPrivate, count, collapsed, onclick, leading, actions, children }: Props = $props();
 </script>
 
 <section class="sidebar-list-group">
   <div class="sidebar-group-heading" class:sidebar-group-heading--collapsed={collapsed}>
-  <button
-    type="button"
-    class="sidebar-group-header"
-    aria-expanded={!collapsed}
-    {onclick}
-  >
-    <span
-      class="sidebar-group-header__chevron"
-      class:sidebar-group-header__chevron--collapsed={collapsed}
-    >
-      <ChevronDownIcon size={10} strokeWidth={1.8} aria-hidden="true" />
-    </span>
-    {#if leading}
-      <span class="sidebar-group-header__leading">{@render leading()}</span>
-    {/if}
-    <span class="sidebar-group-header__name">{label}</span>
-    <RepoPrivateIcon {isPrivate} />
-    <span class="sidebar-group-header__count">{count}</span>
-  </button>
-  {#if actions}<div class="sidebar-group-actions">{@render actions()}</div>{/if}
+    <button type="button" class="sidebar-group-header" aria-expanded={!collapsed} {onclick}>
+      <span class="sidebar-group-header__chevron" class:sidebar-group-header__chevron--collapsed={collapsed}>
+        <ChevronDownIcon size={10} strokeWidth={1.8} aria-hidden="true" />
+      </span>
+      {#if leading}
+        <span class="sidebar-group-header__leading">{@render leading()}</span>
+      {/if}
+      <span class="sidebar-group-header__name">{label}</span>
+      <RepoPrivateIcon {isPrivate} />
+      <span class="sidebar-group-header__count">{count}</span>
+    </button>
+    {#if actions}<div class="sidebar-group-actions">{@render actions()}</div>{/if}
   </div>
   {#if !collapsed}
     {@render children()}

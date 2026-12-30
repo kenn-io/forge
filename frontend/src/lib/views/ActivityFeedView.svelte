@@ -14,7 +14,11 @@
   import { buildRoutedItemRoute, type PullRequestRouteRef } from "../routes.js";
   import IssueDetail from "../components/detail/IssueDetail.svelte";
   import PullDetailPane from "../components/detail/PullDetailPane.svelte";
-  import { issueDetailMatchesRef, pullDetailMatchesRef, repoIdentityMatches } from "../components/detail/detail-match.js";
+  import {
+    issueDetailMatchesRef,
+    pullDetailMatchesRef,
+    repoIdentityMatches,
+  } from "../components/detail/detail-match.js";
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
   import { getPaneLayoutStore, type PaneTabSpec } from "../stores/paneLayout.svelte.js";
@@ -112,9 +116,7 @@
   // provided (standalone usage).
   let internalDrawer = $state<DrawerItem | null>(null);
   let internalCommitDrawer = $state<ActivityCommitSelection | null>(null);
-  let internalDetailTab = $state<ActivityDetailTab>(
-    "conversation",
-  );
+  let internalDetailTab = $state<ActivityDetailTab>("conversation");
   // The width the user has dragged the rail to, restored from storage so it
   // survives reloads. The effective width below re-clamps it reactively so it
   // also survives viewport changes.
@@ -140,27 +142,18 @@
   );
 
   function clampActivityPaneWidth(width: number): number {
-    return Math.max(
-      minActivityPaneWidth,
-      Math.min(maxActivityPaneWidth, width),
-    );
+    return Math.max(minActivityPaneWidth, Math.min(maxActivityPaneWidth, width));
   }
 
   // Effective rail width: the requested width re-clamped to the current
   // maximum, so narrowing the viewport keeps the detail pane visible and
   // widening it restores the rail toward the requested width.
-  const activityPaneWidth = $derived(
-    clampActivityPaneWidth(requestedActivityPaneWidth),
-  );
+  const activityPaneWidth = $derived(clampActivityPaneWidth(requestedActivityPaneWidth));
   const activityPaneAriaMax = $derived(
-    Number.isFinite(maxActivityPaneWidth)
-      ? maxActivityPaneWidth
-      : Math.max(minActivityPaneWidth, activityPaneWidth),
+    Number.isFinite(maxActivityPaneWidth) ? maxActivityPaneWidth : Math.max(minActivityPaneWidth, activityPaneWidth),
   );
 
-  const controlled = $derived(
-    controlledDrawer !== undefined || onCloseDrawer !== undefined,
-  );
+  const controlled = $derived(controlledDrawer !== undefined || onCloseDrawer !== undefined);
   let retainedSelectionIdentity = $state.raw<{ route: string; repositoryKey: RepositoryKey } | null>(null);
   const activeDrawer = $derived.by(() => {
     const selection = controlled ? (controlledDrawer ?? null) : internalDrawer;
@@ -168,13 +161,17 @@
     // URL selections omit repository identity. Recover it from the retained
     // feed so a known item can render its cached detail before revalidation.
     const matches = (item: ActivityItem | ActivitySubject | WorkspaceActivitySubject) =>
-      item.item_type === selection.itemType && item.item_number === selection.number && repoIdentityMatches(item, selection);
-    const item = activity.getItemActivity().find(matches)
-      ?? activity.getActivityItems().find(matches)
-      ?? activity.getWorkspaceActivity().find(matches);
-    const retainedKey = retainedSelectionIdentity?.route === buildRoutedItemRoute(selection)
-      ? retainedSelectionIdentity.repositoryKey
-      : undefined;
+      item.item_type === selection.itemType &&
+      item.item_number === selection.number &&
+      repoIdentityMatches(item, selection);
+    const item =
+      activity.getItemActivity().find(matches) ??
+      activity.getActivityItems().find(matches) ??
+      activity.getWorkspaceActivity().find(matches);
+    const retainedKey =
+      retainedSelectionIdentity?.route === buildRoutedItemRoute(selection)
+        ? retainedSelectionIdentity.repositoryKey
+        : undefined;
     return { ...selection, repositoryKey: repositoryKeyFromWire(item?.repo) ?? retainedKey };
   });
   const selectedItemRoute = $derived(activeDrawer ? buildRoutedItemRoute(activeDrawer) : null);
@@ -182,7 +179,10 @@
     const repositoryKey = activeDrawer?.repositoryKey;
     if (!selectedItemRoute || !repositoryKey) {
       retainedSelectionIdentity = null;
-    } else if (retainedSelectionIdentity?.route !== selectedItemRoute || retainedSelectionIdentity.repositoryKey !== repositoryKey) {
+    } else if (
+      retainedSelectionIdentity?.route !== selectedItemRoute ||
+      retainedSelectionIdentity.repositoryKey !== repositoryKey
+    ) {
       // Filtering a row out does not change the still-open detail's identity.
       retainedSelectionIdentity = { route: selectedItemRoute, repositoryKey };
     }
@@ -212,18 +212,10 @@
   // Same seam shape as the item drawer above: a host that supplies either the
   // value or the callback owns the commit selection and its URL round trip;
   // standalone usage keeps it local.
-  const commitControlled = $derived(
-    controlledCommitItem !== undefined || onSelectCommit !== undefined,
-  );
-  const commitDrawer = $derived(
-    commitControlled ? (controlledCommitItem ?? null) : internalCommitDrawer,
-  );
-  const hasActiveDetail = $derived(
-    activeDrawer !== null || commitDrawer !== null,
-  );
-  const effectiveDetailTab = $derived(
-    controlled ? detailTab : internalDetailTab,
-  );
+  const commitControlled = $derived(controlledCommitItem !== undefined || onSelectCommit !== undefined);
+  const commitDrawer = $derived(commitControlled ? (controlledCommitItem ?? null) : internalCommitDrawer);
+  const hasActiveDetail = $derived(activeDrawer !== null || commitDrawer !== null);
+  const effectiveDetailTab = $derived(controlled ? detailTab : internalDetailTab);
   // Guarded snapshots for the drawer detail panes. As inline prop
   // object literals these would compile into deriveds that can
   // re-evaluate while the {#if} branch below is tearing down — after
@@ -257,7 +249,11 @@
       : null,
   );
   const isPRSelection = $derived(drawerPRSelection !== null);
-  const visitKey = $derived(drawerPRSelection ? providerItemKey({ ...drawerPRSelection, platformHost: drawerPRSelection.platformHost ?? "" }) : null);
+  const visitKey = $derived(
+    drawerPRSelection
+      ? providerItemKey({ ...drawerPRSelection, platformHost: drawerPRSelection.platformHost ?? "" })
+      : null,
+  );
   $effect(() => {
     if (visitKey === null) return;
     untrack(() => {
@@ -406,10 +402,7 @@
     handleDetailTabChange(tabKey, { replace: true });
   }
 
-  function handleDetailTabChange(
-    tab: ActivityDetailTab,
-    options?: { replace?: boolean },
-  ): void {
+  function handleDetailTabChange(tab: ActivityDetailTab, options?: { replace?: boolean }): void {
     if (controlled) {
       onDetailTabChange?.(tab, options);
       return;
@@ -435,8 +428,7 @@
     if (!item.repo) {
       throw new Error("activity item missing provider repo identity");
     }
-    const itemType =
-      item.item_type === "issue" ? "issue" : "pr";
+    const itemType = item.item_type === "issue" ? "issue" : "pr";
     const entry: DrawerItem = {
       itemType,
       provider: item.repo.provider,
@@ -497,12 +489,8 @@
     activityResizeStartWidth = activityPaneWidth;
   }
 
-  function handleActivityPaneResize(
-    event: SplitResizeEvent,
-  ): void {
-    requestedActivityPaneWidth = clampActivityPaneWidth(
-      activityResizeStartWidth + event.delta,
-    );
+  function handleActivityPaneResize(event: SplitResizeEvent): void {
+    requestedActivityPaneWidth = clampActivityPaneWidth(activityResizeStartWidth + event.delta);
     persistActivityPaneWidth(requestedActivityPaneWidth);
   }
 
@@ -663,11 +651,7 @@
             {activeDrawer.owner}/{activeDrawer.name}#{activeDrawer.number}
           {/if}
         </span>
-        <IconButton
-          size="sm"
-          onclick={handleClose}
-          ariaLabel="Close Activity selection"
-        >
+        <IconButton size="sm" onclick={handleClose} ariaLabel="Close Activity selection">
           <span aria-hidden="true">&times;</span>
         </IconButton>
       </div>

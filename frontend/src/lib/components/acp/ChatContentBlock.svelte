@@ -90,7 +90,9 @@
     <Link size={14} aria-hidden="true" />
     <div class="card-body">
       {#if href}
-        <a class="title" {href} target="_blank" rel="noopener noreferrer">{content.title || content.name || content.uri}</a>
+        <a class="title" {href} target="_blank" rel="noopener noreferrer">
+          {content.title || content.name || content.uri}
+        </a>
       {:else}
         <span class="title">{content.title || content.name || content.uri}</span>
       {/if}
@@ -102,7 +104,11 @@
 {:else if content.type === "resource"}
   {#if content.text != null}
     <Disclosure variant="plain" class="chat-resource">
-      {#snippet summary()}<span class="resource-title"><FileText size={14} aria-hidden="true" /><span>{label || "Embedded resource"}</span></span>{/snippet}
+      {#snippet summary()}
+        <span class="resource-title">
+          <FileText size={14} aria-hidden="true" /><span>{label || "Embedded resource"}</span>
+        </span>
+      {/snippet}
       <CodeBlock
         code={content.text}
         title={content.uri || content.name || "resource"}

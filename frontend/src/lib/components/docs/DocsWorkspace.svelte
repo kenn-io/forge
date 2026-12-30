@@ -64,12 +64,9 @@
     active?: boolean;
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI | undefined;
-    onOpenKataReference?: ((
-      reference: string,
-      project?: string,
-      daemonId?: string,
-      kind?: "reference" | "uid",
-    ) => void) | undefined;
+    onOpenKataReference?:
+      | ((reference: string, project?: string, daemonId?: string, kind?: "reference" | "uid") => void)
+      | undefined;
     searchReferences?: KataReferenceSearch | undefined;
   }
 
@@ -100,8 +97,8 @@
   // added or renamed during the session show up without remounting
   // the editor. That index covers the sidebar's folder, so a draft held from
   // another folder gets no suggestions rather than wrong ones.
-  const wikilinkCompletionSource = buildWikilinkCompletionSource(
-    () => (shown.folder === route.folder ? folderIndex : buildFolderIndex(null)),
+  const wikilinkCompletionSource = buildWikilinkCompletionSource(() =>
+    shown.folder === route.folder ? folderIndex : buildFolderIndex(null),
   );
 
   let folders: Folder[] = $state([]);
@@ -388,11 +385,7 @@
   runtime.runCommand(
     Effect.gen(function* () {
       const workflow = yield* DocsWorkflow;
-      yield* workflow.claimPresenter(
-        docsPresentationSurface,
-        docsOwner,
-        Effect.sync(refreshPresentedState),
-      );
+      yield* workflow.claimPresenter(docsPresentationSurface, docsOwner, Effect.sync(refreshPresentedState));
     }),
     { operation: "claim Docs workspace presentation", safeContext: { owner: docsOwner }, onFailure: () => {} },
   );
@@ -469,10 +462,7 @@
     if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
-    changeRoute(
-      { mode: "docs", folder: route.folder, doc: landing },
-      { replace: true },
-    );
+    changeRoute({ mode: "docs", folder: route.folder, doc: landing }, { replace: true });
   });
 
   $effect(() => {
@@ -497,10 +487,7 @@
     loadDoc(folderID, docPath);
   });
 
-  const readFolders = Effect.fn("DocsWorkspace.readFolders")(function* (
-    requestedAPI: DocsAPI,
-    owner = docsOwner,
-  ) {
+  const readFolders = Effect.fn("DocsWorkspace.readFolders")(function* (requestedAPI: DocsAPI, owner = docsOwner) {
     const workflow = yield* DocsWorkflow;
     return yield* workflow.read(
       owner,
@@ -556,10 +543,7 @@
     return yield* workflow.mutate(docsPresentationSurface, docsOwner, mutation);
   });
 
-  const reconcileTree = Effect.fn("DocsWorkspace.reconcileTree")(function* (
-    folderID: string,
-    requestedAPI: DocsAPI,
-  ) {
+  const reconcileTree = Effect.fn("DocsWorkspace.reconcileTree")(function* (folderID: string, requestedAPI: DocsAPI) {
     return yield* readTree(folderID, requestedAPI, docsMutationOwner).pipe(
       Effect.match({
         onFailure: (error): TreeReconciliation => ({ value: null, error }),
@@ -793,14 +777,11 @@
 
   function findLandingDoc(root: TreeNode): string | null {
     for (const candidate of LANDING_CANDIDATES) {
-      const hit = (root.children ?? []).find(
-        (child) => !child.is_dir && child.name === candidate,
-      );
+      const hit = (root.children ?? []).find((child) => !child.is_dir && child.name === candidate);
       if (hit) return hit.rel_path;
     }
     return null;
   }
-
 
   function selectFolder(id: string) {
     if (id === route.folder) return;
@@ -997,12 +978,8 @@
     return kataDaemons.daemons().some((candidate) => candidate.id === daemon) ? undefined : daemon;
   });
 
-  let activeFolderGit = $derived(
-    route.folder ? gitEntriesByFolder[route.folder] ?? [] : [],
-  );
-  let activeFolderIsRepo = $derived(
-    route.folder ? folderIsRepo[route.folder] === true : false,
-  );
+  let activeFolderGit = $derived(route.folder ? (gitEntriesByFolder[route.folder] ?? []) : []);
+  let activeFolderIsRepo = $derived(route.folder ? folderIsRepo[route.folder] === true : false);
 
   // Folder-management modal state. AddFolderDialog owns its own
   // form; rename/remove are local because they only need a tiny
@@ -1114,9 +1091,7 @@
               intent: docsIntentKey("create", folderID, name),
             },
             "create Docs document",
-            executeDocsRequest("create Docs document", (signal) =>
-              requestedAPI.createFile(folderID, name, "", signal),
-            ),
+            executeDocsRequest("create Docs document", (signal) => requestedAPI.createFile(folderID, name, "", signal)),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => (flattenTreePaths(snapshot).includes(name) ? Option.some(undefined) : Option.none()),
           );
@@ -1172,9 +1147,7 @@
               intent: docsIntentKey("rename", folderID, from, to),
             },
             "rename Docs document",
-            executeDocsRequest("rename Docs document", (signal) =>
-              requestedAPI.renameFile(folderID, from, to, signal),
-            ),
+            executeDocsRequest("rename Docs document", (signal) => requestedAPI.renameFile(folderID, from, to, signal)),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
               const paths = flattenTreePaths(snapshot);
@@ -1217,9 +1190,7 @@
       renameError = "Rename within the same folder — name only.";
       return;
     }
-    const parent = docPath.includes("/")
-      ? docPath.slice(0, docPath.lastIndexOf("/") + 1)
-      : "";
+    const parent = docPath.includes("/") ? docPath.slice(0, docPath.lastIndexOf("/") + 1) : "";
     const newPath = `${parent}${target}`;
     if (newPath === docPath) {
       renameTarget = null;
@@ -1293,12 +1264,9 @@
               intent: docsIntentKey("delete", folderID, docPath),
             },
             "delete Docs document",
-            executeDocsRequest("delete Docs document", (signal) =>
-              requestedAPI.deleteFile(folderID, docPath, signal),
-            ),
+            executeDocsRequest("delete Docs document", (signal) => requestedAPI.deleteFile(folderID, docPath, signal)),
             readTree(folderID, requestedAPI, docsMutationOwner),
-            (snapshot) =>
-              flattenTreePaths(snapshot).includes(docPath) ? Option.none() : Option.some(undefined),
+            (snapshot) => (flattenTreePaths(snapshot).includes(docPath) ? Option.none() : Option.some(undefined)),
           );
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
@@ -1444,8 +1412,7 @@
     if (!removeFolderTarget || removingFolder) return;
     const target = removeFolderTarget;
     if (hasUnsavedEdit(target.id)) {
-      removeFolderError =
-        "Save or cancel the open edit before removing this folder.";
+      removeFolderError = "Save or cancel the open edit before removing this folder.";
       return;
     }
     removingFolder = true;
@@ -1463,8 +1430,7 @@
             "remove Docs folder",
             executeDocsRequest("remove Docs folder", (signal) => requestedAPI.removeFolder(target.id, signal)),
             readFolders(requestedAPI, docsMutationOwner),
-            (snapshot) =>
-              snapshot.some((folder) => folder.id === target.id) ? Option.none() : Option.some(undefined),
+            (snapshot) => (snapshot.some((folder) => folder.id === target.id) ? Option.none() : Option.some(undefined)),
           );
         }),
       ),
@@ -1521,9 +1487,7 @@
             [
               reconcileTree(folderID, requestedAPI),
               reconcileGitStatus(folderID, requestedAPI),
-              docPath === null
-                ? Effect.succeed(null)
-                : reconcileDocument(folderID, docPath, requestedAPI),
+              docPath === null ? Effect.succeed(null) : reconcileDocument(folderID, docPath, requestedAPI),
             ],
             { concurrency: "unbounded" },
           );
@@ -1591,11 +1555,7 @@
           onchange={selectFolder}
         />
       {:else}
-        <span
-          class:folder-status--error={Boolean(foldersError)}
-          class="folder-status"
-          role="status"
-        >
+        <span class:folder-status--error={Boolean(foldersError)} class="folder-status" role="status">
           {foldersError ?? (loadingFolders ? "Loading folders…" : "No folders configured.")}
         </span>
       {/if}
@@ -1678,7 +1638,9 @@
               class="inline-rename-dismiss"
               aria-label="Dismiss"
               onclick={() => (inlineFileError = null)}
-            >×</button>
+            >
+              ×
+            </button>
           </div>
         {/if}
         <FolderTree
@@ -1728,9 +1690,7 @@
     {:else if editing || docContent !== null}
       <article class="doc-pane" class:doc-pane--outline-collapsed={outlineCollapsed}>
         <header class="doc-toolbar">
-          <div class="doc-path" title={fileLabel(shown)}>
-            {fileLabel(shown)}{editorDirty ? " *" : ""}
-          </div>
+          <div class="doc-path" title={fileLabel(shown)}>{fileLabel(shown)}{editorDirty ? " *" : ""}</div>
           {#if editHeld && editorDirty}
             <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
           {/if}
@@ -1738,29 +1698,30 @@
             <span class="save-error" role="status">{saveError}</span>
           {/if}
           {#if !editing && docFile?.valid_utf8 === false && docContentKey === currentRouteKey}
-            <span class="save-error" role="status">This file isn't UTF-8. Convert it to UTF-8, then reload to edit.</span>
+            <span class="save-error" role="status">
+              This file isn't UTF-8. Convert it to UTF-8, then reload to edit.
+            </span>
           {/if}
           <div class="doc-actions">
             {#if editing}
-              <button
-                type="button"
-                class="toolbar-btn"
-                onclick={cancelEdit}
-                disabled={saving}
-              >Cancel</button>
+              <button type="button" class="toolbar-btn" onclick={cancelEdit} disabled={saving}>Cancel</button>
               <button
                 type="button"
                 class="toolbar-btn primary"
                 onclick={() => saveEdit(editorDraft)}
                 disabled={saving || !editorDirty}
-              >{saving ? "Saving…" : "Save"}</button>
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
             {:else}
               <button
                 type="button"
                 class="toolbar-btn"
                 onclick={beginEdit}
                 disabled={!editReady || editorLoading || pulling}
-              >{editorLoading ? "Loading…" : "Edit"}</button>
+              >
+                {editorLoading ? "Loading…" : "Edit"}
+              </button>
               <button
                 type="button"
                 class="toolbar-btn toolbar-btn--icon"
@@ -1776,11 +1737,7 @@
                 {/if}
               </button>
             {/if}
-            <div
-              class="file-menu-host"
-              bind:this={fileMenuRoot}
-              role="presentation"
-            >
+            <div class="file-menu-host" bind:this={fileMenuRoot} role="presentation">
               <button
                 type="button"
                 class="toolbar-btn toolbar-btn--icon"
@@ -1794,12 +1751,9 @@
               {#if fileMenuOpen}
                 <ul class="file-menu kit-popover-card" role="menu" aria-label="File actions">
                   <li>
-                    <button
-                      type="button"
-                      class="file-menu-item"
-                      role="menuitem"
-                      onclick={openRenameModal}
-                    >Rename…</button>
+                    <button type="button" class="file-menu-item" role="menuitem" onclick={openRenameModal}>
+                      Rename…
+                    </button>
                   </li>
                   <li>
                     <button
@@ -1807,7 +1761,9 @@
                       class="file-menu-item file-menu-item--danger"
                       role="menuitem"
                       onclick={openDeleteModal}
-                    >Delete…</button>
+                    >
+                      Delete…
+                    </button>
                   </li>
                 </ul>
               {/if}
@@ -1860,12 +1816,7 @@
   </section>
 </div>
 
-<Modal
-  open={newFileOpen}
-  title="New file"
-  width={520}
-  onClose={() => (newFileOpen = false)}
->
+<Modal open={newFileOpen} title="New file" width={520} onClose={() => (newFileOpen = false)}>
   <form
     class="modal-form"
     onsubmit={(event) => {
@@ -1875,12 +1826,7 @@
   >
     <label class="modal-field">
       <span>Filename</span>
-      <input
-        type="text"
-        bind:value={newFileName}
-        placeholder="Untitled.md"
-        disabled={newFileSaving}
-      />
+      <input type="text" bind:value={newFileName} placeholder="Untitled.md" disabled={newFileSaving} />
     </label>
     <p class="modal-hint">.md will be added if missing. Top-level only for now.</p>
     {#if newFileError}
@@ -1897,12 +1843,7 @@
   </form>
 </Modal>
 
-<Modal
-  open={renameTarget !== null}
-  title="Rename file"
-  width={520}
-  onClose={() => (renameTarget = null)}
->
+<Modal open={renameTarget !== null} title="Rename file" width={520} onClose={() => (renameTarget = null)}>
   <form
     class="modal-form"
     onsubmit={(event) => {
@@ -1912,11 +1853,7 @@
   >
     <label class="modal-field">
       <span>New name</span>
-      <input
-        type="text"
-        bind:value={renameName}
-        disabled={renameSaving}
-      />
+      <input type="text" bind:value={renameName} disabled={renameSaving} />
     </label>
     <p class="modal-hint">Renames within the current folder.</p>
     {#if renameError}
@@ -1933,12 +1870,7 @@
   </form>
 </Modal>
 
-<Modal
-  open={deleteTarget !== null}
-  title="Delete file"
-  width={520}
-  onClose={() => (deleteTarget = null)}
->
+<Modal open={deleteTarget !== null} title="Delete file" width={520} onClose={() => (deleteTarget = null)}>
   <p class="modal-body-text">
     Delete <code>{deleteTarget && fileLabel(deleteTarget)}</code>? This can't be undone from the app.
   </p>
@@ -1946,15 +1878,8 @@
     <p class="modal-error" role="alert">{deleteError}</p>
   {/if}
   <div class="modal-actions">
-    <button type="button" class="toolbar-btn" onclick={() => (deleteTarget = null)} disabled={deleting}>
-      Cancel
-    </button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitDelete}
-      disabled={deleting}
-    >
+    <button type="button" class="toolbar-btn" onclick={() => (deleteTarget = null)} disabled={deleting}>Cancel</button>
+    <button type="button" class="toolbar-btn danger" onclick={submitDelete} disabled={deleting}>
       {deleting ? "Deleting…" : "Delete"}
     </button>
   </div>
@@ -1982,21 +1907,12 @@
 {/if}
 
 {#if gitNotice}
-  <p
-    class="publish-success kit-popover-card"
-    class:notice-error={gitNotice.kind === "error"}
-    role="status"
-  >
+  <p class="publish-success kit-popover-card" class:notice-error={gitNotice.kind === "error"} role="status">
     {gitNotice.text}
   </p>
 {/if}
 
-<Modal
-  open={renameFolderTarget !== null}
-  title="Rename folder"
-  width={520}
-  onClose={() => (renameFolderTarget = null)}
->
+<Modal open={renameFolderTarget !== null} title="Rename folder" width={520} onClose={() => (renameFolderTarget = null)}>
   <form
     class="modal-form"
     onsubmit={(event) => {
@@ -2006,11 +1922,7 @@
   >
     <label class="modal-field">
       <span>Name</span>
-      <input
-        type="text"
-        bind:value={renameFolderValue}
-        disabled={renameFolderSaving}
-      />
+      <input type="text" bind:value={renameFolderValue} disabled={renameFolderSaving} />
     </label>
     {#if renameFolderError}
       <p class="modal-error" role="alert">{renameFolderError}</p>
@@ -2021,7 +1933,9 @@
         class="toolbar-btn"
         onclick={() => (renameFolderTarget = null)}
         disabled={renameFolderSaving}
-      >Cancel</button>
+      >
+        Cancel
+      </button>
       <button type="submit" class="toolbar-btn primary" disabled={renameFolderSaving}>
         {renameFolderSaving ? "Renaming…" : "Rename"}
       </button>
@@ -2029,32 +1943,19 @@
   </form>
 </Modal>
 
-<Modal
-  open={removeFolderTarget !== null}
-  title="Remove folder"
-  width={520}
-  onClose={() => (removeFolderTarget = null)}
->
+<Modal open={removeFolderTarget !== null} title="Remove folder" width={520} onClose={() => (removeFolderTarget = null)}>
   <p class="modal-body-text">
-    Remove <strong>{removeFolderTarget?.name}</strong> from kenn-forge? The
-    folder on disk stays put — only the registration is dropped.
+    Remove <strong>{removeFolderTarget?.name}</strong> from kenn-forge? The folder on disk stays put — only the
+    registration is dropped.
   </p>
   {#if removeFolderError}
     <p class="modal-error" role="alert">{removeFolderError}</p>
   {/if}
   <div class="modal-actions">
-    <button
-      type="button"
-      class="toolbar-btn"
-      onclick={() => (removeFolderTarget = null)}
-      disabled={removingFolder}
-    >Cancel</button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitRemoveFolder}
-      disabled={removingFolder}
-    >
+    <button type="button" class="toolbar-btn" onclick={() => (removeFolderTarget = null)} disabled={removingFolder}>
+      Cancel
+    </button>
+    <button type="button" class="toolbar-btn danger" onclick={submitRemoveFolder} disabled={removingFolder}>
       {removingFolder ? "Removing…" : "Remove"}
     </button>
   </div>

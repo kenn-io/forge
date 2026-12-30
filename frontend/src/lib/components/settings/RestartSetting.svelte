@@ -19,7 +19,14 @@
     children?: Snippet;
   }
 
-  let { owner = "local", onRestarted, restarting = $bindable(false), disabled = false, wrap = false, children }: Props = $props();
+  let {
+    owner = "local",
+    onRestarted,
+    restarting = $bindable(false),
+    disabled = false,
+    wrap = false,
+    children,
+  }: Props = $props();
   const runtime = getAppRuntime();
 
   function restart(): void {

@@ -32,7 +32,13 @@
         const fleet = settings.fleet;
         loaded = { hub: fleet?.role === "spoke" ? fleet.hub : undefined };
       }),
-      { operation: "read credential notice fleet", safeContext: {}, onFailure: () => { failed = true; } },
+      {
+        operation: "read credential notice fleet",
+        safeContext: {},
+        onFailure: () => {
+          failed = true;
+        },
+      },
     );
   }
 
@@ -49,7 +55,14 @@
 </script>
 
 {#if restartRequired}
-  <RestartSetting onRestarted={() => { restartRequired = false; onReady(); }}>Restart Forge to use this token.</RestartSetting>
+  <RestartSetting
+    onRestarted={() => {
+      restartRequired = false;
+      onReady();
+    }}
+  >
+    Restart Forge to use this token.
+  </RestartSetting>
 {:else}
   <div class="credential-notice" role="status">
     <div class="row">
@@ -59,11 +72,26 @@
       {:else if loaded?.hub}
         <HubAccountsLink hub={loaded.hub} />
       {:else if loaded && !connecting}
-        <Button size="sm" onclick={() => { connecting = true; }}>Add a GitHub token</Button>
+        <Button
+          size="sm"
+          onclick={() => {
+            connecting = true;
+          }}
+        >
+          Add a GitHub token
+        </Button>
       {/if}
     </div>
     {#if loaded && !loaded.hub && connecting}
-      <ProviderConnect provider="github" initialHost={host} fixedHost onCancel={() => { connecting = false; }} onConnected={connected} />
+      <ProviderConnect
+        provider="github"
+        initialHost={host}
+        fixedHost
+        onCancel={() => {
+          connecting = false;
+        }}
+        onConnected={connected}
+      />
     {/if}
   </div>
 {/if}

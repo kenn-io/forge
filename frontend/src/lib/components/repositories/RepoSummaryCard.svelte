@@ -57,23 +57,12 @@
 
   const key = $derived(repoKey(summary));
   const stateKey = $derived(repoStateKey(summary));
-  const repoURL = $derived(
-    `https://${summary.platform_host}/${summary.owner}/${summary.name}`,
-  );
+  const repoURL = $derived(`https://${summary.platform_host}/${summary.owner}/${summary.name}`);
   const showPlatformHost = $derived(shouldShowPlatformHost(summary));
-  const syncTime = $derived(
-    summary.last_sync_completed_at
-      || summary.last_sync_started_at,
-  );
+  const syncTime = $derived(summary.last_sync_completed_at || summary.last_sync_started_at);
   const release = $derived(summary.latest_release);
-  const releases = $derived(
-    summary.releases.length > 0
-      ? summary.releases
-      : release ? [release] : [],
-  );
-  const oldestRelease = $derived(
-    releases.length > 0 ? releases[releases.length - 1] : undefined,
-  );
+  const releases = $derived(summary.releases.length > 0 ? summary.releases : release ? [release] : []);
+  const oldestRelease = $derived(releases.length > 0 ? releases[releases.length - 1] : undefined);
   const staleRelease = $derived(isStaleRelease(summary));
   const releaseDate = $derived(release?.published_at);
   const releaseLabel = $derived(displayReleaseName(release));
@@ -120,9 +109,7 @@
   let cardElement: HTMLElement | undefined = $state();
   let hoveredTimelinePoint = $state<TimelinePoint | null>(null);
   let stickyTimelinePoint = $state<TimelinePoint | null>(null);
-  const activeTimelinePoint = $derived(
-    stickyTimelinePoint ?? hoveredTimelinePoint,
-  );
+  const activeTimelinePoint = $derived(stickyTimelinePoint ?? hoveredTimelinePoint);
   const timelinePoints = $derived.by(() => {
     const releasePoints: TimelinePoint[] = releases
       .filter((item) => item.published_at)
@@ -142,9 +129,7 @@
       date: point.committed_at,
       tone: staleRelease ? "red" : release?.prerelease ? "amber" : "green",
     }));
-    return [...commitPoints, ...releasePoints].sort(
-      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-    );
+    return [...commitPoints, ...releasePoints].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   });
   const timelineStart = $derived.by(() => {
     const firstPoint = timelinePoints[0];
@@ -229,17 +214,9 @@
       <div class="repo-card__identity">
         <div class="repo-card__name-row">
           {#if showProviderIcon}
-            <ProviderIcon
-              provider={summary.repo.provider}
-              size={16}
-              class="repo-card__provider-icon"
-            />
+            <ProviderIcon provider={summary.repo.provider} size={16} class="repo-card__provider-icon" />
           {/if}
-          <button
-            id={`repo-${stateKey}`}
-            class="repo-card__name"
-            onclick={onviewprs}
-          >
+          <button id={`repo-${stateKey}`} class="repo-card__name" onclick={onviewprs}>
             <span>{summary.owner}</span>
             <span class="repo-card__slash">/</span>
             <span>{summary.name}</span>
@@ -253,11 +230,7 @@
             title={`Open on ${summary.platform_host}`}
             aria-label={`Open ${summary.owner}/${summary.name} on ${summary.platform_host}`}
           >
-            <ExternalLinkIcon
-              size="14"
-              strokeWidth="2"
-              aria-hidden="true"
-            />
+            <ExternalLinkIcon size="14" strokeWidth="2" aria-hidden="true" />
           </a>
         </div>
         {#if showPlatformHost}
@@ -267,211 +240,186 @@
         {/if}
       </div>
 
-    <div class="repo-card__actions">
-      <Button
-        size="sm"
-        tone="neutral"
-        surface="outline"
-        ariaLabel={`View repository source for ${summary.owner} ${summary.name} on ${summary.platform_host}`}
-        onclick={onviewrepo}
-        label="View repo"
-      >
-        <FolderTreeIcon size="14" strokeWidth="2" aria-hidden="true" />
-      </Button>
-      {#if summary.repo.capabilities.issue_mutation}
-        {@const createIssueGate = operationGate(summary.operations?.create_issue)}
+      <div class="repo-card__actions">
         <Button
           size="sm"
           tone="neutral"
           surface="outline"
-          disabled={createIssueGate.unavailable}
-          title={createIssueGate.unavailable ? createIssueGate.reason : undefined}
-          onclick={onopencomposer}
+          ariaLabel={`View repository source for ${summary.owner} ${summary.name} on ${summary.platform_host}`}
+          onclick={onviewrepo}
+          label="View repo"
         >
-          New issue
+          <FolderTreeIcon size="14" strokeWidth="2" aria-hidden="true" />
         </Button>
-      {/if}
-    </div>
-  </div>
-
-  <RepoMetricGrid {metrics} compact />
-
-  {#if security}
-    <section class="repo-card__security" aria-label="Security alerts">
-      <button
-        type="button"
-        class={[
-          "repo-card__security-button",
-          `repo-card__security-button--${securityTone}`,
-        ]}
-        title={securityTooltip}
-        onclick={() => onopensecurity?.()}
-      >
-        <span class="repo-card__security-main">
-          {#if securityAvailable && security.open_count === 0}
-            <ShieldCheckIcon size="14" aria-hidden="true" />
-          {:else}
-            <ShieldAlertIcon size="14" aria-hidden="true" />
-          {/if}
-          <span class="repo-card__security-summary">{securityText}</span>
-        </span>
-        <span class="repo-card__security-badges">
-          {#if securityAvailable && security.distinct_cve_count > 0}
-            <Chip size="xs" tone="danger" uppercase={false}>
-              {security.distinct_cve_count} {security.distinct_cve_count === 1 ? "CVE" : "CVEs"}
-            </Chip>
-          {/if}
-          {#if securityAvailable && security.fix_available_count > 0}
-            <Chip size="xs" tone="success" uppercase={false}>
-              Fix available
-            </Chip>
-          {/if}
-          {#if security.stale}
-            <Chip size="xs" tone="warning" uppercase={false}>
-              Stale
-            </Chip>
-          {/if}
-          {#if security.partial}
-            <Chip size="xs" tone="warning" uppercase={false}>
-              Partial
-            </Chip>
-          {/if}
-        </span>
-      </button>
-    </section>
-  {/if}
-
-  <section class="repo-card__release" aria-label="Latest release">
-    <div class="repo-card__release-head">
-      <span>Latest release</span>
-      {#if summary.commits_since_release !== undefined}
-        <strong>
-          {summary.commits_since_release} {summary.commits_since_release === 1 ? "commit" : "commits"}
-        </strong>
-      {/if}
-    </div>
-
-    <div class="repo-card__release-meta">
-      <Chip size="sm" class="chip--release" uppercase={false}>
-        {releaseLabel}
-      </Chip>
-      <Chip
-        size="xs"
-        tone={releaseStatusTone}
-        uppercase={false}
-        title={staleReleaseReason(summary)}
-      >
-        {releaseStatus}
-      </Chip>
-      {#if releaseDate}
-        <span title={localDateTimeLabel(releaseDate)}>
-          {formatRelativeTime(releaseDate)}
-        </span>
-      {/if}
-      {#if summary.commits_since_release !== undefined}
-        <span class="repo-card__commits-copy">since release</span>
-      {/if}
-    </div>
-
-    <div class="repo-card__timeline">
-      <div class="repo-card__timeline-track">
-        {#each timelinePoints as point (point.id)}
-          <button
-            type="button"
-            class={[
-              "repo-card__timeline-point",
-              `repo-card__timeline-point--${point.type}`,
-              `repo-card__timeline-point--${point.tone}`,
-              {
-                "repo-card__timeline-point--active": activeTimelinePoint?.id === point.id,
-              },
-            ]}
-            style={`--x: ${timelinePosition(point.date)}%;`}
-            title={`${point.label}: ${point.detail}`}
-            aria-label={`${point.type === "release" ? "Release" : "Commit"} ${point.label}`}
-            onmouseenter={() => hoveredTimelinePoint = point}
-            onmouseleave={() => hoveredTimelinePoint = null}
-            onclick={(event) => pinTimelinePoint(event, point)}
-          ></button>
-        {/each}
-        {#if activeTimelinePoint}
-          <div
-            class={[
-              "repo-card__timeline-popover",
-              {
-                "repo-card__timeline-popover--sticky":
-                  stickyTimelinePoint?.id === activeTimelinePoint.id,
-              },
-            ]}
-            style={`--x: ${timelinePosition(activeTimelinePoint.date)}%;`}
+        {#if summary.repo.capabilities.issue_mutation}
+          {@const createIssueGate = operationGate(summary.operations?.create_issue)}
+          <Button
+            size="sm"
+            tone="neutral"
+            surface="outline"
+            disabled={createIssueGate.unavailable}
+            title={createIssueGate.unavailable ? createIssueGate.reason : undefined}
+            onclick={onopencomposer}
           >
-            <strong>{activeTimelinePoint.label}</strong>
-            <span>{activeTimelinePoint.detail}</span>
-            <time datetime={activeTimelinePoint.date}>
-              {localDateTimeLabel(activeTimelinePoint.date)}
-            </time>
-          </div>
+            New issue
+          </Button>
         {/if}
       </div>
-      <div class="repo-card__timeline-labels">
-        <span>{oldestRelease?.tag_name ?? "Release"}</span>
-        <span>Now</span>
-      </div>
     </div>
-  </section>
 
-  <section class="repo-card__issues" aria-label="Recent open issues">
-    <h2>Recent open issues</h2>
-    {#if summary.recent_issues.length > 0}
-      <div class="repo-card__issue-list">
-        {#each summary.recent_issues as issue (issue.number)}
-          <button
-            class="repo-card__issue-row"
-            onclick={() => onopenissue(issue.number)}
-          >
-            <span class="repo-card__issue-main">
-              <strong>#{issue.number}</strong>
-              <span>{issue.title}</span>
-            </span>
-            <span class="repo-card__issue-meta">
-              <span title={issue.author}><Avatar name={issue.author} src={avatarURL(issue.author)} size={18} decorative /></span>
-              <span>{formatRelativeTime(issue.last_activity_at)}</span>
-            </span>
-          </button>
-        {/each}
+    <RepoMetricGrid {metrics} compact />
+
+    {#if security}
+      <section class="repo-card__security" aria-label="Security alerts">
+        <button
+          type="button"
+          class={["repo-card__security-button", `repo-card__security-button--${securityTone}`]}
+          title={securityTooltip}
+          onclick={() => onopensecurity?.()}
+        >
+          <span class="repo-card__security-main">
+            {#if securityAvailable && security.open_count === 0}
+              <ShieldCheckIcon size="14" aria-hidden="true" />
+            {:else}
+              <ShieldAlertIcon size="14" aria-hidden="true" />
+            {/if}
+            <span class="repo-card__security-summary">{securityText}</span>
+          </span>
+          <span class="repo-card__security-badges">
+            {#if securityAvailable && security.distinct_cve_count > 0}
+              <Chip size="xs" tone="danger" uppercase={false}>
+                {security.distinct_cve_count} {security.distinct_cve_count === 1 ? "CVE" : "CVEs"}
+              </Chip>
+            {/if}
+            {#if securityAvailable && security.fix_available_count > 0}
+              <Chip size="xs" tone="success" uppercase={false}>Fix available</Chip>
+            {/if}
+            {#if security.stale}
+              <Chip size="xs" tone="warning" uppercase={false}>Stale</Chip>
+            {/if}
+            {#if security.partial}
+              <Chip size="xs" tone="warning" uppercase={false}>Partial</Chip>
+            {/if}
+          </span>
+        </button>
+      </section>
+    {/if}
+
+    <section class="repo-card__release" aria-label="Latest release">
+      <div class="repo-card__release-head">
+        <span>Latest release</span>
+        {#if summary.commits_since_release !== undefined}
+          <strong>{summary.commits_since_release} {summary.commits_since_release === 1 ? "commit" : "commits"}</strong>
+        {/if}
       </div>
-    {:else}
-      <p class="repo-card__empty-note">No open issues in cache.</p>
-    {/if}
-  </section>
 
-  <footer class="repo-card__footer">
-    <span
-      class={[
-        "repo-card__status",
-        { "repo-card__status--error": summary.last_sync_error },
-      ]}
-    >
-      {summary.last_sync_error ? "Sync issue" : "Active"}
-    </span>
-    {#if syncTime}
-      <span title={localDateTimeLabel(syncTime)}>
-        Synced {formatRelativeTime(syncTime)}
+      <div class="repo-card__release-meta">
+        <Chip size="sm" class="chip--release" uppercase={false}>
+          {releaseLabel}
+        </Chip>
+        <Chip size="xs" tone={releaseStatusTone} uppercase={false} title={staleReleaseReason(summary)}>
+          {releaseStatus}
+        </Chip>
+        {#if releaseDate}
+          <span title={localDateTimeLabel(releaseDate)}>
+            {formatRelativeTime(releaseDate)}
+          </span>
+        {/if}
+        {#if summary.commits_since_release !== undefined}
+          <span class="repo-card__commits-copy">since release</span>
+        {/if}
+      </div>
+
+      <div class="repo-card__timeline">
+        <div class="repo-card__timeline-track">
+          {#each timelinePoints as point (point.id)}
+            <button
+              type="button"
+              class={[
+                "repo-card__timeline-point",
+                `repo-card__timeline-point--${point.type}`,
+                `repo-card__timeline-point--${point.tone}`,
+                {
+                  "repo-card__timeline-point--active": activeTimelinePoint?.id === point.id,
+                },
+              ]}
+              style={`--x: ${timelinePosition(point.date)}%;`}
+              title={`${point.label}: ${point.detail}`}
+              aria-label={`${point.type === "release" ? "Release" : "Commit"} ${point.label}`}
+              onmouseenter={() => (hoveredTimelinePoint = point)}
+              onmouseleave={() => (hoveredTimelinePoint = null)}
+              onclick={(event) => pinTimelinePoint(event, point)}
+            ></button>
+          {/each}
+          {#if activeTimelinePoint}
+            <div
+              class={[
+                "repo-card__timeline-popover",
+                {
+                  "repo-card__timeline-popover--sticky": stickyTimelinePoint?.id === activeTimelinePoint.id,
+                },
+              ]}
+              style={`--x: ${timelinePosition(activeTimelinePoint.date)}%;`}
+            >
+              <strong>{activeTimelinePoint.label}</strong>
+              <span>{activeTimelinePoint.detail}</span>
+              <time datetime={activeTimelinePoint.date}>
+                {localDateTimeLabel(activeTimelinePoint.date)}
+              </time>
+            </div>
+          {/if}
+        </div>
+        <div class="repo-card__timeline-labels">
+          <span>{oldestRelease?.tag_name ?? "Release"}</span>
+          <span>Now</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="repo-card__issues" aria-label="Recent open issues">
+      <h2>Recent open issues</h2>
+      {#if summary.recent_issues.length > 0}
+        <div class="repo-card__issue-list">
+          {#each summary.recent_issues as issue (issue.number)}
+            <button class="repo-card__issue-row" onclick={() => onopenissue(issue.number)}>
+              <span class="repo-card__issue-main">
+                <strong>#{issue.number}</strong>
+                <span>{issue.title}</span>
+              </span>
+              <span class="repo-card__issue-meta">
+                <span title={issue.author}>
+                  <Avatar name={issue.author} src={avatarURL(issue.author)} size={18} decorative />
+                </span>
+                <span>{formatRelativeTime(issue.last_activity_at)}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <p class="repo-card__empty-note">No open issues in cache.</p>
+      {/if}
+    </section>
+
+    <footer class="repo-card__footer">
+      <span class={["repo-card__status", { "repo-card__status--error": summary.last_sync_error }]}>
+        {summary.last_sync_error ? "Sync issue" : "Active"}
       </span>
-    {:else}
-      <span>Not synced yet</span>
-    {/if}
-    {#if roborevConfigured}
-      <span
-        class="repo-card__roborev"
-        role="img"
-        aria-label="Roborev hooks installed"
-        title="Roborev hooks installed"
-      >
-        <RoborevIcon />
-      </span>
-    {/if}
-  </footer>
+      {#if syncTime}
+        <span title={localDateTimeLabel(syncTime)}>Synced {formatRelativeTime(syncTime)}</span>
+      {:else}
+        <span>Not synced yet</span>
+      {/if}
+      {#if roborevConfigured}
+        <span
+          class="repo-card__roborev"
+          role="img"
+          aria-label="Roborev hooks installed"
+          title="Roborev hooks installed"
+        >
+          <RoborevIcon />
+        </span>
+      {/if}
+    </footer>
   </Card>
 </article>
 

@@ -46,9 +46,7 @@
   const filteredLabels = $derived.by(() => {
     const needle = foldText(query.trim());
     if (needle === "") return catalogLabels;
-    return catalogLabels.filter((label) =>
-      foldText(`${label.name} ${label.description ?? ""}`).includes(needle),
-    );
+    return catalogLabels.filter((label) => foldText(`${label.name} ${label.description ?? ""}`).includes(needle));
   });
 
   function labelStyle(label: Label): string {
@@ -86,12 +84,7 @@
       >
         <EraserIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        class="label-picker__icon-button"
-        aria-label="Close label picker"
-        onclick={onclose}
-      >
+      <button type="button" class="label-picker__icon-button" aria-label="Close label picker" onclick={onclose}>
         <XIcon size="15" strokeWidth="2.2" aria-hidden="true" />
       </button>
     </div>
@@ -118,11 +111,26 @@
   {#if error}
     <div class="label-picker__error" role="alert">
       {error}
-      {#if onretry}<Button size="sm" onclick={() => { pickerEl?.focus(); onretry(); }}>Retry</Button>{/if}
+      {#if onretry}
+        <Button
+          size="sm"
+          onclick={() => {
+            pickerEl?.focus();
+            onretry();
+          }}
+        >
+          Retry
+        </Button>
+      {/if}
     </div>
   {/if}
 
-  <div class="label-picker__list" role="menu" aria-label="Repository labels" {@attach overlayScrollbars({ axis: "both", host: pickerEl })}>
+  <div
+    class="label-picker__list"
+    role="menu"
+    aria-label="Repository labels"
+    {@attach overlayScrollbars({ axis: "both", host: pickerEl })}
+  >
     {#each filteredLabels as label (label.name)}
       {@const selected = selectedNames.has(label.name)}
       <button
@@ -212,7 +220,10 @@
     color: var(--text-secondary);
     cursor: pointer;
     padding: 0;
-    transition: background 0.1s, color 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s,
+      border-color 0.1s;
   }
 
   .label-picker__icon-button:hover:not(:disabled),
@@ -264,7 +275,9 @@
     min-height: 36px;
     padding: 4px 8px 4px 12px;
     text-align: left;
-    transition: background 0.08s, color 0.08s;
+    transition:
+      background 0.08s,
+      color 0.08s;
   }
 
   .label-picker__row:hover:not(:disabled),
@@ -334,5 +347,4 @@
     text-align: center;
     font-size: var(--font-size-sm);
   }
-
 </style>

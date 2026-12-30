@@ -26,7 +26,20 @@
     onnewcycle: () => void;
   }
 
-  let { open, workflow, environments, initialRef, operation, state: presentation, trigger = null, reloading = false, onsubmit, onclose, onreload, onnewcycle }: Props = $props();
+  let {
+    open,
+    workflow,
+    environments,
+    initialRef,
+    operation,
+    state: presentation,
+    trigger = null,
+    reloading = false,
+    onsubmit,
+    onclose,
+    onreload,
+    onnewcycle,
+  }: Props = $props();
 
   async function close(): Promise<void> {
     onclose();
@@ -35,13 +48,38 @@
   }
 </script>
 
-<Modal {open} title="Run workflow" width={520} frameId="workflow-dispatch" onClose={() => { void close(); }}>
+<Modal
+  {open}
+  title="Run workflow"
+  width={520}
+  frameId="workflow-dispatch"
+  onClose={() => {
+    void close();
+  }}
+>
   <!-- An idle form owns its Reload beside Run workflow; a conflict replaces the form, so its Reload is the footer's. -->
-  <WorkflowDispatchForm {workflow} {environments} {initialRef} {operation} state={presentation} {reloading} onreload={presentation.kind === "idle" ? onreload : undefined} {onsubmit} />
+  <WorkflowDispatchForm
+    {workflow}
+    {environments}
+    {initialRef}
+    {operation}
+    state={presentation}
+    {reloading}
+    onreload={presentation.kind === "idle" ? onreload : undefined}
+    {onsubmit}
+  />
   {#snippet footer()}
-    <DialogButton onclick={() => { void close(); }}>{presentation.kind === "idle" ? "Cancel" : "Close"}</DialogButton>
+    <DialogButton
+      onclick={() => {
+        void close();
+      }}
+    >
+      {presentation.kind === "idle" ? "Cancel" : "Close"}
+    </DialogButton>
     {#if presentation.kind === "conflict"}
-      <DialogButton tone="primary" disabled={reloading} onclick={onreload}>{reloading ? "Reloading workflows…" : "Reload workflows"}</DialogButton>
+      <DialogButton tone="primary" disabled={reloading} onclick={onreload}>
+        {reloading ? "Reloading workflows…" : "Reload workflows"}
+      </DialogButton>
     {/if}
     {#if presentation.kind === "succeeded" || presentation.kind === "failed"}
       <DialogButton tone="primary" onclick={onnewcycle}>Run again</DialogButton>

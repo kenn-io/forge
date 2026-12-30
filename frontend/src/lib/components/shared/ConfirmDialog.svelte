@@ -64,14 +64,8 @@
   </div>
 
   {#snippet footer()}
-    <DialogButton bind:this={cancelButton} disabled={busy} onclick={onCancel}>
-      Cancel
-    </DialogButton>
-    <DialogButton
-      tone={tone}
-      disabled={busy || confirmDisabled}
-      onclick={onConfirm}
-    >
+    <DialogButton bind:this={cancelButton} disabled={busy} onclick={onCancel}>Cancel</DialogButton>
+    <DialogButton {tone} disabled={busy || confirmDisabled} onclick={onConfirm}>
       {busy && pendingLabel ? pendingLabel : confirmLabel}
     </DialogButton>
   {/snippet}

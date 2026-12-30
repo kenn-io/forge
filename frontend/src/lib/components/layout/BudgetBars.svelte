@@ -13,12 +13,7 @@
   function resourceAtReserve(resource: "rest" | "graphql"): boolean {
     return Object.values(providerPools).some((pool) => {
       const status = pool[resource];
-      return (
-        status.known &&
-        status.limit > 0 &&
-        status.remaining >= 0 &&
-        status.remaining <= pool.reserve_buffer
-      );
+      return status.known && status.limit > 0 && status.remaining >= 0 && status.remaining <= pool.reserve_buffer;
     });
   }
 
@@ -57,12 +52,10 @@
   aria-expanded={expanded}
   aria-label="Show provider quota details"
 >
-
   <span class="budget-bar-group">
-    <span
-      class="budget-label"
-      style:color={rr >= 0 ? barColor(rr, restAtReserve) : "var(--text-muted)"}
-    >{rr >= 0 ? "REST" : "--"}</span>
+    <span class="budget-label" style:color={rr >= 0 ? barColor(rr, restAtReserve) : "var(--text-muted)"}>
+      {rr >= 0 ? "REST" : "--"}
+    </span>
     <span class="budget-track">
       {#if rr >= 0}
         <span
@@ -75,10 +68,9 @@
   </span>
 
   <span class="budget-bar-group">
-    <span
-      class="budget-label"
-      style:color={gr >= 0 ? barColor(gr, gqlAtReserve) : "var(--text-muted)"}
-    >{gr >= 0 ? "GQL" : "--"}</span>
+    <span class="budget-label" style:color={gr >= 0 ? barColor(gr, gqlAtReserve) : "var(--text-muted)"}>
+      {gr >= 0 ? "GQL" : "--"}
+    </span>
     <span class="budget-track">
       {#if gr >= 0}
         <span

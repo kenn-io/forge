@@ -19,10 +19,7 @@
   import { getCommentNavigation } from "../../stores/router.svelte.js";
   import { slide } from "svelte/transition";
   import type { IssueEvent, PREvent } from "../../api/types.js";
-  import type {
-    DetailActivityViewMode,
-    DetailTimelineOrder,
-  } from "../../stores/detail-activity-view.svelte.js";
+  import type { DetailActivityViewMode, DetailTimelineOrder } from "../../stores/detail-activity-view.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
   import {
     followPRDraft,
@@ -68,21 +65,14 @@
   import { addToChat, hasChatComposer } from "../../stores/chat-composer.svelte.js";
   import { untrustedSourceText } from "../../utils/ci-fix-prompt.js";
   import { createProgressiveMountController } from "../../utils/progressive-mount.js";
-  import {
-    buildItemReferenceLink,
-    type ItemReferenceDataAttributes,
-  } from "../../utils/item-reference.js";
+  import { buildItemReferenceLink, type ItemReferenceDataAttributes } from "../../utils/item-reference.js";
   import { commitAttribution } from "./commit-attribution.js";
   import { commentReactions, type CommentReactionContent } from "./comment-reactions.js";
   import CommentEditor from "./CommentEditor.svelte";
   import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import DiffReviewThreadSnippet from "../diff/DiffReviewThreadSnippet.svelte";
   import ReviewSuggestionBlock from "./ReviewSuggestionBlock.svelte";
-  import {
-    reviewThreadContext,
-    reviewThreadLineLabel,
-    type ReviewThread,
-  } from "../diff/review-thread-context.js";
+  import { reviewThreadContext, reviewThreadLineLabel, type ReviewThread } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
   import {
     compareEventsAscending,
@@ -117,12 +107,8 @@
     timelineOrder?: DetailTimelineOrder;
     initialEntryLimit?: number;
     itemIdentity?: string;
-    onEditComment?:
-      | ((event: PREvent | IssueEvent, body: string, callbacks: MutationCallbacks) => void)
-      | undefined;
-    onDeleteComment?:
-      | ((event: PREvent | IssueEvent, callbacks: DeleteCommentCallbacks) => void)
-      | undefined;
+    onEditComment?: ((event: PREvent | IssueEvent, body: string, callbacks: MutationCallbacks) => void) | undefined;
+    onDeleteComment?: ((event: PREvent | IssueEvent, callbacks: DeleteCommentCallbacks) => void) | undefined;
     onReactToComment?:
       | ((event: PREvent | IssueEvent, content: CommentReactionContent, callbacks: MutationCallbacks) => void)
       | undefined;
@@ -181,9 +167,7 @@
   const stores = getStores() as StoreInstances | undefined;
   const runtime = getAppRuntime();
   const detailStore = stores?.detail;
-  const collapseSingleLineBreaks = $derived(
-    stores?.settings?.getDetailSettings().collapse_single_line_breaks ?? false,
-  );
+  const collapseSingleLineBreaks = $derived(stores?.settings?.getDetailSettings().collapse_single_line_breaks ?? false);
   const markdownOptions = $derived({ collapseSingleLineBreaks });
   const renderCommitMessagesAsMarkdown = $derived(
     stores?.settings?.getDetailSettings().render_commit_messages_as_markdown ?? false,
@@ -192,9 +176,7 @@
   const diffReviewDraft = stores?.diffReviewDraft;
   // A diff of selected commits has their lines but names the head of the whole
   // pull request, so its line numbers cannot place a comment.
-  const diffScopeKind = $derived(
-    diffStore && "getScope" in diffStore ? diffStore.getScope().kind : "head",
-  );
+  const diffScopeKind = $derived(diffStore && "getScope" in diffStore ? diffStore.getScope().kind : "head");
   const diff = $derived(diffScopeKind === "head" ? (diffStore?.getDiff() ?? null) : null);
   // The cached diff can predate the current PR head (the store skips
   // reloads for the same route). A preview built from that diff would
@@ -305,11 +287,7 @@
   };
 
   function lifecyclePreferenceScore(event: PREvent | IssueEvent): number {
-    return (
-      (event.Author ? 4 : 0) +
-      (event.PlatformID != null ? 2 : 0) +
-      (event.PlatformExternalID ? 1 : 0)
-    );
+    return (event.Author ? 4 : 0) + (event.PlatformID != null ? 2 : 0) + (event.PlatformExternalID ? 1 : 0);
   }
 
   function preferredLifecycleEvent(
@@ -330,10 +308,7 @@
     return candidate.ID > current.ID ? candidate : current;
   }
 
-  function isCoalescedMergedCloseEvent(
-    event: PREvent | IssueEvent,
-    mergedEvent: PREvent | IssueEvent,
-  ): boolean {
+  function isCoalescedMergedCloseEvent(event: PREvent | IssueEvent, mergedEvent: PREvent | IssueEvent): boolean {
     const eventTime = eventSortValue(event);
     const mergedTime = eventSortValue(mergedEvent);
     if (eventTime === 0 || mergedTime === 0) {
@@ -357,12 +332,14 @@
     coalescedCloseEvent: PREvent | IssueEvent | null,
   ): PREvent | IssueEvent {
     if (mergedEvent.Author || !coalescedCloseEvent?.Author) return mergedEvent;
-    return { ...mergedEvent, Author: coalescedCloseEvent.Author, ...("AuthorDisplayName" in coalescedCloseEvent && { AuthorDisplayName: coalescedCloseEvent.AuthorDisplayName }) };
+    return {
+      ...mergedEvent,
+      Author: coalescedCloseEvent.Author,
+      ...("AuthorDisplayName" in coalescedCloseEvent && { AuthorDisplayName: coalescedCloseEvent.AuthorDisplayName }),
+    };
   }
 
-  function collapseLifecycleTransitions(
-    sourceEvents: Array<PREvent | IssueEvent>,
-  ): Array<PREvent | IssueEvent> {
+  function collapseLifecycleTransitions(sourceEvents: Array<PREvent | IssueEvent>): Array<PREvent | IssueEvent> {
     const mergedEvent = sourceEvents
       .filter((event) => event.EventType === "merged")
       .reduce<PREvent | IssueEvent | null>(preferredLifecycleEvent, null);
@@ -430,11 +407,7 @@
     return metadataNumber(metadata, "commit_order_key") ?? metadataNumber(metadata, "commit_order") ?? event.ID;
   }
 
-  function addUniquePrefix(
-    prefixes: CommitSHAIndex["prefixes"],
-    prefix: string,
-    event: PREvent | IssueEvent,
-  ): void {
+  function addUniquePrefix(prefixes: CommitSHAIndex["prefixes"], prefix: string, event: PREvent | IssueEvent): void {
     const existing = prefixes.get(prefix);
     if (existing === undefined) {
       prefixes.set(prefix, event);
@@ -453,11 +426,7 @@
       const sha = commitSHA(event);
       if (!sha) continue;
       index.exact.set(sha, event);
-      for (
-        let length = minSHAPrefixLength;
-        length <= sha.length && length <= maxSHALength;
-        length += 1
-      ) {
+      for (let length = minSHAPrefixLength; length <= sha.length && length <= maxSHALength; length += 1) {
         addUniquePrefix(index.prefixes, sha.slice(0, length), event);
       }
     }
@@ -536,9 +505,7 @@
       });
     }
 
-    return boundaries.sort((a, b) =>
-      a.orderCommitID - b.orderCommitID || a.pushedAt - b.pushedAt,
-    );
+    return boundaries.sort((a, b) => a.orderCommitID - b.orderCommitID || a.pushedAt - b.pushedAt);
   }
 
   function buildForcePushGenerations(boundaries: ForcePushBoundary[]): ForcePushGeneration[] {
@@ -548,7 +515,7 @@
       generations.push({
         ...boundary,
         effectiveStartAfterCommitID: boundary.usesAfterAnchor
-          ? previous?.afterCommitID ?? previous?.orderCommitID ?? 0
+          ? (previous?.afterCommitID ?? previous?.orderCommitID ?? 0)
           : boundary.startAfterCommitID,
       });
     }
@@ -603,18 +570,16 @@
       ) {
         commitIndex += 1;
       }
-      while (
-        commitIndex < commitEvents.length &&
-        commitOrderAt(commitIndex) <= generation.effectiveEndAtCommitID
-      ) {
+      while (commitIndex < commitEvents.length && commitOrderAt(commitIndex) <= generation.effectiveEndAtCommitID) {
         const event = commitEvents[commitIndex];
         if (!event) break;
         const lowerBounded = Math.max(eventSortValue(event), generation.pushedAt);
         const nextPushedAt = nextGeneration?.pushedAt;
         displaySortKeys[event.ID] = {
-          time: nextPushedAt !== undefined && nextPushedAt >= generation.pushedAt
-            ? Math.min(lowerBounded, nextPushedAt)
-            : lowerBounded,
+          time:
+            nextPushedAt !== undefined && nextPushedAt >= generation.pushedAt
+              ? Math.min(lowerBounded, nextPushedAt)
+              : lowerBounded,
           bucketID: generation.eventID,
           generationOrder: 2,
           id: event.ID,
@@ -675,10 +640,7 @@
     return event.EventType === "commit" && parseMetadata(event).obsolete === true;
   }
 
-  function collapseObsoleteCommitEntries(
-    entries: TimelineEntry[],
-    keyPrefix: string,
-  ): TimelineEntry[] {
+  function collapseObsoleteCommitEntries(entries: TimelineEntry[], keyPrefix: string): TimelineEntry[] {
     const collapsed: TimelineEntry[] = [];
     let run: Array<PREvent | IssueEvent> = [];
     const flushRun = (): void => {
@@ -741,13 +703,23 @@
   }
 
   const commentNavigation = $derived(getCommentNavigation({ provider, platformHost, repoPath, number, itemType }));
-  const targetComment = $derived(orderingEvents.find((event) => {
-    const prefix = event.EventType === "issue_comment" ? "issuecomment-"
-      : event.EventType === "review_comment" ? "discussion_r"
-      : event.EventType === "review" ? "pullrequestreview-" : null;
-    return prefix !== null && event.PlatformID != null &&
-      `${prefix}${event.PlatformID}` === commentNavigation?.commentAnchor;
-  }));
+  const targetComment = $derived(
+    orderingEvents.find((event) => {
+      const prefix =
+        event.EventType === "issue_comment"
+          ? "issuecomment-"
+          : event.EventType === "review_comment"
+            ? "discussion_r"
+            : event.EventType === "review"
+              ? "pullrequestreview-"
+              : null;
+      return (
+        prefix !== null &&
+        event.PlatformID != null &&
+        `${prefix}${event.PlatformID}` === commentNavigation?.commentAnchor
+      );
+    }),
+  );
   // Reveal filtered targets in their original position in the discussion.
   const displayEvents = $derived.by(() => {
     if (!targetComment || events.some((event) => event.ID === targetComment.ID)) {
@@ -759,15 +731,15 @@
   const displayOrderingEvents = $derived(collapseLifecycleTransitions(orderingEvents));
   const timelineEntries = $derived(buildTimelineEntries(displayEvents, displayOrderingEvents));
   const compactTimelineEntries = $derived(buildCompactTimelineEntries(displayEvents, displayOrderingEvents));
-  const renderedTimelineEntries = $derived(
-    activityViewMode === "compact" ? compactTimelineEntries : timelineEntries,
-  );
+  const renderedTimelineEntries = $derived(activityViewMode === "compact" ? compactTimelineEntries : timelineEntries);
   const progressiveMount = createProgressiveMountController({ batchSize: 25 });
   let mountedEntryCount = $state(0);
   let fullTimelineRequested = $state(false);
-  const targetEntryIndex = $derived(renderedTimelineEntries.findIndex((entry) =>
-    entry.event.ID === targetComment?.ID || entry.replies.some((reply) => reply.ID === targetComment?.ID),
-  ));
+  const targetEntryIndex = $derived(
+    renderedTimelineEntries.findIndex(
+      (entry) => entry.event.ID === targetComment?.ID || entry.replies.some((reply) => reply.ID === targetComment?.ID),
+    ),
+  );
   const visibleEntryCount = $derived(Math.max(mountedEntryCount, targetEntryIndex + 1));
   const mountedTimelineEntries = $derived(renderedTimelineEntries.slice(0, visibleEntryCount));
   const unmountedEntryCount = $derived(renderedTimelineEntries.length - visibleEntryCount);
@@ -802,36 +774,43 @@
     const entry = renderedTimelineEntries[targetEntryIndex];
     const element = timelineElement;
     const missing = missingCommentElement;
-    if (!visible || !navigation || (!element && !missing) ||
-        (navigation === completedCommentNavigation && target?.ID === completedCommentID)) return;
-    const execution = untrack(() => runtime.runCommand(
-      Effect.sync(() => {
-        if (!target || !entry) return;
-        // Reveal once for this navigation; subsequent toggles and refreshes
-        // keep the user's normal expansion state.
-        expandedCompactRows = [...new Set([...expandedCompactRows, entry.key])];
-        expandedProviderHiddenComments = [...new Set([
-          ...expandedProviderHiddenComments, target.ID, entry.event.ID,
-        ])];
-        if (entry.replies.some((reply) => reply.ID === target.ID)) {
-          collapsedThreads = collapsedThreads.filter((id) => id !== entryThreadID(entry));
-        }
-      }).pipe(
-        Effect.andThen(Effect.promise(() => tick())),
-        Effect.andThen(nextAnimationFrame),
-        Effect.andThen(Effect.sync(() => {
-          const comment = target
-            ? element?.querySelector<HTMLElement>(`[data-comment-id="${target.ID}"]`)
-            : missing;
-          if (!comment) return;
-          comment.focus({ preventScroll: true });
-          comment.scrollIntoView({ block: "start" });
-          completedCommentNavigation = navigation;
-          completedCommentID = target?.ID;
-        })),
+    if (
+      !visible ||
+      !navigation ||
+      (!element && !missing) ||
+      (navigation === completedCommentNavigation && target?.ID === completedCommentID)
+    )
+      return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.sync(() => {
+          if (!target || !entry) return;
+          // Reveal once for this navigation; subsequent toggles and refreshes
+          // keep the user's normal expansion state.
+          expandedCompactRows = [...new Set([...expandedCompactRows, entry.key])];
+          expandedProviderHiddenComments = [...new Set([...expandedProviderHiddenComments, target.ID, entry.event.ID])];
+          if (entry.replies.some((reply) => reply.ID === target.ID)) {
+            collapsedThreads = collapsedThreads.filter((id) => id !== entryThreadID(entry));
+          }
+        }).pipe(
+          Effect.andThen(Effect.promise(() => tick())),
+          Effect.andThen(nextAnimationFrame),
+          Effect.andThen(
+            Effect.sync(() => {
+              const comment = target
+                ? element?.querySelector<HTMLElement>(`[data-comment-id="${target.ID}"]`)
+                : missing;
+              if (!comment) return;
+              comment.focus({ preventScroll: true });
+              comment.scrollIntoView({ block: "start" });
+              completedCommentNavigation = navigation;
+              completedCommentID = target?.ID;
+            }),
+          ),
+        ),
+        { operation: "navigate to comment", safeContext: {}, onFailure: () => {} },
       ),
-      { operation: "navigate to comment", safeContext: {}, onFailure: () => {} },
-    ));
+    );
     return () => execution.interrupt();
   });
 
@@ -969,10 +948,7 @@
     return codeFallback;
   }
 
-  function compactEventContext(
-    event: PREvent | IssueEvent,
-    reviewThread: TimelineReviewThread | undefined,
-  ): string {
+  function compactEventContext(event: PREvent | IssueEvent, reviewThread: TimelineReviewThread | undefined): string {
     if (reviewThread) return reviewThreadLineLabel(reviewThread.thread);
     if (event.EventType === "commit") return shortCommit(event.Summary);
     if (event.EventType === "force_push") return event.Summary;
@@ -1006,20 +982,19 @@
     }
   }
 
-  function compactEventSummary(
-    event: PREvent | IssueEvent,
-    reviewThread: TimelineReviewThread | undefined,
-  ): string {
+  function compactEventSummary(event: PREvent | IssueEvent, reviewThread: TimelineReviewThread | undefined): string {
     const hiddenState = providerHiddenState(event);
     if (hiddenState) return providerHiddenLabel(hiddenState);
     if (event.EventType === "review") {
       return compactReviewSummary(event);
     }
     if (event.EventType === "review_comment") {
-      return compactMarkdownPreview(event.Body)
-        || (reviewThread ? compactMarkdownPreview(reviewThread.thread.body) : "")
-        || event.Summary
-        || "Left a review comment";
+      return (
+        compactMarkdownPreview(event.Body) ||
+        (reviewThread ? compactMarkdownPreview(reviewThread.thread.body) : "") ||
+        event.Summary ||
+        "Left a review comment"
+      );
     }
     if (event.EventType === "issue_comment") {
       return compactMarkdownPreview(event.Body) || event.Summary || "Commented";
@@ -1053,13 +1028,14 @@
   }
 
   function eventAuthor(event: PREvent | IssueEvent): string {
-    return authorName(event, provider ? { provider, platform_host: resolvedPlatformHost(provider, platformHost) } : undefined);
+    return authorName(
+      event,
+      provider ? { provider, platform_host: resolvedPlatformHost(provider, platformHost) } : undefined,
+    );
   }
 
   function eventAttribution(event: PREvent | IssueEvent): string {
-    const author = event.EventType === "commit"
-      ? metadataString(parseMetadata(event), "commit_author")
-      : null;
+    const author = event.EventType === "commit" ? metadataString(parseMetadata(event), "commit_author") : null;
     const committer = eventAuthor(event);
     if (!author || author === committer || author === event.Author) return committer;
     return committer ? `${author} committed by ${committer}` : author;
@@ -1078,7 +1054,10 @@
     const owner = metadataString(metadata, "source_owner");
     const name = metadataString(metadata, "source_repo");
     const number = metadataNumber(metadata, "source_number");
-    const prefix = canonicalProvider(provider ?? "") === "gitlab" && metadataString(metadata, "source_type") === "PullRequest" ? "!" : "#";
+    const prefix =
+      canonicalProvider(provider ?? "") === "gitlab" && metadataString(metadata, "source_type") === "PullRequest"
+        ? "!"
+        : "#";
     const reference = owner && name && number !== null ? `${owner}/${name}${prefix}${number}` : null;
 
     if (title && reference) return `${title} ${reference}`;
@@ -1097,9 +1076,7 @@
 
   function providerHiddenLabel(state: ProviderHiddenState): string {
     if (!state.reason) return "Hidden on GitHub";
-    const reason = state.reason === "OFF_TOPIC"
-      ? "off-topic"
-      : state.reason.toLowerCase().replaceAll("_", " ");
+    const reason = state.reason === "OFF_TOPIC" ? "off-topic" : state.reason.toLowerCase().replaceAll("_", " ");
     return `Hidden on GitHub: ${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
   }
 
@@ -1109,21 +1086,12 @@
     dataAttributes?: ItemReferenceDataAttributes | undefined;
   };
 
-  function crossReferenceLink(
-    metadata: Record<string, unknown>,
-    sourceUrl: string | null,
-  ): CrossReferenceLink | null {
+  function crossReferenceLink(metadata: Record<string, unknown>, sourceUrl: string | null): CrossReferenceLink | null {
     const sourceType = metadataString(metadata, "source_type");
     const owner = metadataString(metadata, "source_owner");
     const name = metadataString(metadata, "source_repo");
     const number = metadataNumber(metadata, "source_number");
-    if (
-      provider &&
-      owner &&
-      name &&
-      number !== null &&
-      (sourceType === "PullRequest" || sourceType === "Issue")
-    ) {
+    if (provider && owner && name && number !== null && (sourceType === "PullRequest" || sourceType === "Issue")) {
       const repoPath = `${owner}/${name}`;
       const link = buildItemReferenceLink({
         provider,
@@ -1167,8 +1135,13 @@
     progressiveMount.cancel();
   });
   function draftKeyFor(field: string): string | undefined {
-    if (itemType !== "pull" || !provider || !repoOwner || !repoName || !repoPath || number === undefined) return undefined;
-    return prDraftKey({ provider, platformHost, repositoryKey, owner: repoOwner, name: repoName, repoPath }, number, field);
+    if (itemType !== "pull" || !provider || !repoOwner || !repoName || !repoPath || number === undefined)
+      return undefined;
+    return prDraftKey(
+      { provider, platformHost, repositoryKey, owner: repoOwner, name: repoName, repoPath },
+      number,
+      field,
+    );
   }
 
   function editDraftKey(event: PREvent | IssueEvent): string | undefined {
@@ -1211,9 +1184,7 @@
   let batchedSuggestions = $state<BatchedSuggestion[]>([]);
   let savingSuggestionBatch = $state(false);
   const batchedSuggestionKeys = $derived(batchedSuggestions.map((item) => item.key));
-  const suggestionSubmissionBusy = $derived(
-    applyingSuggestionKey !== null || savingSuggestionBatch,
-  );
+  const suggestionSubmissionBusy = $derived(applyingSuggestionKey !== null || savingSuggestionBatch);
   // Suggestions batched before the PR head moved (or while it is unknown)
   // must not reach batch submit; the server would reject the whole batch.
   // A stale cached diff context also withholds the batch, matching the
@@ -1221,9 +1192,7 @@
   const eligibleBatchedSuggestions = $derived(
     diffContextStale
       ? []
-      : batchedSuggestions.filter(
-          (item) => currentHeadSHA !== "" && item.reviewedHeadSHA === currentHeadSHA,
-        ),
+      : batchedSuggestions.filter((item) => currentHeadSHA !== "" && item.reviewedHeadSHA === currentHeadSHA),
   );
   $effect(() => {
     if (deleteTarget === null) return;
@@ -1452,22 +1421,34 @@
     }
     savingReplyThreadID = targetID;
     replyError = null;
-    void sendPRDraft(replyDraftKey(entry), () => new Promise<void>((resolve, reject) => {
-      detailStore?.replyToDiscussion(repoOwner, repoName, number, targetID, body, {
-        onSuccess: () => {
-          resolve();
-          closeReply();
-        },
-        onSettled: () => {
-          if (savingReplyThreadID === targetID) savingReplyThreadID = null;
-          reject(new Error("thread reply failed"));
-        },
-      });
-    }));
+    void sendPRDraft(
+      replyDraftKey(entry),
+      () =>
+        new Promise<void>((resolve, reject) => {
+          detailStore?.replyToDiscussion(repoOwner, repoName, number, targetID, body, {
+            onSuccess: () => {
+              resolve();
+              closeReply();
+            },
+            onSettled: () => {
+              if (savingReplyThreadID === targetID) savingReplyThreadID = null;
+              reject(new Error("thread reply failed"));
+            },
+          });
+        }),
+    );
   }
 
-  followPRDraft(() => openReplyKey, (text) => (replyDraft = text), closeReply);
-  followPRDraft(() => openEditKey, (text) => (editDraft = text), closeEdit);
+  followPRDraft(
+    () => openReplyKey,
+    (text) => (replyDraft = text),
+    closeReply,
+  );
+  followPRDraft(
+    () => openEditKey,
+    (text) => (editDraft = text),
+    closeEdit,
+  );
 
   // A cached pull request starts read-only, so a kept edit waits until it can be saved.
   let keptEditOpened = false;
@@ -1494,18 +1475,22 @@
 
     savingEditId = event.ID;
     editError = null;
-    void sendPRDraft(editDraftKey(event), () => new Promise<void>((resolve, reject) => {
-      onEditComment(event, nextBody, {
-        onSuccess: () => {
-          resolve();
-          closeEdit();
-        },
-        onSettled: () => {
-          if (savingEditId === event.ID) savingEditId = null;
-          reject(new Error("comment edit failed"));
-        },
-      });
-    }));
+    void sendPRDraft(
+      editDraftKey(event),
+      () =>
+        new Promise<void>((resolve, reject) => {
+          onEditComment(event, nextBody, {
+            onSuccess: () => {
+              resolve();
+              closeEdit();
+            },
+            onSettled: () => {
+              if (savingEditId === event.ID) savingEditId = null;
+              reject(new Error("comment edit failed"));
+            },
+          });
+        }),
+    );
   }
 
   // Names who wrote the comment and where, and fences its text as untrusted
@@ -1557,10 +1542,7 @@
       : undefined,
   );
 
-  function suggestionRequest(
-    thread: ReviewThread,
-    replacement: string,
-  ): ApplySuggestionRequest["suggestions"][number] {
+  function suggestionRequest(thread: ReviewThread, replacement: string): ApplySuggestionRequest["suggestions"][number] {
     return {
       threadID: thread.id,
       replacement,
@@ -1724,7 +1706,7 @@
   {#if canEditComment(event)}
     <IconButton
       size="sm"
-      onclick={() => onEdit ? onEdit() : startEdit(event)}
+      onclick={() => (onEdit ? onEdit() : startEdit(event))}
       ariaLabel="Edit comment"
       disabled={savingEditId !== null || deletingId !== null}
     >
@@ -1856,9 +1838,7 @@
           context={diff ? reviewThreadContext(diff, reviewThread.thread) : null}
           canResolve={reviewThread.thread.can_resolve && canResolveReviewThreads && diffReviewDraft != null}
           onchanged={refreshAfterThreadChange}
-          jumpToDiff={jumpToReviewThread
-            ? () => jumpToReviewThread(reviewThread.thread)
-            : undefined}
+          jumpToDiff={jumpToReviewThread ? () => jumpToReviewThread(reviewThread.thread) : undefined}
         />
       {/if}
       {#if editingId === event.ID && provider && repoOwner && repoName && repoPath}
@@ -1894,11 +1874,7 @@
               <CheckIcon size={14} />
               {isSavingEdit(event) ? "Saving..." : "Save"}
             </button>
-            <button
-              class="edit-action"
-              onclick={() => cancelEdit(event)}
-              disabled={isSavingEdit(event)}
-            >
+            <button class="edit-action" onclick={() => cancelEdit(event)} disabled={isSavingEdit(event)}>
               <XIcon size={14} />
               Cancel
             </button>
@@ -1940,12 +1916,16 @@
                       submissionBusy={suggestionSubmissionBusy}
                       batched={batchedSuggestionKeys.includes(blockKey)}
                       error={suggestionErrors[blockKey] ?? null}
-                      onCommit={onApplySuggestion !== undefined
-                        ? () => commitSuggestion(event, block, reviewThread.thread)
-                        : undefined}
-                      onToggleBatch={onApplySuggestion !== undefined
-                        ? () => toggleSuggestionBatch(event, block, reviewThread.thread)
-                        : undefined}
+                      onCommit={
+                        onApplySuggestion !== undefined
+                          ? () => commitSuggestion(event, block, reviewThread.thread)
+                          : undefined
+                      }
+                      onToggleBatch={
+                        onApplySuggestion !== undefined
+                          ? () => toggleSuggestionBatch(event, block, reviewThread.thread)
+                          : undefined
+                      }
                     />
                   {:else}
                     {@const fallback = "```suggestion\n" + block.replacement + "\n```"}
@@ -1972,9 +1952,7 @@
                 raw={event.Body}
                 repo={markdownRepo}
                 options={markdownOptions}
-                transformHtml={inlineReplyEntry
-                  ? (html) => withInlineReplyButton(html, inlineReplyEntry)
-                  : undefined}
+                transformHtml={inlineReplyEntry ? (html) => withInlineReplyButton(html, inlineReplyEntry) : undefined}
               />
             {/if}
           {:else}
@@ -1983,8 +1961,8 @@
         </div>
       {/if}
     </div>
-	{:else if editingId === event.ID && provider && repoOwner && repoName && repoPath}
-	  <div class={nested ? "event-body-wrap event-body-wrap--nested" : "event-body-wrap"}>
+  {:else if editingId === event.ID && provider && repoOwner && repoName && repoPath}
+    <div class={nested ? "event-body-wrap event-body-wrap--nested" : "event-body-wrap"}>
       <div class="edit-panel">
         <CommentEditor
           {provider}
@@ -2017,18 +1995,14 @@
             <CheckIcon size={14} />
             {isSavingEdit(event) ? "Saving..." : "Save"}
           </button>
-          <button
-            class="edit-action"
-            onclick={() => cancelEdit(event)}
-            disabled={isSavingEdit(event)}
-          >
+          <button class="edit-action" onclick={() => cancelEdit(event)} disabled={isSavingEdit(event)}>
             <XIcon size={14} />
             Cancel
           </button>
         </div>
       </div>
-	  </div>
-	{/if}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet commitAgentIcons(body: string)}
@@ -2040,7 +2014,13 @@
 {/snippet}
 
 {#snippet eventAuthorByline(event: PREvent | IssueEvent, compact = false)}
-  <span class={["event-author", compact && "compact-event-author", isLifecycleTransitionEvent(event.EventType) && event.Author && "event-author--lifecycle"]}>
+  <span
+    class={[
+      "event-author",
+      compact && "compact-event-author",
+      isLifecycleTransitionEvent(event.EventType) && event.Author && "event-author--lifecycle",
+    ]}
+  >
     {#if event.EventType === "commit"}{@render commitAgentIcons(event.Body)}{/if}
     {#if isLifecycleTransitionEvent(event.EventType) && event.Author}
       <span class="event-author-prefix">by</span> {eventAuthor(event)}
@@ -2051,50 +2031,46 @@
 {/snippet}
 
 {#snippet threadReplyPanel(entry: TimelineEntry)}
-	{#if provider && repoOwner && repoName && repoPath}
-	  <div class="thread-reply-panel">
-	    <CommentEditor
-	      {provider}
-	      {platformHost}
-	      owner={repoOwner}
-	      name={repoName}
-	      {repoPath}
-	      {itemType}
-	      itemNumber={number}
-	      value={replyDraft}
-	      placeholder={`Reply to thread... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`}
-	      disabled={isSendingReply(entry)}
-	      oninput={(nextBody) => {
-	        replyDraft = nextBody;
-	        writePRDraft(replyDraftKey(entry), nextBody);
-	      }}
-	      onsubmit={() => {
-	        submitReply(entry);
-	      }}
-	    />
-	    {#if replyError}
-	      <p class="edit-error">{replyError}</p>
-	    {/if}
-	    <div class="edit-actions">
-	      <button
-	        class="edit-action edit-action--primary"
-	        onclick={() => submitReply(entry)}
-	        disabled={isSendingReply(entry) || !canReplyToThread(entry)}
-	      >
-	        <CheckIcon size={14} />
-	        {isSendingReply(entry) ? "Replying..." : "Reply"}
-	      </button>
-	      <button
-	        class="edit-action"
-	        onclick={() => cancelReply(entry)}
-	        disabled={isSendingReply(entry)}
-	      >
-	        <XIcon size={14} />
-	        Cancel
-	      </button>
-	    </div>
-	  </div>
-	{/if}
+  {#if provider && repoOwner && repoName && repoPath}
+    <div class="thread-reply-panel">
+      <CommentEditor
+        {provider}
+        {platformHost}
+        owner={repoOwner}
+        name={repoName}
+        {repoPath}
+        {itemType}
+        itemNumber={number}
+        value={replyDraft}
+        placeholder={`Reply to thread... (${kbdGlyph({ key: "Enter", ctrlOrMeta: true })} to submit)`}
+        disabled={isSendingReply(entry)}
+        oninput={(nextBody) => {
+          replyDraft = nextBody;
+          writePRDraft(replyDraftKey(entry), nextBody);
+        }}
+        onsubmit={() => {
+          submitReply(entry);
+        }}
+      />
+      {#if replyError}
+        <p class="edit-error">{replyError}</p>
+      {/if}
+      <div class="edit-actions">
+        <button
+          class="edit-action edit-action--primary"
+          onclick={() => submitReply(entry)}
+          disabled={isSendingReply(entry) || !canReplyToThread(entry)}
+        >
+          <CheckIcon size={14} />
+          {isSendingReply(entry) ? "Replying..." : "Reply"}
+        </button>
+        <button class="edit-action" onclick={() => cancelReply(entry)} disabled={isSendingReply(entry)}>
+          <XIcon size={14} />
+          Cancel
+        </button>
+      </div>
+    </div>
+  {/if}
 {/snippet}
 
 {#if commentNavigation && !targetComment}
@@ -2107,7 +2083,10 @@
   {#if onApplySuggestion !== undefined && eligibleBatchedSuggestions.length > 0}
     <Card level="default" padding="sm" class="suggestion-batch-bar">
       <div class="suggestion-batch-content">
-        <span>{eligibleBatchedSuggestions.length} {eligibleBatchedSuggestions.length === 1 ? "suggestion" : "suggestions"} in batch</span>
+        <span>
+          {eligibleBatchedSuggestions.length}
+          {eligibleBatchedSuggestions.length === 1 ? "suggestion" : "suggestions"} in batch
+        </span>
         <button
           class="thread-toggle thread-reply-action"
           type="button"
@@ -2123,334 +2102,356 @@
   <div class="event-timeline" bind:this={timelineElement}>
     <Timeline ariaLabel="Item activity">
       {#each mountedTimelineEntries as entry (entry.key)}
-      {@const event = entry.event}
-      {@const hiddenState = providerHiddenState(event)}
-      {@const targetID = replyTargetID(entry)}
-      {@const hasReplyOnlyAction = entry.replies.length === 0 && canReplyToThread(entry)}
-      {#if entry.obsoleteCommits}
-        {@const obsoleteExpanded = isObsoleteGroupExpanded(entry)}
-        <TimelineItem tone="muted" class="event--compact">
-          <Card level="default" padding="sm" class="event-card--compact event-card--obsolete-group">
-            <button
-              class="obsolete-group-row compact-event-toggle"
-              type="button"
-              onclick={() => toggleObsoleteGroup(entry)}
-              aria-expanded={obsoleteExpanded}
-              title={obsoleteExpanded ? "Collapse obsolete commits" : "Expand obsolete commits"}
-            >
-              <span class="compact-event-expander" aria-hidden="true">
-                {#if obsoleteExpanded}
-                  <ChevronDownIcon size={14} />
-                {:else}
-                  <ChevronRightIcon size={14} />
-                {/if}
-              </span>
-              <span class="event-type obsolete-group-type">Obsolete</span>
-              <span class="compact-event-summary">{obsoleteGroupSummary(entry.obsoleteCommits)}</span>
-              <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
-            </button>
-            {#if obsoleteExpanded}
-              <div class="obsolete-commit-list">
-                {#each entry.obsoleteCommits as commit (commit.ID)}
-                  <div class="obsolete-commit-row">
-                    {#if eventAttribution(commit)}
-                      <span class="event-author">{@render commitAgentIcons(commit.Body)} {eventAttribution(commit)}</span>
-                    {/if}
-                    <span class="commit-sha">{shortCommit(commit.Summary)}</span>
-                    <span class="commit-title">{commitTitle(commit.Body)}</span>
-                    <span class="event-time">{formatRelativeTime(commit.CreatedAt)}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-          </Card>
-        </TimelineItem>
-      {:else}
-      <TimelineItem
-        tone={eventTimelineTone(event.EventType)}
-        class={activityViewMode === "compact" || isCompactEvent(event.EventType) ? "event--compact" : ""}
-      >
-        <!-- data-comment marks the entries j and k stop on; commits and other system lines have none. -->
-        <div data-comment-id={event.ID} data-comment={isCompactEvent(event.EventType) ? undefined : ""} tabindex="-1" class:comment-target={event.ID === targetComment?.ID}>
-        {#if activityViewMode === "compact"}
-          {@const compactContext = compactEventContext(event, entry.reviewThread)}
-          {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
-          {@const compactMetadata = isReferenceEvent(event.EventType) ? parseMetadata(event) : null}
-          {@const compactSourceUrl = compactMetadata ? metadataString(compactMetadata, "source_url") : null}
-          {@const compactSourceLink = compactMetadata ? crossReferenceLink(compactMetadata, compactSourceUrl) : null}
-          {@const canExpandCompact = compactEntryCanExpand(entry)}
-          {@const compactExpanded = isCompactEntryExpanded(entry)}
-          <Card
-            level="default"
-            padding="sm"
-            class={["event-card--compact-row", hasReplyOnlyAction && compactExpanded && "event-card--reply-inline"].filter(Boolean).join(" ")}
-          >
-            <div class="compact-event-line">
-              {#if canExpandCompact}
-                <button
-                  class="compact-event-row compact-event-toggle"
-                  type="button"
-                  onclick={() => toggleCompactEntry(entry)}
-                  aria-expanded={compactExpanded}
-                  title={compactExpanded ? "Collapse activity" : "Expand activity"}
-                >
-                  <span class="compact-event-expander" aria-hidden="true">
-                    {#if compactExpanded}
-                      <ChevronDownIcon size={14} />
-                    {:else}
-                      <ChevronRightIcon size={14} />
-                    {/if}
-                  </span>
-                  <span class="event-type compact-event-type">
-                    {compactEventLabel(event.EventType)}
-                  </span>
-                  {@render eventAuthorByline(event, true)}
-                  <span class="compact-event-context" title={compactContext}>
-                    {compactContext}
-                  </span>
-                  <span class="compact-event-summary" title={compactSummary}>
-                    {#if hiddenState}
-                      <span class="compact-hidden-summary">
-                        <EyeOffIcon size={13} aria-hidden="true" />
-                        <span>{compactSummary}</span>
-                      </span>
-                    {:else}
-                      {compactSummary}
-                    {/if}
-                  </span>
-                  <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
-                </button>
-              {:else}
-                <div class="compact-event-row">
-                  <span class="compact-event-expander" aria-hidden="true"></span>
-                  <span class="event-type compact-event-type">
-                    {compactEventLabel(event.EventType)}
-                  </span>
-                  {#if event.EventType !== "transferred"}
-                    {@render eventAuthorByline(event, true)}
+        {@const event = entry.event}
+        {@const hiddenState = providerHiddenState(event)}
+        {@const targetID = replyTargetID(entry)}
+        {@const hasReplyOnlyAction = entry.replies.length === 0 && canReplyToThread(entry)}
+        {#if entry.obsoleteCommits}
+          {@const obsoleteExpanded = isObsoleteGroupExpanded(entry)}
+          <TimelineItem tone="muted" class="event--compact">
+            <Card level="default" padding="sm" class="event-card--compact event-card--obsolete-group">
+              <button
+                class="obsolete-group-row compact-event-toggle"
+                type="button"
+                onclick={() => toggleObsoleteGroup(entry)}
+                aria-expanded={obsoleteExpanded}
+                title={obsoleteExpanded ? "Collapse obsolete commits" : "Expand obsolete commits"}
+              >
+                <span class="compact-event-expander" aria-hidden="true">
+                  {#if obsoleteExpanded}
+                    <ChevronDownIcon size={14} />
                   {:else}
-                    <span aria-hidden="true"></span>
+                    <ChevronRightIcon size={14} />
                   {/if}
-                  <span class="compact-event-context" title={compactContext}>
-                    {compactContext}
-                  </span>
-                  <span class="compact-event-summary" title={compactSummary}>
-                    {#if compactSourceLink}
-                      <a
-                        class={["system-event-link", { "item-ref": compactSourceLink.internal }]}
-                        href={compactSourceLink.href}
-                        target={compactSourceLink.internal ? undefined : "_blank"}
-                        rel={compactSourceLink.internal ? undefined : "noopener noreferrer"}
-                        {...(compactSourceLink.dataAttributes ?? {})}
-                      >
-                        {compactSummary}
-                      </a>
-                    {:else}
-                      {compactSummary}
-                    {/if}
-                  </span>
-                  <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
+                </span>
+                <span class="event-type obsolete-group-type">Obsolete</span>
+                <span class="compact-event-summary">{obsoleteGroupSummary(entry.obsoleteCommits)}</span>
+                <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
+              </button>
+              {#if obsoleteExpanded}
+                <div class="obsolete-commit-list">
+                  {#each entry.obsoleteCommits as commit (commit.ID)}
+                    <div class="obsolete-commit-row">
+                      {#if eventAttribution(commit)}
+                        <span class="event-author">
+                          {@render commitAgentIcons(commit.Body)} {eventAttribution(commit)}
+                        </span>
+                      {/if}
+                      <span class="commit-sha">{shortCommit(commit.Summary)}</span>
+                      <span class="commit-title">{commitTitle(commit.Body)}</span>
+                      <span class="event-time">{formatRelativeTime(commit.CreatedAt)}</span>
+                    </div>
+                  {/each}
                 </div>
               {/if}
-              <div class="compact-event-actions">
-                {@render eventActions(event, () => startCompactEdit(entry))}
-              </div>
-            </div>
-            {#if (canExpandCompact && compactExpanded) || editingId === event.ID}
-              <div class="compact-expanded-content">
-                {#if event.EventType === "commit"}
-                  {@render commitBody(commitDetailsBody(event.Body), false)}
-                {:else}
-                  {@render eventBody(event, false, entry.reviewThread, hasReplyOnlyAction ? entry : undefined)}
-                {/if}
-              </div>
-            {/if}
-            {#if isReplyingToEntry(entry) && targetID !== null}
-              {@render threadReplyPanel(entry)}
-            {/if}
-          </Card>
-        {:else if isCompactEvent(event.EventType)}
-          {@const metadata = parseMetadata(event)}
-          {@const commitDetails = event.EventType === "commit" ? commitDetailsBody(event.Body) : ""}
-          {#if isLifecycleTransitionEvent(event.EventType)}
-            <CommentCard
-              class="event-card--compact event--lifecycle"
-              layout="inline"
-              typeLabel={systemEventLabel(event.EventType)}
-              tone={eventTimelineTone(event.EventType)}
-              author={event.Author ? `by ${eventAuthor(event)}` : undefined}
-              time={formatRelativeTime(event.CreatedAt)}
-            />
-          {:else if event.EventType === "commit"}
-            <Card
-              level="default"
-              padding="sm"
-              class="event-card--compact event-card--commit"
-            >
-              <div class="event-header event-header--compact">
-                <span
-                  class="event-type"
-                  style="color: var(--accent-green)"
-                >
-                  {systemEventLabel(event.EventType)}
-                </span>
-                {#if eventAttribution(event)}
-                  <span class="event-author">{@render commitAgentIcons(event.Body)} {eventAttribution(event)}</span>
-                {/if}
-                <span class="commit-sha">{shortCommit(event.Summary)}</span>
-                {#if !showCommitDetails}
-                  <span class="commit-title">{commitTitle(event.Body)}</span>
-                {/if}
-                <span class="event-time">{formatRelativeTime(event.CreatedAt)}</span>
-              </div>
-              {#if showCommitDetails && commitDetails}
-                {@render commitBody(commitDetails, true)}
-              {/if}
             </Card>
-          {:else if isReferenceEvent(event.EventType)}
-            {@const sourceUrl = metadataString(metadata, "source_url")}
-            {@const sourceLabel = crossReferenceLabel(metadata, event.Summary)}
-            {@const sourceLink = crossReferenceLink(metadata, sourceUrl)}
-            <CommentCard
-              class="event-card--compact"
-              layout="inline"
-              typeLabel={systemEventLabel(event.EventType)}
-              tone={eventTimelineTone(event.EventType)}
-              author={eventAuthor(event) || undefined}
-              time={formatRelativeTime(event.CreatedAt)}
-            >
-              {#if sourceLink}
-                <a
-                  class={["system-event-link", { "item-ref": sourceLink.internal }]}
-                  href={sourceLink.href}
-                  target={sourceLink.internal ? undefined : "_blank"}
-                  rel={sourceLink.internal ? undefined : "noopener noreferrer"}
-                  {...(sourceLink.dataAttributes ?? {})}
-                >
-                  {sourceLabel}
-                </a>
-              {:else}
-                <span class="system-event-summary">{sourceLabel}</span>
-              {/if}
-            </CommentCard>
-          {:else}
-            <CommentCard
-              class="event-card--compact"
-              layout="inline"
-              typeLabel={event.EventType === "comment_deleted" || event.EventType === "assigned" || event.EventType === "unassigned"
-                ? undefined
-                : systemEventLabel(event.EventType)}
-              tone={eventTimelineTone(event.EventType)}
-              author={eventAuthor(event) || undefined}
-              time={formatRelativeTime(event.CreatedAt)}
-            >
-              <span class="system-event-summary system-event-summary--sentence">{event.Summary}</span>
-            </CommentCard>
-          {/if}
+          </TimelineItem>
         {:else}
-          <CommentCard
-            class={[
-              hasReplyOnlyAction && "event-card--reply-inline",
-              hiddenState && "event-card--provider-hidden",
-            ].filter(Boolean).join(" ")}
-            typeLabel={typeLabels[event.EventType] ?? event.EventType}
+          <TimelineItem
             tone={eventTimelineTone(event.EventType)}
-            author={eventAuthor(event) || undefined}
-            time={formatRelativeTime(event.CreatedAt)}
-            bodyGap="none"
+            class={activityViewMode === "compact" || isCompactEvent(event.EventType) ? "event--compact" : ""}
           >
-            {#snippet actions()}
-              {@render eventActions(event, undefined)}
-            {/snippet}
-            {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
-              <p class="event-summary">{event.Summary}</p>
-            {:else if event.EventType === "review" && (!event.Body.trim() || event.Summary.toUpperCase() !== "COMMENTED") && reviewVerdictLabel(event.Summary)}
-              <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
-            {/if}
-            {#if hiddenState}
-              {@render providerHiddenNotice(event, hiddenState)}
-            {/if}
-            {#if !hiddenState || isProviderHiddenExpanded(event) || editingId === event.ID}
-              {@render eventBody(event, false, entry.reviewThread, hasReplyOnlyAction ? entry : undefined)}
-            {/if}
-            {#if (!hiddenState || isProviderHiddenExpanded(event)) && (entry.replies.length > 0 || (canReplyToThread(entry) && !hasReplyOnlyAction))}
-              <div class="thread-controls">
-                {#if entry.replies.length > 0}
-                  <button
-                    class="thread-toggle"
-                    type="button"
-                    onclick={() => toggleThread(entry)}
-                    aria-expanded={!isThreadCollapsed(entry)}
-                  >
-                    {#if isThreadCollapsed(entry)}
-                      <ChevronRightIcon size={14} />
-                      Show {entry.replies.length} {entry.replies.length === 1 ? "reply" : "replies"}
-                    {:else}
-                      <ChevronDownIcon size={14} />
-                      Hide {entry.replies.length} {entry.replies.length === 1 ? "reply" : "replies"}
-                    {/if}
-                  </button>
-                {/if}
-                {#if canReplyToThread(entry)}
-                  <button
-                    class="thread-toggle thread-reply-action"
-                    type="button"
-                    onclick={() => startReply(entry)}
-                    aria-expanded={isReplyingToEntry(entry)}
-                    disabled={savingReplyThreadID !== null}
-                  >
-                    <MessageSquareReplyIcon size={14} />
-                    Reply
-                  </button>
-                {/if}
-              </div>
-              {#if !isThreadCollapsed(entry)}
-                <ol class="thread-replies" aria-label="Threaded replies">
-                  {#each entry.replies as reply, index (reply.ID)}
-                    {@const replyHiddenState = providerHiddenState(reply)}
-                    <li
-                      class="thread-reply"
-                      data-comment-id={reply.ID}
-                      data-comment
-                      tabindex="-1"
-                      class:comment-target={reply.ID === targetComment?.ID}
-                      class:thread-reply--first={index === 0}
-                      class:thread-reply--last={index === entry.replies.length - 1}
-                    >
-                      <div class="thread-reply-rail" aria-hidden="true">
-                        <span class="thread-reply-dot"></span>
-                      </div>
-                      <div class="thread-reply-content">
-                        <div class="event-header thread-reply-header">
-                          <span class="event-type">Reply</span>
-                          {#if reply.Author}
-                            <span class="event-author">{eventAuthor(reply)}</span>
+            <!-- data-comment marks the entries j and k stop on; commits and other system lines have none. -->
+            <div
+              data-comment-id={event.ID}
+              data-comment={isCompactEvent(event.EventType) ? undefined : ""}
+              tabindex="-1"
+              class:comment-target={event.ID === targetComment?.ID}
+            >
+              {#if activityViewMode === "compact"}
+                {@const compactContext = compactEventContext(event, entry.reviewThread)}
+                {@const compactSummary = compactEventSummary(event, entry.reviewThread)}
+                {@const compactMetadata = isReferenceEvent(event.EventType) ? parseMetadata(event) : null}
+                {@const compactSourceUrl = compactMetadata ? metadataString(compactMetadata, "source_url") : null}
+                {@const compactSourceLink = compactMetadata
+                  ? crossReferenceLink(compactMetadata, compactSourceUrl)
+                  : null}
+                {@const canExpandCompact = compactEntryCanExpand(entry)}
+                {@const compactExpanded = isCompactEntryExpanded(entry)}
+                <Card
+                  level="default"
+                  padding="sm"
+                  class={[
+                    "event-card--compact-row",
+                    hasReplyOnlyAction && compactExpanded && "event-card--reply-inline",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <div class="compact-event-line">
+                    {#if canExpandCompact}
+                      <button
+                        class="compact-event-row compact-event-toggle"
+                        type="button"
+                        onclick={() => toggleCompactEntry(entry)}
+                        aria-expanded={compactExpanded}
+                        title={compactExpanded ? "Collapse activity" : "Expand activity"}
+                      >
+                        <span class="compact-event-expander" aria-hidden="true">
+                          {#if compactExpanded}
+                            <ChevronDownIcon size={14} />
+                          {:else}
+                            <ChevronRightIcon size={14} />
                           {/if}
-                          <span class="event-time">{formatRelativeTime(reply.CreatedAt)}</span>
-                          <span class="thread-reply-actions">
-                            {@render eventActions(reply, undefined)}
-                          </span>
-                        </div>
-                        {#if replyHiddenState}
-                          {@render providerHiddenNotice(reply, replyHiddenState)}
+                        </span>
+                        <span class="event-type compact-event-type">
+                          {compactEventLabel(event.EventType)}
+                        </span>
+                        {@render eventAuthorByline(event, true)}
+                        <span class="compact-event-context" title={compactContext}>
+                          {compactContext}
+                        </span>
+                        <span class="compact-event-summary" title={compactSummary}>
+                          {#if hiddenState}
+                            <span class="compact-hidden-summary">
+                              <EyeOffIcon size={13} aria-hidden="true" />
+                              <span>{compactSummary}</span>
+                            </span>
+                          {:else}
+                            {compactSummary}
+                          {/if}
+                        </span>
+                        <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
+                      </button>
+                    {:else}
+                      <div class="compact-event-row">
+                        <span class="compact-event-expander" aria-hidden="true"></span>
+                        <span class="event-type compact-event-type">
+                          {compactEventLabel(event.EventType)}
+                        </span>
+                        {#if event.EventType !== "transferred"}
+                          {@render eventAuthorByline(event, true)}
+                        {:else}
+                          <span aria-hidden="true"></span>
                         {/if}
-                        {#if !replyHiddenState || isProviderHiddenExpanded(reply) || editingId === reply.ID}
-                          {@render eventBody(reply, true)}
-                        {/if}
+                        <span class="compact-event-context" title={compactContext}>
+                          {compactContext}
+                        </span>
+                        <span class="compact-event-summary" title={compactSummary}>
+                          {#if compactSourceLink}
+                            <a
+                              class={["system-event-link", { "item-ref": compactSourceLink.internal }]}
+                              href={compactSourceLink.href}
+                              target={compactSourceLink.internal ? undefined : "_blank"}
+                              rel={compactSourceLink.internal ? undefined : "noopener noreferrer"}
+                              {...compactSourceLink.dataAttributes ?? {}}
+                            >
+                              {compactSummary}
+                            </a>
+                          {:else}
+                            {compactSummary}
+                          {/if}
+                        </span>
+                        <span class="event-time compact-event-time">{formatRelativeTime(event.CreatedAt)}</span>
                       </div>
-                    </li>
-                  {/each}
-                </ol>
+                    {/if}
+                    <div class="compact-event-actions">
+                      {@render eventActions(event, () => startCompactEdit(entry))}
+                    </div>
+                  </div>
+                  {#if (canExpandCompact && compactExpanded) || editingId === event.ID}
+                    <div class="compact-expanded-content">
+                      {#if event.EventType === "commit"}
+                        {@render commitBody(commitDetailsBody(event.Body), false)}
+                      {:else}
+                        {@render eventBody(event, false, entry.reviewThread, hasReplyOnlyAction ? entry : undefined)}
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if isReplyingToEntry(entry) && targetID !== null}
+                    {@render threadReplyPanel(entry)}
+                  {/if}
+                </Card>
+              {:else if isCompactEvent(event.EventType)}
+                {@const metadata = parseMetadata(event)}
+                {@const commitDetails = event.EventType === "commit" ? commitDetailsBody(event.Body) : ""}
+                {#if isLifecycleTransitionEvent(event.EventType)}
+                  <CommentCard
+                    class="event-card--compact event--lifecycle"
+                    layout="inline"
+                    typeLabel={systemEventLabel(event.EventType)}
+                    tone={eventTimelineTone(event.EventType)}
+                    author={event.Author ? `by ${eventAuthor(event)}` : undefined}
+                    time={formatRelativeTime(event.CreatedAt)}
+                  />
+                {:else if event.EventType === "commit"}
+                  <Card level="default" padding="sm" class="event-card--compact event-card--commit">
+                    <div class="event-header event-header--compact">
+                      <span class="event-type" style="color: var(--accent-green)">
+                        {systemEventLabel(event.EventType)}
+                      </span>
+                      {#if eventAttribution(event)}
+                        <span class="event-author">
+                          {@render commitAgentIcons(event.Body)} {eventAttribution(event)}
+                        </span>
+                      {/if}
+                      <span class="commit-sha">{shortCommit(event.Summary)}</span>
+                      {#if !showCommitDetails}
+                        <span class="commit-title">{commitTitle(event.Body)}</span>
+                      {/if}
+                      <span class="event-time">{formatRelativeTime(event.CreatedAt)}</span>
+                    </div>
+                    {#if showCommitDetails && commitDetails}
+                      {@render commitBody(commitDetails, true)}
+                    {/if}
+                  </Card>
+                {:else if isReferenceEvent(event.EventType)}
+                  {@const sourceUrl = metadataString(metadata, "source_url")}
+                  {@const sourceLabel = crossReferenceLabel(metadata, event.Summary)}
+                  {@const sourceLink = crossReferenceLink(metadata, sourceUrl)}
+                  <CommentCard
+                    class="event-card--compact"
+                    layout="inline"
+                    typeLabel={systemEventLabel(event.EventType)}
+                    tone={eventTimelineTone(event.EventType)}
+                    author={eventAuthor(event) || undefined}
+                    time={formatRelativeTime(event.CreatedAt)}
+                  >
+                    {#if sourceLink}
+                      <a
+                        class={["system-event-link", { "item-ref": sourceLink.internal }]}
+                        href={sourceLink.href}
+                        target={sourceLink.internal ? undefined : "_blank"}
+                        rel={sourceLink.internal ? undefined : "noopener noreferrer"}
+                        {...sourceLink.dataAttributes ?? {}}
+                      >
+                        {sourceLabel}
+                      </a>
+                    {:else}
+                      <span class="system-event-summary">{sourceLabel}</span>
+                    {/if}
+                  </CommentCard>
+                {:else}
+                  <CommentCard
+                    class="event-card--compact"
+                    layout="inline"
+                    typeLabel={
+                      event.EventType === "comment_deleted" ||
+                      event.EventType === "assigned" ||
+                      event.EventType === "unassigned"
+                        ? undefined
+                        : systemEventLabel(event.EventType)
+                    }
+                    tone={eventTimelineTone(event.EventType)}
+                    author={eventAuthor(event) || undefined}
+                    time={formatRelativeTime(event.CreatedAt)}
+                  >
+                    <span class="system-event-summary system-event-summary--sentence">{event.Summary}</span>
+                  </CommentCard>
+                {/if}
+              {:else}
+                <CommentCard
+                  class={[
+                    hasReplyOnlyAction && "event-card--reply-inline",
+                    hiddenState && "event-card--provider-hidden",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  typeLabel={typeLabels[event.EventType] ?? event.EventType}
+                  tone={eventTimelineTone(event.EventType)}
+                  author={eventAuthor(event) || undefined}
+                  time={formatRelativeTime(event.CreatedAt)}
+                  bodyGap="none"
+                >
+                  {#snippet actions()}
+                    {@render eventActions(event, undefined)}
+                  {/snippet}
+                  {#if event.Summary && (event.EventType === "commit" || event.EventType === "force_push")}
+                    <p class="event-summary">{event.Summary}</p>
+                  {:else if
+                    event.EventType === "review" &&
+                    (!event.Body.trim() || event.Summary.toUpperCase() !== "COMMENTED") &&
+                    reviewVerdictLabel(event.Summary)
+                  }
+                    <p class="event-summary">{reviewVerdictLabel(event.Summary)}</p>
+                  {/if}
+                  {#if hiddenState}
+                    {@render providerHiddenNotice(event, hiddenState)}
+                  {/if}
+                  {#if !hiddenState || isProviderHiddenExpanded(event) || editingId === event.ID}
+                    {@render eventBody(event, false, entry.reviewThread, hasReplyOnlyAction ? entry : undefined)}
+                  {/if}
+                  {#if
+                    (!hiddenState || isProviderHiddenExpanded(event)) &&
+                    (entry.replies.length > 0 || (canReplyToThread(entry) && !hasReplyOnlyAction))
+                  }
+                    <div class="thread-controls">
+                      {#if entry.replies.length > 0}
+                        <button
+                          class="thread-toggle"
+                          type="button"
+                          onclick={() => toggleThread(entry)}
+                          aria-expanded={!isThreadCollapsed(entry)}
+                        >
+                          {#if isThreadCollapsed(entry)}
+                            <ChevronRightIcon size={14} />
+                            Show {entry.replies.length} {entry.replies.length === 1 ? "reply" : "replies"}
+                          {:else}
+                            <ChevronDownIcon size={14} />
+                            Hide {entry.replies.length} {entry.replies.length === 1 ? "reply" : "replies"}
+                          {/if}
+                        </button>
+                      {/if}
+                      {#if canReplyToThread(entry)}
+                        <button
+                          class="thread-toggle thread-reply-action"
+                          type="button"
+                          onclick={() => startReply(entry)}
+                          aria-expanded={isReplyingToEntry(entry)}
+                          disabled={savingReplyThreadID !== null}
+                        >
+                          <MessageSquareReplyIcon size={14} />
+                          Reply
+                        </button>
+                      {/if}
+                    </div>
+                    {#if !isThreadCollapsed(entry)}
+                      <ol class="thread-replies" aria-label="Threaded replies">
+                        {#each entry.replies as reply, index (reply.ID)}
+                          {@const replyHiddenState = providerHiddenState(reply)}
+                          <li
+                            class="thread-reply"
+                            data-comment-id={reply.ID}
+                            data-comment
+                            tabindex="-1"
+                            class:comment-target={reply.ID === targetComment?.ID}
+                            class:thread-reply--first={index === 0}
+                            class:thread-reply--last={index === entry.replies.length - 1}
+                          >
+                            <div class="thread-reply-rail" aria-hidden="true">
+                              <span class="thread-reply-dot"></span>
+                            </div>
+                            <div class="thread-reply-content">
+                              <div class="event-header thread-reply-header">
+                                <span class="event-type">Reply</span>
+                                {#if reply.Author}
+                                  <span class="event-author">{eventAuthor(reply)}</span>
+                                {/if}
+                                <span class="event-time">{formatRelativeTime(reply.CreatedAt)}</span>
+                                <span class="thread-reply-actions">
+                                  {@render eventActions(reply, undefined)}
+                                </span>
+                              </div>
+                              {#if replyHiddenState}
+                                {@render providerHiddenNotice(reply, replyHiddenState)}
+                              {/if}
+                              {#if !replyHiddenState || isProviderHiddenExpanded(reply) || editingId === reply.ID}
+                                {@render eventBody(reply, true)}
+                              {/if}
+                            </div>
+                          </li>
+                        {/each}
+                      </ol>
+                    {/if}
+                  {/if}
+                  {#if isReplyingToEntry(entry) && targetID !== null}
+                    {@render threadReplyPanel(entry)}
+                  {/if}
+                </CommentCard>
               {/if}
-            {/if}
-            {#if isReplyingToEntry(entry) && targetID !== null}
-              {@render threadReplyPanel(entry)}
-            {/if}
-          </CommentCard>
+            </div>
+          </TimelineItem>
         {/if}
-        </div>
-      </TimelineItem>
-      {/if}
       {/each}
     </Timeline>
     {#if unmountedEntryCount > 0}
@@ -2472,9 +2473,7 @@
 {#if deleteTarget}
   <Modal title="Delete comment?" width="min(440px, calc(100vw - 40px))" onclose={cancelDelete}>
     <div class="delete-confirmation">
-      <p class="delete-confirmation__message">
-        Delete {eventAuthor(deleteTarget) || "Unknown"}'s comment?
-      </p>
+      <p class="delete-confirmation__message">Delete {eventAuthor(deleteTarget) || "Unknown"}'s comment?</p>
       <blockquote {@attach overlayScrollbars({ axis: "both" })}>{commentExcerpt(deleteTarget.Body)}</blockquote>
       <p class="delete-confirmation__hint">This cannot be undone.</p>
       {#if deleteError}
@@ -2482,9 +2481,7 @@
       {/if}
     </div>
     {#snippet footer()}
-      <Button tone="neutral" surface="outline" onclick={cancelDelete} disabled={deletingId !== null}>
-        Cancel
-      </Button>
+      <Button tone="neutral" surface="outline" onclick={cancelDelete} disabled={deletingId !== null}>Cancel</Button>
       <Button tone="danger" surface="solid" onclick={() => void confirmDelete()} disabled={deletingId !== null}>
         {deletingId !== null ? "Deleting..." : "Delete"}
       </Button>
@@ -2536,7 +2533,6 @@
     justify-content: flex-end;
     gap: var(--focus-detail-space-sm, 0.62rem);
   }
-
 
   /* System events (commits, base changes, lifecycle, references) are one
      quiet line beside their rail dot; only conversation gets a card. */
@@ -3034,7 +3030,8 @@
   .event-body {
     font-size: var(--font-size-sm);
     color: var(--text-primary);
-    padding: 0 calc(var(--focus-detail-hit-target, 26px) + var(--focus-detail-space-sm, 8px)) var(--focus-detail-space-sm, 8px) 0;
+    padding: 0 calc(var(--focus-detail-hit-target, 26px) + var(--focus-detail-space-sm, 8px))
+      var(--focus-detail-space-sm, 8px) 0;
     white-space: pre-wrap;
     word-break: break-word;
     line-height: 1.6;
@@ -3091,7 +3088,10 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     opacity: 0;
-    transition: opacity 0.15s, background 0.15s, color 0.15s;
+    transition:
+      opacity 0.15s,
+      background 0.15s,
+      color 0.15s;
     vertical-align: text-bottom;
   }
 

@@ -11,11 +11,7 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import {
-    SettingsWorkflow,
-    settingsErrorMessage,
-    type RepoPreviewRow,
-  } from "../../stores/settings-workflow.js";
+  import { SettingsWorkflow, settingsErrorMessage, type RepoPreviewRow } from "../../stores/settings-workflow.js";
   import Modal from "../shared/Modal.svelte";
   import RepoPreviewTable from "./RepoPreviewTable.svelte";
   import RestartSetting from "./RestartSetting.svelte";
@@ -72,7 +68,9 @@
   const visibilityFilters = $derived({ hideForks, hidePrivate });
   const visibleRows = $derived(filterRows(sortedRows, filterText, statusFilter, selected, visibilityFilters));
   const selectableVisibleCount = $derived(visibleRows.filter((row) => !row.already_configured).length);
-  const selectedCount = $derived(visibleRows.filter((row) => selected.has(rowKey(row)) && !row.already_configured).length);
+  const selectedCount = $derived(
+    visibleRows.filter((row) => selected.has(rowKey(row)) && !row.already_configured).length,
+  );
   const submitRows = $derived(selectedRowsForSubmit(sortedRows, selected, visibilityFilters));
   const providerMeta = $derived(repoImportProvider(provider));
 
@@ -159,23 +157,28 @@
       return yield* workflow.previewRepos(parsed.owner, parsed.pattern, options);
     }).pipe(
       Effect.matchEffect({
-        onFailure: (failure) => Effect.sync(() => {
-          if (execution === undefined || previewExecution !== execution) return;
-          resetPreviewState();
-          error = settingsErrorMessage(failure);
-          missingCredential = failure._tag === "ApiProblemError" ? problemMissingCredential(failure.problem) : undefined;
-        }),
-        onSuccess: (response) => Effect.sync(() => {
-          if (execution === undefined || previewExecution !== execution) return;
-          rows = response.repos;
-          selected = new Set(response.repos.filter((row) => !row.already_configured).map(rowKey));
-        }),
+        onFailure: (failure) =>
+          Effect.sync(() => {
+            if (execution === undefined || previewExecution !== execution) return;
+            resetPreviewState();
+            error = settingsErrorMessage(failure);
+            missingCredential =
+              failure._tag === "ApiProblemError" ? problemMissingCredential(failure.problem) : undefined;
+          }),
+        onSuccess: (response) =>
+          Effect.sync(() => {
+            if (execution === undefined || previewExecution !== execution) return;
+            rows = response.repos;
+            selected = new Set(response.repos.filter((row) => !row.already_configured).map(rowKey));
+          }),
       }),
-      Effect.ensuring(Effect.sync(() => {
-        if (execution === undefined || previewExecution !== execution) return;
-        previewExecution = null;
-        loading = false;
-      })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (execution === undefined || previewExecution !== execution) return;
+          previewExecution = null;
+          loading = false;
+        }),
+      ),
     );
     execution = runtime.runCommand(program, {
       operation: "preview repositories",
@@ -202,16 +205,18 @@
         return yield* workflow.bulkAddRepos(repos);
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
-          onSuccess: (settings) => Effect.sync(() => {
-            onImported(settings);
-            onClose();
-          }),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onSuccess: (settings) =>
+            Effect.sync(() => {
+              onImported(settings);
+              onClose();
+            }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          submitting = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            submitting = false;
+          }),
+        ),
       ),
       {
         operation: "add selected repositories",
@@ -222,9 +227,10 @@
   }
 
   function toggleSort(field: SortState["field"]): void {
-    sort = sort.field === field
-      ? { field, direction: sort.direction === "asc" ? "desc" : "asc" }
-      : { field, direction: field === "pushed_at" ? "desc" : "asc" };
+    sort =
+      sort.field === field
+        ? { field, direction: sort.direction === "asc" ? "desc" : "asc" }
+        : { field, direction: field === "pushed_at" ? "desc" : "asc" };
   }
 
   function toggleRow(row: RepoPreviewRow, checked: boolean, shiftKey: boolean): void {
@@ -247,99 +253,125 @@
   }
 </script>
 
-<Modal
-  {open}
-  title="Add repositories"
-  width={1040}
-  frameId="repo-import-modal"
-  showClose
-  onClose={closeIfAllowed}
->
+<Modal {open} title="Add repositories" width={1040} frameId="repo-import-modal" showClose onClose={closeIfAllowed}>
   <div class="import-content">
     <div class="preview-form">
-        <label class="provider-field">
-          <span>Provider</span>
-          <SelectDropdown
-            class="provider-select"
-            title="Provider"
-            value={provider}
-            options={providerOptions}
-            onchange={handleProviderChange}
-          />
-        </label>
-        <label class="host-field">
-          <span>Host</span>
-          <TextInput
-            block
-            value={hostInput}
-            placeholder={providerMeta.defaultHost}
-            oninput={handleHostInput}
-          />
-        </label>
-        <label>
-          <span>Repository pattern</span>
-          <TextInput
-            block
-            autofocus
-            value={patternInput}
-            placeholder={providerMeta.ownerPatternPlaceholder}
-            oninput={handlePatternInput}
-            onkeydown={(event) => { if (event.key === "Enter" && !isComposingKey(event) && !loading) handlePreview(); }}
-          />
-        </label>
-        <Button
-          tone="info"
-          surface="solid"
-          onclick={handlePreview}
-          disabled={loading || !patternInput.trim()}
-        >
-          {loading ? "Previewing…" : "Preview"}
-        </Button>
-      </div>
-
-      {#if error}
-        <div class="error-msg" role="alert">{error}{#if missingCredential && hub}{" "}<HubAccountsLink {hub} />{:else if missingCredential && !connecting}<Button class="error-action" onclick={() => { connecting = true; }}>Connect {repoImportProvider(missingCredential.provider).label}</Button>{/if}</div>
-        {#if missingCredential && connecting && !hub}
-          <ProviderConnect provider={missingCredential.provider} initialHost={missingCredential.host} fixedHost onCancel={() => { connecting = false; }} onConnected={(_host, _login, restart) => { connecting = false; missingCredential = undefined; if (restart) { error = null; restartRequired = true; } else handlePreview(); }} />
-        {/if}
-      {/if}
-      {#if restartRequired}
-        <RestartSetting onRestarted={() => { restartRequired = false; handlePreview(); }}>Restart Forge to use this token.</RestartSetting>
-      {/if}
-
-      {#if rows.length > 0}
-        <RepoPreviewTable
-          rows={visibleRows}
-          {selected}
-          {filterText}
-          {statusFilter}
-          {hideForks}
-          {hidePrivate}
-          {sort}
-          onFilterText={(value) => { filterText = value; }}
-          onStatusFilter={(value) => { statusFilter = value; }}
-          onHideForks={(value) => { hideForks = value; }}
-          onHidePrivate={(value) => { hidePrivate = value; }}
-          onSort={toggleSort}
-          onToggle={toggleRow}
-          onSelectVisible={() => { selected = setAllVisible(selected, visibleRows, true); }}
-          onDeselectVisible={() => { selected = setAllVisible(selected, visibleRows, false); }}
+      <label class="provider-field">
+        <span>Provider</span>
+        <SelectDropdown
+          class="provider-select"
+          title="Provider"
+          value={provider}
+          options={providerOptions}
+          onchange={handleProviderChange}
         />
-      {:else if !loading && !error}
-        <div class="empty-preview">Preview repositories before adding them.</div>
-      {/if}
+      </label>
+      <label class="host-field">
+        <span>Host</span>
+        <TextInput block value={hostInput} placeholder={providerMeta.defaultHost} oninput={handleHostInput} />
+      </label>
+      <label>
+        <span>Repository pattern</span>
+        <TextInput
+          block
+          autofocus
+          value={patternInput}
+          placeholder={providerMeta.ownerPatternPlaceholder}
+          oninput={handlePatternInput}
+          onkeydown={(event) => {
+            if (event.key === "Enter" && !isComposingKey(event) && !loading) handlePreview();
+          }}
+        />
+      </label>
+      <Button tone="info" surface="solid" onclick={handlePreview} disabled={loading || !patternInput.trim()}>
+        {loading ? "Previewing…" : "Preview"}
+      </Button>
+    </div>
 
+    {#if error}
+      <div class="error-msg" role="alert">
+        {error}{#if missingCredential && hub}
+          {" "}<HubAccountsLink {hub} />
+        {:else if missingCredential && !connecting}
+          <Button
+            class="error-action"
+            onclick={() => {
+              connecting = true;
+            }}
+          >
+            Connect {repoImportProvider(missingCredential.provider).label}
+          </Button>
+        {/if}
+      </div>
+      {#if missingCredential && connecting && !hub}
+        <ProviderConnect
+          provider={missingCredential.provider}
+          initialHost={missingCredential.host}
+          fixedHost
+          onCancel={() => {
+            connecting = false;
+          }}
+          onConnected={(_host, _login, restart) => {
+            connecting = false;
+            missingCredential = undefined;
+            if (restart) {
+              error = null;
+              restartRequired = true;
+            } else handlePreview();
+          }}
+        />
+      {/if}
+    {/if}
+    {#if restartRequired}
+      <RestartSetting
+        onRestarted={() => {
+          restartRequired = false;
+          handlePreview();
+        }}
+      >
+        Restart Forge to use this token.
+      </RestartSetting>
+    {/if}
+
+    {#if rows.length > 0}
+      <RepoPreviewTable
+        rows={visibleRows}
+        {selected}
+        {filterText}
+        {statusFilter}
+        {hideForks}
+        {hidePrivate}
+        {sort}
+        onFilterText={(value) => {
+          filterText = value;
+        }}
+        onStatusFilter={(value) => {
+          statusFilter = value;
+        }}
+        onHideForks={(value) => {
+          hideForks = value;
+        }}
+        onHidePrivate={(value) => {
+          hidePrivate = value;
+        }}
+        onSort={toggleSort}
+        onToggle={toggleRow}
+        onSelectVisible={() => {
+          selected = setAllVisible(selected, visibleRows, true);
+        }}
+        onDeselectVisible={() => {
+          selected = setAllVisible(selected, visibleRows, false);
+        }}
+      />
+    {:else if !loading && !error}
+      <div class="empty-preview">Preview repositories before adding them.</div>
+    {/if}
   </div>
   {#snippet footer()}
     <span class="footer-status">Selected {selectedCount} of {selectableVisibleCount}</span>
     <div class="footer-actions">
       <Button onclick={closeIfAllowed} disabled={submitting}>Cancel</Button>
-      <Button
-        tone="info"
-        surface="solid"
-        onclick={handleSubmit}
-        disabled={submitting || selectedCount === 0}
-      >
+      <Button tone="info" surface="solid" onclick={handleSubmit} disabled={submitting || selectedCount === 0}>
         {submitting ? "Adding…" : "Add selected repositories"}
       </Button>
     </div>
@@ -347,16 +379,64 @@
 </Modal>
 
 <style>
-  .import-content { display: flex; flex-direction: column; gap: var(--space-5); }
-  .footer-status { margin-right: auto; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .preview-form { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: end; }
-  label { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: var(--font-size-sm); color: var(--text-secondary); }
-  .provider-field { flex: 0 0 120px; }
-  .host-field { flex: 0 0 190px; }
-  .provider-field :global(.provider-select) { width: 100%; min-width: 0; }
-  .provider-field :global(.kit-select-dropdown__trigger) { height: 28px; font-size: var(--font-size-sm); font-weight: 400; }
-  .error-msg { color: var(--accent-red); font-size: var(--font-size-sm); }
-  .error-msg :global(.error-action) { margin-left: var(--space-5); }
-  .empty-preview { border: 1px dashed var(--border-muted); border-radius: var(--radius-md); padding: 28px; color: var(--text-muted); text-align: center; font-size: var(--font-size-md); }
-  .footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .import-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+  .footer-status {
+    margin-right: auto;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .preview-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    align-items: end;
+  }
+  label {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+  }
+  .provider-field {
+    flex: 0 0 120px;
+  }
+  .host-field {
+    flex: 0 0 190px;
+  }
+  .provider-field :global(.provider-select) {
+    width: 100%;
+    min-width: 0;
+  }
+  .provider-field :global(.kit-select-dropdown__trigger) {
+    height: 28px;
+    font-size: var(--font-size-sm);
+    font-weight: 400;
+  }
+  .error-msg {
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
+  }
+  .error-msg :global(.error-action) {
+    margin-left: var(--space-5);
+  }
+  .empty-preview {
+    border: 1px dashed var(--border-muted);
+    border-radius: var(--radius-md);
+    padding: 28px;
+    color: var(--text-muted);
+    text-align: center;
+    font-size: var(--font-size-md);
+  }
+  .footer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
 </style>

@@ -180,7 +180,10 @@
   });
 
   const labelChoices = $derived(
-    labelFilterChoices(repoItems.map((item) => ({ labels: worklistItemLabels(item) })), filters.labels),
+    labelFilterChoices(
+      repoItems.map((item) => ({ labels: worklistItemLabels(item) })),
+      filters.labels,
+    ),
   );
 
   const filterMenu = $derived(worklistFilterMenu(filters, grouping, labelFilterMenu));
@@ -324,7 +327,12 @@
         {/if}
       </h2>
       {#if onCopyLink}
-        <IconButton size="sm" ariaLabel="Copy link" title="Copy a link that opens this list in another Forge" onclick={onCopyLink}>
+        <IconButton
+          size="sm"
+          ariaLabel="Copy link"
+          title="Copy a link that opens this list in another Forge"
+          onclick={onCopyLink}
+        >
           <LinkIcon size={14} aria-hidden="true" />
         </IconButton>
       {/if}
@@ -371,7 +379,9 @@
           class:worklist-changed-toggle--on={changedFilterActive}
           aria-pressed={changedFilterActive}
           onclick={() => (filters.changedOnly = !filters.changedOnly)}
-        >{changedCount} changed since</button>
+        >
+          {changedCount} changed since
+        </button>
       {/if}
       {#if worklist.recipe.trim() !== ""}
         <button
@@ -380,7 +390,11 @@
           aria-expanded={recipeOpen}
           onclick={() => (recipeOpen = !recipeOpen)}
         >
-          {#if recipeOpen}<ChevronDownIcon size={12} aria-hidden="true" />{:else}<ChevronRightIcon size={12} aria-hidden="true" />{/if}
+          {#if recipeOpen}
+            <ChevronDownIcon size={12} aria-hidden="true" />
+          {:else}
+            <ChevronRightIcon size={12} aria-hidden="true" />
+          {/if}
           Recipe
         </button>
       {/if}
@@ -388,7 +402,9 @@
     <div class="worklist-controls">
       <SegmentedControl options={stateOptions} value={stateFilter} onchange={setStateFilter} ariaLabel="Item state">
         {#snippet segment(option)}
-          {option.label}{#if option.value === "closed" && closedCount > 0}<span class="worklist-state-count">{closedCount}</span>{/if}
+          {option.label}{#if option.value === "closed" && closedCount > 0}
+            <span class="worklist-state-count">{closedCount}</span>
+          {/if}
         {/snippet}
       </SegmentedControl>
       <span class="worklist-order">
@@ -404,7 +420,15 @@
     {#if recipeOpen}
       <!-- A long recipe scrolls, so it needs keyboard access. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="worklist-recipe" role="region" aria-label="Recipe" tabindex="0" {@attach overlayScrollbars({ axis: "y" })}>{worklist.recipe}</div>
+      <div
+        class="worklist-recipe"
+        role="region"
+        aria-label="Recipe"
+        tabindex="0"
+        {@attach overlayScrollbars({ axis: "y" })}
+      >
+        {worklist.recipe}
+      </div>
     {/if}
     {#if selection.active}
       <div class="worklist-selection-bar">

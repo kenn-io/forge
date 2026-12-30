@@ -3,17 +3,10 @@
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import { Effect } from "effect";
   import { untrack } from "svelte";
-  import type {
-    FleetSettings as FleetSettingsType,
-    FleetSettingsUpdate,
-    Settings,
-  } from "../../api/types.js";
+  import type { FleetSettings as FleetSettingsType, FleetSettingsUpdate, Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import {
-    SettingsWorkflow,
-    settingsErrorMessage,
-  } from "../../stores/settings-workflow.js";
+  import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
@@ -34,15 +27,11 @@
   // svelte-ignore state_referenced_locally
   let peerTimeoutDraft = $state(currentFleet.peer_timeout ?? "");
   // svelte-ignore state_referenced_locally
-  let includeUnmanagedDetailsDraft = $state(
-    currentFleet.sessions.include_unmanaged_details ?? false,
-  );
+  let includeUnmanagedDetailsDraft = $state(currentFleet.sessions.include_unmanaged_details ?? false);
 
   const pendingFleet = $derived(buildPendingFleet());
   const savedFleet = $derived(normalizeFleetForCompare(currentFleet));
-  const isDirty = $derived(
-    JSON.stringify(pendingFleet) !== JSON.stringify(savedFleet),
-  );
+  const isDirty = $derived(JSON.stringify(pendingFleet) !== JSON.stringify(savedFleet));
   const canSave = $derived(!saving && !restarting && isDirty);
   const isHub = $derived(currentFleet.role === "hub");
 
@@ -68,15 +57,12 @@
     };
   }
 
-  function normalizeFleetForCompare(
-    value: FleetSettingsType,
-  ): FleetSettingsUpdate {
+  function normalizeFleetForCompare(value: FleetSettingsType): FleetSettingsUpdate {
     return {
       enabled: value.enabled,
       peer_timeout: value.peer_timeout ?? "",
       sessions: {
-        include_unmanaged_details:
-          value.sessions.include_unmanaged_details ?? false,
+        include_unmanaged_details: value.sessions.include_unmanaged_details ?? false,
       },
     };
   }
@@ -84,8 +70,7 @@
   function resetDraft(): void {
     enabledDraft = currentFleet.enabled;
     peerTimeoutDraft = currentFleet.peer_timeout ?? "";
-    includeUnmanagedDetailsDraft =
-      currentFleet.sessions.include_unmanaged_details ?? false;
+    includeUnmanagedDetailsDraft = currentFleet.sessions.include_unmanaged_details ?? false;
   }
 
   function displayName(name: string | undefined, fallback: string): string {
@@ -167,9 +152,7 @@
       <input
         value={peerTimeoutDraft}
         oninput={(event) => {
-          peerTimeoutDraft = event.currentTarget instanceof HTMLInputElement
-            ? event.currentTarget.value
-            : "";
+          peerTimeoutDraft = event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : "";
         }}
         placeholder="2s"
         disabled={saving || restarting}
@@ -286,24 +269,10 @@
   {/if}
 
   <div class="settings-actions">
-    <Button
-      size="sm"
-      type="button"
-      onclick={resetDraft}
-      disabled={!isDirty || saving || restarting}
-      label="Reset"
-    >
+    <Button size="sm" type="button" onclick={resetDraft} disabled={!isDirty || saving || restarting} label="Reset">
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
     </Button>
-    <Button
-      tone="info"
-      surface="solid"
-      type="button"
-      onclick={save}
-      disabled={!canSave}
-    >
-      Save fleet federation
-    </Button>
+    <Button tone="info" surface="solid" type="button" onclick={save} disabled={!canSave}>Save fleet federation</Button>
   </div>
 </div>
 

@@ -140,7 +140,10 @@
   data-testid="repo-browser-pierre-file-contents"
 ></diffs-container>
 {#if renderFailed}
-  <pre class="pierre-file-contents__fallback" data-testid="repo-browser-plaintext-file-contents"><code>{contents}</code></pre>
+  <pre
+    class="pierre-file-contents__fallback"
+    data-testid="repo-browser-plaintext-file-contents"
+  ><code>{contents}</code></pre>
 {/if}
 
 <style>

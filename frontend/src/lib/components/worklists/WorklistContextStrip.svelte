@@ -40,7 +40,11 @@
       ariaControls={bodyId}
       onclick={toggleCollapsed}
     >
-      {#if collapsed}<ChevronRightIcon size={14} aria-hidden="true" />{:else}<ChevronDownIcon size={14} aria-hidden="true" />{/if}
+      {#if collapsed}
+        <ChevronRightIcon size={14} aria-hidden="true" />
+      {:else}
+        <ChevronDownIcon size={14} aria-hidden="true" />
+      {/if}
     </IconButton>
     {#if item.score !== null}
       <Chip size="sm" tone="neutral" uppercase={false}>Score {item.score}</Chip>
@@ -69,7 +73,14 @@
   {#if !collapsed}
     <!-- Long notes scroll inside the strip so the detail pane keeps its room. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="worklist-context-body" id={bodyId} role="region" aria-label="Item notes" tabindex="0" {@attach overlayScrollbars({ axis: "y" })}>
+    <div
+      class="worklist-context-body"
+      id={bodyId}
+      role="region"
+      aria-label="Item notes"
+      tabindex="0"
+      {@attach overlayScrollbars({ axis: "y" })}
+    >
       {#if item.note}
         <p class="worklist-context-note">{item.note}</p>
       {/if}

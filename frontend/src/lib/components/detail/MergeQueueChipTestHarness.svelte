@@ -4,7 +4,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import MergeQueueChip from "./MergeQueueChip.svelte";
 
-  const { runtime, chipProps }: {
+  const {
+    runtime,
+    chipProps,
+  }: {
     runtime: AppRuntime;
     chipProps: ComponentProps<typeof MergeQueueChip>;
   } = $props();

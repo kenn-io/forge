@@ -111,12 +111,7 @@
       >
         <EraserIcon size="14" strokeWidth="2.2" aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        class="user-picker__icon-button"
-        aria-label="Close user picker"
-        onclick={onclose}
-      >
+      <button type="button" class="user-picker__icon-button" aria-label="Close user picker" onclick={onclose}>
         <XIcon size="15" strokeWidth="2.2" aria-hidden="true" />
       </button>
     </div>
@@ -155,7 +150,12 @@
     </div>
   {/if}
 
-  <div class="user-picker__list" role="menu" aria-label="Users" {@attach overlayScrollbars({ axis: "both", host: pickerEl })}>
+  <div
+    class="user-picker__list"
+    role="menu"
+    aria-label="Users"
+    {@attach overlayScrollbars({ axis: "both", host: pickerEl })}
+  >
     {#each listedUsers as username (username.toLowerCase())}
       {@const isSelected = selectedNames.has(username.toLowerCase())}
       {@const avatarURL = avatarUrlForUser?.(username) ?? ""}
@@ -167,7 +167,14 @@
         disabled={pendingUser !== null}
         onclick={() => ontoggle(username)}
       >
-        <Avatar name={labelForUser(username)} src={avatarURL} initials={graphemes.segment(labelForUser(username)).containing(0)?.segment.toUpperCase()} size={16} tone="neutral" decorative />
+        <Avatar
+          name={labelForUser(username)}
+          src={avatarURL}
+          initials={graphemes.segment(labelForUser(username)).containing(0)?.segment.toUpperCase()}
+          size={16}
+          tone="neutral"
+          decorative
+        />
         <span class="user-picker__name">{labelForUser(username)}</span>
         <span class="user-picker__status">
           {#if pendingUser === username}
@@ -256,7 +263,10 @@
     color: var(--text-secondary);
     cursor: pointer;
     padding: 0;
-    transition: background 0.1s, color 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      color 0.1s,
+      border-color 0.1s;
   }
 
   .user-picker__icon-button:hover:not(:disabled),
@@ -304,7 +314,9 @@
     min-height: 28px;
     padding: 2px 8px 2px 10px;
     text-align: left;
-    transition: background 0.08s, color 0.08s;
+    transition:
+      background 0.08s,
+      color 0.08s;
   }
 
   .user-picker__row:hover:not(:disabled),
@@ -355,5 +367,4 @@
     text-align: center;
     font-size: var(--font-size-sm);
   }
-
 </style>

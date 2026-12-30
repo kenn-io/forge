@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { NO_CODE_HOST_REPOS_TITLE, OPEN_WORKSPACES_LABEL, START_WORKSPACE_GUIDANCE } from "../utils/workspace-guidance.js";
+  import {
+    NO_CODE_HOST_REPOS_TITLE,
+    OPEN_WORKSPACES_LABEL,
+    START_WORKSPACE_GUIDANCE,
+  } from "../utils/workspace-guidance.js";
   import RepoPrivateIcon from "../components/shared/RepoPrivateIcon.svelte";
   import {
     activityFilterMenu,
@@ -62,10 +66,7 @@
     notificationReasonLabel,
     shortSha,
   } from "../components/activityRows.js";
-  import {
-    createRepoLabelFormatter,
-    type RepoLabelIdentity,
-  } from "../utils/repo-label.js";
+  import { createRepoLabelFormatter, type RepoLabelIdentity } from "../utils/repo-label.js";
   import { repositoryKeyFromWire } from "../api/repository-key.js";
 
   const { activity, settings, sync, grouping, issues } = getStores();
@@ -112,7 +113,12 @@
   });
   let paginationArmed = true;
   let paginationIntersecting = false;
-  const searchDebounce = createDebouncedSearch(runtime, "debounce mobile activity search", applySearch, activity.setActivitySearch);
+  const searchDebounce = createDebouncedSearch(
+    runtime,
+    "debounce mobile activity search",
+    applySearch,
+    activity.setActivitySearch,
+  );
   let unsubSync: (() => void) | undefined;
 
   onMount(() => {
@@ -141,9 +147,7 @@
 
   const visibleWorkspaceActivity = $derived(
     activity.getUseWorkspaceActivityForRecency()
-      ? activity
-          .getWorkspaceActivity()
-          .filter((subject) => activitySubjectVisible(activity, subject))
+      ? activity.getWorkspaceActivity().filter((subject) => activitySubjectVisible(activity, subject))
       : [],
   );
 
@@ -197,11 +201,7 @@
 
     const groupsByKey = new SvelteMap<string, ActivityGroup>();
     for (const [key, events] of map) {
-      events.sort(
-        (a, b) =>
-          parseAPITimestamp(b.created_at).getTime()
-          - parseAPITimestamp(a.created_at).getTime(),
-      );
+      events.sort((a, b) => parseAPITimestamp(b.created_at).getTime() - parseAPITimestamp(a.created_at).getTime());
       const representative = events[0];
       if (!representative) continue;
       groupsByKey.set(key, {
@@ -209,10 +209,7 @@
         representative,
         events,
         eventCount: events.length,
-        latestTime: latestActivityAt(
-          representative.created_at,
-          representative.item_last_activity_at,
-        ),
+        latestTime: latestActivityAt(representative.created_at, representative.item_last_activity_at),
         previewRevision: "",
       });
     }
@@ -230,10 +227,7 @@
       });
       const existing = groupsByKey.get(key);
       if (existing) {
-        if (
-          parseAPITimestamp(subject.activity_at).getTime()
-          > parseAPITimestamp(existing.latestTime).getTime()
-        ) {
+        if (parseAPITimestamp(subject.activity_at).getTime() > parseAPITimestamp(existing.latestTime).getTime()) {
           existing.latestTime = subject.activity_at;
         }
         existing.representative = {
@@ -274,10 +268,7 @@
       });
       const existing = groupsByKey.get(key);
       if (existing) {
-        if (
-          parseAPITimestamp(subject.activity_at).getTime()
-          > parseAPITimestamp(existing.latestTime).getTime()
-        ) {
+        if (parseAPITimestamp(subject.activity_at).getTime() > parseAPITimestamp(existing.latestTime).getTime()) {
           existing.latestTime = subject.activity_at;
         }
         existing.workspaceActivityAt = subject.activity_at;
@@ -304,11 +295,7 @@
 
     const result = [...groupsByKey.values()];
 
-    result.sort(
-      (a, b) =>
-        parseAPITimestamp(b.latestTime).getTime()
-        - parseAPITimestamp(a.latestTime).getTime(),
-    );
+    result.sort((a, b) => parseAPITimestamp(b.latestTime).getTime() - parseAPITimestamp(a.latestTime).getTime());
     return result;
   });
 
@@ -325,9 +312,7 @@
   );
 
   const activeFilterCount = $derived(
-    filterMenu.filterCount
-    + (selectedRepo ? 1 : 0)
-    + filterMenu.itemTypes.filter((item) => !item.active).length,
+    filterMenu.filterCount + (selectedRepo ? 1 : 0) + filterMenu.itemTypes.filter((item) => !item.active).length,
   );
 
   const repoLabelFormatter = $derived.by(() =>
@@ -340,7 +325,6 @@
       { showOrgNames: !grouping.getHideOrgName() },
     ),
   );
-
 
   function handleRepoChange(value: string | undefined): void {
     onRepoChange?.(value);
@@ -631,9 +615,7 @@
   function eventDetail(event: ActivityItem): string {
     if (!isDefaultBranchActivity(event)) return activityAuthor(event);
     if (isDefaultBranchForcePushActivity(event)) return branchActivityTitle(event);
-    return [shortSha(event.commit_sha), activityAuthor(event)]
-      .filter(Boolean)
-      .join(" · ");
+    return [shortSha(event.commit_sha), activityAuthor(event)].filter(Boolean).join(" · ");
   }
 </script>
 
@@ -657,197 +639,185 @@
 
 <section class="mobile-activity-inbox" aria-label="Mobile activity inbox" bind:this={inboxRoot}>
   <ScrollBox label="Activity inbox">
-  <div class="mobile-activity-scroll">
-    <div
-      class="mobile-activity-search-strip"
-      class:mobile-activity-search-strip--expanded={filtersExpanded}
-    >
-      <MobileTriageSearchBar
-        bind:value={searchInput}
-        placeholder="Search activity"
-        searchAriaLabel="Search activity"
-        filterAriaLabel={activity.getActivityAuthor()
-          ? `Filter · ${activity.authorLabel(activity.getActivityAuthor() ?? "")}`
-          : "Filter"}
-        filterControls="mobile-activity-filters"
-        {filtersExpanded}
-        filtersActive={filtersExpanded || activeFilterCount > 0}
-        oninput={handleSearchInput}
-        onsubmit={searchDebounce.submit}
-        ontoggle={() => {
-          filtersExpanded = !filtersExpanded;
-          if (filtersExpanded) activity.loadActivityAuthors();
+    <div class="mobile-activity-scroll">
+      <div class="mobile-activity-search-strip" class:mobile-activity-search-strip--expanded={filtersExpanded}>
+        <MobileTriageSearchBar
+          bind:value={searchInput}
+          placeholder="Search activity"
+          searchAriaLabel="Search activity"
+          filterAriaLabel={
+            activity.getActivityAuthor()
+              ? `Filter · ${activity.authorLabel(activity.getActivityAuthor() ?? "")}`
+              : "Filter"
+          }
+          filterControls="mobile-activity-filters"
+          {filtersExpanded}
+          filtersActive={filtersExpanded || activeFilterCount > 0}
+          oninput={handleSearchInput}
+          onsubmit={searchDebounce.submit}
+          ontoggle={() => {
+            filtersExpanded = !filtersExpanded;
+            if (filtersExpanded) activity.loadActivityAuthors();
+          }}
+        />
+      </div>
+      <PinnedFilterStrip
+        surface="activity"
+        searchText={searchInput}
+        phone
+        onchange={() => activity.loadActivity()}
+        onclearsearch={() => {
+          searchDebounce.cancel();
+          searchInput = "";
+          activity.setActivitySearch(undefined);
+          activity.syncToURL();
         }}
       />
-    </div>
-    <PinnedFilterStrip
-      surface="activity"
-      searchText={searchInput}
-      phone
-      onchange={() => activity.loadActivity()}
-      onclearsearch={() => {
-        searchDebounce.cancel();
-        searchInput = "";
-        activity.setActivitySearch(undefined);
-        activity.syncToURL();
-      }}
-    />
 
-    <div
-      id="mobile-activity-filters"
-      class="mobile-activity-filter-grid"
-      class:mobile-activity-filter-grid--expanded={filtersExpanded}
-      aria-label="Activity filters"
-      hidden={!filtersExpanded}
-    >
-      <div class="mobile-identity-filters">
-        <div class="mobile-filter-select mobile-filter-select--repo">
-          <RepoTypeahead
-            selected={selectedRepo}
-            onchange={handleRepoChange}
-            allowPresetManagement={false}
-            mobile
-          />
+      <div
+        id="mobile-activity-filters"
+        class="mobile-activity-filter-grid"
+        class:mobile-activity-filter-grid--expanded={filtersExpanded}
+        aria-label="Activity filters"
+        hidden={!filtersExpanded}
+      >
+        <div class="mobile-identity-filters">
+          <div class="mobile-filter-select mobile-filter-select--repo">
+            <RepoTypeahead selected={selectedRepo} onchange={handleRepoChange} allowPresetManagement={false} mobile />
+          </div>
+        </div>
+
+        <div class="mobile-shared-filters">
+          <FilterSectionsPanel sections={filterMenu.sections} resetLabel="Reset filters" onReset={filterMenu.reset} />
         </div>
       </div>
 
-      <div class="mobile-shared-filters">
-        <FilterSectionsPanel sections={filterMenu.sections} resetLabel="Reset filters" onReset={filterMenu.reset} />
-      </div>
-    </div>
+      {#if activity.getActivityError()}
+        {#if !failedLoad}
+          <div class="mobile-activity-error" role="alert">
+            <span>{activity.getActivityError()}</span>
+            <Button onclick={() => activity.loadActivity()}>Retry</Button>
+          </div>
+        {/if}
+      {:else if includedSearchTeams.length > 0}
+        <SearchTeamStatus teams={includedSearchTeams} banner />
+      {/if}
 
-    {#if activity.getActivityError()}
-      {#if !failedLoad}
-        <div class="mobile-activity-error" role="alert">
-          <span>{activity.getActivityError()}</span>
-          <Button onclick={() => activity.loadActivity()}>Retry</Button>
+      {#if failedLoad}
+        <LoadError
+          title="Can't load activity"
+          code={failedLoad.code}
+          unreachable={failedLoad.unreachable}
+          message={failedLoad.serverText}
+          onretry={() => activity.loadActivity()}
+        />
+      {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
+        <div class="mobile-activity-empty">
+          <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
+          <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
+          <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
+        </div>
+      {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
+        <div class="mobile-activity-spinner">
+          <Spinner size={24} label="Loading activity" />
+        </div>
+      {:else if visibleGroups.length === 0}
+        <EmptyState align="top" {...filterMenu.emptyText} />
+      {:else}
+        <div class="mobile-activity-card-list">
+          {#each visibleGroups as group (group.key)}
+            {@const item = group.representative}
+            <article {@attach loadPreviewWhenVisible(group.key, group.previewRevision)}>
+              <Card level="raised" padding="none" class="mobile-activity-card">
+                <button type="button" class="mobile-activity-card__button" onclick={() => handleCardClick(group)}>
+                  <span class="mobile-activity-card__top">
+                    <span class="mobile-activity-card__chips">
+                      {#if isDefaultBranchActivity(item)}
+                        <Chip size="sm" tone="muted" uppercase={false}>Branch</Chip>
+                        <span class="mobile-activity-number">{branchName(item)}</span>
+                      {:else}
+                        <ItemKindChip kind={item.item_type === "issue" ? "issue" : "pr"} size="sm" />
+                        <span class="mobile-activity-number">#{item.item_number}</span>
+                        {#if item.workspace}
+                          <WorkspaceIndicator status={item.workspace.status} size={16} />
+                        {/if}
+                        {#if item.item_state === "merged" || item.item_state === "closed"}
+                          <ItemStateChip state={item.item_state} size="sm" />
+                        {/if}
+                      {/if}
+                    </span>
+                    <AgentStatusIndicator state={item.workspace?.agent_state} />
+                    <time
+                      title={group.workspaceActivityAt === group.latestTime ? "Recent workspace activity" : undefined}
+                    >
+                      {relativeTime(group.latestTime)}
+                    </time>
+                  </span>
+
+                  <span class="mobile-activity-card__title">
+                    {isDefaultBranchActivity(item) ? branchActivityTitle(item) : item.item_title}
+                  </span>
+                  <span class="mobile-activity-card__meta">
+                    <span>{repoLabel(item)}<RepoPrivateIcon isPrivate={item.repo.private} /></span>
+                    <span>Recent activity</span>
+                  </span>
+                </button>
+
+                {#if group.eventCount > 0}
+                  <Timeline
+                    class="mobile-activity-events"
+                    ariaLabel={`Recent activity for ${
+                      isDefaultBranchActivity(item) ? branchActivityTitle(item) : item.item_title
+                    }`}
+                  >
+                    {#each latestEvents(group) as event (event.id)}
+                      <TimelineItem class="mobile-activity-event-item" tone={eventTone(event.activity_type)}>
+                        <div class="mobile-activity-event-slot">
+                          <button type="button" class="mobile-activity-event" onclick={() => handleEventClick(event)}>
+                            <span class="mobile-activity-event__body">
+                              <strong>{eventLabel(event)}</strong>
+                              <span>{eventDetail(event)}</span>
+                            </span>
+                            <time>{relativeTime(event.created_at)}</time>
+                          </button>
+                          {#if isUnreadNotification(event)}
+                            <button
+                              type="button"
+                              class="mobile-activity-event-seen"
+                              aria-label="Mark notification seen"
+                              title="Mark seen"
+                              onclick={(domEvent) => handleMarkSeen(domEvent, event)}
+                            >
+                              <CheckIcon size="20" strokeWidth="2" aria-hidden="true" />
+                            </button>
+                          {/if}
+                        </div>
+                      </TimelineItem>
+                    {/each}
+                  </Timeline>
+                {/if}
+              </Card>
+            </article>
+          {/each}
         </div>
       {/if}
-    {:else if includedSearchTeams.length > 0}
-      <SearchTeamStatus teams={includedSearchTeams} banner />
-    {/if}
 
-    {#if failedLoad}
-      <LoadError
-        title="Can't load activity"
-        code={failedLoad.code}
-        unreachable={failedLoad.unreachable}
-        message={failedLoad.serverText}
-        onretry={() => activity.loadActivity()}
-      />
-    {:else if settings.isSettingsLoaded() && !settings.hasConfiguredRepos()}
-      <div class="mobile-activity-empty">
-        <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
-        <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
-        <button class="settings-link" onclick={() => navigate("/m/workspaces")}>{OPEN_WORKSPACES_LABEL}</button>
-      </div>
-    {:else if visibleGroups.length === 0 && activity.isActivityLoading()}
-      <div class="mobile-activity-spinner">
-        <Spinner size={24} label="Loading activity" />
-      </div>
-    {:else if visibleGroups.length === 0}
-      <EmptyState align="top" {...filterMenu.emptyText} />
-    {:else}
-      <div class="mobile-activity-card-list">
-        {#each visibleGroups as group (group.key)}
-          {@const item = group.representative}
-          <article {@attach loadPreviewWhenVisible(group.key, group.previewRevision)}>
-            <Card level="raised" padding="none" class="mobile-activity-card">
-              <button
-                type="button"
-                class="mobile-activity-card__button"
-                onclick={() => handleCardClick(group)}
-              >
-                <span class="mobile-activity-card__top">
-                  <span class="mobile-activity-card__chips">
-                    {#if isDefaultBranchActivity(item)}
-                      <Chip size="sm" tone="muted" uppercase={false}>Branch</Chip>
-                      <span class="mobile-activity-number">{branchName(item)}</span>
-                    {:else}
-                      <ItemKindChip kind={item.item_type === "issue" ? "issue" : "pr"} size="sm" />
-                      <span class="mobile-activity-number">#{item.item_number}</span>
-                      {#if item.workspace}
-                        <WorkspaceIndicator status={item.workspace.status} size={16} />
-                      {/if}
-                      {#if item.item_state === "merged" || item.item_state === "closed"}
-                        <ItemStateChip state={item.item_state} size="sm" />
-                      {/if}
-                    {/if}
-                  </span>
-                  <AgentStatusIndicator state={item.workspace?.agent_state} />
-                  <time
-                    title={group.workspaceActivityAt === group.latestTime
-                      ? "Recent workspace activity"
-                      : undefined}
-                  >{relativeTime(group.latestTime)}</time>
-                </span>
-
-                <span class="mobile-activity-card__title">
-                  {isDefaultBranchActivity(item) ? branchActivityTitle(item) : item.item_title}
-                </span>
-                <span class="mobile-activity-card__meta">
-                  <span>{repoLabel(item)}<RepoPrivateIcon isPrivate={item.repo.private} /></span>
-                  <span>Recent activity</span>
-                </span>
-              </button>
-
-              {#if group.eventCount > 0}
-                <Timeline
-                  class="mobile-activity-events"
-                  ariaLabel={`Recent activity for ${
-                    isDefaultBranchActivity(item) ? branchActivityTitle(item) : item.item_title
-                  }`}
-                >
-                  {#each latestEvents(group) as event (event.id)}
-                    <TimelineItem class="mobile-activity-event-item" tone={eventTone(event.activity_type)}>
-                      <div class="mobile-activity-event-slot">
-                        <button
-                          type="button"
-                          class="mobile-activity-event"
-                          onclick={() => handleEventClick(event)}
-                        >
-                          <span class="mobile-activity-event__body">
-                            <strong>{eventLabel(event)}</strong>
-                            <span>{eventDetail(event)}</span>
-                          </span>
-                          <time>{relativeTime(event.created_at)}</time>
-                        </button>
-                        {#if isUnreadNotification(event)}
-                          <button
-                            type="button"
-                            class="mobile-activity-event-seen"
-                            aria-label="Mark notification seen"
-                            title="Mark seen"
-                            onclick={(domEvent) => handleMarkSeen(domEvent, event)}
-                          >
-                            <CheckIcon size="20" strokeWidth="2" aria-hidden="true" />
-                          </button>
-                        {/if}
-                      </div>
-                    </TimelineItem>
-                  {/each}
-                </Timeline>
-              {/if}
-            </Card>
-          </article>
-        {/each}
-      </div>
-    {/if}
-
-    {#if (activity.isActivityCapped() || activity.isItemActivityCapped()) && activityPageLimit < 500}
-      <div
-        class="mobile-activity-loading-sentinel"
-        aria-live="polite"
-        {@attach autoloadMoreActivity}
-      >
-        {#if activity.isActivityLoading()}Loading more…{/if}
-      </div>
-    {:else if activityPageLimit >= 500 && activity.canLoadOlderItems()}
-      <div class="mobile-activity-older">
-        <ListEndItem rows={activity.getOlderItems()} more={activity.canLoadOlderItems()} idle={!activity.isActivityLoading()} label="older items" onmore={activity.loadOlderItems} />
-      </div>
-    {/if}
-  </div>
+      {#if (activity.isActivityCapped() || activity.isItemActivityCapped()) && activityPageLimit < 500}
+        <div class="mobile-activity-loading-sentinel" aria-live="polite" {@attach autoloadMoreActivity}>
+          {#if activity.isActivityLoading()}Loading more…{/if}
+        </div>
+      {:else if activityPageLimit >= 500 && activity.canLoadOlderItems()}
+        <div class="mobile-activity-older">
+          <ListEndItem
+            rows={activity.getOlderItems()}
+            more={activity.canLoadOlderItems()}
+            idle={!activity.isActivityLoading()}
+            label="older items"
+            onmore={activity.loadOlderItems}
+          />
+        </div>
+      {/if}
+    </div>
   </ScrollBox>
 </section>
 
@@ -887,25 +857,16 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
-    padding:
-      var(--mobile-space-md)
-      var(--mobile-space-sm)
-      max(var(--mobile-space-lg), env(safe-area-inset-bottom));
+    padding: var(--mobile-space-md) var(--mobile-space-sm) max(var(--mobile-space-lg), env(safe-area-inset-bottom));
     font-size: var(--font-size-md);
   }
 
   .mobile-activity-search-strip {
-    margin:
-      calc(-1 * var(--mobile-space-md))
-      calc(-1 * var(--mobile-space-sm))
-      0;
+    margin: calc(-1 * var(--mobile-space-md)) calc(-1 * var(--mobile-space-sm)) 0;
   }
 
   .mobile-activity-scroll > :global(.pinned-strip) {
-    margin:
-      0
-      calc(-1 * var(--mobile-space-sm))
-      var(--mobile-space-sm);
+    margin: 0 calc(-1 * var(--mobile-space-sm)) var(--mobile-space-sm);
   }
 
   .mobile-activity-search-strip--expanded + :global(.pinned-strip) {
@@ -916,10 +877,7 @@
     display: none;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--mobile-space-xs);
-    margin:
-      0
-      calc(-1 * var(--mobile-space-sm))
-      var(--mobile-space-sm);
+    margin: 0 calc(-1 * var(--mobile-space-sm)) var(--mobile-space-sm);
     padding: var(--mobile-space-sm);
     border-bottom: thin solid var(--border-muted);
     background: var(--bg-surface);
@@ -930,10 +888,7 @@
   }
 
   .mobile-activity-scroll > :global(.search-team-status--banner) {
-    margin:
-      calc(-1 * var(--mobile-space-sm))
-      calc(-1 * var(--mobile-space-sm))
-      var(--mobile-space-sm);
+    margin: calc(-1 * var(--mobile-space-sm)) calc(-1 * var(--mobile-space-sm)) var(--mobile-space-sm);
   }
 
   .mobile-shared-filters {
@@ -947,14 +902,6 @@
     display: grid;
     gap: 0;
   }
-
-
-
-
-
-
-
-
 
   .mobile-filter-select {
     min-width: 0;
@@ -993,7 +940,6 @@
   :global(.mobile-activity-card) {
     overflow: hidden;
   }
-
 
   .mobile-activity-card__button {
     display: flex;
@@ -1145,7 +1091,6 @@
     background: var(--bg-inset);
     text-align: left;
   }
-
 
   .mobile-activity-event__body {
     min-width: 0;

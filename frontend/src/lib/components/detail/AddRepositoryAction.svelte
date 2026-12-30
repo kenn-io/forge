@@ -42,7 +42,10 @@
   });
 
   // A single provider-resolved repository supplies its current route.
-  function addedReference(target: ResolvableItemReference, added: readonly AddedRepo[]): ResolvableItemReference | null {
+  function addedReference(
+    target: ResolvableItemReference,
+    added: readonly AddedRepo[],
+  ): ResolvableItemReference | null {
     const repo = added.length === 1 ? added[0] : undefined;
     if (!repo) return null;
     return { ...target, owner: repo.owner, name: repo.name, repoPath: repo.repo_path };
@@ -75,15 +78,17 @@
       Effect.gen(function* () {
         if (!saved) {
           const workflow = yield* SettingsWorkflow;
-          const result = yield* Effect.result(workflow.bulkAddRepos([
-            {
-              provider: target.provider,
-              host: resolvedPlatformHost(target.provider, target.platformHost),
-              owner: target.owner,
-              name: target.name,
-              repo_path: target.repoPath,
-            },
-          ]));
+          const result = yield* Effect.result(
+            workflow.bulkAddRepos([
+              {
+                provider: target.provider,
+                host: resolvedPlatformHost(target.provider, target.platformHost),
+                owner: target.owner,
+                name: target.name,
+                repo_path: target.repoPath,
+              },
+            ]),
+          );
           if (Result.isFailure(result)) {
             if (destroyed) return;
             phase = null;
@@ -101,11 +106,19 @@
         if (destroyed) return;
         phase = null;
         if (resolution.kind === "item") onResolved(resolution.item);
-        else error = resolution.kind === "unresolved" ? resolution.message : `Couldn't open ${target.repoPath}#${target.number}.`;
+        else
+          error =
+            resolution.kind === "unresolved"
+              ? resolution.message
+              : `Couldn't open ${target.repoPath}#${target.number}.`;
       }),
       {
         operation: "add repository from item",
-        safeContext: { provider: target.provider, platformHost: target.platformHost ?? "", number: target.number.toString() },
+        safeContext: {
+          provider: target.provider,
+          platformHost: target.platformHost ?? "",
+          number: target.number.toString(),
+        },
         onFailure: () => {
           if (destroyed) return;
           phase = null;

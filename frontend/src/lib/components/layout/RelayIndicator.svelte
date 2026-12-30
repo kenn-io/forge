@@ -12,7 +12,9 @@
   let hasScopedEndpoints = $derived(endpoints.some((endpoint) => (endpoint.owners?.length ?? 0) > 0));
   let showEndpoints = $derived(multi || hasScopedEndpoints);
   let connectedCount = $derived(endpoints.filter((endpoint) => endpoint.connected).length);
-  let partiallyConnected = $derived(multi && !status.incompatible && connectedCount > 0 && connectedCount < endpoints.length);
+  let partiallyConnected = $derived(
+    multi && !status.incompatible && connectedCount > 0 && connectedCount < endpoints.length,
+  );
 
   function dotStatus(target: { connected: boolean; incompatible?: boolean }): StatusDotStatus {
     return target.incompatible ? "unclean" : target.connected ? "working" : "stale";
@@ -35,19 +37,27 @@
     if (!open) return;
     return dismissable({
       owners: () => [wrapper],
-      dismiss: () => { open = false; },
+      dismiss: () => {
+        open = false;
+      },
       escapeFocus: () => wrapper?.querySelector("button"),
     });
   });
 
   function activityLabel(event: RelayActivity): string {
     switch (event.target) {
-      case "pull_request": return `PR #${event.number}`;
-      case "pull_request_checks": return `PR #${event.number} checks`;
-      case "workflow_runs": return "Workflow runs";
-      case "issue": return `Issue #${event.number}`;
-      case "repository_refs": return "Branches and tags";
-      case "repository": return "Repository";
+      case "pull_request":
+        return `PR #${event.number}`;
+      case "pull_request_checks":
+        return `PR #${event.number} checks`;
+      case "workflow_runs":
+        return "Workflow runs";
+      case "issue":
+        return `Issue #${event.number}`;
+      case "repository_refs":
+        return "Branches and tags";
+      case "repository":
+        return "Repository";
     }
   }
 
@@ -76,20 +86,32 @@
     aria-label="Show relay activity"
     aria-haspopup="dialog"
     aria-expanded={open}
-    onclick={() => { open = !open; }}
+    onclick={() => {
+      open = !open;
+    }}
   >
     <StatusDot status={buttonDotStatus} label={buttonDotLabel} size={5} />
     {buttonText}
   </button>
   {#if open}
-    <div class="relay-popover kit-popover-card" role="dialog" aria-label="Recent relay activity" {@attach overlayScrollbars({ axis: "y" })}>
+    <div
+      class="relay-popover kit-popover-card"
+      role="dialog"
+      aria-label="Recent relay activity"
+      {@attach overlayScrollbars({ axis: "y" })}
+    >
       <h2>Recent relay activity</h2>
       {#if status.incompatible}
-        <p class="relay-error" role="alert">Forge cannot read the relay's message format. Ask the relay administrator to check that Forge and the relay run compatible versions. Normal syncing continues.</p>
+        <p class="relay-error" role="alert">
+          Forge cannot read the relay's message format. Ask the relay administrator to check that Forge and the relay
+          run compatible versions. Normal syncing continues.
+        </p>
       {:else if status.connected}
         <p>Connected. Changes arrive as GitHub reports them.</p>
       {:else if partiallyConnected}
-        <p class="relay-error">{connectedCount} of {endpoints.length} relays connected. Reconnecting; normal syncing continues.</p>
+        <p class="relay-error">
+          {connectedCount} of {endpoints.length} relays connected. Reconnecting; normal syncing continues.
+        </p>
       {:else if multi}
         <p class="relay-error">Not connected to any relay. Reconnecting; normal syncing continues.</p>
       {:else}
@@ -169,7 +191,9 @@
     font-size: var(--font-size-xs);
     font-weight: 600;
   }
-  p, time, .relay-endpoint-host {
+  p,
+  time,
+  .relay-endpoint-host {
     color: var(--text-muted);
   }
   p {

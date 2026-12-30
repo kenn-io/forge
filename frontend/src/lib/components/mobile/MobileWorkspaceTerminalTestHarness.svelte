@@ -4,7 +4,10 @@
 
   // App toggles `visible` alone. Rerendering through testing-library replaces
   // every prop at once, which reruns effects a real route change never would.
-  const { initialVisible = true, ...props }: Omit<ComponentProps<typeof MobileWorkspaceTerminal>, "visible"> & { initialVisible?: boolean } = $props();
+  const {
+    initialVisible = true,
+    ...props
+  }: Omit<ComponentProps<typeof MobileWorkspaceTerminal>, "visible"> & { initialVisible?: boolean } = $props();
   let visible = $state(untrack(() => initialVisible));
 </script>
 

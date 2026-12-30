@@ -1,5 +1,5 @@
 <script lang="ts">
-import DevboxSettings from "./DevboxSettings.svelte";
+  import DevboxSettings from "./DevboxSettings.svelte";
   import { SelectDropdown, type SelectDropdownOption } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import type { Settings } from "../../api/types.js";
@@ -63,10 +63,7 @@ import DevboxSettings from "./DevboxSettings.svelte";
       | "adopt_external_agents"
       | "auto_assign_on_create"
       | "show_agent_status_in_lists",
-  >(
-    key: K,
-    value: Settings["workspaces"][K],
-  ): void {
+  >(key: K, value: Settings["workspaces"][K]): void {
     if (saving || value === workspaces[key]) return;
     const baseline = workspaces;
     const pending = { ...workspaces, [key]: value };
@@ -81,13 +78,18 @@ import DevboxSettings from "./DevboxSettings.svelte";
         });
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            onUpdate(settingsStore.getWorkspaceSettings());
-            showFlash(settingsErrorMessage(failure), { tone: "danger" });
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              onUpdate(settingsStore.getWorkspaceSettings());
+              showFlash(settingsErrorMessage(failure), { tone: "danger" });
+            }),
           onSuccess: () => Effect.sync(() => onUpdate(settingsStore.getWorkspaceSettings())),
         }),
-        Effect.ensuring(Effect.sync(() => { saving = false; })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            saving = false;
+          }),
+        ),
       ),
       { operation: "save workspace settings", safeContext: {}, onFailure: () => {} },
     );
@@ -134,7 +136,9 @@ import DevboxSettings from "./DevboxSettings.svelte";
   <div class="setting-row">
     <div class="setting-copy">
       <span class="setting-label">Show agent status in lists</span>
-      <span class="setting-description">Show Working, Approval, Input, and Done in PR, Activity, and Issue lists. Saved in Forge config.</span>
+      <span class="setting-description">
+        Show Working, Approval, Input, and Done in PR, Activity, and Issue lists. Saved in Forge config.
+      </span>
     </div>
     <button
       class={["toggle-btn", workspaces.show_agent_status_in_lists && "toggle-on"]}
@@ -151,7 +155,8 @@ import DevboxSettings from "./DevboxSettings.svelte";
     <div class="setting-copy">
       <span class="setting-label">Assign new workspace items to me</span>
       <span class="setting-description">
-        When creating a workspace from a pull request or issue, add your provider account as an assignee so teammates can see that you are working on it.
+        When creating a workspace from a pull request or issue, add your provider account as an assignee so teammates
+        can see that you are working on it.
       </span>
     </div>
     <button
@@ -178,14 +183,16 @@ import DevboxSettings from "./DevboxSettings.svelte";
       disabled={saving}
       align="end"
       onchange={(value) =>
-        saveWorkspaceChoice("issue_branch_style", value as Settings["workspaces"]["issue_branch_style"])}
+        saveWorkspaceChoice("issue_branch_style", value as Settings["workspaces"]["issue_branch_style"])
+      }
     />
   </div>
   <div class="setting-row">
     <div class="setting-copy">
       <span class="setting-label">Stop idle sessions after</span>
       <span class="setting-description">
-        Applies to Forge-managed sessions outside tmux and Rex. Counts time since the workspace was last used. Stops its agents and shell tabs, including running commands; a pending approval or question is lost.
+        Applies to Forge-managed sessions outside tmux and Rex. Counts time since the workspace was last used. Stops its
+        agents and shell tabs, including running commands; a pending approval or question is lost.
       </span>
     </div>
     <SelectDropdown
@@ -219,7 +226,8 @@ import DevboxSettings from "./DevboxSettings.svelte";
     <div class="setting-copy">
       <span class="setting-label">Initialize Roborev in managed clones</span>
       <span class="setting-description">
-        Run Roborev initialization for Forge-managed workspaces so commits can trigger reviews. Requires a Roborev daemon on a loopback HTTP endpoint; Forge does not start it.
+        Run Roborev initialization for Forge-managed workspaces so commits can trigger reviews. Requires a Roborev
+        daemon on a loopback HTTP endpoint; Forge does not start it.
       </span>
     </div>
     <button
@@ -236,7 +244,10 @@ import DevboxSettings from "./DevboxSettings.svelte";
   <div class="setting-row">
     <div class="setting-copy">
       <span class="setting-label">Default sidebar view</span>
-      <span class="setting-description">PR / Issue keeps unlinked workspace details closed. Diffs load only while the Diff pane is open. Each workspace remembers your selected view.</span>
+      <span class="setting-description">
+        PR / Issue keeps unlinked workspace details closed. Diffs load only while the Diff pane is open. Each workspace
+        remembers your selected view.
+      </span>
     </div>
     <SelectDropdown
       class="sidebar-view-select"
@@ -245,13 +256,17 @@ import DevboxSettings from "./DevboxSettings.svelte";
       options={defaultSidebarViewOptions}
       disabled={saving}
       onchange={(value) =>
-        saveWorkspaceChoice("default_sidebar_view", value as Settings["workspaces"]["default_sidebar_view"])}
+        saveWorkspaceChoice("default_sidebar_view", value as Settings["workspaces"]["default_sidebar_view"])
+      }
     />
   </div>
   <div class="setting-row">
     <div class="setting-copy">
       <span class="setting-label">Open new sessions from a PR or issue</span>
-      <span class="setting-description">Applies to agents and chats. Bottom uses the workspace pane, the other sides split the Conversation pane, and Same pane adds a tab next to Conversation.</span>
+      <span class="setting-description">
+        Applies to agents and chats. Bottom uses the workspace pane, the other sides split the Conversation pane, and
+        Same pane adds a tab next to Conversation.
+      </span>
     </div>
     <SelectDropdown
       class="sidebar-view-select"
@@ -260,22 +275,83 @@ import DevboxSettings from "./DevboxSettings.svelte";
       options={detailSessionPlacementOptions}
       disabled={saving}
       onchange={(value) =>
-        saveWorkspaceChoice("detail_session_placement", value as Settings["workspaces"]["detail_session_placement"])}
+        saveWorkspaceChoice("detail_session_placement", value as Settings["workspaces"]["detail_session_placement"])
+      }
     />
   </div>
 </div>
 
 <style>
-  .settings-list { display: flex; flex-direction: column; gap: var(--space-4); }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 44px; }
-  .setting-copy { display: flex; flex-direction: column; gap: 4px; }
-  .setting-label { color: var(--text-secondary); font-size: var(--font-size-md); }
-  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
-  .toggle-btn { flex: 0 0 auto; cursor: pointer; padding: 0; background: none; }
-  .toggle-btn:disabled { cursor: wait; opacity: var(--opacity-disabled); }
-  .toggle-track { display: block; width: 36px; height: 20px; border-radius: 10px; background: var(--bg-inset); border: 1px solid var(--border-muted); position: relative; transition: background 0.15s, border-color 0.15s; }
-  .toggle-on .toggle-track { background: var(--accent-blue); border-color: var(--accent-blue); }
-  .toggle-thumb { display: block; width: 14px; height: 14px; border-radius: 50%; background: white; position: absolute; top: 2px; left: 2px; transition: transform 0.15s; box-shadow: var(--shadow-sm); }
-  .toggle-on .toggle-thumb { transform: translateX(16px); }
-  .settings-list :global(.sidebar-view-select) { flex: 0 0 auto; --kit-select-dropdown-max-width: 150px; }
+  .settings-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 44px;
+  }
+  .setting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .setting-label {
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+  }
+  .setting-description {
+    max-width: 64ch;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+  .toggle-btn {
+    flex: 0 0 auto;
+    cursor: pointer;
+    padding: 0;
+    background: none;
+  }
+  .toggle-btn:disabled {
+    cursor: wait;
+    opacity: var(--opacity-disabled);
+  }
+  .toggle-track {
+    display: block;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-muted);
+    position: relative;
+    transition:
+      background 0.15s,
+      border-color 0.15s;
+  }
+  .toggle-on .toggle-track {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
+  .toggle-thumb {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: white;
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    transition: transform 0.15s;
+    box-shadow: var(--shadow-sm);
+  }
+  .toggle-on .toggle-thumb {
+    transform: translateX(16px);
+  }
+  .settings-list :global(.sidebar-view-select) {
+    flex: 0 0 auto;
+    --kit-select-dropdown-max-width: 150px;
+  }
 </style>

@@ -69,13 +69,36 @@
     font-weight: 700;
     line-height: 1;
   }
-  .tok .ct { font-size: 0.9em; line-height: 1; }
-  .tok :global(svg) { display: block; }
-  .qmark { font-weight: 800; font-size: 0.9em; line-height: 1; padding-right: 1px; }
-  .tok-red { color: var(--accent-red); }
-  .tok-amber { color: var(--accent-amber); }
-  .tok-green { color: var(--accent-green); }
-  .tok-muted { color: var(--text-muted); }
-  .tok-purple { color: var(--accent-purple); }
-  .spin { display: inline-flex; animation: kit-spin 0.9s linear infinite; }
+  .tok .ct {
+    font-size: 0.9em;
+    line-height: 1;
+  }
+  .tok :global(svg) {
+    display: block;
+  }
+  .qmark {
+    font-weight: 800;
+    font-size: 0.9em;
+    line-height: 1;
+    padding-right: 1px;
+  }
+  .tok-red {
+    color: var(--accent-red);
+  }
+  .tok-amber {
+    color: var(--accent-amber);
+  }
+  .tok-green {
+    color: var(--accent-green);
+  }
+  .tok-muted {
+    color: var(--text-muted);
+  }
+  .tok-purple {
+    color: var(--accent-purple);
+  }
+  .spin {
+    display: inline-flex;
+    animation: kit-spin 0.9s linear infinite;
+  }
 </style>

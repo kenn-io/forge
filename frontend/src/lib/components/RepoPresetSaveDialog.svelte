@@ -1,17 +1,10 @@
 <script lang="ts">
-  import {
-    RadioGroup,
-    SelectDropdown,
-    type SelectDropdownOption,
-    isComposingKey,
-  } from "@kenn-io/kit-ui";
+  import { RadioGroup, SelectDropdown, type SelectDropdownOption, isComposingKey } from "@kenn-io/kit-ui";
   import type { RepoPreset } from "../api/types.js";
   import DialogButton from "./shared/DialogButton.svelte";
   import Modal from "./shared/Modal.svelte";
 
-  export type RepoPresetSaveTarget =
-    | { kind: "overwrite"; name: string }
-    | { kind: "create"; name: string };
+  export type RepoPresetSaveTarget = { kind: "overwrite"; name: string } | { kind: "create"; name: string };
 
   interface Props {
     open: boolean;
@@ -23,19 +16,9 @@
     onSave: (target: RepoPresetSaveTarget) => void;
   }
 
-  let {
-    open,
-    presets,
-    defaultPreset = undefined,
-    busy = false,
-    error = undefined,
-    onClose,
-    onSave,
-  }: Props = $props();
+  let { open, presets, defaultPreset = undefined, busy = false, error = undefined, onClose, onSave }: Props = $props();
 
-  let mode = $derived<"overwrite" | "create">(
-    defaultPreset ? "overwrite" : "create",
-  );
+  let mode = $derived<"overwrite" | "create">(defaultPreset ? "overwrite" : "create");
   let overwriteName = $derived(defaultPreset?.name ?? presets[0]?.name ?? "");
   let newName = $state("");
   const overwriteOptions = $derived<SelectDropdownOption[]>(
@@ -61,10 +44,7 @@
     return undefined;
   });
   const canSave = $derived(
-    !busy &&
-      (mode === "overwrite"
-        ? overwriteName !== ""
-        : normalizedNewName !== "" && newNameError === undefined),
+    !busy && (mode === "overwrite" ? overwriteName !== "" : normalizedNewName !== "" && newNameError === undefined),
   );
 
   function closeDialog(): void {
@@ -81,22 +61,10 @@
   }
 </script>
 
-<Modal
-  {open}
-  title="Save repository preset"
-  width={460}
-  frameId="save-repository-preset"
-  onClose={closeDialog}
->
+<Modal {open} title="Save repository preset" width={460} frameId="save-repository-preset" onClose={closeDialog}>
   <div class="save-preset-content">
     {#if presets.length > 0}
-      <RadioGroup
-        legend="Save as"
-        options={saveModeOptions}
-        value={mode}
-        disabled={busy}
-        onchange={chooseMode}
-      />
+      <RadioGroup legend="Save as" options={saveModeOptions} value={mode} disabled={busy} onchange={chooseMode} />
       <SelectDropdown
         class="preset-select"
         title="Preset to overwrite"

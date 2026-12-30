@@ -122,9 +122,7 @@
     supported_review_actions: [],
   };
 
-  const scrollKey = $derived(
-    [pr.provider, pr.platformHost ?? "", pr.repoPath, pr.number].join("\0"),
-  );
+  const scrollKey = $derived([pr.provider, pr.platformHost ?? "", pr.repoPath, pr.number].join("\0"));
 
   function rememberFilesScroll(scrollTop: number): void {
     filesScrollPositions[scrollKey] = scrollTop;
@@ -184,26 +182,26 @@
         </AddRepositoryAction>
       </div>
     {:else}
-    <DiffFilesLayout
-      reportErrors={true}
-      owner={pr.owner}
-      name={pr.name}
-      number={pr.number}
-      provider={pr.provider}
-      platformHost={pr.platformHost}
-      itemURL={detail?.merge_request.URL}
-      repoPath={pr.repoPath}
-      repositoryKey={repositoryKeyFromWire(detail?.repo)}
-      diffHeadSHA={detail?.diff_head_sha}
-      currentHeadSHA={detail?.merge_request.State === "open" ? detail.platform_head_sha : undefined}
-      capabilities={detail?.repo?.capabilities ?? defaultProviderCapabilities}
-      operations={detail?.repo?.operations}
-      reviewThreads={reviewThreadsFromEvents(detail?.events)}
-      initialScrollTop={filesScrollPositions[scrollKey] ?? 0}
-      onScrollTopChange={rememberFilesScroll}
-      {keyboardActive}
-      phonePresentation={phonePresentation || phoneFilesLayout}
-    />
+      <DiffFilesLayout
+        reportErrors={true}
+        owner={pr.owner}
+        name={pr.name}
+        number={pr.number}
+        provider={pr.provider}
+        platformHost={pr.platformHost}
+        itemURL={detail?.merge_request.URL}
+        repoPath={pr.repoPath}
+        repositoryKey={repositoryKeyFromWire(detail?.repo)}
+        diffHeadSHA={detail?.diff_head_sha}
+        currentHeadSHA={detail?.merge_request.State === "open" ? detail.platform_head_sha : undefined}
+        capabilities={detail?.repo?.capabilities ?? defaultProviderCapabilities}
+        operations={detail?.repo?.operations}
+        reviewThreads={reviewThreadsFromEvents(detail?.events)}
+        initialScrollTop={filesScrollPositions[scrollKey] ?? 0}
+        onScrollTopChange={rememberFilesScroll}
+        {keyboardActive}
+        phonePresentation={phonePresentation || phoneFilesLayout}
+      />
     {/if}
   {/key}
 {/if}

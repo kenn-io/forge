@@ -41,11 +41,7 @@
      mounts the session there, for instance while it waits for a runtime read,
      the slot says so instead of sitting blank. -->
 <div class="session-terminal-frame">
-  <div
-    class="session-terminal-slot"
-    bind:this={node}
-    {@attach sessionSlotAttachment(hostKey)}
-  ></div>
+  <div class="session-terminal-slot" bind:this={node} {@attach sessionSlotAttachment(hostKey)}></div>
   {#if !isSessionMounted(hostKey)}
     <div class="session-terminal-loading" role="status">
       <Spinner size={18} label="" />
@@ -82,10 +78,16 @@
     animation: session-loading-appear 150ms ease-out 400ms both;
   }
   @keyframes session-loading-appear {
-    from { opacity: 0; }
-    to { opacity: 1; }
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .session-terminal-loading { animation-duration: 0s; }
+    .session-terminal-loading {
+      animation-duration: 0s;
+    }
   }
 </style>

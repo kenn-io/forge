@@ -44,7 +44,10 @@
       ref: { provider, platformHost, owner, name, repoPath },
       number,
       viewerCan: {
-        approve: false, merge: false, markReady: true, markDraft: false,
+        approve: false,
+        merge: false,
+        markReady: true,
+        markDraft: false,
         approveWorkflows: false,
       },
       repoSettings: null,
@@ -87,5 +90,4 @@
     flex-direction: column;
     gap: 8px;
   }
-
 </style>

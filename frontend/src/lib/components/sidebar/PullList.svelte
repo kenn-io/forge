@@ -11,14 +11,7 @@
   import { onDestroy, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getStores, getNavigate, getSidebar, getHostState } from "../../context.js";
-  import {
-    FilterDropdown,
-    overlayScrollbars,
-    ScrollBox,
-    showListTop,
-    SidebarToggle,
-    StatusDot,
-  } from "@kenn-io/kit-ui";
+  import { FilterDropdown, overlayScrollbars, ScrollBox, showListTop, SidebarToggle, StatusDot } from "@kenn-io/kit-ui";
   import DiffSidebar from "../diff/DiffSidebar.svelte";
   import GroupedSidebarSection from "../shared/GroupedSidebarSection.svelte";
   import PullRows from "./PullRows.svelte";
@@ -47,11 +40,7 @@
     revealWhenNear,
     targetBudgetForScroll,
   } from "../../utils/render-budget.js";
-  import {
-    buildPullRequestFilesRoute,
-    buildPullRequestRoute,
-    type PullRequestRouteRef,
-  } from "../../routes.js";
+  import { buildPullRequestFilesRoute, buildPullRequestRoute, type PullRequestRouteRef } from "../../routes.js";
 
   const { pulls, sync, grouping, collapsedRepos, settings, detail } = getStores();
   const runtime = getAppRuntime();
@@ -59,12 +48,8 @@
   const hostState = getHostState();
   const { toggleSidebar } = getSidebar();
 
-  const activeWorktreeKey = $derived(
-    hostState.getActiveWorktreeKey?.(),
-  );
-  const groupingMode = $derived(
-    grouping.getGroupingMode(),
-  );
+  const activeWorktreeKey = $derived(hostState.getActiveWorktreeKey?.());
+  const groupingMode = $derived(grouping.getGroupingMode());
   // Playwright-measured with the local PR filter icon and sidebar toggle:
   // the full PR filter row needs 423px, so collapse with a small buffer.
   const COMPACT_FILTER_MAX_WIDTH = 430;
@@ -93,7 +78,12 @@
   }: Props = $props();
 
   let searchInput = $state(pulls.getSearchQuery() ?? "");
-  const searchDebounce = createDebouncedSearch(runtime, "debounce pull request sidebar search", applySearch, pulls.setSearchQuery);
+  const searchDebounce = createDebouncedSearch(
+    runtime,
+    "debounce pull request sidebar search",
+    applySearch,
+    pulls.setSearchQuery,
+  );
   const listError = $derived(pulls.getError());
   const effectiveSearch = $derived(pulls.getEffectiveSearchQuery?.() ?? pulls.getSearchQuery() ?? "");
   const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
@@ -116,10 +106,13 @@
 
   $effect(() => {
     searchInput = untrack(() => pulls.getSearchQuery() ?? "");
-    const execution = untrack(() => runtime.runCommand(
-      pollWhileVisible(Effect.sync(pulls.loadPulls), "15 seconds", { immediate: true }),
-      { operation: "poll pull request sidebar", safeContext: {}, onFailure: () => {} },
-    ));
+    const execution = untrack(() =>
+      runtime.runCommand(pollWhileVisible(Effect.sync(pulls.loadPulls), "15 seconds", { immediate: true }), {
+        operation: "poll pull request sidebar",
+        safeContext: {},
+        onFailure: () => {},
+      }),
+    );
     const unsubscribeSync = sync.subscribeSyncCompleteWithoutLiveUpdates(pulls.loadPulls);
 
     return () => {
@@ -146,15 +139,15 @@
     JSON.stringify([pulls.getFilterState(), effectiveSearch, getGlobalRepo()]),
   );
   const labelChoices = $derived(pullLabelChoices());
-  const filterMenu = $derived(pullListFilterMenu({
-    pulls,
-    grouping,
-    labelMenu: labelFilterMenu,
-    reload: () => pulls.loadPulls(),
-  }));
-  const useCompactFilters = $derived(
-    sidebarWidth <= COMPACT_FILTER_MAX_WIDTH,
+  const filterMenu = $derived(
+    pullListFilterMenu({
+      pulls,
+      grouping,
+      labelMenu: labelFilterMenu,
+      reload: () => pulls.loadPulls(),
+    }),
   );
+  const useCompactFilters = $derived(sidebarWidth <= COMPACT_FILTER_MAX_WIDTH);
   // Only animate compact/expanded swaps after the mode changes on resize;
   // playing the collapse-in transform on initial mount shifts the compact
   // trigger and its anchored dropdown for the first 120ms.
@@ -166,13 +159,9 @@
     }
     lastCompactFilters = compact;
   }
-  const useIconOnlyLocalFilters = $derived(
-    sidebarWidth <= LOCAL_FILTER_ICON_ONLY_MAX_WIDTH,
-  );
+  const useIconOnlyLocalFilters = $derived(sidebarWidth <= LOCAL_FILTER_ICON_ONLY_MAX_WIDTH);
 
-  const groupedPulls = $derived(
-    groupingMode === "byRepo" ? repoGroups(pulls.pullsByRepo(), repoLabelFormatter) : null,
-  );
+  const groupedPulls = $derived(groupingMode === "byRepo" ? repoGroups(pulls.pullsByRepo(), repoLabelFormatter) : null);
 
   function routeRefForPull(pr: PullRequest): PullRequestRouteRef {
     return {
@@ -186,14 +175,7 @@
   }
 
   function handleSelect(ref: PullRequestRouteRef): void {
-    pulls.selectPR(
-      ref.owner,
-      ref.name,
-      ref.number,
-      ref.provider,
-      ref.platformHost,
-      ref.repoPath,
-    );
+    pulls.selectPR(ref.owner, ref.name, ref.number, ref.provider, ref.platformHost, ref.repoPath);
     if (_getDetailTab() === "files") {
       navigate(buildPullRequestFilesRoute(ref));
     } else {
@@ -203,36 +185,36 @@
 
   function isSelected(ref: PullRequestRouteRef): boolean {
     const sel = pulls.getSelectedPR();
-    return sel !== null
-      && sel.owner === ref.owner
-      && sel.name === ref.name
-      && sel.number === ref.number
-      && sel.provider === ref.provider
-      && sel.platformHost === ref.platformHost;
+    return (
+      sel !== null &&
+      sel.owner === ref.owner &&
+      sel.name === ref.name &&
+      sel.number === ref.number &&
+      sel.provider === ref.provider &&
+      sel.platformHost === ref.platformHost
+    );
   }
 
   function pullMatchesSelection(pr: PullRequest, sel: NonNullable<ReturnType<typeof pulls.getSelectedPR>>): boolean {
-    return pr.Number === sel.number
-      && pr.repo.provider === sel.provider
-      && pr.repo.platform_host === sel.platformHost
-      && pr.repo.repo_path === sel.repoPath
-      && pr.repo.owner === sel.owner
-      && pr.repo.name === sel.name;
+    return (
+      pr.Number === sel.number &&
+      pr.repo.provider === sel.provider &&
+      pr.repo.platform_host === sel.platformHost &&
+      pr.repo.repo_path === sel.repoPath &&
+      pr.repo.owner === sel.owner &&
+      pr.repo.name === sel.name
+    );
   }
 
   const selectedPRGroup = $derived.by(() => {
     const sel = pulls.getSelectedPR();
     const groups = groupedPulls;
     if (sel === null || groups === null) return null;
-    return groups.find((group) =>
-      group.items.some((p) => pullMatchesSelection(p, sel)),
-    ) ?? null;
+    return groups.find((group) => group.items.some((p) => pullMatchesSelection(p, sel))) ?? null;
   });
 
   const keepSelectedGroupExpanded = $derived(
-    showSelectedDiffSidebar
-      && _getDetailTab() === "files"
-      && selectedPRGroup !== null,
+    showSelectedDiffSidebar && _getDetailTab() === "files" && selectedPRGroup !== null,
   );
 
   const selectedVisiblePR = $derived.by(() => {
@@ -244,46 +226,44 @@
     // Collapsed grouped modes hide the selected PR row, so the files tab
     // renders the fallback file list instead of losing the diff sidebar.
     if (
-      selectedPRGroup !== null
-      && !keepSelectedGroupExpanded
-      && collapsedRepos.isCollapsed("pulls", selectedPRGroup.collapseKey)
+      selectedPRGroup !== null &&
+      !keepSelectedGroupExpanded &&
+      collapsedRepos.isCollapsed("pulls", selectedPRGroup.collapseKey)
     ) {
       return null;
     }
     return pr;
   });
 
-  const isDiffFocus = $derived(
-    showSelectedDiffSidebar
-      && _getDetailTab() === "files"
-      && selectedVisiblePR !== null,
-  );
+  const isDiffFocus = $derived(showSelectedDiffSidebar && _getDetailTab() === "files" && selectedVisiblePR !== null);
 
   // True when in files tab and selected PR isn't actually rendered in sidebar
   // (either filtered out of list, or in user-collapsed repo group).
   const needsFallbackFileList = $derived(
-    showSelectedDiffSidebar
-      && _getDetailTab() === "files"
-      && pulls.getSelectedPR() !== null
-      && selectedVisiblePR === null,
+    showSelectedDiffSidebar &&
+      _getDetailTab() === "files" &&
+      pulls.getSelectedPR() !== null &&
+      selectedVisiblePR === null,
   );
 
   // Mount rows progressively: large result sets (thousands of closed PRs)
   // otherwise block the main thread for seconds on every filter change.
   // The budget resets whenever the query or grouping changes.
-  const renderViewKey = $derived(JSON.stringify([
-    getGlobalRepo(),
-    pulls.getFilterState(),
-    effectiveSearch,
-    pulls.getFilterStarred(),
-    pulls.getInvolvesMe(),
-    pulls.getUnassigned(),
-    pulls.getAttributeFilters(),
-    // A Map serializes as {}, so list its entries.
-    [...pulls.getLabelFilters()],
-    groupingMode,
-    pulls.getStackTree(),
-  ]));
+  const renderViewKey = $derived(
+    JSON.stringify([
+      getGlobalRepo(),
+      pulls.getFilterState(),
+      effectiveSearch,
+      pulls.getFilterStarred(),
+      pulls.getInvolvesMe(),
+      pulls.getUnassigned(),
+      pulls.getAttributeFilters(),
+      // A Map serializes as {}, so list its entries.
+      [...pulls.getLabelFilters()],
+      groupingMode,
+      pulls.getStackTree(),
+    ]),
+  );
   let listViewport = $state<HTMLDivElement>();
   $effect(() => {
     void renderViewKey;
@@ -313,16 +293,13 @@
   const selectedDisplayIndex = $derived.by(() => {
     const sel = pulls.getSelectedPR();
     if (sel === null) return -1;
-    const ordered = displayGroups === null
-      ? flatRows
-      : displayGroups.flatMap((group) => (group.collapsed ? [] : group.items));
+    const ordered =
+      displayGroups === null ? flatRows : displayGroups.flatMap((group) => (group.collapsed ? [] : group.items));
     return ordered.findIndex((row) => pullMatchesSelection(row.pr, sel));
   });
 
   const mountBudget = $derived(effectiveRenderBudget(renderBudget, selectedDisplayIndex));
-  const renderedGroups = $derived(
-    displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget),
-  );
+  const renderedGroups = $derived(displayGroups === null ? null : applyGroupRenderBudget(displayGroups, mountBudget));
   // Grouping by repository names the repo in the group heading, so its column goes.
   const tableColumns = $derived({
     repo: renderedGroups === null && pulls.isTablePartShown("repo"),
@@ -494,20 +471,20 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="pull-list" onkeydown={handleSelectionKeys}>
-  <div
-    class="filter-bar"
-    class:filter-bar--compact={useCompactFilters}
-    {@attach trackCompactFilterTransition}
-  >
+  <div class="filter-bar" class:filter-bar--compact={useCompactFilters} {@attach trackCompactFilterTransition}>
     <ListCountChip count={visiblePulls.length} capped={pulls.isListCapped()} noun="PRs" />
     <div class="state-toggle">
       {#each filterMenu.state.items as item (item.id)}
-        <button class="state-btn" class:state-btn--active={item.active} onclick={item.onSelect}>{item.shortLabel}</button>
+        <button class="state-btn" class:state-btn--active={item.active} onclick={item.onSelect}>
+          {item.shortLabel}
+        </button>
       {/each}
     </div>
     <div class="group-toggle">
       {#each filterMenu.group.items as item (item.id)}
-        <button class="group-btn" class:group-btn--active={item.active} onclick={item.onSelect}>{item.shortLabel}</button>
+        <button class="group-btn" class:group-btn--active={item.active} onclick={item.onSelect}>
+          {item.shortLabel}
+        </button>
       {/each}
     </div>
     <div class="compact-filter-menu">
@@ -522,10 +499,7 @@
         minWidth="190px"
       />
     </div>
-    <div
-      class="local-filter-menu"
-      class:local-filter-menu--icon-only={useIconOnlyLocalFilters}
-    >
+    <div class="local-filter-menu" class:local-filter-menu--icon-only={useIconOnlyLocalFilters}>
       <FilterDropdown
         label="Filter"
         title="Filter"
@@ -537,12 +511,7 @@
         minWidth="190px"
       />
     </div>
-    <SidebarToggle
-      state="expanded"
-      label="sidebar"
-      onclick={toggleSidebar}
-      class="kit-sidebar-toggle--push"
-    />
+    <SidebarToggle state="expanded" label="sidebar" onclick={toggleSidebar} class="kit-sidebar-toggle--push" />
   </div>
   <div class="search-bar">
     <div class="search-wrap">
@@ -564,11 +533,15 @@
     >
       {#if filterMenu.starred.active}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/>
+          <path
+            d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"
+          />
         </svg>
       {:else}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"/>
+          <path
+            d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"
+          />
         </svg>
       {/if}
     </button>
@@ -609,7 +582,11 @@
     {:else if pulls.isLoading() && pulls.getPulls().length === 0}
       <p class="state-message">Loading…</p>
     {:else if pulls.getError() !== null && pulls.getPulls().length === 0}
-      <p class="state-message state-message--error">Error: {pulls.getError()}<br /><span class="state-retry"><Button size="sm" onclick={() => pulls.loadPulls()}>Retry</Button></span></p>
+      <p class="state-message state-message--error">
+        Error: {pulls.getError()}<br /><span class="state-retry">
+          <Button size="sm" onclick={() => pulls.loadPulls()}>Retry</Button>
+        </span>
+      </p>
     {:else if visiblePulls.length === 0 && sync.getSyncState()?.running && pulls.getPulls().length === 0}
       <div class="state-message sync-message">
         <StatusDot status="working" label="Syncing pull requests from GitHub" size={6} animated />
@@ -630,9 +607,11 @@
           tableLayout && renderedGroups !== null && "pull-table--grouped",
           tableLayout && narrowTable && "pull-table--narrow",
         ]}
-        style:grid-template-columns={tableLayout
-          ? itemTableColumns({ ...tableColumns, titleMin: narrowTable ? NARROW_TABLE_TITLE_MIN : TABLE_TITLE_MIN })
-          : undefined}
+        style:grid-template-columns={
+          tableLayout
+            ? itemTableColumns({ ...tableColumns, titleMin: narrowTable ? NARROW_TABLE_TITLE_MIN : TABLE_TITLE_MIN })
+            : undefined
+        }
       >
         {#if tableLayout}
           <ItemTableHeaders {...tableColumns} />
@@ -651,20 +630,24 @@
       {/if}
     {/if}
     {#if !hasUnmountedRows && pulls.isListCapped()}
-      <ListEndItem rows={pulls.getMoreRows()} more={true} idle={!pulls.isLoading()} label="pull requests" onmore={pulls.loadMorePulls} />
+      <ListEndItem
+        rows={pulls.getMoreRows()}
+        more={true}
+        idle={!pulls.isLoading()}
+        label="pull requests"
+        onmore={pulls.loadMorePulls}
+      />
     {/if}
   </ScrollBox>
   {#if needsFallbackFileList}
     <div class="diff-files-wrap" {@attach overlayScrollbars({ axis: "y" })}>
-                  <DiffSidebar showCommits={false} />
-                </div>
+      <DiffSidebar showCommits={false} />
+    </div>
   {/if}
   <div class="sidebar-footer">
-
     <button class="add-repo-link" onclick={() => navigate("/settings?section=settings-repositories")}>
       + Add repository
     </button>
-
   </div>
 </div>
 
@@ -757,7 +740,9 @@
     color: var(--text-muted);
     cursor: pointer;
     flex-shrink: 0;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .star-filter-btn:hover {

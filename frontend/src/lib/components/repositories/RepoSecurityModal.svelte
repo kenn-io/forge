@@ -3,11 +3,7 @@
   import { Button, Card, Chip, formatRelativeTime, overlayScrollbars, type ChipTone } from "@kenn-io/kit-ui";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
-  import {
-    providerHostRouteParams,
-    providerRouteParams,
-    providerUsesHostRoute,
-  } from "../../api/provider-routes.js";
+  import { providerHostRouteParams, providerRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import type { RepoSecurityAlert, RepoSecurityAlerts, RepoSecurityScannerStatus } from "../../api/types.js";
   import { ExternalLinkIcon, ShieldAlertIcon, ShieldCheckIcon } from "../../icons.js";
@@ -147,13 +143,7 @@
   });
 </script>
 
-<Modal
-  open
-  ariaLabel={`Security alerts for ${key}`}
-  width={760}
-  frameId="repo-security-modal"
-  onClose={onclose}
->
+<Modal open ariaLabel={`Security alerts for ${key}`} width={760} frameId="repo-security-modal" onClose={onclose}>
   <div class="security-modal">
     <header class="security-modal__header">
       <div class="security-modal__title-group">
@@ -166,19 +156,12 @@
       </div>
       <div class="security-modal__header-actions">
         {#if providerSecurityURL}
-          <a
-            class="security-modal__external-link"
-            href={providerSecurityURL}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <a class="security-modal__external-link" href={providerSecurityURL} target="_blank" rel="noopener noreferrer">
             Open on {summary.platform_host}
             <ExternalLinkIcon size="12" strokeWidth="2" aria-hidden="true" />
           </a>
         {/if}
-        <Button size="sm" type="button" onclick={onclose}>
-          Close
-        </Button>
+        <Button size="sm" type="button" onclick={onclose}>Close</Button>
       </div>
     </header>
 
@@ -202,19 +185,13 @@
               </Chip>
             {/if}
             {#if effectiveSummary.fix_available_count > 0}
-              <Chip size="xs" tone="success" uppercase={false}>
-                {effectiveSummary.fix_available_count} with fix
-              </Chip>
+              <Chip size="xs" tone="success" uppercase={false}>{effectiveSummary.fix_available_count} with fix</Chip>
             {/if}
             {#if effectiveSummary.stale}
-              <Chip size="xs" tone="warning" uppercase={false}>
-                Stale
-              </Chip>
+              <Chip size="xs" tone="warning" uppercase={false}>Stale</Chip>
             {/if}
             {#if effectiveSummary.partial}
-              <Chip size="xs" tone="warning" uppercase={false}>
-                Partial
-              </Chip>
+              <Chip size="xs" tone="warning" uppercase={false}>Partial</Chip>
             {/if}
           </div>
           {#if effectiveSummary.last_synced_at}
@@ -259,9 +236,7 @@
       {:else if loadError}
         <div class="security-modal__state security-modal__state--error">
           <p>{loadError}</p>
-          <Button size="sm" type="button" onclick={() => (reloadToken += 1)}>
-            Retry
-          </Button>
+          <Button size="sm" type="button" onclick={() => (reloadToken += 1)}>Retry</Button>
         </div>
       {:else if alerts.length > 0}
         <section class="security-modal__alerts" aria-label="Open alerts">
@@ -313,9 +288,7 @@
                     <span class="security-modal__muted">affected <code>{alert.vulnerable_version_range}</code></span>
                   {/if}
                   {#if alert.patched_version}
-                    <Chip size="xs" tone="success" uppercase={false}>
-                      Fix: {alert.patched_version}
-                    </Chip>
+                    <Chip size="xs" tone="success" uppercase={false}>Fix: {alert.patched_version}</Chip>
                   {:else if alert.kind === "dependency"}
                     <span class="security-modal__muted">No patched version yet</span>
                   {/if}
@@ -330,16 +303,15 @@
         <p class="security-modal__state">No open vulnerability alerts were reported by the last successful sync.</p>
       {:else if effectiveSummary?.status === "permission_denied"}
         <p class="security-modal__state">
-          {effectiveSummary.status_reason || "Security alerts could not be read with the current credentials. Grant Dependabot alerts: read access and resync."}
+          {effectiveSummary.status_reason ||
+            "Security alerts could not be read with the current credentials. Grant Dependabot alerts: read access and resync."}
         </p>
       {:else if effectiveSummary?.status === "disabled"}
         <p class="security-modal__state">
           {effectiveSummary.status_reason || "Security alerts are disabled for this repository."}
         </p>
       {:else if effectiveSummary?.status === "unsupported"}
-        <p class="security-modal__state">
-          No security alert scanner is configured for this provider yet.
-        </p>
+        <p class="security-modal__state">No security alert scanner is configured for this provider yet.</p>
       {:else if effectiveSummary?.status === "error"}
         <p class="security-modal__state security-modal__state--error">
           {effectiveSummary.status_reason || "The last security alert sync failed."}

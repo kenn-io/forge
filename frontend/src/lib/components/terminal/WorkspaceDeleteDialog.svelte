@@ -49,7 +49,9 @@
         check = { count: 0 };
         return;
       }
-      startCheck(ids, (result) => { check = result; });
+      startCheck(ids, (result) => {
+        check = result;
+      });
       return () => interruptCheck?.();
     });
   });
@@ -58,10 +60,9 @@
     check = "checking";
     interruptCheck = runtime.runCommand(
       executeGeneratedApiRequest("count local-only commits", (client, signal) =>
-        client.WorkspacesService.getWorkspaceLocalOnlyCommits(
-          bulk ? { id: ids, skip_dirty: true } : { id: ids },
-          { signal },
-        ),
+        client.WorkspacesService.getWorkspaceLocalOnlyCommits(bulk ? { id: ids, skip_dirty: true } : { id: ids }, {
+          signal,
+        }),
       ).pipe(Effect.tap(({ count }) => Effect.sync(() => settle({ count })))),
       {
         operation: "count local-only commits",
@@ -93,9 +94,7 @@
   const secondMessage = $derived.by(() => {
     const after = `can't be recovered after ${bulk ? "they're" : "it's"} deleted.`;
     if (check === "failed") return `Any commits that exist only in ${holder} ${after}`;
-    return count === 1
-      ? `It exists only in ${holder} and ${after}`
-      : `They exist only in ${holder} and ${after}`;
+    return count === 1 ? `It exists only in ${holder} and ${after}` : `They exist only in ${holder} and ${after}`;
   });
 
   function askAgain(): void {

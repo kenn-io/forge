@@ -8,7 +8,8 @@
   import { getPage } from "../../stores/router.svelte.ts";
   import StatusBar from "./StatusBar.svelte";
 
-  let { runtime, configureStores }: { runtime: AppRuntime; configureStores?: (stores: StoreInstances) => void } = $props();
+  let { runtime, configureStores }: { runtime: AppRuntime; configureStores?: (stores: StoreInstances) => void } =
+    $props();
   setAppRuntime(untrack(() => runtime));
 
   const stores = createAppStores({ runtime: untrack(() => runtime), getPage }).stores;

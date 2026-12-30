@@ -12,7 +12,14 @@
   import { observeResize } from "../../browser/observers.js";
   import { getStores } from "../../context.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
-  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    followPRDraft,
+    isSendingPRDraft,
+    readPRDraft,
+    sendPRDraft,
+    takePRDraft,
+    writePRDraft,
+  } from "../../stores/pr-drafts.svelte.js";
   import type { StoreInstances } from "../../types.js";
   import { authorName } from "../../utils/author-name.js";
   import type { RepoContext } from "../../utils/markdown.js";
@@ -59,13 +66,9 @@
   let focusExecution: AppExecution<void, never> | null = null;
   // Comments hidden on the provider that the reader opened; 0 is the first comment.
   let expandedHidden = $state<number[]>([]);
-  const rootVisible = $derived(
-    reviewThreadProviderHiddenState(thread) === null || expandedHidden.includes(0),
-  );
+  const rootVisible = $derived(reviewThreadProviderHiddenState(thread) === null || expandedHidden.includes(0));
 
-  const hasUnsentReply = $derived(
-    replying && canReply && !thread.resolved && replyBody.trim() !== "",
-  );
+  const hasUnsentReply = $derived(replying && canReply && !thread.resolved && replyBody.trim() !== "");
   $effect(() => (hasUnsentReply ? stores?.diffReviewDraft?.holdUnsentText() : undefined));
 
   function providerHiddenLabel(reason: string | null): string {
@@ -78,9 +81,7 @@
     const execution = runtime.runCommand(
       Effect.scoped(
         Effect.gen(function* () {
-          const layoutScheduler = yield* makeAnimationFrameScheduler(
-            Effect.sync(() => updatePanelWidth(node)),
-          );
+          const layoutScheduler = yield* makeAnimationFrameScheduler(Effect.sync(() => updatePanelWidth(node)));
           const scheduleLayout = (): void => {
             layoutScheduler.schedule();
           };
@@ -91,10 +92,11 @@
               window.addEventListener("resize", scheduleLayout);
               scheduleLayout();
             }),
-            () => Effect.sync(() => {
-              container?.removeEventListener("scroll", scheduleLayout);
-              window.removeEventListener("resize", scheduleLayout);
-            }),
+            () =>
+              Effect.sync(() => {
+                container?.removeEventListener("scroll", scheduleLayout);
+                window.removeEventListener("resize", scheduleLayout);
+              }),
           );
           if (typeof ResizeObserver !== "undefined") {
             if (container) yield* observeResize(container, scheduleLayout);
@@ -149,9 +151,7 @@
     replying = true;
     error = null;
     focusExecution = runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => textareaEl?.focus({ preventScroll: true }))),
-      ),
+      Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => textareaEl?.focus({ preventScroll: true })))),
       {
         operation: "focus inline review reply",
         safeContext: { threadId: thread.id },
@@ -182,18 +182,22 @@
     const body = replyBody;
     sending = true;
     error = null;
-    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
-      onreply(thread, body, {
-        onSuccess: () => {
-          resolve();
-          closeReply();
-        },
-        onSettled: () => {
-          sending = false;
-          reject(new Error("thread reply failed"));
-        },
-      });
-    }));
+    void sendPRDraft(
+      draftKey,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          onreply(thread, body, {
+            onSuccess: () => {
+              resolve();
+              closeReply();
+            },
+            onSettled: () => {
+              sending = false;
+              reject(new Error("thread reply failed"));
+            },
+          });
+        }),
+    );
   }
 
   followPRDraft(
@@ -223,7 +227,8 @@
         class="provider-hidden-toggle"
         type="button"
         onclick={() =>
-          (expandedHidden = expanded ? expandedHidden.filter((item) => item !== key) : [...expandedHidden, key])}
+          (expandedHidden = expanded ? expandedHidden.filter((item) => item !== key) : [...expandedHidden, key])
+        }
         aria-expanded={expanded}
       >
         {expanded ? "Collapse" : "Show comment"}
@@ -292,12 +297,7 @@
           <p class="review-thread-error">{error}</p>
         {/if}
         <div class="review-thread-actions">
-          <Button
-            class="review-thread-btn"
-            size="sm"
-            onclick={cancelReply}
-            disabled={submitting}
-          >
+          <Button class="review-thread-btn" size="sm" onclick={cancelReply} disabled={submitting}>
             <XIcon size={14} />
             Cancel
           </Button>
@@ -316,13 +316,7 @@
       </div>
     {:else}
       <div class="review-thread-actions review-thread-actions--idle">
-        <Button
-          class="review-thread-btn"
-          size="sm"
-          surface="soft"
-          tone="neutral"
-          onclick={startReply}
-        >
+        <Button class="review-thread-btn" size="sm" surface="soft" tone="neutral" onclick={startReply}>
           <MessageSquareReplyIcon size={14} />
           Reply
         </Button>

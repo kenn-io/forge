@@ -3,10 +3,8 @@
   import { tick, type Snippet } from "svelte";
   import { getSidebar, getStores } from "../context.js";
   import SidebarLayout from "../components/shared/SidebarLayout.svelte";
-  import IssueList
-    from "../components/sidebar/IssueList.svelte";
-  import IssueDetail
-    from "../components/detail/IssueDetail.svelte";
+  import IssueList from "../components/sidebar/IssueList.svelte";
+  import IssueDetail from "../components/detail/IssueDetail.svelte";
   import KataLinksPanel from "../components/kata/KataLinksPanel.svelte";
   import DetailPaneLayout from "../components/shared/DetailPaneLayout.svelte";
   import type { TabbedPanelLeaf } from "../components/shared/tabbed-panel-layout.js";
@@ -66,14 +64,12 @@
 
   const selectedRepositoryKey = $derived.by(() => {
     if (!routeSelection || routeSelection.repositoryKey) return routeSelection?.repositoryKey;
-    const item = issues.getIssues().find((item) =>
-      item.Number === routeSelection.number && repoIdentityMatches(item, routeSelection),
-    );
+    const item = issues
+      .getIssues()
+      .find((item) => item.Number === routeSelection.number && repoIdentityMatches(item, routeSelection));
     return repositoryKeyFromWire(item?.repo);
   });
-  const selectedIssue = $derived(
-    routeSelection ? { ...routeSelection, repositoryKey: selectedRepositoryKey } : null,
-  );
+  const selectedIssue = $derived(routeSelection ? { ...routeSelection, repositoryKey: selectedRepositoryKey } : null);
 
   const commentNavigation = $derived(
     selectedIssue ? getCommentNavigation({ ...selectedIssue, itemType: "issue" }) : null,
@@ -159,21 +155,24 @@
   }
 
   $effect(() => {
-    return registerScopedActions("issues-view", listDetailActions({
-      id: "issues",
-      page: "issues",
-      scope: "view-issues",
-      name: "issue",
-      layout: () => paneLayout,
-      detail: () => (selectedIssue === null ? undefined : detailHost),
-      pane: () => "conversation",
-      list: () => sidebarListViewport("issue-list"),
-      listOwnsArrowKeys: (focused) => sidebarListViewport("issue-list")?.contains(focused) === true,
-      canStep: canStepIssues,
-      step: stepIssue,
-      canFocusList: () => !hideSidebar,
-      focusList: focusIssueList,
-    }));
+    return registerScopedActions(
+      "issues-view",
+      listDetailActions({
+        id: "issues",
+        page: "issues",
+        scope: "view-issues",
+        name: "issue",
+        layout: () => paneLayout,
+        detail: () => (selectedIssue === null ? undefined : detailHost),
+        pane: () => "conversation",
+        list: () => sidebarListViewport("issue-list"),
+        listOwnsArrowKeys: (focused) => sidebarListViewport("issue-list")?.contains(focused) === true,
+        canStep: canStepIssues,
+        step: stepIssue,
+        canFocusList: () => !hideSidebar,
+        focusList: focusIssueList,
+      }),
+    );
   });
 </script>
 
@@ -209,64 +208,62 @@
           {inlineWorkspace}
         />
       {:else if paneLayout !== null}
-      <DetailPaneLayout
-        routeTabKey={commentNavigation ? "conversation" : undefined}
-        routeNavigation={commentNavigation}
-        layout={paneLayout}
-        tabs={paneTabs}
-        tablistLabel="Issue detail panes"
-        leafLabel="Issue detail pane group"
-        paneLeafExtras={workspacePaneControls ? workspaceLeafExtras : undefined}
-        onFocusPane={handlePaneFocus}
-      >
-        {#snippet renderPane(tabKey, visible, _inputActive)}
-          {#if tabKey === "conversation"}
-            <IssueDetail
-              {visible}
-              owner={selectedIssue.owner}
-              name={selectedIssue.name}
-              number={selectedIssue.number}
-              provider={selectedIssue.provider}
-              platformHost={selectedIssue.platformHost}
-              repositoryKey={selectedIssue.repositoryKey}
-              repoPath={selectedIssue.repoPath}
-              autoSync={autoSyncDetail}
-              hideStaleWhileLoading={hideStaleDetailWhileLoading}
-              {onOpenWorkspace}
-              {onViewWorkspaces}
-              {inlineWorkspace}
-            />
-          {:else if tabKey === "kata"}
-            <KataLinksPanel
-              subject={{
-                kind: "issue",
-                provider: selectedIssue.provider,
-                ...(selectedIssue.platformHost === undefined
-                  ? {}
-                  : { platformHost: selectedIssue.platformHost }),
-                owner: selectedIssue.owner,
-                name: selectedIssue.name,
-                number: selectedIssue.number,
-              }}
-              active={visible}
-            />
-          {:else if tabKey === "workspace" && inlineWorkspace && visible}
-            <!-- Portal target for the single live terminal subtree, which the
+        <DetailPaneLayout
+          routeTabKey={commentNavigation ? "conversation" : undefined}
+          routeNavigation={commentNavigation}
+          layout={paneLayout}
+          tabs={paneTabs}
+          tablistLabel="Issue detail panes"
+          leafLabel="Issue detail pane group"
+          paneLeafExtras={workspacePaneControls ? workspaceLeafExtras : undefined}
+          onFocusPane={handlePaneFocus}
+        >
+          {#snippet renderPane(tabKey, visible, _inputActive)}
+            {#if tabKey === "conversation"}
+              <IssueDetail
+                {visible}
+                owner={selectedIssue.owner}
+                name={selectedIssue.name}
+                number={selectedIssue.number}
+                provider={selectedIssue.provider}
+                platformHost={selectedIssue.platformHost}
+                repositoryKey={selectedIssue.repositoryKey}
+                repoPath={selectedIssue.repoPath}
+                autoSync={autoSyncDetail}
+                hideStaleWhileLoading={hideStaleDetailWhileLoading}
+                {onOpenWorkspace}
+                {onViewWorkspaces}
+                {inlineWorkspace}
+              />
+            {:else if tabKey === "kata"}
+              <KataLinksPanel
+                subject={{
+                  kind: "issue",
+                  provider: selectedIssue.provider,
+                  ...(selectedIssue.platformHost === undefined ? {} : { platformHost: selectedIssue.platformHost }),
+                  owner: selectedIssue.owner,
+                  name: selectedIssue.name,
+                  number: selectedIssue.number,
+                }}
+                active={visible}
+              />
+            {:else if tabKey === "workspace" && inlineWorkspace && visible}
+              <!-- Portal target for the single live terminal subtree, which the
                  frontend host reparents in here. Mounted only while visible: a slot
                  that lingered behind another tab or a zoom would stay the registered
                  host and strand the terminal off screen. Unmounting parks it. -->
-            <div class="detail-pane-workspace-slot" {@attach inlineWorkspace.slotAttachment}></div>
-          {:else if isSessionPaneKey(tabKey)}
-            {@const sessionPane = inlineWorkspace?.sessionPane() ?? null}
-            {#if sessionPane}
-              <!-- The frontend supplies the body: it owns the session registry, and
+              <div class="detail-pane-workspace-slot" {@attach inlineWorkspace.slotAttachment}></div>
+            {:else if isSessionPaneKey(tabKey)}
+              {@const sessionPane = inlineWorkspace?.sessionPane() ?? null}
+              {#if sessionPane}
+                <!-- The frontend supplies the body: it owns the session registry, and
                    the visibility argument travels with it so a pane tabbed behind a
                    sibling leaves its terminal inert rather than off screen and live. -->
-              {@render sessionPane({ paneKey: tabKey, visible })}
+                {@render sessionPane({ paneKey: tabKey, visible })}
+              {/if}
             {/if}
-          {/if}
-        {/snippet}
-      </DetailPaneLayout>
+          {/snippet}
+        </DetailPaneLayout>
       {/if}
       <!-- The terminal dock, anchored at this surface's bottom edge while the
            container pane has retired because it is empty or row-only. The dock

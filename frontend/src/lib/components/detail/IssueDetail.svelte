@@ -12,21 +12,23 @@
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { transientClipboardFeedback } from "../../browser/clipboard-feedback.js";
-  import { canonicalProvider, providerItemPath, providerRepoPath, providerRouteParams, resolvedPlatformHost, providerHostRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
-  import type { IssueDetail, Label, ProviderCapabilities, QuickAction } from "../../api/types.js";
   import {
-    getStores,
-    getNavigate,
-  } from "../../context.js";
+    canonicalProvider,
+    providerItemPath,
+    providerRepoPath,
+    providerRouteParams,
+    resolvedPlatformHost,
+    providerHostRouteParams,
+    providerUsesHostRoute,
+  } from "../../api/provider-routes.js";
+  import type { IssueDetail, Label, ProviderCapabilities, QuickAction } from "../../api/types.js";
+  import { getStores, getNavigate } from "../../context.js";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { RoutableItemRef } from "../../stores/router.svelte.js";
   import type { BodyBase } from "../../stores/ordered-mutations.js";
   import { openAfterAdd } from "./open-after-add.js";
-  import {
-    runReturnedWorkspaceQuickAction,
-    runWorkspaceQuickAction,
-  } from "../../stores/workspace-quick-actions.js";
+  import { runReturnedWorkspaceQuickAction, runWorkspaceQuickAction } from "../../stores/workspace-quick-actions.js";
   import { detailSessionLaunchLeaf } from "../../stores/paneLayout.svelte.js";
   import type { WorkspaceRuntimeLaunchLeaf } from "../terminal/workspace-runtime-workflow.js";
   import type { IssueDetailSyncMode } from "../../stores/issues.svelte.js";
@@ -34,7 +36,12 @@
   import type { CommentReactionContent } from "./comment-reactions.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
   import { moveTaskListItem, toggleTaskListItem } from "../../utils/task-list.js";
-  import { displayedCapabilities, firstUnavailableGate, operationGate, showsCredentialNotice } from "./operation-gates.js";
+  import {
+    displayedCapabilities,
+    firstUnavailableGate,
+    operationGate,
+    showsCredentialNotice,
+  } from "./operation-gates.js";
   import CredentialNotice from "../accounts/CredentialNotice.svelte";
   import { copyToClipboard, formatRelativeTime, StatusDot } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
@@ -48,7 +55,7 @@
   import { runLinkedRemoteItemQuickAction } from "../../stores/bulk-quick-action.js";
   import { createFleetItemWorkspace, type FleetItemWorkspaceItem } from "../../stores/fleet-item-workspace.svelte.js";
   import WorkspaceHostAlternatives from "../workspace/WorkspaceHostAlternatives.svelte";
-    import { AdaptiveActionGrid, Button, Chip, Modal } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, Button, Chip, Modal } from "@kenn-io/kit-ui";
   import { Spinner } from "@kenn-io/kit-ui";
   import LabelRow from "../shared/LabelRow.svelte";
   import { ScrollBox } from "@kenn-io/kit-ui";
@@ -105,22 +112,17 @@
   let manualRefreshPending = $state(false);
   let manualRefreshGeneration = 0;
 
-  function isCurrentManualRefresh(
-    requestGeneration: number,
-    requestIdentity: WorkspaceItemIdentity,
-  ): boolean {
-    return !componentDestroyed
-      && requestGeneration === manualRefreshGeneration
-      && identityEquals(requestIdentity, $state.snapshot(itemIdentity));
+  function isCurrentManualRefresh(requestGeneration: number, requestIdentity: WorkspaceItemIdentity): boolean {
+    return (
+      !componentDestroyed &&
+      requestGeneration === manualRefreshGeneration &&
+      identityEquals(requestIdentity, $state.snapshot(itemIdentity))
+    );
   }
 
   function refreshDetail(): void {
-    if (
-      manualRefreshPending
-      || issues.isIssueDetailLoading()
-      || issues.isIssueDetailSyncing()
-      || detailMismatch
-    ) return;
+    if (manualRefreshPending || issues.isIssueDetailLoading() || issues.isIssueDetailSyncing() || detailMismatch)
+      return;
     const requestIdentity = $state.snapshot(itemIdentity);
     const requestGeneration = ++manualRefreshGeneration;
     manualRefreshPending = true;
@@ -261,22 +263,19 @@
   const detailMismatch = $derived.by(() => {
     const d = issues.getIssueDetail();
     if (d == null) return false;
-    if (
-      d.repo_owner !== owner ||
-      d.repo_name !== name ||
-      (d.issue?.Number ?? -1) !== number
-    ) {
+    if (d.repo_owner !== owner || d.repo_name !== name || (d.issue?.Number ?? -1) !== number) {
       return true;
     }
     // Props may carry provider aliases (gh) or omit the default host
     // (Activity URLs) while the payload is canonical and concrete;
     // treating those as stale would disable every mutation action on a
     // detail that is in fact current.
-    return canonicalProvider(d.repo?.provider ?? "") !== canonicalProvider(provider)
-      || d.repo?.repo_path !== repoPath
-      || !repositoryKeyAllows(repositoryKey, repositoryKeyFromWire(d.repo))
-      || resolvedPlatformHost(provider, d.repo?.platform_host)
-        !== resolvedPlatformHost(provider, platformHost);
+    return (
+      canonicalProvider(d.repo?.provider ?? "") !== canonicalProvider(provider) ||
+      d.repo?.repo_path !== repoPath ||
+      !repositoryKeyAllows(repositoryKey, repositoryKeyFromWire(d.repo)) ||
+      resolvedPlatformHost(provider, d.repo?.platform_host) !== resolvedPlatformHost(provider, platformHost)
+    );
   });
 
   // A restored snapshot stays readable, but cannot authorize actions until revalidated.
@@ -287,10 +286,7 @@
   // reconcile effect below must not fire the override reconciliation for
   // a detail payload that belongs to a different issue (e.g. one still
   // in-flight from a prior route).
-  function detailMatchesIdentity(
-    detail: IssueDetail,
-    identity: WorkspaceItemIdentity,
-  ): boolean {
+  function detailMatchesIdentity(detail: IssueDetail, identity: WorkspaceItemIdentity): boolean {
     return (
       detail.repo_owner === identity.owner &&
       detail.repo_name === identity.name &&
@@ -303,11 +299,7 @@
     );
   }
 
-  function editTimelineComment(
-    event: { PlatformID: number | null },
-    body: string,
-    callbacks: MutationCallbacks,
-  ): void {
+  function editTimelineComment(event: { PlatformID: number | null }, body: string, callbacks: MutationCallbacks): void {
     if (staleIssue || event.PlatformID === null) {
       callbacks.onFailure?.(
         staleIssue ? "Refresh issue details before editing a comment" : "Comment identifier is unavailable",
@@ -367,22 +359,22 @@
     const requestIdentity = $state.snapshot(itemIdentity);
     const loadedRepositoryKey = untrack(() => {
       const loaded = issues.getIssueDetail();
-      return loaded
-        && loaded.repo_owner === requestOwner
-        && loaded.repo_name === requestName
-        && (loaded.issue?.Number ?? -1) === requestNumber
+      return loaded &&
+        loaded.repo_owner === requestOwner &&
+        loaded.repo_name === requestName &&
+        (loaded.issue?.Number ?? -1) === requestNumber
         ? repositoryKeyFromWire(loaded.repo)
         : undefined;
     });
     const hydratedSameRepository =
-      lastDetailLoadRepositoryKey === undefined
-      && requestRepositoryKey !== undefined
-      && (loadedRepositoryKey === undefined || sameRepositoryKey(loadedRepositoryKey, requestRepositoryKey));
+      lastDetailLoadRepositoryKey === undefined &&
+      requestRepositoryKey !== undefined &&
+      (loadedRepositoryKey === undefined || sameRepositoryKey(loadedRepositoryKey, requestRepositoryKey));
     const shouldLoad =
-      lastDetailLoadIdentity === null
-      || !identityEquals(lastDetailLoadIdentity, requestIdentity)
-      || (!sameRepositoryKey(lastDetailLoadRepositoryKey, requestRepositoryKey) && !hydratedSameRepository)
-      || lastDetailLoadAutoSync !== requestAutoSync;
+      lastDetailLoadIdentity === null ||
+      !identityEquals(lastDetailLoadIdentity, requestIdentity) ||
+      (!sameRepositoryKey(lastDetailLoadRepositoryKey, requestRepositoryKey) && !hydratedSameRepository) ||
+      lastDetailLoadAutoSync !== requestAutoSync;
     if (shouldLoad) {
       lastDetailLoadIdentity = requestIdentity;
       lastDetailLoadRepositoryKey = requestRepositoryKey;
@@ -392,30 +384,20 @@
     }
     untrack(() => {
       if (shouldLoad) {
-        issues.loadIssueDetail(
-          requestOwner,
-          requestName,
-          requestNumber,
-          {
-            sync: requestAutoSync,
-            provider: requestProvider,
-            platformHost: requestPlatformHost,
-            repositoryKey: requestRepositoryKey,
-            repoPath: requestRepoPath,
-          },
-        );
-      }
-      issues.startIssueDetailPolling(
-        requestOwner,
-        requestName,
-        requestNumber,
-        {
+        issues.loadIssueDetail(requestOwner, requestName, requestNumber, {
+          sync: requestAutoSync,
           provider: requestProvider,
           platformHost: requestPlatformHost,
           repositoryKey: requestRepositoryKey,
           repoPath: requestRepoPath,
-        },
-      );
+        });
+      }
+      issues.startIssueDetailPolling(requestOwner, requestName, requestNumber, {
+        provider: requestProvider,
+        platformHost: requestPlatformHost,
+        repositoryKey: requestRepositoryKey,
+        repoPath: requestRepoPath,
+      });
     });
     return () => issues.stopIssueDetailPolling();
   });
@@ -506,8 +488,9 @@
 
   function openLabelPicker(event?: MouseEvent): void {
     if (labelGate.unavailable) return;
-    labelPickerAnchor = (event?.currentTarget as HTMLElement | null)?.closest<HTMLDivElement>(".label-editor-anchor")
-      ?? labelPickerAnchor;
+    labelPickerAnchor =
+      (event?.currentTarget as HTMLElement | null)?.closest<HTMLDivElement>(".label-editor-anchor") ??
+      labelPickerAnchor;
     if (event !== undefined && labelPickerOpen) {
       closeLabelPicker();
       return;
@@ -543,7 +526,9 @@
       yield* loadLabelCatalogWithRefresh({
         isActive: isCurrent,
         loadOnce: executeGeneratedApiRequest("GET issue label catalog", (client, signal) =>
-          providerUsesHostRoute(selectedRef) ? client.RepositoriesService.listRepoLabelsOnHost({ ...providerHostRouteParams(selectedRef) }, { signal }) : client.RepositoriesService.listRepoLabels({ ...providerRouteParams(selectedRef) }, { signal }),
+          providerUsesHostRoute(selectedRef)
+            ? client.RepositoriesService.listRepoLabelsOnHost({ ...providerHostRouteParams(selectedRef) }, { signal })
+            : client.RepositoriesService.listRepoLabels({ ...providerRouteParams(selectedRef) }, { signal }),
         ).pipe(
           Effect.map((data) => ({
             labels: data.labels ?? [],
@@ -551,22 +536,25 @@
             syncing: data.syncing ?? false,
           })),
         ),
-        onUpdate: (catalog) => Effect.gen(function* () {
-          yield* Effect.sync(() => {
-            if (!isCurrent()) return;
-            labelCatalog = catalog.labels;
-            labelCatalogSyncing = Boolean(catalog.stale || catalog.syncing);
-          });
-          yield* Effect.promise(() => tick());
-          yield* Effect.sync(() => {
-            if (isCurrent()) positionLabelPicker();
-          });
-        }),
+        onUpdate: (catalog) =>
+          Effect.gen(function* () {
+            yield* Effect.sync(() => {
+              if (!isCurrent()) return;
+              labelCatalog = catalog.labels;
+              labelCatalogSyncing = Boolean(catalog.stale || catalog.syncing);
+            });
+            yield* Effect.promise(() => tick());
+            yield* Effect.sync(() => {
+              if (isCurrent()) positionLabelPicker();
+            });
+          }),
       });
     }).pipe(
-      Effect.ensuring(Effect.sync(() => {
-        if (isCurrent()) labelCatalogSyncing = false;
-      })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (isCurrent()) labelCatalogSyncing = false;
+        }),
+      ),
     );
     labelCatalogExecution = runtime.runCommand(program, {
       operation: "load issue label catalog",
@@ -574,9 +562,10 @@
       onFailure: (failure) => {
         if (!isCurrent()) return;
         labelCatalogFailed = true;
-        labelPickerError = failure._tag === "ApiProblemError"
-          ? failure.problem.detail ?? failure.problem.title ?? "failed to load labels"
-          : "Could not reach Kenn Forge";
+        labelPickerError =
+          failure._tag === "ApiProblemError"
+            ? (failure.problem.detail ?? failure.problem.title ?? "failed to load labels")
+            : "Could not reach Kenn Forge";
       },
     });
   }
@@ -633,16 +622,27 @@
 
   function loadUserCandidates(query: string) {
     return executeGeneratedApiRequest("GET issue user candidates", (client, signal) =>
-      providerUsesHostRoute(routeRef) ? client.RepositoriesService.getCommentAutocompleteOnHost({ ...providerHostRouteParams(routeRef) }, { trigger: "@", q: query, limit: 25 }, { signal }) : client.RepositoriesService.getCommentAutocomplete({ ...providerRouteParams(routeRef) }, { trigger: "@", q: query, limit: 25 }, { signal }),
+      providerUsesHostRoute(routeRef)
+        ? client.RepositoriesService.getCommentAutocompleteOnHost(
+            { ...providerHostRouteParams(routeRef) },
+            { trigger: "@", q: query, limit: 25 },
+            { signal },
+          )
+        : client.RepositoriesService.getCommentAutocomplete(
+            { ...providerRouteParams(routeRef) },
+            { trigger: "@", q: query, limit: 25 },
+            { signal },
+          ),
     ).pipe(
       retryIdempotentRead,
       Effect.map((data) => data.users ?? []),
-      Effect.mapError((failure) =>
-        new Error(
-          failure._tag === "ApiProblemError"
-            ? failure.problem.detail ?? failure.problem.title ?? "failed to load users"
-            : "Could not reach Kenn Forge",
-        ),
+      Effect.mapError(
+        (failure) =>
+          new Error(
+            failure._tag === "ApiProblemError"
+              ? (failure.problem.detail ?? failure.problem.title ?? "failed to load users")
+              : "Could not reach Kenn Forge",
+          ),
       ),
     );
   }
@@ -650,10 +650,8 @@
   function userAvatarURL(username: string): string {
     if (canonicalProvider(provider) !== "github") return "";
     const login = encodeURIComponent(username.trim());
-    const host = issues.getIssueDetail()?.repo?.platform_host
-      ?? issues.getIssueDetail()?.platform_host
-      ?? platformHost
-      ?? "";
+    const host =
+      issues.getIssueDetail()?.repo?.platform_host ?? issues.getIssueDetail()?.platform_host ?? platformHost ?? "";
     if (login === "" || host === "") return "";
     return `https://${host}/${login}.png?size=40`;
   }
@@ -688,14 +686,14 @@
   // Per-operation mutation availability from the issue detail payload.
   const repoOperations = $derived(issues.getIssueDetail()?.repo?.operations);
   const credentialHost = $derived(issues.getIssueDetail()?.repo?.platform_host ?? platformHost ?? "");
-  const credentialNotice = $derived(Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)));
+  const credentialNotice = $derived(
+    Object.values(repoOperations ?? {}).some((op) => showsCredentialNotice(op, credentialHost)),
+  );
   const addCommentGate = $derived(operationGate(repoOperations?.add_comment));
   const editCommentGate = $derived(operationGate(repoOperations?.edit_comment));
   const deleteCommentGate = $derived(operationGate(repoOperations?.delete_comment));
   const reactCommentGate = $derived(operationGate(repoOperations?.react_comment));
-  const labelGate = $derived(firstUnavailableGate(
-    repoOperations?.add_label, repoOperations?.remove_label,
-  ));
+  const labelGate = $derived(firstUnavailableGate(repoOperations?.add_label, repoOperations?.remove_label));
   const assigneeGate = $derived(operationGate(repoOperations?.set_assignees));
   // Body task-list writes are content edits with their own operation
   // key, so rate limits gate them just like credential failures.
@@ -726,7 +724,9 @@
   // still in flight, and a round-trip back to this issue must keep the
   // button disabled or a second click sends a duplicate create.
   const workspaceCreateBlocked = $derived(workspaceCreating || isWorkspaceCreatePending(itemIdentity));
-  const workspaceTarget = createDefaultWorkspaceTarget(runtime, events.subscribeWorkspaceEvents,
+  const workspaceTarget = createDefaultWorkspaceTarget(
+    runtime,
+    events.subscribeWorkspaceEvents,
     () => settings.getWorkspaceSettings().default_execution_target ?? "",
     () => itemIdentity,
   );
@@ -749,10 +749,8 @@
   });
   const createWorkspaceTitle =
     "Create an issue worktree, then open Workspaces to launch agents or shells on that branch.";
-  const createWorkspaceDescriptionId =
-    "issue-create-workspace-description";
-  const ISSUE_WORKSPACE_BRANCH_CONFLICT_TYPE =
-    "urn:kenn-forge:error:issue-workspace-branch-conflict";
+  const createWorkspaceDescriptionId = "issue-create-workspace-description";
+  const ISSUE_WORKSPACE_BRANCH_CONFLICT_TYPE = "urn:kenn-forge:error:issue-workspace-branch-conflict";
 
   type BranchConflictState = {
     existingBranch: string;
@@ -763,9 +761,7 @@
     error: string | null;
   };
 
-  let branchConflict = $state<BranchConflictState | null>(
-    null,
-  );
+  let branchConflict = $state<BranchConflictState | null>(null);
 
   $effect(() => {
     if (branchConflict == null) return;
@@ -803,13 +799,13 @@
     staleIssue
       ? null
       : inlineWorkspace
-      ? inlineWorkspace.effectiveWorkspaceRef(itemIdentity, envelopeWorkspace)
-      : // Without a controller there is no override store: the shared
-        // resolver stands in — the confirmed created record wins over a
-        // stale cached envelope, and an envelope still carrying a
-        // session-deleted workspace ID is masked instead of re-offering
-        // "Open Workspace" for a workspace that no longer exists.
-        resolveControllerlessWorkspaceRef(itemIdentity, envelopeWorkspace),
+        ? inlineWorkspace.effectiveWorkspaceRef(itemIdentity, envelopeWorkspace)
+        : // Without a controller there is no override store: the shared
+          // resolver stands in — the confirmed created record wins over a
+          // stale cached envelope, and an envelope still carrying a
+          // session-deleted workspace ID is masked instead of re-offering
+          // "Open Workspace" for a workspace that no longer exists.
+          resolveControllerlessWorkspaceRef(itemIdentity, envelopeWorkspace),
   );
   const workspaceDeletionLifecycle = $derived(
     workspace?.status === "deleting" || workspace?.status === "deletion_failed",
@@ -841,54 +837,28 @@
     return `kenn-forge/issue-${number}`;
   }
 
-  function branchConflictValue(
-    error: ProblemBody,
-    location: string,
-  ): string | null {
-    const value = error.errors?.find(
-      (entry) => entry.location === location,
-    )?.value;
-    return typeof value === "string" && value
-      ? value
-      : null;
+  function branchConflictValue(error: ProblemBody, location: string): string | null {
+    const value = error.errors?.find((entry) => entry.location === location)?.value;
+    return typeof value === "string" && value ? value : null;
   }
 
-  function parseBranchConflict(
-    error: ProblemBody | undefined,
-  ): BranchConflictState | null {
+  function parseBranchConflict(error: ProblemBody | undefined): BranchConflictState | null {
     if (!error) {
       return null;
     }
 
-    const existingBranch =
-      branchConflictValue(error, "body.git_head_ref")
-      ?? "";
-    const suggestedBranch =
-      branchConflictValue(
-        error,
-        "body.suggested_git_head_ref",
-      )
-      ?? "";
-    const isTypedConflict =
-      error.type === ISSUE_WORKSPACE_BRANCH_CONFLICT_TYPE;
-    if (
-      !isTypedConflict
-      && (!existingBranch || !suggestedBranch)
-    ) {
+    const existingBranch = branchConflictValue(error, "body.git_head_ref") ?? "";
+    const suggestedBranch = branchConflictValue(error, "body.suggested_git_head_ref") ?? "";
+    const isTypedConflict = error.type === ISSUE_WORKSPACE_BRANCH_CONFLICT_TYPE;
+    if (!isTypedConflict && (!existingBranch || !suggestedBranch)) {
       return null;
     }
 
     return {
-      existingBranch:
-        existingBranch || issueWorkspaceBranch(),
-      suggestedBranch:
-        suggestedBranch
-        || `${existingBranch || issueWorkspaceBranch()}-2`,
-      branchInput:
-        suggestedBranch
-        || `${existingBranch || issueWorkspaceBranch()}-2`,
-      existingDirectory:
-        error.details?.existingDirectory === true,
+      existingBranch: existingBranch || issueWorkspaceBranch(),
+      suggestedBranch: suggestedBranch || `${existingBranch || issueWorkspaceBranch()}-2`,
+      branchInput: suggestedBranch || `${existingBranch || issueWorkspaceBranch()}-2`,
+      existingDirectory: error.details?.existingDirectory === true,
       remote: error.details?.remote === true,
       error: null,
     };
@@ -979,10 +949,8 @@
     else navigate(workspaceRoute(ref));
   }
 
-  function createWorkspace(
-    options: CreateWorkspaceOptions = {},
-  ): void {
-    const hostChoice = options.fromConflictDialog ? pendingWorkspaceHostChoice : options.hostChoice ?? null;
+  function createWorkspace(options: CreateWorkspaceOptions = {}): void {
+    const hostChoice = options.fromConflictDialog ? pendingWorkspaceHostChoice : (options.hostChoice ?? null);
     if (staleIssue || (!hostChoice && workspaceTarget.reason)) return;
     const detail = issues.getIssueDetail();
     if (!detail) return;
@@ -992,18 +960,13 @@
       pendingWorkspaceQuickAction = options.quickAction ?? null;
       pendingWorkspaceHostChoice = hostChoice;
     }
-    const launchTargetKey =
-      options.launchTargetKey ?? pendingWorkspaceLaunchTarget ?? undefined;
+    const launchTargetKey = options.launchTargetKey ?? pendingWorkspaceLaunchTarget ?? undefined;
     const quickAction = options.quickAction ?? pendingWorkspaceQuickAction ?? undefined;
 
     if (!options.fromConflictDialog) {
       branchConflict = null;
-    } else if (
-      branchConflict
-      && options.gitHeadRef?.trim() === ""
-    ) {
-      branchConflict.error =
-        "Branch name cannot be empty.";
+    } else if (branchConflict && options.gitHeadRef?.trim() === "") {
+      branchConflict.error = "Branch name cannot be empty.";
       return;
     }
 
@@ -1017,8 +980,7 @@
     // already moved to a new item but the route-reset effect (which bumps
     // the generation) hasn't flushed yet.
     const identityLeft = () =>
-      requestGen !== workspaceRequestGen ||
-      !identityEquals(requestIdentity, $state.snapshot(itemIdentity));
+      requestGen !== workspaceRequestGen || !identityEquals(requestIdentity, $state.snapshot(itemIdentity));
     const responseIsStale = () => componentDestroyed || identityLeft();
     const request: ItemWorkspaceRequest = {
       ...workspaceRequest(requestIdentity, detail),
@@ -1042,7 +1004,13 @@
             // reaches this Forge, so it is not linked.
             if (data.status === "deleting" || data.status === "deletion_failed") {
               if (quickAction) {
-                runReturnedWorkspaceQuickAction(runtime, { id: data.id, status: data.status }, "issue", quickAction, hostKey);
+                runReturnedWorkspaceQuickAction(
+                  runtime,
+                  { id: data.id, status: data.status },
+                  "issue",
+                  quickAction,
+                  hostKey,
+                );
               }
               if (responseIsStale()) return;
               pendingWorkspaceLaunchTarget = null;
@@ -1051,9 +1019,10 @@
               branchConflict = null;
               if (!quickAction) {
                 const label = (hostChoice ? hostChoice.label : workspaceTarget.hostLabel) ?? hostKeyLabel(hostKey);
-                const message = data.status === "deletion_failed"
-                  ? `Workspace deletion on ${label} failed. Open Workspaces to retry.`
-                  : `This issue's workspace on ${label} is being deleted. Try again once it is gone.`;
+                const message =
+                  data.status === "deletion_failed"
+                    ? `Workspace deletion on ${label} failed. Open Workspaces to retry.`
+                    : `This issue's workspace on ${label} is being deleted. Try again once it is gone.`;
                 showFlash(message, { tone: "warning" });
               }
               return;
@@ -1100,7 +1069,15 @@
             recordWorkspaceCreated(requestIdentity, createdRef);
             inlineWorkspace?.recordCreated(requestIdentity, createdRef);
             if (quickAction) {
-              runWorkspaceQuickAction(runtime, createdRef.id, "issue", quickAction, undefined, undefined, quickActionLeaf());
+              runWorkspaceQuickAction(
+                runtime,
+                createdRef.id,
+                "issue",
+                quickAction,
+                undefined,
+                undefined,
+                quickActionLeaf(),
+              );
             }
           }
           if (responseIsStale()) return;
@@ -1151,7 +1128,9 @@
           branchConflict = conflict;
           return;
         }
-        const message = problem?.detail ?? problem?.title ??
+        const message =
+          problem?.detail ??
+          problem?.title ??
           (failure._tag === "ApiProblemError" ? "failed to create workspace" : "Could not reach Kenn Forge");
         if (options.fromConflictDialog && branchConflict) branchConflict.error = message;
         else {
@@ -1191,8 +1170,14 @@
 
   function scheduleBodySave(body: string, base: BodyBase | undefined): void {
     pendingBodySave = {
-      owner, name, number, body, base,
-      provider, platformHost, repoPath,
+      owner,
+      name,
+      number,
+      body,
+      base,
+      provider,
+      platformHost,
+      repoPath,
     };
     bodySaveExecution?.interrupt();
     bodySaveExecution = runtime.runCommand(
@@ -1223,7 +1208,10 @@
     pendingBodySave = null;
     if (target === null) return;
     void issues.saveIssueBodyInBackground(
-      target.owner, target.name, target.number, target.body,
+      target.owner,
+      target.name,
+      target.number,
+      target.body,
       {
         provider: target.provider,
         platformHost: target.platformHost,
@@ -1251,9 +1239,7 @@
     const newBody = toggleTaskListItem(detail.issue.Body, index);
     if (newBody === detail.issue.Body) return;
     event.preventDefault();
-    const base = issues.setLocalIssueBody(
-      provider, platformHost, owner, name, number, newBody,
-    );
+    const base = issues.setLocalIssueBody(provider, platformHost, owner, name, number, newBody);
     scheduleBodySave(newBody, base);
   }
 
@@ -1310,17 +1296,11 @@
     let side: "before" | "after" = "before";
     if (li) {
       const rect = li.getBoundingClientRect();
-      side = event.clientY < rect.top + rect.height / 2
-        ? "before"
-        : "after";
+      side = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
     }
     dropTargetSide = side;
     dropTargetIndex = idx;
-    updateDropIndicatorClasses(
-      event.currentTarget as HTMLElement,
-      idx,
-      side,
-    );
+    updateDropIndicatorClasses(event.currentTarget as HTMLElement, idx, side);
   }
 
   function onBodyDragLeave(event: DragEvent): void {
@@ -1349,9 +1329,7 @@
     if (!detail || detail.issue.Body !== dragSourceBody) return;
     const newBody = moveTaskListItem(detail.issue.Body, from, to, side);
     if (newBody === detail.issue.Body) return;
-    const base = issues.setLocalIssueBody(
-      provider, platformHost, owner, name, number, newBody,
-    );
+    const base = issues.setLocalIssueBody(provider, platformHost, owner, name, number, newBody);
     scheduleBodySave(newBody, base);
   }
 
@@ -1359,28 +1337,16 @@
     clearDragState(event.currentTarget as HTMLElement);
   }
 
-  function updateDropIndicatorClasses(
-    root: HTMLElement,
-    idx: number,
-    side: "before" | "after",
-  ): void {
+  function updateDropIndicatorClasses(root: HTMLElement, idx: number, side: "before" | "after"): void {
     clearDropIndicatorClasses(root);
-    const li = root.querySelector(
-      `.task-list-item--interactive[data-task-index="${idx}"]`,
-    );
+    const li = root.querySelector(`.task-list-item--interactive[data-task-index="${idx}"]`);
     if (!li) return;
-    li.classList.add(
-      side === "before" ? "task-drop-before" : "task-drop-after",
-    );
+    li.classList.add(side === "before" ? "task-drop-before" : "task-drop-after");
   }
 
   function clearDropIndicatorClasses(root: HTMLElement): void {
-    root.querySelectorAll(".task-drop-before").forEach((el) =>
-      el.classList.remove("task-drop-before"),
-    );
-    root.querySelectorAll(".task-drop-after").forEach((el) =>
-      el.classList.remove("task-drop-after"),
-    );
+    root.querySelectorAll(".task-drop-before").forEach((el) => el.classList.remove("task-drop-before"));
+    root.querySelectorAll(".task-drop-after").forEach((el) => el.classList.remove("task-drop-after"));
   }
 
   function clearDragState(root?: HTMLElement | null): void {
@@ -1451,7 +1417,10 @@
 
 {#if issues.isIssueDetailLoading() && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
   <div class="state-center"><p class="state-msg">Loading...</p></div>
-{:else if issues.getIssueDetailError() !== null && (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))}
+{:else if
+  issues.getIssueDetailError() !== null &&
+  (issues.getIssueDetail() === null || (detailMismatch && hideStaleWhileLoading))
+}
   <div class="state-center">
     {#if issues.isIssueDetailNotTracked()}
       {#key `${provider}:${platformHost}:${repoPath}#${number}`}
@@ -1480,463 +1449,502 @@
     {@const labels = issue.labels ?? []}
     {@const capabilities = displayedCapabilities(detail.repo, defaultProviderCapabilities)}
     <ScrollBox label="Issue conversation">
-    <div class="issue-detail">
-      <div class="issue-detail-content">
-      {#if detailLoadError}
-        <div class="detail-load-error" data-testid="detail-load-error">
-          {#if issues.isIssueDetailNotTracked()}
-            {#if !detailMismatch}
-              <div>Couldn't refresh this issue. Showing previously loaded content.</div>
-            {/if}
-            {#key `${provider}:${platformHost}:${repoPath}#${number}`}
-              <AddRepositoryAction
-                ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
-                message={detailMismatch ? `Couldn't load this issue: ${issues.getIssueDetailError()}` : (issues.getIssueDetailError() ?? "")}
-                label={`Add ${repoPath}`}
-                onResolved={openAddedItem}
-                otherActions={retryButton}
-              />
-            {/key}
-          {:else}
-            {detailMismatch ? "Couldn't load this issue:" : "Couldn't refresh this issue. Showing previously loaded content:"}
-            {issues.getIssueDetailError()}
-            {@render retryButton()}
-          {/if}
-        </div>
-      {/if}
-      {#if issues.isIssueStaleRefreshing() && !manualRefreshPending}
-        <div class="refresh-banner">
-          <StatusDot status="working" label="Refreshing issue details" size={5} animated />
-          <span aria-hidden="true">Refreshing...</span>
-        </div>
-      {/if}
-      {#if credentialNotice}
-        <CredentialNotice
-          host={credentialHost}
-          message="Commenting and editing this issue need your GitHub account."
-          onReady={retryDetailLoad}
-        />
-      {/if}
-      <!-- Header -->
-      <div class="detail-header">
-        <h2 class="detail-title">{issue.Title}</h2>
-        {#if !staleIssue}
-          <button
-            class="star-btn"
-            onclick={handleStarClick}
-            title={issue.Starred ? "Unstar" : "Star"}
-          >
-            {#if issue.Starred}
-              <svg class="star-detail-icon star-detail-icon--active" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/>
-              </svg>
-            {:else}
-              <svg class="star-detail-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"/>
-              </svg>
-            {/if}
-          </button>
-        {/if}
-        <a class="gh-link" href={issue.URL} target="_blank" rel="noopener noreferrer" title="Open on GitHub">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            <path d="M10 2h4v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M8 8L14 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
-        </a>
-      </div>
-
-      <!-- Meta row -->
-      <div class="meta-row">
-        <span class="meta-item">{detail.repo_owner}/{detail.repo_name}<RepoPrivateIcon isPrivate={detail.repo.private} /></span>
-        <span class="meta-sep">·</span>
-        <CopyItemNumber kind="issue" number={issue.Number} url={issue.URL} />
-        <span class="meta-sep">·</span>
-        <span class="meta-item">{issue.Author}</span>
-        {#if (issue.assignees && issue.assignees.length > 0) || capabilities.assignee_mutation}
-          <span class="meta-sep">·</span>
-          <UserListEditor
-            label="Assignees"
-            users={issue.assignees ?? []}
-            canEdit={capabilities.assignee_mutation}
-            disabled={staleIssue || assigneeGate.unavailable}
-            disabledReason={assigneeGate.unavailable ? assigneeGate.reason : undefined}
-            loadCandidates={loadUserCandidates}
-            avatarUrlForUser={userAvatarURL}
-            onchange={(next, callbacks) => issues.setIssueAssignees(owner, name, number, next, callbacks)}
-          >
-            {#snippet icon()}
-              <UsersIcon size={12} aria-hidden="true" />
-            {/snippet}
-          </UserListEditor>
-        {/if}
-        <span class="meta-sep">·</span>
-        <span class="meta-item">{formatRelativeTime(issue.CreatedAt)}</span>
-        <span class="meta-sep">·</span>
-        <Chip size="xs" tone={issue.State === "open" ? "success" : "merged"} class="issue-state-chip">
-          {issue.State === "open" ? "Open" : "Closed"}
-        </Chip>
-        {#if labels.length > 0 || (capabilities.read_labels && capabilities.label_mutation)}
-          <span class="meta-sep">·</span>
-          <LabelRow {labels} />
-          {#if capabilities.read_labels && capabilities.label_mutation}
-            <div class="label-editor-anchor" bind:this={labelPickerAnchor}>
-              <Button
-                class="btn--labels"
-                label="Labels"
-                shortLabel="Labels"
-                size="sm"
-                surface="soft"
-                tone="neutral"
-                disabled={staleIssue || labelGate.unavailable}
-                title={labelGate.unavailable ? labelGate.reason : undefined}
-                onclick={openLabelPicker}
-              >
-                <TagsIcon size="16" aria-hidden="true" />
-              </Button>
-              {#if labelPickerOpen}
-                {#snippet labelPicker()}
-                  <LabelPicker
-                    catalogLabels={labelCatalog}
-                    selectedLabels={labels}
-                    syncing={labelCatalogSyncing}
-                    {pendingLabel}
-                    error={labelPickerError}
-                    autofocusFilter={labelPickerAutofocusFilter}
-                    disabled={labelGate.unavailable}
-                    disabledReason={labelGate.unavailable ? labelGate.reason : undefined}
-                    ontoggle={toggleLabel}
-                    onclear={clearLabels}
-                    onclose={closeLabelPicker}
-                    onretry={labelCatalogFailed ? () => openLabelPicker() : undefined}
-                  />
-                {/snippet}
-                {#if phoneShell}
-                  <PickerModal ariaLabel="Edit labels" onclose={closeLabelPicker}>
-                    {@render labelPicker()}
-                  </PickerModal>
-                {:else}
-                  <!-- Escape precedence: a non-empty filter claims Escape to clear itself
-                       (kit SearchInput stops propagation); only an empty-field Escape
-                       bubbles here and dismisses the picker. -->
-                  <div
-                    class="label-editor-popover"
-                    style={labelPickerStyle}
-                    bind:this={labelPickerPopover}
-                    role="presentation"
-                    onkeydown={(event) => {
-                      if (event.key === "Escape") {
-                        event.stopPropagation();
-                        closeLabelPicker();
-                      }
-                    }}
-                  >
-                    {@render labelPicker()}
-                  </div>
+      <div class="issue-detail">
+        <div class="issue-detail-content">
+          {#if detailLoadError}
+            <div class="detail-load-error" data-testid="detail-load-error">
+              {#if issues.isIssueDetailNotTracked()}
+                {#if !detailMismatch}
+                  <div>Couldn't refresh this issue. Showing previously loaded content.</div>
                 {/if}
+                {#key `${provider}:${platformHost}:${repoPath}#${number}`}
+                  <AddRepositoryAction
+                    ref={{ provider, platformHost, owner, name, repoPath, number, itemType: "issue" }}
+                    message={
+                      detailMismatch
+                        ? `Couldn't load this issue: ${issues.getIssueDetailError()}`
+                        : (issues.getIssueDetailError() ?? "")
+                    }
+                    label={`Add ${repoPath}`}
+                    onResolved={openAddedItem}
+                    otherActions={retryButton}
+                  />
+                {/key}
+              {:else}
+                {detailMismatch
+                  ? "Couldn't load this issue:"
+                  : "Couldn't refresh this issue. Showing previously loaded content:"}
+                {issues.getIssueDetailError()}
+                {@render retryButton()}
               {/if}
             </div>
           {/if}
-        {/if}
-        {#if issues.isIssueDetailSyncing() && !manualRefreshPending}
-          <span class="meta-sep">·</span>
-          <span class="sync-indicator" title="Syncing from GitHub">
-            <Spinner size={12} label="Syncing" />
-            Syncing
-          </span>
-        {/if}
-      </div>
+          {#if issues.isIssueStaleRefreshing() && !manualRefreshPending}
+            <div class="refresh-banner">
+              <StatusDot status="working" label="Refreshing issue details" size={5} animated />
+              <span aria-hidden="true">Refreshing...</span>
+            </div>
+          {/if}
+          {#if credentialNotice}
+            <CredentialNotice
+              host={credentialHost}
+              message="Commenting and editing this issue need your GitHub account."
+              onReady={retryDetailLoad}
+            />
+          {/if}
+          <!-- Header -->
+          <div class="detail-header">
+            <h2 class="detail-title">{issue.Title}</h2>
+            {#if !staleIssue}
+              <button class="star-btn" onclick={handleStarClick} title={issue.Starred ? "Unstar" : "Star"}>
+                {#if issue.Starred}
+                  <svg
+                    class="star-detail-icon star-detail-icon--active"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                  >
+                    <path
+                      d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"
+                    />
+                  </svg>
+                {:else}
+                  <svg class="star-detail-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                    <path
+                      d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25zm0 2.445L6.615 5.5a.75.75 0 01-.564.41l-3.097.45 2.24 2.184a.75.75 0 01.216.664l-.528 3.084 2.769-1.456a.75.75 0 01.698 0l2.77 1.456-.53-3.084a.75.75 0 01.216-.664l2.24-2.183-3.096-.45a.75.75 0 01-.564-.41L8 2.694z"
+                    />
+                  </svg>
+                {/if}
+              </button>
+            {/if}
+            <a class="gh-link" href={issue.URL} target="_blank" rel="noopener noreferrer" title="Open on GitHub">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path
+                  d="M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M10 2h4v4"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path d="M8 8L14 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </a>
+          </div>
 
-      <!-- Actions. The kit grid owns the row geometry: every control inherits
+          <!-- Meta row -->
+          <div class="meta-row">
+            <span class="meta-item">
+              {detail.repo_owner}/{detail.repo_name}<RepoPrivateIcon isPrivate={detail.repo.private} />
+            </span>
+            <span class="meta-sep">·</span>
+            <CopyItemNumber kind="issue" number={issue.Number} url={issue.URL} />
+            <span class="meta-sep">·</span>
+            <span class="meta-item">{issue.Author}</span>
+            {#if (issue.assignees && issue.assignees.length > 0) || capabilities.assignee_mutation}
+              <span class="meta-sep">·</span>
+              <UserListEditor
+                label="Assignees"
+                users={issue.assignees ?? []}
+                canEdit={capabilities.assignee_mutation}
+                disabled={staleIssue || assigneeGate.unavailable}
+                disabledReason={assigneeGate.unavailable ? assigneeGate.reason : undefined}
+                loadCandidates={loadUserCandidates}
+                avatarUrlForUser={userAvatarURL}
+                onchange={(next, callbacks) => issues.setIssueAssignees(owner, name, number, next, callbacks)}
+              >
+                {#snippet icon()}
+                  <UsersIcon size={12} aria-hidden="true" />
+                {/snippet}
+              </UserListEditor>
+            {/if}
+            <span class="meta-sep">·</span>
+            <span class="meta-item">{formatRelativeTime(issue.CreatedAt)}</span>
+            <span class="meta-sep">·</span>
+            <Chip size="xs" tone={issue.State === "open" ? "success" : "merged"} class="issue-state-chip">
+              {issue.State === "open" ? "Open" : "Closed"}
+            </Chip>
+            {#if labels.length > 0 || (capabilities.read_labels && capabilities.label_mutation)}
+              <span class="meta-sep">·</span>
+              <LabelRow {labels} />
+              {#if capabilities.read_labels && capabilities.label_mutation}
+                <div class="label-editor-anchor" bind:this={labelPickerAnchor}>
+                  <Button
+                    class="btn--labels"
+                    label="Labels"
+                    shortLabel="Labels"
+                    size="sm"
+                    surface="soft"
+                    tone="neutral"
+                    disabled={staleIssue || labelGate.unavailable}
+                    title={labelGate.unavailable ? labelGate.reason : undefined}
+                    onclick={openLabelPicker}
+                  >
+                    <TagsIcon size="16" aria-hidden="true" />
+                  </Button>
+                  {#if labelPickerOpen}
+                    {#snippet labelPicker()}
+                      <LabelPicker
+                        catalogLabels={labelCatalog}
+                        selectedLabels={labels}
+                        syncing={labelCatalogSyncing}
+                        {pendingLabel}
+                        error={labelPickerError}
+                        autofocusFilter={labelPickerAutofocusFilter}
+                        disabled={labelGate.unavailable}
+                        disabledReason={labelGate.unavailable ? labelGate.reason : undefined}
+                        ontoggle={toggleLabel}
+                        onclear={clearLabels}
+                        onclose={closeLabelPicker}
+                        onretry={labelCatalogFailed ? () => openLabelPicker() : undefined}
+                      />
+                    {/snippet}
+                    {#if phoneShell}
+                      <PickerModal ariaLabel="Edit labels" onclose={closeLabelPicker}>
+                        {@render labelPicker()}
+                      </PickerModal>
+                    {:else}
+                      <!-- Escape precedence: a non-empty filter claims Escape to clear itself
+                       (kit SearchInput stops propagation); only an empty-field Escape
+                       bubbles here and dismisses the picker. -->
+                      <div
+                        class="label-editor-popover"
+                        style={labelPickerStyle}
+                        bind:this={labelPickerPopover}
+                        role="presentation"
+                        onkeydown={(event) => {
+                          if (event.key === "Escape") {
+                            event.stopPropagation();
+                            closeLabelPicker();
+                          }
+                        }}
+                      >
+                        {@render labelPicker()}
+                      </div>
+                    {/if}
+                  {/if}
+                </div>
+              {/if}
+            {/if}
+            {#if issues.isIssueDetailSyncing() && !manualRefreshPending}
+              <span class="meta-sep">·</span>
+              <span class="sync-indicator" title="Syncing from GitHub">
+                <Spinner size={12} label="Syncing" />
+                Syncing
+              </span>
+            {/if}
+          </div>
+
+          <!-- Actions. The kit grid owns the row geometry: every control inherits
            its 28px control height and md type from the grid item, so no
            button here asks for its own size. -->
-      {#snippet workspaceAction()}
-        {#if workspace}
-          {#if inlineWorkspace}
-            <WorkspaceCreateSplitButton
-              label="Focus Terminal"
-              launchTargets={workspace.hostKey === undefined
-                ? settings.getLaunchTargets()
-                : (inlineWorkspace.launchTargets() ?? [])}
-              quickActionTargets={workspace.hostKey === undefined || inlineWorkspace.launchTargets() != null
-                ? settings.getLaunchTargets()
-                : undefined}
-              disabled={staleIssue || workspaceDeletionLifecycle}
-              launchBusy={inlineWorkspace.sessionLaunching()}
-              onCreate={(targetKey) => {
-                if (targetKey !== undefined) inlineWorkspace.launchSession(targetKey);
-              }}
-              quickActions={settings.getQuickActions()}
-              remoteHost={workspace.hostKey !== undefined}
-              onQuickAction={(action) => runQuickActionInWorkspace(workspace, action)}
-            >
-              {#snippet primary()}
-                <Button
-                  class="btn--workspace create-primary"
-                  disabled={staleIssue || workspaceDeletionLifecycle}
-                  onclick={() => {
-                    if (staleIssue || workspaceDeletionLifecycle) return;
-                    inlineWorkspace.focusTerminal();
-                  }}
-                  tone="info"
-                  surface="soft"
+          {#snippet workspaceAction()}
+            {#if workspace}
+              {#if inlineWorkspace}
+                <WorkspaceCreateSplitButton
                   label="Focus Terminal"
-                  shortLabel="Terminal"
+                  launchTargets={
+                    workspace.hostKey === undefined
+                      ? settings.getLaunchTargets()
+                      : (inlineWorkspace.launchTargets() ?? [])
+                  }
+                  quickActionTargets={
+                    workspace.hostKey === undefined || inlineWorkspace.launchTargets() != null
+                      ? settings.getLaunchTargets()
+                      : undefined
+                  }
+                  disabled={staleIssue || workspaceDeletionLifecycle}
+                  launchBusy={inlineWorkspace.sessionLaunching()}
+                  onCreate={(targetKey) => {
+                    if (targetKey !== undefined) inlineWorkspace.launchSession(targetKey);
+                  }}
+                  quickActions={settings.getQuickActions()}
+                  remoteHost={workspace.hostKey !== undefined}
+                  onQuickAction={(action) => runQuickActionInWorkspace(workspace, action)}
                 >
-                  <MonitorUpIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-                </Button>
-              {/snippet}
-            </WorkspaceCreateSplitButton>
-          {:else}
-            <!-- No hosted view here to launch a session in, so only quick
+                  {#snippet primary()}
+                    <Button
+                      class="btn--workspace create-primary"
+                      disabled={staleIssue || workspaceDeletionLifecycle}
+                      onclick={() => {
+                        if (staleIssue || workspaceDeletionLifecycle) return;
+                        inlineWorkspace.focusTerminal();
+                      }}
+                      tone="info"
+                      surface="soft"
+                      label="Focus Terminal"
+                      shortLabel="Terminal"
+                    >
+                      <MonitorUpIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+                    </Button>
+                  {/snippet}
+                </WorkspaceCreateSplitButton>
+              {:else}
+                <!-- No hosted view here to launch a session in, so only quick
                  actions, which the server runs. -->
-            <WorkspaceCreateSplitButton
-              label="Open Workspace"
-              launchTargets={settings.getLaunchTargets()}
-              disabled={staleIssue || workspaceDeletionLifecycle}
-              quickActions={settings.getQuickActions()}
-              remoteHost={workspace.hostKey !== undefined}
-              onQuickAction={(action) => runQuickActionInWorkspace(workspace, action)}
-            >
-              {#snippet primary()}
-                <Button
-                  class="btn--workspace create-primary"
-                  disabled={staleIssue}
-                  onclick={() => {
-                    if (staleIssue) return;
-                    if (workspaceDeletionLifecycle) {
-                      if (onViewWorkspaces) onViewWorkspaces();
-                      else navigate("/workspaces");
-                    } else if (onOpenWorkspace) {
-                      onOpenWorkspace(workspace.id, workspace.hostKey);
-                    } else {
-                      navigate(workspaceRoute(workspace));
-                    }
-                  }}
-                  tone="info"
-                  surface="soft"
-                  label={workspaceDeletionLifecycle ? "View in Workspaces" : "Open Workspace"}
-                  shortLabel={workspaceDeletionLifecycle ? "Workspaces" : "Workspace"}
+                <WorkspaceCreateSplitButton
+                  label="Open Workspace"
+                  launchTargets={settings.getLaunchTargets()}
+                  disabled={staleIssue || workspaceDeletionLifecycle}
+                  quickActions={settings.getQuickActions()}
+                  remoteHost={workspace.hostKey !== undefined}
+                  onQuickAction={(action) => runQuickActionInWorkspace(workspace, action)}
                 >
-                  <MonitorUpIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-                </Button>
-              {/snippet}
-            </WorkspaceCreateSplitButton>
-          {/if}
-        {:else}
-          <WorkspaceCreateSplitButton
-            label="Create Workspace"
-            busyLabel="Creating..."
-            launchTargets={settings.getLaunchTargets()}
-            busy={workspaceCreateBlocked}
-            disabled={staleIssue || fleetLookupPending || workspaceTarget.reason !== ""}
-            disabledReason={staleIssue
-              ? "Refresh details before creating a workspace."
-              : fleetLookupPending
-                ? "Checking other machines for a workspace."
-                : workspaceTarget.reason || workspaceTarget.hint || createWorkspaceTitle}
-            descriptionId={createWorkspaceDescriptionId}
-            onCreate={(targetKey) => void createWorkspace(
-              targetKey === undefined ? {} : { launchTargetKey: targetKey },
-            )}
-            quickActions={settings.getQuickActions()}
-            onQuickAction={(action) => void createWorkspace({ quickAction: action })}
-            remoteHost={workspaceTarget.hostKey !== undefined}
-          />
-          {#if !staleIssue && workspaceTarget.alternatives.length > 0}
-            <WorkspaceHostAlternatives
-              reason={workspaceTarget.reason}
-              choices={workspaceTarget.alternatives}
-              disabled={workspaceCreateBlocked || fleetLookupPending}
-              onChoose={(choice) => void createWorkspace({ hostChoice: choice })}
-            />
-          {/if}
-        {/if}
-      {/snippet}
-      {#snippet workspaceSecondaryAction()}
-        {#if workspace && inlineWorkspace}
-          <Button
-            class="btn--workspace-secondary"
-            disabled={staleIssue}
-            onclick={() => {
-              if (staleIssue) return;
-              if (workspaceDeletionLifecycle) {
-                navigate("/workspaces");
-              } else {
-                inlineWorkspace.openInWorkspaces(workspace);
-              }
-            }}
-            tone="neutral"
-            surface="soft"
-            label={workspaceDeletionLifecycle ? "View in Workspaces" : "Open in Workspaces"}
-            shortLabel="Workspaces"
-          >
-            <ExternalLinkIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-          </Button>
-        {/if}
-      {/snippet}
-      {#snippet stateAction()}
-        {#if issue.State === "open" && capabilities.state_mutation}
-          {@const closeGate = operationGate(repoOperations?.close_issue)}
-          <Button
-            class="btn--close"
-            disabled={stateSubmitting || staleIssue || closeGate.unavailable}
-            title={closeGate.unavailable ? closeGate.reason : undefined}
-            onclick={() => {
-              if (staleIssue || closeGate.unavailable) return;
-              handleStateChange("closed");
-            }}
-            tone="danger"
-            surface="outline"
-            label={stateSubmitting ? "Closing..." : "Close issue"}
-            shortLabel={stateSubmitting ? "Closing..." : "Close"}
-          >
-            <XIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-          </Button>
-        {:else if capabilities.state_mutation}
-          {@const reopenGate = operationGate(repoOperations?.reopen_issue)}
-          <Button
-            class="btn--reopen"
-            disabled={stateSubmitting || staleIssue || reopenGate.unavailable}
-            title={reopenGate.unavailable ? reopenGate.reason : undefined}
-            onclick={() => {
-              if (staleIssue || reopenGate.unavailable) return;
-              handleStateChange("open");
-            }}
-            tone="success"
-            surface="solid"
-            label={stateSubmitting ? "Reopening..." : "Reopen issue"}
-            shortLabel={stateSubmitting ? "Reopening..." : "Reopen"}
-          >
-            <RefreshCwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
-          </Button>
-        {/if}
-      {/snippet}
-      {#if !workspace}
-        <span id={createWorkspaceDescriptionId} class="kit-sr-only">
-          {staleIssue
-            ? "Refresh details before creating a workspace."
-            : workspaceTarget.reason || workspaceTarget.hint || createWorkspaceTitle}
-        </span>
-      {/if}
-      <AdaptiveActionGrid
-        class="issue-actions-grid"
-        ariaLabel="Issue actions"
-        frame="none"
-        padding={0}
-        rowGap={4}
-        columnGap={4}
-        items={[
-          { id: "workspace", content: workspaceAction },
-          ...(workspace && inlineWorkspace ? [{ id: "workspace-secondary", content: workspaceSecondaryAction }] : []),
-          ...(capabilities.state_mutation ? [{ id: "state", content: stateAction }] : []),
-        ]}
-      />
-
-      <!-- Issue body -->
-      {#if issue.Body}
-        <div class="section body-section">
-          {#key descriptionItemKey}
-            <CollapsibleDescription
-              source={issue.Body}
-              copied={bodyCopied}
-              oncopy={() => copyBody(issue.Body)}
-            >
-              <!-- svelte-ignore a11y_click_events_have_key_events -->
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div
-                class="inset-box__content markdown-body"
-                class:dragging={dragSourceIndex !== null}
-                onclick={onBodyClick}
-                ondragstart={onBodyDragStart}
-                ondragover={onBodyDragOver}
-                ondragleave={onBodyDragLeave}
-                ondrop={onBodyDrop}
-                ondragend={onBodyDragEnd}
+                  {#snippet primary()}
+                    <Button
+                      class="btn--workspace create-primary"
+                      disabled={staleIssue}
+                      onclick={() => {
+                        if (staleIssue) return;
+                        if (workspaceDeletionLifecycle) {
+                          if (onViewWorkspaces) onViewWorkspaces();
+                          else navigate("/workspaces");
+                        } else if (onOpenWorkspace) {
+                          onOpenWorkspace(workspace.id, workspace.hostKey);
+                        } else {
+                          navigate(workspaceRoute(workspace));
+                        }
+                      }}
+                      tone="info"
+                      surface="soft"
+                      label={workspaceDeletionLifecycle ? "View in Workspaces" : "Open Workspace"}
+                      shortLabel={workspaceDeletionLifecycle ? "Workspaces" : "Workspace"}
+                    >
+                      <MonitorUpIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+                    </Button>
+                  {/snippet}
+                </WorkspaceCreateSplitButton>
+              {/if}
+            {:else}
+              <WorkspaceCreateSplitButton
+                label="Create Workspace"
+                busyLabel="Creating..."
+                launchTargets={settings.getLaunchTargets()}
+                busy={workspaceCreateBlocked}
+                disabled={staleIssue || fleetLookupPending || workspaceTarget.reason !== ""}
+                disabledReason={
+                  staleIssue
+                    ? "Refresh details before creating a workspace."
+                    : fleetLookupPending
+                      ? "Checking other machines for a workspace."
+                      : workspaceTarget.reason || workspaceTarget.hint || createWorkspaceTitle
+                }
+                descriptionId={createWorkspaceDescriptionId}
+                onCreate={(targetKey) =>
+                  void createWorkspace(targetKey === undefined ? {} : { launchTargetKey: targetKey })
+                }
+                quickActions={settings.getQuickActions()}
+                onQuickAction={(action) => void createWorkspace({ quickAction: action })}
+                remoteHost={workspaceTarget.hostKey !== undefined}
+              />
+              {#if !staleIssue && workspaceTarget.alternatives.length > 0}
+                <WorkspaceHostAlternatives
+                  reason={workspaceTarget.reason}
+                  choices={workspaceTarget.alternatives}
+                  disabled={workspaceCreateBlocked || fleetLookupPending}
+                  onChoose={(choice) => void createWorkspace({ hostChoice: choice })}
+                />
+              {/if}
+            {/if}
+          {/snippet}
+          {#snippet workspaceSecondaryAction()}
+            {#if workspace && inlineWorkspace}
+              <Button
+                class="btn--workspace-secondary"
+                disabled={staleIssue}
+                onclick={() => {
+                  if (staleIssue) return;
+                  if (workspaceDeletionLifecycle) {
+                    navigate("/workspaces");
+                  } else {
+                    inlineWorkspace.openInWorkspaces(workspace);
+                  }
+                }}
+                tone="neutral"
+                surface="soft"
+                label={workspaceDeletionLifecycle ? "View in Workspaces" : "Open in Workspaces"}
+                shortLabel="Workspaces"
               >
-                <MarkdownHtml
-                  raw={issue.Body}
-                  repo={{ provider, platformHost, owner, name, repoPath, itemURL: issue.URL }}
-                  options={{
-                    interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
-                    collapseSingleLineBreaks: true,
-                  }}
+                <ExternalLinkIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+              </Button>
+            {/if}
+          {/snippet}
+          {#snippet stateAction()}
+            {#if issue.State === "open" && capabilities.state_mutation}
+              {@const closeGate = operationGate(repoOperations?.close_issue)}
+              <Button
+                class="btn--close"
+                disabled={stateSubmitting || staleIssue || closeGate.unavailable}
+                title={closeGate.unavailable ? closeGate.reason : undefined}
+                onclick={() => {
+                  if (staleIssue || closeGate.unavailable) return;
+                  handleStateChange("closed");
+                }}
+                tone="danger"
+                surface="outline"
+                label={stateSubmitting ? "Closing..." : "Close issue"}
+                shortLabel={stateSubmitting ? "Closing..." : "Close"}
+              >
+                <XIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+              </Button>
+            {:else if capabilities.state_mutation}
+              {@const reopenGate = operationGate(repoOperations?.reopen_issue)}
+              <Button
+                class="btn--reopen"
+                disabled={stateSubmitting || staleIssue || reopenGate.unavailable}
+                title={reopenGate.unavailable ? reopenGate.reason : undefined}
+                onclick={() => {
+                  if (staleIssue || reopenGate.unavailable) return;
+                  handleStateChange("open");
+                }}
+                tone="success"
+                surface="solid"
+                label={stateSubmitting ? "Reopening..." : "Reopen issue"}
+                shortLabel={stateSubmitting ? "Reopening..." : "Reopen"}
+              >
+                <RefreshCwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
+              </Button>
+            {/if}
+          {/snippet}
+          {#if !workspace}
+            <span id={createWorkspaceDescriptionId} class="kit-sr-only">
+              {staleIssue
+                ? "Refresh details before creating a workspace."
+                : workspaceTarget.reason || workspaceTarget.hint || createWorkspaceTitle}
+            </span>
+          {/if}
+          <AdaptiveActionGrid
+            class="issue-actions-grid"
+            ariaLabel="Issue actions"
+            frame="none"
+            padding={0}
+            rowGap={4}
+            columnGap={4}
+            items={[
+              { id: "workspace", content: workspaceAction },
+              ...(workspace && inlineWorkspace
+                ? [{ id: "workspace-secondary", content: workspaceSecondaryAction }]
+                : []),
+              ...(capabilities.state_mutation ? [{ id: "state", content: stateAction }] : []),
+            ]}
+          />
+
+          <!-- Issue body -->
+          {#if issue.Body}
+            <div class="section body-section">
+              {#key descriptionItemKey}
+                <CollapsibleDescription source={issue.Body} copied={bodyCopied} oncopy={() => copyBody(issue.Body)}>
+                  <!-- svelte-ignore a11y_click_events_have_key_events -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="inset-box__content markdown-body"
+                    class:dragging={dragSourceIndex !== null}
+                    onclick={onBodyClick}
+                    ondragstart={onBodyDragStart}
+                    ondragover={onBodyDragOver}
+                    ondragleave={onBodyDragLeave}
+                    ondrop={onBodyDrop}
+                    ondragend={onBodyDragEnd}
+                  >
+                    <MarkdownHtml
+                      raw={issue.Body}
+                      repo={{ provider, platformHost, owner, name, repoPath, itemURL: issue.URL }}
+                      options={{
+                        interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
+                        collapseSingleLineBreaks: true,
+                      }}
+                    />
+                  </div>
+                </CollapsibleDescription>
+              {/key}
+            </div>
+          {/if}
+
+          <!-- Comment box -->
+          <div class="section">
+            <IssueCommentBox
+              {owner}
+              {name}
+              {number}
+              provider={detail.repo.provider}
+              platformHost={detail.platform_host}
+              repositoryKey={repositoryKeyFromWire(detail.repo)}
+              repoPath={detail.repo.repo_path}
+              disabled={staleIssue || !capabilities.comment_mutation || addCommentGate.unavailable}
+              editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
+              disabledReason={
+                addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost)
+                  ? addCommentGate.reason
+                  : undefined
+              }
+            />
+          </div>
+
+          <!-- Activity -->
+          <div class="section">
+            <div class="section-title-row">
+              <h3 class="section-title">Activity</h3>
+              <div class="section-title-actions">
+                <DetailRefreshButton
+                  disabled={issues.isIssueDetailLoading() || issues.isIssueDetailSyncing() || detailMismatch}
+                  refreshing={manualRefreshPending}
+                  onRefresh={refreshDetail}
+                />
+                <DetailActivityViewMenu
+                  viewMode={detailActivityView.getMode()}
+                  onViewChange={(mode) => detailActivityView.setMode(mode)}
                 />
               </div>
-            </CollapsibleDescription>
-          {/key}
-        </div>
-      {/if}
-
-      <!-- Comment box -->
-      <div class="section">
-        <IssueCommentBox
-          {owner}
-          {name}
-          {number}
-          provider={detail.repo.provider}
-          platformHost={detail.platform_host}
-          repositoryKey={repositoryKeyFromWire(detail.repo)}
-          repoPath={detail.repo.repo_path}
-          disabled={staleIssue || !capabilities.comment_mutation || addCommentGate.unavailable}
-          editorDisabled={detailMismatch || !capabilities.comment_mutation || addCommentGate.unavailable}
-          disabledReason={addCommentGate.unavailable && !showsCredentialNotice(repoOperations?.add_comment, credentialHost) ? addCommentGate.reason : undefined}
-        />
-      </div>
-
-      <!-- Activity -->
-      <div class="section">
-        <div class="section-title-row">
-          <h3 class="section-title">Activity</h3>
-          <div class="section-title-actions">
-            <DetailRefreshButton
-              disabled={issues.isIssueDetailLoading() || issues.isIssueDetailSyncing() || detailMismatch}
-              refreshing={manualRefreshPending}
-              onRefresh={refreshDetail}
-            />
-            <DetailActivityViewMenu
-              viewMode={detailActivityView.getMode()}
-              onViewChange={(mode) => detailActivityView.setMode(mode)}
-            />
+            </div>
+            {#if issues.getIssueDetailLoaded()}
+              <EventTimeline
+                {visible}
+                events={detail.events ?? []}
+                {provider}
+                {platformHost}
+                itemURL={issue.URL}
+                {repositoryKey}
+                repoOwner={owner}
+                repoName={name}
+                {repoPath}
+                {number}
+                itemType="issue"
+                activityViewMode={detailActivityView.getMode()}
+                initialEntryLimit={settings.getDetailSettings().initial_timeline_entry_limit}
+                itemIdentity={`${provider}:${platformHost ?? ""}:${repoPath}:${number}`}
+                onEditComment={
+                  capabilities.comment_mutation && !staleIssue && !editCommentGate.unavailable
+                    ? editTimelineComment
+                    : undefined
+                }
+                onDeleteComment={
+                  capabilities.comment_mutation && !staleIssue && !deleteCommentGate.unavailable
+                    ? deleteTimelineComment
+                    : undefined
+                }
+                onReactToComment={
+                  capabilities.comment_reaction && !staleIssue && !reactCommentGate.unavailable
+                    ? reactToTimelineComment
+                    : undefined
+                }
+              />
+            {:else if issues.isIssueDetailSyncing()}
+              <div class="loading-placeholder">
+                <Spinner size={14} label="Syncing" />
+                Loading comments...
+              </div>
+            {:else}
+              <div class="loading-placeholder">Detail not yet loaded</div>
+            {/if}
           </div>
         </div>
-        {#if issues.getIssueDetailLoaded()}
-          <EventTimeline
-            {visible}
-            events={detail.events ?? []}
-            {provider}
-            {platformHost}
-            itemURL={issue.URL}
-            {repositoryKey}
-            repoOwner={owner}
-            repoName={name}
-            {repoPath}
-            {number}
-            itemType="issue"
-            activityViewMode={detailActivityView.getMode()}
-            initialEntryLimit={settings.getDetailSettings().initial_timeline_entry_limit}
-            itemIdentity={`${provider}:${platformHost ?? ""}:${repoPath}:${number}`}
-            onEditComment={capabilities.comment_mutation && !staleIssue && !editCommentGate.unavailable
-              ? editTimelineComment
-              : undefined}
-            onDeleteComment={capabilities.comment_mutation && !staleIssue && !deleteCommentGate.unavailable
-              ? deleteTimelineComment
-              : undefined}
-            onReactToComment={capabilities.comment_reaction && !staleIssue && !reactCommentGate.unavailable
-              ? reactToTimelineComment
-              : undefined}
-          />
-        {:else if issues.isIssueDetailSyncing()}
-          <div class="loading-placeholder">
-            <Spinner size={14} label="Syncing" />
-            Loading comments...
-          </div>
-        {:else}
-          <div class="loading-placeholder">Detail not yet loaded</div>
-        {/if}
       </div>
-      </div>
-    </div>
     </ScrollBox>
 
     {#if branchConflict}
@@ -1945,110 +1953,104 @@
         <ErrorShown kind="workspace_opened" scope={`issue-create:${owner}/${name}#${number}`} />
       {/if}
       <Modal
-        title={conflict.existingDirectory
-          ? "Existing Workspace Directory"
-          : "Branch Name Conflict"}
+        title={conflict.existingDirectory ? "Existing Workspace Directory" : "Branch Name Conflict"}
         width="min(560px, 92vw)"
         maxWidth="min(560px, 92vw)"
         onclose={closeBranchConflictDialog}
       >
-          <div class="conflict-body">
-            {#if conflict.existingDirectory}
-              <p class="modal-copy">
-                Kenn Forge's workspace directory for this issue already contains branch
-                <code>{conflict.existingBranch}</code>. A different branch cannot use the same directory.
-              </p>
-            {:else}
-              <p class="modal-copy">
-                The branch <code>{conflict.existingBranch}</code> {conflict.remote ? "has already been pushed" : "already exists locally"}.
-              </p>
-            {/if}
+        <div class="conflict-body">
+          {#if conflict.existingDirectory}
+            <p class="modal-copy">
+              Kenn Forge's workspace directory for this issue already contains branch
+              <code>{conflict.existingBranch}</code>. A different branch cannot use the same directory.
+            </p>
+          {:else}
+            <p class="modal-copy">
+              The branch <code>{conflict.existingBranch}</code>
+              {conflict.remote ? "has already been pushed" : "already exists locally"}.
+            </p>
+          {/if}
 
-            {#if !conflict.existingDirectory}
-              <div class="branch-conflict-option">
-                <div>
-                  <div class="branch-conflict-heading">
-                    {conflict.remote ? "Use the pushed branch" : "Reuse the existing branch"}
-                  </div>
-                  <div class="branch-conflict-copy">
-                    {conflict.remote
-                      ? "Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."
-                      : "Reopen the workspace on the branch that is already present in the local clone."}
-                  </div>
+          {#if !conflict.existingDirectory}
+            <div class="branch-conflict-option">
+              <div>
+                <div class="branch-conflict-heading">
+                  {conflict.remote ? "Use the pushed branch" : "Reuse the existing branch"}
                 </div>
-                <Button
-                  class="btn btn--primary"
-                  onclick={() => void createWorkspace({
+                <div class="branch-conflict-copy">
+                  {conflict.remote
+                    ? "Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing."
+                    : "Reopen the workspace on the branch that is already present in the local clone."}
+                </div>
+              </div>
+              <Button
+                class="btn btn--primary"
+                onclick={() =>
+                  void createWorkspace({
                     gitHeadRef: conflict.existingBranch,
                     reuseExistingBranch: true,
                     fromConflictDialog: true,
-                  })}
-                  disabled={workspaceCreating}
-                  tone="neutral"
-                  surface="outline"
-                  size="sm"
-                >
-                  {workspaceCreating ? "Creating..." : conflict.remote ? "Use Pushed Branch" : "Use Existing Branch"}
-                </Button>
-              </div>
-            {/if}
+                  })
+                }
+                disabled={workspaceCreating}
+                tone="neutral"
+                surface="outline"
+                size="sm"
+              >
+                {workspaceCreating ? "Creating..." : conflict.remote ? "Use Pushed Branch" : "Use Existing Branch"}
+              </Button>
+            </div>
+          {/if}
 
-            {#if conflict.existingDirectory}
-              <div class="branch-conflict-option">
-                <div>
-                  <div class="branch-conflict-heading">
-                    Use the existing Kenn Forge directory
-                  </div>
-                  <div class="branch-conflict-copy">
-                    Recover the worktree already present at the directory Kenn Forge expects for this issue.
-                  </div>
+          {#if conflict.existingDirectory}
+            <div class="branch-conflict-option">
+              <div>
+                <div class="branch-conflict-heading">Use the existing Kenn Forge directory</div>
+                <div class="branch-conflict-copy">
+                  Recover the worktree already present at the directory Kenn Forge expects for this issue.
                 </div>
-                <Button
-                  class="btn btn--primary"
-                  onclick={() => void createWorkspace({
+              </div>
+              <Button
+                class="btn btn--primary"
+                onclick={() =>
+                  void createWorkspace({
                     gitHeadRef: conflict.existingBranch,
                     reuseExistingDirectory: true,
                     fromConflictDialog: true,
-                  })}
-                  disabled={workspaceCreating}
-                  tone="neutral"
-                  surface="outline"
-                  size="sm"
-                >
-                  {workspaceCreating ? "Creating..." : "Use Existing Directory"}
-                </Button>
-              </div>
-            {/if}
+                  })
+                }
+                disabled={workspaceCreating}
+                tone="neutral"
+                surface="outline"
+                size="sm"
+              >
+                {workspaceCreating ? "Creating..." : "Use Existing Directory"}
+              </Button>
+            </div>
+          {/if}
 
-            {#if !conflict.existingDirectory}
-              <div class="field">
-                <label
-                  class="field-label"
-                  for="issue-workspace-branch-name"
-                >
-                  New branch name
-                </label>
-                <input
-                  id="issue-workspace-branch-name"
-                  class="field-input"
-                  type="text"
-                  bind:value={conflict.branchInput}
-                  oninput={() => {
-                    if (branchConflict) {
-                      branchConflict.error = null;
-                    }
-                  }}
-                />
-                <p class="field-hint">
-                  Suggested: <code>{conflict.suggestedBranch}</code>
-                </p>
-              </div>
-            {/if}
+          {#if !conflict.existingDirectory}
+            <div class="field">
+              <label class="field-label" for="issue-workspace-branch-name">New branch name</label>
+              <input
+                id="issue-workspace-branch-name"
+                class="field-input"
+                type="text"
+                bind:value={conflict.branchInput}
+                oninput={() => {
+                  if (branchConflict) {
+                    branchConflict.error = null;
+                  }
+                }}
+              />
+              <p class="field-hint">Suggested: <code>{conflict.suggestedBranch}</code></p>
+            </div>
+          {/if}
 
-            {#if conflict.error}
-              <p class="merge-error">{conflict.error}</p>
-            {/if}
-          </div>
+          {#if conflict.error}
+            <p class="merge-error">{conflict.error}</p>
+          {/if}
+        </div>
 
         {#snippet footer()}
           <Button
@@ -2063,10 +2065,12 @@
           {#if !conflict.existingDirectory}
             <Button
               class="btn btn--primary btn--green"
-              onclick={() => void createWorkspace({
-                gitHeadRef: conflict.branchInput,
-                fromConflictDialog: true,
-              })}
+              onclick={() =>
+                void createWorkspace({
+                  gitHeadRef: conflict.branchInput,
+                  fromConflictDialog: true,
+                })
+              }
               disabled={workspaceCreating}
               tone="success"
               surface="solid"
@@ -2271,7 +2275,6 @@
     margin-bottom: 0;
   }
 
-
   .issue-detail :global(.issue-actions-grid) {
     padding: var(--space-4) 0;
   }
@@ -2297,7 +2300,6 @@
     flex-shrink: 0;
     margin-bottom: 8px;
   }
-
 
   .loading-placeholder {
     display: flex;
@@ -2490,6 +2492,5 @@
       min-height: var(--detail-mobile-hit-target);
       font-size: var(--font-size-sm);
     }
-
   }
 </style>

@@ -9,13 +9,7 @@
     onDetailTabChange?: ((tab: "conversation" | "files") => void) | undefined;
   }
 
-  const {
-    owner,
-    name,
-    number,
-    inlineWorkspace = null,
-    onDetailTabChange,
-  }: Props = $props();
+  const { owner, name, number, inlineWorkspace = null, onDetailTabChange }: Props = $props();
 </script>
 
 <div data-testid="pull-detail" data-has-inline-workspace={inlineWorkspace !== null}>

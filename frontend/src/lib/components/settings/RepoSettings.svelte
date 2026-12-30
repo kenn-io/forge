@@ -3,7 +3,16 @@
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { Effect } from "effect";
   import { tick } from "svelte";
-  import { Button, Disclosure, formatRelativeTime, IconButton, SearchInput, TextInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Disclosure,
+    formatRelativeTime,
+    IconButton,
+    SearchInput,
+    TextInput,
+    foldText,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import type { UntrackedRepoOpen } from "../../api/generated/index.js";
   import { getStores } from "../../context.js";
@@ -58,8 +67,12 @@
         client.RepositoriesService.listUntrackedRepoOpens({ signal }),
       ).pipe(
         Effect.match({
-          onFailure: () => { suggestions = []; },
-          onSuccess: (rows) => { suggestions = rows; },
+          onFailure: () => {
+            suggestions = [];
+          },
+          onSuccess: (rows) => {
+            suggestions = rows;
+          },
         }),
       ),
       { operation: "list untracked repository opens", safeContext: {}, onFailure: () => {} },
@@ -68,17 +81,16 @@
   });
 
   const showProviderIcons = $derived.by(() => {
-    const providers = new Set(
-      repos.map((repo) => repo.provider.trim().toLowerCase()),
-    );
+    const providers = new Set(repos.map((repo) => repo.provider.trim().toLowerCase()));
     return providers.size > 1;
   });
 
   // Both lists share one formatter, so a name in either list twice shows its host.
-  const repoLabels = $derived(createRepoLabelFormatter(
-    [...repos.map(trackedIdentity), ...suggestions.map(suggestionIdentity)],
-    { showOrgNames: true },
-  ));
+  const repoLabels = $derived(
+    createRepoLabelFormatter([...repos.map(trackedIdentity), ...suggestions.map(suggestionIdentity)], {
+      showOrgNames: true,
+    }),
+  );
 
   function trackedIdentity(repo: ConfigRepo): RepoLabelIdentity {
     return {
@@ -111,8 +123,7 @@
     const query = foldText(repoFilter.trim());
     if (!query) return repos;
     return repos.filter((repo) =>
-      [repoLabel(repo), repo.provider, repo.platform_host]
-        .some((field) => foldText(field).includes(query)),
+      [repoLabel(repo), repo.provider, repo.platform_host].some((field) => foldText(field).includes(query)),
     );
   });
 
@@ -127,11 +138,18 @@
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.bulkAddRepos([{ provider: repo.provider, host: repo.host, owner: repo.owner, name: repo.name, repo_path: `${repo.owner}/${repo.name}` }]);
+        return yield* workflow.bulkAddRepos([
+          {
+            provider: repo.provider,
+            host: repo.host,
+            owner: repo.owner,
+            name: repo.name,
+            repo_path: `${repo.owner}/${repo.name}`,
+          },
+        ]);
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: (settings) =>
             Effect.sync(() => {
               suggestions = suggestions.filter((row) => suggestionKey(row) !== key);
@@ -139,9 +157,11 @@
               sync.refreshSyncStatus();
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          addingSuggestion = null;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            addingSuggestion = null;
+          }),
+        ),
       ),
       {
         operation: "add suggested repository",
@@ -172,8 +192,7 @@
         return yield* workflow.addRepo(owner, name, { provider });
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: (settings) =>
             Effect.sync(() => {
               inputValue = "";
@@ -181,9 +200,11 @@
               sync.refreshSyncStatus();
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          adding = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            adding = false;
+          }),
+        ),
       ),
       { operation: "add configured repository", safeContext: { provider }, onFailure: () => {} },
     );
@@ -199,8 +220,7 @@
         });
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: () =>
             Effect.sync(() => {
               confirmingRemove = null;
@@ -230,17 +250,18 @@
         });
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: (settings) =>
             Effect.sync(() => {
               onUpdate(settings.repos);
               sync.refreshSyncStatus();
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          refreshingByKey = { ...refreshingByKey, [key]: false };
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            refreshingByKey = { ...refreshingByKey, [key]: false };
+          }),
+        ),
       ),
       {
         operation: "refresh configured repository",
@@ -266,8 +287,7 @@
         );
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: (settings) =>
             Effect.sync(() => {
               const nextDrafts = { ...worktreeBaseDrafts };
@@ -276,9 +296,11 @@
               onUpdate(settings.repos);
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          savingWorktreeBaseByKey = { ...savingWorktreeBaseByKey, [key]: false };
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            savingWorktreeBaseByKey = { ...savingWorktreeBaseByKey, [key]: false };
+          }),
+        ),
       ),
       {
         operation: "save repository worktree base",
@@ -304,16 +326,17 @@
         );
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) =>
-            Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
+          onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
           onSuccess: (settings) =>
             Effect.sync(() => {
               onUpdate(settings.repos);
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          savingVisibilityByKey = { ...savingVisibilityByKey, [key]: false };
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            savingVisibilityByKey = { ...savingVisibilityByKey, [key]: false };
+          }),
+        ),
       ),
       {
         operation: "save repository UI visibility",
@@ -332,12 +355,11 @@
 
   function closeImportModal(): void {
     importOpen = false;
-    runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => importTrigger?.focus())),
-      ),
-      { operation: "restore repository import focus", safeContext: {}, onFailure: () => {} },
-    );
+    runtime.runCommand(Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => importTrigger?.focus()))), {
+      operation: "restore repository import focus",
+      safeContext: {},
+      onFailure: () => {},
+    });
   }
 </script>
 
@@ -352,7 +374,9 @@
         if (event.currentTarget instanceof HTMLButtonElement) importTrigger = event.currentTarget;
         importOpen = true;
       }}
-    >Add repositories…</Button>
+    >
+      Add repositories…
+    </Button>
     <AddLocalRepositoryLink />
   </div>
   <p>Preview a glob, filter results, and add selected repositories as exact entries.</p>
@@ -371,7 +395,9 @@
 <RepoPromoteModal
   open={Boolean(promoteRepo)}
   repo={promoteRepo}
-  onClose={() => { promoteRepo = null; }}
+  onClose={() => {
+    promoteRepo = null;
+  }}
   onPromoted={(settings) => {
     onUpdate(settings.repos);
     sync.refreshSyncStatus();
@@ -387,8 +413,15 @@
       <div class="repo-row">
         <div class="repo-line">
           <div class="repo-main">
-            <span class="repo-name">{#if showProviderIcons}<ProviderIcon provider={suggestion.provider} size={16} class="repo-provider-icon" />{/if}{label}</span>
-            <span class="suggestion-meta">Opened {suggestion.count === 1 ? "once" : `${suggestion.count} times`} · last {formatRelativeTime(suggestion.last_opened_at)}</span>
+            <span class="repo-name">
+              {#if showProviderIcons}
+                <ProviderIcon provider={suggestion.provider} size={16} class="repo-provider-icon" />
+              {/if}{label}
+            </span>
+            <span class="suggestion-meta">
+              Opened {suggestion.count === 1 ? "once" : `${suggestion.count} times`} · last
+              {formatRelativeTime(suggestion.last_opened_at)}
+            </span>
           </div>
           <div class="repo-actions">
             <Button
@@ -398,7 +431,9 @@
               ariaLabel={`Add ${label}`}
               disabled={addingSuggestion !== null}
               onclick={() => handleAddSuggestion(suggestion)}
-            >{addingSuggestion === key ? "Adding…" : "Add"}</Button>
+            >
+              {addingSuggestion === key ? "Adding…" : "Add"}
+            </Button>
           </div>
         </div>
       </div>
@@ -424,30 +459,33 @@
     <div class="repo-row">
       <div class="repo-line">
         <div class="repo-main">
-          <span class="repo-name">{#if showProviderIcons}<ProviderIcon provider={repo.provider} size={16} class="repo-provider-icon" />{/if}{repoDisplayLabel(repo)}<RepoPrivateIcon isPrivate={repo.private} /></span>
+          <span class="repo-name">
+            {#if showProviderIcons}
+              <ProviderIcon provider={repo.provider} size={16} class="repo-provider-icon" />
+            {/if}{repoDisplayLabel(repo)}<RepoPrivateIcon isPrivate={repo.private} />
+          </span>
         </div>
         {#if confirmingRemove === key}
           <span class="confirm-prompt">
             Remove?
-            <Button
-              size="sm"
-              tone="danger"
-              surface="outline"
-              onclick={() => handleRemove(repo)}
-            >Yes</Button>
+            <Button size="sm" tone="danger" surface="outline" onclick={() => handleRemove(repo)}>Yes</Button>
             <Button
               size="sm"
               onclick={() => {
                 confirmingRemove = null;
               }}
-            >No</Button>
+            >
+              No
+            </Button>
           </span>
         {:else}
           <div class="repo-actions">
             {#if repo.is_glob}
               <Button
                 size="sm"
-                onclick={() => { promoteRepo = repo; }}
+                onclick={() => {
+                  promoteRepo = repo;
+                }}
                 ariaLabel={`Promote glob repository ${repoLabels.format(trackedIdentity(repo))}`}
               >
                 Promote
@@ -480,7 +518,9 @@
               onclick={() => {
                 confirmingRemove = key;
               }}
-            ><XIcon size={14} aria-hidden="true" /></IconButton>
+            >
+              <XIcon size={14} aria-hidden="true" />
+            </IconButton>
           </div>
         {/if}
       </div>
@@ -514,7 +554,10 @@
               surface="outline"
               ariaLabel={`Save local clone path for ${repoDisplayLabel(repo)}`}
               onclick={() => handleWorktreeBaseSave(repo)}
-              disabled={Boolean(savingWorktreeBaseByKey[key]) || worktreeBaseValue(repo, key).trim() === (repo.worktree_base_path ?? "")}
+              disabled={
+                Boolean(savingWorktreeBaseByKey[key]) ||
+                worktreeBaseValue(repo, key).trim() === (repo.worktree_base_path ?? "")
+              }
             >
               {savingWorktreeBaseByKey[key] ? "Saving..." : "Save"}
             </Button>
@@ -544,12 +587,7 @@
           onkeydown={handleInputKeydown}
           disabled={adding}
         />
-        <Button
-          tone="info"
-          surface="solid"
-          onclick={handleAdd}
-          disabled={adding || !inputValue.trim()}
-        >
+        <Button tone="info" surface="solid" onclick={handleAdd} disabled={adding || !inputValue.trim()}>
           {adding ? "Adding..." : "Add"}
         </Button>
       </div>
@@ -562,33 +600,138 @@
 </div>
 
 <style>
-  .repo-import-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
-  .repo-import-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-  .repo-import-entry p { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .repo-suggestions { display: flex; flex-direction: column; padding-bottom: 12px; border-bottom: 1px solid var(--border-muted); }
-  .repo-suggestions > p { margin: 8px 0 0; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .suggestion-meta { color: var(--text-muted); font-size: var(--font-size-sm); }
-  .advanced-add { padding-top: 8px; }
-  .advanced-body { display: flex; flex-direction: column; gap: 6px; }
-  .repo-filter { padding-top: 12px; }
-  .repo-filter-empty { margin: 0; padding: 8px 0; color: var(--text-muted); font-size: var(--font-size-sm); }
-  .repo-list { display: flex; flex-direction: column; }
-  .repo-row {
-    display: flex; flex-direction: column; gap: 6px;
-    padding: 8px 0; border-bottom: 1px solid var(--border-muted);
+  .repo-import-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-muted);
   }
-  .repo-row:last-child { border-bottom: none; }
-  .repo-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .repo-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-  .repo-name { display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-size-md); color: var(--text-primary); font-weight: 500; }
-  :global(.repo-provider-icon) { color: var(--text-secondary); }
-  .worktree-base-body { display: flex; flex-direction: column; gap: 4px; }
-  .worktree-base-control { display: flex; gap: 8px; }
-  :global(.worktree-base-input) { flex: 1; min-width: 0; font-family: var(--font-mono); }
-  .worktree-base-hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-xs); }
-  .repo-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .confirm-prompt { font-size: var(--font-size-sm); color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
-  .add-form { display: flex; gap: 8px; }
-  :global(.add-input) { flex: 1; min-width: 0; }
-  .error-msg { font-size: var(--font-size-sm); color: var(--accent-red); padding: 4px 0; }
+  .repo-import-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+  }
+  .repo-import-entry p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .repo-suggestions {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .repo-suggestions > p {
+    margin: 8px 0 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .suggestion-meta {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .advanced-add {
+    padding-top: 8px;
+  }
+  .advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .repo-filter {
+    padding-top: 12px;
+  }
+  .repo-filter-empty {
+    margin: 0;
+    padding: 8px 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .repo-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .repo-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .repo-row:last-child {
+    border-bottom: none;
+  }
+  .repo-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .repo-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .repo-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--font-size-md);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  :global(.repo-provider-icon) {
+    color: var(--text-secondary);
+  }
+  .worktree-base-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .worktree-base-control {
+    display: flex;
+    gap: 8px;
+  }
+  :global(.worktree-base-input) {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+  }
+  .worktree-base-hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+  }
+  .repo-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .confirm-prompt {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .add-form {
+    display: flex;
+    gap: 8px;
+  }
+  :global(.add-input) {
+    flex: 1;
+    min-width: 0;
+  }
+  .error-msg {
+    font-size: var(--font-size-sm);
+    color: var(--accent-red);
+    padding: 4px 0;
+  }
 </style>

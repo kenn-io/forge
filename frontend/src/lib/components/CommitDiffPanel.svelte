@@ -18,21 +18,10 @@
     inputActive?: boolean;
   }
 
-  const {
-    provider,
-    platformHost,
-    owner,
-    name,
-    repoPath,
-    commitSha,
-    inputActive = true,
-  }: Props = $props();
+  const { provider, platformHost, owner, name, repoPath, commitSha, inputActive = true }: Props = $props();
 
   onMount(() => {
-    void diff.loadCommitDiff(
-      { provider, platformHost, owner, name, repoPath },
-      commitSha,
-    );
+    void diff.loadCommitDiff({ provider, platformHost, owner, name, repoPath }, commitSha);
 
     return () => diff.clearDiff();
   });

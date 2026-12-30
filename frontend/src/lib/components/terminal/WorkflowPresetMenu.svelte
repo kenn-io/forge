@@ -36,9 +36,7 @@
   let rootEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
 
-  const selectedPreset = $derived(
-    presets.find((preset) => preset.id === selectedPresetId) ?? null,
-  );
+  const selectedPreset = $derived(presets.find((preset) => preset.id === selectedPresetId) ?? null);
 
   $effect(() => {
     if (disabled || !hostVisible) open = false;
@@ -98,7 +96,7 @@
       <button
         class="preset-command"
         type="button"
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           open = false;
@@ -145,7 +143,7 @@
                 class="preset-delete"
                 type="button"
                 aria-label={`Delete ${preset.name}`}
-                disabled={disabled}
+                {disabled}
                 onclick={() => {
                   if (disabled) return;
                   onDelete?.(preset.id);

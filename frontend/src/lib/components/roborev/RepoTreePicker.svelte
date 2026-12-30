@@ -1,5 +1,5 @@
 <script lang="ts">
-import * as roborevAPI from "../../api/roborev/generated/client.js";
+  import * as roborevAPI from "../../api/roborev/generated/client.js";
 
   import { Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
@@ -9,11 +9,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   import { executeRoborevRequest } from "../../api/roborev/client.js";
   import { getStores, getRoborevClient } from "../../context.js";
   import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
-  import {
-    makeRoborevOwner,
-    RoborevResponseError,
-    RoborevWorkflow,
-  } from "../../stores/roborev/roborev-workflow.js";
+  import { makeRoborevOwner, RoborevResponseError, RoborevWorkflow } from "../../stores/roborev/roborev-workflow.js";
 
   type RepoWithCount = RoborevModels.RepoWithCount;
   type BranchWithCount = RoborevModels.BranchWithCount;
@@ -35,12 +31,8 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   let branchRequest = 0;
   let pickerRef = $state<HTMLDivElement>();
 
-  const selectedRepo = $derived(
-    stores.roborevJobs?.getFilterRepo(),
-  );
-  const selectedBranch = $derived(
-    stores.roborevJobs?.getFilterBranch(),
-  );
+  const selectedRepo = $derived(stores.roborevJobs?.getFilterRepo());
+  const selectedBranch = $derived(stores.roborevJobs?.getFilterBranch());
 
   const duplicateNames = $derived.by(() => {
     const seen = new SvelteSet<string>();
@@ -51,12 +43,8 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     }
     return duplicates;
   });
-  const selectedRecord = $derived(
-    repos.find((repo) => repo.root_path === selectedRepo),
-  );
-  const showSelectedPath = $derived(
-    selectedRepo && (!selectedRecord || duplicateNames.has(selectedRecord.name)),
-  );
+  const selectedRecord = $derived(repos.find((repo) => repo.root_path === selectedRepo));
+  const showSelectedPath = $derived(selectedRepo && (!selectedRecord || duplicateNames.has(selectedRecord.name)));
 
   const displayLabel = $derived(
     selectedBranch
@@ -69,11 +57,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   );
 
   const filteredRepos = $derived(
-    search
-      ? repos.filter((r) =>
-          [r.name, r.root_path].some((s) => foldText(s).includes(foldText(search))),
-        )
-      : repos,
+    search ? repos.filter((r) => [r.name, r.root_path].some((s) => foldText(s).includes(foldText(search)))) : repos,
   );
 
   function repoDisplayName(rootPath: string): string {
@@ -84,32 +68,33 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     return repo?.name ?? rootPath;
   }
 
-  const loadReposEffect = client === undefined
-    ? Effect.void
-    : Effect.gen(function* () {
-        const workflow = yield* RoborevWorkflow;
-        yield* workflow.catalog(
-          owner,
-          executeRoborevRequest("list Roborev repositories", (signal) =>
-            roborevAPI.listRepos(undefined, { signal }, client),
-          ).pipe(
-            Effect.flatMap((result) =>
-              result.status !== 200
-                ? Effect.fail(
-                    RoborevResponseError.make({
-                      operation: "list Roborev repositories",
-                      message: "Failed to load repositories",
-                      cause: result.data,
+  const loadReposEffect =
+    client === undefined
+      ? Effect.void
+      : Effect.gen(function* () {
+          const workflow = yield* RoborevWorkflow;
+          yield* workflow.catalog(
+            owner,
+            executeRoborevRequest("list Roborev repositories", (signal) =>
+              roborevAPI.listRepos(undefined, { signal }, client),
+            ).pipe(
+              Effect.flatMap((result) =>
+                result.status !== 200
+                  ? Effect.fail(
+                      RoborevResponseError.make({
+                        operation: "list Roborev repositories",
+                        message: "Failed to load repositories",
+                        cause: result.data,
+                      }),
+                    )
+                  : Effect.sync(() => {
+                      repos = result.data?.repos ?? [];
                     }),
-                  )
-                : Effect.sync(() => {
-                    repos = result.data?.repos ?? [];
-                  }),
+              ),
+              Effect.catch(() => Effect.void),
             ),
-            Effect.catch(() => Effect.void),
-          ),
-        );
-      });
+          );
+        });
 
   function loadRepos(): void {
     runtime.runCommand(loadReposEffect, {
@@ -186,10 +171,7 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     onChange?.();
   }
 
-  function selectBranch(
-    rootPath: string,
-    branch: string,
-  ): void {
+  function selectBranch(rootPath: string, branch: string): void {
     stores.roborevJobs?.setFilter("repo", rootPath);
     stores.roborevJobs?.setFilter("branch", branch);
     open = false;
@@ -241,17 +223,8 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
 <svelte:document onmousedown={handleDocumentMousedown} />
 
 <div class="repo-picker" bind:this={pickerRef}>
-  <button
-    class="picker-button"
-    onclick={toggle}
-    title="Filter by repository"
-  >
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="currentColor"
-    >
+  <button class="picker-button" onclick={toggle} title="Filter by repository">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
       <path
         d="M2 2.5A2.5 2.5 0 014.5 0h8.75a.75.75
           0 01.75.75v12.5a.75.75 0
@@ -265,15 +238,9 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
       />
     </svg>
     <span class="picker-label" title={displayLabel}>{displayLabel}</span>
-    <svg
-      class="chevron"
-      class:chevron-up={open}
-      width="12"
-      height="12"
-      viewBox="0 0 16 16"
-      fill="currentColor"
-    >
-      <path d="M4.427 7.427l3.396 3.396a.25.25
+    <svg class="chevron" class:chevron-up={open} width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+      <path
+        d="M4.427 7.427l3.396 3.396a.25.25
         0 00.354 0l3.396-3.396A.25.25 0
         0011.396 7H4.604a.25.25 0
         00-.177.427z"
@@ -284,31 +251,15 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
   {#if open}
     <div class="dropdown">
       <div class="search-wrap">
-        <SearchInput
-          bind:value={search}
-          size="sm"
-          block
-          placeholder="Filter repos..."
-          ariaLabel="Filter repos"
-        />
+        <SearchInput bind:value={search} size="sm" block placeholder="Filter repos..." ariaLabel="Filter repos" />
       </div>
       <div class="dropdown-list" {@attach overlayScrollbars({ axis: "y" })}>
-        <button
-          class="dropdown-item"
-          class:active={!selectedRepo}
-          onclick={selectAll}
-        >
-          All Repos
-        </button>
+        <button class="dropdown-item" class:active={!selectedRepo} onclick={selectAll}>All Repos</button>
 
         {#each filteredRepos as repo (repo.root_path)}
           <div class="repo-group">
             <div class="repo-row">
-              <button
-                class="expand-btn"
-                onclick={() => toggleRepo(repo.root_path)}
-                title="Show branches"
-              >
+              <button class="expand-btn" onclick={() => toggleRepo(repo.root_path)} title="Show branches">
                 <svg
                   class="expand-icon"
                   class:expanded={expandedRepo === repo.root_path}
@@ -342,7 +293,10 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
                 {#if loadingBranches}
                   <span class="branch-loading">Loading...</span>
                 {:else if branchError}
-                  <span class="branch-loading" role="alert">Could not load branches. <Button size="sm" onclick={() => loadBranches(repo.root_path)}>Retry</Button></span>
+                  <span class="branch-loading" role="alert">
+                    Could not load branches.
+                    <Button size="sm" onclick={() => loadBranches(repo.root_path)}>Retry</Button>
+                  </span>
                 {:else}
                   {#each branches as branch (branch.name)}
                     <button

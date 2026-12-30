@@ -60,9 +60,16 @@
   let appliedTargetSelection: Props["selection"];
   $effect(() => {
     const target = selection;
-    if (active && target && target !== appliedTargetSelection && store.links().some((link) => link.daemon_id === target.daemonID && link.issue_uid === target.issueUID)) {
+    if (
+      active &&
+      target &&
+      target !== appliedTargetSelection &&
+      store.links().some((link) => link.daemon_id === target.daemonID && link.issue_uid === target.issueUID)
+    ) {
       appliedTargetSelection = target;
-      untrack(() => { void store.select(target.daemonID, target.issueUID); });
+      untrack(() => {
+        void store.select(target.daemonID, target.issueUID);
+      });
     }
   });
 
@@ -86,14 +93,9 @@
 
   function identityKey(value: KataLinksSubject): string {
     if (value.kind === "workspace") return `workspace:${value.workspaceID}`;
-    return [
-      value.kind,
-      value.provider,
-      value.platformHost ?? "",
-      value.owner,
-      value.name,
-      String(value.number),
-    ].join(":");
+    return [value.kind, value.provider, value.platformHost ?? "", value.owner, value.name, String(value.number)].join(
+      ":",
+    );
   }
 
   function referenceFor(link: KataEffectiveLink): string {
@@ -151,9 +153,7 @@
   }
 
   function provenanceLabel(link: KataEffectiveLink): string {
-    return (link.provenance ?? [])
-      .map((value) => `${value.charAt(0).toUpperCase()}${value.slice(1)}`)
-      .join(", ");
+    return (link.provenance ?? []).map((value) => `${value.charAt(0).toUpperCase()}${value.slice(1)}`).join(", ");
   }
 
   async function unlink(link: KataEffectiveLink): Promise<void> {
@@ -197,7 +197,10 @@
     actionPending = "open";
     actionError = null;
     try {
-      const result = await apiClient.KataService.getKataLaunchTarget({ daemonId: requestDaemonID, issueUid: requestIssueUID });
+      const result = await apiClient.KataService.getKataLaunchTarget({
+        daemonId: requestDaemonID,
+        issueUid: requestIssueUID,
+      });
       if (!actionIsCurrent(requestGeneration, requestSubjectKey, requestSelectionKey)) {
         popup.close();
         return;
@@ -245,13 +248,13 @@
     actionError = null;
     try {
       const result = await apiClient.KataService.createKataWorkspace({
-          daemon_id: selected.daemon_id,
-          issue_uid: selected.issue_uid,
-          project_uid: selected.project_uid,
-          ...(selected.project_name ? { project_name: selected.project_name } : {}),
-          ...(selected.reference ? { qualified_id: selected.reference } : {}),
-          ...(selected.title ? { title: selected.title } : {}),
-        });
+        daemon_id: selected.daemon_id,
+        issue_uid: selected.issue_uid,
+        project_uid: selected.project_uid,
+        ...(selected.project_name ? { project_name: selected.project_name } : {}),
+        ...(selected.reference ? { qualified_id: selected.reference } : {}),
+        ...(selected.title ? { title: selected.title } : {}),
+      });
       recordKataWorkspaceCreated(requestIdentity, {
         id: result.id,
         status: result.status ?? "provisioning",
@@ -330,9 +333,7 @@
       >
         <RefreshCwIcon size="14" strokeWidth="2" aria-hidden="true" />
       </Button>
-      <Button size="sm" tone="info" disabled={disabled} onclick={() => (linkDialogOpen = true)}>
-        Link Kata issue
-      </Button>
+      <Button size="sm" tone="info" {disabled} onclick={() => (linkDialogOpen = true)}>Link Kata issue</Button>
     </div>
   </header>
 
@@ -341,7 +342,9 @@
       {#each store.diagnostics() as diagnostic (`${diagnostic.daemon_id}:${diagnostic.reason}`)}
         <span>{diagnostic.daemon_id}: {diagnostic.reason}</span>
       {/each}
-      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Check again</Button>
+      <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>
+        Check again
+      </Button>
     </div>
   {/if}
 
@@ -366,12 +369,15 @@
     <div class="panel-grid">
       <div class="link-list" aria-label="Linked Kata issue list" {@attach overlayScrollbars({ axis: "y" })}>
         {#each store.links() as link (`${link.daemon_id}:${link.issue_uid}`)}
-          <div class={["link-row", { "link-row--selected": selected?.daemon_id === link.daemon_id && selected?.issue_uid === link.issue_uid }]}>
-            <button
-              type="button"
-              class="link-select"
-              onclick={() => void store.select(link.daemon_id, link.issue_uid)}
-            >
+          <div
+            class={[
+              "link-row",
+              {
+                "link-row--selected": selected?.daemon_id === link.daemon_id && selected?.issue_uid === link.issue_uid,
+              },
+            ]}
+          >
+            <button type="button" class="link-select" onclick={() => void store.select(link.daemon_id, link.issue_uid)}>
               <span class="link-title">
                 <strong>{referenceFor(link)}</strong>
                 {#if link.title}<span>{link.title}</span>{/if}
@@ -404,12 +410,7 @@
       <div class="detail-shell" {@attach overlayScrollbars({ axis: "y" })}>
         {#if selected}
           <div class="detail-actions">
-            <Button
-              size="sm"
-              surface="soft"
-              disabled={actionPending !== null}
-              onclick={() => void openInKata()}
-            >
+            <Button size="sm" surface="soft" disabled={actionPending !== null} onclick={() => void openInKata()}>
               {actionPending === "open" ? "Opening…" : "Open in Kata"}
             </Button>
             {#if effectiveWorkspace || selected.workspace?.available}
@@ -430,13 +431,22 @@
             {/if}
           </div>
 
-          {#if !effectiveWorkspace && selected.workspace && !selected.workspace.available && selected.workspace.unavailable_reason}
+          {#if
+            !effectiveWorkspace &&
+            selected.workspace &&
+            !selected.workspace.available &&
+            selected.workspace.unavailable_reason
+          }
             <p class="detail-message">
               <UnbrokenFlags text={selected.workspace.unavailable_reason} />
               {#if selected.workspace.resolution_status === "error"}
-                <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>Retry</Button>
+                <Button size="sm" disabled={store.loading() || disabled} onclick={() => void store.loadLinks()}>
+                  Retry
+                </Button>
               {:else}
-                <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>Open Kata mappings</Button>
+                <Button size="sm" onclick={() => navigate("/settings?section=settings-kata-projects")}>
+                  Open Kata mappings
+                </Button>
               {/if}
             </p>
           {/if}

@@ -8,25 +8,21 @@
   import { getAppRuntime } from "../app/runtime-context.js";
   import type { AppExecution } from "../app/runtime.js";
   import { RepositoryReads } from "../api/repository-reads.js";
-  import { canonicalRepoFilterValue, displayRepoFilterValue, normalizeRepoFilterSelection } from "../utils/repo-filter-values.js";
+  import {
+    canonicalRepoFilterValue,
+    displayRepoFilterValue,
+    normalizeRepoFilterSelection,
+  } from "../utils/repo-filter-values.js";
   import { getStores } from "../context.js";
   import type { ConfigRepo, RepoCatalog, RepoPreset } from "../api/types.js";
   import { canonicalProvider } from "../api/provider-routes.js";
   import type { RepoTreeOption } from "./repoTree.js";
   import RepoTreeNode from "./RepoTreeNode.svelte";
-  import RepoPresetSaveDialog, {
-    type RepoPresetSaveTarget,
-  } from "./RepoPresetSaveDialog.svelte";
+  import RepoPresetSaveDialog, { type RepoPresetSaveTarget } from "./RepoPresetSaveDialog.svelte";
   import RepoTeamPicker from "./RepoTeamPicker.svelte";
   import TreeCheckbox from "./TreeCheckbox.svelte";
   import ConfirmDialog from "./shared/ConfirmDialog.svelte";
-  import {
-    buildRepoTree,
-    visibleRows,
-    nodeSelectionState,
-    toggleSubtree,
-    type VisibleRow,
-  } from "./repoTree.js";
+  import { buildRepoTree, visibleRows, nodeSelectionState, toggleSubtree, type VisibleRow } from "./repoTree.js";
   import { createRepoTreeExpansionStore } from "../stores/repoTreeExpansion.svelte.js";
   import { ChevronDownIcon } from "../icons.ts";
   import {
@@ -44,10 +40,7 @@
     repoPresetRepositoriesForSelection,
     type RepoPresetCatalogEntry,
   } from "../stores/repo-presets.js";
-  import {
-    getWorkspaceRepoCatalog,
-    isWorkspaceRepoCatalogReady,
-  } from "../stores/workspace-repo-catalog.svelte.js";
+  import { getWorkspaceRepoCatalog, isWorkspaceRepoCatalogReady } from "../stores/workspace-repo-catalog.svelte.js";
   import {
     SettingsWorkflow,
     type SettingsError,
@@ -67,13 +60,7 @@
     mobile?: boolean;
   }
 
-  let {
-    selected,
-    onchange,
-    initialOpen = false,
-    allowPresetManagement = true,
-    mobile = false,
-  }: Props = $props();
+  let { selected, onchange, initialOpen = false, allowPresetManagement = true, mobile = false }: Props = $props();
 
   const stores = getStores();
   const runtime = getAppRuntime();
@@ -146,13 +133,15 @@
         return yield* reads.refresh;
       }).pipe(
         Effect.matchEffect({
-          onFailure: () => Effect.sync(() => {
-            reposLoading = false;
-          }),
-          onSuccess: (repos) => Effect.sync(() => {
-            reposLoading = false;
-            fetchedRepos = repos ?? [];
-          }),
+          onFailure: () =>
+            Effect.sync(() => {
+              reposLoading = false;
+            }),
+          onSuccess: (repos) =>
+            Effect.sync(() => {
+              reposLoading = false;
+              fetchedRepos = repos ?? [];
+            }),
         }),
       ),
       {
@@ -170,15 +159,9 @@
     return execution.interrupt;
   });
 
-  const configuredRepos = $derived(
-    stores?.settings?.getConfiguredRepos?.() ?? [],
-  );
-  const settingsLoaded = $derived(
-    stores?.settings?.isSettingsLoaded?.() ?? false,
-  );
-  const repoPresets = $derived(
-    stores?.settings?.getRepoPresets?.() ?? [],
-  );
+  const configuredRepos = $derived(stores?.settings?.getConfiguredRepos?.() ?? []);
+  const settingsLoaded = $derived(stores?.settings?.isSettingsLoaded?.() ?? false);
+  const repoPresets = $derived(stores?.settings?.getRepoPresets?.() ?? []);
 
   function optionFromRepo(repo: RepoCatalog): RepoOption {
     const repoPath = `${repo.Owner}/${repo.Name}`;
@@ -221,20 +204,20 @@
   ): RepoOption[] {
     const merged: RepoOption[] = [];
     const hiddenRepos = configured.filter((repo) => !repo.is_glob && repo.hidden_from_ui);
-    const isHidden = (option: RepoOption) => hiddenRepos.some((repo) => {
-      if (
-        canonicalProvider(repo.provider) !== option.provider
-        || repo.platform_host !== option.platformHost
-      ) return false;
+    const isHidden = (option: RepoOption) =>
+      hiddenRepos.some((repo) => {
+        if (canonicalProvider(repo.provider) !== option.provider || repo.platform_host !== option.platformHost)
+          return false;
 
-      const hiddenKey = repositoryKeyFromWire(repo);
-      if (hiddenKey && option.repositoryKey) {
-        return sameRepositoryKey(hiddenKey, option.repositoryKey);
-      }
+        const hiddenKey = repositoryKeyFromWire(repo);
+        if (hiddenKey && option.repositoryKey) {
+          return sameRepositoryKey(hiddenKey, option.repositoryKey);
+        }
 
-      return [repo.tracked_repo_path, repo.repo_path, `${repo.owner}/${repo.name}`]
-        .some((path) => path === option.repoPath);
-    });
+        return [repo.tracked_repo_path, repo.repo_path, `${repo.owner}/${repo.name}`].some(
+          (path) => path === option.repoPath,
+        );
+      });
     const addOption = (option: RepoOption) => {
       if (isHidden(option)) return;
       const identity = `${option.provider}|${option.platformHost}/${option.repoPath}`;
@@ -269,10 +252,12 @@
       });
     }
 
-    const openPRCounts = new Map(fetched.map((repo) => {
-      const option = optionFromRepo(repo);
-      return [`${option.provider}|${option.platformHost}/${option.repoPath}`, repo.OpenPRCount];
-    }));
+    const openPRCounts = new Map(
+      fetched.map((repo) => {
+        const option = optionFromRepo(repo);
+        return [`${option.provider}|${option.platformHost}/${option.repoPath}`, repo.OpenPRCount];
+      }),
+    );
     const identities = merged.map((option) => ({
       provider: option.provider,
       platformHost: option.platformHost,
@@ -295,12 +280,10 @@
   const matchingPreset = $derived(
     findMatchingRepoPreset(repoPresets, selected, options, getGlobalRepoPresetAffinity()),
   );
-  const preferredPreset = $derived(
-    preferredRepoPreset(repoPresets, selected, getGlobalRepoPresetAffinity(), options),
+  const preferredPreset = $derived(preferredRepoPreset(repoPresets, selected, getGlobalRepoPresetAffinity(), options));
+  const teamOrgs = $derived(
+    githubTeamOrgs(configuredRepos.map((repo) => ({ ...repo, provider: canonicalProvider(repo.provider) }))),
   );
-  const teamOrgs = $derived(githubTeamOrgs(
-    configuredRepos.map((repo) => ({ ...repo, provider: canonicalProvider(repo.provider) })),
-  ));
   const selectedPresetRepos = $derived(repoPresetRepositoriesForSelection(selected, options));
   const displayLabel = $derived.by((): RepoSelectorLabel => {
     if (selectedValues.length === 0) return { primary: "Global", full: "Global" };
@@ -319,9 +302,7 @@
 
   const tree = $derived(buildRepoTree(options));
 
-  const rows = $derived(
-    visibleRows(tree, { isCollapsed: expansion.isCollapsed, query }),
-  );
+  const rows = $derived(visibleRows(tree, { isCollapsed: expansion.isCollapsed, query }));
 
   function rowAriaLabel(row: VisibleRow): string {
     return row.node.kind === "host" ? row.node.platformHost : displayRepoFilterValue(row.node.id);
@@ -332,10 +313,7 @@
   }
 
   function selectPreset(preset: RepoPreset): void {
-    const next = projectRepoPresetSelection(
-      preset,
-      options,
-    );
+    const next = projectRepoPresetSelection(preset, options);
     setGlobalRepoPresetSelection(preset.name, next);
     onchange(next);
   }
@@ -381,9 +359,7 @@
     reopenLoadExecution?.interrupt();
     reopenLoadExecution = loadRepos();
     openExecution = runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => inputEl?.focus())),
-      ),
+      Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => inputEl?.focus()))),
       {
         operation: "focus repository typeahead",
         safeContext: {},
@@ -424,9 +400,7 @@
   }
 
   function persistRepoPresetMutation(
-    mutate: (
-      workflow: (typeof SettingsWorkflow)["Service"],
-    ) => Effect.Effect<SettingsSnapshot, SettingsError>,
+    mutate: (workflow: (typeof SettingsWorkflow)["Service"]) => Effect.Effect<SettingsSnapshot, SettingsError>,
     onSuccess: (saved: RepoPreset[]) => void,
   ): void {
     mutationExecution?.interrupt();
@@ -464,13 +438,14 @@
     const repos = selectedPresetRepos;
     if (!repos) return;
     persistRepoPresetMutation(
-      (workflow) => target.kind === "overwrite"
-        ? workflow.updateRepoPreset(target.name, repos)
-        : workflow.createRepoPreset({ name: target.name, repos }),
+      (workflow) =>
+        target.kind === "overwrite"
+          ? workflow.updateRepoPreset(target.name, repos)
+          : workflow.createRepoPreset({ name: target.name, repos }),
       () => {
-      setGlobalRepoPresetSelection(target.name, selected);
-      saveDialogOpen = false;
-      mutationError = undefined;
+        setGlobalRepoPresetSelection(target.name, selected);
+        saveDialogOpen = false;
+        mutationError = undefined;
       },
     );
   }
@@ -478,11 +453,14 @@
   function confirmDeletePreset(): void {
     const preset = deletePreset;
     if (!preset) return;
-    persistRepoPresetMutation((workflow) => workflow.deleteRepoPreset(preset.name), () => {
-      clearGlobalRepoPresetAffinity(preset.name);
-      deletePreset = undefined;
-      mutationError = undefined;
-    });
+    persistRepoPresetMutation(
+      (workflow) => workflow.deleteRepoPreset(preset.name),
+      () => {
+        clearGlobalRepoPresetAffinity(preset.name);
+        deletePreset = undefined;
+        mutationError = undefined;
+      },
+    );
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -583,48 +561,38 @@
         <span class="typeahead-mobile-copy">
           <span class="typeahead-value" title={displayLabel.full}>
             {#if displayLabel.name}
-              <span class="typeahead-repo-owner">{displayLabel.owner}/</span><span class="typeahead-repo-name">{displayLabel.name}</span>
+              <span class="typeahead-repo-owner">{displayLabel.owner}/</span><span class="typeahead-repo-name">
+                {displayLabel.name}
+              </span>
             {:else}
               <span class="typeahead-label-text">{displayLabel.primary}</span>
             {/if}
             {#if displayLabel.qualifier}
-              <span class="typeahead-label-qualifier"> · {displayLabel.qualifier}</span>
+              <span class="typeahead-label-qualifier">· {displayLabel.qualifier}</span>
             {/if}
           </span>
           <span class="typeahead-selection-summary">{selectionSummary}</span>
         </span>
-        <ChevronRightIcon
-          class="typeahead-chevron"
-          size="16"
-          strokeWidth="2"
-          aria-hidden="true"
-        />
+        <ChevronRightIcon class="typeahead-chevron" size="16" strokeWidth="2" aria-hidden="true" />
       {:else}
         <span class="typeahead-value" title={displayLabel.full}>
           {#if displayLabel.name}
-            <span class="typeahead-repo-owner">{displayLabel.owner}/</span><span class="typeahead-repo-name">{displayLabel.name}</span>
+            <span class="typeahead-repo-owner">{displayLabel.owner}/</span><span class="typeahead-repo-name">
+              {displayLabel.name}
+            </span>
           {:else}
             <span class="typeahead-label-text">{displayLabel.primary}</span>
           {/if}
           {#if displayLabel.qualifier}
-            <span class="typeahead-label-qualifier"> · {displayLabel.qualifier}</span>
+            <span class="typeahead-label-qualifier">· {displayLabel.qualifier}</span>
           {/if}
         </span>
-        <ChevronDownIcon
-          class="typeahead-chevron"
-          size="10"
-          strokeWidth="2"
-          aria-hidden="true"
-        />
+        <ChevronDownIcon class="typeahead-chevron" size="10" strokeWidth="2" aria-hidden="true" />
       {/if}
     </Button>
   {/if}
   {#if open}
-    <div
-      class="typeahead-menu-shell"
-      class:typeahead-menu-shell--mobile={mobile}
-      class:kit-popover-card={mobile}
-    >
+    <div class="typeahead-menu-shell" class:typeahead-menu-shell--mobile={mobile} class:kit-popover-card={mobile}>
       <input
         bind:this={inputEl}
         class="typeahead-input"
@@ -638,121 +606,117 @@
         autocomplete="off"
       />
       <!-- kit-ui-check-ignore: checkable provider tree owns tri-state multi-selection, named presets, persistent expansion, and provider-host-qualified identity; kit Typeahead is single-select -->
-      <div
-        class="typeahead-popover"
-        class:kit-popover-card={!mobile}
-        role="presentation"
-        onmousedown={preventBlur}
-      >
-      <!-- kit-ui-check-ignore: preset rows share keyboard highlighting and selection with the tri-state repository tree below -->
-      <ul class="typeahead-presets" role="listbox" aria-label="Repository presets">
-        <li
-          class="typeahead-option preset-option"
-          class:highlighted={highlightIndex === 0}
-          class:selected={selectedValues.length === 0}
-          role="option"
-          aria-selected={selectedValues.length === 0}
-          onmousedown={clearSelection}
-          onmouseenter={() => (highlightIndex = 0)}
-        >
-          <TreeCheckbox
-            value={selectedValues.length === 0 ? "checked" : "unchecked"}
-            decorative
-          />
-          <span>Global</span>
-        </li>
-        {#each repoPresets as preset, i (preset.name)}
-          {@const projected = projectRepoPresetSelection(preset, options)}
-          <li class="preset-row">
-            <div
-              class="typeahead-option preset-option preset-select-option"
-              class:highlighted={i + 1 === highlightIndex}
-              class:selected={matchingPreset?.name === preset.name}
-              class:unavailable={projected === undefined}
-              role="option"
-              tabindex="-1"
-              aria-selected={matchingPreset?.name === preset.name}
-              aria-disabled={projected === undefined}
-              onmousedown={() => {
-                if (projected !== undefined) selectPreset(preset);
-              }}
-              onmouseenter={() => (highlightIndex = i + 1)}
-            >
-              <TreeCheckbox
-                value={matchingPreset?.name === preset.name ? "checked" : "unchecked"}
-                decorative
-              />
-              <span class="preset-name">{preset.name}</span>
-            </div>
-            {#if allowPresetManagement}
-              <button
-                type="button"
-                class="preset-delete"
-                aria-label={`Delete preset ${preset.name}`}
-                disabled={mutationBusy}
-                onclick={() => {
-                  mutationError = undefined;
-                  deletePreset = preset;
-                }}
-              >
-                <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
-              </button>
-            {/if}
+      <div class="typeahead-popover" class:kit-popover-card={!mobile} role="presentation" onmousedown={preventBlur}>
+        <!-- kit-ui-check-ignore: preset rows share keyboard highlighting and selection with the tri-state repository tree below -->
+        <ul class="typeahead-presets" role="listbox" aria-label="Repository presets">
+          <li
+            class="typeahead-option preset-option"
+            class:highlighted={highlightIndex === 0}
+            class:selected={selectedValues.length === 0}
+            role="option"
+            aria-selected={selectedValues.length === 0}
+            onmousedown={clearSelection}
+            onmouseenter={() => (highlightIndex = 0)}
+          >
+            <TreeCheckbox value={selectedValues.length === 0 ? "checked" : "unchecked"} decorative />
+            <span>Global</span>
           </li>
-        {/each}
-      </ul>
+          {#each repoPresets as preset, i (preset.name)}
+            {@const projected = projectRepoPresetSelection(preset, options)}
+            <li class="preset-row">
+              <div
+                class="typeahead-option preset-option preset-select-option"
+                class:highlighted={i + 1 === highlightIndex}
+                class:selected={matchingPreset?.name === preset.name}
+                class:unavailable={projected === undefined}
+                role="option"
+                tabindex="-1"
+                aria-selected={matchingPreset?.name === preset.name}
+                aria-disabled={projected === undefined}
+                onmousedown={() => {
+                  if (projected !== undefined) selectPreset(preset);
+                }}
+                onmouseenter={() => (highlightIndex = i + 1)}
+              >
+                <TreeCheckbox value={matchingPreset?.name === preset.name ? "checked" : "unchecked"} decorative />
+                <span class="preset-name">{preset.name}</span>
+              </div>
+              {#if allowPresetManagement}
+                <button
+                  type="button"
+                  class="preset-delete"
+                  aria-label={`Delete preset ${preset.name}`}
+                  disabled={mutationBusy}
+                  onclick={() => {
+                    mutationError = undefined;
+                    deletePreset = preset;
+                  }}
+                >
+                  <TrashIcon size="13" strokeWidth="2" aria-hidden="true" />
+                </button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
 
-      <!-- kit-ui-check-ignore: checkable provider tree requires hierarchical tri-state rows rather than the kit's flat single-select options -->
-      <ul class="typeahead-repo-list" role="listbox" aria-label="Repositories" {@attach overlayScrollbars({ axis: "y" })}>
-        {#each rows as row, i (row.node.id)}
-          <RepoTreeNode
-            kind={row.node.kind}
-            label={row.displayLabel ?? row.node.label}
-            isPrivate={row.node.kind === "repo" ? row.node.private : undefined}
-            openPRCount={row.node.kind === "repo" ? row.node.openPRCount : undefined}
-            ariaLabel={rowAriaLabel(row)}
-            provider={row.node.kind === "host" ? row.node.provider : undefined}
-            depth={row.depth}
-            hasChildren={row.hasChildren}
-            expanded={row.expanded}
-            selectionState={nodeSelectionState(row.node, selectedSet)}
-            highlighted={i + repoPresets.length + 1 === highlightIndex}
-            segments={query !== "" && row.node.kind === "repo"
-              ? highlightSegments(row.displayLabel ?? row.node.label, query.trim())
-              : undefined}
-            onToggleExpand={() => toggleRowExpand(row)}
-            onToggleSelect={() => toggleRowSelect(row)}
-            onHover={() => (highlightIndex = i + repoPresets.length + 1)}
-          />
-        {:else}
-          <li class="typeahead-empty">No matching repos</li>
-        {/each}
-      </ul>
+        <ul
+          class="typeahead-repo-list"
+          /* kit-ui-check-ignore: checkable provider tree requires hierarchical tri-state rows rather than the kit's flat single-select options */
+          role="listbox"
+          aria-label="Repositories"
+          {@attach overlayScrollbars({ axis: "y" })}
+        >
+          {#each rows as row, i (row.node.id)}
+            <RepoTreeNode
+              kind={row.node.kind}
+              label={row.displayLabel ?? row.node.label}
+              isPrivate={row.node.kind === "repo" ? row.node.private : undefined}
+              openPRCount={row.node.kind === "repo" ? row.node.openPRCount : undefined}
+              ariaLabel={rowAriaLabel(row)}
+              provider={row.node.kind === "host" ? row.node.provider : undefined}
+              depth={row.depth}
+              hasChildren={row.hasChildren}
+              expanded={row.expanded}
+              selectionState={nodeSelectionState(row.node, selectedSet)}
+              highlighted={i + repoPresets.length + 1 === highlightIndex}
+              segments={
+                query !== "" && row.node.kind === "repo"
+                  ? highlightSegments(row.displayLabel ?? row.node.label, query.trim())
+                  : undefined
+              }
+              onToggleExpand={() => toggleRowExpand(row)}
+              onToggleSelect={() => toggleRowSelect(row)}
+              onHover={() => (highlightIndex = i + repoPresets.length + 1)}
+            />
+          {:else}
+            <li class="typeahead-empty">No matching repos</li>
+          {/each}
+        </ul>
 
-      {#if allowPresetManagement}
-        <div class="typeahead-footer">
-          {#if mutationError && !saveDialogOpen && !deletePreset}
-            <p class="typeahead-error" role="alert">{mutationError}</p>
-          {/if}
-          <Button
-            class="team-select-button"
-            size="sm"
-            disabled={teamOrgs.length === 0 || mutationBusy}
-            title={teamOrgs.length === 0 ? "GitHub only" : undefined}
-            onclick={() => (teamPickerOpen = true)}
-          >
-            Select from GitHub team…
-          </Button>
-          <Button
-            class="save-preset-button"
-            size="sm"
-            disabled={selectedValues.length === 0 || selectedPresetRepos === undefined || mutationBusy}
-            onclick={openSaveDialog}
-          >
-            Save preset
-          </Button>
-        </div>
-      {/if}
+        {#if allowPresetManagement}
+          <div class="typeahead-footer">
+            {#if mutationError && !saveDialogOpen && !deletePreset}
+              <p class="typeahead-error" role="alert">{mutationError}</p>
+            {/if}
+            <Button
+              class="team-select-button"
+              size="sm"
+              disabled={teamOrgs.length === 0 || mutationBusy}
+              title={teamOrgs.length === 0 ? "GitHub only" : undefined}
+              onclick={() => (teamPickerOpen = true)}
+            >
+              Select from GitHub team…
+            </Button>
+            <Button
+              class="save-preset-button"
+              size="sm"
+              disabled={selectedValues.length === 0 || selectedPresetRepos === undefined || mutationBusy}
+              onclick={openSaveDialog}
+            >
+              Save preset
+            </Button>
+          </div>
+        {/if}
       </div>
     </div>
   {/if}

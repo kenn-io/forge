@@ -11,9 +11,16 @@
   import { getGlobalRepo } from "../../stores/filter.svelte.js";
   import { getRoute } from "../../stores/router.svelte.ts";
   import {
-    clearPendingHostFocus, consumePendingHostFocus,
-    desiredKey, desiredSlot, getInlineWorkspaceController, getSlotElement, isHostVisible,
-    notifyWorkspaceDeleted, registerHostElement, registerParkingElement,
+    clearPendingHostFocus,
+    consumePendingHostFocus,
+    desiredKey,
+    desiredSlot,
+    getInlineWorkspaceController,
+    getSlotElement,
+    isHostVisible,
+    notifyWorkspaceDeleted,
+    registerHostElement,
+    registerParkingElement,
     hostedSessionRegistryKey,
     registerSessionPaneSnippet,
     rememberTerminalRouteKey,
@@ -158,12 +165,7 @@
      container and go blank. -->
 <SessionTerminalPool />
 
-<div
-  class="workspace-host-wrapper"
-  bind:this={hostWrapper}
-  inert={!visible}
-  tabindex="-1"
->
+<div class="workspace-host-wrapper" bind:this={hostWrapper} inert={!visible} tabindex="-1">
   <!-- hideWorkspaceList and hideRightSidebar also cover the parked case
        (slot === null), not only embedded: both unmount their subtree
        rather than merely hiding it, so a parked host (sitting in the

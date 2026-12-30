@@ -40,14 +40,9 @@
 
   let submitting = $state(false);
 
-  const label = $derived(
-    count > 1 ? `Approve workflows (${count})` : "Approve workflows",
-  );
-  const shortLabel = $derived(
-    count > 1 ? `Workflows (${count})` : "Workflows",
-  );
-  const tooltip =
-    "Approve pending GitHub Actions runs waiting on outside contributor approval";
+  const label = $derived(count > 1 ? `Approve workflows (${count})` : "Approve workflows");
+  const shortLabel = $derived(count > 1 ? `Workflows (${count})` : "Workflows");
+  const tooltip = "Approve pending GitHub Actions runs waiting on outside contributor approval";
 
   function buildInput(): PRDetailActionInput {
     return {
@@ -55,7 +50,10 @@
       ref: { provider, platformHost, owner, name, repoPath },
       number,
       viewerCan: {
-        approve: false, merge: false, markReady: false, markDraft: false,
+        approve: false,
+        merge: false,
+        markReady: false,
+        markDraft: false,
         approveWorkflows: true,
       },
       repoSettings: null,
@@ -98,5 +96,4 @@
     flex-direction: column;
     gap: 8px;
   }
-
 </style>

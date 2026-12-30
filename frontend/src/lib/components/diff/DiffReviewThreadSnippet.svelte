@@ -6,11 +6,7 @@
   import type { DiffFile } from "../../api/types.js";
   import { getStores } from "../../context.js";
   import PierreFileDiff from "./PierreFileDiff.svelte";
-  import type {
-    ReviewThread,
-    ReviewThreadContext,
-    ReviewThreadContextLine,
-  } from "./review-thread-context.js";
+  import type { ReviewThread, ReviewThreadContext, ReviewThreadContextLine } from "./review-thread-context.js";
   import {
     reviewThreadStartLine,
     reviewThreadStartSide,
@@ -27,27 +23,23 @@
     jumpToDiff?: (() => void) | undefined;
   }
 
-  const {
-    thread,
-    context = null,
-    canResolve = false,
-    onchanged,
-    jumpToDiff,
-  }: Props = $props();
+  const { thread, context = null, canResolve = false, onchanged, jumpToDiff }: Props = $props();
   const stores = getStores();
   const diffStore = stores.diff;
   const diffReviewDraft = stores.diffReviewDraft;
   const submitting = $derived(diffReviewDraft?.isSubmitting() ?? false);
   const tabWidth = $derived(diffStore.getTabWidth());
   const contextDiff = $derived(context?.lines.length ? diffFileForContext(context) : null);
-  const selectedRanges = $derived<SelectedLineRange[]>([{
-    start: reviewThreadStartLine(thread),
-    end: reviewThreadTargetLine(thread),
-    side: pierreSide(reviewThreadStartSide(thread)),
-    ...(reviewThreadStartSide(thread) !== reviewThreadTargetSide(thread) && {
-      endSide: pierreSide(reviewThreadTargetSide(thread)),
-    }),
-  }]);
+  const selectedRanges = $derived<SelectedLineRange[]>([
+    {
+      start: reviewThreadStartLine(thread),
+      end: reviewThreadTargetLine(thread),
+      side: pierreSide(reviewThreadStartSide(thread)),
+      ...(reviewThreadStartSide(thread) !== reviewThreadTargetSide(thread) && {
+        endSide: pierreSide(reviewThreadTargetSide(thread)),
+      }),
+    },
+  ]);
 
   function toggleResolved(): void {
     if (!canResolve || !diffReviewDraft) return;
@@ -63,10 +55,10 @@
   function diffFileForContext(context: ReviewThreadContext): DiffFile {
     const oldLineCount = context.lines.filter((line) => line.type !== "add").length;
     const newLineCount = context.lines.filter((line) => line.type !== "delete").length;
-    const oldStart = firstLineNumber(context.lines, "oldNum") ??
-      Math.max(1, (firstLineNumber(context.lines, "newNum") ?? 1) - 1);
-    const newStart = firstLineNumber(context.lines, "newNum") ??
-      Math.max(1, (firstLineNumber(context.lines, "oldNum") ?? 1) - 1);
+    const oldStart =
+      firstLineNumber(context.lines, "oldNum") ?? Math.max(1, (firstLineNumber(context.lines, "newNum") ?? 1) - 1);
+    const newStart =
+      firstLineNumber(context.lines, "newNum") ?? Math.max(1, (firstLineNumber(context.lines, "oldNum") ?? 1) - 1);
     const oldPath = patchPath(`a/${context.path}`);
     const newPath = patchPath(`b/${context.path}`);
     const patch = [
@@ -87,25 +79,24 @@
       additions: context.lines.filter((line) => line.type === "add").length,
       deletions: context.lines.filter((line) => line.type === "delete").length,
       patch,
-      hunks: [{
-        old_start: oldStart,
-        old_count: oldLineCount,
-        new_start: newStart,
-        new_count: newLineCount,
-        lines: context.lines.map((line) => ({
-          type: line.type,
-          content: line.content,
-          ...(line.oldNum != null && { old_num: line.oldNum }),
-          ...(line.newNum != null && { new_num: line.newNum }),
-        })),
-      }],
+      hunks: [
+        {
+          old_start: oldStart,
+          old_count: oldLineCount,
+          new_start: newStart,
+          new_count: newLineCount,
+          lines: context.lines.map((line) => ({
+            type: line.type,
+            content: line.content,
+            ...(line.oldNum != null && { old_num: line.oldNum }),
+            ...(line.newNum != null && { new_num: line.newNum }),
+          })),
+        },
+      ],
     };
   }
 
-  function firstLineNumber(
-    lines: ReviewThreadContextLine[],
-    key: "oldNum" | "newNum",
-  ): number | undefined {
+  function firstLineNumber(lines: ReviewThreadContextLine[], key: "oldNum" | "newNum"): number | undefined {
     return lines.find((line) => line[key] != null)?.[key];
   }
 
@@ -128,22 +119,13 @@
     </div>
     <div class="thread-actions">
       {#if jumpToDiff}
-        <button
-          class="thread-action"
-          onclick={jumpToDiff}
-          title="Jump to diff"
-          aria-label="Jump to diff"
-        >
+        <button class="thread-action" onclick={jumpToDiff} title="Jump to diff" aria-label="Jump to diff">
           <ArrowRightIcon size={14} />
           Diff
         </button>
       {/if}
       {#if canResolve}
-        <button
-          class="thread-action"
-          onclick={toggleResolved}
-          disabled={submitting}
-        >
+        <button class="thread-action" onclick={toggleResolved} disabled={submitting}>
           {#if thread.resolved}
             <CircleIcon size={14} />
             Reopen
@@ -158,13 +140,7 @@
 
   {#if contextDiff}
     <div class="thread-code" aria-label="Commented diff context">
-      <PierreFileDiff
-        file={contextDiff}
-        active
-        wordWrap
-        {tabWidth}
-        selectedRanges={selectedRanges}
-      />
+      <PierreFileDiff file={contextDiff} active wordWrap {tabWidth} {selectedRanges} />
     </div>
   {:else if context?.outdated}
     <p class="thread-outdated">Diff context is no longer present in the loaded diff.</p>

@@ -1,10 +1,7 @@
 <script lang="ts">
   import MinusIcon from "@lucide/svelte/icons/minus";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import {
-    MAX_TERMINAL_FONT_SIZE,
-    MIN_TERMINAL_FONT_SIZE,
-  } from "./terminalZoom";
+  import { MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE } from "./terminalZoom";
 
   interface Props {
     fontSize: number;
@@ -15,14 +12,7 @@
     onReset: () => void;
   }
 
-  const {
-    fontSize,
-    target = "terminal",
-    disabled = false,
-    onDecrease,
-    onIncrease,
-    onReset,
-  }: Props = $props();
+  const { fontSize, target = "terminal", disabled = false, onDecrease, onIncrease, onReset }: Props = $props();
 </script>
 
 <div class="terminal-zoom" role="group" aria-label={`${target === "ACP" ? "ACP" : "Terminal"} font size`}>

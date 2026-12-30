@@ -199,6 +199,7 @@ func (s *Server) registerAPI(api huma.API) {
 		Tags:          []string{"System"},
 	}, s.telemetryapi.CaptureTelemetryEvent)
 	s.telemetryapi.RegisterBrowserTraces(api)
+	s.registerPromoNotice(api)
 	huma.Register(api, huma.Operation{
 		OperationID: "get-roborev-status",
 		Method:      http.MethodGet,

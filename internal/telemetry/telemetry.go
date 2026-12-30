@@ -116,7 +116,9 @@ var allowedEvents = map[string]map[string]posthog.PropertyFilter{
 		"sync_source": posthog.AllowStringValues(syncSources...),
 		"reason":      stringValuesOrOther(syncReasons...),
 	},
-	"setup_finished": {},
+	"setup_finished":      {},
+	"beta_notice_shown":   {},
+	"beta_notice_clicked": {},
 	"pr_viewed": {
 		"provider": posthog.AllowStringValues("github", "gitlab", "forgejo", "gitea", "bitbucket"),
 		"surface":  posthog.AllowStringValues("web"),

@@ -1296,6 +1296,7 @@ type Config struct {
 	roborevAuthKey string
 
 	AirplaneMode                bool   `toml:"airplane_mode"`
+	DisablePromo                bool   `toml:"disable_promo"`
 	SyncInterval                string `toml:"sync_interval"`
 	ActivePRRefreshInterval     string `toml:"active_pr_refresh_interval"`
 	ActivePRHotWindow           string `toml:"active_pr_hot_window"`
@@ -4479,6 +4480,7 @@ func reposForSave(repos []Repo, defaultGitHubHost string) []Repo {
 // configFile is the subset of Config written to disk.
 type configFile struct {
 	AirplaneMode                bool                     `toml:"airplane_mode,omitempty"`
+	DisablePromo                bool                     `toml:"disable_promo,omitempty"`
 	SyncInterval                string                   `toml:"sync_interval"`
 	ActivePRRefreshInterval     string                   `toml:"active_pr_refresh_interval"`
 	ActivePRHotWindow           string                   `toml:"active_pr_hot_window"`
@@ -4631,6 +4633,7 @@ func (cfg *Config) fileForm(path string) (configFile, error) {
 	}
 	f := configFile{
 		AirplaneMode:                cfg.AirplaneMode,
+		DisablePromo:                cfg.DisablePromo,
 		SyncInterval:                cfg.SyncInterval,
 		ActivePRRefreshInterval:     cfg.ActivePRRefreshInterval,
 		ActivePRHotWindow:           cfg.ActivePRHotWindow,

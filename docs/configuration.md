@@ -1309,6 +1309,23 @@ Even after you opt in, any of `KENN_FORGE_TELEMETRY_ENABLED=0`,
 `TELEMETRY_ENABLED=0`, `DO_NOT_TRACK=1`, or `CI` turns it off. Restart the
 daemon after changing these variables.
 
+## Kenn app notice
+
+Forge mentions the Kenn app private beta once per data directory. The notice
+appears as a line on stderr after `kenn-forge daemon start` or
+`kenn-forge daemon restart` succeeds in a terminal, or as a banner in the web UI,
+whichever comes first. The banner appears only in a browser on the daemon's own
+machine. People who already have the Kenn app never see it: Forge checks for the
+`Kenn` folder that the app creates in your user config directory. The file
+`kenn-app-notice-seen` in the data directory records that it was shown.
+
+If you turned on [usage reporting](#usage-reporting), Forge reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
+
+To never show it, set `disable_promo = true` at the top of `config.toml` or
+`KENN_NO_PROMO=1` in the environment of the daemon and your shell.
+
 ## Container startup
 
 Build a local image from the repository root:

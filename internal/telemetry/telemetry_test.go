@@ -171,6 +171,8 @@ func TestUIEventAllowedAdmitsOnlyBackendEvents(t *testing.T) {
 
 	assert.True(UIEventAllowed(" app_opened "))
 	assert.True(UIEventAllowed("session_ended"))
+	assert.True(UIEventAllowed("beta_notice_shown"))
+	assert.True(UIEventAllowed("beta_notice_clicked"))
 	assert.False(UIEventAllowed("daemon_active"))
 	assert.False(UIEventAllowed("setup_finished"))
 	assert.False(UIEventAllowed("app_loaded"))

@@ -107,6 +107,10 @@ make install
 
 Source builds require Go 1.27.5+ and [Bun](https://bun.sh/).
 
+Kenn Forge works on its own, and even better with the Kenn app, which is free
+and adds session history, persistent tasks, and background commit review to your
+coding agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ## Start
 
 GitHub users can reuse an authenticated GitHub CLI session:

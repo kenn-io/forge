@@ -71,6 +71,8 @@ type CoreAction =
 
 export type Outcome = { event: "search_empty" } | { event: "error_shown"; kind: CoreAction["event"] };
 
+export type PromoEvent = "beta_notice_shown" | "beta_notice_clicked";
+
 const coreKey = (action: CoreAction) =>
   action.event === "pr_viewed"
     ? `pr_viewed:${action.properties.provider}`
@@ -114,6 +116,7 @@ const reporters = new WeakMap<
     reportScreen: (screen: ScreenName) => void;
     reportAction: (action: CoreAction) => void;
     reportOutcome: (outcome: Outcome) => void;
+    reportPromo: (event: PromoEvent) => void;
   }
 >();
 
@@ -135,6 +138,7 @@ export function startRuntimeTelemetry(
         event: outcome.event,
         properties: { surface: "web", ...(outcome.event === "error_shown" ? { kind: outcome.kind } : {}) },
       }),
+    reportPromo: (event) => reporter.reportVisit({ event, properties: {} }),
     reportAction: (action) =>
       reporter.reportDaily(coreKey(action), {
         event: action.event,
@@ -169,6 +173,10 @@ export function reportWorkspaceOpened(runtime: AppRuntime, itemType: WorkspaceDe
 
 export function reportOutcome(runtime: AppRuntime, outcome: Outcome): void {
   reporters.get(runtime)?.reportOutcome(outcome);
+}
+
+export function reportPromo(runtime: AppRuntime, event: PromoEvent): void {
+  reporters.get(runtime)?.reportPromo(event);
 }
 
 export function reportWorkspaceOpenError(runtime: AppRuntime): void {

@@ -36,6 +36,10 @@ func TestClaimSucceedsOncePerDataDir(t *testing.T) {
 func TestClaimFailsWhenFlagCannotBeWritten(t *testing.T) {
 	isolate(t)
 	assert.False(t, Claim(filepath.Join(t.TempDir(), "missing"), false))
+
+	t.Chdir(t.TempDir())
+	assert.False(t, Claim("", false), "no data directory")
+	assert.NoFileExists(t, seenFilename)
 }
 
 func TestClaimSkipsWhenKennAppIsInstalled(t *testing.T) {

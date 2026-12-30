@@ -26,9 +26,10 @@ const (
 // Claim reports whether the caller should show the notice now. It records the
 // notice as seen first, so only one caller per data directory ever gets true,
 // and a directory that cannot be written never shows it. People who opted out
-// or have the Kenn app never see it, which leaves the notice unseen.
+// or have the Kenn app never see it, which leaves the notice unseen. Without a
+// data directory the flag would land in the working directory.
 func Claim(dataDir string, disabled bool) bool {
-	if v := os.Getenv(OptOutEnv); disabled || v == "1" || v == "true" || appInstalled() {
+	if v := os.Getenv(OptOutEnv); dataDir == "" || disabled || v == "1" || v == "true" || appInstalled() {
 		return false
 	}
 	f, err := os.OpenFile(filepath.Join(dataDir, seenFilename), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

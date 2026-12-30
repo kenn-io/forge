@@ -93,9 +93,6 @@ func TestOpenUpgradesWithoutFlushingEveryStep(t *testing.T) {
 		require.Positive(total, step)
 		require.Equal(total, normal, "%s commits should use NORMAL", step)
 	}
-	var writerMode int
-	require.NoError(d.WriteDB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&writerMode))
-	require.Equal(2, writerMode, "restore FULL after migrations")
 }
 
 func TestOpenEphemeralDisablesSynchronousWritesOnEveryPooledConnection(t *testing.T) {

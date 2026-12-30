@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CopyButton, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { CopyButton, escapeLayer, IconButton, overlayScrollbars } from "@kenn-io/kit-ui";
   import InfoIcon from "@lucide/svelte/icons/info";
   import { untrack } from "svelte";
   import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
@@ -20,22 +20,22 @@
     return untrack(() => pushModalFrame("workspace-info", []));
   });
 
+  $effect(() => {
+    if (!open) return;
+    return escapeLayer(() => {
+      open = false;
+      anchor?.querySelector("button")?.focus();
+    }, panel);
+  });
+
   function dismiss(event: PointerEvent): void {
     if (open && event.target instanceof Node && !anchor?.contains(event.target) && !panel?.contains(event.target)) {
       open = false;
     }
   }
-
-  function onKeydown(event: KeyboardEvent): void {
-    if (!open || event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    open = false;
-    anchor?.querySelector("button")?.focus();
-  }
 </script>
 
-<svelte:window onpointerdowncapture={dismiss} onkeydowncapture={onKeydown} />
+<svelte:window onpointerdowncapture={dismiss} />
 
 <div bind:this={anchor} class="workspace-info">
   <IconButton

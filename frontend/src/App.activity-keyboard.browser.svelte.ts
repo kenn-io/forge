@@ -550,6 +550,46 @@ describe.each([
     await vi.waitFor(() => expect(selectedRow()).toBe(1));
   });
 
+  it("clears selected rows with Escape before closing the open item, wherever focus is", async () => {
+    await open();
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+    const opened = location.pathname;
+    const multiSelected = () => document.querySelectorAll(`${row}.multi-selected`).length;
+
+    for (const focus of ["list", "detail", "nothing"]) {
+      await page.elementLocator(document.querySelectorAll(row)[1]!).click({ modifiers: ["ControlOrMeta"] });
+      await vi.waitFor(() => expect(multiSelected()).toBe(2));
+      if (focus === "detail") {
+        await userEvent.keyboard("l");
+        await vi.waitFor(() => expect(focusedLabel()).toBe(conversation));
+      } else if (focus === "nothing") {
+        (document.activeElement as HTMLElement).blur();
+      }
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(multiSelected(), focus).toBe(0));
+      expect(location.pathname, focus).toBe(opened);
+    }
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(location.pathname).toBe(`/${path}`));
+    // Stepping forgets the closed item, which would otherwise carry into the next test.
+    await userEvent.keyboard("j");
+  });
+
+  it("closes the row menu with Escape and keeps the rows selected", async () => {
+    await open();
+    await page.elementLocator(document.querySelectorAll(row)[0]!).click();
+    await vi.waitFor(() => expect(selectedRow()).toBe(0));
+    const second = page.elementLocator(document.querySelectorAll(row)[1]!);
+    await second.click({ modifiers: ["ControlOrMeta"] });
+    await second.click({ button: "right" });
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(`${row}.multi-selected`).length).toBe(2);
+  });
+
   it("opens a collapsed sidebar when the list is focused", async () => {
     localStorage.setItem("kenn-forge-sidebar", "collapsed");
     const { initSidebar } = await import("./lib/stores/sidebar.svelte.js");

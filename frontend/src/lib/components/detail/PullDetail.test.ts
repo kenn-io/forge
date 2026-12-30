@@ -109,7 +109,7 @@ vi.mock("../../utils/markdown.js", async (importOriginal) => {
 import PullDetailComponent from "./PullDetail.svelte";
 import PullDetailTestHarness from "./PullDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
-import { prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { closePRDraft, isPRDraftClosed, prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { prEvent, providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 import type { RouteMethod, RouteMockClient } from "../../testing/test/route-mock-client.js";
@@ -2057,6 +2057,51 @@ describe("PullDetail pending mutations across selections", () => {
 
     await fireEvent.keyDown(editor()!, { key: "Escape" });
     expect(editor()).toBeNull();
+  });
+
+  it.each([
+    { field: "title", close: "Escape" },
+    { field: "title", close: "Cancel" },
+    { field: "body", close: "Escape" },
+    { field: "body", close: "Cancel" },
+  ] as const)("keeps a $field draft closed with $close until Edit, and Discard drops it", async ({ field, close }) => {
+    const view = renderPendingMutations();
+    const selector = field === "title" ? ".title-edit-input" : ".body-edit-textarea";
+    const editor = () => view.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    const edit = async () => {
+      const button = await waitFor(() => {
+        const found = view.container.querySelector<HTMLButtonElement>(`.edit-${field}-btn`);
+        expect(found?.disabled).toBe(false);
+        return found!;
+      });
+      await fireEvent.click(button);
+    };
+    const closeEditor = () =>
+      close === "Escape"
+        ? fireEvent.keyDown(editor()!, { key: "Escape" })
+        : fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("heading", { name: "Pull request 1" });
+
+    await edit();
+    const original = editor()!.value;
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    await fireEvent.input(editor()!, { target: { value: "Unsent edit" } });
+    await closeEditor();
+    expect(editor()).toBeNull();
+
+    // Coming back to the pull request does not reopen an editor the user closed.
+    await view.rerender({ number: 2 });
+    await screen.findByRole("heading", { name: "Pull request 2" });
+    await view.rerender({ number: 1 });
+    await screen.findByRole("heading", { name: "Pull request 1" });
+    expect(editor()).toBeNull();
+
+    await edit();
+    expect(editor()!.value).toBe("Unsent edit");
+    await fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(editor()).toBeNull();
+    await edit();
+    expect(editor()!.value).toBe(original);
   });
 
   it.each(["title", "body"] as const)("restores an unsent %s edit after switching PRs", async (field) => {
@@ -7157,6 +7202,70 @@ describe("PullDetail saves with a draft from another tab", () => {
     expect(editor()).toBeNull();
     expect(sent).toEqual([]);
     expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("asks before Escape drops a %s another tab has replaced", async (field) => {
+    const { container, key, editor, typeElsewhere } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs");
+
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    const dialog = () => screen.findByRole("dialog", { name: /^Discard .* edit\?$/ });
+    await fireEvent.click(within(await dialog()).getByRole("button", { name: "Cancel" }));
+    expect(editor().value).toBe("Mine");
+
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    await fireEvent.click(within(await dialog()).getByRole("button", { name: "Discard" }));
+    expect(editor()).toBeNull();
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("asks before closing a restored %s another tab has replaced", async (field) => {
+    const { key, editor, typeElsewhere } = editPR(field);
+    typeElsewhere("Mine");
+    await waitFor(() => expect(editor()?.value).toBe("Mine"));
+    typeElsewhere("Theirs");
+
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    expect(await screen.findByRole("dialog", { name: /^Discard .* edit\?$/ })).toBeTruthy();
+    expect(editor().value).toBe("Mine");
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("keeps the other tab's closed %s closed after a save", async (field) => {
+    const { container, key, editor, save, succeed, typeElsewhere } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs");
+    closePRDraft(key);
+    await save();
+    succeed();
+
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(readPRDraft(key)).toBe("Theirs");
+    expect(isPRDraftClosed(key)).toBe(true);
+  });
+
+  it.each(["title", "body"] as const)("drops a %s typed back to the original on Escape", async (field) => {
+    const { container, key, editor } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    const original = editor().value;
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    await fireEvent.input(editor(), { target: { value: original } });
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    expect(editor()).toBeNull();
+    expect(readPRDraft(key)).toBeUndefined();
+  });
+
+  it("keeps warning about a changed description after its draft is closed and reopened", async () => {
+    const { container, editor, typeElsewhere } = editPR("body");
+    typeElsewhere("Mine", "An older description");
+    await waitFor(() => expect(editor()?.value).toBe("Mine"));
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    await fireEvent.click(container.querySelector(".edit-body-btn")!);
+    expect(editor().value).toBe("Mine");
+    expect(screen.getByText("The description changed since you started editing.")).toBeTruthy();
   });
 
   it.each(["title", "body"] as const)("keeps the other tab's unsent %s when a save succeeds", async (field) => {

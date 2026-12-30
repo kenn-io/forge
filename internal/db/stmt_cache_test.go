@@ -63,6 +63,38 @@ func TestOpenAppliesConnectionPragmasToEveryPooledConnection(t *testing.T) {
 	assert.Zero(d.ReadDB().Stats().MaxIdleClosed, "read pool must not close idle connections")
 }
 
+func TestOpenUpgradesWithoutFlushingEveryStep(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	openAtVersionForTest(t, path, 113, func(raw *sql.DB) {
+		_, err := raw.ExecContext(ctx, `
+			CREATE TABLE migration_sync (step TEXT NOT NULL, mode INTEGER NOT NULL);
+			CREATE TRIGGER record_version_sync AFTER INSERT ON schema_migrations
+			BEGIN
+				INSERT INTO migration_sync SELECT 'version', synchronous FROM pragma_synchronous;
+			END;
+			CREATE TRIGGER record_migration_sync AFTER UPDATE OF dirty ON schema_migrations
+			BEGIN
+				INSERT INTO migration_sync SELECT 'migration', synchronous FROM pragma_synchronous;
+			END;`)
+		require.NoError(err)
+	})
+
+	d, err := Open(path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(d.Close()) })
+
+	for _, step := range []string{"version", "migration"} {
+		var total, normal int
+		require.NoError(d.ReadDB().QueryRowContext(ctx, "SELECT count(*), count(*) FILTER (WHERE mode = 1) FROM migration_sync WHERE step = ?", step).Scan(&total, &normal))
+		require.Positive(total, step)
+		require.Equal(total, normal, "%s commits should use NORMAL", step)
+	}
+}
+
 func TestOpenEphemeralDisablesSynchronousWritesOnEveryPooledConnection(t *testing.T) {
 	t.Parallel()
 

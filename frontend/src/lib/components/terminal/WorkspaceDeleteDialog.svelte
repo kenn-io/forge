@@ -38,7 +38,6 @@
   // Stops the running check, so a closed dialog ignores its answer.
   let interruptCheck: (() => void) | undefined;
   let secondAsk = $state(false);
-  let confirmDialog: ReturnType<typeof ConfirmDialog> | undefined = $state();
 
   $effect(() => {
     if (!open) return;
@@ -99,8 +98,6 @@
 
   function askAgain(): void {
     secondAsk = true;
-    // A held Enter key repeats on the focused button, so leave it on the safe one.
-    confirmDialog?.focusCancel();
   }
 
   function confirm(event: MouseEvent): void {
@@ -123,14 +120,16 @@
   }
 </script>
 
-<ConfirmDialog
-  bind:this={confirmDialog}
-  {...dialog}
-  {open}
-  title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
-  message={secondAsk ? [secondMessage, remoteNote].filter(Boolean).join(" ") : message}
-  hint={secondAsk ? undefined : firstHint}
-  confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
-  confirmDisabled={check === "checking"}
-  onConfirm={confirm}
-/>
+<!-- The second question is a new dialog, so focus starts on its safe answer. -->
+{#key secondAsk}
+  <ConfirmDialog
+    {...dialog}
+    {open}
+    title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
+    message={secondAsk ? [secondMessage, remoteNote].filter(Boolean).join(" ") : message}
+    hint={secondAsk ? undefined : firstHint}
+    confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
+    confirmDisabled={check === "checking"}
+    onConfirm={confirm}
+  />
+{/key}

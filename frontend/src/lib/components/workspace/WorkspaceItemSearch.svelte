@@ -245,6 +245,7 @@
 {#if !disabled}
   <div
     class="item-search-popover kit-popover-card"
+    /* kit-ui-check-ignore: opens beside a trigger that another component renders */
     role="dialog"
     aria-label="Search PRs and issues"
     {@attach mountSearchPopover}

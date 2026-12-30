@@ -404,10 +404,7 @@
   }
 
   function handleSelectionKeys(event: KeyboardEvent): void {
-    if (event.key === "Escape" && pullSelection.active) {
-      event.preventDefault();
-      pullSelection.clear();
-    } else if (isSelectAllShortcut(event)) {
+    if (isSelectAllShortcut(event)) {
       event.preventDefault();
       pullSelection.selectAll();
     }

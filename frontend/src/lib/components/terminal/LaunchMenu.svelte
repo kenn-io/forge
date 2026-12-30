@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mountTerminalPopover } from "./terminal-popover.js";
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import type { LaunchTarget, QuickAction } from "../../api/types.js";
   import PlayIcon from "@lucide/svelte/icons/play";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -83,17 +84,16 @@
       }
       open = null;
     }
-    function onKeydown(ev: KeyboardEvent): void {
-      if (ev.key === "Escape") {
-        rootEl?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
-        open = null;
-      }
-    }
+    const removeLayer = escapeLayer(() => {
+      rootEl?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
+      open = null;
+    }, panelEl);
+    // Captured on pointerdown: xterm stops some mousedown events, such as a
+    // Shift-press in a terminal that tracks the mouse.
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown);
     return () => {
+      removeLayer();
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown);
     };
   });
 </script>

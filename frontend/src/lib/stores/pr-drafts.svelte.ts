@@ -4,12 +4,14 @@ import { canonicalProvider, resolvedPlatformHost, type ProviderRouteRef } from "
 import { repositoryKeyString } from "../api/repository-key.js";
 import type { DiffReviewLineRange } from "./diff-review-draft.svelte.js";
 
-// A value is a JSON string, or {text, base} for a description draft: base is the
-// description the text was typed against, or null if parts of it were typed
-// against different ones.
+// A value is a JSON string, or an object when there is more to store. base is the
+// description a description draft was typed against, or null if parts of it were
+// typed against different ones. closed marks a draft whose editor the user closed,
+// so it waits for them to reopen it.
 interface PRDraft {
   text: string;
   base?: string | null | undefined;
+  closed?: true | undefined;
 }
 
 function parsePRDraft(value: string): PRDraft | undefined {
@@ -22,8 +24,8 @@ function parsePRDraft(value: string): PRDraft | undefined {
   }
 }
 
-function formatPRDraft({ text, base }: PRDraft): string {
-  return JSON.stringify(base === undefined ? text : { text, base });
+function formatPRDraft({ text, base, closed }: PRDraft): string {
+  return JSON.stringify(base === undefined && !closed ? text : { text, base, closed });
 }
 
 const drafts = new Drafts("forge-pull-request", {
@@ -75,6 +77,16 @@ export function readPRDraftBase(key: string | undefined): string | null | undefi
 
 export function writePRDraft(key: string | undefined, text: string, base?: string | null): void {
   if (key) drafts.set(key, formatPRDraft({ text, base }));
+}
+
+/** Keeps the draft but stops it from reopening its editor. Typing again undoes this. */
+export function closePRDraft(key: string | undefined): void {
+  const draft = readPREntry(key);
+  if (key && draft) drafts.set(key, formatPRDraft({ ...draft, closed: true }));
+}
+
+export function isPRDraftClosed(key: string | undefined): boolean {
+  return readPREntry(key)?.closed === true;
 }
 
 export interface PRLineDraft {

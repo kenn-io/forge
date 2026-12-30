@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismissable, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Popover } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -17,19 +17,7 @@
     failed: "Last refresh failed",
   };
   let open = $state(false);
-  let wrapper: HTMLDivElement;
   let items = $state.raw<OverdueDetail[] | "error" | undefined>();
-
-  $effect(() => {
-    if (!open) return;
-    return dismissable({
-      owners: () => [wrapper],
-      dismiss: () => {
-        open = false;
-      },
-      escapeFocus: () => wrapper.querySelector("button"),
-    });
-  });
 
   $effect(() => {
     if (!open) return;
@@ -59,57 +47,50 @@
   });
 </script>
 
-<div class="overdue" bind:this={wrapper}>
-  <button
-    type="button"
-    title="Show open PRs and issues not checked in 24 hours or never checked"
-    aria-haspopup="dialog"
-    aria-expanded={open}
-    onclick={() => {
-      open = !open;
-    }}
-  >
-    {count} overdue {count === 1 ? "check" : "checks"}
-  </button>
-  {#if open}
-    <div
-      class="details kit-popover-card"
-      role="dialog"
-      aria-label="Overdue checks"
-      {@attach overlayScrollbars({ axis: "y" })}
-    >
-      <h2>Overdue checks</h2>
-      <p>Open PRs and issues last checked at least 24 hours ago or never checked.</p>
-      {#if items === undefined}
-        <p role="status">Loading checks…</p>
-      {:else if items === "error"}
-        <p role="alert">Couldn’t load overdue checks. Reopen to try again.</p>
-      {:else if items.length === 0}
-        <p>No checks are overdue.</p>
-      {:else}
-        <ul>
-          {#each items as item (item)}
-            <li>
-              <strong>{item.repository} · {item.kind === "pr" ? "PR" : "Issue"} #{item.number}</strong>
-              <span>
-                {item.host} ·
-                {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}
-              </span>
-              <span class:failed={item.reason === "failed"}>
-                {reasons[item.reason]}{item.reset_at ? ` · Resets ${localDateTimeLabel(item.reset_at)}` : ""}
-              </span>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-  {/if}
-</div>
+<Popover
+  bind:open
+  ariaLabel="Overdue checks"
+  align="end"
+  placement="above"
+  padding="none"
+  width="340px"
+  maxWidth="calc(100vw - 16px)"
+  class="overdue-popover"
+>
+  {#snippet trigger({ toggle })}
+    <button type="button" title="Show open PRs and issues not checked in 24 hours or never checked" onclick={toggle}>
+      {count} overdue {count === 1 ? "check" : "checks"}
+    </button>
+  {/snippet}
+  <div class="details">
+    <h2>Overdue checks</h2>
+    <p>Open PRs and issues last checked at least 24 hours ago or never checked.</p>
+    {#if items === undefined}
+      <p role="status">Loading checks…</p>
+    {:else if items === "error"}
+      <p role="alert">Couldn’t load overdue checks. Reopen to try again.</p>
+    {:else if items.length === 0}
+      <p>No checks are overdue.</p>
+    {:else}
+      <ul>
+        {#each items as item (item)}
+          <li>
+            <strong>{item.repository} · {item.kind === "pr" ? "PR" : "Issue"} #{item.number}</strong>
+            <span>
+              {item.host} ·
+              {item.last_checked_at ? `Last checked ${localDateTimeLabel(item.last_checked_at)}` : "Never checked"}
+            </span>
+            <span class:failed={item.reason === "failed"}>
+              {reasons[item.reason]}{item.reset_at ? ` · Resets ${localDateTimeLabel(item.reset_at)}` : ""}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+</Popover>
 
 <style>
-  .overdue {
-    position: relative;
-  }
   button {
     padding: 0;
     border: 0;
@@ -119,28 +100,16 @@
     cursor: pointer;
   }
   button:hover,
-  button[aria-expanded="true"] {
+  button:global([aria-expanded="true"]) {
     text-decoration: underline;
   }
+  :global(.kit-popover.kit-popover-card.overdue-popover) {
+    max-height: min(400px, var(--kit-popover-max-height, 70vh));
+  }
   .details {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 4px);
-    width: 340px;
-    max-height: min(400px, 70vh);
-    overflow-y: auto;
     padding: var(--space-5);
-    z-index: var(--z-popover);
     font-size: var(--font-size-xs);
     white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 640px) {
-    .details {
-      position: fixed;
-      inset: auto var(--space-3) 32px;
-      width: auto;
-    }
   }
   h2,
   strong {

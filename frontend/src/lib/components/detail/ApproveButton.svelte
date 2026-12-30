@@ -564,6 +564,7 @@
       {/if}
     </PhoneModal>
   {:else if expanded}
+    <!-- kit-ui-check-ignore: the review form hangs from the whole button group and has its own Cancel; the shared helpers here belong to the menu -->
     <div class="approve-popover" role="dialog" aria-label="Submit pull request review">
       <Card level="default" padding="sm" class="approve-popover-card">
         {@render reviewFields()}

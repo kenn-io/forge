@@ -1,8 +1,8 @@
 <script lang="ts">
   import { mountTerminalPopover } from "./terminal-popover.js";
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { getStores } from "../../context.js";
-  import { getStackDepth } from "../../stores/keyboard/modal-stack.svelte.js";
   import type { TerminalSettings as TerminalSettingsType } from "../../api/types.js";
   import TerminalSettings from "../settings/TerminalSettings.svelte";
 
@@ -48,21 +48,17 @@
       if (childSaving) return;
       open = false;
     }
-    function onKeydown(ev: KeyboardEvent): void {
-      if (ev.key === "Escape") {
-        // A dialog above this popover (the font picker Modal) owns Escape
-        // via the modal stack; its kit-ui handler runs after this one, so
-        // the stack — not defaultPrevented — is the signal to stand down.
-        if (getStackDepth() > 0) return;
-        if (childSaving) return;
-        open = false;
-      }
-    }
+    const removeLayer = escapeLayer(() => {
+      if (childSaving) return;
+      open = false;
+      rootEl?.querySelector("button")?.focus();
+    }, panelEl);
+    // Captured on pointerdown: xterm stops some mousedown events, such as a
+    // Shift-press in a terminal that tracks the mouse.
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown);
     return () => {
+      removeLayer();
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown);
     };
   });
 </script>

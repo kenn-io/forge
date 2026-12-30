@@ -279,7 +279,14 @@
   }
 </script>
 
-<Modal {open} title="Add folder" width={520} {onClose}>
+<Modal
+  {open}
+  title="Add folder"
+  width={520}
+  onClose={() => {
+    if (!saving) onClose();
+  }}
+>
   <form
     class="modal-form"
     onsubmit={(event) => {

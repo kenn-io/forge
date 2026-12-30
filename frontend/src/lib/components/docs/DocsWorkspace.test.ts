@@ -677,6 +677,33 @@ describe("DocsWorkspace", () => {
     }
   });
 
+  test.each([
+    { open: ["New file"], dialog: "New file", submit: "Create", request: "createFile", input: "draft" },
+    { open: ["File actions", "Rename…"], dialog: "Rename file", submit: "Rename", request: "renameFile", input: "new" },
+    { open: ["File actions", "Delete…"], dialog: "Delete file", submit: "Delete", request: "deleteFile" },
+    { open: ["Rename Notes"], dialog: "Rename folder", submit: "Rename", request: "renameFolder", input: "New" },
+    { open: ["Remove Notes"], dialog: "Remove folder", submit: "Remove", request: "removeFolder" },
+  ])("$dialog ignores Escape while it saves", async ({ open, dialog: name, submit, request, input }) => {
+    const held = Promise.withResolvers<never>();
+    const api = { ...createMockDocsBackend(), [request]: () => held.promise };
+    const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };
+    render(DocsWorkspace, { props: { route, onRouteChange: vi.fn(), api } });
+    await screen.findByRole("button", { name: "Edit" });
+    for (const label of open) {
+      await fireEvent.click(await screen.findByRole(label.endsWith("…") ? "menuitem" : "button", { name: label }));
+    }
+    const dialog = within(await screen.findByRole("dialog", { name }));
+    if (input) await fireEvent.input(dialog.getByRole("textbox"), { target: { value: input } });
+    await fireEvent.click(dialog.getByRole("button", { name: submit }));
+    await waitFor(() => {
+      const cancel = dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+      expect(cancel.disabled || cancel.ariaDisabled === "true").toBe(true);
+    });
+
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name })).not.toBeNull();
+  });
+
   test("renaming the active folder updates the selector", async () => {
     const backend = createMockDocsBackend();
     const renameFolder = vi.fn((id: string, name: string, signal?: AbortSignal) =>

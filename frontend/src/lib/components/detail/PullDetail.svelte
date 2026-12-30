@@ -9,6 +9,8 @@
     readPRDraft,
     writePRDraft,
     takePRDraft,
+    closePRDraft,
+    isPRDraftClosed,
     isSendingPRDraft,
     sendPRDraft,
     readPRDraftBase,
@@ -90,6 +92,7 @@
     FitStages,
     copyToClipboard,
     dismissable,
+    escapeLayer,
     formatRelativeTime,
     isComposingKey,
   } from "@kenn-io/kit-ui";
@@ -850,6 +853,7 @@
     editingBody = false;
     savingTitle = false;
     savingBody = false;
+    confirmDiscard = null;
     stateSubmitting = null;
     titleDraft = "";
     bodyDraft = "";
@@ -864,7 +868,8 @@
   });
 
   // Reopen each editor for its unsent edit when a PR is selected, its repository
-  // key resolves after load, or its stored draft changes.
+  // key resolves after load, or its stored draft changes. A draft the user closed
+  // waits for Edit.
   const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
   const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
   const storedTitle = $derived(readTitleDraft(titleDraftKey));
@@ -874,8 +879,9 @@
     const key = titleDraftKey;
     const stored = storedTitle;
     // Watch a pending send only while the editor is closed, so finishing one reopens it.
-    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key) || isPRDraftClosed(key)) return;
     titleDraft = stored;
+    titleOrigin = untrack(() => currentPR()?.Title ?? "");
     editingTitle = true;
   });
 
@@ -883,7 +889,7 @@
     const key = bodyDraftKey;
     const stored = storedBody;
     // Watch a pending send only while the editor is closed, so finishing one reopens it.
-    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key) || isPRDraftClosed(key)) return;
     untrack(() => loadBodyDraft(stored, readPRDraftBase(key)));
     editingBody = true;
   });
@@ -926,6 +932,10 @@
   // Title editing
   let editingTitle = $state(false);
   let titleDraft = $state("");
+  // The pull request's title when the editor opened.
+  let titleOrigin = "";
+  // The editor whose text Cancel cannot keep, while the user decides.
+  let confirmDiscard = $state<"title" | "body" | null>(null);
   let savingTitle = $state(false);
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
@@ -945,10 +955,14 @@
   ) {
     const other = stored === text ? undefined : readPRDraft(key);
     const otherBase = readPRDraftBase(key);
+    const otherClosed = isPRDraftClosed(key);
     writePRDraft(key, text, base);
     return sendPRDraft(key, () => {
       // Sending takes this tab's text. Put the other tab's edit back immediately.
-      if (other !== undefined) writePRDraft(key, other, otherBase);
+      if (other !== undefined) {
+        writePRDraft(key, other, otherBase);
+        if (otherClosed) closePRDraft(key);
+      }
       return save();
     });
   }
@@ -963,13 +977,38 @@
     const mr = currentPR();
     if (!mr) return;
     titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleOrigin = mr.Title;
     editingTitle = true;
   }
 
+  // Typed text is stored as it is typed, unless the repository's identity is
+  // unknown or another tab has since stored its own.
   function cancelEditTitle(): void {
-    takePRDraft(prDraftKey(mutationRef, number, "title"));
+    const key = titleDraftKey;
+    if (titleDraft !== titleOrigin && titleDraft !== storedTitle) {
+      confirmDiscard = "title";
+      return;
+    }
+    if (storedTitle === currentPR()?.Title) takePRDraft(key);
+    else closePRDraft(key);
+    closeTitleEditor();
+  }
+
+  function discardTitle(): void {
+    // Different stored text is another tab's.
+    if (storedTitle === titleDraft) takePRDraft(titleDraftKey);
+    closeTitleEditor();
+  }
+
+  function closeTitleEditor(): void {
     editingTitle = false;
     titleDraft = "";
+  }
+
+  function discardUnkept(): void {
+    if (confirmDiscard === "title") closeTitleEditor();
+    else closeBodyEditor();
+    confirmDiscard = null;
   }
 
   function handleStarClick(): void {
@@ -1032,6 +1071,7 @@
       e.preventDefault();
       saveTitle();
     } else if (e.key === "Escape") {
+      e.preventDefault();
       cancelEditTitle();
     }
   }
@@ -1068,7 +1108,23 @@
   }
 
   function cancelEditBody(): void {
-    takePRDraft(prDraftKey(mutationRef, number, "body"));
+    const key = bodyDraftKey;
+    if (bodyDraft !== bodyOrigin && bodyDraft !== storedBody) {
+      confirmDiscard = "body";
+      return;
+    }
+    // "Show latest" also stores text nobody has changed.
+    if (storedBody === currentPR()?.Body || storedBody === readPRDraftBase(key)) takePRDraft(key);
+    else closePRDraft(key);
+    closeBodyEditor();
+  }
+
+  function discardBody(): void {
+    if (storedBody === bodyDraft) takePRDraft(bodyDraftKey);
+    closeBodyEditor();
+  }
+
+  function closeBodyEditor(): void {
     editingBody = false;
     bodyDraft = "";
   }
@@ -1153,9 +1209,17 @@
   function onBodyKeydown(e: KeyboardEvent): void {
     if (isComposingKey(e)) return;
     if (e.key === "Escape") {
+      e.preventDefault();
       cancelEditBody();
     }
   }
+
+  // Cancel is disabled while a save runs, so Escape does nothing either. Without
+  // this it would reach the page and leave the pull request.
+  $effect(() => {
+    if (!visible || !(savingTitle || savingBody)) return;
+    return escapeLayer(() => {});
+  });
 
   function handleStateChange(newState: "open" | "closed" | "draft"): void {
     if (stalePR) return;
@@ -2862,6 +2926,19 @@
 
 <svelte:document onmousedown={onDocumentMousedown} />
 
+<ConfirmDialog
+  open={confirmDiscard !== null}
+  title={confirmDiscard === "title" ? "Discard title edit?" : "Discard description edit?"}
+  message="This text can't be kept as a draft."
+  confirmLabel="Discard"
+  tone="danger"
+  frameId="discard-pr-edit"
+  onCancel={() => {
+    confirmDiscard = null;
+  }}
+  onConfirm={discardUnkept}
+/>
+
 {#snippet retryButton()}
   <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
 {/snippet}
@@ -3071,6 +3148,9 @@
                       {savingTitle ? "Saving..." : "Save"}
                     </button>
                     <button class="title-edit-cancel" onclick={cancelEditTitle} disabled={savingTitle}>Cancel</button>
+                    {#if storedTitle !== undefined}
+                      <button class="title-edit-cancel" onclick={discardTitle} disabled={savingTitle}>Discard</button>
+                    {/if}
                   </div>
                 {:else if capabilities.state_mutation}
                   <div class="title-line">
@@ -4522,6 +4602,9 @@
                         {savingBody ? "Saving..." : "Save"}
                       </button>
                       <button class="title-edit-cancel" onclick={cancelEditBody} disabled={savingBody}>Cancel</button>
+                      {#if storedBody !== undefined}
+                        <button class="title-edit-cancel" onclick={discardBody} disabled={savingBody}>Discard</button>
+                      {/if}
                     </div>
                   </div>
                 {:else if pr.Body}

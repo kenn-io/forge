@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, escapeLayer, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -1154,6 +1154,13 @@
       cancelEditBody();
     }
   }
+
+  // Cancel is disabled while a save runs, so Escape does nothing either. Without
+  // this it would reach the page and leave the pull request.
+  $effect(() => {
+    if (!visible || !(savingTitle || savingBody)) return;
+    return escapeLayer(() => {});
+  });
 
   function handleStateChange(
     newState: "open" | "closed" | "draft",

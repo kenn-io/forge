@@ -583,9 +583,9 @@
       return;
     }
     const requested = reuseBranch ?? branch.trim();
-    // Escape and backdrop clicks dismiss the dialog even mid-request, and a
-    // reopen starts a new form; either way this create must stop influencing
-    // the UI once its own dialog session is gone.
+    // The owner can close the dialog mid-request, and a reopen starts a new
+    // form; either way this create must stop influencing the UI once its own
+    // dialog session is gone.
     const session = activeSession;
     if (session === null || !open) return;
     const kataWorkspaceIdentity = requestedSource === "kata_issue" && kataReference
@@ -753,7 +753,7 @@
   }
 </script>
 
-<Modal {open} title="New workspace" width={440} frameId="new-workspace" {onClose}>
+<Modal {open} title="New workspace" width={440} frameId="new-workspace" onClose={() => { if (!submitting) onClose(); }}>
   <form
     class="new-workspace-form"
     onsubmit={(event) => {

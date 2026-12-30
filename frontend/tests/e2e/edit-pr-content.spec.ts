@@ -107,6 +107,29 @@ for (const field of ["title", "body"] as const) {
     await edit.click();
     await expect(editor).not.toHaveValue("An unfinished edit");
   });
+
+  test(`Escape does nothing while a ${field} edit is saving`, async ({ page }) => {
+    const held = Promise.withResolvers<void>();
+    await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
+      if (route.request().method() === "PATCH") await held.promise;
+      await route.fallback();
+    });
+    await page.goto("/pulls/github/acme/widgets/42");
+    await page.locator(`.edit-${field}-btn`).click();
+    const editor = page.locator(field === "title" ? ".title-edit-input" : ".body-edit-textarea");
+    await editor.fill("Edited text");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveValue("Edited text");
+    expect(new URL(page.url()).pathname).toBe("/pulls/github/acme/widgets/42");
+
+    held.resolve();
+    await expect(editor).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/pulls$/);
+  });
 }
 
 for (const action of ["approve", "request changes"] as const) {

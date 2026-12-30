@@ -132,8 +132,9 @@ for backend runtime rules.
   and outrank modals; only `Ctrl/Cmd-Shift-K` (command palette) crosses.
   Otherwise modals/drawers/popovers outrank page shortcuts (kit `MediaViewer`
   pushes a `media-viewer` frame), and focused text inputs own printable keys.
-  Popovers close on Escape from window listeners rather than the shortcut
-  registry. Browser paste stays browser-owned inside xterm.
+  One Escape press closes one layer: popovers use kit-ui `dismissable`, which
+  claims the key so page shortcuts leave it alone. Browser paste stays
+  browser-owned inside xterm.
 - **List and detail focus (Activity, PRs, Issues):** `j`/`k` step whatever has DOM
   focus: list rows, conversation comments, or diff files; workspace panes keep their
   keys. An open PR diff also keeps them until the list has focus. Arrows step only the

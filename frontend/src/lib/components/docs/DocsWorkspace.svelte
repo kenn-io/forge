@@ -1933,7 +1933,7 @@
   open={newFileOpen}
   title="New file"
   width={520}
-  onClose={() => (newFileOpen = false)}
+  onClose={() => { if (!newFileSaving) newFileOpen = false; }}
 >
   <form
     class="modal-form"
@@ -1970,7 +1970,7 @@
   open={renameTarget !== null}
   title="Rename file"
   width={520}
-  onClose={() => (renameTarget = null)}
+  onClose={() => { if (!renameSaving) renameTarget = null; }}
 >
   <form
     class="modal-form"
@@ -2006,7 +2006,7 @@
   open={deleteTarget !== null}
   title="Delete file"
   width={520}
-  onClose={() => (deleteTarget = null)}
+  onClose={() => { if (!deleting) deleteTarget = null; }}
 >
   <p class="modal-body-text">
     Delete <code>{deleteTarget && fileLabel(deleteTarget)}</code>? This can't be undone from the app.
@@ -2064,7 +2064,7 @@
   open={renameFolderTarget !== null}
   title="Rename folder"
   width={520}
-  onClose={() => (renameFolderTarget = null)}
+  onClose={() => { if (!renameFolderSaving) renameFolderTarget = null; }}
 >
   <form
     class="modal-form"
@@ -2102,7 +2102,7 @@
   open={removeFolderTarget !== null}
   title="Remove folder"
   width={520}
-  onClose={() => (removeFolderTarget = null)}
+  onClose={() => { if (!removingFolder) removeFolderTarget = null; }}
 >
   <p class="modal-body-text">
     Remove <strong>{removeFolderTarget?.name}</strong> from kenn-forge? The

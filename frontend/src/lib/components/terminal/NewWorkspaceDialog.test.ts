@@ -1564,6 +1564,25 @@ describe("NewWorkspaceDialog", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it("ignores Escape while Cancel is disabled mid-create", async () => {
+    const held = Promise.withResolvers<unknown>();
+    mockPost.mockReturnValue(held.promise);
+    const onClose = vi.fn();
+    await renderDialog({ onClose });
+    await waitFor(() => expect(repoPicker().textContent).toContain("acme/widget"));
+    await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    const cancel = screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel.disabled).toBe(true));
+
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    held.resolve({ error: { title: "Failed", status: 500 } });
+    await waitFor(() => expect(cancel.disabled).toBe(false));
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("abandons the navigation when the dialog is dismissed mid-create", async () => {
     let resolvePost: (value: unknown) => void = () => {};
     mockPost.mockImplementation(
@@ -1577,8 +1596,8 @@ describe("NewWorkspaceDialog", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
 
-    // Escape and backdrop clicks close the shared modal even while a create is
-    // in flight, so the created workspace must not yank the user away.
+    // The owner can close the dialog while a create is in flight, so the
+    // created workspace must not yank the user away.
     await rerender({ open: false });
     resolvePost({ data: { id: "ws-new" } });
     // The abandoned create still remembers the repo just before it skips navigation.

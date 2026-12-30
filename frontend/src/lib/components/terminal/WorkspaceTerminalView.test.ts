@@ -2159,7 +2159,7 @@ describe("WorkspaceTerminalView", () => {
     expect(within(info).getByText("/tmp/worktree")).toBeTruthy();
     expect(within(info).getByText("acme/widget #7")).toBeTruthy();
     expect(agent.getAttribute("aria-selected")).toBe("true");
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Workspace info" })).toBeNull();
     expect(agent.getAttribute("aria-selected")).toBe("true");
   });

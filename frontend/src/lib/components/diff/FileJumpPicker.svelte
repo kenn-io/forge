@@ -6,7 +6,7 @@
   import { getStores } from "../../context.js";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
-  import { Card, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import { Card, dismissable, IconButton, overlayScrollbars, SearchInput, floatingPopoverStyle, foldText, isComposingKey } from "@kenn-io/kit-ui";
 
   interface Props {
     disabled?: boolean;
@@ -47,24 +47,15 @@
   $effect(() => {
     if (!open) return;
 
-    function handleDocumentClick(event: MouseEvent): void {
-      const target = event.target;
-      if (target instanceof Node && pickerEl?.contains(target)) return;
-      if (target instanceof Node && menuEl?.contains(target)) return;
-      close();
-    }
-
-    function handleDocumentKeydown(event: KeyboardEvent): void {
-      if (event.key === "Escape" && !isComposingKey(event)) close(true);
-    }
-
-    document.addEventListener("mousedown", handleDocumentClick);
-    document.addEventListener("keydown", handleDocumentKeydown);
+    const removeDismiss = dismissable({
+      owners: () => [pickerEl, menuEl],
+      dismiss: close,
+      escapeFocus: () => triggerEl?.querySelector("button"),
+    });
     window.addEventListener("resize", positionMenu);
     window.addEventListener("scroll", positionMenu, true);
     return () => {
-      document.removeEventListener("mousedown", handleDocumentClick);
-      document.removeEventListener("keydown", handleDocumentKeydown);
+      removeDismiss();
       window.removeEventListener("resize", positionMenu);
       window.removeEventListener("scroll", positionMenu, true);
     };

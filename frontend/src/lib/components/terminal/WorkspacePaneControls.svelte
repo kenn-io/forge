@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { TabbedPanelLeaf } from "../shared/tabbed-panel-layout.js";
   import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
-  import { autoReposition, floatingPopoverStyle } from "@kenn-io/kit-ui";
+  import { autoReposition, escapeLayer, floatingPopoverStyle } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
-  import { getStackDepth } from "../../stores/keyboard/modal-stack.svelte.js";
   import { tick } from "svelte";
   import type { AppExecution } from "../../app/runtime.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -55,22 +54,18 @@
       if (busy) return;
       close();
     }
-    function onKeydown(event: KeyboardEvent): void {
-      if (event.key !== "Escape") return;
-      // A dialog opened from inside the popover (the font picker, a preset prompt)
-      // owns Escape through the modal stack, and its handler runs after this one,
-      // so the stack depth is the signal to stand down.
-      if (getStackDepth() > 0) return;
+    const removeLayer = escapeLayer(() => {
       if (busy) return;
       close();
       triggerEl?.focus();
-    }
+    }, panelEl);
+    // Captured on pointerdown: xterm stops some mousedown events, such as a
+    // Shift-press in a terminal that tracks the mouse.
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown);
     const stopRepositioning = autoReposition(() => [panelEl], position);
     return () => {
+      removeLayer();
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown);
       stopRepositioning();
     };
   });

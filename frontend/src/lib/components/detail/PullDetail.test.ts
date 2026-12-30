@@ -109,7 +109,7 @@ vi.mock("../../utils/markdown.js", async (importOriginal) => {
 import PullDetailComponent from "./PullDetail.svelte";
 import PullDetailTestHarness from "./PullDetailTestHarness.svelte";
 import { getCommentDraftKey, setCommentDraft } from "./comment-drafts.svelte.js";
-import { prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+import { closePRDraft, isPRDraftClosed, prDraftKey, readPRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import { prEvent, providerCapabilities, repoOperations } from "../../testing/api-fixtures.js";
 import type { RouteMethod, RouteMockClient } from "../../testing/test/route-mock-client.js";
@@ -7219,6 +7219,32 @@ describe("PullDetail saves with a draft from another tab", () => {
     await fireEvent.click(within(await dialog()).getByRole("button", { name: "Discard" }));
     expect(editor()).toBeNull();
     expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("asks before closing a restored %s another tab has replaced", async (field) => {
+    const { key, editor, typeElsewhere } = editPR(field);
+    typeElsewhere("Mine");
+    await waitFor(() => expect(editor()?.value).toBe("Mine"));
+    typeElsewhere("Theirs");
+
+    await fireEvent.keyDown(editor(), { key: "Escape" });
+    expect(await screen.findByRole("dialog", { name: /^Discard .* edit\?$/ })).toBeTruthy();
+    expect(editor().value).toBe("Mine");
+    expect(readPRDraft(key)).toBe("Theirs");
+  });
+
+  it.each(["title", "body"] as const)("keeps the other tab's closed %s closed after a save", async (field) => {
+    const { container, key, editor, save, succeed, typeElsewhere } = editPR(field);
+    await fireEvent.click(container.querySelector(`.edit-${field}-btn`)!);
+    await fireEvent.input(editor(), { target: { value: "Mine" } });
+    typeElsewhere("Theirs");
+    closePRDraft(key);
+    await save();
+    succeed();
+
+    await waitFor(() => expect(editor()).toBeNull());
+    expect(readPRDraft(key)).toBe("Theirs");
+    expect(isPRDraftClosed(key)).toBe(true);
   });
 
   it.each(["title", "body"] as const)("drops a %s typed back to the original on Escape", async (field) => {

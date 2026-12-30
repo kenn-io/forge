@@ -902,7 +902,7 @@
     // Watch a pending send only while the editor is closed, so finishing one reopens it.
     if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key) || isPRDraftClosed(key)) return;
     titleDraft = stored;
-    titleOrigin = stored;
+    titleOrigin = untrack(() => currentPR()?.Title ?? "");
     editingTitle = true;
   });
 
@@ -953,7 +953,7 @@
   // Title editing
   let editingTitle = $state(false);
   let titleDraft = $state("");
-  // The title the editor opened with.
+  // The pull request's title when the editor opened.
   let titleOrigin = "";
   // The editor whose text Cancel cannot keep, while the user decides.
   let confirmDiscard = $state<"title" | "body" | null>(null);
@@ -976,10 +976,14 @@
   ) {
     const other = stored === text ? undefined : readPRDraft(key);
     const otherBase = readPRDraftBase(key);
+    const otherClosed = isPRDraftClosed(key);
     writePRDraft(key, text, base);
     return sendPRDraft(key, () => {
       // Sending takes this tab's text. Put the other tab's edit back immediately.
-      if (other !== undefined) writePRDraft(key, other, otherBase);
+      if (other !== undefined) {
+        writePRDraft(key, other, otherBase);
+        if (otherClosed) closePRDraft(key);
+      }
       return save();
     });
   }
@@ -994,7 +998,7 @@
     const mr = currentPR();
     if (!mr) return;
     titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
-    titleOrigin = titleDraft;
+    titleOrigin = mr.Title;
     editingTitle = true;
   }
 

@@ -262,6 +262,9 @@
   // A file that isn't UTF-8 loses bytes in the preview, so saving that text
   // could destroy them even after the file is converted.
   let editReady = $derived(docFile?.valid_utf8 === true && docContentKey === currentRouteKey && !loadingDoc);
+  // A kept draft opens even when its file is gone or unreadable, so its text can be copied out.
+  let keptDraft = $derived(route.folder && route.doc ? readDocsDraft(route.folder, route.doc) : undefined);
+  let canEdit = $derived(editReady || (keptDraft !== undefined && !loadingDoc));
 
   interface TreeReconciliation {
     readonly value: TreeNode | null;
@@ -866,7 +869,7 @@
     // route currently in view — guards against the race where the user
     // navigates to doc B, then clicks Edit before B has finished
     // loading, and edits A's body into B's path.
-    if (!editReady || docContent === null) return;
+    if (!canEdit) return;
     if (!route.folder || !route.doc) return;
     // A pull may rewrite this doc on disk; an editor opened mid-pull would
     // capture the pre-pull body and a later save would overwrite the pulled
@@ -876,17 +879,19 @@
     const folderID = route.folder;
     const docPath = route.doc;
     loadEditor(() => {
-      if (!DocMarkdownEditor || pulling || !editReady || docContent === null) return;
+      if (!DocMarkdownEditor || pulling || !canEdit) return;
       if (route.folder !== folderID || route.doc !== docPath) return;
-      const draft = readDocsDraft(folderID, docPath);
+      const draft = keptDraft;
       openedDraft = draft?.text;
-      editorDraft = draft?.text ?? docContent;
+      editorDraft = draft?.text ?? docContent ?? "";
       saveError = null;
-      if (draft && draft.text !== docContent && draft.digest !== docDigest) {
+      if (draft && (!editReady || (draft.text !== docContent && draft.digest !== docDigest))) {
+        saveError = editReady
+          ? "The file changed after this draft was written. Copy your text, then Discard."
+          : "This file can't be loaded. Copy your text, then Discard.";
         // Saving with the draft's own digest lets the server refuse to replace the newer file.
         docFile = null;
         docDigest = draft.digest;
-        saveError = "The file changed after this draft was written. Copy your text, then Discard.";
       }
       editing = true;
       editTarget = { folder: folderID, doc: docPath };
@@ -1211,6 +1216,9 @@
             "rename Docs document",
             executeDocsRequest("rename Docs document", (signal) =>
               requestedAPI.renameFile(folderID, from, to, signal),
+            ).pipe(
+              // The file has moved, even if reading the tree back fails.
+              Effect.tap(() => Effect.sync(() => moveDocsDraft(folderID, from, to))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1278,6 +1286,9 @@
             "rename Docs document",
             executeDocsRequest("rename Docs document", (signal) =>
               requestedAPI.renameFile(folderID, docPath, newPath, signal),
+            ).pipe(
+              // The file has moved, even if reading the tree back fails.
+              Effect.tap(() => Effect.sync(() => moveDocsDraft(folderID, docPath, newPath))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1756,9 +1767,12 @@
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
       </div>
-    {:else if docError}
+    {:else if docError && !editing}
       <div class="empty">
         <p class="error">{docError}</p>
+        {#if canEdit}
+          <button type="button" class="toolbar-btn" onclick={beginEdit} disabled={editorLoading || pulling}>Edit draft</button>
+        {/if}
       </div>
     {:else if loadingDoc && docContent === null}
       <div class="empty">
@@ -1801,7 +1815,7 @@
                 type="button"
                 class="toolbar-btn"
                 onclick={beginEdit}
-                disabled={!editReady || editorLoading || pulling}
+                disabled={!canEdit || editorLoading || pulling}
               >{editorLoading ? "Loading…" : "Edit"}</button>
               <button
                 type="button"

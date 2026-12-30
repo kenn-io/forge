@@ -351,6 +351,74 @@ describe("docs drafts (browser)", () => {
     expect(await readText(backend, "notes", "guide.md")).toBe("Water plants. Notes body.");
   });
 
+  it("moves a kept draft when the rename lands but reading the tree back fails", async () => {
+    const backend = createBackend();
+    let renamed = false;
+    const api: DocsAPI = {
+      ...backend,
+      async renameFile(...args) {
+        await backend.renameFile(...args);
+        renamed = true;
+      },
+      async tree(...args) {
+        if (renamed) throw Object.assign(new Error("tree failed"), { status: 500, code: "read_failed" });
+        return backend.tree(...args);
+      },
+    };
+    await editNotesReadme(api);
+    await type("Water plants. ");
+    await pressEscape();
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename file" });
+    await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+
+    await expect.poll(() => readDocsDraft("notes", "guide.md")?.text).toBe("Water plants. Notes body.");
+    expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+  });
+
+  it("opens a kept draft whose file is gone, and never recreates the file", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await backend.deleteFile("notes", "README.md");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    await button("Cancel").click();
+
+    await button("Edit draft").click();
+    await expect.poll(editorText).toBe("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(await markdownFiles(backend, "notes")).toEqual({ "inbox.md": "Inbox body." });
+
+    await button("Discard").click();
+    await expect.element(button("Edit draft")).not.toBeInTheDocument();
+    expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+  });
+
+  it("refuses to save two drafts joined by a rename", async () => {
+    const backend = createBackend();
+    writeDocsDraft("notes", "guide.md", { text: "Older draft.", digest: "older" });
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await pressEscape();
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename file" });
+    await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+    await expect.poll(shownPath).toBe("guide.md");
+
+    await button("Edit").click();
+    await expect.element(page.getByText(changedFile)).toBeVisible();
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(await readText(backend, "notes", "guide.md")).toBe("Notes body.");
+    expect(readDocsDraft("notes", "guide.md")?.text).toBe("Water plants. Notes body.\nOlder draft.");
+  });
+
   it("asks before Escape drops text when another tab kept its own draft", async () => {
     const backend = createBackend();
     await editNotesReadme(backend);

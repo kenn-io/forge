@@ -14,7 +14,8 @@ const drafts = new Drafts<DocsDraft>("forge-docs", {
     }),
     // Clearing a note is an edit too.
     isEmpty: () => false,
-    merge: (moved, existing) => ({ text: `${moved.text}\n${existing.text}`, digest: moved.digest }),
+    // Joined text was typed against two versions, so it matches none and a save is refused.
+    merge: (moved, existing) => ({ text: `${moved.text}\n${existing.text}`, digest: "joined" }),
   },
 });
 

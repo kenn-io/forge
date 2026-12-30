@@ -1,4 +1,4 @@
-import { foldText } from "@kenn-io/kit-ui";
+import { matchesWords } from "@kenn-io/kit-ui";
 import { visitSetting } from "../../stores/visit-setting.js";
 import { repositoryKeyFromWire } from "../../api/repository-key.js";
 import type { PullRequest } from "../../api/types.js";
@@ -114,18 +114,12 @@ export function mergeQueueFiltersActive(filters: MergeQueueFilters): boolean {
   );
 }
 
-function searchText(pr: PullRequest): string {
-  return foldText(
-    [pr.Title, `#${pr.Number}`, pr.Author, pr.AuthorDisplayName, pr.repo.repo_path, pr.BaseBranch].join("\n"),
-  );
-}
-
 /**
  * Keeps the pull requests matching every filter. Each search word must match
  * the title, `#number`, author, repository path, or branch.
  */
 export function filterMergeQueuePulls(pulls: readonly PullRequest[], filters: MergeQueueFilters): PullRequest[] {
-  const words = foldText(filters.query).split(/\s+/).filter(Boolean);
+  const matchesQuery = matchesWords(filters.query);
   const statuses = new Set(filters.statuses);
   const authors = new Set(filters.authors);
   return pulls.filter((pr) => {
@@ -133,9 +127,7 @@ export function filterMergeQueuePulls(pulls: readonly PullRequest[], filters: Me
     if (statuses.size > 0 && !statuses.has(mergeQueueStatusKey(pr))) return false;
     if (authors.size > 0 && !authors.has(pr.Author)) return false;
     if (!matchesLabelFilters(pr.labels, filters.labels)) return false;
-    if (words.length === 0) return true;
-    const text = searchText(pr);
-    return words.every((word) => text.includes(word));
+    return matchesQuery([pr.Title, `#${pr.Number}`, pr.Author, pr.AuthorDisplayName, pr.repo.repo_path, pr.BaseBranch]);
   });
 }
 

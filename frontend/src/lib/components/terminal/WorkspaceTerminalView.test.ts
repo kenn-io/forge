@@ -5293,7 +5293,8 @@ describe("WorkspaceTerminalView", () => {
 
     // The 409 opens the force-delete confirmation; confirming issues the
     // forced DELETE that stays in flight while the user switches away.
-    const forceButton = await screen.findByRole("button", { name: "Force delete" });
+    const forceButton = await screen.findByRole<HTMLButtonElement>("button", { name: "Force delete" });
+    await waitFor(() => expect(forceButton.disabled).toBe(false));
     await fireEvent.click(forceButton);
     await waitFor(() => {
       expect(

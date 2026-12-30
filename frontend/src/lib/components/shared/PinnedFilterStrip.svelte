@@ -389,9 +389,8 @@
       {@render managerBody()}
     </PhoneModal>
   {:else}
-    <div
-      class="pinned-popover kit-popover-card"
-      role="dialog"
+    <!-- kit-ui-check-ignore: several controls open it, and phones show the same form in a dialog -->
+    <div class="pinned-popover kit-popover-card" role="dialog"
       aria-label="Pinned filters"
       {@attach mountPopover}
     >

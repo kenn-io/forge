@@ -2002,32 +2002,19 @@
   </form>
 </Modal>
 
-<Modal
+<ConfirmDialog
   open={deleteTarget !== null}
   title="Delete file"
+  message={`Delete ${deleteTarget ? fileLabel(deleteTarget) : ""}? This can't be undone from the app.`}
+  error={deleteError ?? undefined}
+  confirmLabel="Delete"
+  pendingLabel="Deleting…"
+  busy={deleting}
+  tone="danger"
   width={520}
-  onClose={() => { if (!deleting) deleteTarget = null; }}
->
-  <p class="modal-body-text">
-    Delete <code>{deleteTarget && fileLabel(deleteTarget)}</code>? This can't be undone from the app.
-  </p>
-  {#if deleteError}
-    <p class="modal-error" role="alert">{deleteError}</p>
-  {/if}
-  <div class="modal-actions">
-    <button type="button" class="toolbar-btn" onclick={() => (deleteTarget = null)} disabled={deleting}>
-      Cancel
-    </button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitDelete}
-      disabled={deleting}
-    >
-      {deleting ? "Deleting…" : "Delete"}
-    </button>
-  </div>
-</Modal>
+  onCancel={() => (deleteTarget = null)}
+  onConfirm={submitDelete}
+/>
 
 <AddFolderDialog
   open={addFolderOpen}
@@ -2098,36 +2085,19 @@
   </form>
 </Modal>
 
-<Modal
+<ConfirmDialog
   open={removeFolderTarget !== null}
   title="Remove folder"
+  message={`Remove ${removeFolderTarget?.name ?? ""} from kenn-forge? The folder on disk stays put — only the registration is dropped.`}
+  error={removeFolderError ?? undefined}
+  confirmLabel="Remove"
+  pendingLabel="Removing…"
+  busy={removingFolder}
+  tone="danger"
   width={520}
-  onClose={() => { if (!removingFolder) removeFolderTarget = null; }}
->
-  <p class="modal-body-text">
-    Remove <strong>{removeFolderTarget?.name}</strong> from kenn-forge? The
-    folder on disk stays put — only the registration is dropped.
-  </p>
-  {#if removeFolderError}
-    <p class="modal-error" role="alert">{removeFolderError}</p>
-  {/if}
-  <div class="modal-actions">
-    <button
-      type="button"
-      class="toolbar-btn"
-      onclick={() => (removeFolderTarget = null)}
-      disabled={removingFolder}
-    >Cancel</button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitRemoveFolder}
-      disabled={removingFolder}
-    >
-      {removingFolder ? "Removing…" : "Remove"}
-    </button>
-  </div>
-</Modal>
+  onCancel={() => (removeFolderTarget = null)}
+  onConfirm={submitRemoveFolder}
+/>
 
 <style>
   .docs-workspace {
@@ -2338,16 +2308,6 @@
     height: 26px;
   }
 
-  .toolbar-btn.danger {
-    background: var(--accent-red, #c14a3c);
-    border-color: var(--accent-red, #c14a3c);
-    color: white;
-  }
-
-  .toolbar-btn.danger:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
   .file-menu-host {
     position: relative;
   }
@@ -2433,17 +2393,6 @@
     justify-content: flex-end;
     gap: 8px;
     padding-top: 4px;
-  }
-
-  .modal-body-text {
-    margin: 0 0 10px;
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
-  }
-
-  .modal-body-text code {
-    font-family: var(--font-mono);
-    color: var(--accent-blue);
   }
 
   .save-error {

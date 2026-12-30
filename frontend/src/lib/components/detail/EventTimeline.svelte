@@ -44,6 +44,7 @@
     Button,
     Card,
     CommentCard,
+    ConfirmDialog,
     HarnessIcon,
     IconButton,
     overlayScrollbars,
@@ -51,7 +52,6 @@
     MenuContent,
     MenuItem,
     MenuTrigger,
-    Modal,
     Timeline,
     TimelineItem,
     Tooltip,
@@ -2470,26 +2470,21 @@
 {/if}
 
 {#if deleteTarget}
-  <Modal title="Delete comment?" width="min(440px, calc(100vw - 40px))" onclose={cancelDelete}>
-    <div class="delete-confirmation">
-      <p class="delete-confirmation__message">
-        Delete {eventAuthor(deleteTarget) || "Unknown"}'s comment?
-      </p>
-      <blockquote {@attach overlayScrollbars({ axis: "both" })}>{commentExcerpt(deleteTarget.Body)}</blockquote>
-      <p class="delete-confirmation__hint">This cannot be undone.</p>
-      {#if deleteError}
-        <p class="delete-confirmation__error" role="alert">{deleteError}</p>
-      {/if}
-    </div>
-    {#snippet footer()}
-      <Button tone="neutral" surface="outline" onclick={cancelDelete} disabled={deletingId !== null}>
-        Cancel
-      </Button>
-      <Button tone="danger" surface="solid" onclick={() => void confirmDelete()} disabled={deletingId !== null}>
-        {deletingId !== null ? "Deleting..." : "Delete"}
-      </Button>
-    {/snippet}
-  </Modal>
+  <ConfirmDialog
+    open
+    title="Delete comment?"
+    message={`Delete ${eventAuthor(deleteTarget) || "Unknown"}'s comment?`}
+    hint="This cannot be undone."
+    error={deleteError ?? undefined}
+    confirmLabel="Delete"
+    busyLabel="Deleting..."
+    busy={deletingId !== null}
+    maxWidth="min(440px, calc(100vw - 40px))"
+    onconfirm={() => void confirmDelete()}
+    oncancel={cancelDelete}
+  >
+    <blockquote class="deleted-comment" {@attach overlayScrollbars({ axis: "both" })}>{commentExcerpt(deleteTarget.Body)}</blockquote>
+  </ConfirmDialog>
 {/if}
 
 <style>
@@ -2997,18 +2992,7 @@
     color: var(--text-secondary);
   }
 
-  .delete-confirmation {
-    display: grid;
-    gap: var(--space-3);
-  }
-
-  .delete-confirmation__message,
-  .delete-confirmation__hint,
-  .delete-confirmation__error {
-    margin: 0;
-  }
-
-  .delete-confirmation blockquote {
+  .deleted-comment {
     max-height: 7.5rem;
     overflow: auto;
     margin: 0;
@@ -3019,16 +3003,6 @@
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     line-height: 1.45;
-  }
-
-  .delete-confirmation__hint {
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-  }
-
-  .delete-confirmation__error {
-    color: var(--accent-red);
-    font-size: var(--font-size-sm);
   }
 
   .event-body {

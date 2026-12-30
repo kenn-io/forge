@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"encoding/pem"
 	"fmt"
@@ -31,6 +32,10 @@ import (
 
 func remoteMCPSession(t *testing.T, args ...string) *mcp.ClientSession {
 	t.Helper()
+	// The test context is canceled before cleanup. Keep the relay alive until
+	// cleanup closes stdio and waits for it to finish reading HTTP responses.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	t.Cleanup(cancel)
 	input, send := io.Pipe()
 	receive, output := io.Pipe()
 	var stderr bytes.Buffer
@@ -38,7 +43,7 @@ func remoteMCPSession(t *testing.T, args ...string) *mcp.ClientSession {
 	cmd.SetArgs(append([]string{"mcp", "serve"}, args...))
 	done := make(chan error, 1)
 	go func() {
-		err := cmd.ExecuteContext(t.Context())
+		err := cmd.ExecuteContext(ctx)
 		_ = output.CloseWithError(err)
 		_ = input.CloseWithError(err)
 		done <- err

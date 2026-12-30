@@ -53,6 +53,16 @@ if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !=
   });
 }
 
+// jsdom has no animation engine. BottomDock checks for running animations
+// before measuring its CSS height limits, so report an empty animation list.
+if (typeof Element !== "undefined" && typeof Element.prototype.getAnimations !== "function") {
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    writable: true,
+    value: (): Animation[] => [],
+  });
+}
+
 // jsdom also lacks ResizeObserver, which kit-ui's popover auto-reposition
 // (SelectDropdown, Tooltip, FilterDropdown) instantiates when a panel opens.
 if (typeof globalThis.ResizeObserver === "undefined") {

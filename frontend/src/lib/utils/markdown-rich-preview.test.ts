@@ -211,7 +211,7 @@ describe("buildMarkdownRichPreview", () => {
     expect(added?.afterHtml).toContain("Added paragraph with several words");
   });
 
-  it("uses a coarse fallback for large block comparisons", () => {
+  it("aligns unchanged and edited paragraphs in large block comparisons", () => {
     const lines: DiffFile["hunks"][number]["lines"] = [];
     for (let index = 0; index < 160; index++) {
       lines.push({
@@ -232,11 +232,15 @@ describe("buildMarkdownRichPreview", () => {
 
     const preview = buildMarkdownRichPreview(documents(lines), repo);
 
-    // The equal leading block is preserved before the coarse fallback handles
-    // the remaining 159 x 159 (> 20,000) unmatched middle blocks.
-    expect(preview.blocks[0]?.hasChanges).toBe(false);
-    expect(preview.blocks.slice(1).some((block) => block.oldStart != null && block.newStart != null)).toBe(false);
-    expect(preview.blocks.slice(1).some((block) => block.oldStart != null)).toBe(true);
-    expect(preview.blocks.slice(1).some((block) => block.newStart != null)).toBe(true);
+    expect(preview.blocks).toHaveLength(160);
+    for (let index = 0; index < 160; index++) {
+      expect(preview.blocks[index]).toMatchObject({
+        oldStart: index * 2 + 1,
+        newStart: index * 2 + 1,
+        hasChanges: index % 20 !== 0,
+      });
+    }
+    expect(preview.blocks[1]?.beforeHtml).toContain("Old");
+    expect(preview.blocks[1]?.afterHtml).toContain("New");
   });
 });

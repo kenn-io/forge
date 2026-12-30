@@ -75,18 +75,6 @@ const (
 	relayRequestsPerSecond = 6
 )
 
-// relayRequests is about how many REST requests refreshing target sends.
-func relayRequests(target string) int {
-	switch target {
-	case activityrelay.WorkflowRuns, activityrelay.RepositoryRefs:
-		return 0
-	case activityrelay.PullRequest:
-		return 12
-	default:
-		return 5
-	}
-}
-
 type relayEndpointState struct {
 	gen          uint64
 	connected    bool
@@ -568,12 +556,13 @@ func (q *relayQueue) done(hint activityrelay.Hint) {
 }
 
 // drainRelayQueue refreshes queued hints until ctx ends, then waits for the
-// refreshes it started. A refresh waiting for its turn under the request pace
-// keeps its lane slot, so later hints for it still coalesce in the queue.
+// refreshes it started. The refreshes share one request pace, and one that waits
+// for its turn keeps its lane slot, so later hints still coalesce in the queue.
 func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 	var refreshes sync.WaitGroup
 	defer refreshes.Wait()
-	pace := rate.NewLimiter(relayRequestsPerSecond, relayRequestBurst)
+	refreshCtx := withRequestPace(WithSyncBudget(withBackgroundResponseTimeout(ctx)),
+		rate.NewLimiter(relayRequestsPerSecond, relayRequestBurst))
 	for {
 		select {
 		case <-ctx.Done():
@@ -586,10 +575,10 @@ func (s *Syncer) drainRelayQueue(ctx context.Context, queue *relayQueue) {
 			}
 			refreshes.Go(func() {
 				defer queue.done(hint)
-				if !s.SyncEnabled() || pace.WaitN(ctx, relayRequests(hint.Target)) != nil {
+				if !s.SyncEnabled() {
 					return
 				}
-				err := s.refreshRelayHint(WithSyncBudget(withBackgroundResponseTimeout(ctx)), hint)
+				err := s.refreshRelayHint(refreshCtx, hint)
 				if err != nil && ctx.Err() == nil && !isReportedGitAccessFailure(err) {
 					slog.Warn("relay refresh failed", "repository_id", hint.RepositoryID, "target", hint.Target, "number", hint.Number, "err", err)
 				}

@@ -397,11 +397,12 @@ func TestRelayPullRequestUpdatesDoNotWaitForOtherWork(t *testing.T) {
 	})
 }
 
-// GitHub refuses an account's requests past 900 a minute. A pull request
-// refresh sends about 12, so a burst must spread out once the first ones ran.
+// GitHub refuses an account's requests past 900 a minute. A pull request with a
+// long history takes many pages, so the limit has to count each request sent.
 func TestRelayBurstStaysWithinGitHubRequestsPerMinute(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
+		const pulls, pages = 40, 30
 		require := require.New(t)
 		assert := assert.New(t)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -410,8 +411,25 @@ func TestRelayBurstStaysWithinGitHubRequestsPerMinute(t *testing.T) {
 		repo := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Key: platform.RepositoryIDKey(providerID), Owner: "team", Name: "project"}
 		_, err := reposeed.Seed(ctx, database, db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: repo.Key, Owner: repo.Owner, Name: repo.Name})
 		require.NoError(err)
-		var refreshed atomic.Int32
-		provider := &mockClient{getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+		var sent, refreshed atomic.Int32
+		transport := WrapSyncBudgetTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			sent.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+		}), nil)
+		provider := &mockClient{getPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			for range pages {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.test/page", nil)
+				if err != nil {
+					return nil, err
+				}
+				resp, err := transport.RoundTrip(req)
+				if err != nil {
+					return nil, err
+				}
+				if err := resp.Body.Close(); err != nil {
+					return nil, err
+				}
+			}
 			refreshed.Add(1)
 			return buildOpenPR(number, time.Now().UTC()), nil
 		}}
@@ -421,19 +439,19 @@ func TestRelayBurstStaysWithinGitHubRequestsPerMinute(t *testing.T) {
 		go func() { defer close(drained); syncer.drainRelayQueue(ctx, queue) }()
 		t.Cleanup(func() { cancel(); <-drained })
 
-		for number := 1; number <= 100; number++ {
+		for number := 1; number <= pulls; number++ {
 			queue.push(activityrelay.Hint{
 				Provider: "github", Host: "github.com", RepositoryID: providerID, Target: activityrelay.PullRequest, Number: number,
 			})
 		}
 		synctest.Wait()
-		assert.GreaterOrEqual(refreshed.Load(), int32(17), "a minute as busy as 99 in 100 does not wait")
+		assert.GreaterOrEqual(sent.Load(), int32(200), "a minute as busy as 99 in 100 does not wait")
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		assert.LessOrEqual(refreshed.Load()*12, int32(600))
+		assert.LessOrEqual(sent.Load(), int32(600))
 		time.Sleep(3 * time.Minute)
 		synctest.Wait()
-		assert.Equal(int32(100), refreshed.Load(), "every pull request is still refreshed")
+		assert.Equal(int32(pulls), refreshed.Load(), "every pull request is still refreshed")
 	})
 }
 

@@ -1,16 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "vitest-browser-svelte";
 
 import "../../../app.css";
 import type { DocsAPI } from "../../api/docs/api";
 import type { DocsRoute } from "../../api/docs/route";
+import { readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
 import { flattenTreePaths } from "./folderTreePaths";
 
 const unsavedNotice = "Unsaved changes — Save or Cancel before navigating.";
-const refusedSave = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
+const refusedSave = "Not saved: file on disk differs or is gone. Copy your text, then Discard.";
+const changedFile = "The file changed after this draft was written. Copy your text, then Discard.";
 
 // Both folders hold a README.md, so a draft shown under or saved to the wrong
 // folder cannot be told apart by file name alone.
@@ -72,7 +74,10 @@ async function openNotesReadme(api: DocsAPI) {
     props: { route: { mode: "docs", folder: "notes", doc: "README.md" }, onRouteChange, api },
   });
   await expect.element(page.getByText("Notes body.")).toBeVisible();
-  return { openDoc: (folder: string, doc: string) => onRouteChange({ mode: "docs", folder, doc }) };
+  return {
+    unmount: () => screen.unmount(),
+    openDoc: (folder: string, doc: string) => onRouteChange({ mode: "docs", folder, doc }),
+  };
 }
 
 async function editNotesReadme(api: DocsAPI) {
@@ -101,6 +106,11 @@ async function type(keys: string): Promise<void> {
   await userEvent.keyboard(keys);
 }
 
+// Typing looks up completions, which take the first Escape. Moving the cursor ends that.
+async function pressEscape(): Promise<void> {
+  await type("{ArrowLeft}{Escape}");
+}
+
 async function readText(backend: DocsAPI, folderID: string, path: string): Promise<string> {
   return (await backend.readFile(folderID, path)).content;
 }
@@ -123,7 +133,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe("docs drafts (browser)", () => {
@@ -201,7 +211,6 @@ describe("docs drafts (browser)", () => {
   });
 
   it("refuses to save over a file that changed on disk and keeps the draft", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const backend = createBackend();
     await openNotesReadme(backend);
     const { digest } = await backend.readFile("notes", "README.md");
@@ -221,10 +230,20 @@ describe("docs drafts (browser)", () => {
 
     await button("Cancel").click();
     await expect.element(page.getByText("Notes body. Call the bank.")).toBeVisible();
-    await expect.element(button("Edit")).toBeEnabled();
+    await button("Edit").click();
+    await expect.element(page.getByText(changedFile)).toBeVisible();
+    expect(editorText()).toBe("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(await readText(backend, "notes", "README.md")).toBe("Notes body. Call the bank.");
+
+    await button("Discard").click();
+    await expect.element(page.getByText("Notes body. Call the bank.")).toBeVisible();
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Notes body. Call the bank.");
   });
 
-  it.each(["untouched edit", "cancelled draft", "rename"])(
+  it.each(["untouched edit", "discarded draft", "rename"])(
     "shows the file that replaced the open one: %s",
     async (scenario) => {
       const backend = createBackend();
@@ -237,13 +256,12 @@ describe("docs drafts (browser)", () => {
       }
       await button("Edit").click();
       await expect.poll(editorText).toBe("Notes body.");
-      if (scenario === "cancelled draft") await type("Water plants. ");
+      if (scenario === "discarded draft") await type("Water plants. ");
       await backend.deleteFile("notes", "README.md");
-      if (scenario === "cancelled draft") {
-        vi.spyOn(window, "confirm").mockReturnValue(true);
+      if (scenario === "discarded draft") {
         await button("Save").click();
-        await expect.element(button("Cancel")).toBeEnabled();
-        await button("Cancel").click();
+        await expect.element(button("Discard")).toBeEnabled();
+        await button("Discard").click();
         await expect.poll(() => document.querySelector(".cm-content")).toBeNull();
       }
 
@@ -294,8 +312,158 @@ describe("docs drafts (browser)", () => {
     expect(path.scrollWidth).toBeLessThanOrEqual(path.clientWidth);
   });
 
+  it.each(["Escape", "Cancel"])("keeps the draft on %s and reopens it after a reload", async (close) => {
+    const backend = createBackend();
+    const first = await editNotesReadme(backend);
+    await type("Water plants. ");
+    if (close === "Escape") await pressEscape();
+    else await button("Cancel").click();
+    await expect.element(page.getByText("Notes body.")).toBeVisible();
+    expect(await readText(backend, "notes", "README.md")).toBe("Notes body.");
+    await first.unmount();
+
+    await openNotesReadme(backend);
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(page.getByText("Water plants. Notes body.")).toBeVisible();
+    await button("Edit").click();
+    await expect.element(button("Save")).toBeDisabled();
+    expect(await readText(backend, "notes", "README.md")).toBe("Water plants. Notes body.");
+  });
+
+  it("moves a kept draft with its renamed file", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await pressEscape();
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename file" });
+    await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+    await expect.poll(shownPath).toBe("guide.md");
+
+    await button("Edit").click();
+    await expect.poll(editorText).toBe("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(button("Edit")).toBeEnabled();
+    expect(await readText(backend, "notes", "guide.md")).toBe("Water plants. Notes body.");
+  });
+
+  it("moves a kept draft when the rename lands but reading the tree back fails", async () => {
+    const backend = createBackend();
+    let renamed = false;
+    const api: DocsAPI = {
+      ...backend,
+      async renameFile(...args) {
+        await backend.renameFile(...args);
+        renamed = true;
+      },
+      async tree(...args) {
+        if (renamed) throw Object.assign(new Error("tree failed"), { status: 500, code: "read_failed" });
+        return backend.tree(...args);
+      },
+    };
+    await editNotesReadme(api);
+    await type("Water plants. ");
+    await pressEscape();
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename file" });
+    await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+
+    await expect.poll(() => readDocsDraft("notes", "guide.md")?.text).toBe("Water plants. Notes body.");
+    expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+  });
+
+  it("opens a kept draft whose file is gone, and never recreates the file", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await backend.deleteFile("notes", "README.md");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    await button("Cancel").click();
+
+    await button("Edit draft").click();
+    await expect.poll(editorText).toBe("Water plants. Notes body.");
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(await markdownFiles(backend, "notes")).toEqual({ "inbox.md": "Inbox body." });
+
+    await button("Discard").click();
+    await expect.element(button("Edit draft")).not.toBeInTheDocument();
+    expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+  });
+
+  it.each([
+    { response: "arrives", responsesLost: false },
+    { response: "is lost", responsesLost: true },
+  ])("shows the saved note after a failed load when the save response $response", async ({ responsesLost }) => {
+    const backend = createBackend();
+    const { digest } = await backend.readFile("notes", "README.md");
+    writeDocsDraft("notes", "README.md", { text: "Water plants.", digest });
+    const { api, pending, network } = failableSaves(backend);
+    network.readsFail = true;
+    await render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "README.md" }, onRouteChange: () => {}, api },
+    });
+    await button("Edit draft").click();
+    await expect.poll(editorText).toBe("Water plants.");
+
+    network.readsFail = false;
+    network.responsesLost = responsesLost;
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    pending[0]!.resolve();
+    await expect.element(button("Edit")).toBeEnabled();
+    await expect.element(page.getByText("Water plants.")).toBeVisible();
+    expect(await readText(backend, "notes", "README.md")).toBe("Water plants.");
+  });
+
+  it("refuses to save two drafts joined by a rename", async () => {
+    const backend = createBackend();
+    writeDocsDraft("notes", "guide.md", { text: "Older draft.", digest: "older" });
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    await pressEscape();
+    await button("File actions").click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename file" });
+    await dialog.getByRole("textbox").fill("guide.md");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+    await expect.poll(shownPath).toBe("guide.md");
+
+    await button("Edit").click();
+    await expect.element(page.getByText(changedFile)).toBeVisible();
+    await button("Save").click();
+    await expect.element(page.getByText(refusedSave)).toBeVisible();
+    expect(await readText(backend, "notes", "guide.md")).toBe("Notes body.");
+    expect(readDocsDraft("notes", "guide.md")?.text).toBe("Water plants. Notes body.\nOlder draft.");
+  });
+
+  it("asks before Escape drops text when another tab kept its own draft", async () => {
+    const backend = createBackend();
+    await editNotesReadme(backend);
+    await type("Water plants. ");
+    writeDocsDraft("notes", "README.md", { text: "Theirs.", digest: "other" });
+
+    await pressEscape();
+    const dialog = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+    await expect.element(dialog).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(editorText()).toBe("Water plants. Notes body.");
+
+    await pressEscape();
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await expect.element(page.getByText("Notes body.")).toBeVisible();
+    expect(readDocsDraft("notes", "README.md")?.text).toBe("Theirs.");
+  });
+
   it("ignores Escape while a save is running", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { api, pending } = holdWrites(createBackend());
     await editNotesReadme(api);
 
@@ -363,7 +531,6 @@ describe("docs drafts (browser)", () => {
   });
 
   it("opens the other folder and writes nothing when the held draft is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const backend = createBackend();
     await editNotesReadme(backend);
 
@@ -459,7 +626,6 @@ describe("docs drafts (browser)", () => {
   );
 
   it("shows the file's real text when an edit with an unknown save outcome is cancelled", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { api, pending, network } = failableSaves(createBackend());
     await editNotesReadme(api);
 

@@ -88,6 +88,26 @@ for (const field of ["title", "body"] as const) {
 }
 
 for (const field of ["title", "body"] as const) {
+  test(`a ${field} edit closed with Escape waits for Edit, even after reload`, async ({ page }) => {
+    await page.goto("/pulls/github/acme/widgets/42");
+    const edit = page.locator(`.edit-${field}-btn`);
+    const editor = page.locator(field === "title" ? ".title-edit-input" : ".body-edit-textarea");
+    await edit.click();
+    await editor.fill("An unfinished edit");
+    await editor.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(page).toHaveURL(/\/pulls\/github\/acme\/widgets\/42$/);
+
+    await page.reload();
+    await expect(edit).toBeEnabled();
+    await expect(editor).toBeHidden();
+    await edit.click();
+    await expect(editor).toHaveValue("An unfinished edit");
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await edit.click();
+    await expect(editor).not.toHaveValue("An unfinished edit");
+  });
+
   test(`Escape does nothing while a ${field} edit is saving`, async ({ page }) => {
     const held = Promise.withResolvers<void>();
     await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
@@ -189,7 +209,7 @@ test("edit body: cancel preserves original", async ({ page }) => {
   await page.locator(".edit-body-btn").click();
 
   await page.locator(".body-edit-textarea").fill("discarded");
-  await page.locator(".body-edit .title-edit-cancel").click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await expect(page.locator(".markdown-body")).toContainText("Adds Playwright smoke tests");
 });

@@ -2308,16 +2308,6 @@
     height: 26px;
   }
 
-  .toolbar-btn.danger {
-    background: var(--accent-red, #c14a3c);
-    border-color: var(--accent-red, #c14a3c);
-    color: white;
-  }
-
-  .toolbar-btn.danger:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
   .file-menu-host {
     position: relative;
   }

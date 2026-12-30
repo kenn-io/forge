@@ -53,3 +53,17 @@ it.each([
   expect(screen.queryByRole("link")).toBeNull();
   expect(mocks.report).not.toHaveBeenCalled();
 });
+
+it("waits for a background tab to become visible", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  mocks.request.mockResolvedValue(Response.json({ text: "Join the beta:", url: "https://example.com/beta" }));
+  render(PromoNotice);
+  expect(mocks.request).not.toHaveBeenCalled();
+
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await screen.findByRole("link");
+  expect(mocks.request).toHaveBeenCalledOnce();
+  visibility.mockRestore();
+});

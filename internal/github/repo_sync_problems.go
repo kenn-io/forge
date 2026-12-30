@@ -26,6 +26,19 @@ type RepoSyncProblem struct {
 	TokenOwner string `json:"token_owner,omitempty"`
 
 	tokenFixable bool
+	recheck      bool
+}
+
+// repoRecheckError marks a missing repository ID or unsaved settings.
+// Either needs a fresh lookup by name before the next notification write.
+type repoRecheckError struct{ error }
+
+func (e repoRecheckError) Unwrap() error { return e.error }
+
+func (s *Syncer) needsRepoRecheck(repo RepoRef) bool {
+	s.repoSyncMu.Lock()
+	defer s.repoSyncMu.Unlock()
+	return s.repoSync[gitAccessKey(repo)].recheck
 }
 
 // recordRepoSync updates the repository's sync health from the result of a
@@ -52,13 +65,14 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 	if err != nil {
 		message = err.Error()
 	}
+	_, recheck := errors.AsType[repoRecheckError](err)
 	changed := false
 	switch {
 	case err == nil && failing:
 		delete(s.repoSync, key)
 		delete(s.repoSync, routeKey)
 		changed = true
-	case err != nil && (!failing || previous.Error != message):
+	case err != nil && (!failing || previous.Error != message || previous.recheck != recheck):
 		if s.repoSync == nil {
 			s.repoSync = make(map[string]RepoSyncProblem)
 		}
@@ -73,6 +87,7 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 			Error:        message,
 			Since:        since,
 			tokenFixable: tokenFixable(err),
+			recheck:      recheck,
 		}
 		changed = true
 	}

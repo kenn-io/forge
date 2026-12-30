@@ -273,6 +273,7 @@ type NotificationListOptions struct {
 }
 
 type NotificationThread struct {
+	RepoKey                 RepositoryKey
 	ID                      string
 	RepoOwner               string
 	RepoName                string

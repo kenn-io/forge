@@ -277,6 +277,7 @@ func (s *Syncer) reconcileRepoForDirectSync(
 		return resolvedRef, repoID, nil
 	}
 	if err := s.updateRepoSettingsFromProvider(ctx, repoID, *providerRepo); err != nil {
+		s.recordRepoSync(resolvedRef, err)
 		return RepoRef{}, 0, fmt.Errorf(
 			"persist repository settings for %s/%s: %w",
 			resolvedRef.Owner, resolvedRef.Name, err,
@@ -298,7 +299,7 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 			AllowRebaseMerge: repo.MergeSettings.AllowRebaseMerge,
 		}
 	}
-	return s.db.UpdateRepoProviderObservation(
+	err := s.db.UpdateRepoProviderObservation(
 		ctx,
 		repoID,
 		db.RepoProviderMetadata{
@@ -310,6 +311,10 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 		settings,
 		repo.ViewerCanMerge,
 	)
+	if err != nil {
+		return repoRecheckError{err}
+	}
+	return nil
 }
 
 func (s *Syncer) syncRepoLabelCatalog(ctx context.Context, repo RepoRef, repoID int64) {

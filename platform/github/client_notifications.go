@@ -148,6 +148,7 @@ func (c *Client) normalizeNotification(n *gh.Notification) platform.Notification
 		thread.LastReadAt = &lastReadAt
 	}
 	if repo := n.GetRepository(); repo != nil {
+		thread.RepoKey = platform.RepositoryIDKey(repo.GetID())
 		thread.RepoName = strings.ToLower(repo.GetName())
 		if owner := repo.GetOwner(); owner != nil {
 			thread.RepoOwner = strings.ToLower(owner.GetLogin())

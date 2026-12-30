@@ -398,6 +398,31 @@ describe("docs drafts (browser)", () => {
     expect(readDocsDraft("notes", "README.md")).toBeUndefined();
   });
 
+  it.each([
+    { response: "arrives", responsesLost: false },
+    { response: "is lost", responsesLost: true },
+  ])("shows the saved note after a failed load when the save response $response", async ({ responsesLost }) => {
+    const backend = createBackend();
+    const { digest } = await backend.readFile("notes", "README.md");
+    writeDocsDraft("notes", "README.md", { text: "Water plants.", digest });
+    const { api, pending, network } = failableSaves(backend);
+    network.readsFail = true;
+    await render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "notes", doc: "README.md" }, onRouteChange: () => {}, api },
+    });
+    await button("Edit draft").click();
+    await expect.poll(editorText).toBe("Water plants.");
+
+    network.readsFail = false;
+    network.responsesLost = responsesLost;
+    await button("Save").click();
+    await expect.poll(() => pending.length).toBe(1);
+    pending[0]!.resolve();
+    await expect.element(button("Edit")).toBeEnabled();
+    await expect.element(page.getByText("Water plants.")).toBeVisible();
+    expect(await readText(backend, "notes", "README.md")).toBe("Water plants.");
+  });
+
   it("refuses to save two drafts joined by a rename", async () => {
     const backend = createBackend();
     writeDocsDraft("notes", "guide.md", { text: "Older draft.", digest: "older" });

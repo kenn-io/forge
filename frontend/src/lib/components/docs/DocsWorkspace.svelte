@@ -946,6 +946,9 @@
     const holdSaved = (digest: string) => {
       docFile = { content: value, digest, valid_utf8: true };
       docDigest = digest;
+      // The draft may have been opened after the file failed to load.
+      docContentKey = docKey(target.folder, target.doc);
+      docError = null;
     };
     // The route may have changed under us between opening the editor
     // and the user hitting Save. We persist against the doc the editor
@@ -1004,8 +1007,8 @@
             holdSaved(outcome.result);
             return;
           }
+          holdSaved(outcome.snapshot.digest);
           docFile = outcome.snapshot;
-          docDigest = outcome.snapshot.digest;
           forgetOpenedDraft();
           editing = false;
           editTarget = null;
